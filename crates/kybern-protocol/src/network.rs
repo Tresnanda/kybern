@@ -114,9 +114,13 @@ pub mod features {
     /// `peer.requests.login.peek` / `peer.requests.login.callback` on the machine being signed in, which
     /// also takes `requests.act` `callback` and reports `RequestProgress.callback`.
     pub const REQUESTS_LOGIN_HANDOFF_V1: &str = "requests.login.handoff.v1";
+    /// Pages a command asked to open (`BrowserOpenRequested`): `browser.handoff` here and
+    /// `peer.browser.peek` / `peer.browser.callback` on the machine the agent runs on, which also takes
+    /// `threads.browser.resolve` and `threads.browser.callback`.
+    pub const BROWSER_HANDOFF_V1: &str = "browser.handoff.v1";
 
     /// Every feature the network design names, in design order.
-    pub const ALL: [&str; 38] = [
+    pub const ALL: [&str; 39] = [
         NETWORK_V1,
         SPACES_SYNC_V1,
         RELAY_V1,
@@ -152,6 +156,7 @@ pub mod features {
         ACCOUNTS_SYNC_V1,
         ACCOUNTS_LOGIN_HANDOFF_V1,
         REQUESTS_LOGIN_HANDOFF_V1,
+        BROWSER_HANDOFF_V1,
         ACCOUNTS_WRITE_V1,
         LOGIN_BROKER_CHOICE_V1,
         LOGIN_BROKER_PER_KIND_V1,

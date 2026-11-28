@@ -27,6 +27,7 @@ mod accounts;
 mod agent_items;
 mod antigravity_rules;
 mod askpass;
+mod browser_open;
 mod change_report;
 mod child_questions;
 mod claude_sessions;
@@ -4654,6 +4655,11 @@ impl Orchestrator {
         if askpass_allowed && let Some(env) = self.askpass_env(thread.id, session_instance_id) {
             provider_settings.env.extend(env);
         }
+        // A page a command opens waits in the thread for the user (`browser_open.rs`), under the same
+        // limit: outside Full access Codex's sandbox can't reach the daemon, and the page stays in its output.
+        if askpass_allowed && let Some(env) = self.browser_env(thread.id, session_instance_id, provider_settings.env.get("PATH").map(String::as_str)) {
+            provider_settings.env.extend(env);
+        }
         // Cursor, Antigravity and Grok Build have no system channel: the block rides in the conversation, once.
         let resume_lacks_instructions = match &thread.provider_session_id {
             Some(id) if carries_instructions_in_conversation(thread.provider.kind) && rewind.is_none() => {
@@ -4763,6 +4769,16 @@ impl Orchestrator {
         let script = crate::askpass::install_script(&self.inner.paths.root, &cli).ok()?;
         let (url, token) = gateway.register_askpass(thread_id, session_instance_id)?;
         Some(crate::askpass::session_env(&script, &url, &token))
+    }
+
+    /// The browser-handoff variables for one session (`crate::browser_open`), when the daemon can be
+    /// reached over loopback and the bundled CLI is known.
+    fn browser_env(&self, thread_id: ThreadId, session_instance_id: Uuid, path: Option<&str>) -> Option<std::collections::BTreeMap<String, String>> {
+        let gateway = self.inner.native_tools.as_ref()?;
+        let cli = crate::askpass::find_cli()?;
+        let dir = crate::browser_open::install_openers(&self.inner.paths.root, &cli).ok()?;
+        let (url, token) = gateway.register_browser(thread_id, session_instance_id)?;
+        Some(crate::browser_open::session_env(&dir, &url, &token, path))
     }
 
     /// A machine that is in a network with others can run tools there (design §6.3). A thread another
@@ -11511,6 +11527,7 @@ for line in sys.stdin:
     include!("orchestrator/secret_tests.rs");
     include!("orchestrator/pi_sessions_tests.rs");
     include!("orchestrator/request_tests.rs");
+    include!("orchestrator/browser_open_tests.rs");
     include!("orchestrator/lead_git_tests.rs");
     include!("orchestrator/group_git_tests.rs");
     include!("orchestrator/group_pr_tests.rs");

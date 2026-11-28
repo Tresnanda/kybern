@@ -7,6 +7,7 @@ mod app_tools;
 mod app_update;
 mod artifacts;
 mod askpass;
+mod browser_open;
 mod auth;
 mod bounded_broadcast;
 mod chips;

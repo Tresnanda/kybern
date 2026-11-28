@@ -390,7 +390,7 @@ test("account host shares SDK/platform/catalog but scopes concurrent agents, eve
             await new Promise(done=>setImmediate(done));
             // Child-process environment must see the calling session's
             // capability even with two interleaved sends in one Node process.
-            const token=spawnSync(process.execPath,["-e","process.stdout.write(process.env.KYBERN_ASKPASS_TOKEN||'')"],{encoding:"utf8"}).stdout;
+            const token=spawnSync(process.execPath,["-e","process.stdout.write((process.env.KYBERN_ASKPASS_TOKEN||'')+'|'+(process.env.KYBERN_BROWSER_TOKEN||''))"],{encoding:"utf8"}).stdout;
             seen.push([id,token]);
             await onDelta({update:{type:"text-delta",text:id}});
             return {id,wait:async()=>({id,status:"finished",result:id}),cancel:async()=>{}};
@@ -401,10 +401,10 @@ test("account host shares SDK/platform/catalog but scopes concurrent agents, eve
   const ambient=process.env;
   const host=createAccountHost(sdk,async event=>events.push(event),{apiKey:"key"});
   try {
-    await Promise.all(["a","b"].map(session=>host.request({type:"open",session,cwd:"/repo",model:"m",mode:"auto",env:{KYBERN_ASKPASS_TOKEN:`scope-${session}-capability`}})));
+    await Promise.all(["a","b"].map(session=>host.request({type:"open",session,cwd:"/repo",model:"m",mode:"auto",env:{KYBERN_ASKPASS_TOKEN:`scope-${session}-capability`,KYBERN_BROWSER_TOKEN:`scope-${session}-browser`}})));
     await Promise.all(["a","b"].map(session=>host.request({type:"send",session,message:{text:"test"}})));
     await tick();
-    assert.deepEqual(seen.sort(),[["agent1","scope-a-capability"],["agent2","scope-b-capability"]]);
+    assert.deepEqual(seen.sort(),[["agent1","scope-a-capability|scope-a-browser"],["agent2","scope-b-capability|scope-b-browser"]]);
     assert.ok(events.filter(event=>event.type==="update").every(event=>event.update.text===(event.session==="a"?"agent1":"agent2")));
     assert.equal(catalogs,1);
     await host.request({type:"catalog",catalog:modelCatalog([{id:"m",displayName:"M"},{id:"new",displayName:"New"}])});
@@ -412,6 +412,7 @@ test("account host shares SDK/platform/catalog but scopes concurrent agents, eve
     assert.equal(catalogs,1);
     assert.equal(platforms,1);
     assert.equal(process.env.KYBERN_ASKPASS_TOKEN,undefined);
+    assert.equal(process.env.KYBERN_BROWSER_TOKEN,undefined);
     await host.request({type:"close",session:"a"});
     await host.request({type:"send",session:"b",message:{text:"still here"}});
     await tick();

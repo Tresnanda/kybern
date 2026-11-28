@@ -38,6 +38,8 @@ pub(crate) struct NativeToolsGateway {
     sessions: Arc<Mutex<HashMap<String, Arc<NativeToolSession>>>>,
     /// `kybern askpass` capabilities, one per agent session (see `askpass.rs`).
     askpass: Arc<Mutex<HashMap<String, AskpassSession>>>,
+    /// `kybern open-url` capabilities, one per agent session (see `browser_open.rs`).
+    browser: Arc<Mutex<HashMap<String, AskpassSession>>>,
     endpoint: Arc<RwLock<Option<String>>>,
 }
 
@@ -126,6 +128,25 @@ impl NativeToolsGateway {
         Some((url, token))
     }
 
+    /// Issue the credential `kybern open-url` uses in this session, and the address it calls. A
+    /// replacement revokes the thread's earlier one.
+    pub(crate) fn register_browser(&self, thread_id: ThreadId, session_instance_id: Uuid) -> Option<(String, String)> {
+        let endpoint = self.endpoint.read().unwrap_or_else(|error| error.into_inner()).clone()?;
+        let url = endpoint.strip_suffix("/mcp").map(|base| format!("{base}/browser"))?;
+        let token = crate::auth::generate();
+        let mut sessions = self.browser.lock().unwrap_or_else(|error| error.into_inner());
+        sessions.retain(|_, session| session.thread_id != thread_id);
+        sessions.insert(crate::auth::hash(&token), AskpassSession { thread_id, session_instance_id });
+        Some((url, token))
+    }
+
+    fn authenticate_browser(&self, credential: &str) -> Option<AskpassSession> {
+        if credential.len() > 256 {
+            return None;
+        }
+        self.browser.lock().unwrap_or_else(|error| error.into_inner()).get(&crate::auth::hash(credential)).copied()
+    }
+
     fn authenticate_askpass(&self, credential: &str) -> Option<AskpassSession> {
         if credential.len() > 256 {
             return None;
@@ -134,6 +155,10 @@ impl NativeToolsGateway {
     }
 
     pub(crate) fn revoke(&self, session_instance_id: Uuid) {
+        self.browser
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .retain(|_, session| session.session_instance_id != session_instance_id);
         self.askpass
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -173,6 +198,7 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/native-tools/mcp", post(handle))
         .route("/native-tools/askpass", post(handle_askpass))
+        .route("/native-tools/browser", post(handle_browser))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
 }
 
@@ -220,6 +246,43 @@ async fn handle_askpass(State(state): State<AppState>, extensions: axum::http::E
         crate::orchestrator::PromptReply::Cancelled(message) => json!({ "cancelled": true, "message": message }),
     };
     no_store(Json(value).into_response())
+}
+
+/// `kybern open-url`: a page a command in an agent session asked to open. Answers at once with
+/// `{"status": "shown" | "duplicate" | "limited" | "refused", "message": ...}`; the page waits in the
+/// thread for the user and is never opened here.
+async fn handle_browser(State(state): State<AppState>, extensions: axum::http::Extensions, headers: HeaderMap, body: Bytes) -> Response {
+    // Loopback only, like askpass: the Tailscale listener serves the same routes.
+    let peer = extensions.get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|info| info.0);
+    if headers.contains_key(header::ORIGIN) || !peer.is_some_and(|peer| peer.ip().is_loopback()) {
+        return no_store(StatusCode::FORBIDDEN.into_response());
+    }
+    let credential =
+        headers.get(header::AUTHORIZATION).and_then(|value| value.to_str().ok()).and_then(|value| value.strip_prefix("Bearer "));
+    let Some(session) = credential.and_then(|credential| state.native_tools.authenticate_browser(credential)) else {
+        return no_store(StatusCode::UNAUTHORIZED.into_response());
+    };
+    #[derive(serde::Deserialize)]
+    struct Body {
+        url: String,
+        #[serde(default)]
+        pid: u32,
+        #[serde(default)]
+        opener: Option<String>,
+    }
+    let Ok(Body { url, pid, opener }) = serde_json::from_slice::<Body>(&body) else {
+        return no_store(StatusCode::BAD_REQUEST.into_response());
+    };
+    // The pid must own this very connection: the token alone, copied out of a session, is not enough.
+    let owned = match peer {
+        Some(peer) => tokio::task::spawn_blocking(move || crate::askpass::connection_owned_by(pid, peer)).await.unwrap_or(false),
+        None => false,
+    };
+    if !owned {
+        return no_store(StatusCode::FORBIDDEN.into_response());
+    }
+    let reply = state.orchestrator.request_browser_open(session.thread_id, session.session_instance_id, url, opener).await;
+    no_store(Json(reply.to_json()).into_response())
 }
 
 fn authorize(gateway: &NativeToolsGateway, headers: &HeaderMap) -> std::result::Result<Arc<NativeToolSession>, StatusCode> {
@@ -533,6 +596,51 @@ mod tests {
             assert!(names.contains(&"kybern_thread_read"));
             assert_eq!(names.contains(&"kybern_computer_act"), allow_spawn);
         }
+        drop(state);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_page_route_takes_only_a_session_token_from_the_process_holding_the_connection() {
+        let root = std::env::temp_dir().join(format!("kybern-browser-route-test-{}", Uuid::new_v4()));
+        let paths = crate::config::Paths::resolve(Some(root.clone())).unwrap();
+        let state = AppState::initialize(&paths).unwrap();
+        state.native_tools.set_endpoint("127.0.0.1:4199".parse().unwrap());
+        let session = Uuid::new_v4();
+        let (url, token) = state.native_tools.register_browser(Uuid::new_v4(), session).unwrap();
+        assert_eq!(url, "http://127.0.0.1:4199/native-tools/browser");
+        // A real loopback connection this process holds, as `kybern open-url` would.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let _server = listener.accept().unwrap();
+        let ours = client.local_addr().unwrap();
+        let call = |credential: Option<&str>, pid: u32, peer: std::net::SocketAddr, origin: bool| {
+            let mut extensions = axum::http::Extensions::new();
+            extensions.insert(axum::extract::ConnectInfo(peer));
+            let mut headers = HeaderMap::new();
+            if let Some(credential) = credential {
+                headers.insert(header::AUTHORIZATION, format!("Bearer {credential}").parse().unwrap());
+            }
+            if origin {
+                headers.insert(header::ORIGIN, HeaderValue::from_static("https://untrusted.example"));
+            }
+            let body = Bytes::from(json!({ "url": "https://dash.cloudflare.com/", "pid": pid, "opener": "xdg-open" }).to_string());
+            handle_browser(State(state.clone()), extensions, headers, body)
+        };
+        let me = std::process::id();
+        assert_eq!(call(None, me, ours, false).await.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(call(Some("normal-daemon-token"), me, ours, false).await.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(call(Some(&token), me, ours, true).await.status(), StatusCode::FORBIDDEN, "no browser origin");
+        assert_eq!(call(Some(&token), me, "100.64.0.7:5000".parse().unwrap(), false).await.status(), StatusCode::FORBIDDEN, "loopback only");
+        assert_eq!(call(Some(&token), 1, ours, false).await.status(), StatusCode::FORBIDDEN, "the pid must own the connection");
+        // The session's own token from the process that holds the connection reaches the orchestrator (which has no
+        // live session for this made-up thread, and says so).
+        let answered = call(Some(&token), me, ours, false).await;
+        assert_eq!(answered.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(answered.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["status"], "refused");
+        state.native_tools.revoke(session);
+        assert_eq!(call(Some(&token), me, ours, false).await.status(), StatusCode::UNAUTHORIZED, "it dies with the session");
         drop(state);
         let _ = std::fs::remove_dir_all(root);
     }

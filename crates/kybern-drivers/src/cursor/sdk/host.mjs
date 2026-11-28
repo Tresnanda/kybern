@@ -894,7 +894,7 @@ export function createAccountHost(sdk, emit, options = {}) {
   // keep askpass capabilities scoped even when account agents run concurrently.
   // No per-thread capability is ever written to the host's ambient environment.
   const ambient = process.env;
-  const scopedKeys = new Set(["SUDO_ASKPASS", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "GIT_ASKPASS", "GIT_TERMINAL_PROMPT", "KYBERN_ASKPASS_URL", "KYBERN_ASKPASS_TOKEN"]);
+  const scopedKeys = new Set(["SUDO_ASKPASS", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "GIT_ASKPASS", "GIT_TERMINAL_PROMPT", "KYBERN_ASKPASS_URL", "KYBERN_ASKPASS_TOKEN", "BROWSER", "KYBERN_BROWSER_URL", "KYBERN_BROWSER_TOKEN", "KYBERN_BROWSER_OPENERS"]);
   const env = new Proxy(ambient, {
     set(target,key,value) {
       if (scopedKeys.has(key)) {
@@ -949,7 +949,7 @@ export function createAccountHost(sdk, emit, options = {}) {
       if (!session) {
         if (!["open","list","read"].includes(request.type)) throw new Error("Cursor session is not open.");
         const env = Object.fromEntries(Object.entries(request.env ?? {}).filter(([key])=>scopedKeys.has(key)));
-        session = {env, host:createHost(sdk, (value)=>emit({...value,session:id}), {...options,shared,sessionId:id,ensureCatalog,secrets:[...options.secrets,env.KYBERN_ASKPASS_TOKEN]})};
+        session = {env, host:createHost(sdk, (value)=>emit({...value,session:id}), {...options,shared,sessionId:id,ensureCatalog,secrets:[...options.secrets,env.KYBERN_ASKPASS_TOKEN,env.KYBERN_BROWSER_TOKEN]})};
         sessions.set(id,session);
       }
       let result;

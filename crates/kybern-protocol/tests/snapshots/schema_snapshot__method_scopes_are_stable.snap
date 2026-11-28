@@ -68,6 +68,16 @@ expression: scopes
   - "machine:logins"
 - - peer.requests.login.callback
   - "machine:logins"
+- - threads.browser.resolve
+  - "orchestration:operate"
+- - threads.browser.callback
+  - "orchestration:operate"
+- - browser.handoff
+  - "access:write"
+- - peer.browser.peek
+  - "machine:logins"
+- - peer.browser.callback
+  - "machine:logins"
 - - providers.accounts.update
   - "orchestration:operate"
 - - providers.accounts.sign_out
