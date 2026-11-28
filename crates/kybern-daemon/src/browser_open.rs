@@ -23,6 +23,7 @@ pub const BROWSER_HELPER: &str = "kybern-browser";
 /// The longest address a row takes.
 pub const MAX_URL_CHARS: usize = 4096;
 
+#[cfg(unix)]
 fn quote(path: &Path) -> String {
     path.display().to_string().replace('\'', "'\\''")
 }

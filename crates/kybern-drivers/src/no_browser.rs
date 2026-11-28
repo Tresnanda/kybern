@@ -28,6 +28,7 @@ const OPENERS: [&str; 6] = ["open", "xdg-open", "x-www-browser", "www-browser", 
 /// of handoff openers; when a session has it, those openers stay ahead of the do-nothing ones, so a
 /// page the agent's own command opens still reaches Kybern.
 pub const HANDOFF_KEYS: [&str; 4] = ["BROWSER", "KYBERN_BROWSER_URL", "KYBERN_BROWSER_TOKEN", "KYBERN_BROWSER_OPENERS"];
+#[cfg(unix)]
 const HANDOFF_OPENERS: &str = "KYBERN_BROWSER_OPENERS";
 
 /// Use `cache_dir/no-browser` for the folder. The first call wins.
