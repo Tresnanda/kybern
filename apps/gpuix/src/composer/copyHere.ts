@@ -18,8 +18,10 @@ const emit = () => { version += 1; for (const listener of listeners) listener() 
 export const copyKey = (target: MachineId, name: string) => `${target}\u0000${name.toLowerCase()}`
 
 /** Re-renders when a copy starts or ends; `isCopying` reads the set. */
+const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn) } }
+const idle = () => () => {}
 export function useCopies(enabled: boolean): number {
-  return useSyncExternalStore((fn) => { if (!enabled) return () => {}; listeners.add(fn); return () => { listeners.delete(fn) } }, () => (enabled ? version : 0))
+  return useSyncExternalStore(enabled ? subscribe : idle, () => (enabled ? version : 0))
 }
 export const isCopying = (key: string) => copying.has(key)
 

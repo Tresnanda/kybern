@@ -11,7 +11,7 @@ import { useTasks, refreshTasks } from '../tasks/store.ts'
 //
 // Completion uses the native UTF-16 selection and one undoable edit.
 import { inlineTokenLabel, mentionTokenKind } from '@/lib/inlineTokenLabel'
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   fuzzyScore,
   rowScore,
@@ -279,7 +279,8 @@ export function useCompletion({
   // Skills only the user's other online machines have (#368), read once per app session when a `/` or `$` list first opens.
   const elsewhereOpen = (!!skill || !!slash) && !!projectId && !!provider
   useEffect(() => { if (elsewhereOpen) watchSkills() }, [elsewhereOpen])
-  const network = useSyncExternalStore((fn) => (elsewhereOpen ? subscribeSkills(fn) : () => {}), () => (elsewhereOpen ? getSkillsView() : null))
+  const subscribeNetwork = useCallback((fn: () => void) => (elsewhereOpen ? subscribeSkills(fn) : () => {}), [elsewhereOpen])
+  const network = useSyncExternalStore(subscribeNetwork, () => (elsewhereOpen ? getSkillsView() : null))
   const copies = useCopies(elsewhereOpen)
   // The machine the chat runs on, as the view names it (unset: the machine the user is at).
   const here = network ? viewMachine(network, listMachine) : null
