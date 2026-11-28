@@ -16,6 +16,7 @@ import { space } from "../../ui/theme";
 import { Section } from "./common";
 import { limitLabel, resetsLabel, staleLabel, usedPercent } from "./labels";
 import { UsageRing } from "./UsageRing";
+import { limitPace } from "../../../../../packages/kybern-client/src/limitPace";
 
 type Group = "provider" | "model" | "day";
 
@@ -61,14 +62,16 @@ export function UsageSettings() {
           <Section key={`${card.provider}:${card.instance ?? ""}`} title={title(card)} first={index === 0} footer={footer(card)}>
             {card.limits.map((limit) => {
               const percent = usedPercent(limit);
+              const pace = limitPace(limit, now);
+              const subtitle = [resetsLabel(limit.resets_at, now), pace?.label].filter(Boolean).join(" · ");
               return (
                 <ListRow
                   key={limit.name + limit.window_minutes}
                   title={limitLabel(limit, card.provider)}
-                  subtitle={resetsLabel(limit.resets_at, now) ?? undefined}
-                  leading={<UsageRing percent={percent} />}
+                  subtitle={subtitle || undefined}
+                  leading={<UsageRing percent={percent} evenLeft={pace?.evenLeft} />}
                   meta={percent === null ? "—" : `${Math.round(percent)}%`}
-                  label={`${limitLabel(limit, card.provider)}, ${percent === null ? "unknown" : `${Math.round(percent)} percent used`}`}
+                  label={[`${limitLabel(limit, card.provider)}, ${percent === null ? "unknown" : `${Math.round(percent)} percent used`}`, pace?.label].filter(Boolean).join(", ")}
                 />
               );
             })}

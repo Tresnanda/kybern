@@ -38,6 +38,7 @@ try {
       await a.getByTestId('offer-card-new_machine').waitFor({ timeoutMs: 30_000 })
       await a.getByTestId('usage-limit-recovery').waitFor({ timeoutMs: 20_000 })
       await a.getByTestId('account-wait-cancel').waitFor()
+      await a.getByTestId('account-wait-continue').waitFor()
       await a.getByTestId('account-undo').waitFor()
       await shot('offer-card')
       await click('offer-later')

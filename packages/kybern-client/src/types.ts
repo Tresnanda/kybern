@@ -2573,6 +2573,11 @@ export interface ThreadsInterruptParams {
   thread_id: ThreadId;
 }
 
+/** `threads.account_wait.continue`: whether the thread was still waiting for its limit to reset. */
+export interface ThreadsAccountWaitContinueResult {
+  continued: boolean;
+}
+
 export interface TasksListParams {
   thread_id: ThreadId;
   include_completed?: boolean;
@@ -3149,6 +3154,8 @@ export type AccountSwitchReason = "limit" | "unavailable";
 export const ACCOUNTS_SHARED_FEATURE = "accounts.shared.v1";
 /** Account sign-ins and borrows need the `accounts:write` scope; a daemon from before it asks for `access:write`. */
 export const ACCOUNTS_WRITE_FEATURE = "accounts.write.v1";
+/** A daemon that continues a thread waiting for its limit to reset on request (`threads.account_wait.continue`). */
+export const ACCOUNT_WAIT_CONTINUE_FEATURE = "account_wait.continue.v1";
 /** "Authorize only" sign-in: both daemons need it (the one on the computer with the browser, and the one being signed in). */
 export const LOGIN_HANDOFF_FEATURE = "accounts.login.handoff.v1";
 export interface LoginHandoffParams { machine_id: MachineId; login_id: string }
@@ -5141,6 +5148,7 @@ export interface Methods {
   "threads.answer": [ThreadsAnswerParams, Empty];
   "threads.compact": [ThreadsInterruptParams, ThreadsSendResult];
   "threads.interrupt": [ThreadsInterruptParams, Empty];
+  "threads.account_wait.continue": [ThreadsInterruptParams, ThreadsAccountWaitContinueResult];
   "threads.messages.list": [ThreadMessagesListParams, ThreadMessagesListResult];
   "threads.messages.deliver": [{ message_id: MessageId }, ThreadMessageRecord];
   "threads.messages.dismiss": [{ message_id: MessageId }, ThreadMessageRecord];

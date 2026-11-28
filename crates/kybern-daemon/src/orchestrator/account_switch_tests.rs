@@ -177,6 +177,59 @@ async fn a_wait_survives_a_restart_continues_on_its_own_account_and_stop_cancels
     assert_eq!(fixture.orchestrator.thread_target(thread.id).unwrap().target.provider, codex("default"));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn continue_now_continues_on_the_same_account_once_even_as_the_timer_fires() {
+    let fixture = Fixture::new();
+    let thread = codex_accounts(&fixture);
+    set_limits(&fixture, "default", vec![five_hours(100.0, 3600)]);
+    fixture.orchestrator.recover_limited_turn(thread.id).await.unwrap();
+    let wait = fixture.orchestrator.pending_wait(thread.id).unwrap().expect("a wait");
+
+    // The reset arrives at the moment the person taps Continue now: the timer and the tap race.
+    for (_, handle) in fixture.orchestrator.inner.account_switch.waits.lock().unwrap().drain() {
+        handle.abort();
+    }
+    let due = super::account_switch::PendingWait { until: chrono::Utc::now(), ..wait.clone() };
+    fixture.store.meta_set(&format!("account_wait:{}", thread.id), &serde_json::to_string(&due).unwrap()).unwrap();
+    let tap = {
+        let orchestrator = fixture.orchestrator.clone();
+        tokio::spawn(async move { orchestrator.continue_account_wait_now(thread.id).await })
+    };
+    fixture.orchestrator.account_waits_recover_after_restart().unwrap();
+    tap.await.unwrap().unwrap();
+
+    let started = wait_for_event(&fixture, thread.id, |p| matches!(p, EventPayload::TurnStarted { message, .. } if message.plain_text().starts_with(CONTINUE))).await;
+    assert!(matches!(started.payload, EventPayload::TurnStarted { message_id, .. } if message_id == wait.message_id));
+    // Give the loser time to act, if it were going to.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(count(&fixture, thread.id, |p| matches!(p, EventPayload::TurnStarted { message, .. } if message.plain_text().starts_with(CONTINUE))), 1);
+    assert_eq!(count(&fixture, thread.id, |p| matches!(p, EventPayload::AccountWaitEnded { cancelled: false, .. })), 1);
+    assert_eq!(count(&fixture, thread.id, |p| matches!(p, EventPayload::AccountWaitEnded { cancelled: true, .. })), 0);
+    assert!(fixture.orchestrator.pending_wait(thread.id).unwrap().is_none());
+    assert!(fixture.orchestrator.inner.account_switch.waits.lock().unwrap().is_empty());
+    assert_eq!(count(&fixture, thread.id, |p| matches!(p, EventPayload::AccountSwitched { .. })), 0);
+    assert_eq!(fixture.orchestrator.thread_target(thread.id).unwrap().target.provider, codex("default"));
+    // Nothing is left to continue.
+    assert!(!fixture.orchestrator.continue_account_wait_now(thread.id).await.unwrap());
+}
+
+#[tokio::test]
+async fn continue_now_resumes_before_the_reset_and_clears_the_saved_wait() {
+    let fixture = Fixture::new();
+    let thread = codex_accounts(&fixture);
+    set_limits(&fixture, "default", vec![five_hours(100.0, 3600)]);
+    fixture.orchestrator.recover_limited_turn(thread.id).await.unwrap();
+    let wait = fixture.orchestrator.pending_wait(thread.id).unwrap().expect("a wait");
+    assert!(fixture.orchestrator.continue_account_wait_now(thread.id).await.unwrap());
+    assert!(fixture.orchestrator.pending_wait(thread.id).unwrap().is_none());
+    assert!(fixture.orchestrator.inner.account_switch.waits.lock().unwrap().is_empty());
+    let started = wait_for_event(&fixture, thread.id, |p| matches!(p, EventPayload::TurnStarted { message, .. } if message.plain_text().starts_with(CONTINUE))).await;
+    assert!(matches!(started.payload, EventPayload::TurnStarted { message_id, .. } if message_id == wait.message_id));
+    // The restart recovery finds nothing to arm again.
+    fixture.orchestrator.account_waits_recover_after_restart().unwrap();
+    assert!(fixture.orchestrator.inner.account_switch.waits.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn a_new_message_ends_the_wait() {
     let fixture = Fixture::new();

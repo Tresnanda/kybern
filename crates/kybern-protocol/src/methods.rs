@@ -1892,6 +1892,20 @@ pub struct ThreadsAnswerParams {
 method!(ThreadsAnswer, "threads.answer", Some(Scope::OrchestrationOperate), ThreadsAnswerParams, Empty);
 method!(ThreadsCompact, "threads.compact", Some(Scope::OrchestrationOperate), ThreadsInterruptParams, ThreadsSendResult);
 method!(ThreadsInterrupt, "threads.interrupt", Some(Scope::OrchestrationOperate), ThreadsInterruptParams, Empty);
+/// Continue a thread waiting for its account's limit to reset now, on the same account (Continue now).
+/// Daemons that list `account_wait.continue.v1` in `daemon.info` take it.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadsAccountWaitContinueResult {
+    /// False when the thread was no longer waiting (the reset came first, or the wait was cancelled).
+    pub continued: bool,
+}
+method!(
+    ThreadsAccountWaitContinue,
+    "threads.account_wait.continue",
+    Some(Scope::OrchestrationOperate),
+    ThreadsInterruptParams,
+    ThreadsAccountWaitContinueResult
+);
 
 // ---- thread messages and delegations ----
 
@@ -5620,6 +5634,7 @@ registry!(
     ThreadsCompact,
     ThreadsAnswer,
     ThreadsInterrupt,
+    ThreadsAccountWaitContinue,
     ThreadMessagesList,
     ThreadMessagesDeliver,
     ThreadMessagesDismiss,

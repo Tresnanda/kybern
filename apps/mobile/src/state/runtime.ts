@@ -479,6 +479,20 @@ export function threadMachine(threadId: string | null | undefined): MachineId | 
   return threadId ? remoteOwner(threadId) : undefined;
 }
 
+/** Whether the daemon a thread lives on lists `feature` in `daemon.info`, so a control an older daemon lacks can hide. */
+export function threadSupports(threadId: string, feature: string): boolean {
+  const machineId = threadMachine(threadId);
+  let target: KybernClient | null = client;
+  if (machineId && hub && machineId !== hub.primaryMachineId) {
+    try {
+      target = hub.clientFor(machineId);
+    } catch {
+      return false;
+    }
+  }
+  return !!target?.info?.features?.includes(feature);
+}
+
 /** How a machine's connection reads on a thread screen. */
 export interface MachineConnectionState {
   /** The machine; undefined before anything is known about the computer the phone is at. */

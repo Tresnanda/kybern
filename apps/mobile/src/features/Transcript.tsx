@@ -6,6 +6,8 @@ import { Share, StyleSheet, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { GROUP_COPY, outsideChangeText } from "../../../../packages/kybern-client/src/groups";
 import { forkNotice, forkNoticeText } from "../../../../packages/kybern-client/src/forkMachine";
+import { accountNotice } from "../../../../packages/kybern-client/src/accountNotices";
+import { ACCOUNT_WAIT_CONTINUE_FEATURE } from "../../../../packages/kybern-client/src/types";
 import { hookWarningDetails, hookWarningHelp } from "../../../../packages/kybern-client/src/hookWarnings";
 import { Details } from "../ui/Problem";
 import { coordinatorCardLine } from "../../../../packages/kybern-client/src/coordinatorCards";
@@ -27,7 +29,7 @@ import type { LoginRecipe } from "../../../../packages/kybern-client/src/loginRe
 import { sendFollowUp } from "../state/followUp";
 import { createNote } from "../state/notes";
 import { type ApprovalDecision, type ApprovalRequest } from "../state/protocol";
-import { getState, problemFor } from "../state/runtime";
+import { getState, problemFor, rpc, threadSupports } from "../state/runtime";
 import { agentImageSource } from "../state/machineRequests";
 import { type Block } from "../state/transcript";
 import type { TurnRow } from "../state/turnRows";
@@ -54,6 +56,34 @@ import { UserMessageBubble } from "./UserMessageBubble";
 import { InlineVisual } from "./Visual";
 import { AgentsGroupRow, ProcessesRow, TaskWorkRow, ToolWorkRow, WorkSummaryRow, orchestrationRowFor } from "./WorkRow";
 import { AuthedImage } from "../ui/AuthedImage";
+
+/** "Waiting for Work until 15:00": continue now on the same account (where the thread's computer takes it), or stop waiting. */
+function AccountWaitRow({ threadId, text }: { threadId: string; text: string }) {
+  const [busy, setBusy] = useState(false);
+  const run = (method: "threads.account_wait.continue" | "threads.interrupt", action: string) => {
+    if (busy) return;
+    setBusy(true);
+    rpc(method, { thread_id: threadId })
+      .catch((e) => failedToast(e, action, { params: { thread_id: threadId } }))
+      .finally(() => setBusy(false));
+  };
+  const canContinue = threadSupports(threadId, ACCOUNT_WAIT_CONTINUE_FEATURE);
+  return (
+    <View style={{ gap: space.xs }}>
+      <T variant="footnote" tone="secondary">{text}</T>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.lg }}>
+        {canContinue ? (
+          <Tap label="Continue now on the same account" disabled={busy} onPress={() => run("threads.account_wait.continue", "continue now")} style={{ minHeight: 36, justifyContent: "center" }}>
+            <T variant="footnote" tone="accent" style={{ fontWeight: "500" }}>Continue now</T>
+          </Tap>
+        ) : null}
+        <Tap label="Cancel the wait" disabled={busy} onPress={() => run("threads.interrupt", "cancel the wait")} style={{ minHeight: 36, justifyContent: "center" }}>
+          <T variant="footnote" tone="accent">Cancel</T>
+        </Tap>
+      </View>
+    </View>
+  );
+}
 
 /** Quiet warning after a group worktree turn: a left-out repository's own checkout changed. Never reverted. */
 function OutsideChangeRow({ block, threadId }: { block: Extract<Block, { kind: "outside_repo_changed" }>; threadId: string }) {
@@ -435,6 +465,8 @@ export const TranscriptBlock = memo(function TranscriptBlock({
           </View>
         );
       }
+      // A thread waiting for its account's limit to reset offers Continue now and Cancel until the wait ends.
+      if (accountNotice(block.data)?.kind === "account_wait") return <AccountWaitRow threadId={threadId} text={block.text} />;
       // A fork notice ("Forked to satyamas") offers the new thread, on the machine that holds it.
       const fork = block.data ? forkNotice(block.data) : null;
       const open = fork?.threadId ?? null;

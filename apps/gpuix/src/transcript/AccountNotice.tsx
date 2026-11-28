@@ -1,9 +1,9 @@
 // The lines an account switch leaves in a thread: "Switched to Work · Undo" and "Waiting for Work until 15:00 · Cancel".
 // One line each; the words come from the daemon. Only the newest switch offers Undo, and only while the thread is still on
-// the account it switched to; a wait offers Cancel until it ends.
+// the account it switched to; a wait offers Continue now (on a daemon that takes it) and Cancel until it ends.
 import { useState } from 'react'
 import type { AccountNotice } from '../../../../packages/kybern-client/src/accountNotices.ts'
-import type { ThreadId } from '../../../../packages/kybern-client/src/types.ts'
+import { ACCOUNT_WAIT_CONTINUE_FEATURE, type ThreadId } from '../../../../packages/kybern-client/src/types.ts'
 import { loadTarget } from '../composer/store.ts'
 import { N } from '../nav/glyphs.ts'
 import { toastProblem } from '../problems/toast.ts'
@@ -34,11 +34,15 @@ export function AccountNoticeRow({ threadId, text, notice }: { threadId: ThreadI
     await loadTarget(threadId)
   })
   const stop = () => run('cancel the wait', async () => { await threadClient(threadId)!.call('threads.interrupt', { thread_id: threadId }) })
+  // The thread's own machine decides: an older daemon there hides the button.
+  const canContinue = waiting && !!threadClient(threadId)?.info?.features?.includes(ACCOUNT_WAIT_CONTINUE_FEATURE)
+  const continueNow = () => run('continue now', async () => { await threadClient(threadId)!.call('threads.account_wait.continue', { thread_id: threadId }) })
   return (
     <div testId={`account-notice-${notice.kind}`} paintTransform={tree.rise} style={{ position: 'relative', display: 'flex', alignItems: 'flex-start', gap: 8, paddingTop: 4, paddingBottom: 4, minWidth: 0 }}>
       <RowIcon box={20} size={16} source={icon} color={muted(t)} />
       <Para color={muted(t)} lineHeight={ROW_LINE} selectable style={{ flexShrink: 1, minWidth: 0 }}>{text}</Para>
-      {(undo || waiting) && <div style={{ display: 'flex', alignItems: 'center', height: ROW_LINE, flexShrink: 0 }}>
+      {(undo || waiting) && <div style={{ display: 'flex', alignItems: 'center', gap: 6, height: ROW_LINE, flexShrink: 0 }}>
+        {canContinue && <RowAction testId="account-wait-continue" label="Continue now" aria="Continue now on the same account" busy={busy} onClick={continueNow} />}
         <RowAction testId={undo ? 'account-undo' : 'account-wait-cancel'} label={undo ? 'Undo' : 'Cancel'} aria={undo ? 'Undo the account switch' : 'Cancel the wait'} busy={busy} onClick={undo ? switchBack : stop} />
       </div>}
       {tree.lines}
