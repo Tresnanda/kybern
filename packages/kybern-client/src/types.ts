@@ -1230,6 +1230,14 @@ export type TranscriptEntry =
       at: DateTime;
     }
   | {
+      /** A pull request this turn created or pushed to. */
+      role: "pull_request_linked";
+      turn_id: TurnId;
+      seq: EventSeq;
+      link: PullRequestLink;
+      at: DateTime;
+    }
+  | {
       /** Deselected repositories of a group worktree thread changed outside its worktree during this turn. */
       role: "outside_repo_changed";
       turn_id: TurnId;
@@ -1371,6 +1379,19 @@ export interface OutsideRepoChange {
   head_moved?: boolean;
 }
 
+/** A GitHub pull request a turn created or pushed to (`pull_request_linked`). */
+export interface PullRequestLink {
+  owner: string;
+  repo: string;
+  number: number;
+  /** `https://github.com/<owner>/<repo>/pull/<number>`. */
+  url: string;
+  reason: PullRequestLinkReason;
+}
+
+/** `created`: `gh pr create` printed it, or Create pull request opened it. `pushed`: the turn pushed to its branch. */
+export type PullRequestLinkReason = "created" | "pushed";
+
 // ---- events ----
 
 export type NoticeLevel = "info" | "warning" | "error";
@@ -1498,6 +1519,8 @@ export type EventPayload =
   | { kind: "workspace_reverted"; to_turn_id: TurnId; commit: string }
   /** After a turn of a group worktree thread: deselected members' checkouts changed. Never reverted. */
   | { kind: "outside_repo_changed"; repos: OutsideRepoChange[] }
+  /** After a turn: it created or pushed to this pull request. Once per pull request per turn. */
+  | { kind: "pull_request_linked"; link: PullRequestLink }
   /** A Coordinator context refresh began; sends queue until `context_rotated`. */
   | { kind: "context_rotation_started"; rotation_id: string; reason: RotationReason; used_tokens: number; window_tokens?: number | null }
   | {

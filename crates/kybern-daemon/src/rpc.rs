@@ -1280,7 +1280,9 @@ async fn dispatch_part_14(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
                     (title.unwrap_or(gt), body.unwrap_or(gb))
                 }
             };
-            ok(crate::github::pr_create(&cwd, &title, &body, &base, p.draft).await.map_err(gh_bad)?)
+            let pr = crate::github::pr_create(&cwd, &title, &body, &base, p.draft).await.map_err(gh_bad)?;
+            state.orchestrator.link_created_pull_request(t.id, &pr);
+            ok(pr)
         }
         PrCreateGroup::NAME => {
             let p: PrCreateGroupParams = parse(params)?;

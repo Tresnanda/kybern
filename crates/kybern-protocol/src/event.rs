@@ -340,6 +340,11 @@ pub enum EventPayload {
     OutsideRepoChanged {
         repos: Vec<OutsideRepoChange>,
     },
+    /// After a turn: it created or pushed to this pull request. Written once per
+    /// pull request per turn, when the turn ends.
+    PullRequestLinked {
+        link: PullRequestLink,
+    },
     /// A Coordinator's context refresh began: the old session is writing its
     /// handoff. Sends queue and steering is refused until `ContextRotated`.
     ContextRotationStarted {
@@ -448,6 +453,7 @@ impl EventPayload {
             Self::CheckpointUpdated { .. } => "checkpoint_updated",
             Self::WorkspaceReverted { .. } => "workspace_reverted",
             Self::OutsideRepoChanged { .. } => "outside_repo_changed",
+            Self::PullRequestLinked { .. } => "pull_request_linked",
             Self::ContextRotationStarted { .. } => "context_rotation_started",
             Self::ContextRotated { .. } => "context_rotated",
             Self::HandoffEdited { .. } => "handoff_edited",
@@ -550,6 +556,15 @@ mod kind_tests {
                     dirty_files: 2,
                     head_moved: false,
                 }],
+            },
+            EventPayload::PullRequestLinked {
+                link: PullRequestLink {
+                    owner: "acme".into(),
+                    repo: "app".into(),
+                    number: 7,
+                    url: "https://github.com/acme/app/pull/7".into(),
+                    reason: PullRequestLinkReason::Created,
+                },
             },
             EventPayload::ThreadMessageResolved { message_id: MessageId::nil(), resolution: HeldResolution::Dismissed },
             EventPayload::ContextRotationStarted {

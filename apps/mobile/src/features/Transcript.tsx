@@ -49,6 +49,7 @@ import { EditedFilesCard, confirmRewind } from "./EditedFiles";
 import { Lightbox } from "./Lightbox";
 import { HistoryRow } from "./HistoryRow";
 import { LongPressArea } from "./LongPressArea";
+import { PrLinkCard } from "./PrLinkCard";
 import { TurnProblemLine } from "./TurnProblem";
 import { MessagePart } from "./MessagePart";
 import { RequestRecordLine, SettledLine } from "./RequestCards";
@@ -498,6 +499,8 @@ export const TranscriptBlock = memo(function TranscriptBlock({
       );
     case "outside_repo_changed":
       return <OutsideChangeRow block={block} threadId={threadId} />;
+    case "pull_request":
+      return <PrLinkCard link={block.link} threadId={threadId} />;
     case "rotation":
       return <RotationRow block={block} threadId={threadId} />;
     case "idle_compaction":
