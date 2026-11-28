@@ -246,6 +246,30 @@ pub enum EventPayload {
         native_resume: bool,
         text: String,
     },
+    /// `/clear` (`threads.session.clear`): the agent process was closed and the next turn starts a fresh
+    /// provider session on the same harness, account, model, effort and mode. The transcript stays; clients
+    /// show a "New session" divider. A rewind to a turn before it resumes `previous_session_id` again.
+    SessionCleared {
+        /// The provider session the thread had before the clear, when it had one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        previous_session_id: Option<String>,
+        /// The harness account that session belongs to.
+        provider: ProviderInstance,
+    },
+    /// The thread's model or effort changed since its previous turn, on the same harness account (a harness or
+    /// account change shows `SessionTransitioned` instead). Emitted just before the turn that uses the new
+    /// selection; clients show one thin line ("Opus 5.5 · High").
+    TurnSettingsChanged {
+        provider: ProviderInstance,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        previous_model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        previous_effort: Option<String>,
+    },
     /// The person moved the thread to another account of the same harness: its limit
     /// ran out (`limit`, `threads.switch_continue`) or its account is not usable on this
     /// machine (`unavailable`, `threads.target.set`). Kybern never switches by itself
@@ -413,6 +437,8 @@ impl EventPayload {
             Self::TurnFailed { .. } => "turn_failed",
             Self::ProviderCommandsUpdated { .. } => "provider_commands_updated",
             Self::SessionTransitioned { .. } => "session_transitioned",
+            Self::SessionCleared { .. } => "session_cleared",
+            Self::TurnSettingsChanged { .. } => "turn_settings_changed",
             Self::AccountSwitched { .. } => "account_switched",
             Self::AccountWait { .. } => "account_wait",
             Self::AccountWaitEnded { .. } => "account_wait_ended",
@@ -543,6 +569,17 @@ mod kind_tests {
                 session_kept: false,
             },
             EventPayload::HandoffEdited { rotation_id: "r1".into(), text: "## Goals".into() },
+            EventPayload::SessionCleared {
+                previous_session_id: Some("s1".into()),
+                provider: ProviderInstance::default_for(ProviderKind::ClaudeCode),
+            },
+            EventPayload::TurnSettingsChanged {
+                provider: ProviderInstance::default_for(ProviderKind::Codex),
+                model: Some("gpt".into()),
+                effort: Some("high".into()),
+                previous_model: None,
+                previous_effort: Some("low".into()),
+            },
             EventPayload::HistoryImported {
                 from_machine: "m-1".into(),
                 from_machine_name: "Mac".into(),

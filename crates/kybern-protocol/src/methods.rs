@@ -1928,6 +1928,10 @@ pub struct ThreadsAnswerParams {
 method!(ThreadsAnswer, "threads.answer", Some(Scope::OrchestrationOperate), ThreadsAnswerParams, Empty);
 method!(ThreadsCompact, "threads.compact", Some(Scope::OrchestrationOperate), ThreadsInterruptParams, ThreadsSendResult);
 method!(ThreadsInterrupt, "threads.interrupt", Some(Scope::OrchestrationOperate), ThreadsInterruptParams, Empty);
+// `/clear`: close the thread's agent and start its next turn in a fresh provider session (same harness, account,
+// model, effort and mode). The transcript stays, with a `SessionCleared` divider. Refused while a turn runs.
+// Daemons that have it list `session.clear.v1` in `daemon.info` features.
+method!(ThreadsSessionClear, "threads.session.clear", Some(Scope::OrchestrationOperate), ThreadsInterruptParams, Empty);
 /// Continue a thread waiting for its account's limit to reset now, on the same account (Continue now).
 /// Daemons that list `account_wait.continue.v1` in `daemon.info` take it.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -5676,6 +5680,7 @@ registry!(
     ThreadsCompact,
     ThreadsAnswer,
     ThreadsInterrupt,
+    ThreadsSessionClear,
     ThreadsAccountWaitContinue,
     ThreadMessagesList,
     ThreadMessagesDeliver,

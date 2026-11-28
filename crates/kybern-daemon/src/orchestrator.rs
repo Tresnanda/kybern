@@ -60,6 +60,7 @@ mod request_tools;
 mod resend;
 mod rotation;
 mod secret_request;
+mod session_clear;
 mod spaces;
 mod subagent_messaging;
 mod subagents;
@@ -2421,6 +2422,7 @@ impl Orchestrator {
         self.admit_target(&mut thread, selected_target)?;
         let turn_id = Uuid::now_v7();
         self.inner.store.meta_set(&format!("turn_target:{turn_id}"), &serde_json::to_string(&thread.provider)?)?;
+        self.record_turn_settings(&thread, turn_id)?;
         if thread.title == DEFAULT_TITLE {
             thread.title = title_from_message(&message);
         }
@@ -4429,7 +4431,31 @@ impl Orchestrator {
         let mut t = self.inner.store.thread_get(thread_id)?.unwrap_or(thread);
         let driver_supports_fork = self.inner.drivers.get(t.provider.kind).is_some_and(|d| d.supports_fork());
         let anchors = |c: &Checkpoint| TurnAnchors { turn_id: c.provider_turn_id.clone(), previous_end: c.provider_turn_end.clone() };
-        let conversation_rewound = if idx == 0 {
+        // A `/clear` after the target turn replaced the session it ran in: go back to that session, or start
+        // fresh when the target was the first turn after a clear.
+        let events = self.inner.store.events_for_thread(thread_id)?;
+        let previous_turn = idx.checked_sub(1).map(|previous| all[previous].turn_id);
+        let fresh_after_clear = match session_clear::session_for_rewind(&events, turn_id, previous_turn) {
+            session_clear::ClearedRewind::Unaffected => false,
+            session_clear::ClearedRewind::Fresh => {
+                self.leave_current_session(&t)?;
+                true
+            }
+            session_clear::ClearedRewind::Resume { session_id, provider } => {
+                self.leave_current_session(&t)?;
+                // A session of another account can't be resumed on this one; the portable handoff carries it.
+                t.provider_session_id = if provider == t.provider { session_id } else { None };
+                self.save_account_binding(&t)?;
+                false
+            }
+        };
+        self.rewind_turn_settings(thread_id, previous_turn)?;
+        let conversation_rewound = if fresh_after_clear {
+            t.provider_session_id = None;
+            self.save_account_binding(&t)?;
+            self.inner.store.meta_set(&format!("handoff:{thread_id}"), "")?;
+            true
+        } else if idx == 0 {
             t.provider_session_id = None;
             self.save_account_binding(&t)?;
             self.set_rewind_handoff(thread_id, turn_id)?;
@@ -6294,9 +6320,10 @@ fn sentence_case(title: &str) -> String {
     }
 }
 
-/// What `kybern askpass` gets back for a prompt.
 pub(crate) use askpass::PromptReply;
 pub(crate) use groups::{member_dir, pr_repo_dir, probe_member};
+/// What `kybern askpass` gets back for a prompt.
+pub(crate) use session_clear::{ClearRefused, cleared_sessions_by_thread};
 
 /// The wait budget of the summoned-card tools (sign-in, question, permission, terminal).
 pub(crate) fn request_call_budget(name: &str, arguments: &serde_json::Value) -> Option<Duration> {
@@ -11530,4 +11557,5 @@ for line in sys.stdin:
     include!("orchestrator/rotation_tests.rs");
     include!("orchestrator/media_tests.rs");
     include!("orchestrator/claude_session_tests.rs");
+    include!("orchestrator/session_clear_tests.rs");
 }

@@ -984,6 +984,72 @@ expression: schema_for!(ThreadEvent)
       ]
     },
     {
+      "description": "`/clear` (`threads.session.clear`): the agent process was closed and the next turn starts a fresh\nprovider session on the same harness, account, model, effort and mode. The transcript stays; clients\nshow a \"New session\" divider. A rewind to a turn before it resumes `previous_session_id` again.",
+      "type": "object",
+      "properties": {
+        "previous_session_id": {
+          "description": "The provider session the thread had before the clear, when it had one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "description": "The harness account that session belongs to.",
+          "$ref": "#/$defs/ProviderInstance"
+        },
+        "kind": {
+          "type": "string",
+          "const": "session_cleared"
+        }
+      },
+      "required": [
+        "kind",
+        "provider"
+      ]
+    },
+    {
+      "description": "The thread's model or effort changed since its previous turn, on the same harness account (a harness or\naccount change shows `SessionTransitioned` instead). Emitted just before the turn that uses the new\nselection; clients show one thin line (\"Opus 5.5 · High\").",
+      "type": "object",
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/ProviderInstance"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "previous_model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "previous_effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "const": "turn_settings_changed"
+        }
+      },
+      "required": [
+        "kind",
+        "provider"
+      ]
+    },
+    {
       "description": "The person moved the thread to another account of the same harness: its limit\nran out (`limit`, `threads.switch_continue`) or its account is not usable on this\nmachine (`unavailable`, `threads.target.set`). Kybern never switches by itself\n(provider terms). Undo is a normal `threads.target.set` back to `from`.",
       "type": "object",
       "properties": {

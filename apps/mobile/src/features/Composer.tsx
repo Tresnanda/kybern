@@ -47,6 +47,7 @@ import {
   loadThread,
   problemFor,
   rpc,
+  supportsSessionClear,
   useThreadValue,
 } from "../state/runtime";
 import type { ErrorValue } from "../ui/Problem";
@@ -565,6 +566,8 @@ export const Composer = memo(function Composer({
       params: { ...(thread ? { threadId: thread.id } : {}), category },
     });
   }
+  // `/clear` needs a daemon with `session.clear.v1` on the thread's machine.
+  const canClear = !!thread && !thread.subagent && supportsSessionClear(thread.id);
   const canCompact =
     !!thread?.provider_session_id &&
     (["codex", "pi", "omp", "opencode", "cursor", "claude-code"].includes(thread.provider.kind));
@@ -596,6 +599,9 @@ export const Composer = memo(function Composer({
                   description: "Compact context and keep the conversation",
                 },
               ]
+            : []),
+          ...(canClear && !running
+            ? [{ name: "clear", description: "Start a fresh agent session; the transcript stays" }]
             : []),
         ]
       : []),
@@ -630,6 +636,12 @@ export const Composer = memo(function Composer({
     }
     if (name === "stop") {
       onStop?.();
+      return;
+    }
+    if (name === "clear") {
+      void rpc("threads.session.clear", { thread_id: thread.id })
+        .then(() => loadThread(thread.id))
+        .catch((e) => setError(problemFor(e, "start a new session", { params: { thread_id: thread.id } })));
       return;
     }
     if (name === "compact" || name === "reconnect") {

@@ -33,6 +33,7 @@ import { alpha, muted } from './transcript/kit.tsx'
 import { over } from './theme.ts'
 import { AnswerImages, DateSeparator, Turn, TurnFooter, turnTimestamp } from './transcript/Turn.tsx'
 import { RotationRow } from './transcript/Rotation.tsx'
+import { SessionClearedRow, SettingsChangedRow } from './transcript/SessionMarkers.tsx'
 import { IdleCompactionRow } from './transcript/IdleCompaction.tsx'
 import { useComposerOverlayHeight } from './composer/height.ts'
 import { GlassEdge } from './kit/GlassEdge.tsx'
@@ -233,6 +234,12 @@ export function Transcript() {
       for (const block of turn.work) {
         const account = block.kind === 'notice' ? accountNotice(block.data) : null
         if (block.kind === 'notice' && account) result.push({ key: `${key}:${block.id}`, turn, estimate: 30, node: <Row><AccountNoticeRow threadId={threadId!} text={block.text} notice={account} /></Row> })
+      }
+      // `/clear` and model/effort changes: one thin line each, between this turn and the next.
+      for (const block of turn.markers ?? []) {
+        result.push(block.kind === 'session_cleared'
+          ? { key: `${key}:${block.id}`, turn, estimate: 38, node: <Row><SessionClearedRow block={block} /></Row> }
+          : { key: `${key}:${block.id}`, turn, estimate: 24, node: <Row><SettingsChangedRow block={block} /></Row> })
       }
       return remember()
     })
