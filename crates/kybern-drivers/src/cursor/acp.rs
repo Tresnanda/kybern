@@ -229,7 +229,6 @@ impl AcpFlavor for Cursor {
     const LOAD_TIMEOUT: Option<Duration> = None;
     type Completion = std::convert::Infallible;
     const KIND: ProviderKind = ProviderKind::Cursor;
-    const NAME: &'static str = "Cursor";
     const CLOSED: &'static str = "cursor session closed";
     const INTERRUPT_REPORTS_CLOSED: bool = true;
     const CLOSE_WAIT: Option<Duration> = Some(Duration::from_secs(5));
@@ -243,6 +242,10 @@ impl AcpFlavor for Cursor {
     const ERROR_PREFIX: &'static str = "cursor acp: ";
 
     // Spawned with the project as cwd: Cursor reads .cursor/mcp.json from it.
+    fn name(&self) -> &str {
+        "Cursor"
+    }
+
     fn command(&self, bin: &Path, config: &SessionConfig) -> Command {
         let mut cmd = crate::binary::command(bin).no_window();
         cmd.arg("acp");

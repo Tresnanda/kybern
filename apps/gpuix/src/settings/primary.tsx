@@ -4,6 +4,7 @@ import { AntigravitySetup } from './Antigravity.tsx'
 import { CompactionSection } from './Compaction.tsx'
 import { CursorAccountSection, useCursorSetup } from './Cursor.tsx'
 import { InstalledAgents } from './InstalledAgents.tsx'
+import { AcpAgents } from './AcpAgents.tsx'
 import { load, save } from '../shell/persist.ts'
 import { useState, useSyncExternalStore } from 'react'
 import { globalNotesHome, setGlobalNotesHome, watchGlobalNotesHome } from '../notes/home.ts'
@@ -117,7 +118,8 @@ export function Agents() {
       {COORDINATOR_ROLES.map(({ role, label }) => <RoleRow key={role} label={label} value={current.role_defaults?.[role]} onChange={(value) => void updateSettings({ orchestration: withGlobalRoleDefault(latestSettings()!.orchestration, role, value) })} />)}
     </Section>
     <CoordinatorMcpTools />
-    <InstalledAgents providers={providers} customBinary={(kind) => !!s.providers[kind]?.binary} cursor={cursor} />
+    <InstalledAgents providers={providers.filter((p) => p.kind !== 'acp')} customBinary={(kind) => !!s.providers[kind]?.binary} cursor={cursor} />
+    <AcpAgents />
     <CursorAccountSection setup={cursor} />
     <AntigravitySetup />
   </>

@@ -1,7 +1,7 @@
 // Usage: each agent's plan limits (live from the computer), then what turns cost.
 import { useEffect, useState } from "react";
 import type { ProviderLimits, UsageSummaryResult } from "../../state/protocol";
-import { PROVIDER_DISPLAY_NAME } from "../../state/protocol";
+import { PROVIDER_DISPLAY_NAME, providerDisplayName} from "../../state/protocol";
 import { useAccounts, loadAccounts } from "../../state/accounts";
 import { count } from "../../state/format";
 import { activeEnvironment, currentClient, errorText } from "../../state/runtime";
@@ -36,7 +36,7 @@ export function UsageSettings() {
   const cards = limitCards(limits).filter((card) => card.limits.length);
   const now = Date.now();
   const title = (card: ProviderLimits) => {
-    const agent = PROVIDER_DISPLAY_NAME[card.provider] ?? card.provider;
+    const agent = providerDisplayName(card.provider) ?? card.provider;
     const account = card.instance
       ? accounts.find((a) => a.provider.kind === card.provider && a.provider.instance === card.instance)?.name
       : null;
@@ -45,7 +45,7 @@ export function UsageSettings() {
   const footer = (card: ProviderLimits) =>
     limits?.refreshing?.includes(card.provider)
       ? "Updating…"
-      : (staleLabel(card.stale, { agent: PROVIDER_DISPLAY_NAME[card.provider] ?? card.provider, computer }) ?? (card.updated_at ? `Updated ${new Date(card.updated_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : null));
+      : (staleLabel(card.stale, { agent: providerDisplayName(card.provider) ?? card.provider, computer }) ?? (card.updated_at ? `Updated ${new Date(card.updated_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : null));
   return (
     <>
       <ErrorBanner error={error} onRetry={() => void loadUsageLimits(true)} />
@@ -107,7 +107,7 @@ function Cost() {
   const tokens = (row: UsageSummaryResult["total"]) =>
     count(row.usage.input_tokens + row.usage.output_tokens, "token");
   const rowTitle = (key: string) =>
-    group === "provider" ? (PROVIDER_DISPLAY_NAME[key as keyof typeof PROVIDER_DISPLAY_NAME] ?? key) : key;
+    group === "provider" ? (providerDisplayName(key as keyof typeof PROVIDER_DISPLAY_NAME) ?? key) : key;
   return (
     <>
       <SectionHeader title="Cost" inset />

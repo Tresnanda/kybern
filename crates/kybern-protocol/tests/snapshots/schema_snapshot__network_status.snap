@@ -400,7 +400,8 @@ expression: schema_for!(NetworkStatus)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build"
+        "grok-build",
+        "acp"
       ]
     },
     "JoinVia": {

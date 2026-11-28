@@ -185,7 +185,8 @@ expression: schema_for!(PeerPresence)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build"
+        "grok-build",
+        "acp"
       ]
     }
   }

@@ -1,6 +1,7 @@
 mod access;
 mod account_identity;
 mod account_login;
+mod acp_agents;
 mod agent_guide;
 mod antigravity_mcp;
 mod app_tools;

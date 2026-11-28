@@ -56,6 +56,7 @@ pub fn credential_keys(kind: ProviderKind) -> &'static [&'static str] {
         ProviderKind::Cursor => &["CURSOR_API_KEY"],
         ProviderKind::Antigravity => &["GEMINI_API_KEY"],
         ProviderKind::GrokBuild => &["XAI_API_KEY"],
+        ProviderKind::Acp => crate::acp_agents::INHERITED_CREDENTIALS,
         ProviderKind::Pi | ProviderKind::Omp | ProviderKind::Opencode => &[
             "ANTHROPIC_API_KEY",
             "OPENAI_API_KEY",
@@ -82,6 +83,10 @@ fn build_environment(settings: &ProviderSettings, kind: ProviderKind, instance: 
         .accounts
         .get(instance)
         .ok_or_else(|| anyhow!("Account '{instance}' is unavailable. Choose another account in Settings."))?;
+    // An ACP agent: its own command and variables, and none of the daemon's credentials.
+    if kind == ProviderKind::Acp {
+        return crate::acp_agents::environment(&env, instance, account);
+    }
     let dir = PathBuf::from(&account.directory);
     ensure!(dir.is_absolute(), "Account directory must be absolute.");
     let path = |child: &str| dir.join(child).to_string_lossy().to_string();
@@ -133,6 +138,7 @@ fn build_environment(settings: &ProviderSettings, kind: ProviderKind, instance: 
         }
         // Grok Build uses XAI_API_KEY or grok login; one account per machine.
         ProviderKind::GrokBuild => return Err(anyhow!(GROK_BUILD_ONE_ACCOUNT)),
+        ProviderKind::Acp => unreachable!("handled above"),
     }
     Ok(env)
 }
@@ -150,6 +156,9 @@ pub fn validate(settings: &Settings) -> Result<()> {
             if let Some(color) = &account.color {
                 validate_color(color)?;
             }
+            if *kind == ProviderKind::Acp {
+                crate::acp_agents::validate(account)?;
+            }
         }
         for id in provider.default_account.iter().chain(provider.project_accounts.values()) {
             build_environment(provider, *kind, id)?;
@@ -160,6 +169,7 @@ pub fn validate(settings: &Settings) -> Result<()> {
 
 pub fn create(state: &AppState, params: AccountsCreateParams) -> Result<ProviderInstance> {
     ensure!(params.kind != ProviderKind::GrokBuild, "{GROK_BUILD_ONE_ACCOUNT}");
+    ensure!(params.kind != ProviderKind::Acp, "Add ACP agents in Settings → Agents.");
     ensure!(!params.name.trim().is_empty() && params.name.len() <= 120, "Enter an account name up to 120 characters.");
     let id = uuid::Uuid::now_v7().to_string();
     let directory = match params.directory {
@@ -233,7 +243,11 @@ pub fn sign_in(state: &AppState, instance: ProviderInstance) -> Result<TerminalI
     ensure!(instance.instance != "default", "The default uses your regular CLI login. Create a named account to sign in separately.");
     let context = context(state, &instance)?;
     let mut terminal_env = context.env.clone();
-    let command = if instance.kind == ProviderKind::Cursor {
+    terminal_env.remove(kybern_drivers::acp_agent::LAUNCH_ENV);
+    let command = if instance.kind == ProviderKind::Acp {
+        // The agent's own `terminal` sign-in; it reconnects (a new session) and reads the new login.
+        crate::acp_agents::terminal_sign_in(state, &instance.instance)?
+    } else if instance.kind == ProviderKind::Cursor {
         let command = kybern_drivers::cursor::login_command(&context)?;
         let raw = command.as_std();
         for (key, value) in raw.get_envs() {
@@ -255,6 +269,7 @@ pub fn sign_in(state: &AppState, instance: ProviderInstance) -> Result<TerminalI
             // `agy acp --login` prints Google's page and reads the code back.
             ProviderKind::Antigravity => &["acp", "--login"],
             ProviderKind::GrokBuild => return Err(anyhow!(GROK_BUILD_ONE_ACCOUNT)),
+            ProviderKind::Acp => unreachable!(),
         };
         let mut args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         if instance.kind == ProviderKind::Antigravity {
@@ -381,11 +396,17 @@ async fn summary_for(state: &AppState, kind: ProviderKind, instance: &str, refre
 /// cached for five minutes; `refresh` bypasses the cache.
 pub async fn list(state: &AppState, params: AccountsListParams) -> Result<AccountsListResult> {
     let settings = state.settings.get();
-    let kinds: Vec<ProviderKind> = params.kind.map(|kind| vec![kind]).unwrap_or_else(|| ProviderKind::ALL.to_vec());
+    // ACP agents once one is added: each is an account of `acp`, which has no terminal login of its own.
+    let has_acp = settings.providers.get(&ProviderKind::Acp).is_some_and(|provider| !provider.accounts.is_empty());
+    let kinds: Vec<ProviderKind> = params
+        .kind
+        .map(|kind| vec![kind])
+        .unwrap_or_else(|| ProviderKind::ALL.into_iter().chain(has_acp.then_some(ProviderKind::Acp)).collect());
     let mut reads = Vec::new();
     for kind in kinds {
         let provider = settings.providers.get(&kind).cloned().unwrap_or_default();
-        let instances = std::iter::once("default".to_string()).chain(provider.accounts.keys().cloned()).collect::<Vec<_>>();
+        let default = (kind != ProviderKind::Acp).then(|| "default".to_string());
+        let instances = default.into_iter().chain(provider.accounts.keys().cloned()).collect::<Vec<_>>();
         for instance in instances {
             reads.push(async move { summary_for(state, kind, &instance, params.refresh).await });
         }

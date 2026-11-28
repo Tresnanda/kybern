@@ -170,6 +170,8 @@ fn roots(cwd: &Path, provider: ProviderKind, env: &BTreeMap<String, String>, hom
             add(cwd.join(".agents/skills"), SkillScope::Project, 1);
             add(cwd.join(".agent/skills"), SkillScope::Project, 1);
         }
+        // An ACP agent's skills are its own `$` commands, listed by the session.
+        ProviderKind::Acp => {}
         ProviderKind::GrokBuild => {
             for relative in [".grok/skills", ".agents/skills"] {
                 add(cwd.join(relative), SkillScope::Project, MAX_DEPTH);

@@ -208,7 +208,8 @@ expression: schema_for!(Thread)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build"
+        "grok-build",
+        "acp"
       ]
     },
     "PermissionMode": {

@@ -759,8 +759,8 @@ impl Store {
             sql.push_str(" ORDER BY pinned DESC, updated_at DESC");
             let mut st = c.prepare(&sql)?;
             let rows = match project_id {
-                Some(p) => st.query_map([p.to_string()], row_to_thread)?.collect::<Result<Vec<_>, _>>()?,
-                None => st.query_map([], row_to_thread)?.collect::<Result<Vec<_>, _>>()?,
+                Some(p) => known_threads(st.query_map([p.to_string()], row_to_thread)?)?,
+                None => known_threads(st.query_map([], row_to_thread)?)?,
             };
             Ok(rows)
         })
@@ -795,8 +795,8 @@ impl Store {
             sql.push_str(" ORDER BY pinned DESC, updated_at DESC");
             let mut st = c.prepare(&sql)?;
             let rows = match project_id {
-                Some(p) => st.query_map(params![since, p.to_string()], row_to_thread)?.collect::<Result<Vec<_>, _>>()?,
-                None => st.query_map(params![since], row_to_thread)?.collect::<Result<Vec<_>, _>>()?,
+                Some(p) => known_threads(st.query_map(params![since, p.to_string()], row_to_thread)?)?,
+                None => known_threads(st.query_map(params![since], row_to_thread)?)?,
             };
             Ok(rows)
         })
@@ -834,7 +834,7 @@ impl Store {
         self.with(|c| {
             let mut st =
                 c.prepare(&format!("{THREAD_SELECT} WHERE subagent IS NOT NULL AND parent_thread_id = ?1 ORDER BY created_at, id"))?;
-            Ok(st.query_map([parent_thread_id.to_string()], row_to_thread)?.collect::<Result<Vec<_>, _>>()?)
+            Ok(known_threads(st.query_map([parent_thread_id.to_string()], row_to_thread)?)?)
         })
     }
 
@@ -1010,7 +1010,7 @@ impl Store {
             let mut st = c.prepare(&format!(
                 "{THREAD_SELECT} WHERE moved IS NOT NULL ORDER BY json_extract(moved, '$.state') = 'departing' DESC, created_at, id"
             ))?;
-            Ok(st.query_map([], row_to_thread)?.collect::<Result<Vec<_>, _>>()?)
+            Ok(known_threads(st.query_map([], row_to_thread)?)?)
         })
     }
 
@@ -1019,7 +1019,7 @@ impl Store {
         self.with(|c| {
             let mut st =
                 c.prepare(&format!("{THREAD_SELECT} WHERE delegation IS NOT NULL AND parent_thread_id = ?1 ORDER BY created_at, id"))?;
-            Ok(st.query_map([parent_thread_id.to_string()], row_to_thread)?.collect::<Result<Vec<_>, _>>()?)
+            Ok(known_threads(st.query_map([parent_thread_id.to_string()], row_to_thread)?)?)
         })
     }
 
@@ -1193,7 +1193,7 @@ impl Store {
     pub fn threads_running(&self) -> Result<Vec<Thread>> {
         self.with(|c| {
             let mut st = c.prepare(&format!("{THREAD_SELECT} WHERE status IN ('running','awaiting-approval')"))?;
-            Ok(st.query_map([], row_to_thread)?.collect::<Result<Vec<_>, _>>()?)
+            Ok(known_threads(st.query_map([], row_to_thread)?)?)
         })
     }
 
@@ -2334,6 +2334,25 @@ fn worktree_copy_json(project: &Project) -> rusqlite::Result<Option<String>> {
     serde_json::to_string(&project.worktree_copy).map(Some).map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
 }
 
+/// Prefix of the error a thread row with a harness this daemon doesn't know gives (`ProviderKind::from_str`, through `other`).
+const UNKNOWN_PROVIDER: &str = "unknown provider: ";
+
+/// Threads from a list query, without the rows of a harness this daemon doesn't know (a newer daemon's
+/// thread, after a downgrade): one such row must not hide every other thread. Any other error still fails.
+fn known_threads(rows: impl Iterator<Item = rusqlite::Result<Thread>>) -> rusqlite::Result<Vec<Thread>> {
+    let mut threads = Vec::new();
+    for row in rows {
+        match row {
+            Ok(thread) => threads.push(thread),
+            Err(rusqlite::Error::FromSqlConversionFailure(_, _, error)) if error.to_string().starts_with(UNKNOWN_PROVIDER) => {
+                tracing::warn!(target: "kybern::store", %error, "skipped a thread of a harness this Kybern doesn't know");
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(threads)
+}
+
 fn row_to_thread(r: &rusqlite::Row<'_>) -> rusqlite::Result<Thread> {
     let kind: String = r.get(3)?;
     let mode: String = r.get(7)?;
@@ -2805,6 +2824,22 @@ mod tests {
         assert!(store.thread_event_gap_exceeds(root.id, head, now, 2, 1 << 20).unwrap(), "count");
         assert!(store.thread_event_gap_exceeds(root.id, head, now, 3, 200).unwrap(), "bytes");
         assert!(!store.thread_event_gap_exceeds(root.id, now, now, 0, 0).unwrap(), "no gap");
+    }
+
+    #[test]
+    fn a_thread_of_a_harness_this_kybern_does_not_know_is_skipped_not_fatal() {
+        let (store, thread) = thread_fixture();
+        let mut newer = thread.clone();
+        newer.id = Uuid::now_v7();
+        newer.provider = ProviderInstance { kind: ProviderKind::Acp, instance: "goose".into() };
+        store.thread_upsert(&newer).unwrap();
+        assert_eq!(store.threads_list(None, true).unwrap().len(), 2, "ACP threads read like any other");
+        // A newer Kybern's harness, after a downgrade: that row is left out, the rest still lists.
+        store
+            .with(|c| Ok(c.execute("UPDATE threads SET provider_kind = 'a-future-agent' WHERE id = ?1", [newer.id.to_string()])?))
+            .unwrap();
+        let listed: Vec<_> = store.threads_list(None, true).unwrap().into_iter().map(|t| t.id).collect();
+        assert_eq!(listed, [thread.id]);
     }
 
     fn thread_fixture() -> (Store, Thread) {

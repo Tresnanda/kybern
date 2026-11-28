@@ -2209,6 +2209,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "which",
  "windows-sys 0.61.2",
  "x25519-dalek",
  "zeroize",

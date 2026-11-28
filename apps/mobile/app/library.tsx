@@ -7,7 +7,7 @@ import { OlderDisclosure, ThreadListRow, type ThreadRowContext } from "../src/fe
 import { SpaceSwitcher, useSpaceMenuItems } from "../src/features/Spaces";
 import { useLayout } from "../src/state/layout";
 import { attentionSignals, dismissAttention, setOlderOpen, useListState } from "../src/state/listState";
-import { PROVIDER_DISPLAY_NAME, type Thread } from "../src/state/protocol";
+import { providerDisplayName, type Thread } from "../src/state/protocol";
 import { errorText, loadMoreThreads, omittedThreads, prefetchThreads, refreshAll, threadHasActivity, useApp } from "../src/state/runtime";
 import { useLists } from "../src/state/useLists";
 import { useMachineMenuItems } from "../src/features/MachineFilter";
@@ -179,7 +179,7 @@ export default function Library() {
   );
   const attention = useMemo(() => attentionItems(spaceThreads, attentionSignals(list)), [spaceThreads, list]);
   const agents = useMemo(() => threadAgents(spaceThreads, filter.agent), [spaceThreads, filter.agent]);
-  const agentName = filter.agent ? (PROVIDER_DISPLAY_NAME[filter.agent] ?? filter.agent) : undefined;
+  const agentName = filter.agent ? (providerDisplayName(filter.agent) ?? filter.agent) : undefined;
 
   const ctx = useMemo<ThreadRowContext>(
     () => ({
@@ -225,7 +225,7 @@ export default function Library() {
       children: [
         { title: "All agents", checked: !filter.agent, onPress: () => setFilter((f) => ({ ...f, agent: null })) },
         ...agents.map<MenuItem>((kind) => ({
-          title: PROVIDER_DISPLAY_NAME[kind] ?? kind,
+          title: providerDisplayName(kind) ?? kind,
           checked: filter.agent === kind,
           onPress: () => setFilter((f) => ({ ...f, agent: kind })),
         })),

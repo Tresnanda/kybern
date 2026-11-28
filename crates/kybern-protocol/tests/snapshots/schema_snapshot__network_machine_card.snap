@@ -279,7 +279,8 @@ expression: schema_for!(MachineCard)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build"
+        "grok-build",
+        "acp"
       ]
     },
     "JoinVia": {

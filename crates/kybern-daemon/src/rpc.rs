@@ -85,6 +85,7 @@ async fn dispatch_part_1(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
                     features.push(kybern_protocol::features::ACCOUNTS_SHARED_V1.to_string());
                     features.push(kybern_protocol::features::SESSION_CLEAR_V1.to_string());
                     features.push(kybern_protocol::features::ACCOUNT_WAIT_CONTINUE_V1.to_string());
+                    features.push(kybern_protocol::features::ACP_AGENTS_V1.to_string());
                     features
                 },
             };
@@ -184,7 +185,12 @@ async fn dispatch_part_2(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
                     (!names.is_empty()).then_some((kind, names))
                 })
                 .collect();
-            let providers = crate::network::machine_info::provider_statuses(state, p.project_id, cwd, p.force_refresh).await;
+            let mut providers = crate::network::machine_info::provider_statuses(state, p.project_id, cwd, p.force_refresh).await;
+            // ACP agents once one is added: a client that offers them is new enough to read the `acp` kind.
+            let acp = crate::acp_agents::harness_status(state);
+            if !acp.instances.is_empty() {
+                providers.push(acp);
+            }
             ok(ProvidersListResult { providers, coordinator_mcp_servers })
         }
         AccountsCreate::NAME => ok(crate::provider_accounts::create(state, parse(params)?).map_err(bad)?),
@@ -899,6 +905,16 @@ async fn dispatch_part_10(state: &AppState, ctx: &ConnectionCtx, method: &str, s
         CursorSetup::NAME => {
             let p: CursorSetupParams = parse(params)?;
             ok(crate::cursor_setup::setup(state, p.action).await.map_err(bad)?)
+        }
+        AcpRegistryListMethod::NAME => ok(crate::acp_agents::registry_list(state, parse_or_default(params)?).await.map_err(bad)?),
+        AcpAgentsListMethod::NAME => ok(crate::acp_agents::agents_list(state, parse_or_default(params)?).await.map_err(bad)?),
+        AcpAgentsInstall::NAME => ok(crate::acp_agents::install(state, parse(params)?).await.map_err(bad)?),
+        AcpAgentsAddLocal::NAME => ok(crate::acp_agents::add_local(state, parse(params)?).await.map_err(bad)?),
+        AcpAgentsUpdate::NAME => ok(crate::acp_agents::update(state, parse(params)?).await.map_err(bad)?),
+        AcpAgentsSetSecret::NAME => ok(crate::acp_agents::set_secret(state, parse(params)?).await.map_err(bad)?),
+        AcpAgentsRemove::NAME => {
+            crate::acp_agents::remove(state, parse(params)?).await.map_err(bad)?;
+            ok(Empty {})
         }
         ComputerNotesList::NAME => ok(ComputerNotesResult { notes: state.orchestrator.computer().notes().list() }),
         ComputerNoteSet::NAME => {

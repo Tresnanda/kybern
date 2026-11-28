@@ -1573,7 +1573,8 @@ expression: schema_for!(TranscriptEntry)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build"
+        "grok-build",
+        "acp"
       ]
     },
     "DelegationRole": {

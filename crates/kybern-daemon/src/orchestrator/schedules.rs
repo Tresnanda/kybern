@@ -150,6 +150,26 @@ impl Orchestrator {
         {
             return Err(ScheduleError::Invalid("That machine is no longer in your network. Choose another one.".into()).into());
         }
+        // An ACP agent is an account of this machine alone: its id means nothing on another machine.
+        if draft.provider.kind == ProviderKind::Acp {
+            let here = matches!(&draft.machine, ScheduleMachine::Home)
+                || matches!(&draft.machine, ScheduleMachine::Fixed { machine_id, .. } if self.remote_hub().is_none_or(|hub| hub.self_id() == *machine_id));
+            let known = self
+                .inner
+                .settings
+                .get()
+                .providers
+                .get(&ProviderKind::Acp)
+                .is_some_and(|provider| provider.accounts.contains_key(&draft.provider.instance));
+            if !known {
+                return Err(ScheduleError::Invalid("Choose one of this machine's ACP agents for this schedule.".into()).into());
+            }
+            if !here {
+                return Err(
+                    ScheduleError::Invalid("ACP agents run on the machine they were added on. Run this schedule there.".into()).into()
+                );
+            }
+        }
         Ok(zone)
     }
 

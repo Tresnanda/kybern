@@ -251,6 +251,13 @@ fn main() {
     method::<ComputerSetup>(&mut methods);
     method::<CursorStatusGet>(&mut methods);
     method::<CursorSetup>(&mut methods);
+    method::<AcpRegistryListMethod>(&mut methods);
+    method::<AcpAgentsListMethod>(&mut methods);
+    method::<AcpAgentsInstall>(&mut methods);
+    method::<AcpAgentsAddLocal>(&mut methods);
+    method::<AcpAgentsUpdate>(&mut methods);
+    method::<AcpAgentsSetSecret>(&mut methods);
+    method::<AcpAgentsRemove>(&mut methods);
     method::<ComputerFrameGet>(&mut methods);
     method::<ComputerNotesList>(&mut methods);
     method::<ComputerNoteSet>(&mut methods);

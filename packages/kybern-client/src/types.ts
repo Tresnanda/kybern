@@ -149,7 +149,7 @@ export const AUTH_QUERY_PARAM = "token";
 // ---- model ----
 
 export type ProviderKind =
-  "claude-code" | "codex" | "opencode" | "pi" | "omp" | "cursor" | "antigravity" | "grok-build";
+  "claude-code" | "codex" | "opencode" | "pi" | "omp" | "cursor" | "antigravity" | "grok-build" | "acp";
 
 export const PROVIDER_DISPLAY_NAME: Record<ProviderKind, string> = {
   "claude-code": "Claude Code",
@@ -160,7 +160,17 @@ export const PROVIDER_DISPLAY_NAME: Record<ProviderKind, string> = {
   cursor: "Cursor",
   antigravity: "Antigravity",
   "grok-build": "Grok Build",
+  acp: "ACP agent",
 };
+
+/** A harness's name, also for a kind this client doesn't know yet (a newer daemon's). */
+export const providerDisplayName = (kind: string): string =>
+  (PROVIDER_DISPLAY_NAME as Record<string, string>)[kind] ?? kind;
+
+/** The native harnesses: every kind but `acp`, whose accounts are each their own ACP agent. */
+export const NATIVE_PROVIDER_KINDS = [
+  "claude-code", "codex", "opencode", "pi", "omp", "cursor", "antigravity", "grok-build",
+] as const satisfies readonly ProviderKind[];
 
 export interface ProviderInstance {
   kind: ProviderKind;
@@ -177,6 +187,18 @@ export interface ProviderAccount {
   color?: string | null;
   email?: string | null;
   plan?: string | null;
+  /** The agent an account of the `acp` harness runs. */
+  acp?: AcpAgent | null;
+}
+export type AcpAgentSource = "registry" | "override" | "local";
+export interface AcpAgent {
+  source: AcpAgentSource;
+  registry_id?: string | null;
+  version?: string | null;
+  program: string;
+  args?: string[];
+  /** A key's value is a `kybern-secret:` reference. */
+  env?: Record<string, string>;
 }
 export interface SessionTarget { provider: ProviderInstance; model?: string | null; effort?: string | null }
 export interface ThreadTargetState {
@@ -3458,6 +3480,68 @@ export const SESSION_CLEAR_FEATURE = "session.clear.v1";
 export const ACCOUNTS_WRITE_FEATURE = "accounts.write.v1";
 /** A daemon that continues a thread waiting for its limit to reset on request (`threads.account_wait.continue`). */
 export const ACCOUNT_WAIT_CONTINUE_FEATURE = "account_wait.continue.v1";
+/** ACP agents: the `acp` harness and the `acp.*` methods (`daemon.info` features). */
+export const ACP_AGENTS_FEATURE = "acp.agents.v1";
+
+// ---- ACP agents ----
+
+export type AcpInstallKind = "npm" | "uv" | "binary";
+export interface AcpRegistryAgent {
+  id: string;
+  name: string;
+  version: string;
+  description?: string | null;
+  authors?: string[];
+  repository?: string | null;
+  website?: string | null;
+  license?: string | null;
+  icon?: string | null;
+  install?: AcpInstallKind | null;
+  package?: string | null;
+  unavailable_reason?: string | null;
+  allows_override?: boolean;
+  /** The agent its name imitates, when it isn't that agent. */
+  looks_like?: string | null;
+}
+export interface AcpRegistryListParams { force_refresh?: boolean }
+export interface AcpRegistryList { agents: AcpRegistryAgent[]; platform: string; fetched_at?: DateTime | null; problem?: Problem | null }
+export type AcpAuthKind = "agent" | "env_var" | "terminal";
+export interface AcpAuthEnvVar { name: string; label?: string | null; secret?: boolean; optional?: boolean; set?: boolean }
+export interface AcpAuthMethod { id: string; name: string; description?: string | null; kind: AcpAuthKind; env?: AcpAuthEnvVar[]; args?: string[] }
+export interface AcpAgentCapabilities {
+  protocol_version: number;
+  agent_name?: string | null;
+  agent_version?: string | null;
+  load_session: boolean;
+  list_sessions: boolean;
+  fork: boolean;
+  images: boolean;
+  mcp_http: boolean;
+  auth_methods?: AcpAuthMethod[];
+}
+export interface AcpAgentSummary {
+  instance: string;
+  name: string;
+  agent: AcpAgent;
+  latest_version?: string | null;
+  capabilities?: AcpAgentCapabilities | null;
+  problem?: Problem | null;
+  permission_modes: PermissionMode[];
+}
+export interface AcpAgentsListParams { probe?: boolean }
+export interface AcpAgentsList { agents: AcpAgentSummary[] }
+export interface AcpAgentsInstallParams { registry_id: string; program?: string | null; name?: string | null }
+export interface AcpAgentsAddLocalParams { name: string; program: string; args?: string[]; env?: Record<string, string> }
+export interface AcpAgentsUpdateParams {
+  instance: string;
+  name?: string | null;
+  program?: string | null;
+  args?: string[] | null;
+  env?: Record<string, string>;
+  upgrade?: boolean;
+}
+export interface AcpAgentsSetSecretParams { instance: string; name: string; value: string }
+export interface AcpAgentsRemoveParams { instance: string }
 /** "Authorize only" sign-in: both daemons need it (the one on the computer with the browser, and the one being signed in). */
 export const LOGIN_HANDOFF_FEATURE = "accounts.login.handoff.v1";
 export interface LoginHandoffParams { machine_id: MachineId; login_id: string }
@@ -5528,6 +5612,13 @@ export interface Methods {
   "computer.setup": [ComputerSetupParams, ComputerStatus];
   "cursor.status": [Empty, CursorSetupStatus];
   "cursor.setup": [CursorSetupParams, CursorSetupStatus];
+  "acp.registry.list": [AcpRegistryListParams, AcpRegistryList];
+  "acp.agents.list": [AcpAgentsListParams, AcpAgentsList];
+  "acp.agents.install": [AcpAgentsInstallParams, AcpAgentSummary];
+  "acp.agents.add_local": [AcpAgentsAddLocalParams, AcpAgentSummary];
+  "acp.agents.update": [AcpAgentsUpdateParams, AcpAgentSummary];
+  "acp.agents.set_secret": [AcpAgentsSetSecretParams, AcpAgentSummary];
+  "acp.agents.remove": [AcpAgentsRemoveParams, Empty];
   "computer.frame": [ComputerFrameParams, ComputerFrameResult];
   "computer.notes.list": [Empty, ComputerNotesResult];
   "computer.notes.set": [ComputerNoteSetParams, ComputerNotesResult];

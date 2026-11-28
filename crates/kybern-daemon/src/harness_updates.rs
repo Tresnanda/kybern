@@ -236,6 +236,8 @@ fn compare(record: &HarnessUpdate) -> bool {
 /// One pass of the version check: each harness whose last check is a day old, or every harness when `force`.
 /// With the setting off it asks nothing and clears what earlier checks found.
 pub async fn check_versions(state: &AppState, force: bool) {
+    // ACP agents' newer versions come from the registry, offered in Settings → Agents.
+    crate::acp_agents::refresh_registry(state).await;
     let settings = state.settings.get();
     for kind in ProviderKind::ALL {
         if state.shutdown.is_cancelled() {

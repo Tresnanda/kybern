@@ -101,6 +101,10 @@ pub mod features {
     /// `threads.account_wait.continue`: a thread waiting for its limit to reset can continue now.
     /// A daemon feature, not a network one, so it is not part of [`ALL`].
     pub const ACCOUNT_WAIT_CONTINUE_V1: &str = "account_wait.continue.v1";
+    /// ACP agents: the `acp` harness (one account per agent) and the `acp.*` methods. A daemon
+    /// feature in `daemon.info`, not a network one: only daemons that list it are sent anything
+    /// naming `acp`, and clients install agents only on machines that list it.
+    pub const ACP_AGENTS_V1: &str = "acp.agents.v1";
     /// The peer side of accounts across machines: `peer.accounts.sync`.
     pub const ACCOUNTS_SYNC_V1: &str = "accounts.sync.v1";
     /// Understands the `accounts:write` scope: a device token minted for this machine may carry it.

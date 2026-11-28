@@ -3,7 +3,7 @@
 // Only Claude, Codex, Cursor and Antigravity have an account to sign in to; omp, OpenCode and pi use whatever provider keys the
 // machine has, so they are never reported as signed out (see `signedInOf`).
 import { findModel, selectedVariant } from "./models.ts";
-import { PROVIDER_DISPLAY_NAME } from "./types.ts";
+import { providerDisplayName } from "./types.ts";
 import type { AccountSummary, HarnessSummary, ProviderKind, ProviderModel } from "./types.ts";
 
 /** The harnesses with an account. */
@@ -34,7 +34,7 @@ export function machineAgents(harnesses: readonly HarnessSummary[], accounts: re
   return harnesses
     .map((harness) => ({
       kind: harness.kind,
-      label: PROVIDER_DISPLAY_NAME[harness.kind] ?? harness.kind,
+      label: providerDisplayName(harness.kind) ?? harness.kind,
       available: harness.available,
       signedIn: hasSignIn(harness.kind) ? (signedInOf(harness.kind, accounts) ?? harness.signed_in ?? null) : null,
     }))

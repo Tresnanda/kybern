@@ -145,7 +145,8 @@ expression: schema_for!(PeerSchedulesStartParams)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build"
+        "grok-build",
+        "acp"
       ]
     },
     "PermissionMode": {

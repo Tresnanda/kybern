@@ -8,7 +8,7 @@ import { REDUCED_MOTION } from '../platform/reducedMotion.ts'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
 
 /** Sections a link may open. Add an id here and on its `<Section>`. */
-export type SettingsSectionId = 'compaction'
+export type SettingsSectionId = 'compaction' | 'acp-agents'
 
 /** How long the landing tint stays up, its 0.2 s fade-in included; the fade-out adds 0.4 s. */
 export const LANDING_HOLD_MS = 700

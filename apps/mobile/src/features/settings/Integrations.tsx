@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { Linking, View } from "react-native";
 import type { Integration, IntegrationAction, IntegrationsCatalog, ProviderKind, Thread } from "../../state/protocol";
-import { isFreeChatProject, PROVIDER_DISPLAY_NAME } from "../../state/protocol";
+import { isFreeChatProject, providerDisplayName } from "../../state/protocol";
 import { count } from "../../state/format";
 import { errorText, rpc } from "../../state/runtime";
 import { useSettingsChoice, useSettingsLive } from "../../state/machineChoice";
@@ -139,7 +139,7 @@ export function IntegrationsSettings({
         <ListRow
           title="Agent"
           leading={<ProviderMark kind={provider} size={20} />}
-          value={PROVIDER_DISPLAY_NAME[provider]}
+          value={providerDisplayName(provider)}
           valueMenu={(available.length ? available : allProviders).map((p) => ({
             title: p.display_name,
             checked: p.kind === provider,
@@ -191,7 +191,7 @@ export function IntegrationsSettings({
           <Empty
             icon="puzzlepiece.extension"
             title={needle ? `No matches for “${query.trim()}”` : category === "plugin" ? "No plugins yet" : "No connectors yet"}
-            detail={needle ? "Try another name." : `Add one in ${PROVIDER_DISPLAY_NAME[provider]}, then refresh.`}
+            detail={needle ? "Try another name." : `Add one in ${providerDisplayName(provider)}, then refresh.`}
             action={
               needle ? (
                 <Button role="plain" onPress={() => setQuery("")}>
@@ -205,7 +205,7 @@ export function IntegrationsSettings({
             }
           />
         ) : (
-          <Section footer={catalog.warnings[0] ?? `${PROVIDER_DISPLAY_NAME[provider]} manages integrations through its own configuration.`}>
+          <Section footer={catalog.warnings[0] ?? `${providerDisplayName(provider)} manages integrations through its own configuration.`}>
             <ListRow title="No catalog for this agent" leading="puzzlepiece.extension" />
           </Section>
         )

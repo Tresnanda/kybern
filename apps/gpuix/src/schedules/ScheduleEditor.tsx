@@ -107,7 +107,8 @@ export function ScheduleEditor({ schedule }: { schedule: Schedule | null }) {
   const settings = useComposer((s) => s.settings)
   const accounts = useComposer((s) => s.accounts)
   const loading = useComposer((s) => s.providersLoading)
-  const available = useMemo(() => providers.filter((p) => p.available), [providers])
+  // ACP agents are accounts of one machine, which a schedule's harness picker (instance `default`) can't name.
+  const available = useMemo(() => providers.filter((p) => p.available && p.kind !== 'acp'), [providers])
   useEffect(() => {
     if (connection === 'open') ensureLoaded()
   }, [connection])

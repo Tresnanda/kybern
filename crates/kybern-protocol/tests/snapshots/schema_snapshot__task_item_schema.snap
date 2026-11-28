@@ -234,7 +234,8 @@ expression: schema_for!(TaskItem)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build"
+        "grok-build",
+        "acp"
       ]
     },
     "TaskRunState": {

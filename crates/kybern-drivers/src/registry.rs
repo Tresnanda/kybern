@@ -13,7 +13,7 @@ pub struct DriverRegistry {
 
 impl DriverRegistry {
     pub fn with_defaults() -> Self {
-        Self::with_claude(crate::claude::ClaudeDriver::default())
+        Self::with_claude(crate::claude::ClaudeDriver::default(), None)
     }
 
     /// The default drivers, keeping harness model catalogs in `cache_dir` so a
@@ -23,10 +23,11 @@ impl DriverRegistry {
         Self::with_claude(
             crate::claude::ClaudeDriver::with_catalog_file(cache_dir.join("claude-models.json"))
                 .with_plugin_root(cache_dir.join("claude-plugin")),
+            Some(cache_dir),
         )
     }
 
-    fn with_claude(claude: crate::claude::ClaudeDriver) -> Self {
+    fn with_claude(claude: crate::claude::ClaudeDriver, cache_dir: Option<&Path>) -> Self {
         let mut r = Self::default();
         r.register(Arc::new(claude));
         r.register(Arc::new(crate::codex::CodexDriver));
@@ -36,6 +37,7 @@ impl DriverRegistry {
         r.register(Arc::new(crate::cursor::CursorDriver));
         r.register(Arc::new(crate::antigravity::AntigravityDriver::default()));
         r.register(Arc::new(crate::grok::GrokDriver));
+        r.register(Arc::new(crate::acp_agent::AcpAgentDriver::new(cache_dir)));
         r
     }
 

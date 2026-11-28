@@ -1714,7 +1714,8 @@ expression: schema_for!(ThreadEvent)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build"
+        "grok-build",
+        "acp"
       ]
     },
     "PermissionMode": {

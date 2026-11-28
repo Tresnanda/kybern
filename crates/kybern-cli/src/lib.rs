@@ -1,4 +1,5 @@
 mod accounts;
+mod acp;
 mod cleanup;
 mod continue_on;
 mod coordinator;
@@ -238,6 +239,11 @@ enum Cmd {
     /// The stdio MCP server Antigravity starts to reach Kybern's tools. Inert outside a Kybern session.
     #[command(hide = true)]
     McpBridge,
+    /// ACP agents: browse the registry, install, add a local command, keys, remove.
+    Acp {
+        #[command(subcommand)]
+        cmd: acp::AcpCmd,
+    },
     /// See or press the request cards agents summon: sign-ins, permissions, questions with a deadline.
     Requests {
         #[command(subcommand)]
@@ -401,6 +407,9 @@ enum Cmd {
         project: String,
         #[arg(long, default_value = "claude-code")]
         provider: String,
+        /// The account to run on (an ACP agent's instance, `kybern acp list`); the harness's default otherwise.
+        #[arg(long)]
+        account: Option<String>,
         #[arg(long)]
         model: Option<String>,
         #[arg(long)]
@@ -1837,6 +1846,7 @@ pub async fn run() -> Result<()> {
         Cmd::McpBridge => unreachable!("mcp-bridge handled before connecting"),
         Cmd::Credentials { .. } => unreachable!("credentials handled before connecting"),
         Cmd::Requests { cmd } => requests::requests(&client, cmd).await?,
+        Cmd::Acp { cmd } => acp::acp(&client, cmd, json).await?,
         Cmd::Coordinator { cmd } => coordinator::coordinator(&client, cmd).await?,
         Cmd::History { cmd } => coordinator::history(&client, cmd).await?,
         Cmd::Info => {
@@ -2258,7 +2268,7 @@ pub async fn run() -> Result<()> {
                 .await?;
             if json { println!("{}", serde_json::to_string_pretty(&r)?) } else { render::threads(&r.threads) }
         }
-        Cmd::New { project, provider, model, effort, mode, worktree, branch, detach, prompt } => {
+        Cmd::New { project, provider, account, model, effort, mode, worktree, branch, detach, prompt } => {
             let project_id = resolve_project(&client, &project, true).await?;
             let prompt = join_prompt(prompt)?;
             let sub = if detach {
@@ -2277,9 +2287,12 @@ pub async fn run() -> Result<()> {
             };
             let thread = client
                 .call::<ThreadsCreate>(ThreadsCreateParams {
-                    pin_account: false,
+                    pin_account: account.is_some(),
                     project_id: Some(project_id),
-                    provider: ProviderInstance::default_for(provider.parse().map_err(|e: String| anyhow!(e))?),
+                    provider: ProviderInstance {
+                        kind: provider.parse().map_err(|e: String| anyhow!(e))?,
+                        instance: account.unwrap_or_else(|| "default".into()),
+                    },
                     model,
                     effort,
                     permission_mode: mode,

@@ -468,6 +468,7 @@ mod tests {
             color: Some("blue".into()),
             email: email.map(Into::into),
             plan: None,
+            acp: None,
         }
     }
 
@@ -700,6 +701,7 @@ mod state_tests {
                     color: Some("green".into()),
                     email: Some(email.into()),
                     plan: None,
+                    acp: None,
                 },
             );
         }

@@ -6,7 +6,7 @@ import { addContext } from "../src/state/draft";
 import type { Thread, ThreadSearchHit } from "../src/state/protocol";
 import {
   isFreeChatProject,
-  PROVIDER_DISPLAY_NAME,
+  providerDisplayName,
 } from "../src/state/protocol";
 import { errorText, rpc, useApp } from "../src/state/runtime";
 import { relativeTime } from "../src/state/threadList";
@@ -181,7 +181,7 @@ export default function ThreadPicker() {
                   key={thread.id}
                   title={thread.title || "Untitled conversation"}
                   subtitle={[
-                    PROVIDER_DISPLAY_NAME[thread.provider.kind],
+                    providerDisplayName(thread.provider.kind),
                     thread.status === "archived" ? "Archived" : "",
                     snippet?.replace(/\s+/g, " ").trim(),
                   ]

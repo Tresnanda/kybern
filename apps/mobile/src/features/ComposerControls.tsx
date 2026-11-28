@@ -11,7 +11,7 @@ import { setDraft, useDraft } from "../state/draft";
 import { accountLabel } from "../state/accountLabel";
 import type { CoordinatorSwitchHarnessParams, PermissionMode, ProviderStatus, Thread } from "../state/protocol";
 import { coordinatorEditsEnforced } from "../../../../packages/kybern-client/src/coordinator";
-import { PROVIDER_DISPLAY_NAME } from "../state/protocol";
+import { providerDisplayName } from "../state/protocol";
 import {
   errorText,
   loadThread,
@@ -96,7 +96,7 @@ export function ComposerControls({
   const mode = locked ? "full-access" : (thread?.permission_mode ?? draft.permission);
   const selectedModel = findModel(provider?.models ?? [], model);
   const modelLabel =
-    selectedModel?.display_name || model || PROVIDER_DISPLAY_NAME[kind];
+    selectedModel?.display_name || model || providerDisplayName(kind);
   const context = usage?.context;
   const fraction =
     context && context.window_tokens > 0
@@ -434,7 +434,7 @@ export function ComposerOptions({
         <ListRow
           title="Agent"
           leading={<ProviderMark kind={kind} size={22} />}
-          value={provider?.display_name ?? PROVIDER_DISPLAY_NAME[kind]}
+          value={provider?.display_name ?? providerDisplayName(kind)}
           valueMenu={canSwitchAgent && agentItems.length > 1 ? agentItems : undefined}
           disabled={busy}
         />

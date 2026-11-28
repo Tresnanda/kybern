@@ -205,7 +205,6 @@ pub(crate) fn launch_args(log_file: &Path, env: &BTreeMap<String, String>) -> Ve
 impl AcpFlavor for AgyAcp {
     type Completion = std::convert::Infallible;
     const KIND: ProviderKind = ProviderKind::Antigravity;
-    const NAME: &'static str = "Antigravity";
     // agy answers `session/load` once it has replayed the conversation.
     const REPLAY_IDLE: Option<Duration> = None;
     const LOAD_TIMEOUT: Option<Duration> = Some(Duration::from_secs(180));
@@ -222,6 +221,10 @@ impl AcpFlavor for AgyAcp {
     const INACTIVITY_LIMIT: Option<Duration> = Some(INACTIVITY);
     // A crashed agy ends the session; the daemon resumes the conversation in a new one.
     const ENDS_WITH_PROCESS: bool = true;
+
+    fn name(&self) -> &str {
+        "Antigravity"
+    }
 
     fn command(&self, bin: &Path, config: &SessionConfig) -> Command {
         let env: BTreeMap<String, String> = config.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -362,7 +365,7 @@ impl AcpFlavor for AgyAcp {
         outlives_prompt(call)
     }
 
-    fn silent_failure() -> DriverEvent {
+    fn silent_failure(&self) -> DriverEvent {
         let detail = format!("agy acp sent nothing for {} minutes while a prompt was open", INACTIVITY.as_secs() / 60);
         let problem = Problem::new(ProblemKind::Internal, detail)
             .with_subject("antigravity")

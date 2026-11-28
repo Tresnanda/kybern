@@ -2683,6 +2683,234 @@ pub struct CursorSetupParams {
 // Installs software and stores credentials on the daemon machine.
 method!(CursorSetup, "cursor.setup", Some(Scope::AccessWrite), CursorSetupParams, CursorSetupStatus);
 
+// ---- ACP agents (`acp.agents.v1`) ----
+
+/// One agent in the ACP registry, as this machine can run it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AcpRegistryAgent {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The publisher, from the entry's `authors`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub authors: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub website: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// How Kybern would install it here (`None`: it can't, see `unavailable_reason`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<AcpInstallKind>,
+    /// The npm or PyPI package, pinned (`@google/gemini-cli@0.30.0`), for a package install.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
+    /// Why it can't be installed here, in words (no build for this machine, no checksum, no uv).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable_reason: Option<String>,
+    /// It can still run from a program the user installed themselves (an executable override).
+    #[serde(default)]
+    pub allows_override: bool,
+    /// The registry agent its name is close to, when it is not that agent (`gemmini` for `gemini`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub looks_like: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AcpInstallKind {
+    /// An npm package at the exact version, installed with `--ignore-scripts` and checked with `npm audit signatures`.
+    Npm,
+    /// A Python package at the exact version, installed with `uv tool install`.
+    Uv,
+    /// A download whose SHA-256 the registry lists.
+    Binary,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct AcpRegistryListParams {
+    /// Fetch the registry again instead of using the copy from the last day.
+    #[serde(default)]
+    pub force_refresh: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct AcpRegistryList {
+    /// Only agents that run on this machine, without the ones Kybern drives natively.
+    pub agents: Vec<AcpRegistryAgent>,
+    /// This machine's registry platform (`linux-x86_64`).
+    pub platform: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// The registry couldn't be fetched: what the list shows is the last copy, or nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<crate::rpc::Problem>,
+}
+method!(AcpRegistryListMethod, "acp.registry.list", Some(Scope::OrchestrationRead), AcpRegistryListParams, AcpRegistryList);
+
+/// What an installed ACP agent negotiated the last time Kybern started it (`initialize` only).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AcpAgentCapabilities {
+    /// `1` or `2`.
+    pub protocol_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_version: Option<String>,
+    /// `session/load`: a thread reopens its conversation.
+    pub load_session: bool,
+    /// `session/list`: saved sessions can be imported.
+    pub list_sessions: bool,
+    /// `session/fork`.
+    pub fork: bool,
+    pub images: bool,
+    pub mcp_http: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auth_methods: Vec<AcpAuthMethod>,
+}
+
+/// One way the agent signs in, from `initialize`'s `authMethods`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AcpAuthMethod {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub kind: AcpAuthKind,
+    /// The variables an `env_var` method reads (`GEMINI_API_KEY`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env: Vec<AcpAuthEnvVar>,
+    /// What a `terminal` method adds to the agent's command line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AcpAuthEnvVar {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// A key or token, kept in the secret store.
+    #[serde(default)]
+    pub secret: bool,
+    #[serde(default)]
+    pub optional: bool,
+    /// Whether this account has a value for it.
+    #[serde(default)]
+    pub set: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AcpAuthKind {
+    /// The agent signs in by itself (a browser page, a device code).
+    Agent,
+    /// Keys in environment variables.
+    EnvVar,
+    /// A command to run in a terminal.
+    Terminal,
+}
+
+/// An installed ACP agent: one account of the `acp` harness.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AcpAgentSummary {
+    /// The account's instance id: `{kind: "acp", instance}` is the provider threads use.
+    pub instance: String,
+    pub name: String,
+    pub agent: crate::AcpAgent,
+    /// The registry has a newer version (from the daily check).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_version: Option<String>,
+    /// From the last start, when there was one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<AcpAgentCapabilities>,
+    /// Why it doesn't start, in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<crate::rpc::Problem>,
+    /// The permission modes it can honor: only the ones the agent itself enforces.
+    #[serde(default)]
+    pub permission_modes: Vec<crate::PermissionMode>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct AcpAgentsListParams {
+    /// Start each agent (`initialize` only, never a session) to read what it can do now.
+    #[serde(default)]
+    pub probe: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct AcpAgentsList {
+    pub agents: Vec<AcpAgentSummary>,
+}
+method!(AcpAgentsListMethod, "acp.agents.list", Some(Scope::OrchestrationRead), AcpAgentsListParams, AcpAgentsList);
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct AcpAgentsInstallParams {
+    pub registry_id: String,
+    /// Run this program instead of installing one (an executable override), with the registry's arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    /// The account's name; the registry's name when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+// Installs software on the daemon machine, so paired devices cannot call it.
+method!(AcpAgentsInstall, "acp.agents.install", Some(Scope::AccessWrite), AcpAgentsInstallParams, AcpAgentSummary);
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct AcpAgentsAddLocalParams {
+    pub name: String,
+    pub program: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
+}
+// Runs a program of the user's choosing on the daemon machine.
+method!(AcpAgentsAddLocal, "acp.agents.add_local", Some(Scope::AccessWrite), AcpAgentsAddLocalParams, AcpAgentSummary);
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct AcpAgentsUpdateParams {
+    pub instance: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// A local command's program and arguments (registry agents keep theirs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<Vec<String>>,
+    /// Plain (non-secret) variables to set; an empty value removes one.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub env: std::collections::BTreeMap<String, String>,
+    /// Install the registry's newest version.
+    #[serde(default)]
+    pub upgrade: bool,
+}
+method!(AcpAgentsUpdate, "acp.agents.update", Some(Scope::AccessWrite), AcpAgentsUpdateParams, AcpAgentSummary);
+
+/// Keep a key for one agent in the secret store, never in chat or `settings.json`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct AcpAgentsSetSecretParams {
+    pub instance: String,
+    /// The variable (`GEMINI_API_KEY`).
+    pub name: String,
+    /// Empty removes the key.
+    pub value: String,
+}
+method!(AcpAgentsSetSecret, "acp.agents.set_secret", Some(Scope::AccessWrite), AcpAgentsSetSecretParams, AcpAgentSummary);
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct AcpAgentsRemoveParams {
+    pub instance: String,
+}
+method!(AcpAgentsRemove, "acp.agents.remove", Some(Scope::AccessWrite), AcpAgentsRemoveParams, Empty);
+
 /// What agents learned about using one app, shown to later sessions the first
 /// time they use it. Stored as Markdown under `<data dir>/computer-notes/`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -6110,6 +6338,13 @@ registry!(
     ComputerSetup,
     CursorStatusGet,
     CursorSetup,
+    AcpRegistryListMethod,
+    AcpAgentsListMethod,
+    AcpAgentsInstall,
+    AcpAgentsAddLocal,
+    AcpAgentsUpdate,
+    AcpAgentsSetSecret,
+    AcpAgentsRemove,
     ComputerFrameGet,
     ComputerNotesList,
     ComputerNoteSet,

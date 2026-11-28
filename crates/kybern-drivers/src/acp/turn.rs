@@ -134,7 +134,7 @@ pub(crate) struct Watch<'a> {
     /// Fail a prompt whose agent says nothing (and runs no tool, and asks nothing) for this long.
     pub(crate) inactivity: Option<Duration>,
     /// The turn's end when the agent went silent.
-    pub(crate) silent: fn() -> DriverEvent,
+    pub(crate) silent: &'a (dyn Fn() -> DriverEvent + Sync),
     /// The turn starts held: a reply the agent started by itself, ended by this event once it closes.
     pub(crate) held: Option<DriverEvent>,
 }
@@ -546,7 +546,7 @@ mod tests {
     }
 
     fn watch(activity: &std::sync::Mutex<Activity>, inactivity: Option<Duration>, held: Option<DriverEvent>) -> Option<Watch<'_>> {
-        Some(Watch { activity, holds: true, inactivity, silent, held })
+        Some(Watch { activity, holds: true, inactivity, silent: &silent, held })
     }
 
     #[tokio::test(start_paused = true)]

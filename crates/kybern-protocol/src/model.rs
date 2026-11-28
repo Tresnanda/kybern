@@ -42,9 +42,17 @@ pub enum ProviderKind {
     Cursor,
     Antigravity,
     GrokBuild,
+    // Any agent that speaks the Agent Client Protocol: one from the ACP registry or a local command.
+    // Each account of this kind is one agent (`ProviderAccount::acp`). Not in `ProviderKind::ALL`:
+    // daemons before 0.28 can't read it, so nothing that loops over the native harnesses (and much of
+    // that reaches other machines) ever names it. Daemons that take it list `acp.agents.v1`. A plain
+    // comment, not a doc comment, so the schema keeps one string enum.
+    Acp,
 }
 
 impl ProviderKind {
+    /// The native harnesses, each with its own driver and binary. [`ProviderKind::Acp`] is left out on
+    /// purpose (see there); [`ProviderKind::EVERY`] has it too.
     pub const ALL: [ProviderKind; 8] = [
         ProviderKind::ClaudeCode,
         ProviderKind::Codex,
@@ -54,6 +62,19 @@ impl ProviderKind {
         ProviderKind::Cursor,
         ProviderKind::Antigravity,
         ProviderKind::GrokBuild,
+    ];
+
+    /// Every kind this daemon can run: the native harnesses and ACP agents.
+    pub const EVERY: [ProviderKind; 9] = [
+        ProviderKind::ClaudeCode,
+        ProviderKind::Codex,
+        ProviderKind::Opencode,
+        ProviderKind::Pi,
+        ProviderKind::Omp,
+        ProviderKind::Cursor,
+        ProviderKind::Antigravity,
+        ProviderKind::GrokBuild,
+        ProviderKind::Acp,
     ];
 
     /// Every harness name and `null`: the `enum` of an agent tool's optional `provider` parameter.
@@ -74,6 +95,7 @@ impl ProviderKind {
             ProviderKind::Cursor => "cursor",
             ProviderKind::Antigravity => "antigravity",
             ProviderKind::GrokBuild => "grok-build",
+            ProviderKind::Acp => "acp",
         }
     }
 
@@ -87,6 +109,7 @@ impl ProviderKind {
             ProviderKind::Cursor => "Cursor",
             ProviderKind::Antigravity => "Antigravity",
             ProviderKind::GrokBuild => "Grok Build",
+            ProviderKind::Acp => "ACP agents",
         }
     }
 
@@ -101,6 +124,8 @@ impl ProviderKind {
             ProviderKind::Cursor => "agent",
             ProviderKind::Antigravity => "agy",
             ProviderKind::GrokBuild => "grok",
+            // Each ACP agent names its own program; there is none to look up.
+            ProviderKind::Acp => "",
         }
     }
 }
@@ -114,7 +139,7 @@ impl std::fmt::Display for ProviderKind {
 impl std::str::FromStr for ProviderKind {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        ProviderKind::ALL.into_iter().find(|p| p.as_str() == s).ok_or_else(|| format!("unknown provider: {s}"))
+        ProviderKind::EVERY.into_iter().find(|p| p.as_str() == s).ok_or_else(|| format!("unknown provider: {s}"))
     }
 }
 
@@ -144,6 +169,42 @@ pub struct ProviderAccount {
     pub email: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
+    /// The agent this account runs, for an account of [`ProviderKind::Acp`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp: Option<AcpAgent>,
+}
+
+/// One ACP agent: how to start it and where it came from. Arguments are passed as they are, one each,
+/// with no shell in between.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AcpAgent {
+    pub source: AcpAgentSource,
+    /// The ACP registry's id (`goose`, `gemini`), for an agent installed from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry_id: Option<String>,
+    /// The registry version installed (exact).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// The program to run: an absolute path, or a name looked up on `PATH` for a local command.
+    pub program: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    /// The agent's environment. A secret's value is a `kybern-secret:` reference, resolved only at start.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+}
+
+/// Where an ACP agent's program comes from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AcpAgentSource {
+    /// Installed by Kybern from the registry, at an exact version.
+    Registry,
+    /// A registry agent run from a program the user installed themselves, with the registry's arguments.
+    Override,
+    /// A command the user typed in.
+    #[default]
+    Local,
 }
 
 /// The target of the next message, separate from the admitted live session.
@@ -3907,6 +3968,21 @@ mod orchestration_tests {
         for kind in ProviderKind::ALL {
             assert_eq!(kind.as_str().parse::<ProviderKind>().unwrap(), kind);
         }
+    }
+
+    #[test]
+    fn acp_parses_but_stays_out_of_the_native_list() {
+        // Older daemons can't read `acp`: everything that loops over the native harnesses (and much
+        // of it reaches other machines) must never name it.
+        assert!(!ProviderKind::ALL.contains(&ProviderKind::Acp));
+        assert_eq!(ProviderKind::EVERY.last(), Some(&ProviderKind::Acp));
+        assert_eq!(ProviderKind::EVERY[..ProviderKind::ALL.len()], ProviderKind::ALL);
+        assert_eq!("acp".parse::<ProviderKind>(), Ok(ProviderKind::Acp));
+        assert_eq!(serde_json::to_value(ProviderKind::Acp).unwrap(), "acp");
+        assert!(!ProviderKind::json_enum_or_null().as_array().unwrap().contains(&"acp".into()));
+        // An account saved before ACP agents reads as before.
+        let plain: ProviderAccount = serde_json::from_str(r#"{"name":"Work","directory":"/a"}"#).unwrap();
+        assert_eq!(plain.acp, None);
     }
 
     #[test]

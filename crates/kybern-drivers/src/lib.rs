@@ -7,6 +7,7 @@
 
 pub mod account_auth;
 mod acp;
+pub mod acp_agent;
 pub mod antigravity;
 pub mod binary;
 pub mod coordinator_mcp;

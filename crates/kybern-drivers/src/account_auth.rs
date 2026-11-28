@@ -57,6 +57,8 @@ pub async fn identity(kind: ProviderKind, context: &ProbeContext) -> (AccountSta
         ProviderKind::Pi => pi_identity(context),
         ProviderKind::Antigravity => antigravity_identity(context).await,
         ProviderKind::GrokBuild => grok_identity(context),
+        // An ACP agent says nothing about who is signed in; a failed start says it needs a sign-in.
+        ProviderKind::Acp => (AccountStatus::Unknown, None),
     }
 }
 

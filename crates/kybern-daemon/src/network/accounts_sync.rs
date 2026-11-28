@@ -239,10 +239,15 @@ pub fn publish_holdings(state: &AppState, accounts: &[AccountSummary]) {
     let mut holdings = MachineHoldings {
         premigration: crate::accounts_shared::premigration(&state.store),
         installed: Some(installed_here(state)),
-        threads: state.store.thread_provider_kinds().ok(),
+        // Never ACP agents: daemons before 0.28 can't read the `acp` kind, and one they can't read fails the whole set.
+        threads: state
+            .store
+            .thread_provider_kinds()
+            .ok()
+            .map(|kinds| kinds.into_iter().filter(|kind| *kind != ProviderKind::Acp).collect()),
         ..Default::default()
     };
-    for summary in accounts {
+    for summary in accounts.iter().filter(|summary| summary.provider.kind != ProviderKind::Acp) {
         // A harness that isn't installed has nothing to say about its terminal login.
         if summary.terminal && summary.status == AccountStatus::Unknown {
             continue;
@@ -510,6 +515,35 @@ mod tests {
         // An older daemon says nothing: other machines read its terminal logins instead.
         let older: MachineHoldings = serde_json::from_str(r#"{"accounts":[]}"#).unwrap();
         assert!(older.installed.is_none() && older.threads.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn holdings_never_name_acp_agents_which_older_peers_cannot_read() {
+        let root = std::env::temp_dir().join(format!("kybern-holdings-acp-{}", uuid::Uuid::now_v7()));
+        let paths = crate::config::Paths::resolve(Some(root.join("data"))).unwrap();
+        let state = AppState::initialize(&paths).unwrap();
+        let acp = AccountSummary {
+            provider: kybern_protocol::ProviderInstance { kind: ProviderKind::Acp, instance: "goose".into() },
+            name: "Goose".into(),
+            color: None,
+            identity: None,
+            status: AccountStatus::SignedIn,
+            is_default: false,
+            projects: vec![],
+            directory: None,
+            managed: true,
+            can_sign_out: false,
+            broker: None,
+            key: None,
+            terminal: false,
+        };
+        publish_holdings(&state, &[acp]);
+        let text = serde_json::to_string(&own_holdings(&state)).unwrap();
+        assert!(!text.contains("\"acp\""), "{text}");
+        // What a daemon before ACP agents parses: every kind it knows, or it drops the machine's whole set.
+        let older: MachineHoldings = serde_json::from_str(&text).unwrap();
+        assert!(older.accounts.is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 

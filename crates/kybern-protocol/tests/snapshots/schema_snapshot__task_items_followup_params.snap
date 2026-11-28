@@ -482,7 +482,8 @@ expression: schema_for!(TaskItemsFollowupParams)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build"
+        "grok-build",
+        "acp"
       ]
     },
     "DelegationRole": {

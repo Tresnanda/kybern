@@ -45,6 +45,9 @@ expression: schema_for!(Settings)
     "providers": {
       "type": "object",
       "properties": {
+        "acp": {
+          "$ref": "#/$defs/ProviderSettings"
+        },
         "antigravity": {
           "$ref": "#/$defs/ProviderSettings"
         },
@@ -149,6 +152,12 @@ expression: schema_for!(Settings)
       "description": "MCP servers the Coordinator may use, by harness. Local to this machine; off by default.",
       "type": "object",
       "properties": {
+        "acp": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "antigravity": {
           "type": "array",
           "items": {
@@ -267,7 +276,8 @@ expression: schema_for!(Settings)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build"
+        "grok-build",
+        "acp"
       ]
     },
     "PermissionMode": {
@@ -384,11 +394,86 @@ expression: schema_for!(Settings)
             "string",
             "null"
           ]
+        },
+        "acp": {
+          "description": "The agent this account runs, for an account of [`ProviderKind::Acp`].",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AcpAgent"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "name",
         "directory"
+      ]
+    },
+    "AcpAgent": {
+      "description": "One ACP agent: how to start it and where it came from. Arguments are passed as they are, one each,\nwith no shell in between.",
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/AcpAgentSource"
+        },
+        "registry_id": {
+          "description": "The ACP registry's id (`goose`, `gemini`), for an agent installed from it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "The registry version installed (exact).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "program": {
+          "description": "The program to run: an absolute path, or a name looked up on `PATH` for a local command.",
+          "type": "string"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env": {
+          "description": "The agent's environment. A secret's value is a `kybern-secret:` reference, resolved only at start.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "source",
+        "program"
+      ]
+    },
+    "AcpAgentSource": {
+      "description": "Where an ACP agent's program comes from.",
+      "oneOf": [
+        {
+          "description": "Installed by Kybern from the registry, at an exact version.",
+          "type": "string",
+          "const": "registry"
+        },
+        {
+          "description": "A registry agent run from a program the user installed themselves, with the registry's arguments.",
+          "type": "string",
+          "const": "override"
+        },
+        {
+          "description": "A command the user typed in.",
+          "type": "string",
+          "const": "local"
+        }
       ]
     },
     "IdleCompaction": {
@@ -766,6 +851,11 @@ expression: schema_for!(Settings)
           "description": "Context size at which each harness compacts on its own\n(100 000..=1 000 000 tokens). A harness absent here keeps its default.",
           "type": "object",
           "properties": {
+            "acp": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
             "antigravity": {
               "type": "integer",
               "format": "uint64",
@@ -836,6 +926,9 @@ expression: schema_for!(Settings)
           "description": "The one default account of each harness, for every machine.",
           "type": "object",
           "properties": {
+            "acp": {
+              "type": "string"
+            },
             "antigravity": {
               "type": "string"
             },
@@ -869,6 +962,9 @@ expression: schema_for!(Settings)
           "additionalProperties": {
             "type": "object",
             "properties": {
+              "acp": {
+                "type": "string"
+              },
               "antigravity": {
                 "type": "string"
               },

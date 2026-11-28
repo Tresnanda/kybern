@@ -146,7 +146,8 @@ expression: schema_for!(Schedule)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build"
+        "grok-build",
+        "acp"
       ]
     },
     "PermissionMode": {
