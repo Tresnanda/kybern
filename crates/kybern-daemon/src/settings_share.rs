@@ -237,10 +237,10 @@ pub fn note_local_change(store: &Store, before: &Settings, after: &Settings) {
 pub fn apply_patch(state: &AppState, patch: SettingsPatch) -> PeerSettingsPatchResult {
     let mut result = PeerSettingsPatchResult::default();
     let shared: BTreeSet<String> = shared_paths().into_iter().collect();
-    let current = state.settings.get();
-    let mut next = current.clone();
     let mut previous: Vec<(String, Option<Recorded>)> = Vec::new();
-    {
+    // Against the settings saved at this moment, so a local write since the patch arrived is never undone (#378).
+    let saved = state.settings.update(|current| {
+        let mut next = current.clone();
         let _held = registers();
         observe_locked(&state.store, &patch.stamp);
         for (path, value) in &patch.fields {
@@ -267,18 +267,17 @@ pub fn apply_patch(state: &AppState, patch: SettingsPatch) -> PeerSettingsPatchR
             // Recorded before the write, so the write's own `note_local_change` leaves the stamp alone.
             write_recorded(&state.store, path, Some(&Recorded { stamp: patch.stamp.clone(), value: get_shared(&next, path) }));
             previous.push((path.clone(), recorded));
-            if get_shared(&current, path) == get_shared(&next, path) {
+            if get_shared(current, path) == get_shared(&next, path) {
                 result.unchanged.push(path.clone());
             } else {
                 result.applied.push(path.clone());
             }
         }
-    }
-    if result.applied.is_empty() {
-        return result;
-    }
-    match state.settings.set(next) {
-        Ok(_) => state.orchestrator.usage().settings_changed(),
+        (!result.applied.is_empty()).then_some((next, ()))
+    });
+    match saved {
+        Ok(Some(_)) => state.orchestrator.usage().settings_changed(),
+        Ok(None) => {}
         Err(error) => {
             let _held = registers();
             for (path, recorded) in previous {

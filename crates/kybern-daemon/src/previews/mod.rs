@@ -556,12 +556,14 @@ pub fn thread_roots(store: &kybern_store::Store, thread: &kybern_protocol::Threa
 
 /// Persist a folder grant (canonical) in `settings.json`. Idempotent.
 pub fn persist_grant(settings: &crate::settings::SettingsStore, folder: &Path) -> anyhow::Result<()> {
-    let mut current = settings.get();
     let value = folder.to_string_lossy().into_owned();
-    if !current.preview_allowed_folders.contains(&value) {
-        current.preview_allowed_folders.push(value);
-        settings.set(current)?;
-    }
+    settings.update(|current| {
+        (!current.preview_allowed_folders.contains(&value)).then(|| {
+            let mut next = current.clone();
+            next.preview_allowed_folders.push(value);
+            (next, ())
+        })
+    })?;
     Ok(())
 }
 

@@ -212,11 +212,13 @@ pub async fn exposure(state: &crate::state::AppState) -> kybern_protocol::method
 pub async fn set_exposure(state: &crate::state::AppState, tailscale: bool) -> Result<kybern_protocol::methods::Exposure> {
     let primary = (*state.listen_addr.read().unwrap()).ok_or_else(|| anyhow!("The daemon is still starting"))?;
     state.exposure.set_tailscale(primary, tailscale).await?;
-    let mut settings = state.settings.get();
-    if settings.access.tailscale != tailscale {
-        settings.access.tailscale = tailscale;
-        state.settings.set(settings)?;
-    }
+    state.settings.update(|current| {
+        (current.access.tailscale != tailscale).then(|| {
+            let mut next = current.clone();
+            next.access.tailscale = tailscale;
+            (next, ())
+        })
+    })?;
     Ok(state.exposure.status(primary).await)
 }
 

@@ -461,19 +461,19 @@ impl SecretStore {
     /// was removed from its network, §2.5). Returns how many secrets were deleted and how many env entries were
     /// removed from `settings`, which the caller saves.
     pub fn forget_pushed(&self, settings: &mut Settings) -> Result<(usize, usize)> {
+        let deleted = self.delete_pushed()?;
+        Ok((deleted.len(), unwire(settings, &deleted)))
+    }
+
+    /// Delete every secret another member pushed; returns their names (see [`unwire`]).
+    pub fn delete_pushed(&self) -> Result<BTreeSet<String>> {
         let mut deleted = BTreeSet::new();
         for info in self.list()? {
             if matches!(info.source, SecretSource::Pushed(_)) && self.delete(&info.name)? {
                 deleted.insert(info.name);
             }
         }
-        let mut unwired = 0;
-        for provider in settings.providers.values_mut() {
-            let before = provider.env.len();
-            provider.env.retain(|_, value| parse_reference(value).is_none_or(|name| !deleted.contains(name)));
-            unwired += before - provider.env.len();
-        }
-        Ok((deleted.len(), unwired))
+        Ok(deleted)
     }
 
     // ---- settings.json migration ----
@@ -597,6 +597,17 @@ static CURRENT: RwLock<Option<SecretStore>> = RwLock::new(None);
 /// This daemon's secret store, for pushing a key to another machine and taking one pushed to this one.
 /// Opened over the daemon's own database and data key, not the process-wide handle, which several
 /// daemons in one test process would share.
+/// Remove the provider env entries that point at one of the `deleted` secrets; returns how many were removed.
+pub fn unwire(settings: &mut Settings, deleted: &BTreeSet<String>) -> usize {
+    let mut unwired = 0;
+    for provider in settings.providers.values_mut() {
+        let before = provider.env.len();
+        provider.env.retain(|_, value| parse_reference(value).is_none_or(|name| !deleted.contains(name)));
+        unwired += before - provider.env.len();
+    }
+    unwired
+}
+
 pub fn store_of(state: &crate::state::AppState) -> Result<SecretStore> {
     SecretStore::open(state.store.clone(), &state.paths.root.join(keys::NETWORK_DIR))
 }

@@ -431,9 +431,13 @@ pub async fn run(state: AppState) {
 
 /// `network.keep_reachable.set`: save the setting and register or remove the item before answering.
 pub async fn set_enabled(state: &AppState, enabled: bool) -> Result<()> {
-    let mut settings = state.settings.get();
-    settings.network.keep_reachable = enabled;
-    state.settings.set(settings)?;
+    state.settings.update(|current| {
+        (current.network.keep_reachable != enabled).then(|| {
+            let mut next = current.clone();
+            next.network.keep_reachable = enabled;
+            (next, ())
+        })
+    })?;
     state.login_service.reconcile(state, true).await;
     Ok(())
 }

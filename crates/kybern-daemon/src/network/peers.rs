@@ -1542,8 +1542,14 @@ pub async fn run(state: AppState) {
 /// One pass of the worker. Returns when the next scheduled retry is due.
 pub async fn pass(state: &AppState) -> Option<Duration> {
     let network = &state.network;
-    let enabled = state.settings.get().network.enabled;
-    network.set_enabled(enabled);
+    // Read and applied under the switch's own lock: a read from before `network.set_enabled` saved "off" must not
+    // turn the flag back on after that call set it.
+    let enabled = {
+        let _guard = network.enabled_change.lock().await;
+        let enabled = state.settings.get().network.enabled;
+        network.set_enabled(enabled);
+        enabled
+    };
     crate::exposure::apply_network(state, enabled).await;
     let membership = network.membership()?;
     if !enabled {

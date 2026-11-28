@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use anyhow::{Context, Result};
 use kybern_protocol::Settings;
 use kybern_store::Store;
+use serde_json::Value;
 
 #[derive(Clone)]
 pub struct SettingsStore {
@@ -57,6 +58,9 @@ impl SettingsStore {
         self.changed.subscribe()
     }
 
+    /// Tests only: a plain save of a document read earlier could undo a write made since (#378). Production
+    /// writers use [`SettingsStore::update`], and client documents go through [`SettingsStore::replace`].
+    #[cfg(test)]
     pub fn set(&self, settings: Settings) -> Result<Settings> {
         let _writer = self.writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         self.write(settings, AccountChoice::Shared)
@@ -81,16 +85,19 @@ impl SettingsStore {
         Ok(Some((self.write(next, choice)?, out)))
     }
 
-    /// Save a whole document a client sent, against the `base` it was edited from (#378). Account fields the
-    /// client left as they were in `base` keep their current value, so a default, name or account that arrived
-    /// from another machine (or another writer) since the client read the settings is never undone. Without a
-    /// `base` (an older client) the document is saved as sent.
+    /// Save a whole document a client sent, against the `base` it was edited from (#378). Every value the client
+    /// left as it was in `base` keeps its current value, so a default, name, account or network value that
+    /// arrived from another machine (or another writer) since the client read the settings is never undone
+    /// ([`merge_document`]). Without a `base` (an older client, `kybern settings set`) the document is saved as
+    /// sent. Either way the values that have their own RPC keep what is saved ([`keep_owned_fields`]).
     pub fn replace(&self, client: Settings, base: Option<&Settings>) -> Result<Settings> {
         let _writer = self.writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let next = match base {
-            Some(base) => merge_account_fields(&self.get(), base, client),
+        let current = self.get();
+        let mut next = match base {
+            Some(base) => merge_document(&current, base, client)?,
             None => client,
         };
+        keep_owned_fields(&current, &mut next);
         self.write(next, AccountChoice::Shared)
     }
 
@@ -159,52 +166,52 @@ pub enum AccountChoice {
     LocalOnly,
 }
 
-/// `client` with its account fields three-way merged against `base` and `current`: an entry the client
-/// changed relative to `base` is the client's, any other is `current`'s. The fields are the shared account
-/// values (`accounts_shared`: each default, profile, project and offer answer) and each harness's accounts,
-/// default account and project accounts. Everything else is the client's, as before.
-pub fn merge_account_fields(current: &Settings, base: &Settings, mut client: Settings) -> Settings {
-    use std::collections::{BTreeMap, BTreeSet};
-    fn merge_map<K: Ord + Clone, V: PartialEq + Clone>(
-        current: &BTreeMap<K, V>,
-        base: &BTreeMap<K, V>,
-        client: &BTreeMap<K, V>,
-    ) -> BTreeMap<K, V> {
-        let keys: BTreeSet<&K> = current.keys().chain(base.keys()).chain(client.keys()).collect();
-        keys.into_iter()
-            .filter_map(|key| {
-                let theirs = client.get(key);
-                let chosen = if theirs != base.get(key) { theirs } else { current.get(key) };
-                chosen.map(|value| (key.clone(), value.clone()))
-            })
-            .collect()
+/// `client` three-way merged against `base` (what the client read) and `current` (what is saved now), leaf by
+/// leaf on the JSON document: objects recurse, arrays and scalars are leaves. A value the client left as it was in
+/// `base` is `current`'s; one it changed is the client's, also when `current` changed it too. A key the client
+/// removed is removed, unless `current` changed it meanwhile.
+pub fn merge_document(current: &Settings, base: &Settings, client: Settings) -> Result<Settings> {
+    let current = serde_json::to_value(current)?;
+    let base = serde_json::to_value(base)?;
+    let client = serde_json::to_value(client)?;
+    let merged = merge_value(Some(&current), Some(&base), Some(client)).unwrap_or_default();
+    serde_json::from_value(merged).context("merge the settings with the saved ones")
+}
+
+fn merge_value(current: Option<&Value>, base: Option<&Value>, client: Option<Value>) -> Option<Value> {
+    if client.as_ref() == base {
+        return current.cloned();
     }
-    let shared = &mut client.accounts_shared;
-    shared.defaults = merge_map(&current.accounts_shared.defaults, &base.accounts_shared.defaults, &shared.defaults);
-    shared.profiles = merge_map(&current.accounts_shared.profiles, &base.accounts_shared.profiles, &shared.profiles);
-    shared.projects = merge_map(&current.accounts_shared.projects, &base.accounts_shared.projects, &shared.projects);
-    shared.offers = merge_map(&current.accounts_shared.offers, &base.accounts_shared.offers, &shared.offers);
-    let kinds: BTreeSet<kybern_protocol::ProviderKind> =
-        current.providers.keys().chain(base.providers.keys()).chain(client.providers.keys()).copied().collect();
-    let empty = kybern_protocol::ProviderSettings::default();
-    for kind in kinds {
-        let now = current.providers.get(&kind).unwrap_or(&empty);
-        let was = base.providers.get(&kind).unwrap_or(&empty);
-        // A harness the client's document doesn't have (set up since it read the settings) keeps its settings.
-        let sent = client.providers.get(&kind);
-        let mut theirs = sent.cloned().unwrap_or_else(|| now.clone());
-        let accounts = merge_map(&now.accounts, &was.accounts, &theirs.accounts);
-        let projects = merge_map(&now.project_accounts, &was.project_accounts, &theirs.project_accounts);
-        let default =
-            if theirs.default_account != was.default_account { theirs.default_account.clone() } else { now.default_account.clone() };
-        theirs.accounts = accounts;
-        theirs.project_accounts = projects;
-        theirs.default_account = default;
-        if sent != Some(&theirs) && (sent.is_some() || theirs != empty) {
-            client.providers.insert(kind, theirs);
+    match (client, base, current) {
+        (None, _, current) => (current != base).then(|| current.cloned()).flatten(),
+        (Some(Value::Object(mut client)), Some(Value::Object(base)), Some(Value::Object(current))) => {
+            let mut keys: Vec<String> = client.keys().cloned().collect();
+            for key in base.keys().chain(current.keys()) {
+                if !keys.contains(key) {
+                    keys.push(key.clone());
+                }
+            }
+            let merged = keys
+                .into_iter()
+                .filter_map(|key| {
+                    let theirs = client.remove(&key);
+                    merge_value(current.get(&key), base.get(&key), theirs).map(|value| (key, value))
+                })
+                .collect();
+            Some(Value::Object(merged))
         }
+        (client, _, _) => client,
     }
-    client
+}
+
+/// Values with their own RPC (`network.set_enabled`, `network.keep_reachable.set`, `access.exposure.set`) that
+/// a whole-document save never changes: those RPCs act on them (listeners, login items, sessions), a plain save
+/// would only flip the saved value behind their back.
+fn keep_owned_fields(current: &Settings, next: &mut Settings) {
+    next.network.enabled = current.network.enabled;
+    next.network.configured = current.network.configured;
+    next.network.keep_reachable = current.network.keep_reachable;
+    next.access.tailscale = current.access.tailscale;
 }
 
 /// Delegation limits must stay in the ranges the settings screen offers.
@@ -404,6 +411,117 @@ mod replace_tests {
         let stale = base.clone();
         let saved = store.replace(stale, None).unwrap();
         assert!(saved.providers[&ProviderKind::ClaudeCode].accounts.contains_key("n1"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// #378 beyond accounts: any value a stale client didn't touch keeps what was saved meanwhile, and what the
+    /// client did change is the client's, also when the saved value changed too.
+    #[test]
+    fn a_stale_document_keeps_newer_values_and_the_clients_edit_wins_a_conflict() {
+        let dir = std::env::temp_dir().join(format!("kybern-settings-merge-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SettingsStore::load(&dir.join("settings.json")).unwrap();
+        let base = store.get();
+        store
+            .update(|current| {
+                let mut next = current.clone();
+                next.network.keep_network_data = !current.network.keep_network_data;
+                next.network.port = 4321;
+                next.preview_allowed_folders.push("/granted/meanwhile".into());
+                next.computer_use.always_allowed_apps.push("Calculator".into());
+                next.notifications = !current.notifications;
+                Some((next, ()))
+            })
+            .unwrap();
+        let mut client = base.clone();
+        client.generate_titles = !base.generate_titles;
+        client.notifications = base.notifications; // unchanged by the client: the saved value stays
+        let saved = store.replace(client.clone(), Some(&base)).unwrap();
+        assert_eq!(saved.generate_titles, client.generate_titles, "the client's own change lands");
+        assert_eq!(saved.network.keep_network_data, !base.network.keep_network_data, "a newer network value stays");
+        assert_eq!(saved.network.port, 4321);
+        assert_eq!(saved.preview_allowed_folders, vec!["/granted/meanwhile".to_string()], "a grant made meanwhile stays");
+        assert_eq!(saved.computer_use.always_allowed_apps, vec!["Calculator".to_string()]);
+        assert_eq!(saved.notifications, !base.notifications);
+
+        // Both changed the same value: the client's edit wins.
+        let base = store.get();
+        store
+            .update(|current| {
+                let mut next = current.clone();
+                next.network.port = 5555;
+                Some((next, ()))
+            })
+            .unwrap();
+        let mut client = base.clone();
+        client.network.port = 6666;
+        assert_eq!(store.replace(client, Some(&base)).unwrap().network.port, 6666);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The switches with their own RPC never change through a whole-document save, with or without a base.
+    #[test]
+    fn a_whole_document_save_never_flips_the_switches_that_have_their_own_rpc() {
+        let dir = std::env::temp_dir().join(format!("kybern-settings-owned-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SettingsStore::load(&dir.join("settings.json")).unwrap();
+        let base = store.get();
+        // `network.set_enabled`, `network.keep_reachable.set` and `access.exposure.set` saved new values...
+        store
+            .update(|current| {
+                let mut next = current.clone();
+                next.network.enabled = true;
+                next.network.configured = true;
+                next.network.keep_reachable = !current.network.keep_reachable;
+                next.access.tailscale = true;
+                Some((next, ()))
+            })
+            .unwrap();
+        let owned = |s: &Settings| (s.network.enabled, s.network.configured, s.network.keep_reachable, s.access.tailscale);
+        let expected = owned(&store.get());
+        // ...a stale document (an older client, `kybern settings set`) sends the old ones, or flips them itself.
+        let mut flipped = base.clone();
+        flipped.network.enabled = false;
+        flipped.network.keep_reachable = !expected.2;
+        flipped.access.tailscale = false;
+        for (client, base) in [(base.clone(), None), (base.clone(), Some(&base)), (flipped, Some(&base))] {
+            assert_eq!(owned(&store.replace(client, base).unwrap()), expected);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The background writers read and save under the settings lock: concurrent ones never drop each other's change.
+    #[test]
+    fn concurrent_writers_never_lose_a_change() {
+        let dir = std::env::temp_dir().join(format!("kybern-settings-race-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SettingsStore::load(&dir.join("settings.json")).unwrap();
+        let start = Arc::new(std::sync::Barrier::new(16));
+        let writers: Vec<_> = (0..16)
+            .map(|n| {
+                let (store, start) = (store.clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    if n % 2 == 0 {
+                        crate::previews::persist_grant(&store, Path::new(&format!("/grant/{n}"))).unwrap();
+                    } else {
+                        // A client save, edited from a document read before every other write.
+                        let base = Settings::default();
+                        let mut client = base.clone();
+                        client.computer_use.always_allowed_apps = vec![format!("app{n}")];
+                        store.replace(client, Some(&base)).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().unwrap();
+        }
+        let saved = store.get();
+        let grants: Vec<String> = (0..16).step_by(2).map(|n| format!("/grant/{n}")).collect();
+        for grant in &grants {
+            assert!(saved.preview_allowed_folders.contains(grant), "{grant} was lost: {:?}", saved.preview_allowed_folders);
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
