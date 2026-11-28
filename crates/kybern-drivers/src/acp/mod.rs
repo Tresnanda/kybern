@@ -421,6 +421,8 @@ struct Shared {
     activity: std::sync::Mutex<turn::Activity>,
     /// Rings when the agent starts a reply by itself.
     woke: tokio::sync::Notify,
+    /// The agent's process while it runs (0: not started, or gone).
+    pid: std::sync::atomic::AtomicU32,
 }
 
 impl Shared {
@@ -433,6 +435,7 @@ impl Shared {
             config: std::sync::Mutex::new(Config::default()),
             activity: std::sync::Mutex::new(turn::Activity::new()),
             woke: tokio::sync::Notify::new(),
+            pid: std::sync::atomic::AtomicU32::new(0),
         }
     }
 
@@ -677,7 +680,17 @@ impl<F: AcpFlavor> Connection<F> {
                 return Err(DriverError::Protocol(message));
             }
         };
-        let _tree = crate::process_tree::ProcessTree::new(child.id().expect("spawned ACP agent"));
+        let pid = child.id().expect("spawned ACP agent");
+        let _tree = crate::process_tree::ProcessTree::new(pid);
+        shared.pid.store(pid, std::sync::atomic::Ordering::Relaxed);
+        // Cleared however the connection ends: the process is killed with it.
+        struct Gone<'a>(&'a std::sync::atomic::AtomicU32);
+        impl Drop for Gone<'_> {
+            fn drop(&mut self) {
+                self.0.store(0, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        let _gone = Gone(&shared.pid);
         let stdin = child.stdin.take().ok_or_else(|| DriverError::Protocol("no stdin".into()))?;
         let stdout = child.stdout.take().ok_or_else(|| DriverError::Protocol("no stdout".into()))?;
         let mut stderr_closed = stderr_closed_tx.subscribe();
@@ -1308,6 +1321,10 @@ impl<F: AcpFlavor> AgentSession for Handle<F> {
         let (_, tx) = pending.remove(request_id).expect("checked above");
         let _ = tx.send(decision.clone());
         Ok(())
+    }
+
+    fn pid(&self) -> Option<u32> {
+        Some(self.shared.pid.load(std::sync::atomic::Ordering::Relaxed)).filter(|pid| *pid != 0)
     }
 
     async fn close(&self) -> Result<()> {
