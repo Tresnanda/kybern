@@ -142,6 +142,7 @@ pub async fn sweep(state: &AppState, policy: &BackgroundSettings, allow_idle_exi
     if let Err(error) = state.orchestrator.sweep_older().await {
         tracing::warn!(%error, "could not move inactive threads to Older");
     }
+    crate::settle::sweep(state).await;
 
     let activity = activity(state).await?;
     // A first-run scan or import keeps the daemon up even with no client connected.

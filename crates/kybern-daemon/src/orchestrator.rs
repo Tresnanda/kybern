@@ -62,6 +62,7 @@ mod resend;
 mod rotation;
 mod secret_request;
 mod session_clear;
+mod settle;
 mod spaces;
 mod subagent_messaging;
 mod subagents;
@@ -672,6 +673,8 @@ struct Inner {
     /// Compactions planned for idle threads ("Compact idle threads: Before the cache expires").
     idle_compactions: idle_compaction::IdleCompactions,
     older_sweeps: older::OlderSweeps,
+    /// Threads archived since the cleanup sweep last looked (`settle`).
+    settled_archives: std::sync::Mutex<Vec<ThreadId>>,
     /// Turns moving to a new session (a lost conversation, a rejected login, a poisoned Antigravity signature), so Stop ends them (`resend.rs`).
     resends: resend::Resends,
     /// Probes, waits and automatic switches for threads that ran out of limit.
@@ -1135,6 +1138,7 @@ impl Orchestrator {
                 rotation: Default::default(),
                 idle_compactions: Default::default(),
                 older_sweeps: Default::default(),
+                settled_archives: Default::default(),
                 resends: Default::default(),
                 account_switch: Default::default(),
             }),
@@ -2228,6 +2232,7 @@ impl Orchestrator {
             self.emit(thread_id, None, EventPayload::ThreadArchived)?;
             self.subagents_archive_below(thread_id)?;
             self.inner.idle_compactions.cancel(thread_id);
+            self.settled_archive(thread_id);
         }
         // Machines this thread ran tools on archive their inbound threads for it.
         self.archive_forwarded(thread_id);
@@ -4690,6 +4695,9 @@ impl Orchestrator {
         // Commands in the session can ask for a password through a private card.
         // Codex runs commands in a sandbox that can't reach the daemon outside
         // Full access, so it only gets the helper there.
+        // Every process the session starts carries its thread, so Kybern can find what a thread left running even
+        // after it daemonized (`settle`).
+        provider_settings.env.insert(crate::settle::THREAD_MARKER.into(), thread.id.to_string());
         let askpass_allowed = thread.provider.kind != ProviderKind::Codex || thread.permission_mode == PermissionMode::FullAccess;
         if askpass_allowed && let Some(env) = self.askpass_env(thread.id, session_instance_id) {
             provider_settings.env.extend(env);

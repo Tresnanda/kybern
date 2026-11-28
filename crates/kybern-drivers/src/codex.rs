@@ -2513,6 +2513,9 @@ fn input_items(message: &UserMessage) -> Vec<Value> {
 
 #[async_trait]
 impl AgentSession for Handle {
+    fn pid(&self) -> Option<u32> {
+        self.0.child.pid()
+    }
     async fn compact(&self) -> Result<()> {
         let thread_id = self.0.state.lock().await.thread_id.clone().ok_or_else(|| DriverError::Protocol("no Codex thread".into()))?;
         *self.0.turn_usage.lock().await = None;

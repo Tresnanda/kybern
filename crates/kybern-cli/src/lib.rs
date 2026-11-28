@@ -1,4 +1,5 @@
 mod accounts;
+mod cleanup;
 mod continue_on;
 mod coordinator;
 mod credentials;
@@ -591,6 +592,11 @@ enum Cmd {
         project: Option<String>,
         #[arg(default_value = "")]
         query: String,
+    },
+    /// What a settled thread left running, and worktree build output.
+    Cleanup {
+        #[command(subcommand)]
+        cmd: cleanup::CleanupCmd,
     },
     /// Forward ports of your other machines to this one.
     Ports {
@@ -2771,6 +2777,7 @@ pub async fn run() -> Result<()> {
             }
         },
         Cmd::Ports { cmd } => utilities::run_ports(&client, cmd, json).await?,
+        Cmd::Cleanup { cmd } => cleanup::run(&client, cmd, json).await?,
         Cmd::Files { cmd: Some(cmd), .. } => utilities::run_files(&client, cmd, json).await?,
         Cmd::Files { cmd: None, project, query } => {
             let project = project.ok_or_else(|| anyhow!("Name a project: kybern files <project> [query], or kybern files send --help"))?;

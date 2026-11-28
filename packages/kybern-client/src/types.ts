@@ -2841,6 +2841,88 @@ export interface AccessSettings {
 /** `stable` gets a version once it has shipped on `dev`; `dev` gets every `vX.Y.Z-dev.N` prerelease first. Never a downgrade. */
 export type UpdateTrack = "stable" | "dev";
 
+/** When an idle thread settles. Archiving always settles one; the end of a turn never does. */
+export type SettleAfter = "never" | "thirty_minutes" | "two_hours" | "one_day";
+
+/** The folders "Clean build output" looks for when a project names none. */
+export const DEFAULT_BUILD_OUTPUT_FOLDERS = ["target", "node_modules", ".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache", "dist", "build", "DerivedData", ".build"] as const;
+
+/** A project's cleanup when its threads settle (`Settings.thread_cleanup`). Everything is off by default. */
+export interface ThreadCleanupSettings {
+  settle_after?: SettleAfter;
+  /** Stop the processes and ports a thread started once it settles. */
+  stop_on_settle?: boolean;
+  /** Remove a thread's worktree build output when it is archived. */
+  clean_on_archive?: boolean;
+  /** Folder names to clean; empty or absent: `DEFAULT_BUILD_OUTPUT_FOLDERS`. Only git-ignored folders are removed. */
+  build_output_folders?: string[];
+}
+
+export type SettledReason = "archived" | "idle";
+/** `environment`: processes carry their thread's marker (Linux, macOS). `unavailable`: this OS can't tell (Windows). */
+export type ProcessAttribution = "environment" | "unavailable";
+
+export interface ThreadProcess {
+  pid: number;
+  name: string;
+  command?: string;
+  cwd?: string;
+  ports?: number[];
+  /** Processes below it that stop with it. */
+  children: number;
+}
+
+export interface ThreadCleanup {
+  thread_id: ThreadId;
+  settled?: SettledReason;
+  attribution: ProcessAttribution;
+  processes: ThreadProcess[];
+  /** The harness can run commands where Kybern can't see them (Codex's sandbox outside Full access). */
+  may_miss: boolean;
+}
+
+export interface CleanupThreadStopResult {
+  stopped: number[];
+  skipped?: { pid: number; reason: string }[];
+  cleanup: ThreadCleanup;
+}
+
+export interface CleanupWorktree {
+  path: string;
+  branch?: string;
+  thread_id?: ThreadId;
+  thread_title?: string;
+  settled?: SettledReason;
+}
+
+export interface BuildOutputFolder {
+  path: string;
+  bytes: number;
+}
+
+export interface CleanupWorktreeUsage {
+  path: string;
+  total_bytes: number;
+  build_output_bytes: number;
+  folders?: BuildOutputFolder[];
+  measured_at: string;
+}
+
+export type CleanSkipReason = "tracked" | "not_ignored" | "in_use" | "unchecked" | "failed";
+
+export interface CleanupWorktreeCleanResult {
+  path: string;
+  removed: BuildOutputFolder[];
+  skipped?: { path: string; reason: CleanSkipReason; detail?: string }[];
+  /** How much smaller the worktree is, measured after. */
+  freed_bytes: number;
+  /** Free space the volume gained meanwhile, when the system reports it. */
+  volume_freed_bytes?: number;
+  /** APFS snapshots can keep removed blocks in use until they expire. */
+  snapshots_may_hold?: boolean;
+  usage: CleanupWorktreeUsage;
+}
+
 export interface Settings {
   /** Account names, colours, defaults and offer answers shared by every machine. Absent from a daemon without `accounts.shared.v1`. */
   accounts_shared?: AccountsShared;
@@ -2879,6 +2961,8 @@ export interface Settings {
   compaction?: CompactionSettings;
   /** "Move inactive threads to Older". Absent from a daemon older than 0.25 (no Older group). */
   older_after?: OlderAfter;
+  /** What happens when a thread settles, by project id. Absent: everything off. */
+  thread_cleanup?: Record<string, ThreadCleanupSettings>;
 }
 
 /** How long a top-level thread goes without a turn before it moves to its project's Older group. */
@@ -5379,6 +5463,11 @@ export interface Methods {
   "ports.list": [Empty, PortsListResult];
   "ports.stop": [{ id: Uuid }, PortsListResult];
   "ports.keep": [PortsKeepParams, PortsKeepResult];
+  "cleanup.thread": [{ thread_id: ThreadId }, ThreadCleanup];
+  "cleanup.thread.stop": [{ thread_id: ThreadId; pids?: number[] }, CleanupThreadStopResult];
+  "cleanup.worktrees": [{ project_id: ProjectId }, { worktrees: CleanupWorktree[] }];
+  "cleanup.worktree.usage": [{ path: string; refresh?: boolean }, CleanupWorktreeUsage];
+  "cleanup.worktree.clean": [{ path: string }, CleanupWorktreeCleanResult];
   "clipboard.set": [ClipboardSetParams, ClipboardSetResult];
   "clipboard.get": [ClipboardGetParams, ClipboardGetResult];
   "clipboard.status": [Empty, ClipboardStatus];

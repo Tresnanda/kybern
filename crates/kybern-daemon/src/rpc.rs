@@ -539,6 +539,9 @@ async fn dispatch_part_7(state: &AppState, _ctx: &ConnectionCtx, method: &str, s
         ThreadsArchive::NAME => {
             let p: ThreadsArchiveParams = parse(params)?;
             state.orchestrator.archive_thread(p.thread_id).await.map_err(bad)?;
+            // Clean up after it now rather than at the next maintenance pass.
+            let state = state.clone();
+            tokio::spawn(async move { crate::settle::sweep(&state).await });
             ok(Empty {})
         }
         ThreadsUnarchive::NAME => {
@@ -1428,6 +1431,26 @@ async fn dispatch_part_utilities(state: &AppState, ctx: &ConnectionCtx, method: 
             ok(crate::network::ports::stop(state, p.id, &ctx.principal.label)?)
         }
         PortsKeep::NAME => ok(crate::network::ports::keep(state, parse(params)?)),
+        CleanupThread::NAME => {
+            let p: CleanupThreadParams = parse(params)?;
+            ok(crate::settle::thread_cleanup(state, p.thread_id).await.map_err(bad)?)
+        }
+        CleanupThreadStop::NAME => {
+            let p: CleanupThreadStopParams = parse(params)?;
+            ok(crate::settle::stop_thread(state, p.thread_id, &p.pids).await.map_err(bad)?)
+        }
+        CleanupWorktrees::NAME => {
+            let p: CleanupWorktreesParams = parse(params)?;
+            ok(crate::settle::worktrees(state, p.project_id).await.map_err(bad)?)
+        }
+        CleanupWorktreeUsageMethod::NAME => {
+            let p: CleanupWorktreeUsageParams = parse(params)?;
+            ok(crate::settle::usage(state, &p.path, p.refresh).await.map_err(bad)?)
+        }
+        CleanupWorktreeClean::NAME => {
+            let p: CleanupWorktreeCleanParams = parse(params)?;
+            ok(crate::settle::clean(state, &p.path).await.map_err(bad)?)
+        }
         _ => {
             *slot = Some(params);
             Err(RpcError::method_not_found(method))

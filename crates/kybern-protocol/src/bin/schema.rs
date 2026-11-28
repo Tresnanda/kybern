@@ -382,6 +382,11 @@ fn main() {
     method::<PortsForward>(&mut methods);
     method::<PortsList>(&mut methods);
     method::<PortsStop>(&mut methods);
+    method::<CleanupThread>(&mut methods);
+    method::<CleanupThreadStop>(&mut methods);
+    method::<CleanupWorktrees>(&mut methods);
+    method::<CleanupWorktreeUsageMethod>(&mut methods);
+    method::<CleanupWorktreeClean>(&mut methods);
     method::<PortsKeep>(&mut methods);
     method::<ClipboardSet>(&mut methods);
     method::<ClipboardGet>(&mut methods);

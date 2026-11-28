@@ -1551,6 +1551,9 @@ impl OpencodeSession {
 
 #[async_trait]
 impl AgentSession for Handle {
+    fn pid(&self) -> Option<u32> {
+        self.1.lock().ok()?.as_ref().map(|tree| tree.pid())
+    }
     async fn compact(&self) -> Result<()> {
         let s = &self.0;
         let session_id = s.state.lock().await.session_id.clone();

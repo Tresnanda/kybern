@@ -894,7 +894,7 @@ export function createAccountHost(sdk, emit, options = {}) {
   // keep askpass capabilities scoped even when account agents run concurrently.
   // No per-thread capability is ever written to the host's ambient environment.
   const ambient = process.env;
-  const scopedKeys = new Set(["SUDO_ASKPASS", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "GIT_ASKPASS", "GIT_TERMINAL_PROMPT", "KYBERN_ASKPASS_URL", "KYBERN_ASKPASS_TOKEN"]);
+  const scopedKeys = new Set(["SUDO_ASKPASS", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "GIT_ASKPASS", "GIT_TERMINAL_PROMPT", "KYBERN_ASKPASS_URL", "KYBERN_ASKPASS_TOKEN", "KYBERN_THREAD_ID"]);
   const env = new Proxy(ambient, {
     set(target,key,value) {
       if (scopedKeys.has(key)) {
