@@ -67,7 +67,7 @@ the same code.
 | # | Behaviour | Applies to | Covered today by |
 |---|-----------|------------|------------------|
 | 29 | Full access only on `-p` (`--dangerously-skip-permissions`); every other mode is refused wherever it is set, with the one sentence | `-p` | drivers `only_full_access_is_accepted_everywhere`; daemon `antigravity_threads_are_created_and_changed_only_in_full_access`, `switching_a_thread_to_antigravity_never_grants_it_full_access`, `delegation_to_antigravity_needs_a_full_access_parent_and_never_narrows`, `antigravity_rules::tests::only_antigravity_is_held_to_full_access` |
-| 30 | Named accounts: each has its own profile (`agy acp --gemini-dir <account>/.gemini`, the login a file there, out of the keyring) and signs in with `agy acp --login` and a pasted code; sessions need ACP, and `-p` one-shots, `/usage` and `agy models` run with the account folder as `HOME` | ACP (sessions), shared (sign-in, limits, titles) | drivers `account::tests`, `a_named_account_runs_on_its_own_profile_and_never_on_print`; daemon `a_named_antigravity_account_runs_on_its_own_profile_out_of_the_keyring`, `a_second_antigravity_account_signs_in_to_its_own_profile_with_a_pasted_code` |
+| 30 | Named accounts: each has its own profile (`agy acp --gemini-dir <account>/.gemini`, the login a file there, out of the keyring through `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`; the older `AGY_ACP_FORCE_FILE_STORAGE` and `SSH_CONNECTION` stay for agy before 1.5.19) and signs in with `agy acp --login` and a pasted code; sessions need ACP, and `-p` one-shots, `/usage` and `agy models` run with the account folder as `HOME` | ACP (sessions), shared (sign-in, limits, titles) | drivers `account::tests`, `a_named_account_runs_on_its_own_profile_and_never_on_print`; daemon `a_named_antigravity_account_runs_on_its_own_profile_out_of_the_keyring`, `a_second_antigravity_account_signs_in_to_its_own_profile_with_a_pasted_code`, `a_named_antigravity_sign_in_says_why_agy_failed_and_never_succeeds_over_the_computers_login`, e2e `named_antigravity_accounts_keep_their_logins_in_their_profiles_and_leave_the_computers_alone` |
 
 ## Titles, login, quota
 
@@ -159,3 +159,30 @@ each time the chunk arrived. agy rejects an unknown model id at `session/set_con
 model API itself was not reproduced. For one whose step lands after its text, a chunk that starts
 with `⚠` and has no error step yet is held: it is dropped if the turn then fails, and shown with
 the next text or at the end of a successful turn.
+
+### Named sign-ins never replace the computer's own login
+
+On 2026-11-28 adding a named account on a Mac replaced the Mac's own login: agy 1.5.19 no
+longer contains `AGY_ACP_FORCE_FILE_STORAGE`, and since its fix for "running `agy` over SSH on
+macOS always bypassing your existing macOS Keychain sign-in" an SSH session alone no longer keeps
+a login out of an unlocked Keychain. It saved the new login in the shared item (service `gemini`,
+account `antigravity`). Checked on 1.5.19 with a scratch profile and a fake code:
+
+- `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` is honoured on Linux and macOS: agy's log says "Using
+  file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set", and `agy models` in a
+  scratch `HOME` on the Mac is signed out although the Keychain has a login.
+- On Linux an `SSH_CONNECTION` alone still picks a file ("… because SSH session detected"), which
+  is why fedora's named accounts were safe.
+- The file is still `<profile>/antigravity-cli/antigravity-oauth-token` (1.5.19 rewrote one on a
+  token refresh), so the readers in `login.rs` are unchanged.
+- A wrong or used code prints `couldn't log in: token exchange failed: oauth2: "invalid_grant"
+  "Bad Request"` and exits 1. Only that is "That code didn't work"; any other failure shows agy's
+  line behind Show details (`Problem.subject` `antigravity_login`). Each restart prints a new link,
+  and a code works only with the newest one.
+
+As a guard, the daemon marks the computer's own login before a named sign-in (the Keychain item's
+`cdat`/`mdat` through `security find-generic-password` without `-w`, the Secret Service items'
+created/modified times, and the size and time of the token files under `HOME`) and compares it
+when agy exits. A change fails the sign-in with `antigravity_shared_login`, never success or a
+wrong code. The fake `agy` in `account_login.rs` and `accounts_e2e_tests.rs` models 1.5.19: with
+only the old variable it writes the shared store, and the guard trips.

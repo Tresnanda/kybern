@@ -486,6 +486,8 @@ enum Cmd {
     },
     /// Interrupt the running turn.
     Interrupt { thread: String },
+    /// Continue a thread waiting for its account's limit to reset now, on the same account.
+    ContinueNow { thread: String },
     /// Compact context using the harness native operation.
     Compact { thread: String },
     /// Answer a non-blocking question; provide one answer per question in order.
@@ -497,6 +499,8 @@ enum Cmd {
     },
     /// Release an idle agent process; preserve its conversation for resume.
     Release { thread: String },
+    /// Start the thread's next turn in a fresh agent session (`/clear`); the transcript stays.
+    Clear { thread: String },
     /// Inspect or control provider-owned agents and background processes.
     Tasks {
         thread: String,
@@ -2470,6 +2474,9 @@ pub async fn run() -> Result<()> {
         Cmd::Release { thread } => {
             client.call::<ThreadsRelease>(ThreadsInterruptParams { thread_id: thread.parse()? }).await?;
         }
+        Cmd::Clear { thread } => {
+            client.call::<ThreadsSessionClear>(ThreadsInterruptParams { thread_id: thread.parse()? }).await?;
+        }
         Cmd::Answer { thread, request_id, answers } => {
             client.call::<ThreadsAnswer>(ThreadsAnswerParams { thread_id: thread.parse()?, request_id, answers }).await?;
         }
@@ -2480,6 +2487,10 @@ pub async fn run() -> Result<()> {
         Cmd::Interrupt { thread } => {
             client.call::<ThreadsInterrupt>(ThreadsInterruptParams { thread_id: thread.parse()? }).await?;
             println!("interrupt sent");
+        }
+        Cmd::ContinueNow { thread } => {
+            let result = client.call::<ThreadsAccountWaitContinue>(ThreadsInterruptParams { thread_id: thread.parse()? }).await?;
+            println!("{}", if result.continued { "continuing" } else { "not waiting" });
         }
         Cmd::Tasks { thread, cmd } => {
             let thread_id = thread.parse()?;

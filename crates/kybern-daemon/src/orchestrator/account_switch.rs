@@ -12,7 +12,8 @@
 //! limit left in the window that ran out, skipping accounts at 90% or more of their weekly
 //! limit. A limited thread whose own reset time is known also waits for it and continues on its
 //! own account; the wait is kept in `account_wait:<thread>` so it survives a restart, and
-//! `threads.interrupt`, a new message or a switch cancels it.
+//! `threads.interrupt`, a new message or a switch cancels it. `threads.account_wait.continue` (Continue now)
+//! continues on the same account before the reset.
 use super::*;
 use anyhow::ensure;
 use chrono::DateTime;
@@ -459,20 +460,49 @@ impl Orchestrator {
 
     async fn resume_wait(&self, thread_id: ThreadId) -> Result<()> {
         let Some(wait) = self.take_wait(thread_id)? else { return Ok(()) };
+        let text = format!("Limit reset. Continuing on {}.", self.account_label(&wait.account));
+        self.resume_taken_wait(thread_id, wait, text).await
+    }
+
+    /// `threads.account_wait.continue`: continue a waiting thread now, on the same account, instead of at the reset.
+    /// Taking the saved wait is the one step the timer also takes, under the command lock, so only one of them
+    /// continues; the timer is stopped only after this call won it. A thread still out of limit hits the limit
+    /// again and is handled like any limited turn. Returns whether the thread was waiting.
+    pub async fn continue_account_wait_now(&self, thread_id: ThreadId) -> Result<bool> {
+        self.ensure_not_subagent(thread_id)?;
+        let Some(wait) = self.take_wait(thread_id)? else { return Ok(false) };
+        if let Some(handle) = self.inner.account_switch.waits.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&thread_id) {
+            handle.abort();
+        }
+        let name = self.account_label(&wait.account);
+        if let Err(error) = self.resume_taken_wait(thread_id, wait.clone(), format!("Continuing on {name} now.")).await {
+            // Nothing started: the thread keeps waiting for the reset, as before the tap.
+            if self.inner.store.turn_started_receipt(wait.message_id)?.is_none() && wait.until > Utc::now() {
+                let restored = {
+                    let _command = self.inner.commands.lock().map_err(|_| anyhow!("command lock poisoned"))?;
+                    let free = self.pending_wait(thread_id)?.is_none();
+                    if free {
+                        self.inner.store.meta_set(&Self::wait_key(thread_id), &serde_json::to_string(&wait)?)?;
+                    }
+                    free
+                };
+                if restored {
+                    let text = format!("{name} is out of limit. This thread continues on it when the limit resets.");
+                    self.emit(thread_id, None, EventPayload::AccountWait { until: wait.until, account: Some(wait.account.clone()), text })?;
+                    self.arm_wait(thread_id, wait);
+                }
+            }
+            return Err(error);
+        }
+        Ok(true)
+    }
+
+    async fn resume_taken_wait(&self, thread_id: ThreadId, wait: PendingWait, text: String) -> Result<()> {
         let Some(thread) = self.inner.store.thread_get(thread_id)? else { return Ok(()) };
         if thread.status == ThreadStatus::Archived || matches!(thread.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval) {
             return Ok(());
         }
-        let name = self.account_label(&wait.account);
-        self.emit(
-            thread_id,
-            None,
-            EventPayload::AccountWaitEnded {
-                account: Some(wait.account.clone()),
-                cancelled: false,
-                text: format!("Limit reset. Continuing on {name}."),
-            },
-        )?;
+        self.emit(thread_id, None, EventPayload::AccountWaitEnded { account: Some(wait.account.clone()), cancelled: false, text })?;
         self.continue_on(
             methods::ThreadsSwitchContinueParams { thread_id, provider: Some(wait.account), message_id: wait.message_id },
             Continuation::AfterWait,

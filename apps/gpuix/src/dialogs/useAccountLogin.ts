@@ -86,7 +86,9 @@ export function useAccountLogin(machine?: KybernClient | null, { openPage = true
     if (next.mode === 'paste' && submittedRef.current) {
       if (next.phase === 'signed_in') submittedRef.current = false
       // A code is single use. A wrong one restarts the attempt in the same mode. A sign-in that failed after a code
-      // that may never have arrived says nothing about the code.
+      // that may never have arrived says nothing about the code, and neither does one the daemon explains (`problem`), such as
+      // Antigravity replacing the computer's own sign-in: that one stays on screen.
+      else if (next.phase === 'failed' && next.problem) submittedRef.current = false
       else if ((next.phase === 'failed' && submittedRef.current === 'sent') || (next.error && next.phase !== 'verifying' && next.phase !== 'failed')) {
         submittedRef.current = false
         setCodeState('wrong')

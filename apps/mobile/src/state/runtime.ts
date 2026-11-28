@@ -36,6 +36,7 @@ import {
   type KeyValue,
 } from "../machines/storage";
 import { buildLists, cachedSingleLists, singleMachineLists, type ListsView } from "./machineLists";
+import { SESSION_CLEAR_FEATURE } from "../../../../packages/kybern-client/src/types";
 import type { MachineId } from "./protocol";
 import { setDraft } from "./draft";
 import { contextOf, prProblemModel, problemModel, sentenceOf, type PhoneContext, type ProblemModel } from "./problems";
@@ -479,6 +480,20 @@ export function threadMachine(threadId: string | null | undefined): MachineId | 
   return threadId ? remoteOwner(threadId) : undefined;
 }
 
+/** Whether the daemon a thread lives on lists `feature` in `daemon.info`, so a control an older daemon lacks can hide. */
+export function threadSupports(threadId: string, feature: string): boolean {
+  const machineId = threadMachine(threadId);
+  let target: KybernClient | null = client;
+  if (machineId && hub && machineId !== hub.primaryMachineId) {
+    try {
+      target = hub.clientFor(machineId);
+    } catch {
+      return false;
+    }
+  }
+  return !!target?.info?.features?.includes(feature);
+}
+
 /** How a machine's connection reads on a thread screen. */
 export interface MachineConnectionState {
   /** The machine; undefined before anything is known about the computer the phone is at. */
@@ -655,6 +670,12 @@ export function isThreadCached(threadId: string): boolean {
  *  daemons ignore the ids, so new chats there wait for `threads.create` and open its thread. */
 export function supportsOptimisticCreate() {
   return clientThreadIds(client?.info?.version);
+}
+/** True when the daemon that runs `threadId` has `/clear` (`threads.session.clear`, `session.clear.v1`). */
+export function supportsSessionClear(threadId: string) {
+  const target = hub?.routeFor({ thread_id: threadId });
+  const owner = target && hub && target !== hub.primaryMachineId ? hub.clientFor(target) : client;
+  return !!owner?.info?.features?.includes(SESSION_CLEAR_FEATURE);
 }
 /** True when the connected daemon understands group projects (0.15.0 and later). */
 export function supportsGroupProjects() {

@@ -6,7 +6,7 @@ import { PROVIDER_LABEL } from "@/lib/format"
 import type { ProviderKind } from "@/protocol"
 
 export type ThreadCommandId =
-  | "resume" | "sessions" | "compact" | "new" | "reconnect" | "stop" | "activity" | "agents" | "attach"
+  | "resume" | "sessions" | "compact" | "clear" | "new" | "reconnect" | "stop" | "activity" | "agents" | "attach"
   | "terminal" | "changes" | "files" | "environment" | "pr" | "archive" | "settings" | "usage"
 
 /** Names a harness may also define; its own short name prefixes collisions so both stay reachable. */
@@ -18,13 +18,15 @@ export type ThreadCommandSpec =
   | { kind: "local"; id: ThreadCommandId; name: ThreadCommandId; hint: string }
   | { kind: "native"; name: string; label: string; invocation: string; hint: string }
 
-export function threadCommandSpecs(options: { freeChat: boolean; canCompact: boolean; providerKind?: ProviderKind; nativeCommands: readonly NativeThreadCommand[] }): ThreadCommandSpec[] {
-  const { freeChat, canCompact, providerKind, nativeCommands } = options
+export function threadCommandSpecs(options: { freeChat: boolean; canCompact: boolean; canClear?: boolean; providerKind?: ProviderKind; nativeCommands: readonly NativeThreadCommand[] }): ThreadCommandSpec[] {
+  const { freeChat, canCompact, canClear, providerKind, nativeCommands } = options
   const local = (id: ThreadCommandId, hint: string): ThreadCommandSpec => ({ kind: "local", id, name: id, hint })
   return [
     local("resume", "Continue a saved session"),
     local("sessions", "Browse saved sessions"),
     ...(canCompact ? [local("compact", "Compact context and keep conversation history")] : []),
+    // A daemon with `session.clear.v1`; an older one has no `threads.session.clear`.
+    ...(canClear ? [local("clear", "Start a fresh agent session; the transcript stays")] : []),
     ...nativeCommandSpecs(nativeCommands, providerKind).map((command): ThreadCommandSpec => ({
       kind: "native",
       name: command.name,

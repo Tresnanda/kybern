@@ -95,8 +95,9 @@ sys.exit(2)
 "#;
 
 /// `agy`, the way the macOS one stores its login: in the shared keyring (`@KEYRING@`, a file outside every account
-/// folder) unless it is told to keep a file (`AGY_ACP_FORCE_FILE_STORAGE=1` with an `SSH_CONNECTION`), when the login
-/// goes into the profile `--gemini-dir` names. Bare `agy` is the computer's own sign-in: always the keyring.
+/// folder) unless it is told to keep a file (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, agy 1.5.19's name; the older
+/// `AGY_ACP_FORCE_FILE_STORAGE` with an `SSH_CONNECTION` no longer counts), when the login goes into the profile
+/// `--gemini-dir` names. Bare `agy` is the computer's own sign-in: always the keyring.
 const FAKE_AGY: &str = r#"#!/bin/sh
 keyring='@KEYRING@'
 email=$(cat '@ROOT@/next-email' 2>/dev/null)
@@ -108,7 +109,7 @@ acp)
   read code
   code=$(printf '%s' "$code" | tr -d '\r')
   [ "$code" = "good" ] || { echo "login cancelled"; exit 1; }
-  if [ -n "$SSH_CONNECTION" ] && [ "$AGY_ACP_FORCE_FILE_STORAGE" = "1" ]; then
+  if [ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = "1" ]; then
     mkdir -p "$3/antigravity-cli"
     printf '{"token":{"access_token":"t","expiry":"2099-01-01T00:00:00Z"},"auth_method":"oauth-personal","id_token_email":"%s"}' "$email" > "$3/antigravity-cli/antigravity-oauth-token"
   else

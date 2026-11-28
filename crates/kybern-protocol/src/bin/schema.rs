@@ -214,6 +214,8 @@ fn main() {
     method::<ThreadsCompact>(&mut methods);
     method::<ThreadsAnswer>(&mut methods);
     method::<ThreadsInterrupt>(&mut methods);
+    method::<ThreadsSessionClear>(&mut methods);
+    method::<ThreadsAccountWaitContinue>(&mut methods);
     method::<ThreadMessagesList>(&mut methods);
     method::<ThreadMessagesDeliver>(&mut methods);
     method::<ThreadMessagesDismiss>(&mut methods);

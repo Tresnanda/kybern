@@ -26,7 +26,7 @@ mod stream;
 pub(crate) mod tools;
 mod usage;
 
-pub use login::{LoginRead, StoredLogin, parse_login, read_login, read_login_state};
+pub use login::{LoginRead, SharedLoginMark, StoredLogin, parse_login, read_login, read_login_state};
 pub use stream::is_invalid_thinking_signature;
 pub use usage::{
     ANTIGRAVITY_USER_AGENT_PREFIX, QuotaBucket, QuotaReading, forget_sign_in_waits, merge_buckets, parse_load_code_assist,
@@ -666,6 +666,12 @@ impl Scratch {
 const HOME_KEYS: [&str; 2] = ["USERPROFILE", "HOME"];
 #[cfg(not(windows))]
 const HOME_KEYS: [&str; 2] = ["HOME", "USERPROFILE"];
+
+/// The mark of the machine's own login as an `agy` run with `env` would store it (its `HOME`, the
+/// keyring): a named sign-in that changes it wrote over the machine's login.
+pub async fn shared_login_mark(env: &BTreeMap<String, String>) -> SharedLoginMark {
+    login::shared_login_mark(env_home(env).as_deref()).await
+}
 
 fn env_home(env: &BTreeMap<String, String>) -> Option<PathBuf> {
     env_home_with(env, |key| std::env::var(key).ok())

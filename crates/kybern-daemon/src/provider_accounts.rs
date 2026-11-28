@@ -129,9 +129,7 @@ fn build_environment(settings: &ProviderSettings, kind: ProviderKind, instance: 
         ProviderKind::Antigravity => {
             use kybern_drivers::antigravity::account;
             env.insert(account::HOME_ENV.into(), account.directory.clone());
-            env.insert(account::FILE_STORAGE_ENV.into(), "1".into());
-            let ssh = std::env::var("SSH_CONNECTION").ok().filter(|value| !value.is_empty());
-            env.entry("SSH_CONNECTION".into()).or_insert_with(|| ssh.unwrap_or_else(|| account::SSH_MARKER.into()));
+            account::file_storage_env(&mut env);
         }
         // Grok Build uses XAI_API_KEY or grok login; one account per machine.
         ProviderKind::GrokBuild => return Err(anyhow!(GROK_BUILD_ONE_ACCOUNT)),

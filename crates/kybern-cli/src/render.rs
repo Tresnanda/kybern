@@ -407,6 +407,10 @@ pub fn transcript(r: &ThreadsGetResult) {
             TranscriptEntry::RuntimeTask { task, .. } => println!("  ↳ {}  ({:?})", task.title, task.status),
             TranscriptEntry::Notice { text, .. } => println!("  ! {text}"),
             TranscriptEntry::Reverted { commit, .. } => println!("  ↶ reverted to {commit}"),
+            TranscriptEntry::SessionCleared { .. } => println!("  ── new session ──"),
+            TranscriptEntry::SettingsChanged { model, effort, .. } => {
+                println!("  · {} · {}", model.as_deref().unwrap_or("default model"), effort.as_deref().unwrap_or("default effort"))
+            }
             TranscriptEntry::Rotation { rotation_id, pending: true, .. } => println!("  ⟳ refreshing context…  ({rotation_id})"),
             TranscriptEntry::Rotation { rotation_id, handoff_status, edited, .. } => {
                 let how = match handoff_status {
