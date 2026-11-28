@@ -451,6 +451,16 @@ enum Cmd {
         #[arg(long)]
         through_seq: Option<i64>,
     },
+    /// Find text in a thread's whole history, tool results included (the desktop's ⌘F).
+    Find {
+        thread: String,
+        query: String,
+        #[arg(long)]
+        case_sensitive: bool,
+        /// At most this many hits (1..1000).
+        #[arg(long)]
+        limit: Option<u32>,
+    },
     /// Manage durable follow-ups on this environment.
     Queue {
         #[command(subcommand)]
@@ -2440,6 +2450,17 @@ pub async fn run() -> Result<()> {
                     start_seq,
                     through_seq,
                     include_tool_stream: None,
+                })
+                .await?;
+            print_json(&result)?;
+        }
+        Cmd::Find { thread, query, case_sensitive, limit } => {
+            let result = client
+                .call::<ThreadsFind>(ThreadsFindParams {
+                    thread_id: thread.parse()?,
+                    query,
+                    case_sensitive: case_sensitive.then_some(true),
+                    limit,
                 })
                 .await?;
             print_json(&result)?;

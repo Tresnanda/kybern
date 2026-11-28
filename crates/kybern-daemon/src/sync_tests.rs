@@ -719,3 +719,101 @@ async fn a_first_load_stays_inside_its_transfer_budget() {
     );
     assert!(cursor.threads.iter().any(|thread| thread.id == threads[3].id));
 }
+
+// ---- threads.find ----
+
+#[tokio::test]
+async fn find_reaches_unloaded_history_and_full_tool_results_in_order_and_bounded() {
+    let host = Host::start().await;
+    let thread = host.thread();
+    let store = &host.state.store;
+    let append = |turn: Uuid, payload: EventPayload| store.event_append(thread.id, Some(turn), payload).unwrap().seq;
+    let mut tool_start = 0;
+    for turn in 0..20 {
+        let turn_id = Uuid::now_v7();
+        append(turn_id, EventPayload::TurnStarted { message_id: Uuid::now_v7(), message: UserMessage::text(format!("Prompt {turn}")) });
+        if turn == 1 {
+            // A result far larger than pages carry: the match is past every byte a page or stub holds.
+            tool_start = append(
+                turn_id,
+                EventPayload::ToolCallStarted {
+                    call: ToolCall { id: "big".into(), name: "Bash".into(), input: json!({ "command": "cat log" }), parent_id: None },
+                    origin: EventOrigin::Root,
+                },
+            );
+            let stdout = format!("{}the Zebra crossing\n", "filler line\n".repeat(2000));
+            append(
+                turn_id,
+                EventPayload::ToolCallCompleted {
+                    tool_call_id: "big".into(),
+                    output: json!({ "stdout": stdout }),
+                    output_omitted: false,
+                    stream_recoverable: false,
+                    is_error: false,
+                },
+            );
+            // Image bytes never count.
+            append(
+                turn_id,
+                EventPayload::ToolCallStarted {
+                    call: ToolCall { id: "shot".into(), name: "Screenshot".into(), input: json!({}), parent_id: None },
+                    origin: EventOrigin::Root,
+                },
+            );
+            append(
+                turn_id,
+                EventPayload::ToolCallCompleted {
+                    tool_call_id: "shot".into(),
+                    output: json!([{ "type": "base64", "data": "zebrazebra" }]),
+                    output_omitted: false,
+                    stream_recoverable: false,
+                    is_error: false,
+                },
+            );
+        }
+        let thinking = (turn == 0).then(|| "a zebra in the reasoning".to_owned());
+        append(
+            turn_id,
+            EventPayload::AssistantMessageCompleted {
+                message_id: Uuid::now_v7(),
+                origin: EventOrigin::Root,
+                text: format!("Answer {turn}: zebra"),
+                thinking,
+            },
+        );
+    }
+    let client = host.client().await;
+    // A first page holds neither the oldest turns nor the big result's text.
+    let page = client
+        .call::<ThreadsGet>(ThreadsGetParams {
+            thread_id: thread.id,
+            page_budget: Some(TranscriptPageBudget { turns: 2, max_rows: 500, max_bytes: 1 << 20 }),
+            include_tool_output: Some(false),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(page.next_before_seq.is_some_and(|before| before > tool_start), "the first page leaves the old turns unloaded");
+
+    let find =
+        |query: &str, limit: Option<u32>| ThreadsFindParams { thread_id: thread.id, query: query.into(), case_sensitive: None, limit };
+    let found = client.call::<ThreadsFind>(find("ZEBRA", None)).await.unwrap();
+    assert!(!found.truncated);
+    let parts: Vec<(ThreadFindPart, String)> = found.hits.iter().map(|hit| (hit.part, hit.item_id.clone())).take(3).collect();
+    assert_eq!(parts[0].0, ThreadFindPart::Reasoning, "reasoning comes before its message");
+    assert_eq!(parts[1].0, ThreadFindPart::Message);
+    assert_eq!(parts[2], (ThreadFindPart::ToolOutput, "big".to_owned()), "the full result, not the stub");
+    let deep = &found.hits[2];
+    assert_eq!(deep.seq, tool_start);
+    assert_eq!((deep.offset, deep.length), ("filler line\n".len() as u32 * 2000 + 4, 5));
+    assert_eq!(deep.snippet, "the Zebra crossing");
+    // 20 answers, one reasoning, one tool result; never the screenshot's bytes.
+    assert_eq!(found.hits.len(), 22);
+    assert!(found.hits.windows(2).all(|pair| pair[0].seq <= pair[1].seq), "in transcript order");
+
+    let bounded = client.call::<ThreadsFind>(find("zebra", Some(3))).await.unwrap();
+    assert!(bounded.truncated);
+    assert_eq!(bounded.hits, found.hits[..3]);
+    assert!(client.call::<ThreadsFind>(find("", None)).await.is_err());
+    assert!(client.call::<ThreadsFind>(find("zebra", Some(0))).await.is_err());
+}

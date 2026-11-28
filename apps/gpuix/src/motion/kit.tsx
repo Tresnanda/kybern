@@ -238,6 +238,10 @@ export function revealTransform(shown: boolean, slide = true): PaintTransformPro
  * no measuring frame is needed.
  */
 let disclosureGeneration = 2_000_000
+/** Folds that open before this time open at once, with no tween: a keyboard jump (find in thread) opens them. */
+let instantUntil = 0
+/** The next folds to open within a moment open instantly (a find jump opens the folds around its match). */
+export function skipCollapseMotion(ms = 400) { instantUntil = performance.now() + ms }
 export function Collapse({ open, children, height: known, testId, closeDuration }: { open: boolean; children: ReactNode; height?: number; testId?: string; /** Closing is faster than opening when set (toasts leave in 160 ms). */ closeDuration?: number }) {
   const renderer = useGpuixRequired()
   const inner = useRef<PublicInstance>(null)
@@ -255,7 +259,7 @@ export function Collapse({ open, children, height: known, testId, closeDuration 
   }
 
   useLayoutEffect(() => {
-    if (REDUCED_MOTION) {
+    if (REDUCED_MOTION || (open && performance.now() < instantUntil)) {
       setPhase(open ? 'open' : 'closed')
       return
     }

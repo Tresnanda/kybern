@@ -16,6 +16,7 @@ import { IconButton } from '../kit/IconButton.tsx'
 import { N } from '../nav/glyphs.ts'
 import { codeKeyEdit, indentUnit, lineOf } from './codeEditing.ts'
 import { getBuffer, setBufferText } from './fileBuffers.ts'
+import { noteEditorFocus } from './editorFocus.ts'
 
 export interface FileEditorHandle {
   /** Show text that came from disk: one native edit of the changed span, so the caret and scroll stay (and ⌘Z undoes it). */
@@ -139,11 +140,16 @@ export function FileEditor({ bufferKey, path, wrap, line, handle, onEdit }: { bu
     caretLine: () => node.current ? lineOf(text.current, caps().getInputSelection(node.current.id).start) : 1,
   }
   const closeFind = () => { setFind(null); if (node.current) renderer.focusElement?.(node.current.id) }
+  // While the editor or its find field has focus, ⌘F and ⌘G are the file's, not the thread's (`find/keys.ts`).
+  const focused = useRef(false)
+  const focus = (gained: boolean) => { if (focused.current !== gained) { focused.current = gained; noteEditorFocus(gained) } }
+  useEffect(() => () => focus(false), [])
 
   return <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minHeight: 0, minWidth: 0 }}>
     {find && <div testId="file-find-bar" style={{ display: 'flex', alignItems: 'center', gap: 6, height: 40, paddingLeft: 8, paddingRight: 4, flexShrink: 0, borderBottomWidth: 0.6, borderColor: t.borderLight }}>
       <SearchField ref={findField} testId="file-find-field" label="Find in file" placeholder="Find" size="md" width={240} value={find.query}
         interceptKeys={['escape']}
+        onFocus={() => focus(true)} onBlur={() => focus(false)}
         onChange={(query) => { if (!select(query, false, node.current ? caps().getInputSelection(node.current.id).start : 0)) setFind({ query, index: -1, count: 0 }) }}
         onSubmit={(event) => { select(find.query, !!event.modifiers?.shift) }}
         onKeyDown={(event) => { if (event.key === 'escape') { event.preventDefault(); closeFind() } }} />
@@ -165,6 +171,8 @@ export function FileEditor({ bufferKey, path, wrap, line, handle, onEdit }: { bu
       revealLine={reveal}
       interceptKeys={INTERCEPT}
       aria-label={`Edit ${path}`}
+      onFocus={() => focus(true)}
+      onBlur={() => focus(false)}
       onChange={(event) => changed(event.value ?? '')}
       onKeyDown={(event) => {
         const m = event.modifiers

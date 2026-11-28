@@ -22,7 +22,8 @@ import { AgentItemCard } from '../coordinator/AgentItem.tsx'
 // folded under "Worked for"), then the answer with its error/stopped lines,
 // the "Edited N files" card and the footer.
 import { SubagentDivider } from '../subagents/Page.tsx'
-import { Fragment, memo, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useFindInside, useFindMark, useFindTarget, useOpenForFind } from '../find/mark.ts'
 import { DOCK_ICONS } from '../dock/icons.ts'
 import { N } from '../nav/glyphs.ts'
 import { calendarDateKey, calendarDateLabel, elapsedSince, plural } from '../shared/lib/format.ts'
@@ -178,6 +179,12 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
     return { agentBlocks, disclosureBlocks }
   }, [roots, tasksByToolCall, group.answer])
   const [expanded, setExpanded] = useRowState(`work:${group.turnId}`, false)
+  // Find in thread: a match in the folded work opens "Worked for"; one in the prompt marks the bubble.
+  useOpenForFind(useFindInside(running ? null : settled.disclosureBlocks), expanded, setExpanded)
+  const promptTarget = useFindTarget(group.user?.seq, 'message')
+  const promptMark = useFindMark(promptTarget, promptTarget?.occurrence ?? null)
+  const markPrompt = promptMark.ref
+  const promptRef = useCallback((node: PublicInstance | null) => { userRef?.(node); markPrompt?.(node) }, [userRef, markPrompt])
   // The fold: when this turn settles while it is on screen at the tail, the "Worked for" disclosure first shows its work, then closes
   // with the same 220 ms height tween as a click (the rows fold away instead of vanishing). A turn first rendered settled, one the reader
   // has scrolled away from, a hidden window and Reduce Motion skip it; the anchor logic in `Transcript.tsx` is untouched.
@@ -209,7 +216,7 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
     <div style={{ display: 'flex', flexDirection: 'column' }}>
       {subagentThread && group.user?.id === firstUserId && <SubagentDivider thread={subagentThread} />}
       {group.user && (
-        <div ref={userRef} testId={`turn-user:${group.user.id}`} style={{ paddingBottom: running ? 20 : 16 }}>
+        <div ref={promptRef} highlight={promptMark.highlight} testId={`turn-user:${group.user.id}`} style={{ paddingBottom: running ? 20 : 16 }}>
           <UserBubble parts={group.user.message.parts} at={group.user.at} id={group.user.id} clampLines={subagent ? 6 : undefined} />
           {failed && <SendFailed threadId={threadId} id={send.id} error={send.error} parts={group.user.message.parts} />}
           {waiting && !running && <div testId={`send-waiting:${send!.id}`} style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 6 }}><Label color={muted(t)} size={12} lineHeight={16}>{waiting}</Label></div>}

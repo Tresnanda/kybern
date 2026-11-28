@@ -168,6 +168,7 @@ fn main() {
     method::<ThreadsCreate>(&mut methods);
     method::<ThreadsGet>(&mut methods);
     method::<ThreadsToolOutput>(&mut methods);
+    method::<ThreadsFind>(&mut methods);
     method::<ThreadsRecoverOmpAnswer>(&mut methods);
     method::<ThreadsUpdate>(&mut methods);
     method::<ThreadsArchive>(&mut methods);

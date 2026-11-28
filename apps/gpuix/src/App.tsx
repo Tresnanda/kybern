@@ -20,6 +20,7 @@ import { FILL_ISLAND, ISLAND } from './MatrixLoader.tsx'
 import { motion } from '@gpuix/react'
 import type { PaintTransformProps } from '@gpuix/native/host'
 import { useEffect, useState, type ReactNode } from 'react'
+import { installFindKeys } from './find/keys.ts'
 import { NotesPage } from './notes/NotesPage.tsx'
 import { SettingsScreen } from './settings/SettingsScreen.tsx'
 import { UsagePage } from './usage/UsagePage.tsx'
@@ -165,6 +166,7 @@ function Workspace() {
     startSpaces()
     startPreview()
     startStarPrompt()
+    installFindKeys()
     return startSpaceKeys()
   }, [])
   const connectionStatus = useApp(s => s.status)

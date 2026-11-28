@@ -50,6 +50,7 @@ export const SLOW_METHODS: readonly string[] = [
   "threads.worktree.inspect",
   "threads.worktree.remove",
   "files.search",
+  "threads.find",
   "previews.probe",
   "previews.servers.list",
   "projects.scan_repos",

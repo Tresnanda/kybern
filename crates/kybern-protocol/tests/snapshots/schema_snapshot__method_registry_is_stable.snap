@@ -75,6 +75,7 @@ expression: names
 - threads.create
 - threads.get
 - threads.tool_output
+- threads.find
 - threads.recover_omp_answer
 - threads.update
 - threads.archive
