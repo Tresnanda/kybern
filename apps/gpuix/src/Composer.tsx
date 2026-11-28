@@ -332,6 +332,9 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
   // An unedited group spans every target member without needing to translate any source paths, even offline.
   const groupNeedsMapping = machine.groupPathsReady === false && draft.group?.projectId === projectId &&
     (draft.group.members !== null || Object.keys(draft.group.baseBranches).length > 0)
+  // The chip's machine, local or not: a merged project row otherwise resolves to the row's owner, whatever the chip says.
+  const chosenMachine = machine.chosen?.machineId, chosenProject = machine.chosen?.projectId
+  const listsOn = useMemo(() => (chosenMachine ? { id: chosenMachine, ...(chosenProject ? { projectId: chosenProject } : {}) } : undefined), [chosenMachine, chosenProject])
 
   return (
     <ComposerView
@@ -370,6 +373,7 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
       machinePicker={machine.show ? <MachinePicker target={machine} /> : undefined}
       uploadMachine={machine.remote && machine.reachable ? machine.machineId : undefined}
       agentsOn={machine.remote ? machine.chosen?.name : undefined}
+      listsOn={listsOn}
       sendDisabled={!provider || groupNeedsMapping || (coordinator && !projectId)}
       sendDisabledReason={groupNeedsMapping ? machine.groupPathsError ?? 'Matching repositories on the selected machine…' : !provider ? machine.remote && !machine.reachable ? `${machine.chosen?.name} is offline and its agents have not been seen yet.` : 'Choose an available agent before sending.' : coordinator && !projectId ? 'Choose a project for the Coordinator.' : undefined}
       onSend={async (message, _delivery, snapshot) => {
@@ -598,6 +602,8 @@ export interface ComposerViewProps {
   uploadMachine?: MachineId
   /** The machine a new chat runs on when it is not this one: the agent picker lists that machine's agents and sign-ins. */
   agentsOn?: string
+  /** The machine the machine chip names for a new chat, and its own project id: `/`, `$` and `@` read that machine's lists. */
+  listsOn?: { id: MachineId; projectId?: ProjectId }
 }
 
 /** Where the prompt was when Send was pressed (window coordinates; `ComposerViewProps.launch`). */
@@ -768,6 +774,7 @@ export function ComposerView(input: ComposerViewProps) {
     composing: selection.composing || selection.start !== selection.end,
     edit,
     projectId: props.projectId,
+    ...(props.listsOn ? { machine: props.listsOn } : {}),
     provider: provider ?? undefined,
     currentThreadId: props.currentThreadId,
     attachments: attachmentRefs,

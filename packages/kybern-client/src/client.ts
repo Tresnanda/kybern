@@ -244,7 +244,7 @@ export class KybernClient {
   ): Promise<ResultOf<M>> {
     if (method === "skills.list" && this._status === "open") {
       const input = params as ParamsOf<"skills.list">;
-      const key = JSON.stringify([input.project_id, input.provider]);
+      const key = JSON.stringify([input.project_id, input.provider, input.instance ?? null]);
       const cached = this.skills.get(key);
       if (cached && cached.expires > Date.now())
         return cached.value as Promise<ResultOf<M>>;
@@ -260,6 +260,11 @@ export class KybernClient {
     // Configuration/installation changes must be visible on the next open.
     if (method === "settings.update" || method === "integrations.change") this.skills.clear();
     return this.callRaw(method, params) as Promise<ResultOf<M>>;
+  }
+
+  /** Forget every cached `skills.list`: a skill was added on this machine (a copy from another one landed). */
+  clearSkillsCache(): void {
+    this.skills.clear();
   }
 
   /**
