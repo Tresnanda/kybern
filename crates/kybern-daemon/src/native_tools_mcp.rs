@@ -631,7 +631,11 @@ mod tests {
         assert_eq!(call(None, me, ours, false).await.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(call(Some("normal-daemon-token"), me, ours, false).await.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(call(Some(&token), me, ours, true).await.status(), StatusCode::FORBIDDEN, "no browser origin");
-        assert_eq!(call(Some(&token), me, "100.64.0.7:5000".parse().unwrap(), false).await.status(), StatusCode::FORBIDDEN, "loopback only");
+        assert_eq!(
+            call(Some(&token), me, "100.64.0.7:5000".parse().unwrap(), false).await.status(),
+            StatusCode::FORBIDDEN,
+            "loopback only"
+        );
         assert_eq!(call(Some(&token), 1, ours, false).await.status(), StatusCode::FORBIDDEN, "the pid must own the connection");
         // The session's own token from the process that holds the connection reaches the orchestrator (which has no
         // live session for this made-up thread, and says so).

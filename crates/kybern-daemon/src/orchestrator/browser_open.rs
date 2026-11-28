@@ -131,8 +131,10 @@ impl Orchestrator {
             None => (None, None),
         };
         let callback = crate::login_handoff::loopback_callback(&url).map(|(handoff, _)| handoff);
-        let opener = opener.map(|name| name.chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).take(32).collect::<String>());
-        let request = BrowserOpenRequest { id, url, host, machine_id, machine_name, opener: opener.filter(|name| !name.is_empty()), callback };
+        let opener =
+            opener.map(|name| name.chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).take(32).collect::<String>());
+        let request =
+            BrowserOpenRequest { id, url, host, machine_id, machine_name, opener: opener.filter(|name| !name.is_empty()), callback };
         let turn_id = live.turn.lock().await.as_ref().filter(|turn| !turn.completed && turn.internal.is_none()).map(|turn| turn.id);
         if self.emit(thread_id, turn_id, EventPayload::BrowserOpenRequested { request }).is_err() {
             lock().entry(thread_id).or_default().retain(|(pending, _)| *pending != id);
@@ -182,20 +184,30 @@ impl Orchestrator {
             Some(BrowserOpenResolution { outcome: BrowserOpenOutcome::Dismissed, .. }) => bail!("This page was dismissed."),
             Some(_) => bail!("This page stopped waiting for the browser. Ask the agent to open it again."),
         };
-        let (handoff, state) = crate::login_handoff::loopback_callback(&request.url)
-            .ok_or_else(|| anyhow!("This page doesn't come back to its machine."))?;
+        let (handoff, state) =
+            crate::login_handoff::loopback_callback(&request.url).ok_or_else(|| anyhow!("This page doesn't come back to its machine."))?;
         Ok(PeerLoginPeek { url: request.url, handoff, state: state.unwrap_or_default(), expires_at })
     }
 
     /// `peer.browser.callback`: replay the browser's redirect to the program waiting on this machine.
-    pub(crate) async fn browser_callback(&self, thread_id: ThreadId, request_id: Uuid, path_and_query: &str) -> Result<PeerLoginCallbackResult> {
+    pub(crate) async fn browser_callback(
+        &self,
+        thread_id: ThreadId,
+        request_id: Uuid,
+        path_and_query: &str,
+    ) -> Result<PeerLoginCallbackResult> {
         let peek = self.browser_peek(thread_id, request_id)?;
         crate::login_handoff::check_redirect(&peek.handoff, &peek.state, path_and_query)?;
         crate::login_handoff::replay(peek.handoff.port, path_and_query).await
     }
 
     /// `threads.browser.callback`: the address the page ended on, pasted by the user.
-    pub(crate) async fn browser_pasted_callback(&self, thread_id: ThreadId, request_id: Uuid, address: &str) -> Result<PeerLoginCallbackResult> {
+    pub(crate) async fn browser_pasted_callback(
+        &self,
+        thread_id: ThreadId,
+        request_id: Uuid,
+        address: &str,
+    ) -> Result<PeerLoginCallbackResult> {
         let peek = self.browser_peek(thread_id, request_id)?;
         let path_and_query = crate::login_handoff::pasted_redirect(&peek.handoff, &peek.state, address)?;
         crate::login_handoff::replay(peek.handoff.port, &path_and_query).await

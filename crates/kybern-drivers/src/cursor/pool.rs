@@ -580,7 +580,10 @@ for line in sys.stdin:
         assert_eq!(a["env"]["KYBERN_ASKPASS_TOKEN"], "first-capability");
         assert_eq!(b["env"]["KYBERN_ASKPASS_TOKEN"], "second-capability");
         // The page-handoff capability is the session's own too, and every handoff variable is kept per session.
-        assert_eq!((a["env"]["KYBERN_BROWSER_TOKEN"].as_str(), b["env"]["KYBERN_BROWSER_TOKEN"].as_str()), (Some("first-browser"), Some("second-browser")));
+        assert_eq!(
+            (a["env"]["KYBERN_BROWSER_TOKEN"].as_str(), b["env"]["KYBERN_BROWSER_TOKEN"].as_str()),
+            (Some("first-browser"), Some("second-browser"))
+        );
         assert!(crate::no_browser::HANDOFF_KEYS.iter().all(|key| SCOPED_ENV.contains(key)));
         first.call("send", json!({})).await.unwrap();
         assert!(matches!(events.recv().await, Some(DriverEvent::ResponseStarted)));

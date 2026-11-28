@@ -878,7 +878,10 @@ pub async fn dispatch(state: &AppState, link: &Arc<PeerLink>, method: &str, para
         // A page row (`kybern open-url`) whose redirect comes back to a loopback port here.
         PeerBrowserPeek::NAME => {
             let request: PeerBrowserPeekParams = parse(params)?;
-            ok(state.orchestrator.browser_peek(request.thread_id, request.request_id).map_err(|error| RpcError::invalid_params(error.to_string()))?)
+            ok(state
+                .orchestrator
+                .browser_peek(request.thread_id, request.request_id)
+                .map_err(|error| RpcError::invalid_params(error.to_string()))?)
         }
         PeerBrowserCallback::NAME => {
             let request: PeerBrowserCallbackParams = parse(params)?;

@@ -87,7 +87,10 @@ mod tests {
 
     #[test]
     fn only_bounded_http_pages_with_a_host_are_taken() {
-        assert_eq!(page(" https://dash.cloudflare.com/x?y=1 "), Some(("https://dash.cloudflare.com/x?y=1".into(), "dash.cloudflare.com".into())));
+        assert_eq!(
+            page(" https://dash.cloudflare.com/x?y=1 "),
+            Some(("https://dash.cloudflare.com/x?y=1".into(), "dash.cloudflare.com".into()))
+        );
         assert_eq!(page("http://localhost:3000").map(|(_, host)| host), Some("localhost".into()));
         for refused in ["file:///etc/passwd", "javascript:alert(1)", "ftp://x.test", "https://", "notaurl", "https://a.test/\nx", ""] {
             assert!(page(refused).is_none(), "{refused}");

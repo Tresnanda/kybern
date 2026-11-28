@@ -226,7 +226,8 @@ impl Source {
                 let (thread_id, request_id) = browser_id(id)?;
                 (
                     PeerBrowserCallback::NAME,
-                    serde_json::to_value(PeerBrowserCallbackParams { thread_id, request_id, path_and_query }).map_err(RpcError::internal)?,
+                    serde_json::to_value(PeerBrowserCallbackParams { thread_id, request_id, path_and_query })
+                        .map_err(RpcError::internal)?,
                 )
             }
         })

@@ -34,7 +34,8 @@ fn real_program(name: &str) -> Option<PathBuf> {
     let ours = std::env::var_os("KYBERN_BROWSER_OPENERS").map(PathBuf::from);
     let same = |dir: &Path| ours.as_deref().is_some_and(|ours| dir == ours || dir.canonicalize().ok() == ours.canonicalize().ok());
     let path = std::env::var_os("PATH")?;
-    let names: Vec<String> = if cfg!(windows) { vec![format!("{name}.exe"), format!("{name}.cmd"), format!("{name}.bat")] } else { vec![name.into()] };
+    let names: Vec<String> =
+        if cfg!(windows) { vec![format!("{name}.exe"), format!("{name}.cmd"), format!("{name}.bat")] } else { vec![name.into()] };
     std::env::split_paths(&path)
         .filter(|dir| !dir.as_os_str().is_empty() && !same(dir))
         .flat_map(|dir| names.iter().map(move |file| dir.join(file)).collect::<Vec<_>>())
@@ -103,7 +104,8 @@ mod tests {
         assert_eq!(web_address(&args(&["https://dash.cloudflare.com/"])), Some("https://dash.cloudflare.com/"));
         assert_eq!(web_address(&args(&["-W", "HTTP://x.test"])), Some("HTTP://x.test"));
         // `open -a Xcode`, a file, two pages or nothing at all run the real program.
-        for other in [&["-a", "Xcode"][..], &["notes.pdf"], &["https://a.test", "https://b.test"], &[], &["-a", "Safari", "https://a.test"]] {
+        for other in [&["-a", "Xcode"][..], &["notes.pdf"], &["https://a.test", "https://b.test"], &[], &["-a", "Safari", "https://a.test"]]
+        {
             assert_eq!(web_address(&args(other)), None, "{other:?}");
         }
     }

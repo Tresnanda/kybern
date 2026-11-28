@@ -4657,7 +4657,9 @@ impl Orchestrator {
         }
         // A page a command opens waits in the thread for the user (`browser_open.rs`), under the same
         // limit: outside Full access Codex's sandbox can't reach the daemon, and the page stays in its output.
-        if askpass_allowed && let Some(env) = self.browser_env(thread.id, session_instance_id, provider_settings.env.get("PATH").map(String::as_str)) {
+        if askpass_allowed
+            && let Some(env) = self.browser_env(thread.id, session_instance_id, provider_settings.env.get("PATH").map(String::as_str))
+        {
             provider_settings.env.extend(env);
         }
         // Cursor, Antigravity and Grok Build have no system channel: the block rides in the conversation, once.
@@ -4773,7 +4775,12 @@ impl Orchestrator {
 
     /// The browser-handoff variables for one session (`crate::browser_open`), when the daemon can be
     /// reached over loopback and the bundled CLI is known.
-    fn browser_env(&self, thread_id: ThreadId, session_instance_id: Uuid, path: Option<&str>) -> Option<std::collections::BTreeMap<String, String>> {
+    fn browser_env(
+        &self,
+        thread_id: ThreadId,
+        session_instance_id: Uuid,
+        path: Option<&str>,
+    ) -> Option<std::collections::BTreeMap<String, String>> {
         let gateway = self.inner.native_tools.as_ref()?;
         let cli = crate::askpass::find_cli()?;
         let dir = crate::browser_open::install_openers(&self.inner.paths.root, &cli).ok()?;
