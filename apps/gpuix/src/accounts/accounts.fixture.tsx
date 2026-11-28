@@ -20,7 +20,7 @@ const DELEGATED = process.env.ACCOUNTS_DEMO_DELEGATED === '1'
 const ids = ['mac', 'fedora', 'satya', 'vps', 'studio', 'old'] as const
 type Id = typeof ids[number]
 const NAMES: Record<Id, string> = { mac: 'MacBook Pro', fedora: 'fedora', satya: 'SatyaMas', vps: 'kdi-vps', studio: 'studio', old: 'pi-box' }
-const FEATURES = ['network.v1', 'login.broker.v1', 'login.broker.choice.v1', 'login.broker.per_kind.v1', 'accounts.shared.v1', 'accounts.login.handoff.v1', 'accounts.write.v1', 'antigravity.accounts.v1']
+const FEATURES = ['network.v1', 'login.broker.v1', 'login.broker.choice.v1', 'login.broker.per_kind.v1', 'accounts.shared.v1', 'accounts.login.handoff.v1', 'accounts.write.v1', 'antigravity.accounts.v1', 'account_wait.continue.v1']
 /** pi-box: a Kybern from before accounts could be listed. */
 const OLD_FEATURES = ['network.v1']
 const featuresOf = (id: Id) => (id === 'old' ? OLD_FEATURES : FEATURES)

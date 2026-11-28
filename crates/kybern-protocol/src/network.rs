@@ -95,6 +95,9 @@ pub mod features {
     /// `key` and `terminal`, a signed-out terminal login can be signed in, and `accounts.offers` answers.
     /// A daemon feature, not a network one, so it is not part of [`ALL`].
     pub const ACCOUNTS_SHARED_V1: &str = "accounts.shared.v1";
+    /// `threads.account_wait.continue`: a thread waiting for its limit to reset can continue now.
+    /// A daemon feature, not a network one, so it is not part of [`ALL`].
+    pub const ACCOUNT_WAIT_CONTINUE_V1: &str = "account_wait.continue.v1";
     /// The peer side of accounts across machines: `peer.accounts.sync`.
     pub const ACCOUNTS_SYNC_V1: &str = "accounts.sync.v1";
     /// Understands the `accounts:write` scope: a device token minted for this machine may carry it.

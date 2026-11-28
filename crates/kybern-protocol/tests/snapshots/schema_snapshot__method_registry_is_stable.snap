@@ -116,6 +116,7 @@ expression: names
 - threads.compact
 - threads.answer
 - threads.interrupt
+- threads.account_wait.continue
 - threads.messages.list
 - threads.messages.deliver
 - threads.messages.dismiss

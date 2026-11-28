@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { limitPace } from "../../../../packages/kybern-client/src/limitPace";
 import { Keyboard, Pressable, ScrollView, View } from "react-native";
 import Animated, { useReducedMotion } from "react-native-reanimated";
 import { CSS_EASE_OUT, DURATION } from "../components/liquid/motion";
@@ -410,7 +411,14 @@ export function ComposerOptions({
                   key={l.name}
                   title={l.name}
                   value={`${Math.round(l.used_percent)}%`}
-                  subtitle={l.resets_at ? `Resets ${new Date(l.resets_at * 1000).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}` : undefined}
+                  subtitle={
+                    [
+                      l.resets_at ? `Resets ${new Date(l.resets_at * 1000).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}` : null,
+                      limitPace(l, Date.now())?.label,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || undefined
+                  }
                 />
               ))}
             </InsetGroup>
