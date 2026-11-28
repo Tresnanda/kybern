@@ -265,8 +265,10 @@ fn a_named_antigravity_account_runs_on_its_own_profile_out_of_the_keyring() {
     provider.env.insert("GEMINI_API_KEY".into(), "key".into());
     let env = crate::provider_accounts::environment(&provider, ProviderKind::Antigravity, "second").unwrap();
     assert_eq!(account::account_home(&env), Some(directory));
-    assert_eq!(env[account::FILE_STORAGE_ENV], "1");
-    assert!(!env["SSH_CONNECTION"].is_empty(), "agy keeps a login out of the keyring only over SSH");
+    // agy 1.5.19 reads only `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`; without it a Mac's Keychain login is replaced.
+    assert_eq!(env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"], "1");
+    assert_eq!(env[account::LEGACY_FILE_STORAGE_ENV], "1", "older agy reads the old name");
+    assert!(!env["SSH_CONNECTION"].is_empty(), "older agy keeps a login out of the keyring only over SSH");
     assert_eq!(env["GEMINI_API_KEY"], "", "a named account never falls back to the machine's key");
     // The default account is the machine's own login, with the key variable it may carry.
     let default = crate::provider_accounts::environment(&provider, ProviderKind::Antigravity, "default").unwrap();

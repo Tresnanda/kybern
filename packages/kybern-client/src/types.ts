@@ -3266,6 +3266,8 @@ export interface AccountLogin {
   duplicate_of?: string;
   previous_email?: string;
   error?: string;
+  /** `error` as an actionable problem; its `detail` is the harness's own words, for Show details. */
+  problem?: Problem;
   expires_at: string;
   /** The harness waits for a loopback redirect: another machine's daemon can catch it (`providers.accounts.login.handoff`). */
   handoff?: { port: number; path: string } | null;
