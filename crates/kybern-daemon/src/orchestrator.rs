@@ -55,6 +55,7 @@ mod omp_recovery;
 mod pick_request;
 mod project_map;
 pub(crate) mod provision;
+mod pull_links;
 pub(crate) mod remote_delegation;
 mod request_tools;
 mod resend;
@@ -630,6 +631,8 @@ struct Inner {
     /// Group worktree threads: each deselected member's state when a turn started,
     /// compared when it ends (`group_git::OutsideBaseline`).
     outside_baselines: std::sync::Mutex<HashMap<TurnId, Vec<group_git::OutsideBaseline>>>,
+    /// Each turn's upstream when it started, so its end sees a push (`pull_links`).
+    upstream_baselines: pull_links::UpstreamBaselines,
     /// Serialises space writes so name checks and inserts cannot interleave.
     space_writes: std::sync::Mutex<()>,
     /// Agent requests to show a page, forwarded as `previews.open_requested`.
@@ -1111,6 +1114,7 @@ impl Orchestrator {
                 spaces_changed: tokio::sync::broadcast::channel(64).0,
                 workspace_progress: tokio::sync::broadcast::channel(256).0,
                 outside_baselines: std::sync::Mutex::new(HashMap::new()),
+                upstream_baselines: std::sync::Mutex::new(HashMap::new()),
                 space_writes: std::sync::Mutex::new(()),
                 preview_requests: tokio::sync::broadcast::channel(64).0,
                 requests: Default::default(),
@@ -3191,6 +3195,9 @@ impl Orchestrator {
         }
         let checkpoint_started = std::time::Instant::now();
         self.checkpoint(&thread, turn_id, "before").await;
+        if !group_git::is_group(&thread) {
+            self.record_upstream(&thread, turn_id).await;
+        }
         tracing::info!(
             target: "kybern::turn_startup",
             thread_id = %thread.id,
@@ -4128,6 +4135,13 @@ impl Orchestrator {
     /// large tree can take minutes, and clients show the turn as working
     /// until `TurnCompleted`. The lock is taken here, before the turn ends,
     /// so the next turn's "before" snapshot and a revert wait for this one.
+    /// Link the pull requests a turn created or pushed to (`pull_links`), off the turn's end.
+    fn spawn_pull_links(&self, thread: &Thread, turn_id: TurnId) {
+        let this = self.clone();
+        let thread = thread.clone();
+        tokio::spawn(async move { this.link_turn_pull_requests(&thread, turn_id, "gh").await });
+    }
+
     async fn checkpoint_after_turn(&self, thread: &Thread, turn_id: TurnId) {
         let checkpoint = self.checkpoint_lock(thread.id).lock_owned().await;
         let this = self.clone();
@@ -5853,6 +5867,7 @@ impl Orchestrator {
                 } else {
                     self.checkpoint_after_turn(&t, turn_id).await;
                 }
+                self.spawn_pull_links(&t, turn_id);
                 if let Some(prompt_cache) = self.estimated_prompt_cache(&t) {
                     let usage = ProviderUsage { prompt_cache: Some(prompt_cache), ..Default::default() };
                     self.emit(thread_id, Some(turn_id), EventPayload::ProviderUsageUpdated { usage })?;
@@ -5925,6 +5940,7 @@ impl Orchestrator {
                 } else {
                     self.checkpoint_after_turn(&t, turn_id).await;
                 }
+                self.spawn_pull_links(&t, turn_id);
                 if self.shutting_down() {
                     tracing::info!(%thread_id, %error, "the daemon is stopping; the turn ends as interrupted");
                     self.emit(
@@ -11514,6 +11530,7 @@ for line in sys.stdin:
     include!("orchestrator/lead_git_tests.rs");
     include!("orchestrator/group_git_tests.rs");
     include!("orchestrator/group_pr_tests.rs");
+    include!("orchestrator/pull_links_tests.rs");
     include!("orchestrator/capabilities_tests.rs");
     include!("orchestrator/lead_tests.rs");
     include!("orchestrator/change_report_tests.rs");

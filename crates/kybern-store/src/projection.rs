@@ -794,6 +794,11 @@ fn apply_transcript_event(
                 let Some(turn_id) = turn_id.or(last_turn_id_value) else { continue };
                 out.push(TranscriptEntry::OutsideRepoChanged { turn_id, seq: ev.seq, repos: repos.clone(), at: ev.at });
             }
+            EventPayload::PullRequestLinked { link } => {
+                // Recorded when the turn ends; the card goes under that turn.
+                let Some(turn_id) = turn_id.or(last_turn_id_value) else { continue };
+                out.push(TranscriptEntry::PullRequestLinked { turn_id, seq: ev.seq, link: link.clone(), at: ev.at });
+            }
             EventPayload::ProviderSessionReleased { reason } => {
                 // Releases happen between turns; show them under the last one.
                 let (Some(turn_id), Some(text)) = (turn_id.or(last_turn_id_value), reason.notice_text()) else { continue };
@@ -951,8 +956,8 @@ fn hidden_between_text(out: &[TranscriptEntry], index: usize) -> bool {
                             .any(|entry| matches!(entry, TranscriptEntry::RuntimeTask { task: other, .. } if other.id == *parent))
                 })
         }
-        // Published pages sit above the turn, and outside-repo notes under it.
-        TranscriptEntry::Visual { .. } | TranscriptEntry::OutsideRepoChanged { .. } => true,
+        // Published pages sit above the turn; outside-repo notes and pull request cards under it.
+        TranscriptEntry::Visual { .. } | TranscriptEntry::OutsideRepoChanged { .. } | TranscriptEntry::PullRequestLinked { .. } => true,
         _ => false,
     }
 }
@@ -1360,6 +1365,40 @@ mod tests {
         let Some(TranscriptEntry::OutsideRepoChanged { turn_id: row_turn, seq: 2, repos, .. }) = rows.last() else { panic!("{rows:?}") };
         assert_eq!(*row_turn, turn_id);
         assert_eq!(repos, &vec![change]);
+    }
+
+    #[test]
+    fn a_pull_request_link_written_late_stays_with_its_own_turn() {
+        let thread_id = Uuid::new_v4();
+        let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+        let link = |number: u64| PullRequestLink {
+            owner: "acme".into(),
+            repo: "app".into(),
+            number,
+            url: format!("https://github.com/acme/app/pull/{number}"),
+            reason: PullRequestLinkReason::Created,
+        };
+        let started = |text: &str| EventPayload::TurnStarted { message_id: Uuid::new_v4(), message: UserMessage::text(text) };
+        // The first turn's detection finished after the next turn began; a link without a turn joins the latest.
+        let events = [
+            (Some(first), started("Open a PR")),
+            (Some(second), started("Thanks")),
+            (Some(first), EventPayload::PullRequestLinked { link: link(7) }),
+            (None, EventPayload::PullRequestLinked { link: link(8) }),
+        ];
+        let events: Vec<_> = events
+            .into_iter()
+            .enumerate()
+            .map(|(seq, (turn, payload))| ThreadEvent { seq: seq as EventSeq + 1, thread_id, turn_id: turn, at: Utc::now(), payload })
+            .collect();
+        let cards: Vec<_> = project_transcript(&events)
+            .into_iter()
+            .filter_map(|row| match row {
+                TranscriptEntry::PullRequestLinked { turn_id, link, .. } => Some((turn_id, link.number)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cards, vec![(first, 7), (second, 8)]);
     }
 
     #[test]

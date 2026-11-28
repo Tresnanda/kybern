@@ -9,17 +9,18 @@ import { ACTION_PULLS, actionRun, actionRuns } from './verify.actions-fixture.ts
 import { issueDetail, issueList } from './verify.issues-fixture.ts'
 import type { PrDetailResult, PrFile, PrReviewEntry, PrTimelineEvent, PullRequest, UsageRow } from '../../../../packages/kybern-client/src/types.ts'
 
-export function actionFixture(options: { /** A TypeScript and a Rust file with real source, for the Changes view's syntax colours. */ syntax?: boolean; /** A TypeScript file with long lines, for the Changes view's Wrap lines. */ wrap?: boolean; /** With `wrap`: a second hunk of this many long added lines, for scroll timing. */ wrapLines?: number; long?: boolean; horizontal?: boolean; picker?: boolean; paged?: boolean; slowFiles?: boolean; /** Extra running checks beyond the one in the base fixture. */ running?: number; /** A group project of three repositories (ADE-79): api and docs both have #108, web fails, infra is skipped. */ group?: boolean; /** ADE-85 list and Timeline: a group project of three repositories with pull requests in every readiness group, and a timeline history. */ readiness?: boolean; /** 65 distinct files in folders, with short patches (30 a page), for the Changes tab. */ changes?: boolean; /** A verdict state of the detail page (`verify.states.ts`). */ state?: PrState; /** ADE-97: 100 runs over 24 branches and a 40-job run, for the Actions performance check. */ actionsBig?: boolean; /** ADE-112: the linked thread is the project's Coordinator, so the dock has its Project panel. */ coordinator?: boolean; /** #247: the pull request is on github.com/acme/api and its checks link to Actions jobs and to another app's page. */ checkLinks?: boolean; /** `github.pr.list` fails this way until `problem(null)`. */ problem?: 'missing' | 'auth' | 'auth-text' | 'other'; /** The timeline's last comment holds an image (`/github/image`). */ images?: boolean } = {}) {
+export function actionFixture(options: { /** A TypeScript and a Rust file with real source, for the Changes view's syntax colours. */ syntax?: boolean; /** A TypeScript file with long lines, for the Changes view's Wrap lines. */ wrap?: boolean; /** With `wrap`: a second hunk of this many long added lines, for scroll timing. */ wrapLines?: number; long?: boolean; horizontal?: boolean; picker?: boolean; paged?: boolean; slowFiles?: boolean; /** Extra running checks beyond the one in the base fixture. */ running?: number; /** A group project of three repositories (ADE-79): api and docs both have #108, web fails, infra is skipped. */ group?: boolean; /** ADE-85 list and Timeline: a group project of three repositories with pull requests in every readiness group, and a timeline history. */ readiness?: boolean; /** 65 distinct files in folders, with short patches (30 a page), for the Changes tab. */ changes?: boolean; /** A verdict state of the detail page (`verify.states.ts`). */ state?: PrState; /** ADE-97: 100 runs over 24 branches and a 40-job run, for the Actions performance check. */ actionsBig?: boolean; /** ADE-112: the linked thread is the project's Coordinator, so the dock has its Project panel. */ coordinator?: boolean; /** #247: the pull request is on github.com/acme/api and its checks link to Actions jobs and to another app's page. */ checkLinks?: boolean; /** `github.pr.list` fails this way until `problem(null)`. */ problem?: 'missing' | 'auth' | 'auth-text' | 'other'; /** The timeline's last comment holds an image (`/github/image`). */ images?: boolean; /** #297 §6: the linked conversation's turns each carry a pull request card (open and ready, merged, failing checks, gh missing). */ prCards?: boolean } = {}) {
   const actionRunList = actionRuns(options.actionsBig)
   const scratch = mkdtempSync(path.join(tmpdir(), 'gpuix-scratch-pages-'))
   const now = new Date().toISOString()
   const members = (options.readiness ? READINESS_REPOS : ['api', 'web', 'docs', 'infra']).map(path => ({ path, name: path, status: 'ok' as const }))
   const project = options.group || options.readiness
     ? { id: 'pages-fixture', name: 'Acme', path: '/tmp/kybern-pages-fixture', is_git: false, kind: 'group' as const, members, created_at: now, updated_at: now }
-    : { id: 'pages-fixture', name: 'Kybern fixture', path: '/tmp/kybern-pages-fixture', is_git: true, created_at: now, updated_at: now }
+    : { id: 'pages-fixture', name: 'Kybern fixture', path: '/tmp/kybern-pages-fixture', is_git: true, created_at: now, updated_at: now, ...(options.prCards ? { repo: { remote: 'github.com/acme/app' } } : {}) }
   const lead = options.coordinator ? { coordinator_project_id: project.id } : {}
   const thread = { id: 'linked', project_id: project.id, title: 'Linked conversation', provider: { kind: 'codex', instance: 'default' }, status: 'idle', permission_mode: 'supervised', last_seq: 0, created_at: now, updated_at: now, ...lead }
   if (options.horizontal) writeFileSync(path.join(scratch, 'gpuix-ui.json'), JSON.stringify({ 'kybern.split-view.v2': { version: 2, root: { kind: 'leaf', id: 'main', threadId: thread.id }, focusedPaneId: 'main', groups: { main: { threadId: thread.id, tabs: [{kind:'chat'}, {kind:'pr', projectId: project.id, number:108, ...(options.group ? {repo:'api'}:{})}], active: `pr:${project.id}${options.group ? '/api':''}:108`, preview: null } } } }))
+  if (options.prCards) writeFileSync(path.join(scratch, 'gpuix-ui.json'), JSON.stringify({ 'kybern.split-view.v2': { version: 2, root: { kind: 'leaf', id: 'main', threadId: thread.id }, focusedPaneId: 'main', groups: { main: { threadId: thread.id, tabs: [{ kind: 'chat' }], active: 'chat', preview: null } } } }))
   const subscribers = new Map<string, (event: object) => void>()
   let streamSeq=0
   const emit = (payload: object) => { for(const send of subscribers.values())send({thread_id:thread.id,turn_id:'stream-turn',seq:++streamSeq,at:new Date().toISOString(),...payload}) }
@@ -87,8 +88,9 @@ export function actionFixture(options: { /** A TypeScript and a Rust file with r
           case 'projects.members.status': result = { members: members.map(m=>({...m,dirty_files:0,remote_url:`git@github.com:acme/${m.path}.git`})), agents_md:false,claude_md:false }; break
           case 'threads.list': result = { threads: [{id:'linked',project_id:project.id,title:'Linked conversation',provider:{kind:'codex',instance:'default'},status:'idle',permission_mode:'supervised',worktree:{branch:pr.head,path:project.path},created_at:now,updated_at:now,...lead}], activity: [] }; break
           case 'notes.list': if (options.coordinator) result = { notes: [] }; else error = 'Fixture rejects notes.list'; break
-          case 'threads.get': result = { thread, transcript: [], pending_approvals: [] }; break
+          case 'threads.get': result = { thread, transcript: options.prCards ? prCardTranscript(now) : [], pending_approvals: [] }; break
           case 'queue.list': result = { messages: [] }; break
+          case 'threads.messages.list': if (options.prCards) result = { messages: [] }; else error = 'Fixture rejects threads.messages.list'; break
           case 'providers.list': result = { providers: [] }; break
           case 'providers.accounts.list': result = { accounts: [] }; break
           case 'settings.get': result = { default_provider: 'claude-code', default_permission_mode: 'supervised', providers: {} }; break
@@ -120,7 +122,8 @@ export function actionFixture(options: { /** A TypeScript and a Rust file with r
             else result = { pull_requests: Array.from({ length: 30 }, (_, i) => ({ ...pr, number: 108 + i, title: i ? `Review change ${i}` : pr.title })) }
             break
           case 'github.pr.action': actions.push(message.params); if(failAction)error='Fixture action rejected';else result={message:'Done'};break
-          case 'github.pr.detail': if ((options.group || options.readiness) && message.params.project_id === project.id && typeof message.params.repo !== 'string') { error = 'Acme has several repositories, so this pull request needs its repository.'; break }
+          case 'github.pr.detail': if (options.prCards) { const card = prCardDetail(detail, Number(message.params.number)); if (card) result = card; else { error = GH_PROBLEMS.missing.message; errorData = GH_PROBLEMS.missing.data } break }
+            if ((options.group || options.readiness) && message.params.project_id === project.id && typeof message.params.repo !== 'string') { error = 'Acme has several repositories, so this pull request needs its repository.'; break }
             result = { ...detail, ...(options.long ? { body: Array.from({length: 40}, (_,i) => `### Verification ${i+1}\n\nPreserve **formatted content**, reading position and selection while scrolling.\n\n- Stable rows keep their identity.\n- The complete description remains reachable.\n\n\`row.id\` survives a refresh.`).join('\n\n') } : {}), pull_request: { ...pr, number: Number(message.params.number) } }; if (options.state) { const rich = stateDetail(options.state, result as PrDetailResult); result = { ...rich, pull_request: { ...rich.pull_request, number: Number(message.params.number) } } } break
           case 'github.pr.page': if (options.paged && message.params.kind === 'timeline') { const second=message.params.cursor==='page-2'; result={files:[],entries:[],page:second?2:1,has_more:!second,...(!second?{next_cursor:'page-2'}:{}),timeline:Array.from({length:30},(_,i)=>({id:`paged-${(second?30:0)+i}`,kind:'comment',created_at:now,author:'reviewer',body:`### Timeline item ${(second?30:0)+i+1}\n\nPreserve this later-page reading anchor.\n\n- Keep the selected history.\n- Rehydrate before restoring.`}))}; break }
             if (message.params.kind === 'timeline') { result = timelinePage(now, typeof message.params.cursor === 'string' ? message.params.cursor : undefined, options.long, options.images); break }
@@ -233,4 +236,34 @@ export function timelinePage(now: string, cursor: string | undefined, long = fal
   // Scroll runs read a full page of long comments (the first one, `r1`, is selectable like the old first entry).
   if (long) return { files: [], entries: [], page: 1, has_more: false, timeline: Array.from({ length: 30 }, (_, i) => e(i === 0 ? 'r1' : `l${i}`, 300 - i, { kind: i === 0 ? 'review' : 'comment', author: i % 2 ? 'teammate' : 'reviewer', state: 'COMMENTED', body: `### Finding ${i + 1}\n\nKeep this row stable while streaming.\n\n\`row.id\` should survive a refresh.\n\n- Preserve focus\n- Preserve selection\n- Preserve reading position` })) }
   return cursor === 'page-2' ? { files: [], entries: [], page: 2, has_more: false, timeline: second } : { files: [], entries: [], page: 1, has_more: true, next_cursor: 'page-2', timeline: first }
+}
+
+/** #297 §6: three turns with pull request cards; the last pushed one and opened another, whose card can't load because gh is missing. */
+function prCardTranscript(now: string) {
+  const turn = (n: number, ask: string, answer: string, links: [number, 'created' | 'pushed'][]) => {
+    const turnId = `pr-turn-${n}`, seq = n * 10
+    return [
+      { role: 'user', id: `pr-u${n}`, turn_id: turnId, seq, at: now, message: { parts: [{ type: 'text', text: ask }] } },
+      { role: 'assistant', id: `pr-a${n}`, turn_id: turnId, seq: seq + 1, at: now, origin: { kind: 'root' }, text: answer, thinking: null, complete: true },
+      { role: 'turn_summary', turn_id: turnId, seq: seq + 2, at: now, stop_reason: 'completed', usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 }, duration_ms: 42000 },
+      ...links.map(([number, reason], i) => ({ role: 'pull_request_linked', turn_id: turnId, seq: seq + 3 + i, at: now, link: { owner: 'acme', repo: 'app', number, url: `https://github.com/acme/app/pull/${number}`, reason } })),
+    ]
+  }
+  return [
+    ...turn(1, 'Open a pull request for the reading-position fix.', 'Opened **#108** with the fix and its tests.', [[108, 'created']]),
+    ...turn(2, 'Address the review and push.', 'Pushed the review fixes.', [[109, 'pushed']]),
+    ...turn(3, 'Push the streaming change, and open one for the docs.', 'Pushed `feat/stream-pace` and opened **#111** for the docs.', [[110, 'pushed'], [111, 'created']]),
+  ]
+}
+
+function prCardDetail(base: PrDetailResult, number: number): PrDetailResult | null {
+  const pr = base.pull_request
+  const checks = (failed: number, total: number) => Array.from({ length: total }, (_, i) => ({ name: `Check ${i + 1}`, status: 'COMPLETED', conclusion: i < failed ? 'FAILURE' : 'SUCCESS', url: '' }))
+  const viewer = { can_merge: true, can_merge_as_admin: false, can_update_branch: true, can_enable_auto_merge: true, can_disable_auto_merge: false, can_mark_ready: true, merge_methods: ['squash', 'merge', 'rebase'] }
+  switch (number) {
+    case 108: return { ...base, checks: checks(0, 6), viewer, merge_state_status: 'CLEAN', pull_request: { ...pr, number, title: 'Preserve reading position while streaming', review_decision: 'APPROVED', merge_state_status: 'CLEAN', checks_summary: { total: 6, passed: 6, failed: 0, pending: 0, skipped: 0 } } }
+    case 109: return { ...base, checks: checks(0, 6), viewer, merge_state_status: 'UNKNOWN', merged_at: pr.updated_at, merged_by: 'teammate', pull_request: { ...pr, number, title: 'Address review on the reading-position fix', state: 'MERGED', review_decision: 'APPROVED', checks_summary: { total: 6, passed: 6, failed: 0, pending: 0, skipped: 0 } } }
+    case 110: return { ...base, checks: checks(2, 9), viewer, merge_state_status: 'BLOCKED', pull_request: { ...pr, number, title: 'Pace streamed text evenly on slow machines', review_decision: 'REVIEW_REQUIRED', merge_state_status: 'BLOCKED', checks_summary: { total: 9, passed: 7, failed: 2, pending: 0, skipped: 0 } } }
+    default: return null
+  }
 }

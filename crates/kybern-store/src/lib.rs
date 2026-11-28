@@ -65,6 +65,9 @@ pub struct SavedToolResult {
     pub stream_omitted: bool,
 }
 
+/// A turn's tool calls with the sequence each started at, and the pull requests already linked to it.
+pub type TurnToolCallsAndLinks = (Vec<(EventSeq, ToolCall)>, Vec<PullRequestLink>);
+
 /// A token's stored scopes. A name this build doesn't know (written by a newer daemon, or one an older
 /// build used) is skipped, never an error: one unknown scope must not stop the daemon from starting or
 /// a client from connecting. Run an older daemon on a newer data folder and it simply lacks that scope.
@@ -1453,6 +1456,42 @@ impl Store {
                 events.push(row_to_event(row)?);
             }
             Ok(events)
+        })
+    }
+
+    /// The tool calls one turn started, in order, and the pull requests already
+    /// linked to it: what turn-end pull request detection reads. Tool results are
+    /// fetched one by one for the few calls that ran `gh` or `git push`.
+    pub fn turn_tool_calls_and_links(&self, thread_id: ThreadId, turn_id: TurnId) -> Result<TurnToolCallsAndLinks> {
+        self.with(|c| {
+            let mut statement = c.prepare(
+                "SELECT seq,thread_id,turn_id,at,payload FROM events
+                 WHERE thread_id=?1 AND turn_id=?2 AND kind IN ('tool_call_started','pull_request_linked') ORDER BY seq LIMIT 20000",
+            )?;
+            let (mut calls, mut links) = (Vec::new(), Vec::new());
+            for event in statement.query_map(params![thread_id.to_string(), turn_id.to_string()], row_to_event)? {
+                let event = event?;
+                match event.payload {
+                    EventPayload::ToolCallStarted { call, .. } => calls.push((event.seq, call)),
+                    EventPayload::PullRequestLinked { link } => links.push(link),
+                    _ => {}
+                }
+            }
+            Ok((calls, links))
+        })
+    }
+
+    /// The thread's latest turn, for an event written between turns.
+    pub fn latest_turn_id(&self, thread_id: ThreadId) -> Result<Option<TurnId>> {
+        self.with(|c| {
+            let turn: Option<Option<String>> = c
+                .query_row(
+                    "SELECT turn_id FROM events WHERE thread_id=?1 AND kind='turn_started' ORDER BY seq DESC LIMIT 1",
+                    [thread_id.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok(turn.flatten().map(parse_uuid).transpose()?)
         })
     }
 

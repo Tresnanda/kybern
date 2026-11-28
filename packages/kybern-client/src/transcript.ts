@@ -17,6 +17,7 @@ import type {
   JsonValue,
   NoticeLevel,
   OutsideRepoChange,
+  PullRequestLink,
   RequestAnswerer,
   RotationCarried,
   RotationReason,
@@ -126,6 +127,8 @@ export type Block =
     }
   /** Deselected repositories of a group worktree thread changed outside its worktree during this turn. */
   | { kind: "outside_repo_changed"; id: string; turnId: TurnId; at: string; seq: number; repos: OutsideRepoChange[] }
+  /** A pull request this turn created or pushed to: clients draw a live card under the turn. */
+  | { kind: "pull_request"; id: string; turnId: TurnId; at: string; seq: number; link: PullRequestLink }
   | IdleCompactionBlock
 
 /** Kybern compacted a thread left idle before its prompt cache expired. Shown as
@@ -316,6 +319,8 @@ function entryToBlock(e: TranscriptEntry): Block | null {
       }
     case "outside_repo_changed":
       return { kind: "outside_repo_changed", id: `outside:${e.seq}`, turnId: e.turn_id, at: e.at, seq: e.seq ?? 0, repos: e.repos }
+    case "pull_request_linked":
+      return { kind: "pull_request", id: pullRequestBlockId(e.turn_id, e.link), turnId: e.turn_id, at: e.at, seq: e.seq ?? 0, link: e.link }
     case "turn_summary":
       return {
         kind: "turn_end",
@@ -652,6 +657,13 @@ export function applyEvent(state: ThreadState, ev: ThreadEvent): ThreadState {
       if (owner) blocks = [...blocks, { kind: "outside_repo_changed", id: `outside:${ev.seq}`, turnId: owner, at, seq: ev.seq, repos: ev.repos }]
       break
     }
+    case "pull_request_linked": {
+      // Recorded after the turn ends; the card belongs to that turn. One card per pull request per turn.
+      const owner = turnId || latestTurnId(blocks)
+      const id = owner ? pullRequestBlockId(owner, ev.link) : ""
+      if (owner && !blocks.some((block) => block.id === id)) blocks = [...blocks, { kind: "pull_request", id, turnId: owner, at, seq: ev.seq, link: ev.link }]
+      break
+    }
     case "provider_session_bound":
       break
     case "history_imported":
@@ -870,6 +882,7 @@ export function isHiddenBetweenText(
       return taskNestsUnderKnownParent(block.task, hasTool, hasTask)
     case "visual":
     case "outside_repo_changed":
+    case "pull_request":
       return true
     default:
       return false
@@ -1097,6 +1110,8 @@ export interface TurnGroup {
   reverted: Extract<Block, { kind: "reverted" }> | null
   /** Group worktree threads: repositories that changed outside the worktree during this turn. */
   outside?: Extract<Block, { kind: "outside_repo_changed" }>[]
+  /** Pull requests this turn created or pushed to, in the order they were linked. */
+  pulls?: Extract<Block, { kind: "pull_request" }>[]
   running: boolean
 }
 
@@ -1395,6 +1410,11 @@ function liveTailIds(work: readonly Block[]): Pick<TurnGroup, "liveTextId" | "li
   }
 }
 
+/** A pull request card's row key: stable across reloads and live events, the same pull request once per turn. */
+export function pullRequestBlockId(turnId: TurnId, link: Pick<PullRequestLink, "owner" | "repo" | "number">): string {
+  return `pr:${turnId}:${link.owner.toLowerCase()}/${link.repo.toLowerCase()}#${link.number}`
+}
+
 export function groupTurns(blocks: Block[]): TurnGroup[] {
   const groups: TurnGroup[] = []
   const byId = new Map<string, TurnGroup>()
@@ -1434,6 +1454,9 @@ export function groupTurns(blocks: Block[]): TurnGroup[] {
         break
       case "outside_repo_changed":
         (g.outside ??= []).push(b)
+        break
+      case "pull_request":
+        (g.pulls ??= []).push(b)
         break
       default:
         g.work.push(b)

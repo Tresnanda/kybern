@@ -366,6 +366,9 @@ impl Orchestrator {
                 }
             }
         }
+        for (_, pr, _) in &created {
+            self.link_created_pull_request(thread.id, pr);
+        }
         Ok(methods::PrCreateGroupResult {
             pull_requests: created
                 .into_iter()
