@@ -343,6 +343,7 @@ mod replace_tests {
             color: Some("blue".into()),
             email: Some(email.into()),
             plan: None,
+            acp: None,
         }
     }
 

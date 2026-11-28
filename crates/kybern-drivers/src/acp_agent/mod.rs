@@ -242,7 +242,8 @@ impl AcpAgentDriver {
             Ok(capabilities) => {
                 status.available = true;
                 status.version = capabilities.agent_version.clone();
-                status.binary_path = launch.resolve_program(context.env.get("PATH").map(String::as_str)).ok().map(|p| p.display().to_string());
+                status.binary_path =
+                    launch.resolve_program(context.env.get("PATH").map(String::as_str)).ok().map(|p| p.display().to_string());
             }
             Err(error) => status.unavailable_reason = Some(error.to_string()),
         }
@@ -292,7 +293,9 @@ impl AgentDriver for AcpAgentDriver {
                 Problem::new(ProblemKind::NotFound, "no ACP agent in the session's environment")
                     .with_subject("acp")
                     .with_copy("Choose an ACP agent", "This thread's agent was removed. Pick another agent for it, or add one in Settings.")
-                    .with_action(ProblemAction::new("open_settings", "Open Settings").with_params(serde_json::json!({ "section": "agents" }))),
+                    .with_action(
+                        ProblemAction::new("open_settings", "Open Settings").with_params(serde_json::json!({ "section": "agents" })),
+                    ),
             )
         })?;
         let learned = self.learned_path(&launch.instance);

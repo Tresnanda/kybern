@@ -48,7 +48,8 @@ expression: schema_for!(PluginsCopyParams)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build"
+        "grok-build",
+        "acp"
       ]
     },
     "PluginCopyTarget": {

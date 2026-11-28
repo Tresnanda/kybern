@@ -1,7 +1,7 @@
 // General: what a new thread starts with, and how agents behave on this computer.
 import { ASK_DEADLINE_DEFAULTS, askDeadlineOptions } from "../../../../../packages/kybern-client/src/requestCards";
 import { OLDER_AFTER_CHOICES, olderAfter } from "../../../../../packages/kybern-client/src/older";
-import { PROVIDER_DISPLAY_NAME, type Settings } from "../../state/protocol";
+import { providerDisplayName, type Settings } from "../../state/protocol";
 import { useSettingsProviders } from "../../state/machineProviders";
 import { saveSettings, useSettings } from "../../state/settings";
 import { ListRow } from "../../ui/List";
@@ -33,7 +33,7 @@ function GeneralBody() {
         <ListRow
           title="Agent"
           leading={<ProviderMark kind={settings.default_provider} size={20} />}
-          value={provider?.display_name ?? PROVIDER_DISPLAY_NAME[settings.default_provider] ?? settings.default_provider}
+          value={provider?.display_name ?? providerDisplayName(settings.default_provider) ?? settings.default_provider}
           valueMenu={providers
             .filter((p) => p.available || p.kind === settings.default_provider)
             .map((p) => ({

@@ -6,7 +6,7 @@ import { View } from "react-native";
 import { useHarnessUpdates } from "../src/features/settings/Agents";
 import { Section } from "../src/features/settings/common";
 import { accountStatusLabel, harnessUpdateLabel } from "../src/features/settings/labels";
-import { PROVIDER_DISPLAY_NAME, type ProviderKind, type ProviderSettings } from "../src/state/protocol";
+import { providerDisplayName, type ProviderKind, type ProviderSettings } from "../src/state/protocol";
 import { activeEnvironment, errorText } from "../src/state/runtime";
 import { settingsRpc, useSettingsChoice } from "../src/state/machineChoice";
 import { useSettingsProviders } from "../src/state/machineProviders";
@@ -27,7 +27,7 @@ export default function SettingsAgentScreen() {
   const update = updates.find((u) => u.kind === kind);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const name = provider?.display_name ?? PROVIDER_DISPLAY_NAME[kind] ?? "Agent";
+  const name = provider?.display_name ?? providerDisplayName(kind) ?? "Agent";
   // Antigravity has one account per computer, signed in there. The phone shows its state.
   const { accounts } = useAccounts();
   useEffect(() => {

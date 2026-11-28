@@ -9,7 +9,7 @@ import { splitOlder } from "../../../../packages/kybern-client/src/older.ts";
 import type { AttentionSignals } from "../../../../packages/kybern-client/src/threadAttention.ts";
 import {
   isFreeChatProject,
-  PROVIDER_DISPLAY_NAME,
+  providerDisplayName,
   type Project,
   type ProviderKind,
   type SpaceId,
@@ -64,7 +64,7 @@ export function filterThreads({
       if (filter.scope === "working" && !isWorking(t)) return false;
       if (!needle) return true;
       const project = projects.find((p) => p.id === t.project_id)?.name ?? "";
-      return `${t.title} ${project} ${PROVIDER_DISPLAY_NAME[t.provider.kind] ?? ""}`.toLowerCase().includes(needle);
+      return `${t.title} ${project} ${providerDisplayName(t.provider.kind) ?? ""}`.toLowerCase().includes(needle);
     })
     .sort(byPinnedThenRecent);
 }
@@ -120,7 +120,7 @@ export function threadAgents(threads: readonly Thread[], chosen: ProviderKind | 
   const kinds = new Set<ProviderKind>();
   for (const t of threads) if (!isChildThread(t)) kinds.add(t.provider.kind);
   if (chosen) kinds.add(chosen);
-  const name = (kind: ProviderKind) => PROVIDER_DISPLAY_NAME[kind] ?? kind;
+  const name = (kind: ProviderKind) => providerDisplayName(kind) ?? kind;
   return [...kinds].sort((a, b) => name(a).localeCompare(name(b)));
 }
 

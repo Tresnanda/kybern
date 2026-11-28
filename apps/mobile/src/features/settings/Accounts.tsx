@@ -2,7 +2,7 @@
 // the default, rename it or change its colour; signing in or out happens on the
 // computer, where the browser and the agent's files are.
 import { useEffect } from "react";
-import { PROVIDER_DISPLAY_NAME, type AccountSummary, type ProviderKind } from "../../state/protocol";
+import { providerDisplayName, type AccountSummary, type ProviderKind } from "../../state/protocol";
 import { ACCOUNT_COLORS, loadAccounts, makeDefaultAccount, updateAccount, useAccounts } from "../../state/accounts";
 import { errorText, useApp } from "../../state/runtime";
 import { useSettings } from "../../state/settings";
@@ -66,7 +66,7 @@ function AccountsBody() {
             onPress: () =>
               void makeDefaultAccount(settings, account).then((saved) => {
                 if (saved)
-                  showToast(`${account.name} is now the default for ${PROVIDER_DISPLAY_NAME[account.provider.kind]}. Running turns keep their account.`);
+                  showToast(`${account.name} is now the default for ${providerDisplayName(account.provider.kind)}. Running turns keep their account.`);
               }),
           },
         ]),
@@ -96,7 +96,7 @@ function AccountsBody() {
       {kinds.map((kind, index) => (
         <Section
           key={kind}
-          title={PROVIDER_DISPLAY_NAME[kind] ?? kind}
+          title={providerDisplayName(kind) ?? kind}
           first={index === 0}
           footer={index === kinds.length - 1 ? "Sign in, sign out and add accounts on your computer. Touch and hold an account for more." : null}
         >

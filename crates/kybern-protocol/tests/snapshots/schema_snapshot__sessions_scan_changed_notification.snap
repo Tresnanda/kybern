@@ -125,7 +125,8 @@ expression: schema_for!(SessionsScanChanged)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build"
+        "grok-build",
+        "acp"
       ]
     },
     "ScanProviderState": {

@@ -5,7 +5,7 @@
 import { findModel } from "./models.ts";
 import { rotationBudgetLabel } from "./rotation.ts";
 import {
-  PROVIDER_DISPLAY_NAME,
+  providerDisplayName,
   type CoordinatorOverrides,
   type CoordinatorRole,
   type DefaultOverride,
@@ -157,7 +157,7 @@ export function roleDefaultLabel(value: RoleDefault | null | undefined, provider
   const cleaned = cleanRoleDefault(value);
   if (!cleaned) return null;
   const kind = cleaned.provider?.kind;
-  const name = cleaned.model ? modelDisplayName(providers, kind, cleaned.model) : kind ? PROVIDER_DISPLAY_NAME[kind] ?? kind : null;
+  const name = cleaned.model ? modelDisplayName(providers, kind, cleaned.model) : kind ? providerDisplayName(kind) ?? kind : null;
   return [name, cleaned.effort].filter(Boolean).join(" · ") || null;
 }
 
@@ -203,7 +203,7 @@ export function settingValueLabel(path: string, value: unknown, providers: reado
 
 /** "Instead of the Sonnet 5.5 default: <reason>" under a delegation that set its role's default aside. */
 export function defaultOverrideText(override: DefaultOverride, providers: readonly Pick<ProviderStatus, "kind" | "models">[]): string {
-  const name = override.model ? modelDisplayName(providers, override.provider.kind, override.model) : PROVIDER_DISPLAY_NAME[override.provider.kind] ?? override.provider.kind;
+  const name = override.model ? modelDisplayName(providers, override.provider.kind, override.model) : providerDisplayName(override.provider.kind) ?? override.provider.kind;
   const reason = override.reason.trim();
   return reason ? `Instead of the ${name} default: ${reason}` : `Instead of the ${name} default`;
 }

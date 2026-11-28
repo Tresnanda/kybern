@@ -177,9 +177,10 @@ fn newer(latest: &str, installed: &str) -> bool {
 fn probe_problem(name: &str, error: &kybern_drivers::DriverError) -> Problem {
     let detail = error.to_string();
     if let kybern_drivers::DriverError::BinaryNotFound(program) = error {
-        return Problem::new(ProblemKind::ToolMissing, detail)
-            .with_subject("acp")
-            .with_copy(format!("{name}'s program is missing"), format!("Kybern can't find {program}. Install the agent again, or fix its command."));
+        return Problem::new(ProblemKind::ToolMissing, detail).with_subject("acp").with_copy(
+            format!("{name}'s program is missing"),
+            format!("Kybern can't find {program}. Install the agent again, or fix its command."),
+        );
     }
     if kybern_drivers::failure::is_signed_out(ProviderKind::Acp, &detail) {
         return Problem::new(ProblemKind::SignedOut, detail)
@@ -209,7 +210,7 @@ pub async fn agents_list(state: &AppState, params: AcpAgentsListParams) -> Resul
         summary(state, instance, account, problem)
     });
     let mut agents = futures::future::join_all(probes).await;
-    agents.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    agents.sort_by_key(|agent| agent.name.to_lowercase());
     Ok(AcpAgentsList { agents })
 }
 
@@ -306,13 +307,17 @@ async fn install_entry(state: &AppState, entry: &registry::Entry) -> Result<inst
 
 pub async fn install(state: &AppState, params: AcpAgentsInstallParams) -> Result<AcpAgentSummary> {
     let (cached, error) = registry::load(&state.paths.root, false).await;
-    let entry = cached
-        .and_then(|cached| cached.registry.agents.into_iter().find(|entry| entry.id == params.registry_id))
-        .ok_or_else(|| match error {
+    let entry = cached.and_then(|cached| cached.registry.agents.into_iter().find(|entry| entry.id == params.registry_id)).ok_or_else(
+        || match error {
             Some(error) => anyhow!("Couldn't reach the ACP registry: {error:#}"),
             None => anyhow!("The ACP registry no longer lists this agent."),
-        })?;
-    ensure!(!registry::NATIVE.contains(&entry.id.as_str()), "Kybern runs {} with its own driver. Choose it from the harness list.", entry.name);
+        },
+    )?;
+    ensure!(
+        !registry::NATIVE.contains(&entry.id.as_str()),
+        "Kybern runs {} with its own driver. Choose it from the harness list.",
+        entry.name
+    );
     let agent = match params.program.as_deref() {
         Some(program) => {
             let (args, env) = override_launch(&entry);
@@ -369,10 +374,11 @@ pub async fn update(state: &AppState, params: AcpAgentsUpdateParams) -> Result<A
         let id = agent.registry_id.clone().context("Only agents from the registry have newer versions.")?;
         ensure!(agent.source == AcpAgentSource::Registry, "This agent runs your own program. Update that program instead.");
         let (cached, error) = registry::load(&state.paths.root, false).await;
-        let entry = cached.and_then(|cached| cached.registry.agents.into_iter().find(|entry| entry.id == id)).ok_or_else(|| match error {
-            Some(error) => anyhow!("Couldn't reach the ACP registry: {error:#}"),
-            None => anyhow!("The ACP registry no longer lists this agent."),
-        })?;
+        let entry =
+            cached.and_then(|cached| cached.registry.agents.into_iter().find(|entry| entry.id == id)).ok_or_else(|| match error {
+                Some(error) => anyhow!("Couldn't reach the ACP registry: {error:#}"),
+                None => anyhow!("The ACP registry no longer lists this agent."),
+            })?;
         Some((entry.version.clone(), install_entry(state, &entry).await?))
     } else {
         None

@@ -1,7 +1,7 @@
 // Coordinator context refresh (rotation) as clients show it: the row's label, the handoff card's meta line and
 // sections, and the budget choices. Pure, so GPUIX and the other clients say the same words. The reducer's
 // `rotation` block (`transcript.ts`) is the data; the spec is `docs/design/coordinator-context.md` §2 and §10.1.
-import { PROVIDER_DISPLAY_NAME, type HandoffStatus, type HarnessRef, type RotationCarried, type RotationReason } from "./types.ts";
+import { providerDisplayName, type HandoffStatus, type HarnessRef, type RotationCarried, type RotationReason } from "./types.ts";
 
 export const ROTATION_COPY = {
   pending: "Refreshing context…",
@@ -81,7 +81,7 @@ export interface RotationView {
 /** "Claude Code", "Codex": the harness a switch landed on. */
 export function harnessName(ref: HarnessRef | null | undefined): string {
   if (!ref) return "the new harness";
-  return PROVIDER_DISPLAY_NAME[ref.kind] ?? ref.kind;
+  return providerDisplayName(ref.kind) ?? ref.kind;
 }
 
 /** A handoff that never came: the old session timed out, failed validation twice or was gone. */

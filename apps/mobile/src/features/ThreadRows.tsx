@@ -9,7 +9,7 @@ import { memo } from "react";
 import { View } from "react-native";
 import { attentionSignals, dismissAttention, markRead, markUnread, useListState } from "../state/listState";
 import { count } from "../state/format";
-import { PROVIDER_DISPLAY_NAME, type Thread, type ThreadActivitySummary } from "../state/protocol";
+import { providerDisplayName, type Thread, type ThreadActivitySummary } from "../state/protocol";
 import type { ThreadMachine } from "../state/machineLists";
 import { errorText, isThreadCached, mutate, refresh, threadHasActivity, useApp } from "../state/runtime";
 import { markThreadTap } from "../state/devTiming";
@@ -226,7 +226,7 @@ function ThreadListRowView({
   const { thread, depth, childCount, open: childrenOpen, child } = row;
   const indent = Math.min(depth, 2) * space.lg;
   const home = ctx.machine?.(thread.id);
-  const agent = PROVIDER_DISPLAY_NAME[thread.provider.kind] ?? thread.provider.kind;
+  const agent = providerDisplayName(thread.provider.kind) ?? thread.provider.kind;
   const fail = (e: unknown) => ctx.onError?.(errorText(e, "change the thread"));
 
   let leading;

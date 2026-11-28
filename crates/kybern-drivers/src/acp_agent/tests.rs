@@ -115,22 +115,26 @@ fn an_agent_never_inherits_a_credential_its_account_did_not_set() {
     assert_eq!(Launch::from_env(&env), Some(launch.clone()));
 
     let mut config_env = std::collections::HashMap::new();
-    config_env.extend(env.into_iter());
-    let cmd = agent().command(Path::new("/bin/echo"), &SessionConfig {
-        cwd: PathBuf::from("/"),
-        model: None,
-        effort: None,
-        permission_mode: PermissionMode::Supervised,
-        native_tool_bridge: None,
-        resume_session_id: None,
-        resume_lacks_instructions: false,
-        fork: false,
-        rewind: None,
-        binary: None,
-        env: config_env,
-        compaction: Default::default(),
-    });
-    let envs: BTreeMap<_, _> = cmd.as_std().get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect();
+    config_env.extend(env);
+    let cmd = agent().command(
+        Path::new("/bin/echo"),
+        &SessionConfig {
+            cwd: PathBuf::from("/"),
+            model: None,
+            effort: None,
+            permission_mode: PermissionMode::Supervised,
+            native_tool_bridge: None,
+            resume_session_id: None,
+            resume_lacks_instructions: false,
+            fork: false,
+            rewind: None,
+            binary: None,
+            env: config_env,
+            compaction: Default::default(),
+        },
+    );
+    let envs: BTreeMap<_, _> =
+        cmd.as_std().get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect();
     assert_eq!(envs["OPENAI_API_KEY"], None, "removed from the agent's environment");
     assert_eq!(envs["GEMINI_API_KEY"].as_deref(), Some("mine"));
     assert!(!envs.contains_key(LAUNCH_ENV), "Kybern's own key never reaches the agent");
@@ -152,7 +156,11 @@ fn initialize_answers_name_what_the_agent_can_do() {
     assert_eq!(caps.auth_methods[0].kind, kybern_protocol::methods::AcpAuthKind::Agent);
     let key = &caps.auth_methods[1];
     assert_eq!(key.kind, kybern_protocol::methods::AcpAuthKind::EnvVar);
-    assert_eq!(key.env.iter().map(|v| (v.name.as_str(), v.secret)).collect::<Vec<_>>(), [("ECHO_API_KEY", true)], "invalid names are dropped");
+    assert_eq!(
+        key.env.iter().map(|v| (v.name.as_str(), v.secret)).collect::<Vec<_>>(),
+        [("ECHO_API_KEY", true)],
+        "invalid names are dropped"
+    );
 }
 
 #[test]
@@ -162,7 +170,11 @@ fn quirks_live_in_named_modules() {
     let Some(DriverEvent::TurnFailed { problem: Some(problem), .. }) = vibe.prompt_failure(-31001, "quota") else { panic!() };
     assert_eq!(problem.subject.as_deref(), Some("rate_limit"));
     // A reset time the error names is in the copy, as for Antigravity.
-    let Some(DriverEvent::TurnFailed { problem: Some(problem), .. }) = vibe.prompt_failure(-31001, "quota exhausted [quotaResetDelay:3600s]") else { panic!() };
+    let Some(DriverEvent::TurnFailed { problem: Some(problem), .. }) =
+        vibe.prompt_failure(-31001, "quota exhausted [quotaResetDelay:3600s]")
+    else {
+        panic!()
+    };
     assert!(problem.hint.as_deref().is_some_and(|hint| !hint.starts_with("Wait for the limit")), "{:?}", problem.hint);
     assert!(flavors::for_agent(None, "/usr/local/bin/vibe").prompt_failure(-31001, "quota").is_some(), "a local `vibe` too");
     assert!(flavors::for_agent(Some("goose"), "goose").prompt_failure(-31001, "quota").is_none());

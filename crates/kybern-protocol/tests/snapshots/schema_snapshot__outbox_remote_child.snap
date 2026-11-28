@@ -128,7 +128,8 @@ expression: schema_for!(RemoteChild)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build"
+        "grok-build",
+        "acp"
       ]
     },
     "DelegationInfo": {

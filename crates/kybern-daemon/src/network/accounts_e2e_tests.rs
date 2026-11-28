@@ -703,6 +703,7 @@ fn add_accounts(node: &Node, index: usize, count: usize) {
                 color: Some("blue".into()),
                 email: Some(format!("k{key}@example.com")),
                 plan: None,
+                acp: None,
             },
         );
     }

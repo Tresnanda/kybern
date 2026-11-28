@@ -100,7 +100,8 @@ pub async fn install_npm(data_dir: &Path, entry: &Entry, npm: Option<&Path>) -> 
     let (name, version) = registry::npm_spec(&package.package).context("the npm package is not pinned to an exact version")?;
     let npm = match npm {
         Some(npm) => npm.to_path_buf(),
-        None => which::which("npm").map_err(|_| anyhow::anyhow!("npm isn't installed. Install Node.js (which includes npm), then try again."))?,
+        None => which::which("npm")
+            .map_err(|_| anyhow::anyhow!("npm isn't installed. Install Node.js (which includes npm), then try again."))?,
     };
     let root = version_dir(data_dir, &entry.id, &entry.version)?.join("npm");
     let lock = lock_for(&root);
@@ -143,7 +144,8 @@ fn bin_script(root: &Path, name: &str, id: &str) -> Result<PathBuf> {
         Value::String(path) => path.clone(),
         Value::Object(bins) => {
             let preferred = [id, unscoped, unscoped.trim_end_matches("-acp")];
-            let pick = preferred.iter().find_map(|key| bins.get(*key)).or_else(|| (bins.len() == 1).then(|| bins.values().next()).flatten());
+            let pick =
+                preferred.iter().find_map(|key| bins.get(*key)).or_else(|| (bins.len() == 1).then(|| bins.values().next()).flatten());
             pick.and_then(Value::as_str).context("the package has several commands and none is named after the agent")?.to_owned()
         }
         _ => bail!("the package has no command to run"),
@@ -232,7 +234,8 @@ pub async fn install_binary(data_dir: &Path, entry: &Entry, platform: &str) -> R
 
 async fn download_to(url: &str, to: &Path) -> Result<()> {
     use tokio::io::AsyncWriteExt;
-    let client = reqwest::Client::builder().timeout(DOWNLOAD_TIMEOUT).user_agent(format!("kybernd/{}", env!("CARGO_PKG_VERSION"))).build()?;
+    let client =
+        reqwest::Client::builder().timeout(DOWNLOAD_TIMEOUT).user_agent(format!("kybernd/{}", env!("CARGO_PKG_VERSION"))).build()?;
     let mut response = client.get(url).send().await.with_context(|| format!("download {url}"))?.error_for_status()?;
     ensure!(response.content_length().is_none_or(|length| length <= MAX_DOWNLOAD_BYTES), "the download is unexpectedly large");
     let mut file = tokio::fs::File::create(to).await?;
@@ -263,7 +266,14 @@ fn sha256_file(path: &Path) -> Result<String> {
 
 /// A downloaded archive into `final_dir`: checksum first (nothing is opened before), then the listing,
 /// then extraction and the command's own checks. Split from the download so tests can drive it.
-pub async fn install_download(download: &Path, kind: Archive, sha256: &str, cmd: &[String], staging: &Path, final_dir: &Path) -> Result<()> {
+pub async fn install_download(
+    download: &Path,
+    kind: Archive,
+    sha256: &str,
+    cmd: &[String],
+    staging: &Path,
+    final_dir: &Path,
+) -> Result<()> {
     let actual = sha256_file(download)?;
     ensure!(
         actual.eq_ignore_ascii_case(sha256),
@@ -380,8 +390,23 @@ pub fn remove_version(data_dir: &Path, id: &str, version: &str) {
 mod tests {
     use super::*;
 
-    fn scratch() -> tempfile::TempDir {
-        tempfile::tempdir().unwrap()
+    /// A folder removed when the test ends.
+    struct Scratch(PathBuf);
+    impl Scratch {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scratch() -> Scratch {
+        let dir = std::env::temp_dir().join(format!("kybern-acp-install-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
     }
 
     #[tokio::test]

@@ -308,6 +308,20 @@ expression: scopes
   - "orchestration:read"
 - - cursor.setup
   - "access:write"
+- - acp.registry.list
+  - "orchestration:read"
+- - acp.agents.list
+  - "orchestration:read"
+- - acp.agents.install
+  - "access:write"
+- - acp.agents.add_local
+  - "access:write"
+- - acp.agents.update
+  - "access:write"
+- - acp.agents.set_secret
+  - "access:write"
+- - acp.agents.remove
+  - "access:write"
 - - computer.frame
   - "orchestration:read"
 - - computer.notes.list

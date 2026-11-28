@@ -262,7 +262,8 @@ expression: schema_for!(ProjectsChangedNotification)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build"
+        "grok-build",
+        "acp"
       ]
     },
     "LeadAutonomy": {

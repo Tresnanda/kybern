@@ -155,6 +155,13 @@ expression: names
 - computer.setup
 - cursor.status
 - cursor.setup
+- acp.registry.list
+- acp.agents.list
+- acp.agents.install
+- acp.agents.add_local
+- acp.agents.update
+- acp.agents.set_secret
+- acp.agents.remove
 - computer.frame
 - computer.notes.list
 - computer.notes.set

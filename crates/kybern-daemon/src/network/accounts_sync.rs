@@ -240,7 +240,11 @@ pub fn publish_holdings(state: &AppState, accounts: &[AccountSummary]) {
         premigration: crate::accounts_shared::premigration(&state.store),
         installed: Some(installed_here(state)),
         // Never ACP agents: daemons before 0.28 can't read the `acp` kind, and one they can't read fails the whole set.
-        threads: state.store.thread_provider_kinds().ok().map(|kinds| kinds.into_iter().filter(|kind| *kind != ProviderKind::Acp).collect()),
+        threads: state
+            .store
+            .thread_provider_kinds()
+            .ok()
+            .map(|kinds| kinds.into_iter().filter(|kind| *kind != ProviderKind::Acp).collect()),
         ..Default::default()
     };
     for summary in accounts.iter().filter(|summary| summary.provider.kind != ProviderKind::Acp) {
@@ -520,7 +524,7 @@ mod tests {
         let paths = crate::config::Paths::resolve(Some(root.join("data"))).unwrap();
         let state = AppState::initialize(&paths).unwrap();
         let acp = AccountSummary {
-            provider: ProviderInstance { kind: ProviderKind::Acp, instance: "goose".into() },
+            provider: kybern_protocol::ProviderInstance { kind: ProviderKind::Acp, instance: "goose".into() },
             name: "Goose".into(),
             color: None,
             identity: None,

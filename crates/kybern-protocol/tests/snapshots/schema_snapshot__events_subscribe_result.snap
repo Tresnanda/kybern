@@ -523,7 +523,8 @@ expression: schema_for!(EventsSubscribeResult)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build"
+        "grok-build",
+        "acp"
       ]
     },
     "PermissionMode": {

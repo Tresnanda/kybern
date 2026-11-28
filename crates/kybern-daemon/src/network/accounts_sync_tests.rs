@@ -23,6 +23,7 @@ fn add_account(node: &Node, id: &str, name: &str, email: &str, default: bool) {
             color: Some("blue".into()),
             email: Some(email.into()),
             plan: None,
+            acp: None,
         },
     );
     if default {

@@ -64,7 +64,7 @@ import {
 import { gutter, radius, useTextScale, useTheme, useType } from "../ui/theme";
 import { MenuPanel, type MenuItem } from "../ui/ActionMenu";
 import { measureTrigger } from "../ui/measure";
-import { PROVIDER_DISPLAY_NAME } from "../state/protocol";
+import { providerDisplayName } from "../state/protocol";
 import { SendButton } from "./ComposerControls";
 import type { ThreadState } from "../state/transcript";
 import Animated, {
@@ -102,7 +102,7 @@ const ATTACH_EXIT = FadeOut.duration(120);
 const selectCommands = (state: ThreadState) => state.providerCommands;
 
 /** "Reply to Claude…": the agent's short name. */
-const agentName = (kind: Thread["provider"]["kind"]) => PROVIDER_DISPLAY_NAME[kind].replace(/ Code$/, "");
+const agentName = (kind: Thread["provider"]["kind"]) => providerDisplayName(kind).replace(/ Code$/, "");
 
 function contextLabel(part: ContentPart) {
   if (part.type === "thread_reference") return threadReferenceLabel(part);

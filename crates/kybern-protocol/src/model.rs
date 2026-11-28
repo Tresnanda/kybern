@@ -42,10 +42,11 @@ pub enum ProviderKind {
     Cursor,
     Antigravity,
     GrokBuild,
-    /// Any agent that speaks the Agent Client Protocol: one from the ACP registry or a local command.
-    /// Each account of this kind is one agent ([`ProviderAccount::acp`]). Not in [`ProviderKind::ALL`]:
-    /// daemons before 0.28 can't read it, so nothing that loops over the native harnesses (and much of
-    /// that reaches other machines) ever names it. Daemons that take it list `acp.agents.v1`.
+    // Any agent that speaks the Agent Client Protocol: one from the ACP registry or a local command.
+    // Each account of this kind is one agent (`ProviderAccount::acp`). Not in `ProviderKind::ALL`:
+    // daemons before 0.28 can't read it, so nothing that loops over the native harnesses (and much of
+    // that reaches other machines) ever names it. Daemons that take it list `acp.agents.v1`. A plain
+    // comment, not a doc comment, so the schema keeps one string enum.
     Acp,
 }
 

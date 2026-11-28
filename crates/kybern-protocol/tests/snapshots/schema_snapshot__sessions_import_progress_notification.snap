@@ -139,7 +139,8 @@ expression: schema_for!(SessionsImportProgress)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build"
+        "grok-build",
+        "acp"
       ]
     },
     "SessionSkipReason": {

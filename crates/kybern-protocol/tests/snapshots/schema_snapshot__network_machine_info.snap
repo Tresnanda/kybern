@@ -119,7 +119,8 @@ expression: schema_for!(MachineInfo)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build"
+        "grok-build",
+        "acp"
       ]
     },
     "RepoIdentity": {

@@ -6,7 +6,7 @@ import { Platform, ScrollView, StyleSheet, TextInput, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLayout } from "../state/layout";
 import { attentionSignals, dismissAttention, setOlderOpen, useListState } from "../state/listState";
-import { PROVIDER_DISPLAY_NAME, type Thread } from "../state/protocol";
+import { providerDisplayName, type Thread } from "../state/protocol";
 import { threadHasActivity, useApp } from "../state/runtime";
 import { useLists } from "../state/useLists";
 import { currentSpaceId, useSpaces } from "../state/spaces";
@@ -270,7 +270,7 @@ export function Sidebar() {
   );
   const attention = useMemo(() => attentionItems(live, attentionSignals(list)), [live, list]);
   const agents = useMemo(() => threadAgents(live, filter.agent), [live, filter.agent]);
-  const agentName = filter.agent ? (PROVIDER_DISPLAY_NAME[filter.agent] ?? filter.agent) : undefined;
+  const agentName = filter.agent ? (providerDisplayName(filter.agent) ?? filter.agent) : undefined;
   const filtering = isFiltering(filter);
   const signals = useMemo(() => attentionSignals(list), [list]);
 
@@ -294,7 +294,7 @@ export function Sidebar() {
       children: [
         { title: "All agents", checked: !filter.agent, onPress: () => setFilter((f) => ({ ...f, agent: null })) },
         ...agents.map<MenuItem>((kind) => ({
-          title: PROVIDER_DISPLAY_NAME[kind] ?? kind,
+          title: providerDisplayName(kind) ?? kind,
           checked: filter.agent === kind,
           onPress: () => setFilter((f) => ({ ...f, agent: kind })),
         })),

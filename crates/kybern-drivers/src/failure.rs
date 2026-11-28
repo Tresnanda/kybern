@@ -227,7 +227,9 @@ fn signed_out(kind: ProviderKind, text: &str, lower: &str) -> bool {
             &["authentication required", "not authenticated", "unauthenticated", "auth_required", "agent login", "please log in"]
         }
         ProviderKind::GrokBuild => &["authentication required", "grok login", "login required", "unauthenticated", "not authenticated"],
-        ProviderKind::Acp => &["authentication required", "auth_required", "login required", "unauthenticated", "not authenticated", "api key"],
+        ProviderKind::Acp => {
+            &["authentication required", "auth_required", "login required", "unauthenticated", "not authenticated", "api key"]
+        }
         ProviderKind::Opencode => &["providerautherror", "provider.auth", "unauthorized", "no api key", "authentication required"],
         ProviderKind::Pi | ProviderKind::Omp => &["no api key", "authentication required", "/login"],
         ProviderKind::Antigravity => &[
