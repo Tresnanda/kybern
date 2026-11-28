@@ -2,10 +2,65 @@
 
 use anyhow::{Result, anyhow};
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Utc};
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use kybern_client::Client;
 use kybern_protocol::methods::*;
 use kybern_protocol::*;
+
+#[derive(Args)]
+pub struct CreateArgs {
+    /// Project id, name or path.
+    #[arg(long, short)]
+    project: String,
+    /// Defaults to the prompt's first line.
+    #[arg(long)]
+    name: Option<String>,
+    #[arg(long, default_value = "claude-code")]
+    provider: String,
+    /// An account of that harness on the machine that runs it (`default` is the terminal login).
+    #[arg(long, default_value = "default")]
+    account: String,
+    #[arg(long)]
+    model: Option<String>,
+    #[arg(long)]
+    effort: Option<String>,
+    #[arg(long, value_parser = crate::parse_mode)]
+    mode: Option<PermissionMode>,
+    /// Run on this machine of the network (id), or `any` for any online machine with the project.
+    #[arg(long)]
+    machine: Option<String>,
+    /// Once, at this local time: `2026-12-01 09:00` (or RFC 3339).
+    #[arg(long)]
+    at: Option<String>,
+    /// Every N hours from now.
+    #[arg(long)]
+    every_hours: Option<u32>,
+    /// Every day at HH:MM.
+    #[arg(long)]
+    daily: Option<String>,
+    /// On these days at --time: `mon,wed,fri`.
+    #[arg(long)]
+    weekly: Option<String>,
+    /// The time for --weekly, HH:MM.
+    #[arg(long)]
+    time: Option<String>,
+    /// A five-field cron line: "30 9 * * mon-fri".
+    #[arg(long)]
+    cron: Option<String>,
+    /// IANA time zone for daily, weekly and cron times; defaults to the daemon's.
+    #[arg(long)]
+    time_zone: Option<String>,
+    /// Continue one thread instead of starting a new one each run.
+    #[arg(long)]
+    keep_thread: bool,
+    /// Skip runs missed while the daemon was off, instead of running once when it's back.
+    #[arg(long)]
+    skip_missed: bool,
+    /// Create it paused.
+    #[arg(long)]
+    paused: bool,
+    prompt: Vec<String>,
+}
 
 #[derive(Subcommand)]
 pub enum SchedulesCmd {
@@ -16,59 +71,7 @@ pub enum SchedulesCmd {
         project: Option<String>,
     },
     /// Create a schedule. Give exactly one of --at, --every-hours, --daily, --weekly or --cron.
-    Create {
-        /// Project id, name or path.
-        #[arg(long, short)]
-        project: String,
-        /// Defaults to the prompt's first line.
-        #[arg(long)]
-        name: Option<String>,
-        #[arg(long, default_value = "claude-code")]
-        provider: String,
-        /// An account of that harness on the machine that runs it (`default` is the terminal login).
-        #[arg(long, default_value = "default")]
-        account: String,
-        #[arg(long)]
-        model: Option<String>,
-        #[arg(long)]
-        effort: Option<String>,
-        #[arg(long, value_parser = crate::parse_mode)]
-        mode: Option<PermissionMode>,
-        /// Run on this machine of the network (id), or `any` for any online machine with the project.
-        #[arg(long)]
-        machine: Option<String>,
-        /// Once, at this local time: `2026-12-01 09:00` (or RFC 3339).
-        #[arg(long)]
-        at: Option<String>,
-        /// Every N hours from now.
-        #[arg(long)]
-        every_hours: Option<u32>,
-        /// Every day at HH:MM.
-        #[arg(long)]
-        daily: Option<String>,
-        /// On these days at --time: `mon,wed,fri`.
-        #[arg(long)]
-        weekly: Option<String>,
-        /// The time for --weekly, HH:MM.
-        #[arg(long)]
-        time: Option<String>,
-        /// A five-field cron line: "30 9 * * mon-fri".
-        #[arg(long)]
-        cron: Option<String>,
-        /// IANA time zone for daily, weekly and cron times; defaults to the daemon's.
-        #[arg(long)]
-        time_zone: Option<String>,
-        /// Continue one thread instead of starting a new one each run.
-        #[arg(long)]
-        keep_thread: bool,
-        /// Skip runs missed while the daemon was off, instead of running once when it's back.
-        #[arg(long)]
-        skip_missed: bool,
-        /// Create it paused.
-        #[arg(long)]
-        paused: bool,
-        prompt: Vec<String>,
-    },
+    Create(Box<CreateArgs>),
     /// Run a schedule now, outside its timing.
     Run { id: ScheduleId },
     /// Pause a schedule.
@@ -159,27 +162,28 @@ pub async fn run(client: &Client, cmd: SchedulesCmd, json: bool) -> Result<()> {
                 result.schedules.iter().for_each(render);
             }
         }
-        SchedulesCmd::Create {
-            project,
-            name,
-            provider,
-            account,
-            model,
-            effort,
-            mode,
-            machine,
-            at,
-            every_hours,
-            daily,
-            weekly,
-            time,
-            cron,
-            time_zone,
-            keep_thread,
-            skip_missed,
-            paused,
-            prompt,
-        } => {
+        SchedulesCmd::Create(args) => {
+            let CreateArgs {
+                project,
+                name,
+                provider,
+                account,
+                model,
+                effort,
+                mode,
+                machine,
+                at,
+                every_hours,
+                daily,
+                weekly,
+                time,
+                cron,
+                time_zone,
+                keep_thread,
+                skip_missed,
+                paused,
+                prompt,
+            } = *args;
             let project_id = crate::resolve_project(client, &project, false).await?;
             let timing = timing_from(at, every_hours, daily, weekly, time, cron)?;
             let machine = match machine.as_deref() {
