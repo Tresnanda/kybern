@@ -8,6 +8,48 @@ expression: schema_for!(TranscriptEntry)
   "description": "Rendered transcript entries, projected from events by the daemon.",
   "oneOf": [
     {
+      "description": "A page a command asked to open (`BrowserOpenRequested`), with how it ended.",
+      "type": "object",
+      "properties": {
+        "turn_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "seq": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "request": {
+          "$ref": "#/$defs/BrowserOpenRequest"
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BrowserOpenResolution"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "role": {
+          "type": "string",
+          "const": "browser_open"
+        }
+      },
+      "required": [
+        "role",
+        "turn_id",
+        "seq",
+        "at",
+        "request"
+      ]
+    },
+    {
       "type": "object",
       "properties": {
         "turn_id": {
@@ -802,6 +844,111 @@ expression: schema_for!(TranscriptEntry)
     }
   ],
   "$defs": {
+    "BrowserOpenRequest": {
+      "description": "A web page a command in the agent's session tried to open (`BROWSER`, `xdg-open`, `open`, … run\n`kybern open-url`). It waits as a row in the thread on every connected client until someone opens\nit there, dismisses it, or the thread is archived; nothing opens it by itself.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "url": {
+          "description": "The page, `http` or `https`, at most 4096 characters.",
+          "type": "string"
+        },
+        "host": {
+          "description": "The page's host, for the row's headline.",
+          "type": "string"
+        },
+        "machine_id": {
+          "description": "The machine whose agent asked, when it is in a machine network.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "machine_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "opener": {
+          "description": "The program that was asked to open it (`xdg-open`, `open`, `browser`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "callback": {
+          "description": "Set when the page sends the browser back to a loopback port on the agent's machine (an OAuth\n`redirect_uri` on `localhost`): a client on another computer catches it there with\n`browser.handoff` before it opens the page.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LoginHandoff"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "url",
+        "host"
+      ]
+    },
+    "LoginHandoff": {
+      "description": "The loopback address a harness's sign-in redirects to on its own machine.",
+      "type": "object",
+      "properties": {
+        "port": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "path": {
+          "description": "The redirect's path (`/callback`, `/auth/callback`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "port",
+        "path"
+      ]
+    },
+    "BrowserOpenResolution": {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/BrowserOpenOutcome"
+        },
+        "opened_on": {
+          "description": "The computer it was opened on, as the client named it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "outcome",
+        "at"
+      ]
+    },
+    "BrowserOpenOutcome": {
+      "description": "How a page row ended.",
+      "type": "string",
+      "enum": [
+        "opened",
+        "dismissed"
+      ]
+    },
     "HtmlVisual": {
       "description": "A durable, sandboxed HTML reply. Source bytes are stored separately from events.",
       "type": "object",

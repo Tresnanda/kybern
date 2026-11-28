@@ -4,6 +4,7 @@
 //! they may take more than a few milliseconds (replays, projections).
 
 mod broker;
+mod find;
 mod groups;
 mod media;
 mod network;
@@ -21,6 +22,7 @@ mod thread_history;
 mod transcript_page;
 mod visuals;
 pub use broker::{LoanRole, LoanRow};
+pub use find::{FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT, FIND_MAX_QUERY_CHARS, FindOutcome, FindQuery};
 pub use groups::{GROUP_FOLDER_MEMBER, folder_name, member_display_names};
 pub use media::{MediaDir, hex_sha256, inline_message, inline_value, is_hash as is_media_hash, payload_refs};
 pub use network::{NetworkOpRecord, TokenOrigin};
@@ -2382,7 +2384,7 @@ fn row_to_checkpoint(r: &rusqlite::Row<'_>) -> rusqlite::Result<Checkpoint> {
     })
 }
 
-const TOOL_OUTPUT_AT_START_SQL: &str = "
+pub(crate) const TOOL_OUTPUT_AT_START_SQL: &str = "
     SELECT c.seq, c.payload FROM events c
     WHERE c.thread_id = ?1 AND c.kind = 'tool_call_completed'
       AND json_extract(c.payload, '$.tool_call_id') = ?2
@@ -2411,7 +2413,7 @@ fn read_tool_completion_at_start(
     }
 }
 
-fn read_tool_output_at_start(
+pub(crate) fn read_tool_output_at_start(
     statement: &mut rusqlite::Statement<'_>,
     thread_id: ThreadId,
     tool_call_id: &str,

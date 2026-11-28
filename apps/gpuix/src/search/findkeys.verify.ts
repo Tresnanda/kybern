@@ -1,5 +1,5 @@
-// ⌘F parity: the desktop binds `mod+f` only on the Notes gallery and the Pull requests list (focus + select the
-// search field, allowed while typing). There is no find-in-thread in the desktop transcript, so GPUIX has none.
+// ⌘F parity: the desktop binds `mod+f` on the Notes gallery and the Pull requests list (focus + select the search field,
+// allowed while typing). A thread's ⌘F opens find in thread (#297); `find/find.verify.ts` checks that one.
 // Checks ⌘F on both pages in the real app: it focuses the field, so typing lands in it.
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'

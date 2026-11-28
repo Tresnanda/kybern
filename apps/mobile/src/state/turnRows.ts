@@ -224,7 +224,7 @@ export function createTurnRows(threadId: string) {
           }
           run = [];
         };
-        const work = [...group.work, ...group.images, ...(group.visuals ?? [])].sort((a, b) => a.seq - b.seq);
+        const work = [...group.work, ...group.images, ...(group.visuals ?? []), ...(group.pages ?? [])].sort((a, b) => a.seq - b.seq);
         for (const block of work) {
           if (runningProcess(block) || shadowed(block)) continue;
           if (agentLaunch(block)) {
@@ -263,6 +263,8 @@ export function createTurnRows(threadId: string) {
         }
         addProcesses();
         group.visuals?.forEach((block) => add(block));
+        // Pages a command asked to open stay in view: they wait for Open or Dismiss.
+        group.pages?.forEach((block) => add(block));
         group.images.forEach((block) => add(block));
         if (group.answer) add(group.answer);
         if (group.work.some(edits))

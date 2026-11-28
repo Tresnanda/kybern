@@ -28,6 +28,7 @@ import { Chevron, destructive, fg, muted, TEXT } from './kit.tsx'
 import { Shimmer, SwapOnChange, useFresh } from './motion.tsx'
 import { isTaskActive, ToolPanel, toolView, WorkRow, type RowContext } from './rows.tsx'
 import { reportError, useRowState, type ToolBlock } from './store.ts'
+import { useFindInside, useFindMark, useFindTarget, useOpenForFind } from '../find/mark.ts'
 import { basename, runSummary } from '../../../../packages/kybern-client/src/workRun.ts'
 
 /** The summary line: 13 px at 22 px, 2 px above and below. */
@@ -49,6 +50,8 @@ export const WorkRunRow = memo(function WorkRunRow({ blocks, ctx, liveThinkingId
   const t = useTheme()
   const first = blocks[0]!
   const [open, setOpen] = useRowState(`group:${first.id}`, false)
+  // Find in thread: a match in one of its members opens the run.
+  useOpenForFind(useFindInside(blocks), open, setOpen)
   const summary = useMemo(() => runSummary(blocks, liveThinkingId, waiting), [blocks, liveThinkingId, waiting])
   const tree = useTreeSlot()
   // Its own entrance only outside an opening group (whose stagger it then follows), and only when it just arrived.
@@ -134,6 +137,11 @@ const ToolChipRow = memo(function ToolChipRow({ block, ctx }: { block: ToolBlock
   const counts = useMemo(() => (view.activity.kind === 'edit' || view.activity.kind === 'write' ? toolLineCounts(block.call) : null), [block.call, view.activity.kind])
   const children = ctx.childrenByParent.get(block.call.id) ?? []
   const canExpand = children.length > 0 || view.hasOutput
+  const outputTarget = useFindTarget(block.seq, 'tool_output')
+  const nestedTarget = useFindInside(children)
+  useOpenForFind(canExpand ? (outputTarget?.generation ?? nestedTarget) : 0, open, setOpen)
+  const inputTarget = useFindTarget(block.seq, 'tool_input')
+  const inputMark = useFindMark(inputTarget, inputTarget?.occurrence ?? null)
   const tree = useTreeSlot()
   const running = !block.complete || active
   const tone = block.isError ? destructive(t, 0.85) : muted(t)
@@ -141,7 +149,7 @@ const ToolChipRow = memo(function ToolChipRow({ block, ctx }: { block: ToolBlock
   const verb = memberVerb(view, target, block.isError)
   return (
     <div paintTransform={tree.rise} style={{ position: 'relative', display: 'flex', flexDirection: 'column', paddingTop: 1, paddingBottom: 1, minWidth: 0 }}>
-      <div testId={`tool-row-${block.call.id}`} style={{ display: 'flex', alignItems: 'center', gap: 6, height: MEMBER_LINE, minWidth: 0 }}>
+      <div ref={inputMark.ref} highlight={inputMark.highlight} testId={`tool-row-${block.call.id}`} style={{ display: 'flex', alignItems: 'center', gap: 6, height: MEMBER_LINE, minWidth: 0 }}>
         <div onClick={toggle} style={{ display: 'flex', flexShrink: target ? 0 : 1, minWidth: 0, cursor: toggle ? 'pointer' : 'default' }}>
           {running ? <Shimmer text={verb} color={tone} size={13} lineHeight={MEMBER_LINE} /> : <Label color={tone} size={13} lineHeight={MEMBER_LINE} truncate style={{ hover: { color: block.isError ? tone : t.text } }}>{verb}</Label>}
         </div>
@@ -236,6 +244,9 @@ function Chip({ text, mono = false, failed, onClick, testId }: { text: string; m
 const ThoughtRow = memo(function ThoughtRow({ block, live }: { block: Extract<Block, { kind: 'assistant' }>; live: boolean }) {
   const t = useTheme()
   const [open, setOpen] = useRowState(`thinking:${block.id}`, false)
+  const target = useFindTarget(block.seq, 'reasoning')
+  useOpenForFind(target?.generation ?? 0, open, setOpen)
+  const mark = useFindMark(target, target?.occurrence ?? null)
   const tree = useTreeSlot()
   return (
     <div paintTransform={tree.rise} style={{ position: 'relative', display: 'flex', flexDirection: 'column', paddingTop: 1, paddingBottom: 1, minWidth: 0 }}>
@@ -244,7 +255,7 @@ const ThoughtRow = memo(function ThoughtRow({ block, live }: { block: Extract<Bl
         <Chevron open={open} size={12} color={muted(t, 0.55)} />
       </div>
       <Collapse open={open}>
-        <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingTop: 4, paddingBottom: 4 }}>
+        <div ref={mark.ref} highlight={mark.highlight} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingTop: 4, paddingBottom: 4 }}>
           <text style={{ color: muted(t), fontSize: 13, lineHeight: TEXT.lineHeight - 1.5, fontFamily: FONT_UI, userSelect: 'text' }}>{block.thinking}</text>
         </div>
       </Collapse>

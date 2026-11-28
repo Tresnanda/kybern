@@ -7,6 +7,7 @@ mod fork;
 mod image_preview;
 mod machines;
 mod mcp_bridge;
+mod open_url;
 mod outbox;
 mod plugin_sync;
 mod render;
@@ -203,6 +204,16 @@ enum Cmd {
     Askpass {
         /// The prompt, as the asking program passes it.
         prompt: Vec<String>,
+    },
+    /// The program behind BROWSER, xdg-open, open and the other page openers in agent sessions: a web page waits in Kybern for the user to open it; anything else runs the real opener.
+    #[command(hide = true)]
+    OpenUrl {
+        /// The opener this call stands in for (`xdg-open`, `open`, `kybern-browser`).
+        #[arg(long = "as", default_value = "kybern-browser")]
+        opener: String,
+        /// The opener's own arguments.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
     },
     /// The stdio MCP server Antigravity starts to reach Kybern's tools. Inert outside a Kybern session.
     #[command(hide = true)]
@@ -451,6 +462,16 @@ enum Cmd {
         start_seq: Option<i64>,
         #[arg(long)]
         through_seq: Option<i64>,
+    },
+    /// Find text in a thread's whole history, tool results included (the desktop's ⌘F).
+    Find {
+        thread: String,
+        query: String,
+        #[arg(long)]
+        case_sensitive: bool,
+        /// At most this many hits (1..1000).
+        #[arg(long)]
+        limit: Option<u32>,
     },
     /// Manage durable follow-ups on this environment.
     Queue {
@@ -1752,6 +1773,9 @@ pub async fn run() -> Result<()> {
     if let Cmd::Askpass { prompt } = &cli.cmd {
         return requests::askpass(prompt).await;
     }
+    if let Cmd::OpenUrl { opener, args } = &cli.cmd {
+        return open_url::run(opener, args).await;
+    }
     // Speaks MCP on stdio to `agy` and to its own session's gateway.
     if matches!(cli.cmd, Cmd::McpBridge) {
         return mcp_bridge::run().await;
@@ -1779,6 +1803,7 @@ pub async fn run() -> Result<()> {
         Cmd::ImagePreview { .. } => unreachable!("local image helper handled before connecting"),
         Cmd::Cursor { .. } => unreachable!("local Cursor setup handled before connecting"),
         Cmd::Askpass { .. } => unreachable!("askpass handled before connecting"),
+        Cmd::OpenUrl { .. } => unreachable!("open-url handled before connecting"),
         Cmd::McpBridge => unreachable!("mcp-bridge handled before connecting"),
         Cmd::Credentials { .. } => unreachable!("credentials handled before connecting"),
         Cmd::Requests { cmd } => requests::requests(&client, cmd).await?,
@@ -2446,6 +2471,17 @@ pub async fn run() -> Result<()> {
                     start_seq,
                     through_seq,
                     include_tool_stream: None,
+                })
+                .await?;
+            print_json(&result)?;
+        }
+        Cmd::Find { thread, query, case_sensitive, limit } => {
+            let result = client
+                .call::<ThreadsFind>(ThreadsFindParams {
+                    thread_id: thread.parse()?,
+                    query,
+                    case_sensitive: case_sensitive.then_some(true),
+                    limit,
                 })
                 .await?;
             print_json(&result)?;

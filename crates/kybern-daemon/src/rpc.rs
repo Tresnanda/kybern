@@ -226,6 +226,16 @@ async fn dispatch_part_3(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
         AccountsLoginFinish::NAME => ok(state.account_logins.finish(state, parse(params)?).await.map_err(bad)?),
         AccountsLoginHandoff::NAME => ok(crate::login_handoff::start(state, parse(params)?).await?),
         RequestsLoginHandoff::NAME => ok(crate::login_handoff::start_request(state, parse(params)?).await?),
+        BrowserHandoff::NAME => ok(crate::login_handoff::start_browser(state, parse(params)?).await?),
+        ThreadsBrowserResolve::NAME => {
+            let p: ThreadsBrowserResolveParams = parse(params)?;
+            state.orchestrator.resolve_browser_open(p.thread_id, p.request_id, p.outcome, p.opened_on).map_err(bad)?;
+            ok(Empty {})
+        }
+        ThreadsBrowserCallback::NAME => {
+            let p: ThreadsBrowserCallbackParams = parse(params)?;
+            ok(state.orchestrator.browser_pasted_callback(p.thread_id, p.request_id, &p.address).await.map_err(bad)?)
+        }
         AccountsLoginHandoffCancel::NAME => {
             let p: AccountLoginHandoffCancelParams = parse(params)?;
             crate::login_handoff::cancel(&p.login_id).await;
@@ -497,6 +507,7 @@ async fn dispatch_part_6(state: &AppState, _ctx: &ConnectionCtx, method: &str, s
             ok(state.orchestrator.create_thread(p).await.map_err(bad)?)
         }
         ThreadsGet::NAME => ok(thread_snapshot(state, parse(params)?).await?),
+        ThreadsFind::NAME => ok(thread_find(state, parse(params)?).await?),
         ThreadsRecoverOmpAnswer::NAME => {
             let p: ThreadsRecoverOmpAnswerParams = parse(params)?;
             ok(state.orchestrator.recover_omp_answer(p).await.map_err(bad)?)
@@ -2042,6 +2053,32 @@ pub(crate) async fn thread_snapshot(state: &AppState, p: ThreadsGetParams) -> Re
         pending_questions: side.pending_questions.clone(),
         as_of_seq: Some(as_of_seq),
     })
+}
+
+/// `threads.find`: search the thread's projection at its newest event (the cached one `threads.get` pages come from)
+/// and the full results those pages leave out, off the async runtime.
+pub(crate) async fn thread_find(state: &AppState, p: ThreadsFindParams) -> Result<ThreadsFindResult, RpcError> {
+    if p.query.chars().count() > kybern_store::FIND_MAX_QUERY_CHARS
+        || p.limit.is_some_and(|limit| !(1..=kybern_store::FIND_MAX_LIMIT as u32).contains(&limit))
+    {
+        return Err(RpcError::invalid_params("use a query of at most 1000 characters and a limit of 1..1000"));
+    }
+    let Some(query) = kybern_store::FindQuery::new(&p.query, p.case_sensitive.unwrap_or(false)) else {
+        return Err(RpcError::invalid_params("use a query of one line with at least one character"));
+    };
+    let thread = state.store.thread_get(p.thread_id).map_err(internal)?.ok_or_else(|| RpcError::not_found("thread"))?;
+    let through_seq = thread.last_seq.max(state.store.thread_head_seq(thread.id).map_err(internal)?);
+    let projection = state.thread_projections.transcript(state.store.clone(), thread.id, through_seq).await.map_err(internal)?;
+    let store = state.store.clone();
+    let limit = p.limit.map_or(kybern_store::FIND_DEFAULT_LIMIT, |limit| limit as usize);
+    let started = std::time::Instant::now();
+    let found =
+        tokio::task::spawn_blocking(move || store.find_in_transcript(thread.id, projection.transcript.rows(), through_seq, &query, limit))
+            .await
+            .map_err(internal)?
+            .map_err(internal)?;
+    tracing::debug!(thread = %p.thread_id, hits = found.hits.len(), truncated = found.truncated, elapsed_ms = started.elapsed().as_millis() as u64, "threads.find");
+    Ok(ThreadsFindResult { hits: found.hits, truncated: found.truncated, through_seq })
 }
 
 fn pending_request_kinds(store: &kybern_store::Store) -> anyhow::Result<(PendingKinds, PendingKinds)> {

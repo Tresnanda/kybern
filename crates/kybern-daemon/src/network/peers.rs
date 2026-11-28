@@ -875,6 +875,20 @@ pub async fn dispatch(state: &AppState, link: &Arc<PeerLink>, method: &str, para
             let answer = state.orchestrator.login_request_callback(request.approval_id, &request.path_and_query).await;
             ok(answer.map_err(|error| RpcError::invalid_params(error.to_string()))?)
         }
+        // A page row (`kybern open-url`) whose redirect comes back to a loopback port here.
+        PeerBrowserPeek::NAME => {
+            let request: PeerBrowserPeekParams = parse(params)?;
+            ok(state
+                .orchestrator
+                .browser_peek(request.thread_id, request.request_id)
+                .map_err(|error| RpcError::invalid_params(error.to_string()))?)
+        }
+        PeerBrowserCallback::NAME => {
+            let request: PeerBrowserCallbackParams = parse(params)?;
+            tracing::info!(target: SESSION_TARGET, machine = %link.machine_id, "a member handed back a page's redirect");
+            let answer = state.orchestrator.browser_callback(request.thread_id, request.request_id, &request.path_and_query).await;
+            ok(answer.map_err(|error| RpcError::invalid_params(error.to_string()))?)
+        }
         PeerGroupsSync::NAME => ok(super::group_sync::serve(state, parse(params)?).await?),
         PeerGroupBundle::NAME => ok(super::group_sync::serve_bundle(state, &link.machine_id, parse(params)?).await?),
         PeerItemEdit::NAME => super::item_edits::serve(state, &link.machine_id, parse(params)?),

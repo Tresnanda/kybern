@@ -277,7 +277,7 @@ function LoginPasteForm({ approval, input, title, badge, error, act }: { approva
 }
 
 /** "If the page ends on an error, paste its address here": the address goes to the CLI waiting on the other machine. */
-function CallbackAddress({ port, act }: { port: number; act: (action: string, value?: string) => Promise<void> }) {
+export function CallbackAddress({ port, act }: { port: number; act: (action: string, value?: string) => Promise<void> }) {
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState('')
