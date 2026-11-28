@@ -38,6 +38,10 @@ export const LOGIN_BORROW_SUBJECT = "login_borrow"
 export const LOGIN_REQUEST_SUBJECT = "login_request"
 /** "Sign in on <machine> instead": stop borrowing, sign the account in on `params.machine_id` itself. */
 export const SIGN_IN_HERE_ACTION = "sign_in_here"
+/** `Problem.subject` of a named Antigravity sign-in that `agy` failed for a reason other than the code. */
+export const ANTIGRAVITY_LOGIN_SUBJECT = "antigravity_login"
+/** `Problem.subject` of a named Antigravity sign-in during which the computer's own `agy` login changed. */
+export const ANTIGRAVITY_SHARED_LOGIN_SUBJECT = "antigravity_shared_login"
 
 export interface ProblemViewAction {
   /** What the client does: `install_tool`, `sign_in`, `retry`, `open_machines`, `copy_detail`, `update`, … */
@@ -134,6 +138,21 @@ function copyFor(problem: Problem, message: string, context: ProblemContext): Co
       ...(problem.action?.id === "retry" ? { action: retry(problem.action.label) } : {}),
       ...(problem.detail ? { secondary: copyDetail } : {}),
       retryable: true,
+    }
+  if (subject === ANTIGRAVITY_LOGIN_SUBJECT)
+    return {
+      title: problem.title ?? "Antigravity couldn't finish signing in",
+      body: plainSentence(problem.hint ?? "") ?? "Open the sign-in page again and paste the new code. Each code works only with the newest link.",
+      secondary: copyDetail,
+      retryable: true,
+    }
+  // `agy` may have stored the new sign-in over the computer's own: the account isn't added, and the person checks theirs.
+  if (subject === ANTIGRAVITY_SHARED_LOGIN_SUBJECT)
+    return {
+      title: problem.title ?? `Antigravity may have replaced ${where}'s own sign-in`,
+      body: plainSentence(problem.hint ?? "") ?? `Kybern didn't add the account. Run agy in a terminal on ${where} and sign your own account back in if it changed.`,
+      secondary: copyDetail,
+      retryable: false,
     }
   switch (problem.kind) {
     case "tool_missing": {

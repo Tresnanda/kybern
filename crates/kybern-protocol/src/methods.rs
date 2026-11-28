@@ -661,6 +661,10 @@ pub struct AccountLogin {
     pub previous_email: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// `error` as an actionable problem: its headline and sentence, and the harness's own words as
+    /// `detail` for Show details. `error` stays the plain fallback for older clients.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<crate::rpc::Problem>,
     pub expires_at: chrono::DateTime<chrono::Utc>,
     /// Set while the harness (Claude Code or Codex, browser mode) waits for its loopback redirect, so the
     /// machine with the browser can catch it for this one (`providers.accounts.login.handoff`).

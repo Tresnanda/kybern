@@ -1,12 +1,15 @@
 //! A named Antigravity account: an `agy` profile of its own, apart from the machine's login.
 //!
 //! `agy` keeps a Google sign-in in one OS keyring entry for every profile, so a second account
-//! needs three things (found in agy 1.5.17; T3 Code does the same):
+//! needs three things (T3 Code does the same):
 //! - `agy acp --gemini-dir <dir>` keeps the whole profile (conversations, `config/`, the MCP
 //!   entry) in `<dir>` instead of `~/.gemini`. `agy` ignores `GEMINI_HOME`.
-//! - [`FILE_STORAGE_ENV`] and an `SSH_CONNECTION` make it keep the login in
-//!   `<dir>/antigravity-cli/antigravity-oauth-token`, never in the keyring. The daemon sets both
-//!   in the account's environment.
+//! - [`FILE_STORAGE_ENV`] makes it keep the login in `<dir>/antigravity-cli/antigravity-oauth-token`,
+//!   never in the keyring (agy 1.5.19 logs "Using file-based token storage because
+//!   AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set"). Older `agy` (1.5.17) read [`LEGACY_FILE_STORAGE_ENV`]
+//!   together with an `SSH_CONNECTION` instead; 1.5.19 ignores that name, and on macOS an SSH session
+//!   alone no longer keeps a login out of an unlocked Keychain, so on 2026-11-28 a named sign-in on a
+//!   Mac replaced the Mac's own login. The daemon sets all three in the account's environment.
 //! - `agy -p` and `agy models` have no `--gemini-dir`. They run with `HOME` set to the account's
 //!   home, whose `.gemini` is the profile. Only these short runs (titles, `/usage`, the model
 //!   list) get that `HOME`. Sessions run on ACP with the person's own `HOME`, so their tools see
@@ -21,11 +24,25 @@ use std::path::PathBuf;
 
 /// The named account's home: its profile is `<home>/.gemini`. Absent for the machine's own login.
 pub const HOME_ENV: &str = "KYBERN_ANTIGRAVITY_HOME";
-/// Asks `agy` to keep the login in a file in the profile instead of the keyring.
-pub const FILE_STORAGE_ENV: &str = "AGY_ACP_FORCE_FILE_STORAGE";
-/// What `SSH_CONNECTION` holds when the daemon wasn't started over SSH: `agy` only reads a
-/// login file instead of the keyring when it believes it runs over SSH.
+/// Asks `agy` 1.5.19 and newer to keep the login in a file in the profile instead of the keyring,
+/// on every OS and whether or not it runs over SSH.
+pub const FILE_STORAGE_ENV: &str = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE";
+/// The name `agy` 1.5.17 read for the same request; 1.5.19 no longer contains it.
+pub const LEGACY_FILE_STORAGE_ENV: &str = "AGY_ACP_FORCE_FILE_STORAGE";
+/// What `SSH_CONNECTION` holds when the daemon wasn't started over SSH. Older `agy` kept a login
+/// file only when it believed it ran over SSH. 1.5.19 still picks a file for an SSH session on Linux
+/// ("Using file-based token storage because SSH session detected"), but on macOS it uses an unlocked
+/// Keychain anyway, so [`FILE_STORAGE_ENV`] is what keeps a named login out of the shared store; the
+/// marker stays for the older versions.
 pub const SSH_MARKER: &str = "127.0.0.1 0 127.0.0.1 0";
+
+/// The environment a named account's `agy` gets so its login stays a file in its own profile.
+pub fn file_storage_env(env: &mut BTreeMap<String, String>) {
+    env.insert(FILE_STORAGE_ENV.into(), "1".into());
+    env.insert(LEGACY_FILE_STORAGE_ENV.into(), "1".into());
+    let ssh = std::env::var("SSH_CONNECTION").ok().filter(|value| !value.is_empty());
+    env.entry("SSH_CONNECTION".into()).or_insert_with(|| ssh.unwrap_or_else(|| SSH_MARKER.into()));
+}
 
 /// The named account's home, or `None` for the machine's own login.
 pub fn account_home(env: &BTreeMap<String, String>) -> Option<PathBuf> {
