@@ -50,6 +50,7 @@ const RAIL_ITEMS: { page: Page; icon: string; label: string }[] = [
   { page: 'home', icon: N.home, label: 'Home' },
   { page: 'notes', icon: N.note, label: 'Notes' },
   { page: 'tasks', icon: N.tasks, label: 'Tasks' },
+  { page: 'schedules', icon: N.schedules, label: 'Schedules' },
   { page: 'pulls', icon: N.pullRequest, label: 'Pull requests' },
   { page: 'usage', icon: N.usage, label: 'Usage' },
 ]

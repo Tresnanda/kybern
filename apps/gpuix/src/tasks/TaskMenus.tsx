@@ -1,6 +1,8 @@
 import { PRIORITY_LABEL, PRIORITY_MENU_ORDER, STATUS_LABEL, USER_STATUSES } from '@/state/tasksModel'
 import type { TaskItem } from '../../../../packages/kybern-client/src/types.ts'
 import { Menu, MenuItem, MenuSeparator } from '../nav/overlay.tsx'
+import { newSchedule } from '../schedules/store.ts'
+import { goPage } from '../nav/history.ts'
 import { ink, Label, useTheme } from '../ui.tsx'
 import { ProjectDot } from '../notes/kit.tsx'
 import { PriorityGlyph, StatusGlyph } from './Glyphs.tsx'
@@ -79,6 +81,12 @@ export function ProjectMenu({ task, value }: { task: TaskItem; value?: boolean }
     </Menu>
   )
 }
+/** "Schedule…": a new schedule that runs the task's text, in its project. */
+function scheduleTask(task: TaskItem) {
+  newSchedule([task.title, task.body].map((part) => part.trim()).filter(Boolean).join('\n\n'), task.project_id ?? null)
+  goPage('schedules')
+}
+
 export function MoreMenu({ task, sequence, onOpenChange, icon }: { task: TaskItem; sequence: string[]; onOpenChange?: (open: boolean) => void; icon?: string }) {
   const t = useTheme()
   const column = sequence.filter((id) => taskState().tasks[id]?.status === task.status)
@@ -94,6 +102,7 @@ export function MoreMenu({ task, sequence, onOpenChange, icon }: { task: TaskIte
     >
       <MenuItem id="status" label="Change status…" shortcut="S" onSelect={() => setTasks({ focused: task.id, menu: 'status' })} />
       <MenuItem id="priority" label="Change priority…" shortcut="P" onSelect={() => setTasks({ focused: task.id, menu: 'priority' })} />
+      <MenuItem id="schedule" testId="task-schedule" label="Schedule…" onSelect={() => scheduleTask(task)} />
       <MenuItem
         id="up"
         label="Move up"

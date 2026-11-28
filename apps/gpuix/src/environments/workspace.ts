@@ -5,7 +5,7 @@ import { load, save } from '../shell/persist.ts'
 import type { NavEntry } from '../nav/store.ts'
 
 const KEY = 'kybern.workspace.selected'
-const PAGES = ['notes', 'tasks', 'pulls', 'usage'] as const
+const PAGES = ['notes', 'tasks', 'schedules', 'pulls', 'usage'] as const
 
 /** The saved view if it is one the desktop would accept (`validSelection`). */
 export function loadView(): NavEntry | null {
