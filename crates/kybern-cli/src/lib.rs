@@ -407,6 +407,9 @@ enum Cmd {
         project: String,
         #[arg(long, default_value = "claude-code")]
         provider: String,
+        /// The account to run on (an ACP agent's instance, `kybern acp list`); the harness's default otherwise.
+        #[arg(long)]
+        account: Option<String>,
         #[arg(long)]
         model: Option<String>,
         #[arg(long)]
@@ -2265,7 +2268,7 @@ pub async fn run() -> Result<()> {
                 .await?;
             if json { println!("{}", serde_json::to_string_pretty(&r)?) } else { render::threads(&r.threads) }
         }
-        Cmd::New { project, provider, model, effort, mode, worktree, branch, detach, prompt } => {
+        Cmd::New { project, provider, account, model, effort, mode, worktree, branch, detach, prompt } => {
             let project_id = resolve_project(&client, &project, true).await?;
             let prompt = join_prompt(prompt)?;
             let sub = if detach {
@@ -2284,9 +2287,12 @@ pub async fn run() -> Result<()> {
             };
             let thread = client
                 .call::<ThreadsCreate>(ThreadsCreateParams {
-                    pin_account: false,
+                    pin_account: account.is_some(),
                     project_id: Some(project_id),
-                    provider: ProviderInstance::default_for(provider.parse().map_err(|e: String| anyhow!(e))?),
+                    provider: ProviderInstance {
+                        kind: provider.parse().map_err(|e: String| anyhow!(e))?,
+                        instance: account.unwrap_or_else(|| "default".into()),
+                    },
                     model,
                     effort,
                     permission_mode: mode,

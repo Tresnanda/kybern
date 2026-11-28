@@ -77,6 +77,7 @@ const TOOL_LABELS: Record<string, string> = {
   cursor: "Cursor",
   "cursor-agent": "Cursor",
   agy: "Antigravity",
+  acp: "The ACP agent",
   antigravity: "Antigravity",
   grok: "Grok Build",
   pi: "Pi",
@@ -450,6 +451,11 @@ function turnFailureView(failure: TurnFailure, context: TurnFailureContext): Pro
   const there = context.machine ?? "your computer"
   const phone = context.phone === true
   const account = { provider: tool, ...(context.instance ? { instance: context.instance } : {}) }
+  // An ACP agent is one of many behind one harness: the daemon words its problems with the agent's own name.
+  if (tool === "acp" && problem.title) {
+    const fix = problem.action ? { id: problem.action.id, label: problem.action.label, ...(problem.action.params ? { params: problem.action.params as { [key: string]: JsonValue } } : {}) } : retry()
+    return view({ title: problem.title, body: plainSentence(problem.hint ?? "") ?? "Send your message again.", action: phone ? undefined : fix, secondary: copyDetail })
+  }
   if (problem.kind === "signed_out" && problem.subject === tool) {
     return view({
       title: `${label} is signed out${where}`,

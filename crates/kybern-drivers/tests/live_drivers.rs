@@ -1074,3 +1074,28 @@ async fn antigravity_one_shot_answers_a_title_prompt_without_editing() {
 
 #[allow(dead_code)]
 fn _unused(_: PathBuf) {}
+
+/// An ACP agent the person names in `KYBERN_LIVE_ACP` (its program, then its arguments, separated by
+/// spaces): the status probe answers from `initialize` alone and opens no session. Skipped otherwise,
+/// since every registry agent needs an install and most an account.
+#[tokio::test]
+async fn live_acp_agent_answers_initialize_without_a_session() {
+    let Ok(command) = std::env::var("KYBERN_LIVE_ACP") else {
+        eprintln!("skip: set KYBERN_LIVE_ACP to an ACP agent's command line");
+        return;
+    };
+    let mut parts = command.split_whitespace().map(str::to_owned);
+    let program = parts.next().expect("a program");
+    let launch = kybern_drivers::acp_agent::Launch {
+        instance: "live".into(),
+        name: "Live ACP agent".into(),
+        program,
+        args: parts.collect(),
+        registry_id: None,
+    };
+    let env = std::collections::BTreeMap::from([(kybern_drivers::acp_agent::LAUNCH_ENV.to_string(), launch.to_env_value())]);
+    let context = kybern_drivers::ProbeContext { binary: None, cwd: Some(std::env::temp_dir()), env };
+    let status = DriverRegistry::with_defaults().get(ProviderKind::Acp).expect("the ACP driver").probe_with_context(&context).await;
+    assert!(status.available, "{:?}", status.unavailable_reason);
+    assert!(status.version.is_some(), "the agent names its version in initialize");
+}

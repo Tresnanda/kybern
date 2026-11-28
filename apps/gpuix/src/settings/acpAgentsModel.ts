@@ -15,23 +15,21 @@ export function installLine(agent: AcpAgentSummary): string {
 /** Who publishes a registry agent, its license and its repository, for the browser and the install confirmation. */
 export function publisherLine(agent: AcpRegistryAgent): string {
   const by = agent.authors?.length ? `By ${list(agent.authors)}` : 'Publisher not listed'
-  return [by, agent.license ? `${agent.license} license` : 'License not listed', agent.repository ?? agent.website ?? 'No repository listed'].join(' · ')
+  const link = (agent.repository ?? agent.website)?.replace(/^https:\/\//, '')
+  return [by, agent.license ? `${agent.license} license` : 'License not listed', link ?? 'No repository listed'].join(' · ')
 }
 
 /**
- * What an ACP agent can and can't do in Kybern, from what it negotiated. Fork, conversation rewind, subagents, the usage meter
- * and session import are never available through the generic ACP contract today; a rollback starts a fresh session.
+ * What an ACP agent can and can't do in Kybern, from what it negotiated: what it can (`Reopens conversations · Reads images`)
+ * and the line of what no ACP agent can do here yet. A rollback starts a fresh session instead of rewinding it.
  */
-export function agentFacts(agent: AcpAgentSummary): { can: string[]; cannot: string[] } {
+export function agentFacts(agent: AcpAgentSummary): { can: string[]; cannot: string } {
   const caps = agent.capabilities
   const can: string[] = []
-  const cannot: string[] = []
-  if (caps?.load_session) can.push('reopen its conversations')
-  else if (caps) cannot.push('reopen a conversation after it stops')
-  if (caps?.images) can.push('read images')
-  if (agent.permission_modes.includes('auto')) can.push('run in Auto with its own checks')
-  cannot.push('fork or rewind a conversation (a rollback starts a fresh session)', 'run subagents', 'show a usage meter', 'import its saved sessions yet')
-  return { can, cannot }
+  if (caps?.load_session) can.push('Reopens conversations')
+  if (caps?.images) can.push('Reads images')
+  if (agent.permission_modes.includes('auto')) can.push('Has its own Auto mode')
+  return { can, cannot: 'No fork, rewind, subagents, usage meter or session import' }
 }
 
 /** One argument per non-empty line, without the spaces around it: no shell splitting, quoting or expansion. */

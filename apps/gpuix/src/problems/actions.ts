@@ -108,9 +108,10 @@ const openSettings: ProblemActionHandler = {
   available: () => true,
   run: (action) => {
     void import('../settings/SettingsScreen.tsx').then(({ TABS, openSettings }) => {
-      // The daemon's `section` names a Settings tab.
+      // The daemon's `section` names a Settings tab, and `anchor` a section on it to land on.
       const section = text(action, 'section') ?? 'general'
-      openSettings({ tab: TABS.find((tab) => tab[0] === section)?.[0] ?? 'general' })
+      const anchor = text(action, 'anchor')
+      openSettings({ tab: TABS.find((tab) => tab[0] === section)?.[0] ?? 'general', ...(anchor === 'acp-agents' ? { section: anchor } : {}) })
     }).catch(() => {})
   },
 }

@@ -22,6 +22,8 @@ import { useResource } from './resource.ts'
 import { agentFacts, installLine, publisherLine, splitArguments } from './acpAgentsModel.ts'
 
 const REGISTRY_PAGE = 12
+/** How the daemon writes a value it keeps in the secret store (`kybern-secret:<name>`). */
+const SECRET_REFERENCE = 'kybern-secret:'
 
 export function AcpAgents() {
   const info = useResource('daemon.info', {})
@@ -36,7 +38,7 @@ export function AcpAgents() {
   const changed = () => { list.refresh(); void loadProviders(true) }
   const rows = agents.flatMap((agent) => agentRows(agent, changed))
   return <>
-    <Section title="ACP agents" accessory={!adding && <Button testId="acp-add-local" size="sm" onClick={() => setAdding(true)}>Add local command</Button>}>
+    <Section id="acp-agents" title="ACP agents" accessory={!adding && <Button testId="acp-add-local" size="sm" onClick={() => setAdding(true)}>Add local command</Button>}>
       {agents.length === 0 && !adding && <Row key="empty" title="No ACP agents yet" description={list.loading ? 'Checking this machine…' : 'Add one from the registry below, or run an ACP command you already have.'} />}
       {rows}
       {adding && <LocalCommand key="local" onDone={(added) => { setAdding(false); if (added) changed() }} />}
@@ -49,11 +51,16 @@ export function AcpAgents() {
 function agentRows(agent: AcpAgentSummary, changed: () => void) {
   const rows = [<AgentRow key={`${agent.instance}:agent`} agent={agent} changed={changed} />]
   if (agent.problem) rows.push(<AgentProblem key={`${agent.instance}:problem`} problem={agent.problem} name={agent.name} />)
-  rows.push(<Facts key={`${agent.instance}:facts`} agent={agent} />)
   const methods = agent.capabilities?.auth_methods ?? []
   for (const method of methods) {
     if (method.kind === 'env_var') for (const variable of method.env ?? []) rows.push(<KeyRow key={`${agent.instance}:key:${variable.name}`} agent={agent} name={variable.name} label={variable.label ?? method.name} set={!!variable.set} secret={variable.secret !== false} changed={changed} />)
   }
+  // Keys saved for variables the agent didn't advertise (`GEMINI_API_KEY` for Gemini CLI), then a row to add one.
+  const advertised = new Set(methods.flatMap((method) => (method.env ?? []).map((variable) => variable.name)))
+  for (const [name, value] of Object.entries(agent.agent.env ?? {})) {
+    if (!advertised.has(name) && value.startsWith(SECRET_REFERENCE)) rows.push(<KeyRow key={`${agent.instance}:key:${name}`} agent={agent} name={name} label={name} set secret changed={changed} />)
+  }
+  rows.push(<AddKey key={`${agent.instance}:add-key`} agent={agent} changed={changed} />)
   if (methods.some((method) => method.kind === 'terminal')) rows.push(<TerminalSignIn key={`${agent.instance}:terminal`} agent={agent} />)
   return rows
 }
@@ -73,10 +80,13 @@ function AgentRow({ agent, changed }: { agent: AcpAgentSummary; changed: () => v
     catch (error) { toastProblem(error, { action: `remove ${agent.name}` }) } finally { setBusy(null) }
   }
   const version = agent.capabilities?.agent_version ?? agent.agent.version
+  // Honest parity: what it can do here, and what no ACP agent can yet.
+  const facts = agentFacts(agent)
   return <>
     <Row title={agent.name} mark="acp" description={<div testId={`acp-agent-${agent.instance}`} style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
       <Label color={t.textSecondary} size={12} lineHeight={18} font={FONT_MONO} truncate style={{ maxWidth: 451 }}>{[agent.agent.program, ...(agent.agent.args ?? [])].join(' ')}</Label>
-      <Label color={t.textSecondary} size={13} lineHeight={19.5}>{installLine(agent)}</Label>
+      <Label color={t.textSecondary} size={13} lineHeight={19.5} style={{ maxWidth: 451 }}>{[installLine(agent), ...facts.can].join(' · ')}</Label>
+      <Label color={t.textSecondary} size={13} lineHeight={19.5} style={{ maxWidth: 451 }}>{facts.cannot}</Label>
     </div>}>
       {version && <Label color={t.textSecondary} size={12}>{version}</Label>}
       {agent.latest_version && <Button testId={`acp-agent-update-${agent.instance}`} busy={busy === 'update'} disabled={!!busy} onClick={() => void upgrade()}>Update to {agent.latest_version}</Button>}
@@ -100,16 +110,6 @@ function AgentProblem({ problem, name }: { problem: Problem; name: string }) {
   return <div style={{ paddingLeft: 18, paddingRight: 18, paddingBottom: 16 }}><ProblemRow tone={problem.kind === 'signed_out' ? 'warning' : 'danger'} title={view.title} body={view.body} detail={view.detail} testId={`acp-problem-${name}`} /></div>
 }
 
-/** Honest parity: what this agent can and can't do in Kybern, from what it negotiated. */
-function Facts({ agent }: { agent: AcpAgentSummary }) {
-  const t = useTheme()
-  const { can, cannot } = agentFacts(agent)
-  return <Row title="" description={<div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-    {can.length > 0 && <Label color={t.textSecondary} size={13} lineHeight={19.5} style={{ maxWidth: 451 }}>{`Can ${can.join(', ')}.`}</Label>}
-    <Label color={t.textSecondary} size={13} lineHeight={19.5} style={{ maxWidth: 451 }}>{`Can't ${cannot.join(', ')}.`}</Label>
-  </div>} />
-}
-
 function KeyRow({ agent, name, label, set, secret, changed }: { agent: AcpAgentSummary; name: string; label: string; set: boolean; secret: boolean; changed: () => void }) {
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
@@ -118,13 +118,33 @@ function KeyRow({ agent, name, label, set, secret, changed }: { agent: AcpAgentS
     try { await requireClient().call('acp.agents.set_secret', { instance: agent.instance, name, value: next }); setValue(''); toast.success(next ? `${label} saved` : `${label} removed`); changed() }
     catch (error) { toastProblem(error, { action: `save ${label}` }) } finally { setBusy(false) }
   }
-  return <Row title={label} description={set ? `Saved on this machine as ${name}. Only ${agent.name} reads it.` : `Kept in this machine's secret store as ${name}, for ${agent.name} only.`}>
+  return <Row title={label} description={set ? `Saved as ${name}. Only ${agent.name} reads it.` : `Kept in this machine's secret store as ${name}.`}>
     {set
       ? <Button testId={`acp-key-remove-${name}`} disabled={busy} onClick={() => void write('')}>Remove key</Button>
       : <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <TextField testId={`acp-key-${name}`} label={label} secure={secret} placeholder={name} value={value} onChange={setValue} onSubmit={() => { if (value.trim() && !busy) void write(value.trim()) }} width={200} />
         <Button testId={`acp-key-save-${name}`} variant="primary" busy={busy} disabled={busy || !value.trim()} onClick={() => void write(value.trim())}>Save key</Button>
       </div>}
+  </Row>
+}
+
+/** A key for any variable the agent reads, kept in the secret store like the ones it advertises. */
+function AddKey({ agent, changed }: { agent: AcpAgentSummary; changed: () => void }) {
+  const [name, setName] = useState('')
+  const [value, setValue] = useState('')
+  const [busy, setBusy] = useState(false)
+  const valid = /^[A-Za-z_][A-Za-z0-9_]*$/.test(name.trim())
+  const save = async () => {
+    setBusy(true)
+    try { await requireClient().call('acp.agents.set_secret', { instance: agent.instance, name: name.trim(), value: value.trim() }); toast.success(`${name.trim()} saved`); setName(''); setValue(''); changed() }
+    catch (error) { toastProblem(error, { action: `save ${name.trim()}` }) } finally { setBusy(false) }
+  }
+  return <Row title="Add a key" description="For a key it reads from its environment.">
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <TextField testId={`acp-add-key-name-${agent.instance}`} label="Variable" mono placeholder="API_KEY" value={name} onChange={setName} width={150} invalid={!!name.trim() && !valid} />
+      <TextField testId={`acp-add-key-value-${agent.instance}`} label="Key" secure placeholder="Key" value={value} onChange={setValue} onSubmit={() => { if (valid && value.trim() && !busy) void save() }} width={150} />
+      <Button testId={`acp-add-key-save-${agent.instance}`} variant="primary" busy={busy} disabled={busy || !valid || !value.trim()} onClick={() => void save()}>Save key</Button>
+    </div>
   </Row>
 }
 

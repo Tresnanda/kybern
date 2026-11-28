@@ -294,7 +294,8 @@ impl AgentDriver for AcpAgentDriver {
                     .with_subject("acp")
                     .with_copy("Choose an ACP agent", "This thread's agent was removed. Pick another agent for it, or add one in Settings.")
                     .with_action(
-                        ProblemAction::new("open_settings", "Open Settings").with_params(serde_json::json!({ "section": "agents" })),
+                        ProblemAction::new("open_settings", "Open Settings")
+                            .with_params(serde_json::json!({ "section": "agents", "anchor": "acp-agents" })),
                     ),
             )
         })?;
@@ -319,7 +320,7 @@ impl Agent {
     }
 
     fn settings_action() -> ProblemAction {
-        ProblemAction::new("open_settings", "Open Settings").with_params(serde_json::json!({ "section": "agents" }))
+        ProblemAction::new("open_settings", "Open Settings").with_params(serde_json::json!({ "section": "agents", "anchor": "acp-agents" }))
     }
 }
 
