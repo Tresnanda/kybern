@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import path from 'node:path'
 import { useState } from 'react'
-import type { OutboxItem, SkillInfo, SkillsCopyParams, SkillsNetworkView } from '../../../../packages/kybern-client/src/types.ts'
+import type { SkillInfo, SkillsCopyParams, SkillsNetworkView } from '../../../../packages/kybern-client/src/types.ts'
 
 const entry = createRequire(import.meta.url).resolve('@gpuix/react')
 const { createRoot, flushSync } = await import(pathToFileURL(path.join(path.dirname(entry), 'reconciler/reconciler.js')).href)
@@ -31,7 +31,7 @@ function machineClient(machine: string | undefined) {
     },
   }
 }
-const realState = await import('../state.ts')
+const realState = { ...(await import('../state.ts')) }
 mock.module('../state.ts', () => ({
   ...realState,
   // `projectClient(id, machine)`: the machine named wins; without one a merged row resolves to its owner (the Mac here).
@@ -41,25 +41,16 @@ mock.module('../state.ts', () => ({
 
 let view: SkillsNetworkView | null = null
 const copies: Array<{ params: SkillsCopyParams; land: () => void }> = []
-const outboxListeners = new Set<(item: OutboxItem) => void>()
-const realSkills = await import('../skills/store.ts')
+const realSkills = { ...(await import('../skills/store.ts')) }
 mock.module('../skills/store.ts', () => ({
   ...realSkills,
   getSkillsView: () => view,
   subscribeSkills: () => () => {},
   watchSkills: () => false,
   refreshSkills: async () => {},
-  copySkill: async (params: SkillsCopyParams) => {
-    copies.push({ params, land: () => { for (const listener of outboxListeners) listener({ id: 'ob-1', state: 'delivered' } as OutboxItem) } })
-    return { source: 'mac', name: params.name, hash: 'h', files: 1, bytes: 1, targets: [{ machine_id: 'fedora', name: params.name, state: 'queued', outbox_id: 'ob-1' }] }
-  },
-}))
-const realMachines = await import('../machines/index.ts')
-mock.module('../machines/index.ts', () => ({
-  ...realMachines,
-  machineHub: () => ({
-    clientFor: () => ({ call: async () => ({ items: [] }) }),
-    set: { handleFor: () => ({ onNotification: (_name: string, listener: (item: OutboxItem) => void) => { outboxListeners.add(listener); return () => outboxListeners.delete(listener) } }) },
+  // The copy resolves when the test lands it (a queued copy's outbox wait is `copyHere.ts`'s and needs a machine set).
+  copySkill: (params: SkillsCopyParams) => new Promise((resolve) => {
+    copies.push({ params, land: () => resolve({ source: 'mac', name: params.name, hash: 'h', files: 1, bytes: 1, targets: [{ machine_id: 'fedora', name: params.name, state: 'done' }] }) })
   }),
 }))
 const { useCompletion } = await import('./Completion.tsx')
@@ -68,7 +59,6 @@ const { ThemeProvider } = await import('../ui.tsx')
 afterAll(() => {
   mock.module('../state.ts', () => realState)
   mock.module('../skills/store.ts', () => realSkills)
-  mock.module('../machines/index.ts', () => realMachines)
 })
 
 // ---- a renderer that keeps the text of each row ----
