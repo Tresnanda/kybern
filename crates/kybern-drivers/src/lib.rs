@@ -59,6 +59,7 @@ pub mod grok;
 pub mod latest;
 pub mod login_lend;
 pub mod login_recipes;
+pub mod mcp_apps;
 pub mod models;
 mod ndjson;
 pub mod no_browser;
@@ -463,6 +464,14 @@ pub enum DriverEvent {
         output: Value,
         is_error: bool,
     },
+    /// The completed MCP tool call opened an MCP App (SEP-1865). The daemon reads `resource_uri`
+    /// through `AgentSession::mcp_app_read` and snapshots the document with the thread.
+    McpAppFound {
+        tool_call_id: String,
+        server: String,
+        tool: String,
+        resource_uri: String,
+    },
     /// The prompt a native subagent was launched with. Sent before or right
     /// after its `RuntimeTaskStarted`; it becomes the first message of the
     /// subagent's own thread. `task_id` is the runtime task id.
@@ -568,6 +577,19 @@ pub trait AgentSession: Send + Sync {
     /// Return the result of an internal Kybern app tool request.
     async fn respond_app_tool(&self, _request_id: &str, _result: std::result::Result<Value, String>) -> Result<()> {
         Err(DriverError::Unsupported("Kybern app tools".into()))
+    }
+    /// MCP Apps: the tools the session's connected `server` lists, in MCP's shape (`name`, `_meta`, `annotations`).
+    async fn mcp_app_tools(&self, _server: &str) -> Result<Vec<Value>> {
+        Err(DriverError::Unsupported(mcp_apps::NO_MCP_APPS.into()))
+    }
+    /// MCP Apps: call `tool` on `server` for an app. The result (an MCP `CallToolResult`) stays out of the
+    /// model's context. The caller has already asked the user when the tool is not read-only.
+    async fn mcp_app_call(&self, _server: &str, _tool: &str, _arguments: Value) -> Result<Value> {
+        Err(DriverError::Unsupported(mcp_apps::NO_MCP_APPS.into()))
+    }
+    /// MCP Apps: read a resource from `server` (an MCP `ReadResourceResult`, `{contents}`).
+    async fn mcp_app_read(&self, _server: &str, _uri: &str) -> Result<Value> {
+        Err(DriverError::Unsupported(mcp_apps::NO_MCP_APPS.into()))
     }
     /// Stop one provider-owned subagent or background process without
     /// interrupting unrelated work in the parent thread.

@@ -33,11 +33,19 @@ export type DocMessage =
   | { kind: 'retire' }
   /** The reader pressed inside the page (reported by the native host, so a page cannot fake it). */
   | { kind: 'press' }
+  /** An MCP App's JSON-RPC message, confirmed to come from its own document; `pressed` when a press in it produced it. */
+  | { kind: 'mcp'; message: unknown; pressed: boolean }
+  /** The MCP App's frame left its page; the wrapper stopped it. */
+  | { kind: 'navigated' }
+
+/** What a document shows: an agent's visual, or the MCP App a tool call opened. */
+export type DocSource = { kind: 'visual'; visualId: string } | { kind: 'mcp'; toolCallId: string; allow: string }
 
 interface Doc {
   id: string
   threadId: string
   visualId: string
+  source: DocSource
   generation: number
   ticket?: string
   /** Ends the frame's loopback relay (a visual on another machine). */
@@ -59,6 +67,14 @@ let version = 0
 const changed = () => { version++; for (const watch of watchers) watch() }
 
 export const docId = (threadId: string, visualId: string) => `visual:${threadId}:${visualId}`
+export const mcpDocId = (threadId: string, toolCallId: string) => `mcp:${threadId}:${toolCallId}`
+/** An MCP App's document is ready once the app reports its first size (its host decides). */
+export function markDocReady(id: string) {
+  const doc = docs.get(id)
+  if (!doc || doc.ready) return
+  doc.ready = true; doc.error = ''; changed()
+  for (const listener of doc.listeners) listener({ kind: 'ready', height: null })
+}
 export function subscribeDocs(watch: () => void) { watchers.add(watch); return () => { watchers.delete(watch) } }
 export const docsVersion = () => version
 export function docState(id: string): { owner: DocOwner | null; ready: boolean; error: string } | null {
@@ -100,6 +116,12 @@ function route() {
       case 'kybern-visual-submit': tell({ kind: 'submit' }); return
       case 'kybern-visual-escape': tell({ kind: 'escape' }); return
       case 'kybern-visual-hover': tell({ kind: 'hover', over: !!data.value }); return
+      case 'kybern-mcp': tell({ kind: 'mcp', message: data.message, pressed: data.pressed === true }); return
+      case 'kybern-mcp-navigated': tell({ kind: 'navigated' }); return
+      case 'kybern-mcp-missing':
+        doc.error = 'This app needs a newer Kybern on the machine that ran it. Update Kybern there, then reload the app.'
+        changed(); tell({ kind: 'error', message: doc.error })
+        return
       case 'kybern-visual-link': {
         const link = visualLink(data.url)
         if (link) void launchBrowser(link).catch(() => {})
@@ -119,6 +141,9 @@ function destroy(doc: Doc) {
   if (doc.ticket && client) void client.call('threads.visuals.revoke', { thread_id: doc.threadId, ticket: doc.ticket }).catch(() => {})
   changed()
 }
+
+/** Drop a document now (an MCP App's host lives with its card, so a released app is not kept warm). */
+export function dropDoc(id: string) { const doc = docs.get(id); if (doc) destroy(doc) }
 
 /** Make room for one more document: the oldest warm one goes first, else the oldest live one is retired. */
 function evict(except: string) {
@@ -140,9 +165,9 @@ function evict(except: string) {
  * Claim the visual's document for `owner`, creating it (hidden until it reports its size) when there is none. A tab or
  * the full-screen viewer takes it from the inline figure; the figure takes it back only when neither holds it.
  */
-export function claimDoc(threadId: string, visualId: string, owner: DocOwner, theme: VisualTheme): string {
+export function claimDoc(threadId: string, visualId: string, owner: DocOwner, theme: VisualTheme, source: DocSource = { kind: 'visual', visualId }): string {
   route()
-  const id = docId(threadId, visualId)
+  const id = source.kind === 'mcp' ? mcpDocId(threadId, source.toolCallId) : docId(threadId, visualId)
   let doc = docs.get(id)
   if (doc?.retiring) { destroy(doc); doc = undefined }
   if (doc) {
@@ -153,7 +178,7 @@ export function claimDoc(threadId: string, visualId: string, owner: DocOwner, th
     return id
   }
   evict(id)
-  doc = { id, threadId, visualId, generation: 0, ready: false, error: '', owner, usedAt: Date.now(), listeners: new Set(), theme }
+  doc = { id, threadId, visualId, source, generation: 0, ready: false, error: '', owner, usedAt: Date.now(), listeners: new Set(), theme }
   docs.set(id, doc)
   changed()
   const created = doc, environment = activeEnvironment()
@@ -163,13 +188,19 @@ export function claimDoc(threadId: string, visualId: string, owner: DocOwner, th
   if (!webHost.available) { created.error = VISUAL_NO_WEB_VIEW; changed(); return id }
   if (!client) { created.error ||= 'Kybern is not connected. Reconnect, then reload the visual.'; changed(); return id }
   const current = () => docs.get(id) === created && environment === activeEnvironment()
-  void client.call('threads.visuals.frame', { thread_id: threadId, visual_id: visualId }).then(async result => {
+  const frame = source.kind === 'mcp'
+    ? client.call('threads.mcp_apps.frame', { thread_id: threadId, tool_call_id: source.toolCallId })
+    : client.call('threads.visuals.frame', { thread_id: threadId, visual_id: visualId })
+  void frame.then(async result => {
     if (!current()) { void client.call('threads.visuals.revoke', { thread_id: threadId, ticket: result.ticket }).catch(() => {}); return }
     created.ticket = result.ticket
     const page = await client.openPage(`/visual-frame/${encodeURIComponent(result.ticket)}`)
     if (!current()) { page.close(); return }
     created.closePage = page.close
-    created.generation = webHost.create(id, page.url + visualThemeFragment(created.theme), 'visual')
+    // The app paints before `ui/initialize`, so its first color scheme rides in the URL.
+    created.generation = source.kind === 'mcp'
+      ? webHost.create(id, `${page.url}#kybern-color-scheme=${created.theme.appearance === 'light' ? 'light' : 'dark'}`, 'mcp', undefined, source.allow)
+      : webHost.create(id, page.url + visualThemeFragment(created.theme), 'visual')
   }).catch(error => { if (docs.get(id) === created) { created.error = String(error?.message ?? error); changed(); for (const l of created.listeners) l({ kind: 'error', message: created.error }) } })
   return id
 }
@@ -189,9 +220,9 @@ export function releaseDoc(id: string, owner: DocOwner) {
 export function reloadDoc(id: string) {
   const doc = docs.get(id)
   if (!doc) return
-  const { threadId, visualId, owner, theme } = doc
+  const { threadId, visualId, owner, theme, source } = doc
   destroy(doc)
-  if (owner) claimDoc(threadId, visualId, owner, theme)
+  if (owner) claimDoc(threadId, visualId, owner, theme, source)
 }
 
 export function listenDoc(id: string, listener: (message: DocMessage) => void) {

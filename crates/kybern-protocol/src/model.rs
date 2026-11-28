@@ -2466,6 +2466,55 @@ pub struct BrowserOpenResolution {
     pub at: DateTime<Utc>,
 }
 
+/// An MCP App (SEP-1865) that an MCP tool call opened. Its `ui://` document is
+/// snapshotted with the thread (in `html_visuals`, under `id`), so it stays viewable
+/// after the agent stops; it is interactive only while the thread's session is live.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct McpApp {
+    /// The stored snapshot of the app's document.
+    pub id: uuid::Uuid,
+    /// The MCP server's name as the harness knows it.
+    pub server: String,
+    /// The tool's own name on that server (not the harness's prefixed name).
+    pub tool: String,
+    /// The tool's `_meta.ui.resourceUri` (`ui://…`).
+    pub resource_uri: String,
+    /// The resource's `_meta.ui.csp`, already filtered to plain origins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub csp: Option<McpAppCsp>,
+    /// The resource's `_meta.ui.permissions`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<McpAppPermissions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefers_border: Option<bool>,
+}
+
+/// Origins an MCP App declared (`_meta.ui.csp`). An empty list keeps that directive at its default.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct McpAppCsp {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connect_domains: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resource_domains: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frame_domains: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub base_uri_domains: Vec<String>,
+}
+
+/// Browser features an MCP App asked for (`_meta.ui.permissions`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct McpAppPermissions {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub camera: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub microphone: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub geolocation: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clipboard_write: bool,
+}
+
 /// What a visual asks the reader.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct VisualAsk {
@@ -2657,6 +2706,9 @@ pub enum TranscriptEntry {
         is_error: bool,
         complete: bool,
         at: DateTime<Utc>,
+        /// The MCP App this call opened (`McpAppAttached`). Older clients show the plain result.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mcp_app: Option<McpApp>,
     },
     Approval {
         turn_id: TurnId,

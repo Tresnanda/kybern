@@ -158,6 +158,36 @@ export function webDocument(url: string, kind: 'file' | 'server' | 'visual', pla
   </script>`
 }
 
+/** An MCP App's trusted wrapper (T3 Code's `McpAppFrame.tsx` and `mcpAppDocumentLink.ts`): the child runs sandboxed without
+ * `allow-same-origin`, and the bridge is bound to the child's first document by the private port its first script sends
+ * (`crates/kybern-daemon/src/mcp_apps.rs` `served_document`). A message counts only once that document answers over the port,
+ * so a page the frame navigated to can never speak for the app; a second load stops the app. Each message carries whether a
+ * press in the app is what produced it (`pressed`), which gates `ui/open-link`. */
+export function mcpDocument(url: string, allow = '') {
+  const parsed = new URL(url)
+  if (!/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) throw Error('Invalid preview address')
+  const value = JSON.stringify(url).replaceAll('<', '\\u003c')
+  const features = JSON.stringify(allow.replace(/[^a-z; -]/g, '')).replaceAll('<', '\\u003c')
+  return `<!doctype html><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}iframe{border:0;position:absolute;transform-origin:0 0;width:100%;height:100%}</style><iframe sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer"></iframe><script>
+  const frame=document.querySelector('iframe'), send=data=>window.webkit.messageHandlers.kybern.postMessage(data);
+  frame.setAttribute('allow', ${features});
+  let link=null, probe=0, loads=0; const waiting=new Map();
+  window.kybernVisible=()=>{};window.kybernTheme=value=>{document.documentElement.style.colorScheme=value.appearance==='light'?'light':'dark'};
+  window.kybernLayout=(w,h,scale,left,top)=>{Object.assign(frame.style,{width:w+'px',height:h+'px',transform:'translate('+left+'px,'+top+'px) scale('+scale+')'})};
+  window.kybernMcp=message=>{if(link)link.postMessage({message,origin:location.origin})};
+  window.kybernSend=()=>{};window.kybernCommand=()=>{};
+  window.addEventListener('message',event=>{
+    if(event.source===null||event.source!==frame.contentWindow||link===false)return;
+    if(link===null){const port=event.data&&event.data.kybern==='kybern-mcp-app-document'?event.ports[0]:null;if(!port){link=false;send({kind:'kybern-mcp-missing'});return}
+      link=port;port.onmessage=reply=>{const id=reply.data&&reply.data.alive;if(typeof id!=='number'||!waiting.has(id))return;const item=waiting.get(id);waiting.delete(id);send({kind:'kybern-mcp',message:item.message,pressed:item.pressed})};return}
+    if(waiting.size>=256)return;
+    const pressed=!!(navigator.userActivation&&navigator.userActivation.isActive)&&document.activeElement===frame;
+    waiting.set(probe,{message:event.data,pressed});link.postMessage({alive:probe});probe++});
+  frame.addEventListener('mouseenter',()=>send({kind:'kybern-visual-hover',value:true}));frame.addEventListener('mouseleave',()=>send({kind:'kybern-visual-hover',value:false}));
+  frame.onload=()=>{loads++;if(loads>1){if(link)link.close();link=false;frame.remove();send({kind:'kybern-mcp-navigated'});return}send({kind:'loaded'})};frame.src=${value};
+  </script>`
+}
+
 export const webHost = {
   /** False where no embedded web view exists: callers check this and draw their fallback instead of catching errors. */
   available: SUPPORT.available,
@@ -177,11 +207,11 @@ export const webHost = {
    *  (macOS by SHA-256 of the DER for its exact origin; Windows by PEM for its exact origin, remembered per host in the
    *  document's own InPrivate profile; Linux by PEM for its host, for every web view of the process: WPE has no narrower exception);
    *  every other TLS error fails. */
-  create(id: string, url: string, kind: 'file' | 'server' | 'visual', trust?: { sha256: string; pem: string }) {
+  create(id: string, url: string, kind: 'file' | 'server' | 'visual' | 'mcp', trust?: { sha256: string; pem: string }, allow?: string) {
     const generation = ++nextGeneration
     if (!SUPPORT.available) return generation
     const origin = new URL(url), pinned = trust && origin.protocol === 'https:' && ['localhost', '127.0.0.1'].includes(origin.hostname)
-    command({ op: 'create', id, category: kind === 'visual' ? 'visual' : 'preview', generation, allowedOrigins: [origin.origin], html: webDocument(url, kind),
+    command({ op: 'create', id, category: kind === 'visual' || kind === 'mcp' ? 'visual' : 'preview', generation, allowedOrigins: [origin.origin], html: kind === 'mcp' ? mcpDocument(url, allow) : webDocument(url, kind),
       ...(pinned ? { trustedCertificates: [trust.sha256.toLowerCase()], trustedCertificatePems: [trust.pem] } : {}) })
     live.add(id)
     return generation
@@ -219,6 +249,8 @@ export const webHost = {
   post(id: string, script: string) { command({ op: 'post', id, script }) },
   /** A message to the page (`bootstrap.js`: `kybern-visual-click`, `kybern-visual-lock`, `kybern-visual-select`). */
   send(id: string, data: Record<string, unknown>) { command({ op: 'post', id, script: `window.kybernSend?.(${JSON.stringify(data)})` }) },
+  /** A JSON-RPC message to an MCP App, over the port its document handed the wrapper (`mcpDocument`). */
+  sendMcp(id: string, message: unknown) { command({ op: 'post', id, script: `window.kybernMcp?.(${JSON.stringify(message).replaceAll('<', '\\u003c')})` }) },
   /** The document as it looks now, written to `path` as a PNG; answered by a `snapshot` event with the same `token`. */
   snapshot(id: string, path: string, token: number) { command({ op: 'snapshot', id, path, token }) },
   theme(id: string, theme: unknown) { command({ op: 'post', id, script: `window.kybernTheme?.(${JSON.stringify(theme)})` }) },

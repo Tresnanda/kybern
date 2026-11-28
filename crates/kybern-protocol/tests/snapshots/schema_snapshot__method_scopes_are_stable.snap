@@ -410,6 +410,16 @@ expression: scopes
   - "orchestration:read"
 - - threads.visuals.snapshot
   - "orchestration:read"
+- - threads.mcp_apps.frame
+  - "orchestration:read"
+- - threads.mcp_apps.tool
+  - "orchestration:read"
+- - threads.mcp_apps.call
+  - "orchestration:operate"
+- - threads.mcp_apps.read
+  - "orchestration:read"
+- - threads.mcp_apps.context
+  - "orchestration:operate"
 - - previews.open
   - "orchestration:operate"
 - - previews.server.open

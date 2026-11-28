@@ -166,6 +166,11 @@ pub enum EventPayload {
         request_id: uuid::Uuid,
         resolution: BrowserOpenResolution,
     },
+    /// An MCP tool call opened an MCP App; its document was snapshotted with the thread.
+    McpAppAttached {
+        tool_call_id: String,
+        app: McpApp,
+    },
     ToolCallStarted {
         call: ToolCall,
         #[serde(default)]
@@ -438,6 +443,7 @@ impl EventPayload {
             Self::VisualAnswered { .. } => "visual_answered",
             Self::BrowserOpenRequested { .. } => "browser_open_requested",
             Self::BrowserOpenResolved { .. } => "browser_open_resolved",
+            Self::McpAppAttached { .. } => "mcp_app_attached",
             Self::ToolCallStarted { .. } => "tool_call_started",
             Self::ToolCallOutputDelta { .. } => "tool_call_output_delta",
             Self::ToolCallCompleted { .. } => "tool_call_completed",

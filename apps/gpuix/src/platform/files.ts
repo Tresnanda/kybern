@@ -62,6 +62,15 @@ export async function saveHtmlFile(host: object | null | undefined, fileName: st
   return true
 }
 
+/** A file an MCP App offered (`ui/download-file`), saved where the person chooses. */
+export async function saveAppFile(host: object | null | undefined, fileName: string, data: Uint8Array): Promise<boolean> {
+  const ext = path.extname(fileName).slice(1).toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin'
+  const target = await choose(host, fileName, [ext])
+  if (!target) return false
+  await writeFile(target, data).catch((error) => { throw Error(`write file: ${errorMessage(error)}`) })
+  return true
+}
+
 /** Image bytes from a reply (desktop "Download image"). */
 export async function saveImageFile(host: object | null | undefined, data: Uint8Array, fileName?: string): Promise<boolean> {
   const name = imageFileName(fileName)

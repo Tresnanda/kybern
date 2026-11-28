@@ -15,6 +15,7 @@ import { diffFileIcons } from '../native/diff-file-icons.ts'
 import { desktopDiffTheme } from '../native/diff.ts'
 import { GlassEdge } from '../kit/GlassEdge.tsx'
 import { raisedRim, useGlass } from '../platform/glass.ts'
+import { McpAppCard } from './McpAppCard.tsx'
 import { VisualCard } from './Visual.tsx'
 import { agentItemTool, agentItemWriteResult, parseAgentItemResult, placeItemCards } from '../../../../packages/kybern-client/src/agentItemTools.ts'
 import { AgentItemCard } from '../coordinator/AgentItem.tsx'
@@ -226,6 +227,7 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
 
       {group.visuals?.map(block => <VisualCard key={block.id} visual={block.visual} answer={block.answer} threadId={threadId} />)}
       {group.pages?.map(block => <PageRow key={block.id} threadId={threadId} request={block.request} resolution={block.resolution} />)}
+      {group.apps?.map(block => <McpAppCard key={block.id} block={block} threadId={threadId} />)}
       {running && (
         <div testId="live-work" style={{ display: 'flex', flexDirection: 'column', paddingBottom: 8 }}>
           <WorkingHeader since={group.user?.at ?? group.work[0]?.at ?? ''} lastAt={lastActivityAt(group)} quiet={!hasLiveWork} threadId={threadId} />

@@ -646,7 +646,15 @@ fn apply_transcript_event(
                     is_error: false,
                     complete: false,
                     at: ev.at,
+                    mcp_app: None,
                 });
+            }
+            EventPayload::McpAppAttached { tool_call_id, app } => {
+                if let Some(TranscriptEntry::ToolCall { mcp_app, .. }) =
+                    out.iter_mut().rev().find(|e| matches!(e, TranscriptEntry::ToolCall { call, .. } if &call.id == tool_call_id))
+                {
+                    *mcp_app = Some(app.clone());
+                }
             }
             EventPayload::ToolCallCompleted { tool_call_id, output, output_omitted: omitted, is_error, .. } => {
                 if let Some(TranscriptEntry::ToolCall { output: o, output_omitted, is_error: e, complete, .. }) =

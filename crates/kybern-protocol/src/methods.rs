@@ -4482,6 +4482,67 @@ pub struct HtmlRevokeParams {
     pub ticket: String,
 }
 method!(HtmlRevoke, "threads.visuals.revoke", Some(Scope::OrchestrationRead), HtmlRevokeParams, Empty);
+// ---- MCP Apps (SEP-1865) ----
+/// Which app: the tool call that opened it (`McpAppAttached`).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct McpAppFrameParams {
+    pub thread_id: ThreadId,
+    pub tool_call_id: String,
+}
+// A one-use ticket for `GET /visual-frame/{ticket}`, served with the app's own CSP.
+method!(McpAppFrame, "threads.mcp_apps.frame", Some(Scope::OrchestrationRead), McpAppFrameParams, ArtifactPreviewResult);
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct McpAppToolParams {
+    pub thread_id: ThreadId,
+    pub tool_call_id: String,
+    /// A tool on the app's own server.
+    pub name: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct McpAppToolInfo {
+    /// The tool exists and its `_meta.ui.visibility` lets the app call it.
+    pub callable: bool,
+    /// The server marks it read-only (`annotations.readOnlyHint`): the app may call it without asking.
+    pub read_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The tool's MCP definition, for the app's `hostContext.toolInfo`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<serde_json::Value>,
+}
+// Reads the live session's tool list; never starts a session.
+method!(McpAppTool, "threads.mcp_apps.tool", Some(Scope::OrchestrationRead), McpAppToolParams, McpAppToolInfo);
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct McpAppCallParams {
+    pub thread_id: ThreadId,
+    pub tool_call_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub arguments: serde_json::Value,
+}
+// An MCP `CallToolResult` (`content`, `structuredContent`, `isError`, `_meta`), kept out of the model's context.
+// The daemon refuses a tool whose visibility leaves out `"app"`.
+method!(McpAppCall, "threads.mcp_apps.call", Some(Scope::OrchestrationOperate), McpAppCallParams, serde_json::Value);
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct McpAppReadParams {
+    pub thread_id: ThreadId,
+    pub tool_call_id: String,
+    pub uri: String,
+}
+// An MCP `ReadResourceResult` (`contents`) from the app's own server.
+method!(McpAppRead, "threads.mcp_apps.read", Some(Scope::OrchestrationRead), McpAppReadParams, serde_json::Value);
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct McpAppContextParams {
+    pub thread_id: ThreadId,
+    pub tool_call_id: String,
+    /// Text content blocks; no content and no structured content clears what the app set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<Vec<serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structured_content: Option<serde_json::Value>,
+}
+// `ui/update-model-context`: the latest one from each app goes with the thread's next message.
+method!(McpAppContext, "threads.mcp_apps.context", Some(Scope::OrchestrationOperate), McpAppContextParams, Empty);
 /// A picture of a visual for the transcript: rendered headlessly at the
 /// column width in the reader's theme, on a transparent background.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -5897,6 +5958,11 @@ registry!(
     HtmlFrame,
     HtmlRevoke,
     HtmlSnapshot,
+    McpAppFrame,
+    McpAppTool,
+    McpAppCall,
+    McpAppRead,
+    McpAppContext,
     PreviewOpen,
     PreviewServerOpen,
     PreviewClose,

@@ -303,6 +303,8 @@ impl AgentDriver for ClaudeDriver {
         // still turn them off.
         cmd.env("CLAUDE_CODE_ARTIFACT", "1");
         cmd.env("CLAUDE_CODE_ARTIFACT_AUTO_OPEN", "0");
+        // Kybern hosts MCP Apps: Claude advertises `io.modelcontextprotocol/ui` to servers.
+        cmd.env("CLAUDE_CODE_MCP_APPS_HOST", "1");
         // Kybern's auto-compact threshold. Claude reads it before its own
         // `autoCompactWindow` setting; a value in the account's env still wins.
         if let Some(tokens) = config.compaction.auto_compact_tokens {
@@ -961,6 +963,13 @@ struct TurnState {
     hook_failures: VecDeque<HookFailure>,
     last_total_cost: f64,
     last_bound: Option<(String, Option<String>)>,
+    /// `system/init` listed every capability MCP Apps need (`mcp_apps::CLAUDE_MCP_APP_CAPABILITIES`).
+    mcp_apps: bool,
+    /// Root `mcp__…` tool calls awaiting their result, by tool use id: each may have opened an MCP App.
+    mcp_calls: HashMap<String, String>,
+    /// MCP App calls in flight, by Claude tool name. Claude asks for them (`can_use_tool`, an `toolu_mcp_call_` id)
+    /// after the user already consented in Kybern, so those requests are allowed without asking again.
+    app_calls: HashMap<String, usize>,
     /// uuid of the most recent assistant frame this turn (the rewind anchor).
     last_assistant_uuid: Option<String>,
     /// Our uuid for the current turn's user message.
@@ -1475,7 +1484,12 @@ impl ClaudeSession {
                 rx.recv().await
             };
             let Some(v) = line else { break };
+            let apps = self.mcp_app_candidates(&v).await;
             self.handle_frame(v).await;
+            // Looking an app up needs `mcp_status`, answered on this same stream: never wait for it here.
+            for (tool_call_id, tool_name) in apps {
+                tokio::spawn(self.clone().find_mcp_app(tool_call_id, tool_name));
+            }
         }
         let end = self.child.wait_end().await;
         let stderr_tail = {
@@ -1493,6 +1507,50 @@ impl ClaudeSession {
         let stalled = self.state.lock().await.startup_stalled;
         let error = if stalled { None } else { exit_error(end, &stderr_tail) };
         self.emit(DriverEvent::Exited { code: end.code(), error }).await;
+    }
+
+    /// Root `mcp__…` calls this `user` frame completes without an error: each may have opened an MCP App.
+    async fn mcp_app_candidates(&self, v: &Value) -> Vec<(String, String)> {
+        if v.get("type").and_then(Value::as_str) != Some("user") || v.get("isReplay").and_then(Value::as_bool) == Some(true) {
+            return Vec::new();
+        }
+        let Some(blocks) = v.pointer("/message/content").and_then(Value::as_array) else { return Vec::new() };
+        let mut st = self.state.lock().await;
+        if st.mcp_calls.is_empty() {
+            return Vec::new();
+        }
+        blocks
+            .iter()
+            .filter(|block| block.get("type").and_then(Value::as_str) == Some("tool_result"))
+            .filter_map(|block| {
+                let id = block.get("tool_use_id").and_then(Value::as_str)?;
+                let name = st.mcp_calls.remove(id)?;
+                (block.get("is_error").and_then(Value::as_bool) != Some(true)).then(|| (id.to_owned(), name))
+            })
+            .collect()
+    }
+
+    /// The tool's `_meta.ui.resourceUri` from `mcp_status` (servers can connect after the call, so it is read now).
+    async fn find_mcp_app(self: Arc<Self>, tool_call_id: String, tool_name: String) {
+        let status = match self.send_control("mcp_status", json!({})).await {
+            Ok(status) => status,
+            Err(error) => {
+                tracing::debug!(%error, "mcp_status failed; showing a plain tool row");
+                return;
+            }
+        };
+        let servers = status.get("mcpServers").and_then(Value::as_array).cloned().unwrap_or_default();
+        if let Some((server, tool, resource_uri)) = crate::mcp_apps::claude_app_tool(&servers, &tool_name) {
+            self.emit(DriverEvent::McpAppFound { tool_call_id, server, tool, resource_uri }).await;
+        }
+    }
+
+    async fn mcp_servers(&self) -> Result<Vec<Value>> {
+        if !self.state.lock().await.mcp_apps {
+            return Err(DriverError::Unsupported("Update Claude Code to run MCP apps.".into()));
+        }
+        let status = self.send_control("mcp_status", json!({})).await?;
+        Ok(status.get("mcpServers").and_then(Value::as_array).cloned().unwrap_or_default())
     }
 
     async fn handle_frame(&self, v: Value) {
@@ -1614,6 +1672,14 @@ impl ClaudeSession {
             "can_use_tool" => {
                 let tool_name = req.get("tool_name").and_then(|s| s.as_str()).unwrap_or("tool").to_string();
                 let input = req.get("input").cloned().unwrap_or(Value::Null);
+                // An MCP App's own call, which the user already allowed in Kybern (or which is read-only). Claude's
+                // deny rules have refused it before this; its allow and ask rules end here.
+                if req.get("tool_use_id").and_then(Value::as_str).is_some_and(|id| id.starts_with("toolu_mcp_call_"))
+                    && self.state.lock().await.app_calls.get(&tool_name).is_some_and(|count| *count > 0)
+                {
+                    let _ = self.respond_control(&request_id, Ok(json!({ "behavior": "allow", "updatedInput": input }))).await;
+                    return;
+                }
                 let suggestions = req.get("permission_suggestions").and_then(|s| s.as_array()).cloned().unwrap_or_default();
                 let tool_call_id = req.get("tool_use_id").and_then(|s| s.as_str()).map(str::to_string);
                 let summary = match req.get("description").and_then(|s| s.as_str()) {
@@ -1730,6 +1796,7 @@ impl ClaudeSession {
                 let session_id = v.get("session_id").and_then(|s| s.as_str()).unwrap_or("").to_string();
                 let model = v.get("model").and_then(|s| s.as_str()).map(str::to_string);
                 let mut st = self.state.lock().await;
+                st.mcp_apps = crate::mcp_apps::claude_supports_mcp_apps(v);
                 let bound = (session_id.clone(), model.clone());
                 if st.last_bound.as_ref() != Some(&bound) {
                     if st.last_bound.as_ref().is_some_and(|(previous, _)| *previous != session_id) {
@@ -2011,6 +2078,16 @@ impl ClaudeSession {
                         && !role.trim().is_empty()
                     {
                         self.state.lock().await.remember_agent_role(id, role);
+                    }
+                    if parent.is_none()
+                        && name.starts_with("mcp__")
+                        && !name.starts_with("mcp__kybern__")
+                        && let Some(id) = block.get("id").and_then(Value::as_str)
+                    {
+                        let mut st = self.state.lock().await;
+                        if st.mcp_apps && st.mcp_calls.len() < 256 {
+                            st.mcp_calls.insert(id.to_owned(), name.to_owned());
+                        }
                     }
                     self.emit(DriverEvent::ToolStarted(ToolCall {
                         id: block.get("id").and_then(|i| i.as_str()).unwrap_or("").to_string(),
@@ -2416,6 +2493,46 @@ fn claude_block(part: &ContentPart) -> Option<Value> {
 
 #[async_trait]
 impl AgentSession for SessionHandle {
+    async fn mcp_app_tools(&self, server: &str) -> Result<Vec<Value>> {
+        let servers = self.0.mcp_servers().await?;
+        let status = servers.iter().find(|status| status.get("name").and_then(Value::as_str) == Some(server));
+        Ok(status
+            .and_then(|status| status.get("tools").and_then(Value::as_array))
+            .map(|tools| tools.iter().map(crate::mcp_apps::claude_tool_for_apps).collect())
+            .unwrap_or_default())
+    }
+    async fn mcp_app_call(&self, server: &str, tool: &str, arguments: Value) -> Result<Value> {
+        let servers = self.0.mcp_servers().await?;
+        let name = crate::mcp_apps::claude_tool_name(server, tool);
+        // `refresh.weather` and `refresh_weather` reach Claude as one name, so the tool checked may not be the one run.
+        match crate::mcp_apps::find_claude_tool(&servers, &name) {
+            Some((found, _)) if found == server => {}
+            _ => return Err(DriverError::Protocol(format!("{name} is ambiguous or not connected, so it was not called."))),
+        }
+        *self.0.state.lock().await.app_calls.entry(name.clone()).or_default() += 1;
+        let result = self
+            .0
+            .send_control(
+                "mcp_call",
+                json!({ "tool": name, "arguments": arguments, "result_not_for_model": true, "check_permissions": true }),
+            )
+            .await;
+        let mut st = self.0.state.lock().await;
+        if let Some(count) = st.app_calls.get_mut(&name) {
+            *count -= 1;
+            if *count == 0 {
+                st.app_calls.remove(&name);
+            }
+        }
+        drop(st);
+        Ok(crate::mcp_apps::call_tool_result(&result?))
+    }
+    async fn mcp_app_read(&self, server: &str, uri: &str) -> Result<Value> {
+        if !self.0.state.lock().await.mcp_apps {
+            return Err(DriverError::Unsupported("Update Claude Code to run MCP apps.".into()));
+        }
+        self.0.send_control("mcp_read_resource", json!({ "serverName": server, "uri": uri })).await
+    }
     async fn send_subagent_message(&self, task_id: &str, message_id: &str, message: &UserMessage) -> Result<()> {
         self.0.child_inbox.lock().await.queue(task_id, message_id, child_message_context(message)?)
     }

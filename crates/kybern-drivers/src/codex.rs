@@ -637,7 +637,11 @@ impl AgentDriver for CodexDriver {
                 "initialize",
                 json!({
                     "clientInfo": { "name": "kybern", "title": "kybern", "version": env!("CARGO_PKG_VERSION") },
-                    "capabilities": { "experimentalApi": true }
+                    "capabilities": {
+                        "experimentalApi": true,
+                        // Kybern hosts MCP Apps: Codex tells servers so, and reports `mcpAppUi` on their calls.
+                        "extensions": { crate::mcp_apps::MCP_APP_EXTENSION_ID: { "mimeTypes": [crate::mcp_apps::MCP_APP_MIME_TYPE] } }
+                    }
                 }),
             )
             .await?;
@@ -2207,15 +2211,28 @@ impl CodexSession {
                     .await;
                 } else {
                     let status = item.get("status").and_then(|s| s.as_str()).unwrap_or("");
+                    let is_error = status == "failed" || !item.get("error").is_none_or(Value::is_null);
                     self.emit_for(
                         owner,
                         DriverEvent::ToolCompleted {
-                            tool_call_id: id,
+                            tool_call_id: id.clone(),
                             output: json!({ "result": item.get("result"), "error": item.get("error"), "status": status }),
-                            is_error: status == "failed" || !item.get("error").is_none_or(Value::is_null),
+                            is_error,
                         },
                     )
                     .await;
+                    // A root call whose result arrived opened an app.
+                    if owner.is_none()
+                        && !is_error
+                        && !item.get("result").is_none_or(Value::is_null)
+                        && let (Some(server), Some(tool), Some(resource_uri)) = (
+                            item.get("server").and_then(Value::as_str),
+                            item.get("tool").and_then(Value::as_str),
+                            crate::mcp_apps::codex_resource_uri(item),
+                        )
+                    {
+                        self.emit(DriverEvent::McpAppFound { tool_call_id: id, server: server.into(), tool: tool.into(), resource_uri }).await;
+                    }
                 }
             }
             "webSearch" => {
@@ -2513,6 +2530,28 @@ fn input_items(message: &UserMessage) -> Vec<Value> {
 
 #[async_trait]
 impl AgentSession for Handle {
+    async fn mcp_app_tools(&self, server: &str) -> Result<Vec<Value>> {
+        let thread_id = self.0.state.lock().await.thread_id.clone().ok_or_else(|| DriverError::Protocol("no Codex thread".into()))?;
+        let response =
+            self.0.call("mcpServerStatus/list", json!({ "threadId": thread_id, "serverName": server, "detail": "toolsAndAuthOnly" })).await?;
+        let entry = response.get("data").and_then(Value::as_array).and_then(|data| data.iter().find(|entry| entry.get("name").and_then(Value::as_str) == Some(server)));
+        Ok(match entry.and_then(|entry| entry.get("tools")) {
+            Some(Value::Object(tools)) => tools.values().cloned().collect(),
+            Some(Value::Array(tools)) => tools.clone(),
+            _ => Vec::new(),
+        })
+    }
+    async fn mcp_app_call(&self, server: &str, tool: &str, arguments: Value) -> Result<Value> {
+        let thread_id = self.0.state.lock().await.thread_id.clone().ok_or_else(|| DriverError::Protocol("no Codex thread".into()))?;
+        let response =
+            self.0.call("mcpServer/tool/call", json!({ "threadId": thread_id, "server": server, "tool": tool, "arguments": arguments })).await?;
+        Ok(crate::mcp_apps::call_tool_result(&response))
+    }
+    async fn mcp_app_read(&self, server: &str, uri: &str) -> Result<Value> {
+        let thread_id = self.0.state.lock().await.thread_id.clone().ok_or_else(|| DriverError::Protocol("no Codex thread".into()))?;
+        let response = self.0.call("mcpServer/resource/read", json!({ "threadId": thread_id, "server": server, "uri": uri })).await?;
+        Ok(json!({ "contents": response.get("contents").cloned().unwrap_or_else(|| json!([])) }))
+    }
     async fn compact(&self) -> Result<()> {
         let thread_id = self.0.state.lock().await.thread_id.clone().ok_or_else(|| DriverError::Protocol("no Codex thread".into()))?;
         *self.0.turn_usage.lock().await = None;

@@ -1116,6 +1116,35 @@ export type StopReason = "completed" | "interrupted" | "max_turns" | "error";
 
 /** One content height measured at a frame width, in CSS pixels. */
 export interface VisualHeight { width: number; height: number }
+/** An MCP App (SEP-1865) an MCP tool call opened; its document is kept with the thread (`McpAppAttached`). */
+export interface McpApp {
+  id: Uuid;
+  server: string;
+  tool: string;
+  resource_uri: string;
+  csp?: McpAppCsp | null;
+  permissions?: McpAppPermissions | null;
+  prefers_border?: boolean | null;
+}
+export interface McpAppCsp {
+  connect_domains?: string[];
+  resource_domains?: string[];
+  frame_domains?: string[];
+  base_uri_domains?: string[];
+}
+export interface McpAppPermissions {
+  camera?: boolean;
+  microphone?: boolean;
+  geolocation?: boolean;
+  clipboard_write?: boolean;
+}
+export interface McpAppToolInfo {
+  callable: boolean;
+  read_only: boolean;
+  title?: string | null;
+  tool?: JsonValue | null;
+}
+
 export interface HtmlVisual {
   id: Uuid;
   title: string;
@@ -1184,6 +1213,8 @@ export type TranscriptEntry =
       is_error: boolean;
       complete: boolean;
       at: DateTime;
+      /** The MCP App this call opened; older daemons never send it. */
+      mcp_app?: McpApp | null;
     }
   | {
       role: "approval";
@@ -1476,6 +1507,7 @@ export type EventPayload =
       text: string;
       thinking: string | null;
     }
+  | { kind: "mcp_app_attached"; tool_call_id: string; app: McpApp }
   | { kind: "tool_call_started"; call: ToolCall; origin: EventOrigin }
   | { kind: "tool_call_output_delta"; tool_call_id: string; delta: string }
   | {
@@ -5309,6 +5341,11 @@ export interface Methods {
   "threads.visuals.read": [{ thread_id: ThreadId; visual_id: Uuid; max_bytes?: number | null }, { html: string; truncated?: boolean }];
   "threads.visuals.frame": [{ thread_id: ThreadId; visual_id: Uuid; max_bytes?: number | null }, { ticket: string }];
   "threads.visuals.revoke": [{ thread_id: ThreadId; ticket: string }, Record<string, never>];
+  "threads.mcp_apps.frame": [{ thread_id: ThreadId; tool_call_id: string }, { ticket: string }];
+  "threads.mcp_apps.tool": [{ thread_id: ThreadId; tool_call_id: string; name: string }, McpAppToolInfo];
+  "threads.mcp_apps.call": [{ thread_id: ThreadId; tool_call_id: string; name: string; arguments: JsonValue }, JsonValue];
+  "threads.mcp_apps.read": [{ thread_id: ThreadId; tool_call_id: string; uri: string }, JsonValue];
+  "threads.mcp_apps.context": [{ thread_id: ThreadId; tool_call_id: string; content?: JsonValue[] | null; structured_content?: JsonValue | null }, Record<string, never>];
   "previews.server.open": [PreviewServerOpenParams, PreviewOpenResult];
   "previews.open": [{ thread_id: ThreadId; target: string; allow_folder?: boolean; proxy?: boolean }, PreviewOpenResult];
   "previews.close": [{ ticket: string }, Record<string, never>];
