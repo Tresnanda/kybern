@@ -709,7 +709,10 @@ pub struct PeerLoginPeekParams {
 pub struct PeerLoginPeek {
     pub url: String,
     pub handoff: LoginHandoff,
-    /// The OAuth `state` of the page, checked before a redirect is forwarded.
+    /// The OAuth `state` of the page, checked before a redirect is forwarded. Empty for a CLI sign-in
+    /// whose page carries none (`peer.requests.login.peek`): then only the path is checked, and the
+    /// first redirect ends the handoff.
+    #[serde(default)]
     pub state: String,
     pub expires_at: chrono::DateTime<chrono::Utc>,
 }
@@ -774,6 +777,35 @@ method!(
     "peer.accounts.login.callback",
     Some(Scope::MachineLogins),
     PeerLoginCallbackParams,
+    PeerLoginCallbackResult
+);
+/// `requests.login.handoff`, sent to the daemon on the computer with the browser: catch the loopback
+/// redirect of the sign-in card `approval_id` (`kybern_request_login`), which runs on `machine_id`, and
+/// hand it to that machine. Like `providers.accounts.login.handoff`; the port is let go when the
+/// redirect arrives, when the card stops waiting for the browser there, and after 10 minutes.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct RequestsLoginHandoffParams {
+    pub machine_id: crate::MachineId,
+    pub approval_id: ApprovalId,
+}
+/// `peer.requests.login.peek`: the page, redirect and `state` of a sign-in card waiting for the browser.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PeerRequestsLoginPeekParams {
+    pub approval_id: ApprovalId,
+}
+/// `peer.requests.login.callback`: the redirect the browser made, path and query only.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PeerRequestsLoginCallbackParams {
+    pub approval_id: ApprovalId,
+    pub path_and_query: String,
+}
+method!(RequestsLoginHandoff, "requests.login.handoff", Some(Scope::AccessWrite), RequestsLoginHandoffParams, AccountLoginHandoffResult);
+method!(PeerRequestsLoginPeek, "peer.requests.login.peek", Some(Scope::MachineLogins), PeerRequestsLoginPeekParams, PeerLoginPeek);
+method!(
+    PeerRequestsLoginCallback,
+    "peer.requests.login.callback",
+    Some(Scope::MachineLogins),
+    PeerRequestsLoginCallbackParams,
     PeerLoginCallbackResult
 );
 /// Sent to every client that may read orchestration state whenever a sign-in changes phase. Params are an `AccountLogin`.
@@ -2197,7 +2229,10 @@ pub struct RequestsProgressResult {
 /// What the user did on a request card that is not an answer.
 ///
 /// Login (`kybern_request_login`): `browser`, `terminal`, `paste` (`value` is
-/// the code), `cancel` (back to the rows), `retry`. Needs `access:write`: it
+/// the code), `callback` (`value` is the address the sign-in page ended on, when
+/// it returns to a loopback port on the daemon's machine that the browser's
+/// computer can't reach: see `RequestProgress.callback`), `cancel` (back to the
+/// rows), `retry`. Needs `access:write`: it
 /// changes the machine's own CLI login. Permission: `check`, `granted` ("I've
 /// granted it"), `stop`. Question with a deadline: `pause`, `resume`, `hold`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -5539,6 +5574,9 @@ registry!(
     AccountsLoginHandoffCancel,
     PeerAccountsLoginPeek,
     PeerAccountsLoginCallback,
+    RequestsLoginHandoff,
+    PeerRequestsLoginPeek,
+    PeerRequestsLoginCallback,
     AccountsUpdate,
     AccountsSignOut,
     AccountsOffers,

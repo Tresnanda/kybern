@@ -223,6 +223,7 @@ async fn dispatch_part_3(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
         }
         AccountsLoginFinish::NAME => ok(state.account_logins.finish(state, parse(params)?).await.map_err(bad)?),
         AccountsLoginHandoff::NAME => ok(crate::login_handoff::start(state, parse(params)?).await?),
+        RequestsLoginHandoff::NAME => ok(crate::login_handoff::start_request(state, parse(params)?).await?),
         AccountsLoginHandoffCancel::NAME => {
             let p: AccountLoginHandoffCancelParams = parse(params)?;
             crate::login_handoff::cancel(&p.login_id).await;

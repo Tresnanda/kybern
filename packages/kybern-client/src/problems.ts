@@ -34,6 +34,8 @@ export interface BorrowContext {
 
 /** `Problem.subject` of a failure to use another machine's sign-in; its action is `sign_in_here`. */
 export const LOGIN_BORROW_SUBJECT = "login_borrow"
+/** `Problem.subject` of a failed or refused step of a sign-in card (`RequestProgress.problem`). */
+export const LOGIN_REQUEST_SUBJECT = "login_request"
 /** "Sign in on <machine> instead": stop borrowing, sign the account in on `params.machine_id` itself. */
 export const SIGN_IN_HERE_ACTION = "sign_in_here"
 
@@ -122,6 +124,15 @@ function copyFor(problem: Problem, message: string, context: ProblemContext): Co
       // "Copy it (850 MB)" carries `copy_large`; otherwise Try again.
       action: problem.action?.id === "retry" ? { id: "retry", label: problem.action.label, ...(problem.action.params ? { params: problem.action.params as { [key: string]: JsonValue } } : {}) } : retry("Try again"),
       secondary: copyDetail,
+      retryable: true,
+    }
+  // A sign-in card's attempt (`kybern_request_login`): the daemon words it, since only it saw the CLI.
+  if (subject === LOGIN_REQUEST_SUBJECT)
+    return {
+      title: problem.title ?? `Couldn't ${context.action}`,
+      body: plainSentence(problem.hint ?? "") ?? plain ?? "Try again, or sign in from a terminal.",
+      ...(problem.action?.id === "retry" ? { action: retry(problem.action.label) } : {}),
+      ...(problem.detail ? { secondary: copyDetail } : {}),
       retryable: true,
     }
   switch (problem.kind) {

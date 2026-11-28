@@ -29,6 +29,11 @@ const later = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOSt
 
 const LOGIN = { cli: 'gh', service: 'GitHub', reason: 'Claude needs it to open the pull request for feat/ade-69-71.', account: 'github.com, any account you choose', access: 'repo, read:org, workflow', signs_in: '`gh` for this Mac, so your terminal uses it too', command: 'gh auth login --web', methods: ['browser', 'terminal'] }
 const SUPABASE = { ...LOGIN, cli: 'supabase', service: 'Supabase', access: null, signs_in: '`supabase` for this Mac', command: 'supabase login' }
+// Another machine's thread (#372): the daemon there names itself; its page returns to localhost:8976 there.
+const WRANGLER = { cli: 'wrangler', service: 'Cloudflare', reason: 'Claude needs it to deploy the preview Worker.', account: 'dash.cloudflare.com, any account you choose', access: null, signs_in: '`wrangler` for this Mac, so your terminal uses it too', command: 'wrangler login', methods: ['browser', 'terminal'], machine_id: 'fedora-machine', machine_name: 'fedora' }
+const REMOTE_GH = { ...LOGIN, machine_id: 'fedora-machine', machine_name: 'fedora' }
+const WRANGLER_PAGE = 'https://dash.cloudflare.com/oauth2/auth?response_type=code&client_id=54d11594-84e4-41aa-b438-e81b8fa78ee7&redirect_uri=http%3A%2F%2Flocalhost%3A8976%2Foauth%2Fcallback&state=Xq3v'
+const LOGIN_PROBLEM = (title: string, hint: string, detail?: string) => ({ kind: 'internal', subject: 'login_request', title, hint, ...(detail ? { detail } : {}), action: { id: 'retry', label: 'Try again' }, retryable: true })
 const SUDO = { purpose: 'sudo', prompt: '[sudo] password for mymac:', secret: true, confirm: false, command: 'sudo brew services start postgresql@17', harness: 'Claude Code', attempt: 1, wait_seconds: 300 }
 const PERMISSION = { pane: 'camera', app: 'Anamorphia', bundle_id: 'com.anamorphia.gallery', reason: 'The scan screen needs the camera so I can test the capture flow in the simulator build.', pane_label: 'Privacy & Security › Camera', url: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera', needs_app_added: false, relaunch: false, detects: true }
 const QUESTION = { questions: [{ question: 'Where should the tab strip sit?', header: 'Tabs', multiSelect: false, options: [{ label: 'In the thread header', description: 'No extra height; it reads like the title bar.' }, { label: 'In a 32 px row', description: 'Room for more tabs below the header.' }] }] }
@@ -43,6 +48,11 @@ function card(): { approval: ApprovalRequest; progress?: Partial<RequestProgress
     case 'login-paste': return { approval: a('kybern_request_login', SUPABASE), progress: { kind: 'login', phase: 'paste_code', method: 'browser' } }
     case 'login-done': return { approval: a('kybern_request_login', LOGIN), progress: { kind: 'login', phase: 'done', account: 'Tresnanda' } }
     case 'login-failed': return { approval: a('kybern_request_login', LOGIN), progress: { kind: 'login', phase: 'failed', error: 'The browser sign-in was cancelled. Try again, or sign in from a terminal to see what `gh` says.' } }
+    case 'login-remote-ask': return { approval: a('kybern_request_login', WRANGLER) }
+    case 'login-remote-wait': return { approval: a('kybern_request_login', REMOTE_GH), progress: { kind: 'login', phase: 'waiting', method: 'browser', user_code: '8F2C-41AB', url: 'https://github.com/login/device', ends_at: later(852) } }
+    // Starts on the rows: the shot presses "Sign in with the browser", and the fixture answers with the waiting page.
+    case 'login-remote-paste': return { approval: a('kybern_request_login', WRANGLER) }
+    case 'login-remote-failed': return { approval: a('kybern_request_login', WRANGLER), progress: { kind: 'login', phase: 'failed', method: 'browser', error: 'Cloudflare stopped before signing in. Try again, or sign in from a terminal.', problem: LOGIN_PROBLEM("The sign-in didn't finish", 'Cloudflare stopped before signing in. Try again, or sign in from a terminal.', '✘ [ERROR] Timed out waiting for authorization code, please try again.') } as Partial<RequestProgress> }
     case 'password-sudo': return { approval: a('kybern_askpass', SUDO) }
     case 'password-wrong': return { approval: a('kybern_askpass', { ...SUDO, attempt: 2 }) }
     case 'password-passphrase': return { approval: a('kybern_askpass', { ...SUDO, purpose: 'ssh_passphrase', prompt: "Enter passphrase for key '/Users/mymac/.ssh/id_ed25519':", command: 'git push origin feat/ade-69-71', harness: 'Codex' }) }
@@ -92,7 +102,11 @@ const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch(req, s) { if (s
     case 'tasks.list': result = { tasks: [] }; break
     case 'events.subscribe': result = { subscription_id: 'fixture', head_seq: 0, replay_ready: true }; break
     case 'requests.progress': result = { items: [] }; break
-    case 'requests.act': acted = `${params.action}${params.value ? `:${params.value}` : ''}`; break
+    case 'requests.act':
+      acted = `${params.action}${params.value ? `:${params.value}` : ''}`
+      if (mode === 'login-remote-paste' && (params.action === 'browser' || params.action === 'retry'))
+        setTimeout(() => applyProgress({ approval_id: params.approval_id, thread_id: thread().id, kind: 'login', phase: 'waiting', method: 'browser', url: WRANGLER_PAGE, callback: { port: 8976, path: '/oauth/callback' }, ends_at: later(898), updated_at: new Date().toISOString() } as RequestProgress, { openTerminal: false }), 20)
+      break
     case 'approvals.respond': responded = `${params.decision}`; break
     case 'queue.add': queued = params.message?.parts?.[0]?.text ?? ''; break
   }
@@ -108,7 +122,7 @@ writeFileSync(path.join(process.env.KYBERN_DATA_DIR, 'daemon.token'), 'fixture',
 connect()
 setSettings({ ask_deadlines: { enabled: true, max_seconds: 900 } } as unknown as Settings)
 
-const MODES = ['login-ask', 'login-wait', 'login-terminal', 'login-paste', 'login-done', 'login-failed', 'password-sudo', 'password-wrong', 'password-passphrase', 'password-hostkey', 'password-git-user', 'password-git-pass', 'permission-ask', 'permission-wait', 'permission-done', 'permission-off', 'permission-fda', 'deadline', 'deadline-paused', 'deadline-last', 'records', 'settings']
+const MODES = ['login-ask', 'login-wait', 'login-terminal', 'login-paste', 'login-done', 'login-failed', 'login-remote-ask', 'login-remote-wait', 'login-remote-paste', 'login-remote-failed', 'password-sudo', 'password-wrong', 'password-passphrase', 'password-hostkey', 'password-git-user', 'password-git-pass', 'permission-ask', 'permission-wait', 'permission-done', 'permission-off', 'permission-fda', 'deadline', 'deadline-paused', 'deadline-last', 'records', 'settings']
 const FORMS = new Set(['login-paste', 'password-sudo', 'password-wrong', 'password-passphrase', 'password-hostkey', 'password-git-user', 'password-git-pass', 'deadline', 'deadline-paused', 'deadline-last'])
 
 function show(next: string) {

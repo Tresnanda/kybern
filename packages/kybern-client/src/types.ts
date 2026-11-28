@@ -911,7 +911,8 @@ export interface LoginRequestInput {
   account: string;
   /** The Access line (scopes), when the CLI has any. */
   access?: string | null;
-  /** What the sign-in changes, e.g. "`gh` for this Mac, so your terminal uses it too". */
+  /** What the sign-in changes. Without a machine from daemons that send `machine_id`/`machine_name` ("`gh`, so your terminal
+   *  uses it too"); older daemons wrote "`gh` for this Mac, …". Clients word the machine with `loginSignsIn`. */
   signs_in: string;
   /** The command the terminal path runs, e.g. `gh auth login`. */
   command: string;
@@ -919,6 +920,11 @@ export interface LoginRequestInput {
   methods: string[];
   /** The agent supplied the command; the CLI is not in Kybern's table. */
   custom?: boolean;
+  /** A custom command's check. */
+  verify?: string | null;
+  /** The machine whose CLI is signed in (the daemon running the sign-in), when it is in a machine network. */
+  machine_id?: MachineId | null;
+  machine_name?: string | null;
 }
 
 /** The `input` of a `PROMPT_REQUEST_TOOL` approval. */
@@ -992,6 +998,11 @@ export interface RequestProgress {
   terminal?: TerminalInfo | null;
   account?: string | null;
   error?: string | null;
+  /** `error` as clients word it (`describeProblem`, subject `login_request`): headline, sentence, detail, Try again. */
+  problem?: Problem | null;
+  /** A login's page returns to this loopback port and path on the daemon's machine; a browser elsewhere can't reach it. The
+   *  computer with the browser catches it (`requests.login.handoff`) or the user pastes the address (`requests.act` `callback`). */
+  callback?: LoginHandoff | null;
   /** When the wait ends: a login's timeout or a question's deadline. */
   ends_at?: DateTime | null;
   /** Time left while a deadline is paused, in milliseconds. */
@@ -3152,6 +3163,12 @@ export const ACCOUNTS_WRITE_FEATURE = "accounts.write.v1";
 /** "Authorize only" sign-in: both daemons need it (the one on the computer with the browser, and the one being signed in). */
 export const LOGIN_HANDOFF_FEATURE = "accounts.login.handoff.v1";
 export interface LoginHandoffParams { machine_id: MachineId; login_id: string }
+/** The loopback port and path a sign-in page returns to on its own machine. */
+export interface LoginHandoff { port: number; path: string }
+/** Sign-in cards (`kybern_request_login`) of another machine: this computer's daemon catches the page's loopback redirect
+ *  (`requests.login.handoff`) and the machine being signed in replays it. Both daemons need it. */
+export const REQUESTS_LOGIN_HANDOFF_FEATURE = "requests.login.handoff.v1";
+export interface RequestsLoginHandoffParams { machine_id: MachineId; approval_id: ApprovalId }
 /** Stop catching a sign-in's redirect on this computer and let its port go. */
 export interface LoginHandoffCancelParams { login_id: string }
 /** `url`: the authorize page to open in this computer's browser; the callback is forwarded to the other machine. */
@@ -5049,6 +5066,7 @@ export interface Methods {
   "providers.accounts.login.finish": [{ id: string; name: string; color?: string | null; make_default?: boolean }, ProviderInstance];
   /** Called on the daemon of the computer with the browser. A failure (port busy, no handoff) falls back to a code. */
   "providers.accounts.login.handoff": [LoginHandoffParams, LoginHandoffResult];
+  "requests.login.handoff": [RequestsLoginHandoffParams, LoginHandoffResult];
   "providers.accounts.login.handoff.cancel": [LoginHandoffCancelParams, Empty];
   "providers.accounts.update": [{ kind: ProviderKind; instance: string; name?: string | null; color?: string | null }, AccountSummary];
   /** `confirm_terminal` signs the terminal login (`default`) out; without it the daemon refuses that instance. */

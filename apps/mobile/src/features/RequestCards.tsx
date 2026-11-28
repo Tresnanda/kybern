@@ -9,7 +9,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Linking, StyleSheet, Text, TextInput, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import {
+  loginCallbackPlaceholder,
+  loginCallbackWhy,
   loginDoneTitle,
+  loginFailure,
+  loginSignsIn,
   loginTitle,
   loginWaitingLine,
   lockLine,
@@ -38,8 +42,10 @@ import type {
   PickRequestInput,
   PromptRequestInput,
 } from "../state/protocol";
-import { errorText, getState, respondApproval as answerApproval, rpc } from "../state/runtime";
-import { actOnRequest, refreshRequestProgress, useRequestProgress } from "../state/requestProgress";
+import { errorText, getState, respondApproval as answerApproval, rpc, useThreadConnection } from "../state/runtime";
+import { actOnRequest, followThreadRequestProgress, refreshRequestProgress, useRequestProgress } from "../state/requestProgress";
+import { problemLook, type ProblemModel } from "../state/problems";
+import { ProblemRow } from "../ui/Problem";
 import { Button, ErrorBanner, Icon, T, Tap, type IconName } from "../ui/primitives";
 import { haptics } from "../ui/haptics";
 import { MONO, radius, space, useType, useTheme } from "../ui/theme";
@@ -240,15 +246,20 @@ export function LoginRequestCard({ approval, input }: { approval: ApprovalReques
   const [acting, setActing] = useState(false);
   const [code, setCode] = useState("");
   const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    void refreshRequestProgress(approval.thread_id);
-  }, [approval.id, approval.thread_id]);
+  const [address, setAddress] = useState("");
+  // The CLI signs in on the computer that runs the thread, which the card names.
+  const connection = useThreadConnection(approval.thread_id);
+  const computer = input.machine_name || connection.name || "your computer";
+  const where = { here: "this phone", remote: computer };
+  const title = loginTitle(input, computer);
+  useEffect(() => followThreadRequestProgress(approval.thread_id), [approval.id, approval.thread_id]);
   const act = async (action: string, value?: string) => {
     setActing(true);
     setActError("");
     try {
-      await actOnRequest(approval.id, action, value);
+      await actOnRequest(approval.id, action, value, approval.thread_id);
       if (action === "paste") setCode("");
+      if (action === "callback") setAddress("");
     } catch (e) {
       setActError(failed(e));
     } finally {
@@ -256,19 +267,28 @@ export function LoginRequestCard({ approval, input }: { approval: ApprovalReques
     }
   };
   const chip = { label: input.cli, mono: true };
-  const shown = actError || error || (phase === "failed" ? progress?.error || "The sign-in did not finish. Try again on your computer." : "");
+  const failure = loginFailure(progress, input.service);
+  const failedModel: ProblemModel | null =
+    phase === "failed" && failure
+      ? { kind: failure.kind, subject: failure.subject, ...problemLook(failure.kind), title: failure.title, body: failure.body, actions: [{ id: "retry", label: "Try again" }], detail: failure.detail }
+      : null;
+  // A step that didn't work while the sign-in still waits (a wrong address) is one line.
+  const stepLine = phase !== "failed" && failure ? `${failure.title}. ${failure.body}` : "";
+  const shown = actError || error || stepLine;
+  // The page returns to a loopback port on that computer, which the phone can't reach: the address it ends on is pasted here.
+  const callback = progress?.method === "browser" ? progress.callback : null;
 
   if (view === "done")
     return (
       <RequestCardShell>
-        <RequestHeader icon="checkmark.circle" tone="positive" title={loginDoneTitle(input.service, progress?.account)} chip={chip} />
+        <RequestHeader icon="checkmark.circle" tone="positive" title={`${loginDoneTitle(input.service, progress?.account)} on ${computer}`} chip={chip} />
         <StatusLine done text={`${agent} is continuing.`} />
       </RequestCardShell>
     );
   if (view === "wait")
     return (
       <RequestCardShell>
-        <RequestHeader icon="key" title={loginTitle(input)} chip={chip} />
+        <RequestHeader icon="key" title={title} chip={chip} meta={callback ? loginCallbackWhy(callback, where) : undefined} />
         {progress?.method !== "terminal" && !!progress?.user_code && (
           <View style={{ borderRadius: radius.md, backgroundColor: colors.raised, padding: space.md, gap: space.sm }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
@@ -295,6 +315,32 @@ export function LoginRequestCard({ approval, input }: { approval: ApprovalReques
             {!!progress.url && <CodeText text={`Enter this code at \`${shortUrl(progress.url)}\`.`} />}
           </View>
         )}
+        {!!callback && (
+          <View style={{ gap: space.xs }}>
+            <T variant="footnote" tone="secondary">
+              If the page ends on an error, paste its address here.
+            </T>
+            <TextInput
+              accessibilityLabel="Page address"
+              value={address}
+              onChangeText={setAddress}
+              placeholder={loginCallbackPlaceholder(callback)}
+              placeholderTextColor={colors.muted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              spellCheck={false}
+              keyboardType="url"
+              editable={!acting}
+              onSubmitEditing={() => address.trim() && void act("callback", address.trim())}
+              style={[typography.code, { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.raised, paddingHorizontal: space.md, color: colors.ink, letterSpacing: 0 }]}
+            />
+            {!!address.trim() && (
+              <Button role="prominent" busy={acting} onPress={() => void act("callback", address.trim())}>
+                Continue
+              </Button>
+            )}
+          </View>
+        )}
         <StatusLine
           text={progress ? loginWaitingLine(progress) : "Waiting for you to finish in the browser…"}
           trailing={progress?.ends_at ? <TimeLeft endsAt={progress.ends_at} /> : undefined}
@@ -316,7 +362,7 @@ export function LoginRequestCard({ approval, input }: { approval: ApprovalReques
         </Actions>
         {progress?.method === "terminal" && (
           <T variant="footnote" tone="muted">
-            Finish the sign-in in the terminal on your computer. Kybern continues on its own.
+            {`Finish the sign-in in the terminal on ${computer}. Kybern continues on its own.`}
           </T>
         )}
       </RequestCardShell>
@@ -324,7 +370,7 @@ export function LoginRequestCard({ approval, input }: { approval: ApprovalReques
   if (view === "paste")
     return (
       <RequestCardShell>
-        <RequestHeader icon="key" title={loginTitle(input)} chip={chip} meta={`${input.service} shows a verification code in the browser. Paste it here.`} />
+        <RequestHeader icon="key" title={title} chip={chip} meta={`${input.service} shows a verification code in the browser. Paste it here.`} />
         <TextInput
           accessibilityLabel="Verification code"
           value={code}
@@ -354,17 +400,21 @@ export function LoginRequestCard({ approval, input }: { approval: ApprovalReques
       </RequestCardShell>
     );
   return (
-    <RequestCardShell label={loginTitle(input)}>
-      <RequestHeader icon="key" title={loginTitle(input)} chip={chip} meta={input.reason || undefined} />
-      <Well
-        rows={[
-          ...(input.account ? [{ key: "Account", value: input.account }] : []),
-          ...(input.access ? [{ key: "Access", value: input.access }] : []),
-          ...(input.signs_in ? [{ key: "Signs in", value: input.signs_in }] : []),
-        ]}
-      />
+    <RequestCardShell label={title}>
+      <RequestHeader icon="key" title={title} chip={chip} meta={input.reason || undefined} />
+      {failedModel ? (
+        <ProblemRow problem={failedModel} onRetry={() => void act(progress?.method === "terminal" ? "terminal" : "retry")} />
+      ) : (
+        <Well
+          rows={[
+            ...(input.account ? [{ key: "Account", value: input.account }] : []),
+            ...(input.access ? [{ key: "Access", value: input.access }] : []),
+            ...(input.signs_in ? [{ key: "Signs in", value: loginSignsIn(input, where) }] : []),
+          ]}
+        />
+      )}
       <T variant="footnote" tone="secondary">
-        Signing in changes your computer’s own login. Start it from Kybern on your computer; this card follows along here.
+        {`Signing in changes the login on ${computer}. Start it from Kybern there; this card follows along here.`}
       </T>
       <ErrorBanner error={shown} />
       <Actions>
