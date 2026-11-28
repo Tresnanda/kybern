@@ -49,6 +49,8 @@ export function loginWhere(threadId: ThreadId, input: Pick<LoginRequestInput, 'm
   // The thread's listed machine, else the daemon's own word for which machine runs the sign-in.
   let local: string | undefined
   try { local = machineHub().localMachineId } catch { local = undefined }
+  const own = localClient()?.info
+  local ??= own?.machine_id || own?.environment_id
   const machineId = machineOfThreadId(threadId) ?? (local && input.machine_id && input.machine_id !== local ? input.machine_id : undefined)
   if (!machineId) return { here, remote: null }
   return { here, remote: input.machine_name || machineNameOf(machineId) || 'the other machine', machineId }

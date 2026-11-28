@@ -23,7 +23,11 @@ for (const theme of themes) {
     for (const mode of modes) {
       await app.getByTestId(`fixture-${mode}`).click()
       await app.clock.fastForward(600)
-      if (mode === 'login-remote-paste') { await app.getByTestId('login-row-browser').click(); await app.clock.fastForward(600) }
+      if (mode === 'login-remote-paste') {
+        await app.getByTestId('login-row-browser').click()
+        for (let i = 0; i < 40 && !(await app.getByTestId('login-callback').count()); i++) { await app.clock.fastForward(100); await Bun.sleep(100) }
+        await app.clock.fastForward(600)
+      }
       await app.screenshot({ path: `${out}/${mode}-${theme}.png` })
       console.log('shot', mode, theme)
     }
