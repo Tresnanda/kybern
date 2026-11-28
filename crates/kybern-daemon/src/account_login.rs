@@ -668,6 +668,7 @@ impl AccountLogins {
                     color: Some(color),
                     email: identity.email.clone(),
                     plan: identity.plan.clone(),
+                    acp: None,
                 },
             );
             let shared = current.accounts_shared.defaults.get(&public.kind).cloned();

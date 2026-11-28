@@ -139,6 +139,8 @@ fn layout(kind: ProviderKind, env: &BTreeMap<String, String>, home: &Path) -> (P
                 (".gemini/AGENTS.md", "AGENTS.md", Registry),
             ],
         ),
+        // ACP agents keep their own folders; accounts share nothing through Kybern.
+        ProviderKind::Acp => (home.join(".kybern-acp"), vec![]),
         ProviderKind::GrokBuild => {
             let configured = env.get("GROK_HOME").cloned().or_else(|| std::env::var("GROK_HOME").ok());
             (kybern_drivers::binary::grok_home(Some(home), configured.as_deref()).unwrap_or_else(|| home.join(".grok")), vec![])

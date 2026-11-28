@@ -1,4 +1,5 @@
 mod accounts;
+mod acp;
 mod cleanup;
 mod continue_on;
 mod coordinator;
@@ -238,6 +239,11 @@ enum Cmd {
     /// The stdio MCP server Antigravity starts to reach Kybern's tools. Inert outside a Kybern session.
     #[command(hide = true)]
     McpBridge,
+    /// ACP agents: browse the registry, install, add a local command, keys, remove.
+    Acp {
+        #[command(subcommand)]
+        cmd: acp::AcpCmd,
+    },
     /// See or press the request cards agents summon: sign-ins, permissions, questions with a deadline.
     Requests {
         #[command(subcommand)]
@@ -1837,6 +1843,7 @@ pub async fn run() -> Result<()> {
         Cmd::McpBridge => unreachable!("mcp-bridge handled before connecting"),
         Cmd::Credentials { .. } => unreachable!("credentials handled before connecting"),
         Cmd::Requests { cmd } => requests::requests(&client, cmd).await?,
+        Cmd::Acp { cmd } => acp::acp(&client, cmd, json).await?,
         Cmd::Coordinator { cmd } => coordinator::coordinator(&client, cmd).await?,
         Cmd::History { cmd } => coordinator::history(&client, cmd).await?,
         Cmd::Info => {

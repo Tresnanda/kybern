@@ -118,6 +118,7 @@ export const PROVIDER_LABEL: Record<ProviderKind, string> = {
   cursor: "Cursor",
   antigravity: "Antigravity",
   "grok-build": "Grok Build",
+  acp: "ACP agent",
 }
 
 /** Availability check for collapsed rows; never serialize a full result. */

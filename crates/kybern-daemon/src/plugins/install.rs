@@ -58,6 +58,7 @@ async fn run(state: &AppState, ctx: &Context, provider: ProviderKind, args: Vec<
                     ProviderKind::Cursor => "agent",
                     ProviderKind::Antigravity => "agy",
                     ProviderKind::GrokBuild => "grok",
+                    ProviderKind::Acp => "acp",
                 })
             },
         )
@@ -286,6 +287,7 @@ async fn apply(
         // Kybern never edits the user's Antigravity plugins, hooks or settings.
         ProviderKind::Antigravity => return Err("Install this plugin with `agy plugin install` on the target.".into()),
         ProviderKind::GrokBuild => return Err("Plugin install is not supported for Grok Build yet.".into()),
+        ProviderKind::Acp => return Err("ACP agents have no plugins Kybern can install.".into()),
     }
     Ok(())
 }

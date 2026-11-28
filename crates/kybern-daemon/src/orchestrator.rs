@@ -4510,6 +4510,12 @@ impl Orchestrator {
         } else if t.provider.kind == ProviderKind::Antigravity {
             self.prepare_antigravity_rewind(&mut t, turn_id)?;
             true
+        } else if t.provider.kind == ProviderKind::Acp {
+            // ACP can't drop turns from a conversation: a fresh agent session takes the kept turns (T3 Code).
+            t.provider_session_id = None;
+            self.save_account_binding(&t)?;
+            self.set_rewind_handoff(thread_id, turn_id)?;
+            true
         } else {
             false
         };
@@ -6312,6 +6318,8 @@ fn generic_runtime_task_for_provider(provider: ProviderKind, call: &ToolCall) ->
         // Antigravity's subagent calls stay tool cards: no guessed task rows or child threads.
         ProviderKind::Antigravity => None,
         ProviderKind::GrokBuild => None,
+        // The generic ACP contract has no subagents (T3 Code), so no guessed ones either.
+        ProviderKind::Acp => None,
         ProviderKind::Opencode if task.kind == RuntimeTaskKind::Agent => None,
         // pi and Cursor currently expose only tool-scoped observation through
         // the protocols Kybern drives. OpenCode still uses the conservative
@@ -11598,6 +11606,7 @@ for line in sys.stdin:
     }
 
     include!("orchestrator/antigravity_tests.rs");
+    include!("orchestrator/acp_agent_tests.rs");
     include!("orchestrator/delegation_tests.rs");
     include!("orchestrator/remote_delegation_tests.rs");
     include!("orchestrator/provision_tests.rs");

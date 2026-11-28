@@ -1,4 +1,5 @@
 mod access;
+mod acp_agents;
 mod account_identity;
 mod account_login;
 mod agent_guide;

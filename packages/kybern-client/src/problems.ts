@@ -413,10 +413,11 @@ const PROVIDER_TOOLS: Record<ProviderKind, string> = {
   cursor: "cursor",
   antigravity: "antigravity",
   "grok-build": "grok",
+  acp: "acp",
 }
 
 /** The short tool name the daemon uses as a problem's `subject` for this agent (`claude`, `codex`, ...). */
-export const providerTool = (provider: ProviderKind): string => PROVIDER_TOOLS[provider]
+export const providerTool = (provider: ProviderKind): string => PROVIDER_TOOLS[provider] ?? provider
 
 /**
  * The words and buttons for a failed turn, or `null` when Kybern could not tell what failed (the harness's own text is then

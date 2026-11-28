@@ -37,7 +37,7 @@ export const SKILL_HOME_DETAILS: Record<SkillHome, SkillHomeDetail> = {
   omp: { home: "omp", path: "~/.omp/agent/skills", readers: ["omp"], universal: false },
 };
 
-const READER_NAME: Record<ProviderKind, string> = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", pi: "pi", omp: "Oh My Pi", cursor: "Cursor", antigravity: "Antigravity", "grok-build": "Grok Build" };
+const READER_NAME: Record<ProviderKind, string> = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", pi: "pi", omp: "Oh My Pi", cursor: "Cursor", antigravity: "Antigravity", "grok-build": "Grok Build", acp: "ACP agents" };
 
 const list = (items: readonly string[]) => new Intl.ListFormat("en", { style: "long", type: "conjunction" }).format(items);
 
