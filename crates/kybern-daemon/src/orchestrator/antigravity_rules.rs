@@ -123,7 +123,14 @@ impl Orchestrator {
             && events_without_reverted(&events, through)
                 .iter()
                 .any(|event| matches!(event.payload, EventPayload::TurnStarted { .. } | EventPayload::AssistantMessageCompleted { .. }));
-        let handoff = if has_prior_turns { serde_json::to_string(&(0 as EventSeq, through))? } else { String::new() };
+        // A `/clear` before the kept turns is the start of what the next session hears about.
+        let after = super::session_clear::cleared_through(&events, through);
+        let has_prior_turns = has_prior_turns
+            && events_without_reverted(&events, through).iter().any(|event| {
+                event.seq > after
+                    && matches!(event.payload, EventPayload::TurnStarted { .. } | EventPayload::AssistantMessageCompleted { .. })
+            });
+        let handoff = if has_prior_turns { serde_json::to_string(&(after, through))? } else { String::new() };
         self.inner.store.meta_set(&format!("handoff:{thread_id}"), &handoff)?;
         Ok(())
     }

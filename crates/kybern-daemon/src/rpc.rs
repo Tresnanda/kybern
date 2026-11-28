@@ -83,6 +83,7 @@ async fn dispatch_part_1(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
                     let mut features = state.network.features();
                     features.push(kybern_protocol::features::ANTIGRAVITY_ACCOUNTS_V1.to_string());
                     features.push(kybern_protocol::features::ACCOUNTS_SHARED_V1.to_string());
+                    features.push(kybern_protocol::features::SESSION_CLEAR_V1.to_string());
                     features
                 },
             };
@@ -673,6 +674,11 @@ async fn dispatch_part_8(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
             let p: ThreadsInterruptParams = parse(params)?;
             let cause = format!("threads.interrupt from client {:?} (connection {})", ctx.principal.label, ctx.id);
             state.orchestrator.stop_thread(p.thread_id, &cause).await.map_err(bad)?;
+            ok(Empty {})
+        }
+        ThreadsSessionClear::NAME => {
+            let p: ThreadsInterruptParams = parse(params)?;
+            state.orchestrator.clear_session(p.thread_id).await.map_err(bad)?;
             ok(Empty {})
         }
         ThreadMessagesList::NAME => {

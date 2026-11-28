@@ -87,7 +87,12 @@ pub(crate) type SessionKey = (ProviderKind, String, String);
 /// "Import all", the session picker and resuming all ask this, so none offers a session twice.
 pub(crate) fn session_owners(store: &Store, threads: &[Thread]) -> HashMap<SessionKey, ThreadId> {
     let mut owners = HashMap::new();
+    // Sessions a `/clear` (or a rewind across one) left behind stay this thread's.
+    let left = crate::orchestrator::cleared_sessions_by_thread(store);
     for thread in threads {
+        for key in left.get(&thread.id).into_iter().flatten() {
+            owners.entry(key.clone()).or_insert(thread.id);
+        }
         // Stored switches belong to Pi: a thread that left Pi keeps none under its new provider.
         let ids = if matches!(thread.provider.kind, ProviderKind::Pi | ProviderKind::Omp) {
             session_ids(store, thread)

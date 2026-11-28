@@ -2685,6 +2685,30 @@ pub enum TranscriptEntry {
         to: Option<HarnessRef>,
         at: DateTime<Utc>,
     },
+    /// `/clear`: a fresh provider session began here. Shown as a "New session" divider after the turn it followed.
+    SessionCleared {
+        /// The turn the clear followed.
+        turn_id: TurnId,
+        #[serde(default)]
+        seq: EventSeq,
+        at: DateTime<Utc>,
+    },
+    /// The model or effort changed before the next turn (`TurnSettingsChanged`), shown after the turn it followed.
+    SettingsChanged {
+        turn_id: TurnId,
+        #[serde(default)]
+        seq: EventSeq,
+        provider: ProviderInstance,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        previous_model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        previous_effort: Option<String>,
+        at: DateTime<Utc>,
+    },
     /// What a thread moved here with "Continue on…" said and did on its first machine.
     History {
         turn_id: TurnId,

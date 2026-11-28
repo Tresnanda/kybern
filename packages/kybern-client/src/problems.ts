@@ -171,6 +171,9 @@ function copyFor(problem: Problem, message: string, context: ProblemContext): Co
       }
     }
     case "conflict":
+      // `/clear` while the thread works: the daemon's words name what to stop.
+      if (subject === "turn_running" || subject === "background_work")
+        return { title: problem.title ?? "Stop the current turn first", body: plainSentence(problem.hint ?? "") ?? "Then try again.", retryable: false }
       if (subject === "busy")
         return { title: `Couldn't ${context.action}`, body: "Kybern is busy with other work. Try again in a moment.", action: retry(), retryable: true }
       return { title: `Couldn't ${context.action}`, body: plain ?? "Something changed at the same time. Refresh, then try again.", action: retry(), retryable: true }

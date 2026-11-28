@@ -113,6 +113,7 @@ expression: names
 - threads.compact
 - threads.answer
 - threads.interrupt
+- threads.session.clear
 - threads.messages.list
 - threads.messages.deliver
 - threads.messages.dismiss

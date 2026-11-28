@@ -224,6 +224,8 @@ expression: scopes
   - "orchestration:operate"
 - - threads.interrupt
   - "orchestration:operate"
+- - threads.session.clear
+  - "orchestration:operate"
 - - threads.messages.list
   - "orchestration:read"
 - - threads.messages.deliver

@@ -91,6 +91,9 @@ pub mod features {
     /// Antigravity takes named accounts, each with a profile of its own (`AccountLoginStartParams.named`).
     /// A daemon feature, not a network one, so it is not part of [`ALL`].
     pub const ANTIGRAVITY_ACCOUNTS_V1: &str = "antigravity.accounts.v1";
+    /// `threads.session.clear` (`/clear`) and the `session_cleared` / `turn_settings_changed` events.
+    /// A daemon feature, not a network one, so it is not part of [`ALL`].
+    pub const SESSION_CLEAR_V1: &str = "session.clear.v1";
     /// Accounts across machines: `Settings.accounts_shared` is kept and synced, `AccountSummary` has
     /// `key` and `terminal`, a signed-out terminal login can be signed in, and `accounts.offers` answers.
     /// A daemon feature, not a network one, so it is not part of [`ALL`].

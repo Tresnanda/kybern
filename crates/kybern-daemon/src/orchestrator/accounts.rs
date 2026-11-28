@@ -408,6 +408,24 @@ impl Orchestrator {
         format!("native_binding:{}:{}:{}", thread.id, thread.provider.kind, thread.provider.instance)
     }
 
+    /// `/clear`: no account's saved session of this thread is resumed again, and a later switch to any of
+    /// them hands over only what follows now.
+    pub(super) fn forget_native_bindings(&self, thread: &Thread) -> Result<()> {
+        let prefix = format!("native_binding:{}:", thread.id);
+        let mut rows = Vec::new();
+        for (key, saved) in self.inner.store.meta_list_prefix(&prefix)? {
+            let Ok(mut binding) = serde_json::from_str::<Binding>(&saved) else { continue };
+            binding.session_id = None;
+            binding.through = thread.last_seq;
+            rows.push((key, serde_json::to_string(&binding)?));
+        }
+        let rows: Vec<(&str, &str)> = rows.iter().map(|(key, value)| (key.as_str(), value.as_str())).collect();
+        if !rows.is_empty() {
+            self.inner.store.meta_set_many(&rows)?;
+        }
+        self.save_account_binding(thread)
+    }
+
     pub(super) fn save_account_binding(&self, thread: &Thread) -> Result<()> {
         let owner = self.inner.store.meta_get(&format!("live_owner:{}", thread.id))?;
         let admitted_fingerprint = if owner.as_deref() == Some(serde_json::to_string(&thread.provider)?.as_str()) {
@@ -538,6 +556,8 @@ impl Orchestrator {
         };
         let (after, through): (EventSeq, EventSeq) = serde_json::from_str(&range)?;
         let events = self.inner.store.events_for_thread(thread.id)?;
+        // Nothing from before a `/clear` reaches the agent again.
+        let after = after.max(super::session_clear::cleared_through(&events, through));
         let entries = kybern_store::project_transcript(&super::antigravity_rules::events_without_reverted(&events, through));
         let mut items = Vec::new();
         for entry in entries {
