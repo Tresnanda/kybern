@@ -2726,6 +2726,14 @@ pub enum TranscriptEntry {
         repos: Vec<OutsideRepoChange>,
         at: DateTime<Utc>,
     },
+    /// A pull request this turn created or pushed to; clients draw a live card under the turn.
+    PullRequestLinked {
+        turn_id: TurnId,
+        #[serde(default)]
+        seq: EventSeq,
+        link: PullRequestLink,
+        at: DateTime<Utc>,
+    },
     /// A Coordinator context refresh. `pending` while the old session is still
     /// writing its handoff; then the outcome, with the handoff the user may edit.
     Rotation {
@@ -3560,6 +3568,26 @@ pub struct OutsideRepoChange {
     /// HEAD moved during the turn (a commit, checkout or reset).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub head_moved: bool,
+}
+
+/// A GitHub pull request a turn created or pushed to (see `EventPayload::PullRequestLinked`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PullRequestLink {
+    pub owner: String,
+    pub repo: String,
+    pub number: u64,
+    /// `https://github.com/<owner>/<repo>/pull/<number>`.
+    pub url: String,
+    pub reason: PullRequestLinkReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PullRequestLinkReason {
+    /// `gh pr create` printed its URL, or Kybern's Create pull request opened it.
+    Created,
+    /// The turn pushed to a branch that has an open pull request.
+    Pushed,
 }
 
 /// Last daemon-owned harness update attempt, and what the daily version check

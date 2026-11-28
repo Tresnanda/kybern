@@ -424,6 +424,9 @@ pub fn transcript(r: &ThreadsGetResult) {
                 let older = if *omitted > 0 { format!(" (+{omitted} older)") } else { String::new() };
                 println!("  ⌛ earlier on {from_machine_name}: \"{from_title}\", {} items{older}", items.len());
             }
+            TranscriptEntry::PullRequestLinked { link, .. } => {
+                println!("  ⇡ pull request #{} {}", link.number, link.url);
+            }
             TranscriptEntry::OutsideRepoChanged { repos, .. } => {
                 for repo in repos {
                     println!("  ! {} changed outside this chat's worktree", repo.name);

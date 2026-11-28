@@ -5,6 +5,7 @@ import { useWorkspaceProgress } from '../groups/store.ts'
 import { editedFilesTitle, groupFilesByRepo, includedMembers, stripRepoPrefix, workspaceProgressLabel } from '../../../../packages/kybern-client/src/groups.ts'
 import { OutsideChange } from './OutsideChange.tsx'
 import { PageRow } from './PageRow.tsx'
+import { PrCard } from './PrCard.tsx'
 import { openTab } from '../tabs/open.ts'
 import { expiredQuestion } from '../../../../packages/kybern-client/src/requestCards.ts'
 import type { PublicInstance } from '@gpuix/react'
@@ -307,6 +308,7 @@ export const TurnFooter = memo(function TurnFooter({ group, threadId, isLast }: 
           {group.end?.stopReason === 'interrupted' && <Para color={muted(t)}>Stopped.</Para>}
           {diff && diff.files.length > 0 && <EditedFilesCard diff={diff} threadId={threadId} turnId={group.turnId} canUndo={isLast} />}
           {group.outside?.map((block) => <OutsideChange key={block.id} repos={block.repos} />)}
+          {group.pulls?.map((block) => <PrCard key={block.id} link={block.link} />)}
           {group.reverted && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 }}>
               <Icon source={T.undo} size={12} color={muted(t)} />

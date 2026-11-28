@@ -274,6 +274,8 @@ export function createTurnRows(threadId: string) {
       if (group.reverted) add(group.reverted);
       // Group worktree threads: repositories changed outside the worktree, after the turn's answer.
       group.outside?.forEach((block) => add(block));
+      // Pull requests this turn created or pushed to (#297 §6).
+      group.pulls?.forEach((block) => add(block));
       rotations.forEach((block) => add(block));
       // `/clear` ("New session") and model/effort changes: lines between this turn and the next.
       group.markers?.forEach((block) => add(block));

@@ -1907,6 +1907,38 @@ expression: schema_for!(EventsSubscribeResult)
           ]
         },
         {
+          "description": "A pull request this turn created or pushed to; clients draw a live card under the turn.",
+          "type": "object",
+          "properties": {
+            "turn_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "seq": {
+              "type": "integer",
+              "format": "int64",
+              "default": 0
+            },
+            "link": {
+              "$ref": "#/$defs/PullRequestLink"
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "role": {
+              "type": "string",
+              "const": "pull_request_linked"
+            }
+          },
+          "required": [
+            "role",
+            "turn_id",
+            "link",
+            "at"
+          ]
+        },
+        {
           "description": "A Coordinator context refresh. `pending` while the old session is still\nwriting its handoff; then the outcome, with the handoff the user may edit.",
           "type": "object",
           "properties": {
@@ -3432,6 +3464,51 @@ expression: schema_for!(EventsSubscribeResult)
         "repo",
         "name",
         "source_path"
+      ]
+    },
+    "PullRequestLink": {
+      "description": "A GitHub pull request a turn created or pushed to (see `EventPayload::PullRequestLinked`).",
+      "type": "object",
+      "properties": {
+        "owner": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "url": {
+          "description": "`https://github.com/<owner>/<repo>/pull/<number>`.",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/PullRequestLinkReason"
+        }
+      },
+      "required": [
+        "owner",
+        "repo",
+        "number",
+        "url",
+        "reason"
+      ]
+    },
+    "PullRequestLinkReason": {
+      "oneOf": [
+        {
+          "description": "`gh pr create` printed its URL, or Kybern's Create pull request opened it.",
+          "type": "string",
+          "const": "created"
+        },
+        {
+          "description": "The turn pushed to a branch that has an open pull request.",
+          "type": "string",
+          "const": "pushed"
+        }
       ]
     },
     "RotationReason": {

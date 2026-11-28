@@ -16,6 +16,7 @@ fn seq(entry: &TranscriptEntry) -> EventSeq {
         | TranscriptEntry::Notice { seq, .. }
         | TranscriptEntry::Reverted { seq, .. }
         | TranscriptEntry::OutsideRepoChanged { seq, .. }
+        | TranscriptEntry::PullRequestLinked { seq, .. }
         | TranscriptEntry::Rotation { seq, .. }
         | TranscriptEntry::SessionCleared { seq, .. }
         | TranscriptEntry::SettingsChanged { seq, .. }
@@ -174,6 +175,7 @@ fn turn(entry: &TranscriptEntry) -> TurnId {
         | TranscriptEntry::Notice { turn_id, .. }
         | TranscriptEntry::Reverted { turn_id, .. }
         | TranscriptEntry::OutsideRepoChanged { turn_id, .. }
+        | TranscriptEntry::PullRequestLinked { turn_id, .. }
         | TranscriptEntry::Rotation { turn_id, .. }
         | TranscriptEntry::SessionCleared { turn_id, .. }
         | TranscriptEntry::SettingsChanged { turn_id, .. }

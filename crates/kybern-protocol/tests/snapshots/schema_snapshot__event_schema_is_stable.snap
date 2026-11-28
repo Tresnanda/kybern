@@ -1325,6 +1325,23 @@ expression: schema_for!(ThreadEvent)
       ]
     },
     {
+      "description": "After a turn: it created or pushed to this pull request. Written once per\npull request per turn, when the turn ends.",
+      "type": "object",
+      "properties": {
+        "link": {
+          "$ref": "#/$defs/PullRequestLink"
+        },
+        "kind": {
+          "type": "string",
+          "const": "pull_request_linked"
+        }
+      },
+      "required": [
+        "kind",
+        "link"
+      ]
+    },
+    {
       "description": "A Coordinator's context refresh began: the old session is writing its\nhandoff. Sends queue and steering is refused until `ContextRotated`.",
       "type": "object",
       "properties": {
@@ -4363,6 +4380,51 @@ expression: schema_for!(ThreadEvent)
         "repo",
         "name",
         "source_path"
+      ]
+    },
+    "PullRequestLink": {
+      "description": "A GitHub pull request a turn created or pushed to (see `EventPayload::PullRequestLinked`).",
+      "type": "object",
+      "properties": {
+        "owner": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "url": {
+          "description": "`https://github.com/<owner>/<repo>/pull/<number>`.",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/PullRequestLinkReason"
+        }
+      },
+      "required": [
+        "owner",
+        "repo",
+        "number",
+        "url",
+        "reason"
+      ]
+    },
+    "PullRequestLinkReason": {
+      "oneOf": [
+        {
+          "description": "`gh pr create` printed its URL, or Kybern's Create pull request opened it.",
+          "type": "string",
+          "const": "created"
+        },
+        {
+          "description": "The turn pushed to a branch that has an open pull request.",
+          "type": "string",
+          "const": "pushed"
+        }
       ]
     },
     "RotationReason": {
