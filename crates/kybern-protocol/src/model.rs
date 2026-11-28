@@ -1121,6 +1121,9 @@ pub enum SystemRowKind {
     /// The user chose "Tidy notes": the Coordinator was asked to check outdated
     /// memory notes. The provider's copy carries the instructions.
     CoordinatorTidyNotes,
+    /// A schedule started this run ("From schedule Nightly triage"). Only the
+    /// row is Kybern's; the prompt that follows is the provider's copy.
+    Schedule,
 }
 
 impl ContentPart {

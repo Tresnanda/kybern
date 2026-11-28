@@ -71,6 +71,7 @@ export const SLOW_METHODS: readonly string[] = [
   "threads.fork_to_machine",
   "threads.move_to_machine",
   "threads.move_abandon",
+  "schedules.run",
 ];
 
 /** Every method with one of these prefixes is slow. */

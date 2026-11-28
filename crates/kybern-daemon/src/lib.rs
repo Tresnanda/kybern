@@ -59,6 +59,7 @@ mod test_support;
 mod accounts_offers;
 mod accounts_shared;
 mod plugins;
+mod schedules;
 #[allow(dead_code)]
 mod secret_store;
 mod secrets;
@@ -370,6 +371,8 @@ async fn serve() -> Result<()> {
     // on other machines (they pick up where a restart left them).
     let outbox_worker = tokio::spawn(network::outbox::run(state.clone()));
     state.orchestrator.remote_start();
+    // Schedules (#297): runs the restart cut off, then every due time.
+    let schedules_worker = tokio::spawn(state.orchestrator.clone().schedules_run(state.shutdown.clone()));
     // Which repository each project is, for matching checkouts across machines (design §4.4).
     let repo_identity_worker = tokio::spawn(network::repo_identity::run(state.clone()));
     // "Keep all machines on the same version": follows the newest version another member runs.
@@ -428,6 +431,7 @@ async fn serve() -> Result<()> {
     storage_worker.abort();
     let _ = network_worker.await;
     outbox_worker.abort();
+    schedules_worker.abort();
     accounts_worker.abort();
     repo_identity_worker.abort();
     follow_updates_worker.abort();

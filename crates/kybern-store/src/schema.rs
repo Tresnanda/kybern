@@ -809,6 +809,35 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE threads ADD COLUMN keep_out_of_older INTEGER NOT NULL DEFAULT 0;
     COMMIT;
     ",
+    // Schedules (#297). `config` is what a person set (a `ScheduleDraft` as JSON); the columns are what the
+    // scheduler reads and writes. A run is claimed by moving `next_run_at` on in the same transaction that
+    // inserts it, and `(schedule_id, due_at)` is unique, so a due time runs once even across a restart.
+    "
+    BEGIN;
+    CREATE TABLE schedules (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        config TEXT NOT NULL,
+        enabled INTEGER NOT NULL,
+        next_run_at TEXT,
+        thread_id TEXT,
+        thread_machine_id TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE TABLE schedule_runs (
+        id TEXT PRIMARY KEY,
+        schedule_id TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+        due_at TEXT,
+        message_id TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        run TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX schedule_runs_due ON schedule_runs(schedule_id, due_at);
+    CREATE INDEX schedule_runs_recent ON schedule_runs(schedule_id, started_at);
+    COMMIT;
+    ",
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

@@ -566,6 +566,7 @@ async fn run(state: AppState, socket: WebSocket, principal: Principal) {
     // Notes are orchestration state: only clients that may read it hear about changes.
     let mut notes = ctx.principal.has(Scope::OrchestrationRead).then(|| state.orchestrator.subscribe_notes());
     let mut tasks = ctx.principal.has(Scope::OrchestrationRead).then(|| state.orchestrator.subscribe_tasks());
+    let mut schedules = ctx.principal.has(Scope::OrchestrationRead).then(|| state.orchestrator.subscribe_schedules());
     let mut usage = ctx.principal.has(Scope::OrchestrationRead).then(|| state.orchestrator.usage().subscribe());
     let mut harness_updates = ctx.principal.has(Scope::OrchestrationRead).then(|| state.harness_updates.subscribe());
     let mut settings = ctx.principal.has(Scope::OrchestrationRead).then(|| state.settings.subscribe());
@@ -703,6 +704,19 @@ async fn run(state: AppState, socket: WebSocket, principal: Principal) {
                         tracing::warn!(conn = %ctx.id, lagged = n, "client missed task changes");
                     }
                     Err(_) => tasks = None,
+                }
+            }
+            schedule = async {
+                match schedules.as_mut() {
+                    Some(schedules) => schedules.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                match schedule {
+                    Ok(changed) => { let _ = ctx.out.notify(kybern_protocol::SCHEDULES_CHANGED_NOTIFICATION, changed).await; }
+                    // Each one carries the whole schedule; the next one catches up.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(_) => schedules = None,
                 }
             }
             changed = async {

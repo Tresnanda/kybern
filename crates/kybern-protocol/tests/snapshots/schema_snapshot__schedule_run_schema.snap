@@ -1,0 +1,117 @@
+---
+source: crates/kybern-protocol/tests/schema_snapshot.rs
+expression: schema_for!(ScheduleRun)
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ScheduleRun",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "schedule_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "due_at": {
+      "description": "The due time it ran for; `None` for Run now.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "occurrences": {
+      "description": "How many due times this run stands for (missed ones coalesce into one run).",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0,
+      "default": 1
+    },
+    "trigger": {
+      "$ref": "#/$defs/ScheduleRunTrigger"
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "machine_id": {
+      "description": "Where it ran (or would have); empty for the home machine.",
+      "type": "string"
+    },
+    "machine_name": {
+      "type": "string",
+      "default": ""
+    },
+    "thread_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "outcome": {
+      "$ref": "#/$defs/ScheduleRunOutcome"
+    },
+    "reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "schedule_id",
+    "trigger",
+    "started_at",
+    "outcome"
+  ],
+  "$defs": {
+    "ScheduleRunTrigger": {
+      "oneOf": [
+        {
+          "description": "At its due time.",
+          "type": "string",
+          "const": "scheduled"
+        },
+        {
+          "description": "Late, after the daemon was off or asleep at the due time.",
+          "type": "string",
+          "const": "catch_up"
+        },
+        {
+          "description": "Run now.",
+          "type": "string",
+          "const": "manual"
+        }
+      ]
+    },
+    "ScheduleRunOutcome": {
+      "oneOf": [
+        {
+          "description": "Claimed and being started; a daemon that restarts here finishes starting it.",
+          "type": "string",
+          "const": "starting"
+        },
+        {
+          "description": "The thread got the prompt.",
+          "type": "string",
+          "const": "started"
+        },
+        {
+          "description": "Nothing ran; `reason` says why.",
+          "type": "string",
+          "const": "skipped"
+        },
+        {
+          "description": "Starting it failed; `reason` says why.",
+          "type": "string",
+          "const": "failed"
+        }
+      ]
+    }
+  }
+}

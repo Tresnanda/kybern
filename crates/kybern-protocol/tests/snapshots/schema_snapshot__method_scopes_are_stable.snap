@@ -536,6 +536,24 @@ expression: scopes
   - "machine:delegate"
 - - peer.thread.send
   - "machine:delegate"
+- - schedules.list
+  - "orchestration:read"
+- - schedules.get
+  - "orchestration:read"
+- - schedules.create
+  - "orchestration:operate"
+- - schedules.update
+  - "orchestration:operate"
+- - schedules.set_enabled
+  - "orchestration:operate"
+- - schedules.delete
+  - "orchestration:operate"
+- - schedules.run
+  - "orchestration:operate"
+- - schedules.preview
+  - "orchestration:read"
+- - peer.schedules.start
+  - "machine:delegate"
 - - threads.fork_note
   - "orchestration:read"
 - - threads.fork_to_machine

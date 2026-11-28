@@ -1,0 +1,324 @@
+//! Schedules (#297): a prompt the daemon runs on a chosen harness, model and machine at set times.
+//!
+//! A schedule lives on the daemon of the machine where it was made (its home), which computes the next
+//! run, fires it once per due time and records every run. The methods are in `methods.rs`.
+
+use chrono::{DateTime, Utc};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::model::{PermissionMode, ProjectId, ProviderInstance, ThreadId};
+use crate::network::RepoIdentity;
+
+pub type ScheduleId = uuid::Uuid;
+pub type ScheduleRunId = uuid::Uuid;
+
+/// Notification sent to every orchestration reader after a schedule or one of its runs changed.
+pub const SCHEDULES_CHANGED_NOTIFICATION: &str = "schedules.changed";
+
+/// When a schedule runs. Wall-clock rules (`daily`, `weekly`, `cron`) are read in the schedule's
+/// `time_zone`, so 09:00 stays 09:00 across daylight-saving changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ScheduleTiming {
+    /// One run at this moment.
+    Once { at: DateTime<Utc> },
+    /// Every `hours` hours of elapsed time, counted from `from`.
+    EveryHours { hours: u32, from: DateTime<Utc> },
+    /// Every day at `time` (`HH:MM`).
+    Daily { time: String },
+    /// On the chosen weekdays (0 is Sunday) at `time` (`HH:MM`).
+    Weekly { days: Vec<u8>, time: String },
+    /// A five-field cron line: minute, hour, day of month, month, day of week.
+    Cron { expr: String },
+}
+
+/// Which machine a run starts on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ScheduleMachine {
+    /// The schedule's home machine.
+    Home,
+    /// Always this member of the network.
+    Fixed { machine_id: String, name: String },
+    /// Any online machine with the project, the home machine first.
+    Any,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleThreadPolicy {
+    /// Every run is a message in one kept thread.
+    Continue,
+    /// Every run starts its own thread.
+    #[default]
+    NewEach,
+}
+
+/// What happens to a due time that passed while the daemon was off or asleep.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleMissed {
+    /// Run once when the daemon is back, however many times were missed.
+    #[default]
+    RunOnce,
+    /// Skip them and wait for the next time.
+    Skip,
+}
+
+/// Everything a person sets on a schedule.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ScheduleDraft {
+    /// Empty: the prompt's first line.
+    #[serde(default)]
+    pub name: String,
+    pub prompt: String,
+    pub project_id: ProjectId,
+    pub provider: ProviderInstance,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<PermissionMode>,
+    pub machine: ScheduleMachine,
+    pub timing: ScheduleTiming,
+    /// IANA name, such as `Europe/Berlin`. Empty: the home machine's zone.
+    #[serde(default)]
+    pub time_zone: String,
+    #[serde(default)]
+    pub thread_policy: ScheduleThreadPolicy,
+    #[serde(default)]
+    pub missed: ScheduleMissed,
+    #[serde(default = "enabled_default")]
+    pub enabled: bool,
+}
+
+fn enabled_default() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Schedule {
+    pub id: ScheduleId,
+    pub name: String,
+    pub prompt: String,
+    pub project_id: ProjectId,
+    pub provider: ProviderInstance,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<PermissionMode>,
+    pub machine: ScheduleMachine,
+    pub timing: ScheduleTiming,
+    pub time_zone: String,
+    pub thread_policy: ScheduleThreadPolicy,
+    pub missed: ScheduleMissed,
+    pub enabled: bool,
+    /// The next due time; `None` when paused or when a one-time schedule has run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_run_at: Option<DateTime<Utc>>,
+    /// `continue`: the kept thread, once the first run made it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<ThreadId>,
+    /// The machine the kept thread is on; empty for the home machine.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub thread_machine_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run: Option<ScheduleRun>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+impl Schedule {
+    pub fn draft(&self) -> ScheduleDraft {
+        ScheduleDraft {
+            name: self.name.clone(),
+            prompt: self.prompt.clone(),
+            project_id: self.project_id,
+            provider: self.provider.clone(),
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            permission_mode: self.permission_mode,
+            machine: self.machine.clone(),
+            timing: self.timing.clone(),
+            time_zone: self.time_zone.clone(),
+            thread_policy: self.thread_policy,
+            missed: self.missed,
+            enabled: self.enabled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleRunTrigger {
+    /// At its due time.
+    Scheduled,
+    /// Late, after the daemon was off or asleep at the due time.
+    CatchUp,
+    /// Run now.
+    Manual,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleRunOutcome {
+    /// Claimed and being started; a daemon that restarts here finishes starting it.
+    Starting,
+    /// The thread got the prompt.
+    Started,
+    /// Nothing ran; `reason` says why.
+    Skipped,
+    /// Starting it failed; `reason` says why.
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ScheduleRun {
+    pub id: ScheduleRunId,
+    pub schedule_id: ScheduleId,
+    /// The due time it ran for; `None` for Run now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_at: Option<DateTime<Utc>>,
+    /// How many due times this run stands for (missed ones coalesce into one run).
+    #[serde(default = "one")]
+    pub occurrences: u32,
+    pub trigger: ScheduleRunTrigger,
+    pub started_at: DateTime<Utc>,
+    /// Where it ran (or would have); empty for the home machine.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub machine_id: String,
+    #[serde(default)]
+    pub machine_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<ThreadId>,
+    pub outcome: ScheduleRunOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+fn one() -> u32 {
+    1
+}
+
+// ---- method params ----
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SchedulesListParams {
+    /// Only this project's schedules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<ProjectId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SchedulesListResult {
+    pub schedules: Vec<Schedule>,
+    /// The home machine's time zone, for new schedules.
+    pub time_zone: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ScheduleRef {
+    pub id: ScheduleId,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SchedulesGetParams {
+    pub id: ScheduleId,
+    /// Newest runs first; default 50.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ScheduleDetail {
+    pub schedule: Schedule,
+    pub runs: Vec<ScheduleRun>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SchedulesUpdateParams {
+    pub id: ScheduleId,
+    pub draft: ScheduleDraft,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SchedulesSetEnabledParams {
+    pub id: ScheduleId,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SchedulesPreviewParams {
+    pub timing: ScheduleTiming,
+    /// Empty: the home machine's zone.
+    #[serde(default)]
+    pub time_zone: String,
+    /// How many times to list; default 3, at most 10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SchedulesPreviewResult {
+    pub times: Vec<DateTime<Utc>>,
+    /// Why the timing is not valid, worded for a person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SchedulesChangedNotification {
+    /// The schedule after the change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<Schedule>,
+    /// Set instead of `schedule` when one was deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_id: Option<ScheduleId>,
+}
+
+/// `peer.schedules.start`: the home machine asks another member to start one run. The target finds its
+/// own checkout of the repository, then starts (or, with `continue_thread`, continues) an ordinary thread.
+/// `thread_id` and `message_id` are fixed by the home machine, so a repeated request starts nothing new.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PeerSchedulesStartParams {
+    pub repo: RepoIdentity,
+    /// The project's name on the home machine, to choose between several checkouts.
+    #[serde(default)]
+    pub project_name: String,
+    pub launch: ScheduleLaunch,
+}
+
+/// One run as the machine that starts it needs it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ScheduleLaunch {
+    pub schedule_id: ScheduleId,
+    pub schedule_name: String,
+    pub prompt: String,
+    pub provider: ProviderInstance,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<PermissionMode>,
+    /// The id a new thread gets.
+    pub thread_id: ThreadId,
+    pub message_id: uuid::Uuid,
+    /// Continue this thread instead of starting one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continue_thread: Option<ThreadId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ScheduleLaunchResult {
+    Started {
+        thread_id: ThreadId,
+    },
+    /// The kept thread is still busy with the previous run.
+    Busy,
+}

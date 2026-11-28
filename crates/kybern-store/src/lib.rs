@@ -11,6 +11,7 @@ mod network;
 mod notes;
 mod outbox;
 mod projection;
+mod schedules;
 mod schema;
 mod secrets;
 mod space_replica;
@@ -30,6 +31,7 @@ pub use notes::{
     NOTE_BODY_MAX_BYTES, NOTE_RETENTION_DAYS, NOTE_TITLE_MAX_CHARS, NoteError, NoteTarget, checklist as note_checklist,
     preview as note_preview,
 };
+pub use schedules::ScheduleClaim;
 pub use secrets::{SecretMeta, SecretRow};
 pub use spaces::SpaceError;
 pub use storage::{

@@ -31,6 +31,8 @@ import { finishTabsDrag, moveTabsDrag, TabsDragLayer, useTabsDragging } from './
 import { ProjectDragLayer } from './sidebar/reorder.tsx'
 import { TasksPage } from './tasks/TasksPage.tsx'
 import { TasksSidebar } from './tasks/TasksSidebar.tsx'
+import { SchedulesSidebar } from './schedules/SchedulesSidebar.tsx'
+import { SchedulesPage } from './schedules/SchedulesPage.tsx'
 import { startPreview } from './shell/preview.ts'
 import { useTasksFeed } from './tasks/store.ts'
 import { NativeSubagentComposer } from './subagents/Composer.tsx'
@@ -226,7 +228,7 @@ function Workspace() {
             >
               {panelMounted && (
                 <ErrorBoundary label="the sidebar" compact>
-                  {page === 'tasks' ? <TasksSidebar /> : <Sidebar />}
+                  {page === 'tasks' ? <TasksSidebar /> : page === 'schedules' ? <SchedulesSidebar /> : <Sidebar />}
                 </ErrorBoundary>
               )}
             </div>
@@ -361,6 +363,7 @@ function PageView({ page }: { page: Page }) {
       return <SplitWorkspace><HomePage /></SplitWorkspace>
     case 'notes': return <NotesPage />
     case 'tasks': return <TasksPage />
+    case 'schedules': return <SchedulesPage />
     case 'usage':
       return <UsagePage />
     case 'pulls':
@@ -422,6 +425,7 @@ function ThreadPage({ selectedId }: { selectedId: string }) {
 const ELSEWHERE: Record<Exclude<Page, 'home'> | 'settings', { icon: string; title: string }> = {
   notes: { icon: N.note, title: 'Notes' },
   tasks: { icon: N.tasks, title: 'Tasks' },
+  schedules: { icon: N.schedules, title: 'Schedules' },
   pulls: { icon: N.pullRequest, title: 'Pull requests' },
   usage: { icon: N.usage, title: 'Usage' },
   settings: { icon: N.settings, title: 'Settings' },
