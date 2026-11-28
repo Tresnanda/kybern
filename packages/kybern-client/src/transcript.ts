@@ -6,6 +6,7 @@ import { appendAccountNotice, foldAccountNotices } from "./accountNotices.ts"
 // `ThreadEvent`s into blocks the views render directly.
 
 import type {
+  McpApp,
   Problem,
   ApprovalDecision,
   ApprovalRequest,
@@ -71,6 +72,8 @@ export type Block =
       outputOmitted?: boolean
       isError: boolean
       complete: boolean
+      /** The MCP App this call opened: the transcript shows the app in place of the call. */
+      mcpApp?: McpApp
     }
   | { kind: "runtime_task"; id: string; turnId: TurnId; at: string; seq: number; task: RuntimeTask }
   | { kind: "approval"; id: string; turnId: TurnId; at: string; seq: number; approval: ApprovalRequest; decision: ApprovalDecision | null; auto?: boolean; /** The delegating agent that answered for the user. */ answeredBy?: RequestAnswerer }
@@ -280,6 +283,7 @@ function entryToBlock(e: TranscriptEntry): Block | null {
         outputOmitted: e.output_omitted ?? false,
         isError: e.is_error,
         complete: e.complete,
+        ...(e.mcp_app ? { mcpApp: e.mcp_app } : {}),
       }
     case "runtime_task":
       return { kind: "runtime_task", id: `task:${e.task.id}`, turnId: e.turn_id, at: e.at, seq: e.seq ?? e.task.started_seq ?? 0, task: e.task }
@@ -534,6 +538,12 @@ export function applyEvent(state: ThreadState, ev: ThreadEvent): ThreadState {
     }
     case "html_published": {
       if (ev.turn_id && !blocks.some(block => block.kind === "visual" && block.id === ev.visual.id)) blocks = [...blocks, { kind: "visual", id: ev.visual.id, turnId: ev.turn_id, at, seq: ev.seq, visual: ev.visual }]
+      break
+    }
+    case "mcp_app_attached": {
+      const idx = findLast(blocks, `tool:${ev.tool_call_id}`)
+      const b = blocks[idx]
+      if (b && b.kind === "tool") blocks = replaceAt(blocks, idx, { ...b, mcpApp: ev.app })
       break
     }
     case "tool_call_completed": {
@@ -1159,6 +1169,8 @@ export interface TurnGroup {
    * there, with the later work below it. Only meaningful while `running`: settlement folds
    * the work and moves the visuals above the answer. */
   visualsAt?: number
+  /** Root tool calls that opened an MCP App: each shows as its app, in place of its row in `work`. */
+  apps?: Extract<Block, { kind: "tool" }>[]
   work: Block[]
   /** Whole terminal root message. It is deliberately absent until settlement. */
   answer: Extract<Block, { kind: "assistant" }> | null
@@ -1495,6 +1507,10 @@ export function groupTurns(blocks: Block[]): TurnGroup[] {
   for (const b of blocks) {
     if (b.kind === "assistant" && b.complete && !b.text.trim() && !b.thinking.trim()) continue
     const g = get(b.turnId)
+    if (b.kind === "tool" && b.mcpApp && b.origin.kind === "root") {
+      (g.apps ??= []).push(b)
+      continue
+    }
     switch (b.kind) {
       case "user":
         if (!g.user) g.user = b

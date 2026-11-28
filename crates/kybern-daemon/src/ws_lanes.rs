@@ -184,6 +184,8 @@ const SLOW_PREFIXES: &[&str] = &[
     "sessions.",
     "projects.provision",
     "login.broker.",
+    // An MCP App's tool calls and reads go to its MCP server.
+    "threads.mcp_apps.",
     "cleanup.",
 ];
 

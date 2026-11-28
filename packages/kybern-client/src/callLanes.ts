@@ -88,6 +88,8 @@ export const SLOW_PREFIXES: readonly string[] = [
   "sessions.",
   "projects.provision",
   "login.broker.",
+  // An MCP App's tool calls and reads go to its MCP server.
+  "threads.mcp_apps.",
   "cleanup.",
 ];
 

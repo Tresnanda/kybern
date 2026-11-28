@@ -89,6 +89,25 @@ enum ArtifactsCmd {
 }
 
 #[derive(Subcommand)]
+enum McpAppsCmd {
+    /// Mint a one-use frame ticket for the app a tool call opened (`/visual-frame/{ticket}`).
+    Frame { thread: String, tool_call: String },
+    /// Show whether the app may call a tool on its server, and whether it asks first.
+    Tool { thread: String, tool_call: String, name: String },
+    /// Call a tool for the app through the thread's live session (refused unless its visibility includes "app").
+    Call {
+        thread: String,
+        tool_call: String,
+        name: String,
+        /// Arguments as a JSON object.
+        #[arg(long, default_value = "{}")]
+        arguments: String,
+    },
+    /// Read a resource from the app's server through the thread's live session.
+    Read { thread: String, tool_call: String, uri: String },
+}
+
+#[derive(Subcommand)]
 enum VisualsCmd {
     /// Publish self-contained HTML from a file as a durable inline reply.
     Publish {
@@ -644,6 +663,11 @@ enum Cmd {
     Visuals {
         #[command(subcommand)]
         cmd: VisualsCmd,
+    },
+    /// MCP Apps that tool calls opened in a thread.
+    McpApps {
+        #[command(subcommand)]
+        cmd: McpAppsCmd,
     },
     /// Inspect native Claude artifact receipts and local source files.
     Artifacts {
@@ -2912,6 +2936,29 @@ pub async fn run() -> Result<()> {
                     client.call::<HtmlSnapshot>(HtmlSnapshotParams { thread_id, visual_id: visual, width, theme, lock: None }).await?;
                 println!("/threads/{thread_id}/visuals/{visual}/snapshot/{}.png", result.key);
                 print_json(&result)?;
+            }
+        },
+        Cmd::McpApps { cmd } => match cmd {
+            McpAppsCmd::Frame { thread, tool_call } => {
+                print_json(&client.call::<McpAppFrame>(McpAppFrameParams { thread_id: thread.parse()?, tool_call_id: tool_call }).await?)?;
+            }
+            McpAppsCmd::Tool { thread, tool_call, name } => {
+                print_json(
+                    &client.call::<McpAppTool>(McpAppToolParams { thread_id: thread.parse()?, tool_call_id: tool_call, name }).await?,
+                )?;
+            }
+            McpAppsCmd::Call { thread, tool_call, name, arguments } => {
+                let arguments = serde_json::from_str(&arguments)?;
+                print_json(
+                    &client
+                        .call::<McpAppCall>(McpAppCallParams { thread_id: thread.parse()?, tool_call_id: tool_call, name, arguments })
+                        .await?,
+                )?;
+            }
+            McpAppsCmd::Read { thread, tool_call, uri } => {
+                print_json(
+                    &client.call::<McpAppRead>(McpAppReadParams { thread_id: thread.parse()?, tool_call_id: tool_call, uri }).await?,
+                )?;
             }
         },
         Cmd::Artifacts { cmd } => match cmd {

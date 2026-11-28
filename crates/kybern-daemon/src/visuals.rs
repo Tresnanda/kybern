@@ -110,6 +110,8 @@ struct Ticket {
     created: Instant,
     thread: ThreadId,
     html: String,
+    /// The frame's CSP header: `POLICY` for a visual, the app's own for an MCP App (`mcp_apps::frame_policy`).
+    policy: String,
 }
 fn tickets() -> &'static Mutex<HashMap<String, Ticket>> {
     static TICKETS: OnceLock<Mutex<HashMap<String, Ticket>>> = OnceLock::new();
@@ -388,6 +390,10 @@ pub(crate) fn read(store: &kybern_store::Store, params: HtmlReadParams) -> Resul
 pub(crate) fn issue(store: &kybern_store::Store, params: HtmlReadParams) -> Result<ArtifactPreviewResult> {
     // A source-preview budget never changes the actual interactive document.
     let html = read(store, HtmlReadParams { max_bytes: None, ..params.clone() })?.html;
+    issue_document(params.thread_id, html, POLICY.to_owned())
+}
+/// A one-use, 60 s frame ticket for `html`, served with `policy`.
+pub(crate) fn issue_document(thread_id: ThreadId, html: String, policy: String) -> Result<ArtifactPreviewResult> {
     let mut entries = tickets().lock().map_err(|_| anyhow!("The visual cannot open. Try again."))?;
     entries.retain(|_, entry| entry.created.elapsed() < TTL);
     ensure!(
@@ -395,7 +401,7 @@ pub(crate) fn issue(store: &kybern_store::Store, params: HtmlReadParams) -> Resu
         "Too many visuals are opening. Wait a moment and retry."
     );
     let ticket = uuid::Uuid::new_v4().to_string();
-    entries.insert(ticket.clone(), Ticket { created: Instant::now(), thread: params.thread_id, html });
+    entries.insert(ticket.clone(), Ticket { created: Instant::now(), thread: thread_id, html, policy });
     let expires = ticket.clone();
     tokio::spawn(async move {
         tokio::time::sleep(TTL).await;
@@ -418,12 +424,12 @@ pub(crate) async fn serve(Path(ticket): Path<String>) -> Response<Body> {
         Some(entry) => Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-            .header(header::CONTENT_SECURITY_POLICY, POLICY)
+            .header(header::CONTENT_SECURITY_POLICY, entry.policy.as_str())
             .header(header::CACHE_CONTROL, "no-store")
             .header("referrer-policy", "no-referrer")
             .header("x-content-type-options", "nosniff")
             .header("cross-origin-resource-policy", "cross-origin")
-            .body(Body::from(entry.html))
+            .body(Body::from(entry.html.clone()))
             .unwrap(),
         None => Response::builder().status(StatusCode::NOT_FOUND).body(Body::from("This visual expired. Reopen it from Kybern.")).unwrap(),
     }
@@ -633,10 +639,10 @@ mod tests {
     async fn frames_are_one_use_opaque_and_revoke_is_thread_scoped() {
         let thread = uuid::Uuid::new_v4();
         let ticket = uuid::Uuid::new_v4().to_string();
-        tickets()
-            .lock()
-            .unwrap()
-            .insert(ticket.clone(), Ticket { created: Instant::now(), thread, html: "<button>Interactive</button>".into() });
+        tickets().lock().unwrap().insert(
+            ticket.clone(),
+            Ticket { created: Instant::now(), thread, html: "<button>Interactive</button>".into(), policy: POLICY.into() },
+        );
         revoke(HtmlRevokeParams { thread_id: uuid::Uuid::new_v4(), ticket: ticket.clone() });
         let response = serve(Path(ticket.clone())).await;
         assert_eq!(response.status(), StatusCode::OK);

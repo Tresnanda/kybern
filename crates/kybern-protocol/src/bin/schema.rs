@@ -301,6 +301,11 @@ fn main() {
     method::<HtmlRead>(&mut methods);
     method::<HtmlFrame>(&mut methods);
     method::<HtmlRevoke>(&mut methods);
+    method::<McpAppFrame>(&mut methods);
+    method::<McpAppTool>(&mut methods);
+    method::<McpAppCall>(&mut methods);
+    method::<McpAppRead>(&mut methods);
+    method::<McpAppContext>(&mut methods);
     method::<HtmlSnapshot>(&mut methods);
     method::<PreviewOpen>(&mut methods);
     method::<PreviewServerOpen>(&mut methods);

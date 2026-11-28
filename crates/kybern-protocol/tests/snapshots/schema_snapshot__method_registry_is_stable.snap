@@ -206,6 +206,11 @@ expression: names
 - threads.visuals.frame
 - threads.visuals.revoke
 - threads.visuals.snapshot
+- threads.mcp_apps.frame
+- threads.mcp_apps.tool
+- threads.mcp_apps.call
+- threads.mcp_apps.read
+- threads.mcp_apps.context
 - previews.open
 - previews.server.open
 - previews.close

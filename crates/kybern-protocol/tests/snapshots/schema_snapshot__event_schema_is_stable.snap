@@ -655,6 +655,27 @@ expression: schema_for!(ThreadEvent)
       ]
     },
     {
+      "description": "An MCP tool call opened an MCP App; its document was snapshotted with the thread.",
+      "type": "object",
+      "properties": {
+        "tool_call_id": {
+          "type": "string"
+        },
+        "app": {
+          "$ref": "#/$defs/McpApp"
+        },
+        "kind": {
+          "type": "string",
+          "const": "mcp_app_attached"
+        }
+      },
+      "required": [
+        "kind",
+        "tool_call_id",
+        "app"
+      ]
+    },
+    {
       "type": "object",
       "properties": {
         "call": {
@@ -3540,6 +3561,111 @@ expression: schema_for!(ThreadEvent)
         "opened",
         "dismissed"
       ]
+    },
+    "McpApp": {
+      "description": "An MCP App (SEP-1865) that an MCP tool call opened. Its `ui://` document is\nsnapshotted with the thread (in `html_visuals`, under `id`), so it stays viewable\nafter the agent stops; it is interactive only while the thread's session is live.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The stored snapshot of the app's document.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "server": {
+          "description": "The MCP server's name as the harness knows it.",
+          "type": "string"
+        },
+        "tool": {
+          "description": "The tool's own name on that server (not the harness's prefixed name).",
+          "type": "string"
+        },
+        "resource_uri": {
+          "description": "The tool's `_meta.ui.resourceUri` (`ui://…`).",
+          "type": "string"
+        },
+        "csp": {
+          "description": "The resource's `_meta.ui.csp`, already filtered to plain origins.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpAppCsp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "permissions": {
+          "description": "The resource's `_meta.ui.permissions`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpAppPermissions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prefers_border": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "server",
+        "tool",
+        "resource_uri"
+      ]
+    },
+    "McpAppCsp": {
+      "description": "Origins an MCP App declared (`_meta.ui.csp`). An empty list keeps that directive at its default.",
+      "type": "object",
+      "properties": {
+        "connect_domains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "resource_domains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "frame_domains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "base_uri_domains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "McpAppPermissions": {
+      "description": "Browser features an MCP App asked for (`_meta.ui.permissions`).",
+      "type": "object",
+      "properties": {
+        "camera": {
+          "type": "boolean"
+        },
+        "microphone": {
+          "type": "boolean"
+        },
+        "geolocation": {
+          "type": "boolean"
+        },
+        "clipboard_write": {
+          "type": "boolean"
+        }
+      }
     },
     "ToolCall": {
       "description": "A tool invocation as shown in the transcript.",

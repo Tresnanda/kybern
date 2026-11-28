@@ -45,6 +45,7 @@ mod lead_git;
 mod lead_proposals;
 mod login_borrow;
 mod login_request;
+mod mcp_apps;
 mod messaging;
 pub(crate) mod move_thread;
 mod note_claims;
@@ -816,8 +817,18 @@ impl Orchestrator {
             self.provider_message(message, live)
         };
         // A skill from another agent's folder travels as its text (#219); the agent's own skills keep their native form.
-        match crate::skill_frame::expand(&copy, thread.provider.kind, &crate::network::skill_sync::SkillHomes::default().resolve()) {
-            Some(framed) => std::borrow::Cow::Owned(framed),
+        let copy =
+            match crate::skill_frame::expand(&copy, thread.provider.kind, &crate::network::skill_sync::SkillHomes::default().resolve()) {
+                Some(framed) => std::borrow::Cow::Owned(framed),
+                None => copy,
+            };
+        // What the thread's MCP Apps told the agent since its last message (`ui/update-model-context`).
+        match crate::mcp_apps::take_context(thread.id) {
+            Some(context) => {
+                let mut message = copy.into_owned();
+                message.parts.push(ContentPart::Text { text: format!("\n\n{context}") });
+                std::borrow::Cow::Owned(message)
+            }
             None => copy,
         }
     }
@@ -5411,6 +5422,10 @@ impl Orchestrator {
                 self.queue_app_tool_request(thread_id, live.clone(), request_id, name, arguments).await;
                 Ok(())
             }
+            DriverEvent::McpAppFound { tool_call_id, server, tool, resource_uri } => {
+                self.capture_mcp_app(thread_id, live.clone(), tool_call_id, server, tool, resource_uri);
+                Ok(())
+            }
             event => self.process_driver_event(thread_id, live, event, false).await,
         }
     }
@@ -5838,6 +5853,8 @@ impl Orchestrator {
             DriverEvent::AppToolRequest { .. } => {
                 unreachable!("app tool requests are dispatched outside the sequential event pump")
             }
+            // Captured outside the pump (`handle_driver_event`); a retained session's app is not kept.
+            DriverEvent::McpAppFound { .. } => {}
             DriverEvent::TurnCompleted { stop_reason, usage, cost_usd, duration_ms, anchors } => {
                 let Some(turn) = turn_guard.as_mut() else { return Ok(()) };
                 let has_pending_tasks = if turn.provider == ProviderKind::ClaudeCode && stop_reason == StopReason::Completed {

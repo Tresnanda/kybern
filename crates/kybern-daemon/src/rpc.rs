@@ -1133,6 +1133,14 @@ async fn dispatch_part_12(state: &AppState, ctx: &ConnectionCtx, method: &str, s
             ok(crate::visuals::snapshot(&state.store, &state.paths, p).await.map_err(bad)?)
         }
         HtmlFrame::NAME => ok(crate::visuals::issue(&state.store, parse(params)?).map_err(bad)?),
+        McpAppFrame::NAME => ok(state.orchestrator.mcp_app_frame(parse(params)?).map_err(bad)?),
+        McpAppTool::NAME => ok(state.orchestrator.mcp_app_tool(parse(params)?).await.map_err(bad)?),
+        McpAppCall::NAME => ok(state.orchestrator.mcp_app_call(parse(params)?).await.map_err(bad)?),
+        McpAppRead::NAME => ok(state.orchestrator.mcp_app_read(parse(params)?).await.map_err(bad)?),
+        McpAppContext::NAME => {
+            state.orchestrator.mcp_app_context(parse(params)?).map_err(bad)?;
+            ok(Empty {})
+        }
         HtmlRevoke::NAME => {
             crate::visuals::revoke(parse(params)?);
             ok(Empty {})
