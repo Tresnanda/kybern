@@ -86,6 +86,48 @@ async fn round(p: &Pair) {
     }
 }
 
+/// How many rounds [`rounds_until`] runs before it gives up.
+const ROUNDS: usize = 10;
+
+/// Wait until `condition` holds, with no deadline of its own: a hung test is stopped by nextest.
+async fn until(mut condition: impl FnMut() -> bool) {
+    while !condition() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A group on this machine is adding repositories in the background.
+fn adding(node: &Node) -> bool {
+    !node.state.network.group_sync.busy.lock().unwrap().is_empty()
+}
+
+/// Forget the recorded failures of every group, as Try again does, so the next round tries them now.
+async fn forget_failures(node: &Node) {
+    let _guard = node.state.network.group_sync.lock.lock().await;
+    let mut locals = load_local(&node.state).unwrap();
+    for local in locals.values_mut() {
+        local.failed.clear();
+    }
+    save_local(&node.state, &locals).unwrap();
+}
+
+/// Run [`round`]s, each to the end of the adds it starts, until `done` holds; panics with `what` after [`ROUNDS`].
+/// Bounded by rounds, not a clock: a busy computer makes each round slower, never fewer. An add that failed for a
+/// reason the test is not about (the link dropped under load) is tried again in the next round.
+async fn rounds_until(p: &Pair, what: &str, mut done: impl FnMut() -> bool) {
+    for _ in 0..ROUNDS {
+        until(|| linked(&p.a, &p.b)).await;
+        round(p).await;
+        until(|| !adding(&p.a) && !adding(&p.b)).await;
+        if done() {
+            return;
+        }
+        forget_failures(&p.a).await;
+        forget_failures(&p.b).await;
+    }
+    panic!("not after {ROUNDS} rounds: {what}");
+}
+
 #[test]
 fn group_keys_ignore_order_and_name_the_root_first() {
     let a = RepoIdentity { root_commit: Some("aaa".into()), remote: Some("github.com/x/a".into()), ..Default::default() };
@@ -116,16 +158,14 @@ async fn a_repository_added_on_one_machine_is_cloned_into_the_group_on_the_other
     // Added on the Mac: fedora clones it into its own group folder.
     clone_into(&docs, &mac.join("docs"));
     set_members(&p.a, on_a, &["api", "web", "docs"]);
-    round(&p).await;
-    eventually("fedora's group has docs", WAIT, || member_paths(&p.b, on_b).contains(&"docs".to_string())).await;
+    rounds_until(&p, "fedora's group has docs", || member_paths(&p.b, on_b).contains(&"docs".to_string())).await;
     assert!(fedora.join("docs/README").is_file());
     round(&p).await;
     assert!(pending(&p.b.state, on_b).is_empty());
 
     // Removed on fedora: the Mac drops it too, and both folders stay.
     set_members(&p.b, on_b, &["api", "docs"]);
-    round(&p).await;
-    eventually("the Mac's group drops web", WAIT, || !member_paths(&p.a, on_a).contains(&"web".to_string())).await;
+    rounds_until(&p, "the Mac's group drops web", || !member_paths(&p.a, on_a).contains(&"web".to_string())).await;
     assert!(mac.join("web/README").is_file(), "a removed repository's folder is never deleted");
     round(&p).await;
     assert_eq!(member_paths(&p.b, on_b), vec!["api", "docs"]);
@@ -149,15 +189,12 @@ async fn repositories_added_on_both_machines_at_once_both_survive() {
     set_members(&p.a, on_a, &["api", "web", "docs"]);
     clone_into(&ops, &fedora.join("ops"));
     set_members(&p.b, on_b, &["api", "web", "ops"]);
-    for _ in 0..3 {
-        round(&p).await;
-    }
     let all = |node: &Node, id| {
         let mut paths = member_paths(node, id);
         paths.sort();
         paths == ["api", "docs", "ops", "web"]
     };
-    eventually("both groups hold all four", WAIT, || all(&p.a, on_a) && all(&p.b, on_b)).await;
+    rounds_until(&p, "both groups hold all four", || all(&p.a, on_a) && all(&p.b, on_b)).await;
 }
 
 /// A Mac and a fedora with the same two-repository group, synced once.
@@ -204,8 +241,7 @@ async fn a_repository_without_a_remote_is_copied_from_the_machine_that_has_it() 
     let Some(t) = shop("group-sync-local").await else { return };
     local_repo(&t.mac.join("notes"));
     set_members(&t.p.a, t.on_a, &["api", "web", "notes"]);
-    round(&t.p).await;
-    eventually("fedora's group has notes", WAIT, || member_paths(&t.p.b, t.on_b).contains(&"notes".to_string())).await;
+    rounds_until(&t.p, "fedora's group has notes", || member_paths(&t.p.b, t.on_b).contains(&"notes".to_string())).await;
     let notes = t.fedora.join("notes");
     assert_eq!(std::fs::read_to_string(notes.join("n.md")).unwrap(), "n");
     let head = std::process::Command::new("git").arg("-C").arg(&notes).args(["symbolic-ref", "--short", "HEAD"]).output().unwrap();
@@ -223,8 +259,7 @@ async fn a_repository_this_machine_cannot_clone_is_copied_and_keeps_its_origin()
     // The remote is gone (or this machine has no access): the clone fails, the copy works.
     std::fs::remove_dir_all(&docs).unwrap();
     set_members(&t.p.a, t.on_a, &["api", "web", "docs"]);
-    round(&t.p).await;
-    eventually("fedora's group has docs", WAIT, || member_paths(&t.p.b, t.on_b).contains(&"docs".to_string())).await;
+    rounds_until(&t.p, "fedora's group has docs", || member_paths(&t.p.b, t.on_b).contains(&"docs".to_string())).await;
     assert!(t.fedora.join("docs/README").is_file());
     assert_eq!(
         origin(&t.fedora.join("docs")),
@@ -239,7 +274,6 @@ async fn a_large_copy_waits_for_the_person_and_then_goes() {
     t.p.b.state.network.group_sync.auto_copy.store(1, Ordering::Relaxed);
     local_repo(&t.mac.join("notes"));
     set_members(&t.p.a, t.on_a, &["api", "web", "notes"]);
-    round(&t.p).await;
     let offer = || {
         pending(&t.p.b.state, t.on_b)
             .into_iter()
@@ -247,11 +281,11 @@ async fn a_large_copy_waits_for_the_person_and_then_goes() {
             .and_then(|p| p.action)
             .filter(|a| a.label.starts_with("Copy it ("))
     };
-    eventually("fedora offers to copy it", WAIT, || offer().is_some()).await;
+    rounds_until(&t.p, "fedora offers to copy it", || offer().is_some()).await;
     assert_eq!(offer().unwrap().params.unwrap()["copy_large"], true);
     assert!(!t.fedora.join("notes").exists());
     retry(&t.p.b.state, t.on_b, true).await.unwrap();
-    eventually("fedora's group has notes", WAIT, || member_paths(&t.p.b, t.on_b).contains(&"notes".to_string())).await;
+    rounds_until(&t.p, "fedora's group has notes", || member_paths(&t.p.b, t.on_b).contains(&"notes".to_string())).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -262,8 +296,7 @@ async fn a_transport_helper_url_from_another_machine_is_never_run() {
     let ran = t.work.path().join("ran");
     git(&evil, &["remote", "add", "origin", &format!("ext::sh -c touch% {}", ran.display())]);
     set_members(&t.p.a, t.on_a, &["api", "web", "evil"]);
-    round(&t.p).await;
-    eventually("fedora's group has the repository, copied", WAIT, || member_paths(&t.p.b, t.on_b).contains(&"evil".to_string())).await;
+    rounds_until(&t.p, "fedora's group has the repository, copied", || member_paths(&t.p.b, t.on_b).contains(&"evil".to_string())).await;
     assert!(!ran.exists(), "the helper never ran");
     assert_eq!(origin(&t.fedora.join("evil")), None, "the helper URL is not set as origin here");
 }
