@@ -21,7 +21,7 @@
 //! `session_meta` carries what `session/new` and `session/load` need (an appended system prompt).
 
 mod content;
-mod permission;
+pub(crate) mod permission;
 mod startup;
 mod turn;
 
@@ -63,6 +63,9 @@ pub(crate) use {
 // Only the fake-agent session tests, which run on Unix, use these.
 #[cfg(all(test, unix))]
 pub(crate) use turn::{TEST_CANCEL_GRACE_MS, TEST_REPLAY_IDLE_MS};
+
+/// ACP's "authentication required" error code.
+const AUTH_REQUIRED: i32 = -32000;
 
 /// A tool call as Kybern names it: the name, and the arguments when the call is really an MCP tool's.
 pub(crate) struct ToolIdentity {
@@ -110,8 +113,6 @@ pub(crate) trait AcpFlavor: Send + Sync + Sized + 'static {
     type Completion: Completion;
 
     const KIND: ProviderKind;
-    /// The harness as people read it ("Grok Build").
-    const NAME: &'static str;
     /// The error text once the session's worker is gone.
     const CLOSED: &'static str = "session closed";
     /// `interrupt` on a closed session is an error, not a no-op.
@@ -164,6 +165,17 @@ pub(crate) trait AcpFlavor: Send + Sync + Sized + 'static {
     /// The agent's process: binary, arguments for the permission mode, environment. The core adds the
     /// working folder, pipes, `kill_on_drop` and the process group.
     fn command(&self, bin: &Path, config: &SessionConfig) -> Command;
+    /// The harness as people read it ("Grok Build", or an ACP agent's own name).
+    fn name(&self) -> &str;
+    /// The program to start: the configured binary, else [`AcpFlavor::KIND`]'s on `PATH`.
+    fn binary(&self, config: &SessionConfig) -> Result<PathBuf> {
+        resolve(Self::KIND, config.binary.as_ref())
+    }
+    /// The config option that sets the reasoning effort, given the session's options
+    /// (`EFFORT_OPTION` unless the flavor reads it from the options).
+    fn effort_option(&self, _options: &[SessionConfigOption]) -> Option<String> {
+        Self::EFFORT_OPTION.map(str::to_owned)
+    }
     /// `spawn`'s error for a start that failed at `step`; `detail` is the technical text, `stderr` what the agent printed.
     fn startup_error(&self, step: Startup, detail: &str, stderr: &str) -> DriverError;
     /// `spawn`'s error when the agent quit before the session was bound; its stderr tail says why.
@@ -184,7 +196,7 @@ pub(crate) trait AcpFlavor: Send + Sync + Sized + 'static {
     }
     /// Kybern's MCP servers for `session/new` and `session/load`.
     fn mcp_servers(&self, bridge: Option<&NativeToolBridge>) -> Result<Vec<McpServer>> {
-        mcp_servers(Self::NAME, bridge)
+        mcp_servers(self.name(), bridge)
     }
     /// `_meta` that puts Kybern's guide in the agent's system prompt, when this agent takes one. The guide
     /// then never rides on a prompt.
@@ -205,8 +217,8 @@ pub(crate) trait AcpFlavor: Send + Sync + Sized + 'static {
         false
     }
     /// The turn's end for a prompt whose agent went silent (see `INACTIVITY_LIMIT`).
-    fn silent_failure() -> DriverEvent {
-        DriverEvent::turn_failed(Self::KIND, format!("{} stopped responding. Send your message again.", Self::NAME))
+    fn silent_failure(&self) -> DriverEvent {
+        DriverEvent::turn_failed(Self::KIND, format!("{} stopped responding. Send your message again.", self.name()))
     }
     /// Where the agent's own record of the session stands before a prompt, for [`AcpFlavor::prompt_outcome`].
     fn prompt_mark(&self, _session_id: &str) -> Option<i64> {
@@ -230,6 +242,12 @@ pub(crate) trait AcpFlavor: Send + Sync + Sized + 'static {
     fn auth_method(&self) -> Option<&str> {
         None
     }
+    /// The auth method to `authenticate` with when `session/new` says the agent needs a sign-in
+    /// (`-32000`), before trying once more. The agent signs in by itself (a page it opens reaches the
+    /// user through the session's browser handoff).
+    fn auth_on_required(&self, _init: &InitializeResponse) -> Option<String> {
+        None
+    }
     /// `session/new` and `session/load`'s `_meta` (an appended system prompt, say).
     fn session_meta(&self, _init: &InitializeResponse, _config: &SessionConfig) -> Option<Meta> {
         None
@@ -238,6 +256,9 @@ pub(crate) trait AcpFlavor: Send + Sync + Sized + 'static {
     fn session_mode(&self, _mode: PermissionMode) -> Option<&'static str> {
         None
     }
+    /// The session is bound: what `initialize` and `session/new` (or `session/load`) reported, with the
+    /// config options once the model and effort were applied.
+    fn session_bound(&self, _init: &InitializeResponse, _modes: Option<&SessionModeState>, _options: &[SessionConfigOption]) {}
     /// Whether this agent carries a running turn on when it gets the next prompt (else steering falls back).
     fn steers_with_prompt(&self, _init: &InitializeResponse) -> bool {
         false
@@ -306,7 +327,7 @@ pub(crate) trait AcpFlavor: Send + Sync + Sized + 'static {
         options: &[PermissionOption],
         decision: Option<&ApprovalDecision>,
     ) -> (RequestPermissionResponse, Option<String>) {
-        permission_response(Self::NAME, None, options, decision)
+        permission_response(self.name(), None, options, decision)
     }
     /// An extension request this flavor handles.
     fn extension_request(&self, _method: &str, _params: &Value) -> Option<Extension> {
@@ -316,7 +337,7 @@ pub(crate) trait AcpFlavor: Send + Sync + Sized + 'static {
 
 /// Start a session of `flavor`.
 pub(crate) async fn spawn<F: AcpFlavor>(flavor: F, config: SessionConfig) -> Result<SpawnedSession> {
-    let bin = resolve(F::KIND, config.binary.as_ref())?;
+    let bin = flavor.binary(&config)?;
     // Checked before the agent starts, so a refused bridge costs no process.
     let mcp_servers = flavor.mcp_servers(config.native_tool_bridge.as_ref())?;
     let (events_tx, events_rx) = mpsc::channel(1024);
@@ -608,7 +629,7 @@ async fn apply_config<F: AcpFlavor>(
                 && !F::KEEPS_UNSET_MODEL
             {
                 let wanted = model.as_deref().unwrap_or(value);
-                return Err((None, format!("{} could not switch to {wanted}: {e}. It is using its default model.", F::NAME)));
+                return Err((None, format!("{} could not switch to {wanted}: {e}. It is using its default model.", flavor.name())));
             }
         }
         return Ok(selection.model);
@@ -619,11 +640,11 @@ async fn apply_config<F: AcpFlavor>(
         && let Err(e) = set("model", &wanted).await
         && !F::KEEPS_UNSET_MODEL
     {
-        notice = Some(format!("{} could not switch to {wanted}: {e}. It is using its default model.", F::NAME));
+        notice = Some(format!("{} could not switch to {wanted}: {e}. It is using its default model.", flavor.name()));
         model = None;
     }
-    if let (Some(effort), Some(option)) = (effort, F::EFFORT_OPTION) {
-        let _ = set(option, effort).await;
+    if let (Some(effort), Some(option)) = (effort, flavor.effort_option(&options)) {
+        let _ = set(&option, effort).await;
     }
     match notice {
         Some(notice) => Err((model, notice)),
@@ -945,8 +966,17 @@ impl<F: AcpFlavor> Connection<F> {
                         }
                     }
                     None => {
-                        let request = NewSessionRequest::new(cwd.clone()).mcp_servers(mcp_servers).meta(session_meta);
-                        match cx.send_request(request).block_task().await {
+                        let request = NewSessionRequest::new(cwd.clone()).mcp_servers(mcp_servers.clone()).meta(session_meta.clone());
+                        let mut created = cx.send_request(request).block_task().await;
+                        if let Err(e) = &created
+                            && i32::from(e.code) == AUTH_REQUIRED
+                            && let Some(method) = flavor.auth_on_required(&init)
+                            && cx.send_request(AuthenticateRequest::new(method)).block_task().await.is_ok()
+                        {
+                            let request = NewSessionRequest::new(cwd.clone()).mcp_servers(mcp_servers).meta(session_meta);
+                            created = cx.send_request(request).block_task().await;
+                        }
+                        match created {
                             Ok(created) => {
                                 let mut state = shared.lock_config();
                                 state.modes = created.modes;
@@ -975,6 +1005,10 @@ impl<F: AcpFlavor> Connection<F> {
                         Err((model, notice)) => (model, Some(notice)),
                     };
 
+                {
+                    let state = shared.lock_config();
+                    flavor.session_bound(&init, state.modes.as_ref(), &state.options);
+                }
                 if let Some(b) = bound.take() {
                     let _ = b.send(Ok(Bound { steers: flavor.steers_with_prompt(&init), guide_in_system_prompt }));
                 }
@@ -983,12 +1017,13 @@ impl<F: AcpFlavor> Connection<F> {
                     let _ = shared.events.send(DriverEvent::Notice { level: NoticeLevel::Warning, text, data: None }).await;
                 }
 
+                let silent = || flavor.silent_failure();
                 let watch = |held: Option<DriverEvent>| {
                     (F::BACKGROUND_REPLIES || F::INACTIVITY_LIMIT.is_some()).then(|| turn::Watch {
                         activity: &shared.activity,
                         holds: F::BACKGROUND_REPLIES,
                         inactivity: F::INACTIVITY_LIMIT,
-                        silent: F::silent_failure,
+                        silent: &silent,
                         held,
                     })
                 };
@@ -1011,7 +1046,7 @@ impl<F: AcpFlavor> Connection<F> {
                 loop {
                     let gone = F::ENDS_WITH_PROCESS && *process_gone.borrow();
                     if gone {
-                        return Err(agent_client_protocol::Error::from(anyhow::anyhow!("{} exited", F::NAME)));
+                        return Err(agent_client_protocol::Error::from(anyhow::anyhow!("{} exited", flavor.name())));
                     }
                     let cmd = match next_command.take() {
                         Some(cmd) => cmd,
@@ -1257,8 +1292,9 @@ impl<F: AcpFlavor> AgentSession for Handle<F> {
             state.stale = true;
             return Ok(());
         }
-        let id = F::EFFORT_OPTION.ok_or_else(|| DriverError::Unsupported(F::NO_EFFORT_SWITCH.into()))?;
-        self.request(|reply| SessionCommand::SetConfig { id: id.into(), value: effort.into(), reply }).await
+        let options = self.shared.lock_config().options.clone();
+        let id = self.flavor.effort_option(&options).ok_or_else(|| DriverError::Unsupported(F::NO_EFFORT_SWITCH.into()))?;
+        self.request(|reply| SessionCommand::SetConfig { id, value: effort.into(), reply }).await
     }
 
     async fn respond_permission(&self, request_id: &str, decision: &ApprovalDecision) -> Result<()> {
@@ -1267,7 +1303,7 @@ impl<F: AcpFlavor> AgentSession for Handle<F> {
             return Err(DriverError::Protocol(format!("no pending approval {request_id}")));
         };
         if matches!(decision, ApprovalDecision::Submit { .. }) && *kind != Ask::Question {
-            return Err(DriverError::Unsupported(format!("{} only takes an answer to its own questions", F::NAME)));
+            return Err(DriverError::Unsupported(format!("{} only takes an answer to its own questions", self.flavor.name())));
         }
         let (_, tx) = pending.remove(request_id).expect("checked above");
         let _ = tx.send(decision.clone());

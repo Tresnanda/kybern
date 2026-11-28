@@ -222,13 +222,16 @@ impl AcpFlavor for Grok {
     const LOAD_TIMEOUT: Option<Duration> = Some(crate::acp::LOAD_TIMEOUT);
     type Completion = PromptComplete;
     const KIND: ProviderKind = ProviderKind::GrokBuild;
-    const NAME: &'static str = "Grok Build";
     // Grok has no system channel: the guide rides on the first ordinary prompt.
     const CARRIES_GUIDE: bool = true;
     // The mode is a launch flag (`--permission-mode`, `--always-approve`); Grok has no runtime switch.
     const NO_MODE_SWITCH: &'static str = "Grok Build permission mode cannot be changed after session start";
     const NO_MODEL_SWITCH: Option<&'static str> = Some("Grok Build model switch is not implemented yet");
     const NO_EFFORT_SWITCH: &'static str = "Grok Build does not expose effort switching over ACP";
+
+    fn name(&self) -> &str {
+        "Grok Build"
+    }
 
     fn command(&self, bin: &Path, config: &SessionConfig) -> Command {
         let mut cmd = Command::new(bin).no_window();
@@ -335,7 +338,7 @@ fn initialize_meta() -> Meta {
 /// takes `allow-edits-session` only; Grok's other allow-always options would save a project grant
 /// that outlives the thread.
 fn permission_response(options: &[PermissionOption], decision: Option<&ApprovalDecision>) -> (RequestPermissionResponse, Option<String>) {
-    acp::permission_response(Grok::NAME, Some(ALLOW_EDITS_SESSION), options, decision)
+    acp::permission_response("Grok Build", Some(ALLOW_EDITS_SESSION), options, decision)
 }
 
 /// The answer Kybern sends without showing a card (see [`acp::auto_response`]).

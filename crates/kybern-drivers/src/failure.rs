@@ -26,6 +26,7 @@ pub fn tool_name(kind: ProviderKind) -> &'static str {
         ProviderKind::Cursor => "cursor",
         ProviderKind::Antigravity => "antigravity",
         ProviderKind::GrokBuild => "grok",
+        ProviderKind::Acp => "acp",
     }
 }
 
@@ -40,6 +41,7 @@ pub fn label(kind: ProviderKind) -> &'static str {
         ProviderKind::Cursor => "Cursor",
         ProviderKind::Antigravity => "Antigravity",
         ProviderKind::GrokBuild => "Grok Build",
+        ProviderKind::Acp => "ACP agent",
     }
 }
 
@@ -225,6 +227,7 @@ fn signed_out(kind: ProviderKind, text: &str, lower: &str) -> bool {
             &["authentication required", "not authenticated", "unauthenticated", "auth_required", "agent login", "please log in"]
         }
         ProviderKind::GrokBuild => &["authentication required", "grok login", "login required", "unauthenticated", "not authenticated"],
+        ProviderKind::Acp => &["authentication required", "auth_required", "login required", "unauthenticated", "not authenticated", "api key"],
         ProviderKind::Opencode => &["providerautherror", "provider.auth", "unauthorized", "no api key", "authentication required"],
         ProviderKind::Pi | ProviderKind::Omp => &["no api key", "authentication required", "/login"],
         ProviderKind::Antigravity => &[
@@ -333,7 +336,8 @@ pub(crate) fn rate_limited_problem(kind: ProviderKind, detail: &str) -> Problem 
 }
 
 fn rate_limited_problem_at(kind: ProviderKind, detail: &str, now: chrono::DateTime<chrono::Utc>) -> Problem {
-    let hint = if kind == ProviderKind::Antigravity
+    // Antigravity's quota fields; ACP agents built on Google's or similar APIs report the same ones.
+    let hint = if matches!(kind, ProviderKind::Antigravity | ProviderKind::Acp)
         && let Some(reset_at) = parse_antigravity_quota_reset(detail, now)
         && let Some(sentence) = format_quota_reset_sentence(reset_at, now)
     {
