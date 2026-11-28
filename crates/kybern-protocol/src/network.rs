@@ -110,9 +110,13 @@ pub mod features {
     /// Authorize-only sign-in for another machine: `providers.accounts.login.handoff` here and
     /// `peer.accounts.login.peek` / `peer.accounts.login.callback` on the machine being signed in.
     pub const ACCOUNTS_LOGIN_HANDOFF_V1: &str = "accounts.login.handoff.v1";
+    /// The same for sign-in cards (`kybern_request_login`): `requests.login.handoff` here and
+    /// `peer.requests.login.peek` / `peer.requests.login.callback` on the machine being signed in, which
+    /// also takes `requests.act` `callback` and reports `RequestProgress.callback`.
+    pub const REQUESTS_LOGIN_HANDOFF_V1: &str = "requests.login.handoff.v1";
 
     /// Every feature the network design names, in design order.
-    pub const ALL: [&str; 37] = [
+    pub const ALL: [&str; 38] = [
         NETWORK_V1,
         SPACES_SYNC_V1,
         RELAY_V1,
@@ -147,6 +151,7 @@ pub mod features {
         REMOVAL_PROOF_V1,
         ACCOUNTS_SYNC_V1,
         ACCOUNTS_LOGIN_HANDOFF_V1,
+        REQUESTS_LOGIN_HANDOFF_V1,
         ACCOUNTS_WRITE_V1,
         LOGIN_BROKER_CHOICE_V1,
         LOGIN_BROKER_PER_KIND_V1,

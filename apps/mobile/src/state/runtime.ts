@@ -44,7 +44,7 @@ import { applyIndexEvent } from "./indexProjection";
 import { ThreadCache } from "./threadCache";
 import { attachNotes, loadNotes, resetNotes } from "./notes";
 import { attachTasks, loadTasks, resetTasks } from "./tasks";
-import { attachRequestProgress } from "./requestProgress";
+import { attachRequestProgress, setRequestRouter } from "./requestProgress";
 import { attachPreviews } from "./previewRequests";
 import {
   KybernClient,
@@ -938,6 +938,11 @@ export function connect(id: string | null) {
   attachNotes(next, () => generation === thisGeneration, env.id);
   attachTasks(next, () => generation === thisGeneration, env.id);
   attachRequestProgress(next, () => generation === thisGeneration);
+  // A card of another machine's thread is read and pressed there, as its approval is answered there.
+  setRequestRouter((threadId) => {
+    const owner = threadMachine(threadId);
+    return owner && hub ? hub.clientFor(owner) : null;
+  });
   attachHooks.forEach((attach) => attach(next, () => generation === thisGeneration && client === next));
   attachPreviews(next, () => generation === thisGeneration);
   // Projects added or removed elsewhere (desktop, CLI) arrive as the whole list.

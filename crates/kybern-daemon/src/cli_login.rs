@@ -1,4 +1,4 @@
-//! The mechanics of `kybern_request_login`: find a developer CLI on this Mac,
+//! The mechanics of `kybern_request_login`: find a developer CLI on this machine,
 //! ask it whether anyone is signed in, and run its sign-in in a hidden
 //! pseudo-terminal while a card follows along. The card's state machine lives
 //! in `orchestrator/login_request.rs`; the table of CLIs in

@@ -17,6 +17,11 @@
 //! The PKCE verifier and the tokens never leave the machine being signed in. A port that is busy here
 //! fails the handoff (`NOT_AVAILABLE`), and the client falls back to a code.
 //!
+//! Sign-in cards (`kybern_request_login`) use the same catch for developer CLIs whose page comes back to a
+//! loopback port (`wrangler login`, `gcloud auth login`): `requests.login.handoff` here, `peer.requests.login.peek`
+//! and `peer.requests.login.callback` there ([`Source::Request`]). The port and `state` are read from the page,
+//! never from a per-CLI table; a page without `state` is matched on its path and port alone.
+//!
 //! The port is held only while the sign-in can still come back to it: it is let go when the redirect
 //! arrives, when the sign-in ends on the other machine (asked every [`WATCH_EVERY`]), when the client
 //! cancels (`providers.accounts.login.handoff.cancel`), when another handoff or a local Codex sign-in
@@ -54,29 +59,67 @@ const MAX_REDIRECT: usize = 8192;
 /// The loopback redirect of a sign-in page and its OAuth `state`, when the page sends the browser back to
 /// a loopback address (`localhost`, `127.0.0.1`, `[::1]`) with a port.
 pub fn loopback_redirect(page: &str) -> Option<(LoginHandoff, String)> {
+    let (handoff, state) = loopback_callback(page)?;
+    Some((handoff, state.filter(|state| !state.is_empty())?))
+}
+
+/// The loopback redirect of a CLI's sign-in page, with its `state` when the page has one. The redirect is
+/// the page's `redirect_uri` (or `redirect_url`, `callback_url`): `http`, a loopback host and a port.
+pub fn loopback_callback(page: &str) -> Option<(LoginHandoff, Option<String>)> {
     let page = reqwest::Url::parse(page).ok()?;
     if page.scheme() != "https" {
         return None;
     }
     let query = |name: &str| page.query_pairs().find(|(key, _)| key == name).map(|(_, value)| value.into_owned());
-    let redirect = reqwest::Url::parse(&query("redirect_uri")?).ok()?;
-    let loopback = matches!(redirect.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    if redirect.scheme() != "http" || !loopback || redirect.query().is_some() {
+    let redirect = ["redirect_uri", "redirect_url", "callback_url"].into_iter().find_map(query)?;
+    let redirect = reqwest::Url::parse(&redirect).ok()?;
+    if redirect.scheme() != "http" || !is_loopback(&redirect) || redirect.query().is_some() {
         return None;
     }
-    let state = query("state").filter(|state| !state.is_empty() && state.len() <= 1024)?;
+    let state = match query("state") {
+        Some(state) if state.len() > 1024 => return None,
+        state => state.filter(|state| !state.is_empty()),
+    };
     Some((LoginHandoff { port: redirect.port()?, path: redirect.path().to_string() }, state))
 }
 
-/// Whether `path_and_query` is the harness's redirect for this page: its path, with the page's `state`.
+fn is_loopback(url: &reqwest::Url) -> bool {
+    matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+}
+
+/// Whether `path_and_query` is the harness's redirect for this page: its path, with the page's `state`
+/// (any query when the page had none).
 pub fn check_redirect(handoff: &LoginHandoff, state: &str, path_and_query: &str) -> Result<()> {
     ensure!(path_and_query.len() <= MAX_REDIRECT, "The sign-in redirect is too long.");
     let url =
         reqwest::Url::parse(&format!("http://localhost{path_and_query}")).map_err(|_| anyhow!("The sign-in redirect isn't valid."))?;
     ensure!(url.path() == handoff.path, "That isn't this sign-in's redirect.");
-    let given = url.query_pairs().find(|(key, _)| key == "state").map(|(_, value)| value.into_owned());
-    ensure!(given.as_deref() == Some(state), "The sign-in redirect is for another sign-in. Start again.");
+    if !state.is_empty() {
+        let given = url.query_pairs().find(|(key, _)| key == "state").map(|(_, value)| value.into_owned());
+        ensure!(given.as_deref() == Some(state), "The sign-in redirect is for another sign-in. Start again.");
+    }
     Ok(())
+}
+
+/// The path and query of an address the user pasted from the browser (`requests.act` `callback`), once it
+/// is the redirect this sign-in waits for: `http` on a loopback host, the page's port and path, its `state`.
+pub fn pasted_redirect(handoff: &LoginHandoff, state: &str, pasted: &str) -> Result<String> {
+    let url = reqwest::Url::parse(pasted.trim()).map_err(|_| anyhow!("Paste the whole address from the browser's address bar."))?;
+    ensure!(
+        url.scheme() == "http" && is_loopback(&url),
+        "That isn't the address the sign-in page ended on. Paste the one that starts with http://localhost."
+    );
+    ensure!(
+        url.port() == Some(handoff.port),
+        "That address is for another sign-in. Paste the one that starts with http://localhost:{}.",
+        handoff.port
+    );
+    let path_and_query = match url.query() {
+        Some(query) => format!("{}?{query}", url.path()),
+        None => url.path().to_string(),
+    };
+    check_redirect(handoff, state, &path_and_query)?;
+    Ok(path_and_query)
 }
 
 /// Send the redirect to the harness waiting on this machine's loopback `port`, as the browser would have.
@@ -137,7 +180,62 @@ pub async fn cancel(login_id: &str) {
     }
 }
 
+/// What the handoff signs in on the other machine: an account (`providers.accounts.login.*`) or a sign-in
+/// card's CLI (`kybern_request_login`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Source {
+    Account,
+    Request,
+}
+
+impl Source {
+    fn peek(self, id: &str) -> Result<(&'static str, serde_json::Value), RpcError> {
+        let params = match self {
+            Source::Account => serde_json::to_value(PeerLoginPeekParams { login_id: id.to_string() }),
+            Source::Request => serde_json::to_value(PeerRequestsLoginPeekParams { approval_id: approval_id(id)? }),
+        };
+        Ok((self.peek_method(), params.map_err(RpcError::internal)?))
+    }
+
+    fn peek_method(self) -> &'static str {
+        match self {
+            Source::Account => PeerAccountsLoginPeek::NAME,
+            Source::Request => PeerRequestsLoginPeek::NAME,
+        }
+    }
+
+    fn callback(self, id: &str, path_and_query: String) -> Result<(&'static str, serde_json::Value), RpcError> {
+        Ok(match self {
+            Source::Account => (
+                PeerAccountsLoginCallback::NAME,
+                serde_json::to_value(PeerLoginCallbackParams { login_id: id.to_string(), path_and_query }).map_err(RpcError::internal)?,
+            ),
+            Source::Request => (
+                PeerRequestsLoginCallback::NAME,
+                serde_json::to_value(PeerRequestsLoginCallbackParams { approval_id: approval_id(id)?, path_and_query })
+                    .map_err(RpcError::internal)?,
+            ),
+        })
+    }
+
+    /// The page and redirect, as the other machine reported them, still agree.
+    fn agrees(self, peek: &PeerLoginPeek) -> bool {
+        match self {
+            Source::Account => loopback_redirect(&peek.url) == Some((peek.handoff.clone(), peek.state.clone())),
+            Source::Request => {
+                let state = (!peek.state.is_empty()).then(|| peek.state.clone());
+                loopback_callback(&peek.url) == Some((peek.handoff.clone(), state))
+            }
+        }
+    }
+}
+
+fn approval_id(id: &str) -> Result<kybern_protocol::ApprovalId, RpcError> {
+    id.parse().map_err(|_| RpcError::invalid_params("That sign-in card doesn't exist."))
+}
+
 struct Catch {
+    source: Source,
     hub: Arc<dyn RemoteHub>,
     machine_id: String,
     machine_name: String,
@@ -161,33 +259,42 @@ pub async fn start(state: &AppState, params: AccountLoginHandoffParams) -> Resul
     if params.machine_id == hub.self_id() {
         return Err(RpcError::invalid_params("This computer signs in with its browser directly; no handoff is needed."));
     }
-    start_with(hub, params, LISTEN_FOR, WATCH_EVERY).await
+    start_with(hub, Source::Account, params, LISTEN_FOR, WATCH_EVERY).await
+}
+
+/// `requests.login.handoff`: the same catch for a sign-in card's CLI on another machine.
+pub async fn start_request(state: &AppState, params: RequestsLoginHandoffParams) -> Result<AccountLoginHandoffResult, RpcError> {
+    let hub = state
+        .orchestrator
+        .remote_hub()
+        .cloned()
+        .ok_or_else(|| failure(codes::NOT_AVAILABLE, "This daemon cannot reach other machines."))?;
+    if params.machine_id == hub.self_id() {
+        return Err(RpcError::invalid_params("This computer signs in with its browser directly; no handoff is needed."));
+    }
+    let params = AccountLoginHandoffParams { machine_id: params.machine_id, login_id: params.approval_id.to_string() };
+    start_with(hub, Source::Request, params, LISTEN_FOR, WATCH_EVERY).await
 }
 
 pub(crate) async fn start_with(
     hub: Arc<dyn RemoteHub>,
+    source: Source,
     params: AccountLoginHandoffParams,
     listen_for: Duration,
     watch_every: Duration,
 ) -> Result<AccountLoginHandoffResult, RpcError> {
     let machine_name = hub.target(&params.machine_id).map_or_else(|| "the other machine".to_string(), |target| target.name);
-    let peek = hub
-        .call(
-            &params.machine_id,
-            PeerAccountsLoginPeek::NAME,
-            serde_json::to_value(PeerLoginPeekParams { login_id: params.login_id.clone() }).map_err(RpcError::internal)?,
-        )
-        .await
-        .map_err(|error| match error {
-            CallFailure::Remote(error) if error.code == codes::METHOD_NOT_FOUND => {
-                failure(codes::NOT_AVAILABLE, format!("{machine_name} needs a newer Kybern to sign in this way. Use a code instead."))
-            }
-            CallFailure::Remote(error) => RpcError::invalid_params(error.message),
-            other => failure(codes::NOT_AVAILABLE, other.to_string()),
-        })?;
+    let (method, peek_params) = source.peek(&params.login_id)?;
+    let peek = hub.call(&params.machine_id, method, peek_params).await.map_err(|error| match error {
+        CallFailure::Remote(error) if error.code == codes::METHOD_NOT_FOUND => {
+            failure(codes::NOT_AVAILABLE, format!("{machine_name} needs a newer Kybern to sign in this way. Use a code instead."))
+        }
+        CallFailure::Remote(error) => RpcError::invalid_params(error.message),
+        other => failure(codes::NOT_AVAILABLE, other.to_string()),
+    })?;
     let peek: PeerLoginPeek =
         serde_json::from_value(peek).map_err(|error| RpcError::invalid_params(format!("The sign-in answer is unreadable: {error}")))?;
-    if loopback_redirect(&peek.url) != Some((peek.handoff.clone(), peek.state.clone())) {
+    if !source.agrees(&peek) {
         return Err(RpcError::invalid_params("This sign-in doesn't come back to its machine. Use a code instead."));
     }
     let port = peek.handoff.port;
@@ -212,6 +319,7 @@ pub(crate) async fn start_with(
     let until = (Utc::now() + chrono::Duration::from_std(listen_for).unwrap_or_default()).min(peek.expires_at);
     let watched = (hub.clone(), params.machine_id.clone());
     let catch = Arc::new(Catch {
+        source,
         hub,
         machine_id: params.machine_id,
         machine_name,
@@ -236,7 +344,7 @@ pub(crate) async fn start_with(
     }
     let login_id = params.login_id;
     tokio::spawn(async move {
-        watch(watched.0, &watched.1, &login_id, &done, wait, watch_every).await;
+        watch(watched.0, source, &watched.1, &login_id, &done, wait, watch_every).await;
         done.cancel();
         let mut running = running();
         if running.get(&port).is_some_and(|listening| listening.login_id == login_id && listening.done.is_cancelled()) {
@@ -248,13 +356,21 @@ pub(crate) async fn start_with(
 
 /// Return once the handoff has nothing left to wait for: it was taken or cancelled, its time is up, or
 /// the sign-in ended on its machine. A machine that can't be reached for a moment keeps the handoff.
-async fn watch(hub: Arc<dyn RemoteHub>, machine_id: &str, login_id: &str, done: &CancellationToken, wait: Duration, every: Duration) {
+async fn watch(
+    hub: Arc<dyn RemoteHub>,
+    source: Source,
+    machine_id: &str,
+    login_id: &str,
+    done: &CancellationToken,
+    wait: Duration,
+    every: Duration,
+) {
     let deadline = tokio::time::sleep(wait);
     let ended = async {
         loop {
             tokio::time::sleep(every).await;
-            let Ok(params) = serde_json::to_value(PeerLoginPeekParams { login_id: login_id.to_string() }) else { break };
-            match hub.call(machine_id, PeerAccountsLoginPeek::NAME, params).await {
+            let Ok((method, params)) = source.peek(login_id) else { break };
+            match hub.call(machine_id, method, params).await {
                 // "This sign-in isn't waiting for the browser" or "has ended".
                 Err(CallFailure::Remote(error)) if error.code == codes::INVALID_PARAMS => break,
                 Err(CallFailure::Gone(_)) => break,
@@ -294,10 +410,9 @@ async fn catch_redirect(State(catch): State<Arc<Catch>>, uri: Uri) -> Response {
     }
     // One redirect is all a sign-in takes: stop listening whatever the answer.
     catch.done.cancel();
-    let params = PeerLoginCallbackParams { login_id: catch.login_id.clone(), path_and_query };
-    let answer = match serde_json::to_value(params) {
-        Ok(params) => catch.hub.call(&catch.machine_id, PeerAccountsLoginCallback::NAME, params).await,
-        Err(error) => Err(CallFailure::Remote(RpcError::internal(error))),
+    let answer = match catch.source.callback(&catch.login_id, path_and_query) {
+        Ok((method, params)) => catch.hub.call(&catch.machine_id, method, params).await,
+        Err(error) => Err(CallFailure::Remote(error)),
     };
     match answer.map(serde_json::from_value::<PeerLoginCallbackResult>) {
         Ok(Ok(PeerLoginCallbackResult { location: Some(location), .. })) => {
@@ -390,6 +505,8 @@ mod tests {
     struct OtherMachine {
         port: u16,
         harness: u16,
+        /// The page's `state`; empty for a CLI page that has none.
+        state: &'static str,
         calls: Mutex<Vec<String>>,
         /// The sign-in stopped waiting there (finished, failed or cancelled).
         ended: std::sync::atomic::AtomicBool,
@@ -397,7 +514,7 @@ mod tests {
 
     impl OtherMachine {
         fn new(port: u16, harness: u16) -> Arc<Self> {
-            Arc::new(Self { port, harness, calls: Mutex::new(Vec::new()), ended: Default::default() })
+            Arc::new(Self { port, harness, state: "abc", calls: Mutex::new(Vec::new()), ended: Default::default() })
         }
     }
 
@@ -422,22 +539,24 @@ mod tests {
             self.calls.lock().unwrap().push(method.to_string());
             let handoff = LoginHandoff { port: self.port, path: "/callback".into() };
             match method {
-                PeerAccountsLoginPeek::NAME if self.ended.load(std::sync::atomic::Ordering::SeqCst) => {
+                PeerAccountsLoginPeek::NAME | PeerRequestsLoginPeek::NAME if self.ended.load(std::sync::atomic::Ordering::SeqCst) => {
                     Err(CallFailure::Remote(RpcError::invalid_params("This sign-in isn't waiting for the browser. Start again.")))
                 }
-                PeerAccountsLoginPeek::NAME => Ok(serde_json::to_value(PeerLoginPeek {
+                PeerAccountsLoginPeek::NAME | PeerRequestsLoginPeek::NAME => Ok(serde_json::to_value(PeerLoginPeek {
                     url: format!(
-                        "https://claude.com/cai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A{}%2Fcallback&state=abc",
-                        self.port
+                        "https://claude.com/cai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A{}%2Fcallback{}",
+                        self.port,
+                        if self.state.is_empty() { String::new() } else { format!("&state={}", self.state) }
                     ),
                     handoff,
-                    state: "abc".into(),
+                    state: self.state.into(),
                     expires_at: Utc::now() + chrono::Duration::minutes(10),
                 })
                 .unwrap()),
-                PeerAccountsLoginCallback::NAME => {
-                    let params: PeerLoginCallbackParams = serde_json::from_value(params).unwrap();
-                    check_redirect(&handoff, "abc", &params.path_and_query)
+                PeerAccountsLoginCallback::NAME | PeerRequestsLoginCallback::NAME => {
+                    let path_and_query = params["path_and_query"].as_str().unwrap_or_default().to_string();
+                    let params = PeerLoginCallbackParams { login_id: String::new(), path_and_query };
+                    check_redirect(&handoff, self.state, &params.path_and_query)
                         .map_err(|error| CallFailure::Remote(RpcError::invalid_params(error.to_string())))?;
                     let answer = replay(self.harness, &params.path_and_query)
                         .await
@@ -467,7 +586,8 @@ mod tests {
         let port = free_port().await;
         let other = OtherMachine::new(port, harness);
         let params = AccountLoginHandoffParams { machine_id: "vps".into(), login_id: "l1".into() };
-        let result = start_with(other.clone(), params.clone(), Duration::from_secs(30), Duration::from_secs(30)).await.unwrap();
+        let result =
+            start_with(other.clone(), Source::Account, params.clone(), Duration::from_secs(30), Duration::from_secs(30)).await.unwrap();
         assert!(result.url.starts_with("https://claude.com/"));
         let browser = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).no_proxy().build().unwrap();
         // A stray request (another page, the wrong state) is not forwarded.
@@ -513,7 +633,7 @@ mod tests {
     async fn the_port_is_let_go_when_the_sign_in_ends_on_its_machine() {
         let port = free_port().await;
         let other = OtherMachine::new(port, 1);
-        start_with(other.clone(), handoff("ends"), Duration::from_secs(60), Duration::from_millis(20)).await.unwrap();
+        start_with(other.clone(), Source::Account, handoff("ends"), Duration::from_secs(60), Duration::from_millis(20)).await.unwrap();
         assert!(tokio::net::TcpListener::bind(("127.0.0.1", port)).await.is_err(), "held while the sign-in waits");
         // Finished, failed or cancelled there.
         other.ended.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -524,7 +644,7 @@ mod tests {
     async fn cancelling_a_handoff_frees_its_port_before_it_answers() {
         let port = free_port().await;
         let other = OtherMachine::new(port, 1);
-        start_with(other, handoff("closed"), Duration::from_secs(60), Duration::from_secs(60)).await.unwrap();
+        start_with(other, Source::Account, handoff("closed"), Duration::from_secs(60), Duration::from_secs(60)).await.unwrap();
         // Another sign-in's cancel leaves it alone.
         cancel("someone-else").await;
         assert!(tokio::net::TcpListener::bind(("127.0.0.1", port)).await.is_err());
@@ -537,9 +657,9 @@ mod tests {
         let (harness, request) = fake_harness().await;
         let port = free_port().await;
         let first = OtherMachine::new(port, 1);
-        start_with(first.clone(), handoff("first"), Duration::from_secs(60), Duration::from_secs(60)).await.unwrap();
+        start_with(first.clone(), Source::Account, handoff("first"), Duration::from_secs(60), Duration::from_secs(60)).await.unwrap();
         let second = OtherMachine::new(port, harness);
-        start_with(second.clone(), handoff("second"), Duration::from_secs(60), Duration::from_secs(60))
+        start_with(second.clone(), Source::Account, handoff("second"), Duration::from_secs(60), Duration::from_secs(60))
             .await
             .expect("the first one lets go of the port");
         let browser = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).no_proxy().build().unwrap();
@@ -553,7 +673,9 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_local_sign_in_takes_the_port_back() {
         let port = free_port().await;
-        start_with(OtherMachine::new(port, 1), handoff("yields"), Duration::from_secs(60), Duration::from_secs(60)).await.unwrap();
+        start_with(OtherMachine::new(port, 1), Source::Account, handoff("yields"), Duration::from_secs(60), Duration::from_secs(60))
+            .await
+            .unwrap();
         release_port(port).await;
         assert!(tokio::net::TcpListener::bind(("127.0.0.1", port)).await.is_ok());
     }
@@ -564,8 +686,66 @@ mod tests {
         let port = taken.local_addr().unwrap().port();
         let other = OtherMachine::new(port, 1);
         let params = AccountLoginHandoffParams { machine_id: "vps".into(), login_id: "l2".into() };
-        let error = start_with(other, params, Duration::from_secs(5), Duration::from_secs(5)).await.unwrap_err();
+        let error = start_with(other, Source::Account, params, Duration::from_secs(5), Duration::from_secs(5)).await.unwrap_err();
         assert_eq!(error.code, codes::NOT_AVAILABLE);
         assert!(error.message.contains("Use a code instead"), "{}", error.message);
+    }
+
+    #[test]
+    fn a_cli_page_comes_back_with_or_without_state() {
+        let wrangler = "https://dash.cloudflare.com/oauth2/auth?response_type=code&client_id=c&redirect_uri=http%3A%2F%2Flocalhost%3A8976%2Foauth%2Fcallback&scope=a&state=s9&code_challenge=x";
+        assert_eq!(loopback_callback(wrangler), Some((LoginHandoff { port: 8976, path: "/oauth/callback".into() }, Some("s9".into()))));
+        let gcloud = "https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A8085%2F";
+        assert_eq!(loopback_callback(gcloud), Some((LoginHandoff { port: 8085, path: "/".into() }, None)));
+        // Account sign-ins still need a state.
+        assert!(loopback_redirect(gcloud).is_none());
+        // Device and hosted pages don't come back to a loopback port.
+        assert!(loopback_callback("https://github.com/login/device").is_none());
+        assert!(loopback_callback("https://x.test/a?redirect_uri=https%3A%2F%2Fapp.test%2Fcb").is_none());
+        assert!(loopback_callback("https://x.test/a?redirect_uri=http%3A%2F%2Flocalhost%2Fcb").is_none(), "no port");
+    }
+
+    #[test]
+    fn a_pasted_address_is_taken_only_when_it_is_this_sign_ins_loopback_redirect() {
+        let handoff = LoginHandoff { port: 8976, path: "/oauth/callback".into() };
+        assert_eq!(
+            pasted_redirect(&handoff, "s9", " http://localhost:8976/oauth/callback?code=c&state=s9 ").unwrap(),
+            "/oauth/callback?code=c&state=s9"
+        );
+        assert!(pasted_redirect(&handoff, "s9", "http://127.0.0.1:8976/oauth/callback?code=c&state=s9").is_ok());
+        assert!(pasted_redirect(&handoff, "s9", "http://[::1]:8976/oauth/callback?code=c&state=s9").is_ok());
+        // Another host, scheme, port, path or state is refused, and nothing is sent.
+        assert!(pasted_redirect(&handoff, "s9", "http://evil.test:8976/oauth/callback?code=c&state=s9").is_err());
+        assert!(pasted_redirect(&handoff, "s9", "http://192.168.1.4:8976/oauth/callback?code=c&state=s9").is_err());
+        assert!(pasted_redirect(&handoff, "s9", "https://localhost:8976/oauth/callback?code=c&state=s9").is_err());
+        assert!(pasted_redirect(&handoff, "s9", "file:///oauth/callback?state=s9").is_err());
+        assert!(pasted_redirect(&handoff, "s9", "http://localhost:22/oauth/callback?code=c&state=s9").is_err());
+        assert!(pasted_redirect(&handoff, "s9", "http://localhost/oauth/callback?code=c&state=s9").is_err());
+        assert!(pasted_redirect(&handoff, "s9", "http://localhost:8976/admin?state=s9").is_err());
+        assert!(pasted_redirect(&handoff, "s9", "http://localhost:8976/oauth/callback?code=c&state=other").is_err());
+        assert!(pasted_redirect(&handoff, "s9", "not a url").is_err());
+        // A page without state: path and port decide.
+        assert!(pasted_redirect(&handoff, "", "http://localhost:8976/oauth/callback?code=c").is_ok());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sign_in_card_without_state_takes_one_redirect_to_its_path_then_lets_go() {
+        let (harness, request) = fake_harness().await;
+        let port = free_port().await;
+        let other = Arc::new(OtherMachine { port, harness, state: "", calls: Mutex::new(Vec::new()), ended: Default::default() });
+        let card = uuid::Uuid::now_v7();
+        let params = AccountLoginHandoffParams { machine_id: "fedora".into(), login_id: card.to_string() };
+        start_with(other.clone(), Source::Request, params, Duration::from_secs(30), Duration::from_secs(30)).await.unwrap();
+        let browser = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).no_proxy().build().unwrap();
+        assert_eq!(browser.get(format!("http://127.0.0.1:{port}/elsewhere?code=c")).send().await.unwrap().status(), 404);
+        let back = browser.get(format!("http://127.0.0.1:{port}/callback?code=c")).send().await.unwrap();
+        assert_eq!(back.status(), 302);
+        assert_eq!(request.await.unwrap(), "GET /callback?code=c HTTP/1.1");
+        assert_eq!(
+            *other.calls.lock().unwrap(),
+            vec![PeerRequestsLoginPeek::NAME.to_string(), PeerRequestsLoginCallback::NAME.to_string()],
+            "the card's own peer methods, not the account ones"
+        );
+        assert!(becomes_free(port).await, "one redirect is all it takes");
     }
 }

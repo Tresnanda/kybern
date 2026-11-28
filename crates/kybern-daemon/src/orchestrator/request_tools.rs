@@ -447,6 +447,8 @@ fn base_progress(thread_id: ThreadId, approval_id: ApprovalId, kind: RequestKind
         terminal: None,
         account: None,
         error: None,
+        problem: None,
+        callback: None,
         ends_at: None,
         remaining_ms: None,
         updated_at: Utc::now(),

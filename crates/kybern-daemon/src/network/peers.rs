@@ -864,6 +864,17 @@ pub async fn dispatch(state: &AppState, link: &Arc<PeerLink>, method: &str, para
             let answer = state.account_logins.callback(&request.login_id, &request.path_and_query).await;
             ok(answer.map_err(|error| RpcError::invalid_params(error.to_string()))?)
         }
+        // The same for a sign-in card's CLI (`kybern_request_login`).
+        PeerRequestsLoginPeek::NAME => {
+            let request: PeerRequestsLoginPeekParams = parse(params)?;
+            ok(state.orchestrator.login_request_peek(request.approval_id).map_err(|error| RpcError::invalid_params(error.to_string()))?)
+        }
+        PeerRequestsLoginCallback::NAME => {
+            let request: PeerRequestsLoginCallbackParams = parse(params)?;
+            tracing::info!(target: SESSION_TARGET, machine = %link.machine_id, "a member handed back a sign-in card's redirect");
+            let answer = state.orchestrator.login_request_callback(request.approval_id, &request.path_and_query).await;
+            ok(answer.map_err(|error| RpcError::invalid_params(error.to_string()))?)
+        }
         PeerGroupsSync::NAME => ok(super::group_sync::serve(state, parse(params)?).await?),
         PeerGroupBundle::NAME => ok(super::group_sync::serve_bundle(state, &link.machine_id, parse(params)?).await?),
         PeerItemEdit::NAME => super::item_edits::serve(state, &link.machine_id, parse(params)?),

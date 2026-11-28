@@ -15,6 +15,8 @@ use std::time::Duration;
 use anyhow::{Result, anyhow, bail};
 use chrono::Utc;
 use kybern_drivers::login_recipes::{self, LoginRecipe};
+use kybern_protocol::methods::{PeerLoginCallbackResult, PeerLoginPeek};
+use kybern_protocol::rpc::{Problem, ProblemAction, ProblemKind};
 use kybern_protocol::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -52,8 +54,8 @@ pub(crate) fn tool_definition() -> kybern_drivers::NativeToolDefinition {
             "Ask the user to sign in to a developer CLI and wait until it is signed in. Use it when a command fails because you are not signed in \
              (gh, vercel, supabase, npm, gcloud, fly, wrangler, eas: cli is one of {known}) instead of asking the user to run the login themselves. \
              Kybern checks first and returns at once when the CLI is already signed in. Otherwise the user gets a card, signs in with the browser \
-             or a terminal tab, and Kybern confirms it by running the CLI's own check. The sign-in is the user's own login on this Mac, for every \
-             project. For gh it also sets up git to use it. For any other CLI pass command (the exact sign-in command) and verify (a command that \
+             or a terminal tab, and Kybern confirms it by running the CLI's own check. The sign-in is the user's own login on the machine you run on, \
+             for every project. For gh it also sets up git to use it. For any other CLI pass command (the exact sign-in command) and verify (a command that \
              exits 0 only when signed in); the user signs in from a terminal tab. reason says why you need it, in a sentence. The call waits up to \
              20 minutes. status is \"signed_in\" or \"already_signed_in\" (retry what failed; account says who, when known), \"declined\" (the user \
              said no: do not ask again unless they ask), \"cancelled\" (the run ended) or \"timed_out\". Result: {{status, cli, account?}}."
@@ -131,8 +133,9 @@ fn parse(arguments: Value) -> Result<(Plan, String)> {
     }
 }
 
-/// The card's rows and copy for a plan.
-fn card_input(plan: &Plan, reason: &str) -> LoginRequestInput {
+/// The card's rows and copy for a plan. `machine` is this daemon's id and name in the machine network.
+fn card_input(plan: &Plan, reason: &str, machine: Option<(String, String)>) -> LoginRequestInput {
+    let (machine_id, machine_name) = machine.unzip();
     match plan {
         Plan::Known(recipe) => LoginRequestInput {
             cli: recipe.cli.into(),
@@ -144,6 +147,9 @@ fn card_input(plan: &Plan, reason: &str) -> LoginRequestInput {
             command: recipe.command_line(),
             methods: if recipe.terminal_only { vec!["terminal".into()] } else { vec!["browser".into(), "terminal".into()] },
             custom: false,
+            verify: None,
+            machine_id,
+            machine_name,
         },
         Plan::Custom { cli, command, verify } => LoginRequestInput {
             cli: cli.clone(),
@@ -151,10 +157,13 @@ fn card_input(plan: &Plan, reason: &str) -> LoginRequestInput {
             reason: reason.into(),
             account: "whichever account the command signs in".into(),
             access: None,
-            signs_in: format!("`{cli}` for this Mac. Kybern checks with `{verify}`"),
+            signs_in: format!("`{cli}`. Kybern checks with `{verify}`"),
             command: command.clone(),
             methods: vec!["terminal".into()],
             custom: true,
+            verify: Some(verify.clone()),
+            machine_id,
+            machine_name,
         },
     }
 }
@@ -225,8 +234,9 @@ impl Orchestrator {
         let binary = match &plan {
             Plan::Known(recipe) => cli_login::locate(recipe.binaries).await.ok_or_else(|| {
                 anyhow!(
-                    "`{}` isn't installed on this Mac. Ask the user to install it, then call kybern_request_login again.",
-                    recipe.binaries[0]
+                    "`{}` isn't installed on {}. Ask the user to install it, then call kybern_request_login again.",
+                    recipe.binaries[0],
+                    self.login_machine_label()
                 )
             })?,
             Plan::Custom { .. } => PathBuf::new(),
@@ -249,7 +259,8 @@ impl Orchestrator {
         reason: String,
     ) -> Result<Value> {
         let plan = checker.plan.clone();
-        let input = card_input(&plan, &reason);
+        let machine = self.remote_hub().map(|hub| (hub.self_id(), hub.self_name()));
+        let input = card_input(&plan, &reason, machine);
         let summary = format!("Sign in to {}", plan.service());
         // A custom command is never run before the user chose it on the card.
         if matches!(plan, Plan::Known(_))
@@ -279,6 +290,8 @@ impl Orchestrator {
             terminal: None,
             account: None,
             error: None,
+            problem: None,
+            callback: None,
             ends_at: None,
             remaining_ms: None,
             updated_at: Utc::now(),
@@ -307,7 +320,7 @@ impl Orchestrator {
                 act = acts.recv() => {
                     let Some(act) = act else { break Ok(outcome("cancelled", &plan, None)) };
                     if let Err(error) = self.login_act(&act, &plan, &checker, &terminals, &data_dir, thread_id, card, &mut attempt).await {
-                        hub.update(card, |p| { p.phase = RequestPhase::Failed; p.error = Some(error.to_string()); });
+                        hub.update(card, |p| fail(p, "Couldn't start the sign-in", error.to_string(), None));
                         attempt = None;
                     } else if attempt.is_some() {
                         asked_until = Instant::now() + LOGIN_TIMEOUT;
@@ -329,7 +342,7 @@ impl Orchestrator {
                             // Best effort: `gh auth setup-git` lets git use the new sign-in.
                             cli_login::run_quiet(&checker.binary, args, &checker.cwd).await;
                         }
-                        hub.update(card, |p| { p.phase = RequestPhase::Done; p.account = account.clone(); p.method = Some(method.into()); p.error = None; });
+                        hub.update(card, |p| { p.phase = RequestPhase::Done; p.account = account.clone(); p.method = Some(method.into()); p.error = None; p.problem = None; p.callback = None; });
                         tokio::time::sleep(DONE_HOLD).await;
                         let mut response = outcome("signed_in", &plan, account.as_deref());
                         response["service"] = json!(plan.service());
@@ -338,14 +351,14 @@ impl Orchestrator {
                         break Ok(outcome("signed_in", &plan, account.as_deref()));
                     }
                     if attempt.as_ref().is_some_and(|a| a.exited) {
-                        let message = attempt.as_ref().map(|a| fail_message(&plan, a)).unwrap_or_default();
+                        let (message, detail) = attempt.as_ref().map(|a| fail_message(&plan, a)).unwrap_or_default();
                         attempt = None;
-                        hub.update(card, |p| { p.phase = RequestPhase::Failed; p.error = Some(message); p.url = None; p.user_code = None; p.ends_at = None; });
+                        hub.update(card, |p| fail(p, "The sign-in didn't finish", message, detail));
                     }
                 }
                 _ = async { match attempt_deadline { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => {
                     attempt = None;
-                    hub.update(card, |p| { p.phase = RequestPhase::Failed; p.error = Some("The sign-in timed out after 15 min. Try again.".into()); p.url = None; p.user_code = None; p.ends_at = None; });
+                    hub.update(card, |p| fail(p, "The sign-in timed out", "The page stays valid for 15 minutes. Try again.".into(), None));
                     asked_until = Instant::now() + ASK_TIMEOUT;
                 }
                 _ = tokio::time::sleep_until(asked_until), if attempt.is_none() => {
@@ -390,7 +403,10 @@ impl Orchestrator {
         match act.action.as_str() {
             "browser" | "retry" | "terminal" => {
                 if !act.can_write {
-                    bail!("Signing in changes this Mac's own login, so it needs this device's full access. Sign in from the Mac itself.");
+                    let machine = self.login_machine_label();
+                    bail!(
+                        "Signing in changes the login on {machine}, so it needs this device's full access. Sign in from {machine} itself."
+                    );
                 }
                 let terminal = act.action == "terminal";
                 let browser = !terminal;
@@ -444,6 +460,8 @@ impl Orchestrator {
                     p.url = None;
                     p.user_code = None;
                     p.error = None;
+                    p.problem = None;
+                    p.callback = None;
                     p.terminal = info;
                     p.ends_at = Some(ends_at);
                 });
@@ -463,6 +481,55 @@ impl Orchestrator {
                 hub.update(card, |p| {
                     p.phase = RequestPhase::Verifying;
                     p.error = None;
+                    p.problem = None;
+                });
+                Ok(())
+            }
+            "callback" => {
+                // The page ended on a loopback address of this machine that the browser's computer can't reach:
+                // the user pasted it, and it goes to the CLI waiting here, as the browser would have sent it.
+                // A wrong address keeps the sign-in waiting and says what to paste instead.
+                if attempt.as_ref().is_none_or(|run| run.method != "browser") {
+                    bail!("This sign-in isn't waiting for the browser. Choose Sign in with the browser.");
+                }
+                let pasted = act.value.as_deref().unwrap_or("");
+                let checked = hub
+                    .get(card)
+                    .and_then(|progress| progress.url)
+                    .and_then(|url| crate::login_handoff::loopback_callback(&url))
+                    .ok_or_else(|| anyhow!("This sign-in doesn't come back to an address on {}.", self.login_machine_label()))
+                    .and_then(|(handoff, state)| {
+                        let path_and_query = crate::login_handoff::pasted_redirect(&handoff, state.as_deref().unwrap_or(""), pasted)?;
+                        Ok((handoff.port, path_and_query))
+                    });
+                let (port, path_and_query) = match checked {
+                    Ok(checked) => checked,
+                    Err(error) => {
+                        hub.update(card, |p| soft_fail(p, "Kybern can't use that address", error.to_string()));
+                        return Ok(());
+                    }
+                };
+                hub.update(card, |p| {
+                    p.error = None;
+                    p.problem = None;
+                });
+                let hub = hub.clone();
+                tokio::spawn(async move {
+                    match crate::login_handoff::replay(port, &path_and_query).await {
+                        Ok(answer) if answer.status < 400 => hub.update(card, |p| {
+                            if matches!(p.phase, RequestPhase::Waiting | RequestPhase::PasteCode) {
+                                p.phase = RequestPhase::Verifying;
+                            }
+                        }),
+                        Ok(answer) => hub.update(card, |p| {
+                            soft_fail(
+                                p,
+                                "The sign-in didn't take that address",
+                                format!("It answered with status {}. Start the sign-in again.", answer.status),
+                            )
+                        }),
+                        Err(error) => hub.update(card, |p| soft_fail(p, "The sign-in stopped waiting", error.to_string())),
+                    }
                 });
                 Ok(())
             }
@@ -473,14 +540,8 @@ impl Orchestrator {
                     }
                     drop(run);
                 }
-                hub.update(card, |p| {
-                    p.phase = RequestPhase::Failed;
-                    p.error =
-                        Some(format!("The sign-in was cancelled. Try again, or sign in from a terminal to see what {} says.", plan.cli()));
-                    p.url = None;
-                    p.user_code = None;
-                    p.ends_at = None;
-                });
+                let hint = format!("Try again, or sign in from a terminal to see what {} says.", plan.cli());
+                hub.update(card, |p| fail(p, "The sign-in was cancelled", hint, None));
                 Ok(())
             }
             other => bail!("This card has no `{other}` action."),
@@ -519,6 +580,7 @@ impl Orchestrator {
                 let wants_code = !attempt.screen.pasted && attempt.screen.wants_code(recipe.paste_markers);
                 hub.update(card, |p| {
                     if page.is_some() {
+                        p.callback = page.as_deref().and_then(crate::login_handoff::loopback_callback).map(|(handoff, _)| handoff);
                         p.url = page;
                     }
                     if code.is_some() {
@@ -543,18 +605,50 @@ impl Orchestrator {
     }
 }
 
-/// Why a sign-in that ended did not sign in, in a sentence that says what to do next.
-fn fail_message(plan: &Plan, attempt: &Attempt) -> String {
+/// Why a sign-in that ended did not sign in, in a sentence that says what to do next, and the CLI's own
+/// last words for Show details.
+fn fail_message(plan: &Plan, attempt: &Attempt) -> (String, Option<String>) {
     if attempt.method == "terminal" {
-        return format!("The terminal closed before {} was signed in. Try again, or sign in from the terminal.", plan.cli());
+        return (format!("The terminal closed before {} was signed in. Try again, or sign in from the terminal.", plan.cli()), None);
     }
     if attempt.screen.pasted {
-        return "That code didn't work. Open the sign-in page again and paste the new code.".into();
+        return ("That code didn't work. Open the sign-in page again and paste the new code.".into(), None);
     }
-    match attempt.screen.last_line() {
-        Some(line) => format!("{line} Try again, or sign in from a terminal."),
-        None => format!("{} stopped before signing in. Try again, or sign in from a terminal.", plan.service()),
-    }
+    let said = attempt.screen.last_line().map(|line| line.to_string());
+    (format!("{} stopped before signing in. Try again, or sign in from a terminal.", plan.service()), said)
+}
+
+/// `Problem.subject` of a sign-in card's failure; clients word it with `describeProblem`.
+pub(crate) const PROBLEM_SUBJECT: &str = "login_request";
+
+fn problem(title: &str, hint: &str, detail: Option<String>) -> Problem {
+    let mut problem = Problem::new(ProblemKind::Internal, detail.unwrap_or_default());
+    problem.subject = Some(PROBLEM_SUBJECT.into());
+    problem.title = Some(title.into());
+    problem.hint = Some(hint.into());
+    problem.action = Some(ProblemAction { id: "retry".into(), label: "Try again".into(), params: None });
+    problem.retryable = true;
+    problem.detail = problem.detail.filter(|detail| !detail.is_empty());
+    problem
+}
+
+/// The attempt ended without signing in: the rows come back with what happened and Try again.
+fn fail(progress: &mut RequestProgress, title: &str, hint: String, detail: Option<String>) {
+    progress.phase = RequestPhase::Failed;
+    progress.problem = Some(problem(title, &hint, detail));
+    progress.error = Some(hint);
+    progress.url = None;
+    progress.user_code = None;
+    progress.ends_at = None;
+    progress.callback = None;
+}
+
+/// Something the user sent didn't work, but the sign-in still waits: say what, keep the phase.
+fn soft_fail(progress: &mut RequestProgress, title: &str, hint: String) {
+    let mut found = problem(title, &hint, None);
+    found.action = None;
+    progress.problem = Some(found);
+    progress.error = Some(hint);
 }
 
 /// Stops tracking the card however the request ends.
@@ -571,6 +665,46 @@ impl Drop for HubGuard {
 
 fn scopeguard(hub: crate::requests::RequestHub, card: ApprovalId) -> HubGuard {
     HubGuard { hub, card }
+}
+
+impl Orchestrator {
+    /// This machine's name in the machine network, for copy that names it; "this computer" outside one.
+    fn login_machine_label(&self) -> String {
+        self.remote_hub().map(|hub| hub.self_name()).filter(|name| !name.trim().is_empty()).unwrap_or_else(|| "this computer".into())
+    }
+
+    /// `peer.requests.login.peek`: the page, loopback redirect and `state` of a sign-in card whose CLI waits
+    /// for the browser here.
+    pub(crate) fn login_request_peek(&self, card: ApprovalId) -> Result<PeerLoginPeek> {
+        let progress =
+            self.requests().get(card).filter(|p| p.kind == RequestKind::Login).ok_or_else(|| anyhow!("This sign-in has ended."))?;
+        let waiting =
+            progress.method.as_deref() == Some("browser") && matches!(progress.phase, RequestPhase::Waiting | RequestPhase::PasteCode);
+        if !waiting {
+            bail!("This sign-in isn't waiting for the browser. Start again.");
+        }
+        let url = progress.url.ok_or_else(|| anyhow!("This sign-in has no page to open yet."))?;
+        let (handoff, state) =
+            crate::login_handoff::loopback_callback(&url).ok_or_else(|| anyhow!("This sign-in doesn't come back to its machine."))?;
+        let expires_at = progress.ends_at.unwrap_or_else(|| Utc::now() + chrono::Duration::minutes(10));
+        Ok(PeerLoginPeek { url, handoff, state: state.unwrap_or_default(), expires_at })
+    }
+
+    /// `peer.requests.login.callback`: replay the browser's redirect to the CLI waiting on this machine. Only
+    /// the page's own path (with its `state`, when it has one) is replayed.
+    pub(crate) async fn login_request_callback(&self, card: ApprovalId, path_and_query: &str) -> Result<PeerLoginCallbackResult> {
+        let peek = self.login_request_peek(card)?;
+        crate::login_handoff::check_redirect(&peek.handoff, &peek.state, path_and_query)?;
+        let answer = crate::login_handoff::replay(peek.handoff.port, path_and_query).await?;
+        if answer.status < 400 {
+            self.requests().update(card, |p| {
+                if matches!(p.phase, RequestPhase::Waiting | RequestPhase::PasteCode) {
+                    p.phase = RequestPhase::Verifying;
+                }
+            });
+        }
+        Ok(answer)
+    }
 }
 
 #[cfg(test)]
@@ -594,9 +728,10 @@ mod tests {
     #[test]
     fn cards_offer_the_ways_a_cli_supports() {
         let (eas, _) = parse(json!({"cli":"eas","reason":"build"})).unwrap();
-        assert_eq!(card_input(&eas, "build").methods, vec!["terminal"]);
+        assert_eq!(card_input(&eas, "build", None).methods, vec!["terminal"]);
         let (gh, _) = parse(json!({"cli":"gh","reason":"push"})).unwrap();
-        let input = card_input(&gh, "push");
+        let input = card_input(&gh, "push", Some(("m1".into(), "fedora".into())));
+        assert_eq!(input.machine_name.as_deref(), Some("fedora"));
         assert_eq!(input.methods, vec!["browser", "terminal"]);
         assert_eq!(input.access.as_deref(), Some("repo, read:org, workflow"));
     }

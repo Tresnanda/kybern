@@ -124,6 +124,9 @@ fn main() {
     method::<AccountsLoginHandoffCancel>(&mut methods);
     method::<PeerAccountsLoginPeek>(&mut methods);
     method::<PeerAccountsLoginCallback>(&mut methods);
+    method::<RequestsLoginHandoff>(&mut methods);
+    method::<PeerRequestsLoginPeek>(&mut methods);
+    method::<PeerRequestsLoginCallback>(&mut methods);
     method::<AccountsUpdate>(&mut methods);
     method::<AccountsSignOut>(&mut methods);
     method::<AccountsOffers>(&mut methods);
