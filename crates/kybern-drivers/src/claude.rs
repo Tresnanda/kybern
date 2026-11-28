@@ -2416,6 +2416,9 @@ fn claude_block(part: &ContentPart) -> Option<Value> {
 
 #[async_trait]
 impl AgentSession for SessionHandle {
+    fn pid(&self) -> Option<u32> {
+        self.0.child.pid()
+    }
     async fn send_subagent_message(&self, task_id: &str, message_id: &str, message: &UserMessage) -> Result<()> {
         self.0.child_inbox.lock().await.queue(task_id, message_id, child_message_context(message)?)
     }

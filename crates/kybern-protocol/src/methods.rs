@@ -4692,6 +4692,209 @@ pub struct PreviewServersListResult {
 }
 method!(PreviewServersList, "previews.servers.list", Some(Scope::OrchestrationRead), PreviewServersListParams, PreviewServersListResult);
 
+// ---- cleanup when a thread settles ----
+
+/// Why a thread counts as settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SettledReason {
+    Archived,
+    /// Idle for longer than its project's `settle_after`.
+    Idle,
+}
+
+/// How this machine tells which processes a thread started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProcessAttribution {
+    /// Every process a thread's commands start carries the thread's marker in its environment (Linux, macOS), so a
+    /// process that daemonized is still found.
+    Environment,
+    /// This system doesn't let Kybern read other processes' environments (Windows). Nothing is listed or stopped.
+    Unavailable,
+}
+
+/// One process a thread started that is still running, with the processes below it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadProcess {
+    pub pid: u32,
+    pub name: String,
+    /// The command line, at most 300 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// TCP ports it or a process below it listens on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<u16>,
+    /// Processes below it that the thread also started; they stop with it.
+    #[serde(default)]
+    pub children: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct CleanupThreadParams {
+    pub thread_id: ThreadId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadCleanup {
+    pub thread_id: ThreadId,
+    /// Set once the thread is settled: archived, or idle past its project's setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled: Option<SettledReason>,
+    pub attribution: ProcessAttribution,
+    /// Processes the thread started that still run, outermost first. The agent's own process and what stops with it
+    /// are never listed.
+    pub processes: Vec<ThreadProcess>,
+    /// The harness may run commands where Kybern can't mark them (Codex's sandbox outside Full access), so this list
+    /// can miss some.
+    #[serde(default)]
+    pub may_miss: bool,
+}
+method!(CleanupThread, "cleanup.thread", Some(Scope::OrchestrationRead), CleanupThreadParams, ThreadCleanup);
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct CleanupThreadStopParams {
+    pub thread_id: ThreadId,
+    /// Processes from `cleanup.thread` to stop, each with the processes below it. Empty: all of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pids: Vec<u32>,
+}
+
+/// A process `cleanup.thread.stop` left running, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StopSkipped {
+    pub pid: u32,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CleanupThreadStopResult {
+    pub stopped: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<StopSkipped>,
+    /// What still runs afterwards.
+    pub cleanup: ThreadCleanup,
+}
+method!(CleanupThreadStop, "cleanup.thread.stop", Some(Scope::OrchestrationOperate), CleanupThreadStopParams, CleanupThreadStopResult);
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct CleanupWorktreesParams {
+    pub project_id: ProjectId,
+}
+
+/// A linked worktree of a project. The main checkout is never listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CleanupWorktree {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The thread working in it, when one is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<ThreadId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled: Option<SettledReason>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CleanupWorktreesResult {
+    pub worktrees: Vec<CleanupWorktree>,
+}
+method!(CleanupWorktrees, "cleanup.worktrees", Some(Scope::OrchestrationRead), CleanupWorktreesParams, CleanupWorktreesResult);
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct CleanupWorktreeUsageParams {
+    pub path: String,
+    /// Measure again instead of answering from the cache.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refresh: bool,
+}
+
+/// One build output folder, relative to its worktree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BuildOutputFolder {
+    pub path: String,
+    /// Space it takes on disk.
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CleanupWorktreeUsage {
+    pub path: String,
+    /// Space the whole worktree takes on disk.
+    pub total_bytes: u64,
+    /// Space its removable build output takes: git-ignored folders the project's list names.
+    pub build_output_bytes: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<BuildOutputFolder>,
+    pub measured_at: chrono::DateTime<chrono::Utc>,
+}
+method!(
+    CleanupWorktreeUsageMethod,
+    "cleanup.worktree.usage",
+    Some(Scope::OrchestrationRead),
+    CleanupWorktreeUsageParams,
+    CleanupWorktreeUsage
+);
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct CleanupWorktreeCleanParams {
+    pub path: String,
+}
+
+/// Why "Clean build output" kept a folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CleanSkipReason {
+    /// Git tracks files inside it.
+    Tracked,
+    /// Git doesn't ignore it.
+    NotIgnored,
+    /// A running process has a file in it open, or runs from it.
+    InUse,
+    /// Kybern couldn't check which files are open, so it kept everything.
+    Unchecked,
+    /// Removing it failed part way.
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CleanSkipped {
+    pub path: String,
+    pub reason: CleanSkipReason,
+    /// The process holding it (`node (4123)`) or the error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CleanupWorktreeCleanResult {
+    pub path: String,
+    pub removed: Vec<BuildOutputFolder>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<CleanSkipped>,
+    /// How much smaller the worktree is, measured again after removing.
+    pub freed_bytes: u64,
+    /// How much free space the volume gained over the same time, when the system reports it. Other programs write
+    /// meanwhile, and hard-linked files (a pnpm store) free nothing until their last link goes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_freed_bytes: Option<u64>,
+    /// APFS snapshots (Time Machine) can keep the removed blocks in use until they expire.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub snapshots_may_hold: bool,
+    pub usage: CleanupWorktreeUsage,
+}
+method!(
+    CleanupWorktreeClean,
+    "cleanup.worktree.clean",
+    Some(Scope::OrchestrationOperate),
+    CleanupWorktreeCleanParams,
+    CleanupWorktreeCleanResult
+);
+
 /// Pushed to clients when an agent asks to show a page. Not persisted.
 pub const PREVIEW_OPEN_REQUESTED_NOTIFICATION: &str = "previews.open_requested";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -6014,6 +6217,11 @@ registry!(
     PortsList,
     PortsStop,
     PortsKeep,
+    CleanupThread,
+    CleanupThreadStop,
+    CleanupWorktrees,
+    CleanupWorktreeUsageMethod,
+    CleanupWorktreeClean,
     ClipboardSet,
     ClipboardGet,
     ClipboardStatusMethod,

@@ -323,6 +323,11 @@ expression: names
 - ports.list
 - ports.stop
 - ports.keep
+- cleanup.thread
+- cleanup.thread.stop
+- cleanup.worktrees
+- cleanup.worktree.usage
+- cleanup.worktree.clean
 - clipboard.set
 - clipboard.get
 - clipboard.status

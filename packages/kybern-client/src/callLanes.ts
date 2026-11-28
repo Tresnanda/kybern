@@ -88,6 +88,7 @@ export const SLOW_PREFIXES: readonly string[] = [
   "sessions.",
   "projects.provision",
   "login.broker.",
+  "cleanup.",
 ];
 
 /** Lists that also ask other machines when the call names one. */

@@ -2321,6 +2321,9 @@ fn skill_command(message: &UserMessage) -> Option<SkillCommand> {
 
 #[async_trait]
 impl AgentSession for Handle {
+    fn pid(&self) -> Option<u32> {
+        self.1.lock().ok()?.as_ref().map(|tree| tree.pid())
+    }
     async fn compact(&self) -> Result<()> {
         let operation = uuid::Uuid::now_v7().to_string();
         let (id, provider, model) = {

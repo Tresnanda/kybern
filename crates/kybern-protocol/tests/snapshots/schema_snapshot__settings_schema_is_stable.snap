@@ -246,6 +246,13 @@ expression: schema_for!(Settings)
     "accounts_shared": {
       "description": "Accounts across machines: the same on every machine of the network, kept in step by the\ndaemons themselves (`peer.accounts.sync`). Each daemon maps a key to its own login by email.",
       "$ref": "#/$defs/AccountsShared"
+    },
+    "thread_cleanup": {
+      "description": "What happens when a thread settles, by project id. A project that is absent keeps everything off.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/ThreadCleanupSettings"
+      }
     }
   },
   "$defs": {
@@ -947,6 +954,52 @@ expression: schema_for!(Settings)
         },
         {
           "description": "\"Never\": hidden for good.",
+          "type": "string",
+          "const": "never"
+        }
+      ]
+    },
+    "ThreadCleanupSettings": {
+      "description": "A project's cleanup when its threads settle. Everything is off by default.",
+      "type": "object",
+      "properties": {
+        "settle_after": {
+          "description": "When an idle thread settles.",
+          "$ref": "#/$defs/SettleAfter",
+          "default": "never"
+        },
+        "stop_on_settle": {
+          "description": "Stop the processes and ports a thread started once it settles.",
+          "type": "boolean",
+          "default": false
+        },
+        "clean_on_archive": {
+          "description": "Remove the build output of a thread's worktree when the thread is archived.",
+          "type": "boolean",
+          "default": false
+        },
+        "build_output_folders": {
+          "description": "Folder names \"Clean build output\" removes. Empty: [`DEFAULT_BUILD_OUTPUT_FOLDERS`]. Only folders git ignores\nare ever removed.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "SettleAfter": {
+      "description": "When an idle thread counts as settled. An archived thread is always settled; a thread whose turn just ended is\nnot, since agents often leave a dev server running on purpose.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "thirty_minutes",
+            "two_hours",
+            "one_day"
+          ]
+        },
+        {
+          "description": "Only archiving settles a thread.",
           "type": "string",
           "const": "never"
         }

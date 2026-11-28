@@ -184,6 +184,7 @@ const SLOW_PREFIXES: &[&str] = &[
     "sessions.",
     "projects.provision",
     "login.broker.",
+    "cleanup.",
 ];
 
 /// Methods that fan out to other machines when the call names one (`machine`).

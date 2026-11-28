@@ -67,6 +67,7 @@ mod self_update;
 mod session_import;
 mod settings;
 mod settings_share;
+mod settle;
 mod skill_frame;
 mod skills;
 mod state;

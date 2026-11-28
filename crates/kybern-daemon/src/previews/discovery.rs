@@ -233,6 +233,25 @@ async fn list_listeners() -> (Vec<Listener>, &'static str) {
     (common_port_listeners(), "common_ports")
 }
 
+/// TCP ports each process of this user listens on, from the system's listener table. `None` where there is no table
+/// (Windows), so a guess from common ports never names a process.
+pub async fn listening_ports() -> Option<HashMap<u32, Vec<u16>>> {
+    let (listeners, method) = list_listeners().await;
+    if method == "common_ports" {
+        return None;
+    }
+    let mut out: HashMap<u32, Vec<u16>> = HashMap::new();
+    for listener in listeners {
+        if let Some(pid) = listener.pid {
+            let ports = out.entry(pid).or_default();
+            if !ports.contains(&listener.port) {
+                ports.push(listener.port);
+            }
+        }
+    }
+    Some(out)
+}
+
 // ---- probing and caching ----
 
 /// What a probe of a candidate learned; `None` means "not a web page".
