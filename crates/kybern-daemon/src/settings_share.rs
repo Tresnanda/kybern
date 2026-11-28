@@ -326,6 +326,12 @@ pub fn check_patch(patch: &SettingsPatch) -> Result<(), RpcError> {
             return Err(invalid(format!("{path} is not a shared setting; each machine keeps its own.")));
         }
         set_shared(&mut probe, path, value).map_err(invalid)?;
+        // ACP agents are installed per machine, and daemons before `acp.agents.v1` can't read the kind.
+        if matches!(path.as_str(), "default_provider" | "title_provider") && value.as_str() == Some(ProviderKind::Acp.as_str()) {
+            return Err(invalid(
+                "An ACP agent belongs to one machine, so it can't be shared as the default. Pick it on each machine instead.",
+            ));
+        }
     }
     Ok(())
 }
@@ -636,6 +642,18 @@ mod tests {
         }
         let empty = SettingsPatch { stamp, fields: BTreeMap::new() };
         assert!(check_patch(&empty).is_err());
+    }
+
+    #[test]
+    fn an_acp_agent_is_never_shared_as_the_default() {
+        // Older daemons can't parse the `acp` kind, and an ACP agent is installed on one machine only.
+        let stamp = SettingsStamp { at: Utc::now(), lamport: 1, machine_id: "a".into() };
+        for path in ["default_provider", "title_provider"] {
+            let patch = SettingsPatch { stamp: stamp.clone(), fields: BTreeMap::from([(path.to_string(), serde_json::json!("acp"))]) };
+            assert!(check_patch(&patch).unwrap_err().message.contains("ACP agent"), "{path}");
+        }
+        let native = SettingsPatch { stamp, fields: BTreeMap::from([("default_provider".to_string(), serde_json::json!("codex"))]) };
+        assert!(check_patch(&native).is_ok());
     }
 
     #[test]
