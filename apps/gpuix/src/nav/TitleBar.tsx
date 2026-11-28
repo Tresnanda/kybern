@@ -4,6 +4,7 @@ import { isLowerLeaf, usePaneNarrower, usePaneRects } from '../split/Workspace.t
 import { GroupStrip, useThreadRecord } from '../tabs/Strip.tsx'
 import { useWindowWidth } from '../shell/layout.ts'
 import { TasksBar } from '../tasks/Header.tsx'
+import { SchedulesBar } from '../schedules/SchedulesPage.tsx'
 import { NoteEditorBar } from '../notes/EditorBar.tsx'
 import { NotesHeaderActions, NotesHeaderTitle } from '../notes/Header.tsx'
 import { useNotes } from '../notes/store.ts'
@@ -167,6 +168,7 @@ export function TitleBar({ panelOpen }: { panelOpen: boolean }) {
           {!settingsOpen && page === 'home' && <ThreadHeader />}
           {!settingsOpen && page === 'notes' && <NotesBar />}
           {!settingsOpen && page === 'tasks' && <TasksBar />}
+          {!settingsOpen && page === 'schedules' && <SchedulesBar />}
         </motion.div>
       )}
       <WindowControls side="left" />

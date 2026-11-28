@@ -692,7 +692,7 @@ export type ContentPart =
   | SystemRowPart;
 
 /** What a `system_row` part announces. */
-export type SystemRowKind = "coordinator_setup" | "coordinator_tidy_notes";
+export type SystemRowKind = "coordinator_setup" | "coordinator_tidy_notes" | "schedule";
 
 /**
  * A row Kybern itself adds to a conversation, such as "Setup started". Clients draw it as
@@ -2617,6 +2617,92 @@ export interface TaskItemsFollowupParams {
   text?: string;
   /** The full follow-up, sent or queued as is. With no run to receive it, text and references are saved as readable text; attachments are refused. */
   message?: UserMessage;
+}
+
+// ---- schedules ("schedules.*", #297) ----
+
+export const SCHEDULES_CHANGED_NOTIFICATION = "schedules.changed";
+
+export type ScheduleId = string;
+
+/** When a schedule runs. `daily`, `weekly` and `cron` are read in the schedule's `time_zone`. */
+export type ScheduleTiming =
+  | { kind: "once"; at: string }
+  | { kind: "every_hours"; hours: number; from: string }
+  | { kind: "daily"; time: string }
+  /** `days`: 0 is Sunday. */
+  | { kind: "weekly"; days: number[]; time: string }
+  /** Minute, hour, day of month, month, day of week. */
+  | { kind: "cron"; expr: string };
+
+export type ScheduleMachine =
+  | { kind: "home" }
+  | { kind: "fixed"; machine_id: string; name: string }
+  /** Any online machine with the project, the home machine first. */
+  | { kind: "any" };
+
+export type ScheduleThreadPolicy = "continue" | "new_each";
+export type ScheduleMissed = "run_once" | "skip";
+
+export interface ScheduleDraft {
+  /** Empty: the prompt's first line. */
+  name: string;
+  prompt: string;
+  project_id: ProjectId;
+  provider: ProviderInstance;
+  model?: string | null;
+  effort?: string | null;
+  permission_mode?: PermissionMode | null;
+  machine: ScheduleMachine;
+  timing: ScheduleTiming;
+  /** IANA name; empty for the home machine's zone. */
+  time_zone: string;
+  thread_policy: ScheduleThreadPolicy;
+  missed: ScheduleMissed;
+  enabled: boolean;
+}
+
+export type ScheduleRunTrigger = "scheduled" | "catch_up" | "manual";
+export type ScheduleRunOutcome = "starting" | "started" | "skipped" | "failed";
+
+export interface ScheduleRun {
+  id: string;
+  schedule_id: ScheduleId;
+  /** Absent for Run now. */
+  due_at?: string | null;
+  /** Missed due times this run stands for. */
+  occurrences: number;
+  trigger: ScheduleRunTrigger;
+  started_at: string;
+  /** Empty for the schedule's home machine. */
+  machine_id?: string;
+  machine_name: string;
+  thread_id?: ThreadId | null;
+  outcome: ScheduleRunOutcome;
+  reason?: string | null;
+}
+
+export interface Schedule extends ScheduleDraft {
+  id: ScheduleId;
+  /** Absent when paused or when a one-time schedule has run. */
+  next_run_at?: string | null;
+  /** `continue`: the kept thread. */
+  thread_id?: ThreadId | null;
+  thread_machine_id?: string;
+  last_run?: ScheduleRun | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SchedulesChangedNotification {
+  schedule?: Schedule | null;
+  deleted_id?: ScheduleId | null;
+}
+
+export interface SchedulesPreviewResult {
+  times: string[];
+  /** Why the timing isn't valid, worded for a person. */
+  error?: string | null;
 }
 
 export interface TaskItemsChangedNotification {
@@ -5219,6 +5305,14 @@ export interface Methods {
   "notes.tidy_offer": [{ project_id: ProjectId }, TidyOffer];
   "notes.tidy_snooze": [{ project_id: ProjectId }, TidyOffer];
   "notes.tidy_start": [{ project_id: ProjectId }, { thread_id: ThreadId; notes: number }];
+  "schedules.list": [{ project_id?: ProjectId | null }, { schedules: Schedule[]; time_zone: string }];
+  "schedules.get": [{ id: ScheduleId; run_limit?: number | null }, { schedule: Schedule; runs: ScheduleRun[] }];
+  "schedules.create": [ScheduleDraft, Schedule];
+  "schedules.update": [{ id: ScheduleId; draft: ScheduleDraft }, Schedule];
+  "schedules.set_enabled": [{ id: ScheduleId; enabled: boolean }, Schedule];
+  "schedules.delete": [{ id: ScheduleId }, Empty];
+  "schedules.run": [{ id: ScheduleId }, ScheduleRun];
+  "schedules.preview": [{ timing: ScheduleTiming; time_zone?: string; count?: number | null }, SchedulesPreviewResult];
   "tasks.items.list": [TaskItemsListParams, { tasks: TaskItem[]; federation?: Federation | null }];
   "tasks.items.get": [{ id?: TaskItemId | null; key?: string | null }, { task?: TaskItem | null }];
   "tasks.items.create": [TaskItemsCreateParams, TaskItem];

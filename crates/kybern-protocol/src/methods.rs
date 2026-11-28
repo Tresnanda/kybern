@@ -21,6 +21,7 @@ use crate::network::*;
 use crate::outbox::*;
 use crate::plugin_sync::*;
 use crate::provision::*;
+use crate::schedule::*;
 use crate::shared_state::*;
 use crate::skill_sync::*;
 use crate::thread_read::*;
@@ -5231,6 +5232,20 @@ pub struct NotesChangedNotification {
     pub purged_id: Option<NoteId>,
 }
 
+// ---- schedules (#297) ----
+
+method!(SchedulesList, "schedules.list", Some(Scope::OrchestrationRead), SchedulesListParams, SchedulesListResult);
+method!(SchedulesGet, "schedules.get", Some(Scope::OrchestrationRead), SchedulesGetParams, ScheduleDetail);
+method!(SchedulesCreate, "schedules.create", Some(Scope::OrchestrationOperate), ScheduleDraft, Schedule);
+method!(SchedulesUpdate, "schedules.update", Some(Scope::OrchestrationOperate), SchedulesUpdateParams, Schedule);
+method!(SchedulesSetEnabled, "schedules.set_enabled", Some(Scope::OrchestrationOperate), SchedulesSetEnabledParams, Schedule);
+method!(SchedulesDelete, "schedules.delete", Some(Scope::OrchestrationOperate), ScheduleRef, Empty);
+// Run now: one run outside the timing, recorded like the others. The next due time does not move.
+method!(SchedulesRun, "schedules.run", Some(Scope::OrchestrationOperate), ScheduleRef, ScheduleRun);
+// The next few times a timing runs, or why it is not valid; for the editor as the person types.
+method!(SchedulesPreview, "schedules.preview", Some(Scope::OrchestrationRead), SchedulesPreviewParams, SchedulesPreviewResult);
+method!(PeerSchedulesStart, "peer.schedules.start", Some(Scope::MachineDelegate), PeerSchedulesStartParams, ScheduleLaunchResult);
+
 // ---- user tasks ----
 
 /// Notification method delivered to every client that can read orchestration
@@ -6148,6 +6163,15 @@ registry!(
     PeerAccountsList,
     PeerThreadCreate,
     PeerThreadSend,
+    SchedulesList,
+    SchedulesGet,
+    SchedulesCreate,
+    SchedulesUpdate,
+    SchedulesSetEnabled,
+    SchedulesDelete,
+    SchedulesRun,
+    SchedulesPreview,
+    PeerSchedulesStart,
     ThreadsForkNote,
     ThreadsForkToMachine,
     PeerFork,

@@ -925,6 +925,7 @@ pub async fn dispatch(state: &AppState, link: &Arc<PeerLink>, method: &str, para
         | PeerGitImport::NAME
         | PeerThreadCreate::NAME
         | PeerThreadSend::NAME
+        | PeerSchedulesStart::NAME
         | PeerFork::NAME
         | PeerMovePrepare::NAME
         | PeerMoveCommit::NAME

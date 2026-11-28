@@ -655,6 +655,20 @@ async fn dispatch_part_8(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
         TaskItemsSend::NAME => ok(state.orchestrator.task_item_send(parse(params)?).await.map_err(task_err)?),
         TaskItemsSendBatch::NAME => ok(state.orchestrator.task_items_send_batch(parse(params)?).await.map_err(task_err)?),
         TaskItemsFollowup::NAME => ok(state.orchestrator.task_item_followup(parse(params)?).await.map_err(task_err)?),
+        SchedulesList::NAME => {
+            let p: SchedulesListParams = parse_or_default(params)?;
+            ok(state.orchestrator.schedules_list(p.project_id).map_err(schedule_err)?)
+        }
+        SchedulesGet::NAME => ok(state.orchestrator.schedule_detail(parse(params)?).map_err(schedule_err)?),
+        SchedulesCreate::NAME => ok(state.orchestrator.schedule_create(parse(params)?).map_err(schedule_err)?),
+        SchedulesUpdate::NAME => ok(state.orchestrator.schedule_update(parse(params)?).map_err(schedule_err)?),
+        SchedulesSetEnabled::NAME => ok(state.orchestrator.schedule_set_enabled(parse(params)?).map_err(schedule_err)?),
+        SchedulesDelete::NAME => {
+            state.orchestrator.schedule_delete(parse::<ScheduleRef>(params)?.id).map_err(schedule_err)?;
+            ok(Empty {})
+        }
+        SchedulesRun::NAME => ok(state.orchestrator.schedule_run_now(parse::<ScheduleRef>(params)?.id).await.map_err(schedule_err)?),
+        SchedulesPreview::NAME => ok(state.orchestrator.schedule_preview(parse(params)?)),
         QueueUpdate::NAME => {
             state.orchestrator.update_queued(parse(params)?).map_err(bad)?;
             ok(Empty {})
@@ -1829,6 +1843,15 @@ pub(crate) fn task_err(e: anyhow::Error) -> RpcError {
         Some(TaskError::Invalid(_)) => crate::problem::rpc_error(codes::INVALID_PARAMS, &e),
         None if e.downcast_ref::<kybern_store::NoteError>().is_some() => note_err(e),
         // Starting the agent can fail for provider reasons (unknown model, no binary).
+        None => bad(e),
+    }
+}
+
+fn schedule_err(e: anyhow::Error) -> RpcError {
+    use crate::orchestrator::ScheduleError;
+    match e.downcast_ref::<ScheduleError>() {
+        Some(ScheduleError::NotFound) => crate::problem::rpc_error(codes::NOT_FOUND, &e),
+        Some(ScheduleError::Invalid(_)) => crate::problem::rpc_error(codes::INVALID_PARAMS, &e),
         None => bad(e),
     }
 }

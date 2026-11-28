@@ -65,6 +65,9 @@ fn main() {
     add::<NotesChangedNotification>(&mut types, "NotesChangedNotification");
     add::<TaskItem>(&mut types, "TaskItem");
     add::<TaskItemsChangedNotification>(&mut types, "TaskItemsChangedNotification");
+    add::<Schedule>(&mut types, "Schedule");
+    add::<ScheduleRun>(&mut types, "ScheduleRun");
+    add::<SchedulesChangedNotification>(&mut types, "SchedulesChangedNotification");
     add::<ProjectsChangedNotification>(&mut types, "ProjectsChangedNotification");
     add::<AppUpdateRequestedNotification>(&mut types, "AppUpdateRequestedNotification");
     add::<Space>(&mut types, "Space");
@@ -362,6 +365,15 @@ fn main() {
     method::<PeerGitImport>(&mut methods);
     method::<PeerThreadCreate>(&mut methods);
     method::<PeerThreadSend>(&mut methods);
+    method::<SchedulesList>(&mut methods);
+    method::<SchedulesGet>(&mut methods);
+    method::<SchedulesCreate>(&mut methods);
+    method::<SchedulesUpdate>(&mut methods);
+    method::<SchedulesSetEnabled>(&mut methods);
+    method::<SchedulesDelete>(&mut methods);
+    method::<SchedulesRun>(&mut methods);
+    method::<SchedulesPreview>(&mut methods);
+    method::<PeerSchedulesStart>(&mut methods);
     method::<ThreadsForkNote>(&mut methods);
     method::<ThreadsForkToMachine>(&mut methods);
     method::<PeerFork>(&mut methods);

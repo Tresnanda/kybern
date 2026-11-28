@@ -12,6 +12,7 @@ mod outbox;
 mod plugin_sync;
 mod render;
 mod requests;
+mod schedules;
 mod skill_sync;
 mod spaces;
 mod utilities;
@@ -347,6 +348,11 @@ enum Cmd {
     Continue(continue_on::ContinueArgs),
     /// Give up a move that could not be confirmed, so the thread is yours again.
     ContinueAbandon(continue_on::ContinueAbandonArgs),
+    /// Prompts the daemon runs on a timer, on the harness and machine you choose.
+    Schedules {
+        #[command(subcommand)]
+        cmd: schedules::SchedulesCmd,
+    },
     /// Work waiting for machines that are offline.
     Outbox {
         #[command(subcommand)]
@@ -2210,6 +2216,7 @@ pub async fn run() -> Result<()> {
         Cmd::Continue(args) => continue_on::run(&client, args, json).await?,
         Cmd::ContinueAbandon(args) => continue_on::abandon(&client, args, json).await?,
         Cmd::Outbox { cmd } => outbox::run(&client, cmd, json).await?,
+        Cmd::Schedules { cmd } => schedules::run(&client, cmd, json).await?,
         Cmd::Threads { project, archived, since_seq, settled_limit, settled_offset } => {
             let project_id = match project {
                 Some(p) => Some(resolve_project(&client, &p, false).await?),
