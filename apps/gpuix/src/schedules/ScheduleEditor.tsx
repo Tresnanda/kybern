@@ -27,7 +27,6 @@ import { Segmented } from '../kit/Segmented.tsx'
 import { TextField } from '../kit/Field.tsx'
 import { TextArea } from '../kit/TextArea.tsx'
 import { NumberField } from '../kit/NumberField.tsx'
-import { TimePicker } from '../kit/TimePicker.tsx'
 import { InspectorRow } from '../kit/Inspector.tsx'
 import { problemLine } from '../problems/describe.ts'
 import { openThread } from '../nav/history.ts'
@@ -337,7 +336,7 @@ function TimingControls({ timing, invalid, onChange }: { timing: ScheduleTiming;
       return (
         <>
           <DateField value={parts.date} onCommit={(date) => set(date, parts.time)} />
-          <TimePicker testId="schedule-time" value={parts.time} onChange={(time) => set(parts.date, time)} />
+          <TimeField value={parts.time} onCommit={(time) => set(parts.date, time)} />
         </>
       )
     }
@@ -349,7 +348,7 @@ function TimingControls({ timing, invalid, onChange }: { timing: ScheduleTiming;
         </>
       )
     case 'daily':
-      return <TimePicker testId="schedule-time" value={timing.time} onChange={(time) => onChange({ ...timing, time })} />
+      return <TimeField value={timing.time} onCommit={(time) => onChange({ ...timing, time })} />
     case 'weekly':
       return (
         <>
@@ -362,6 +361,7 @@ function TimingControls({ timing, invalid, onChange }: { timing: ScheduleTiming;
                   testId={`schedule-day-${day}`}
                   square
                   neutral
+                  chevron={false}
                   selected={on}
                   label={DAY_NAMES[day]}
                   onClick={() => {
@@ -374,7 +374,7 @@ function TimingControls({ timing, invalid, onChange }: { timing: ScheduleTiming;
               )
             })}
           </div>
-          <TimePicker testId="schedule-time" value={timing.time} onChange={(time) => onChange({ ...timing, time })} />
+          <TimeField value={timing.time} onCommit={(time) => onChange({ ...timing, time })} />
         </>
       )
     case 'cron':
@@ -391,6 +391,32 @@ function TimingControls({ timing, invalid, onChange }: { timing: ScheduleTiming;
         />
       )
   }
+}
+
+/** 24-hour `HH:MM`, committed when it parses. */
+function TimeField({ value, onCommit }: { value: string; onCommit: (time: string) => void }) {
+  const [text, setText] = useState(value)
+  useEffect(() => setText(value), [value])
+  const parse = (next: string) => {
+    const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(next.trim())
+    return match ? `${match[1]!.padStart(2, '0')}:${match[2]}` : null
+  }
+  return (
+    <TextField
+      testId="schedule-time"
+      label="Time"
+      mono
+      width={80}
+      invalid={!parse(text)}
+      placeholder="09:00"
+      value={text}
+      onChange={(next) => {
+        setText(next)
+        const time = parse(next)
+        if (time) onCommit(time)
+      }}
+    />
+  )
 }
 
 /** `YYYY-MM-DD`, committed when it parses. */
@@ -476,7 +502,7 @@ function PastRuns({ schedule }: { schedule: Schedule }) {
         <Label color={t.text} size={13} lineHeight={19.5} weight={600}>Past runs</Label>
       </div>
       {error && <Label color={t.red} size={12}>{error}</Label>}
-      {runs && runs.length === 0 && <Label color={t.textSecondary} size={13} lineHeight={19.5}>{schedule.next_run_at ? `The first run is ${whenLabel(schedule.next_run_at).toLowerCase()}.` : 'No runs yet.'}</Label>}
+      {runs && runs.length === 0 && <Label color={t.textSecondary} size={13} lineHeight={19.5}>{schedule.next_run_at && schedule.enabled ? `No runs yet. Next: ${whenLabel(schedule.next_run_at)}` : 'No runs yet.'}</Label>}
       {runs?.map((run) => (
         <div key={run.id} testId={`schedule-run-${run.id}`} style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 40, paddingTop: 6, paddingBottom: 6 }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 1, flexGrow: 1, minWidth: 0 }}>
