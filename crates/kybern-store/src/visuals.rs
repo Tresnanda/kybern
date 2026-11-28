@@ -121,10 +121,19 @@ mod tests {
         let (store, project, thread) = fixture();
         let turn = Uuid::now_v7();
         let started = store
-            .event_append(thread, Some(turn), EventPayload::ToolCallStarted {
-                call: ToolCall { id: "toolu_1".into(), name: "mcp__weather__show".into(), input: serde_json::json!({}), parent_id: None },
-                origin: EventOrigin::Root,
-            })
+            .event_append(
+                thread,
+                Some(turn),
+                EventPayload::ToolCallStarted {
+                    call: ToolCall {
+                        id: "toolu_1".into(),
+                        name: "mcp__weather__show".into(),
+                        input: serde_json::json!({}),
+                        parent_id: None,
+                    },
+                    origin: EventOrigin::Root,
+                },
+            )
             .unwrap();
         let app = McpApp {
             id: Uuid::now_v7(),
@@ -159,7 +168,15 @@ mod tests {
                 c.execute("INSERT INTO projects(id,name,path,is_git,created_at,updated_at) VALUES(?1,'Apps','/scratch',0,'2026-11-29T00:00:00Z','2026-11-29T00:00:00Z')", [project.to_string()])?;
                 c.execute("INSERT INTO threads(id,project_id,title,provider_kind,provider_instance,permission_mode,status,cwd,created_at,updated_at) VALUES(?1,?2,'Apps','claude_code','default','supervised','idle','/scratch','2026-11-29T00:00:00Z','2026-11-29T00:00:00Z')",params![thread.to_string(),project.to_string()])?; Ok(())
             }).unwrap();
-            let app = McpApp { id: Uuid::now_v7(), server: "s".into(), tool: "t".into(), resource_uri: "ui://s/t".into(), csp: None, permissions: None, prefers_border: None };
+            let app = McpApp {
+                id: Uuid::now_v7(),
+                server: "s".into(),
+                tool: "t".into(),
+                resource_uri: "ui://s/t".into(),
+                csp: None,
+                permissions: None,
+                prefers_border: None,
+            };
             store.mcp_app_attach(thread, "call", &app, "<p>kept</p>").unwrap();
             (thread, app)
         };

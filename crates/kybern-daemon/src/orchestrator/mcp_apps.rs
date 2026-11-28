@@ -16,7 +16,15 @@ pub(crate) const SESSION_STOPPED: &str = "The agent's session has ended. Send a 
 impl Orchestrator {
     /// Read the app's document through the session that ran the tool and keep it with the thread. A failed or slow read
     /// leaves the plain tool row.
-    pub(super) fn capture_mcp_app(&self, thread_id: ThreadId, live: Arc<LiveSession>, tool_call_id: String, server: String, tool: String, resource_uri: String) {
+    pub(super) fn capture_mcp_app(
+        &self,
+        thread_id: ThreadId,
+        live: Arc<LiveSession>,
+        tool_call_id: String,
+        server: String,
+        tool: String,
+        resource_uri: String,
+    ) {
         if self.subagent_holds_call(thread_id, &tool_call_id) {
             return;
         }
@@ -61,13 +69,23 @@ impl Orchestrator {
     }
 
     async fn mcp_app_find_tool(app: &McpApp, live: &LiveSession, name: &str) -> Result<Option<Value>> {
-        let tools = tokio::time::timeout(REQUEST_TIMEOUT, live.session.mcp_app_tools(&app.server)).await.map_err(|_| anyhow!("The app's server didn't answer."))??;
+        let tools = tokio::time::timeout(REQUEST_TIMEOUT, live.session.mcp_app_tools(&app.server))
+            .await
+            .map_err(|_| anyhow!("The app's server didn't answer."))??;
         Ok(tools.into_iter().find(|tool| tool.get("name").and_then(Value::as_str) == Some(name)))
     }
 
     pub(crate) fn mcp_app_frame(&self, params: methods::McpAppFrameParams) -> Result<methods::ArtifactPreviewResult> {
-        let app = self.inner.store.mcp_app_for_call(params.thread_id, &params.tool_call_id)?.ok_or_else(|| anyhow!("This tool call has no app."))?;
-        let stored = self.inner.store.visual_read(params.thread_id, app.id)?.ok_or_else(|| anyhow!("This app's page is no longer in this thread."))?;
+        let app = self
+            .inner
+            .store
+            .mcp_app_for_call(params.thread_id, &params.tool_call_id)?
+            .ok_or_else(|| anyhow!("This tool call has no app."))?;
+        let stored = self
+            .inner
+            .store
+            .visual_read(params.thread_id, app.id)?
+            .ok_or_else(|| anyhow!("This app's page is no longer in this thread."))?;
         crate::visuals::issue_document(params.thread_id, crate::mcp_apps::served_document(&stored), crate::mcp_apps::frame_policy(&app))
     }
 
@@ -78,7 +96,11 @@ impl Orchestrator {
         Ok(methods::McpAppToolInfo {
             callable: tool.is_some() && kybern_drivers::mcp_apps::tool_callable_by_app(&meta),
             read_only: tool.as_ref().and_then(|tool| tool.pointer("/annotations/readOnlyHint")).and_then(Value::as_bool) == Some(true),
-            title: tool.as_ref().and_then(|tool| tool.pointer("/annotations/title").or_else(|| tool.get("title"))).and_then(Value::as_str).map(str::to_owned),
+            title: tool
+                .as_ref()
+                .and_then(|tool| tool.pointer("/annotations/title").or_else(|| tool.get("title")))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             tool,
         })
     }
@@ -109,8 +131,18 @@ impl Orchestrator {
     }
 
     pub(crate) fn mcp_app_context(&self, params: methods::McpAppContextParams) -> Result<()> {
-        let app = self.inner.store.mcp_app_for_call(params.thread_id, &params.tool_call_id)?.ok_or_else(|| anyhow!("This tool call has no app."))?;
-        crate::mcp_apps::set_context(params.thread_id, &params.tool_call_id, &app, params.content.as_deref(), params.structured_content.as_ref())
+        let app = self
+            .inner
+            .store
+            .mcp_app_for_call(params.thread_id, &params.tool_call_id)?
+            .ok_or_else(|| anyhow!("This tool call has no app."))?;
+        crate::mcp_apps::set_context(
+            params.thread_id,
+            &params.tool_call_id,
+            &app,
+            params.content.as_deref(),
+            params.structured_content.as_ref(),
+        )
     }
 }
 

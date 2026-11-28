@@ -70,18 +70,22 @@ fn claude_prefix_overlaps(servers: &[Value], server: &str) -> bool {
 /// The connected server and tool behind Claude's `mcp__server__tool` name in an `mcp_status` reply (`mcpServers`).
 /// An ambiguous name matches nothing, so a plain tool row is shown.
 pub(crate) fn find_claude_tool(servers: &[Value], tool_name: &str) -> Option<(String, Value)> {
-    let mut matches = servers.iter().filter(|status| status.get("status").and_then(Value::as_str) == Some("connected")).flat_map(|status| {
-        let server = status.get("name").and_then(Value::as_str).unwrap_or_default();
-        let prefix = claude_tool_prefix(server);
-        let tools = status.get("tools").and_then(Value::as_array).cloned().unwrap_or_default();
-        tools
-            .into_iter()
-            .filter(move |tool| {
-                tool_name.starts_with(&prefix)
-                    && tool.get("name").and_then(Value::as_str).is_some_and(|name| format!("{prefix}{}", claude_name_part(name)) == tool_name)
-            })
-            .map(move |tool| (server.to_owned(), tool))
-    });
+    let mut matches =
+        servers.iter().filter(|status| status.get("status").and_then(Value::as_str) == Some("connected")).flat_map(|status| {
+            let server = status.get("name").and_then(Value::as_str).unwrap_or_default();
+            let prefix = claude_tool_prefix(server);
+            let tools = status.get("tools").and_then(Value::as_array).cloned().unwrap_or_default();
+            tools
+                .into_iter()
+                .filter(move |tool| {
+                    tool_name.starts_with(&prefix)
+                        && tool
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .is_some_and(|name| format!("{prefix}{}", claude_name_part(name)) == tool_name)
+                })
+                .map(move |tool| (server.to_owned(), tool))
+        });
     let first = matches.next()?;
     (matches.next().is_none() && !claude_prefix_overlaps(servers, &first.0)).then_some(first)
 }
@@ -103,7 +107,8 @@ pub(crate) fn claude_tool_for_apps(tool: &Value) -> Value {
             hints.insert(to.into(), value.clone());
         }
     }
-    let mut out = json!({ "name": tool.get("name").cloned().unwrap_or(Value::Null), "inputSchema": { "type": "object" }, "annotations": hints });
+    let mut out =
+        json!({ "name": tool.get("name").cloned().unwrap_or(Value::Null), "inputSchema": { "type": "object" }, "annotations": hints });
     for key in ["description", "_meta", "title"] {
         if let Some(value) = tool.get(key) {
             out[key] = value.clone();
@@ -210,7 +215,10 @@ mod tests {
 
     #[test]
     fn codex_items_name_their_app_in_any_of_three_fields() {
-        assert_eq!(codex_resource_uri(&json!({"mcpAppUi":{"resourceUri":"ui://a/b","preferredModelDisplayMode":"inline"}})).as_deref(), Some("ui://a/b"));
+        assert_eq!(
+            codex_resource_uri(&json!({"mcpAppUi":{"resourceUri":"ui://a/b","preferredModelDisplayMode":"inline"}})).as_deref(),
+            Some("ui://a/b")
+        );
         assert_eq!(codex_resource_uri(&json!({"mcpAppResourceUri":"ui://legacy"})).as_deref(), Some("ui://legacy"));
         assert_eq!(codex_resource_uri(&json!({"appContext":{"resourceUri":"ui://older"}})).as_deref(), Some("ui://older"));
         assert_eq!(codex_resource_uri(&json!({"mcpAppUi":{"resourceUri":"https://not-an-app"}})), None);

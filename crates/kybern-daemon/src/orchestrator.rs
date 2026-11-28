@@ -814,10 +814,11 @@ impl Orchestrator {
             self.provider_message(message, live)
         };
         // A skill from another agent's folder travels as its text (#219); the agent's own skills keep their native form.
-        let copy = match crate::skill_frame::expand(&copy, thread.provider.kind, &crate::network::skill_sync::SkillHomes::default().resolve()) {
-            Some(framed) => std::borrow::Cow::Owned(framed),
-            None => copy,
-        };
+        let copy =
+            match crate::skill_frame::expand(&copy, thread.provider.kind, &crate::network::skill_sync::SkillHomes::default().resolve()) {
+                Some(framed) => std::borrow::Cow::Owned(framed),
+                None => copy,
+            };
         // What the thread's MCP Apps told the agent since its last message (`ui/update-model-context`).
         match crate::mcp_apps::take_context(thread.id) {
             Some(context) => {

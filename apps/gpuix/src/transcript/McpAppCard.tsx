@@ -19,6 +19,7 @@ import { callThread, useApp } from '../state.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { Button } from '../kit/Button.tsx'
 import { Spinner } from '../kit/Spinner.tsx'
+import { ProblemState } from '../kit/Problem.tsx'
 import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../kit/AlertDialog.tsx'
 import { glyph, Icon } from '../icons.tsx'
 import { webHost } from '../native/webview.ts'
@@ -30,7 +31,7 @@ import { useNav } from '../nav/store.ts'
 import { observeElementBounds } from '../native/layout.ts'
 import { webDocumentEnter } from '../motion/kit.tsx'
 import { hydrateToolOutput } from './store.ts'
-import { claimDoc, docState, dropDoc, listenDoc, liveSlot, markDocReady, mcpDocId, subscribeDocs, themeDoc } from './visualDocs.ts'
+import { claimDoc, docState, dropDoc, listenDoc, liveSlot, markDocReady, mcpDocId, reloadDoc, subscribeDocs, themeDoc } from './visualDocs.ts'
 import { figureTheme, VisualSlot } from './Visual.tsx'
 import { visualMode } from './visualFallback.ts'
 
@@ -160,7 +161,7 @@ export const McpAppCard = memo(function McpAppCard({ block, threadId }: { block:
     claimDoc(threadId, app.id, 'inline', live.current.theme, { kind: 'mcp', toolCallId: block.call.id, allow: mcpAppAllowAttribute(app) })
     if (wasReady) webDocumentEnter(id, webHost.present)
     // An app that never reports a size (an error before its first layout) still shows after a moment.
-    const fallback = setTimeout(() => markDocReady(id), 1500)
+    const fallback = setTimeout(() => { if (!docState(id)?.error) markDocReady(id) }, 1500)
     const stop = listenDoc(id, message => {
       if (message.kind === 'mcp') { pressed.current = message.pressed; made.receive(message.message); return }
       if (message.kind === 'navigated') { made.dispose(); setStopped('navigated'); return }
@@ -189,7 +190,10 @@ export const McpAppCard = memo(function McpAppCard({ block, threadId }: { block:
       style={{ position: 'relative', display: 'flex', flexDirection: 'column', height: stopped ? 'auto' : height, overflow: 'hidden', borderRadius: border ? 10 : 4,
         ...(border ? { borderWidth: 1, borderColor: t.border } : {}) }}>
       {stopped ? <StoppedApp server={app.server} reason={stopped} onShow={reopen} /> : <>
-        {!ready && <div style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+        {failed && <div style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <ProblemState testId="mcp-app-error" title={`Couldn’t open the ${app.server} app`} body="Reload the app to try again." primary={{ label: 'Reload', onClick: () => reloadDoc(id) }} detail={docState(id)?.error} />
+        </div>}
+        {!ready && !failed && <div style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
           {LIVE ? <><Spinner size={12} color={t.textTertiary} /><Label color={t.textTertiary} size={12}>Opening app…</Label></>
             : <Label color={t.textSecondary} size={13} style={{ textAlign: 'center', maxWidth: 360 }}>Apps need Kybern’s built-in web view, which isn’t available on this computer.</Label>}
         </div>}

@@ -2231,7 +2231,8 @@ impl CodexSession {
                             crate::mcp_apps::codex_resource_uri(item),
                         )
                     {
-                        self.emit(DriverEvent::McpAppFound { tool_call_id: id, server: server.into(), tool: tool.into(), resource_uri }).await;
+                        self.emit(DriverEvent::McpAppFound { tool_call_id: id, server: server.into(), tool: tool.into(), resource_uri })
+                            .await;
                     }
                 }
             }
@@ -2532,9 +2533,14 @@ fn input_items(message: &UserMessage) -> Vec<Value> {
 impl AgentSession for Handle {
     async fn mcp_app_tools(&self, server: &str) -> Result<Vec<Value>> {
         let thread_id = self.0.state.lock().await.thread_id.clone().ok_or_else(|| DriverError::Protocol("no Codex thread".into()))?;
-        let response =
-            self.0.call("mcpServerStatus/list", json!({ "threadId": thread_id, "serverName": server, "detail": "toolsAndAuthOnly" })).await?;
-        let entry = response.get("data").and_then(Value::as_array).and_then(|data| data.iter().find(|entry| entry.get("name").and_then(Value::as_str) == Some(server)));
+        let response = self
+            .0
+            .call("mcpServerStatus/list", json!({ "threadId": thread_id, "serverName": server, "detail": "toolsAndAuthOnly" }))
+            .await?;
+        let entry = response
+            .get("data")
+            .and_then(Value::as_array)
+            .and_then(|data| data.iter().find(|entry| entry.get("name").and_then(Value::as_str) == Some(server)));
         Ok(match entry.and_then(|entry| entry.get("tools")) {
             Some(Value::Object(tools)) => tools.values().cloned().collect(),
             Some(Value::Array(tools)) => tools.clone(),
@@ -2543,8 +2549,10 @@ impl AgentSession for Handle {
     }
     async fn mcp_app_call(&self, server: &str, tool: &str, arguments: Value) -> Result<Value> {
         let thread_id = self.0.state.lock().await.thread_id.clone().ok_or_else(|| DriverError::Protocol("no Codex thread".into()))?;
-        let response =
-            self.0.call("mcpServer/tool/call", json!({ "threadId": thread_id, "server": server, "tool": tool, "arguments": arguments })).await?;
+        let response = self
+            .0
+            .call("mcpServer/tool/call", json!({ "threadId": thread_id, "server": server, "tool": tool, "arguments": arguments }))
+            .await?;
         Ok(crate::mcp_apps::call_tool_result(&response))
     }
     async fn mcp_app_read(&self, server: &str, uri: &str) -> Result<Value> {

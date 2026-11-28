@@ -204,7 +204,13 @@ fn notes() -> &'static Mutex<HashMap<ThreadId, Vec<Note>>> {
 }
 
 /// The app's latest context replaces its previous one; empty content clears it.
-pub(crate) fn set_context(thread_id: ThreadId, tool_call_id: &str, app: &McpApp, content: Option<&[Value]>, structured: Option<&Value>) -> Result<()> {
+pub(crate) fn set_context(
+    thread_id: ThreadId,
+    tool_call_id: &str,
+    app: &McpApp,
+    content: Option<&[Value]>,
+    structured: Option<&Value>,
+) -> Result<()> {
     let mut texts = Vec::new();
     for block in content.unwrap_or_default() {
         match (block.get("type").and_then(Value::as_str), block.get("text").and_then(Value::as_str)) {
@@ -304,11 +310,18 @@ mod tests {
         let policy = served.find("Content-Security-Policy").unwrap();
         assert!(policy < served.find("<script>").unwrap(), "the policy applies to the bootstraps too");
         assert!(served.find(DOCUMENT_MESSAGE).unwrap() < served.find("x()").unwrap(), "the bridge port is the first script");
-        assert!(snapshot("c", "show", "ui://c/none", &json!({"contents":[{"uri":"ui://c/none","mimeType":"text/html","text":"<p>x</p>"}]})).unwrap().is_none());
+        assert!(
+            snapshot("c", "show", "ui://c/none", &json!({"contents":[{"uri":"ui://c/none","mimeType":"text/html","text":"<p>x</p>"}]}))
+                .unwrap()
+                .is_none()
+        );
         let huge = json!({"contents":[{"mimeType":"text/html;profile=mcp-app","text":"x".repeat(MAX_HTML_BYTES + 1)}]});
         assert!(snapshot("c", "show", "ui://c/app", &huge).is_err());
         assert!(snapshot("c", "show", "https://c/app", &read).is_err());
-        let bare = snapshot("c", "show", "ui://c/app", &json!({"contents":[{"mimeType":"text/html;profile=mcp-app","text":"<p>hi</p>"}]})).unwrap().unwrap().1;
+        let bare = snapshot("c", "show", "ui://c/app", &json!({"contents":[{"mimeType":"text/html;profile=mcp-app","text":"<p>hi</p>"}]}))
+            .unwrap()
+            .unwrap()
+            .1;
         assert!(bare.starts_with("<!doctype html><meta http-equiv=\"Content-Security-Policy\""));
     }
 

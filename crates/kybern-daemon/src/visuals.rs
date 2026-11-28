@@ -639,10 +639,10 @@ mod tests {
     async fn frames_are_one_use_opaque_and_revoke_is_thread_scoped() {
         let thread = uuid::Uuid::new_v4();
         let ticket = uuid::Uuid::new_v4().to_string();
-        tickets()
-            .lock()
-            .unwrap()
-            .insert(ticket.clone(), Ticket { created: Instant::now(), thread, html: "<button>Interactive</button>".into(), policy: POLICY.into() });
+        tickets().lock().unwrap().insert(
+            ticket.clone(),
+            Ticket { created: Instant::now(), thread, html: "<button>Interactive</button>".into(), policy: POLICY.into() },
+        );
         revoke(HtmlRevokeParams { thread_id: uuid::Uuid::new_v4(), ticket: ticket.clone() });
         let response = serve(Path(ticket.clone())).await;
         assert_eq!(response.status(), StatusCode::OK);

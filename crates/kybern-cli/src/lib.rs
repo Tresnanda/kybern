@@ -2936,16 +2936,22 @@ pub async fn run() -> Result<()> {
                 print_json(&client.call::<McpAppFrame>(McpAppFrameParams { thread_id: thread.parse()?, tool_call_id: tool_call }).await?)?;
             }
             McpAppsCmd::Tool { thread, tool_call, name } => {
-                print_json(&client.call::<McpAppTool>(McpAppToolParams { thread_id: thread.parse()?, tool_call_id: tool_call, name }).await?)?;
+                print_json(
+                    &client.call::<McpAppTool>(McpAppToolParams { thread_id: thread.parse()?, tool_call_id: tool_call, name }).await?,
+                )?;
             }
             McpAppsCmd::Call { thread, tool_call, name, arguments } => {
                 let arguments = serde_json::from_str(&arguments)?;
                 print_json(
-                    &client.call::<McpAppCall>(McpAppCallParams { thread_id: thread.parse()?, tool_call_id: tool_call, name, arguments }).await?,
+                    &client
+                        .call::<McpAppCall>(McpAppCallParams { thread_id: thread.parse()?, tool_call_id: tool_call, name, arguments })
+                        .await?,
                 )?;
             }
             McpAppsCmd::Read { thread, tool_call, uri } => {
-                print_json(&client.call::<McpAppRead>(McpAppReadParams { thread_id: thread.parse()?, tool_call_id: tool_call, uri }).await?)?;
+                print_json(
+                    &client.call::<McpAppRead>(McpAppReadParams { thread_id: thread.parse()?, tool_call_id: tool_call, uri }).await?,
+                )?;
             }
         },
         Cmd::Artifacts { cmd } => match cmd {
