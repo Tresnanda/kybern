@@ -18,6 +18,7 @@ use std::time::Duration;
 pub const THREAD_MARKER: &str = "KYBERN_THREAD_ID";
 
 /// How long a stopped process gets to exit after SIGTERM before it is killed.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
 
 /// One process of this user, as the process table shows it.
@@ -135,6 +136,7 @@ pub fn own_lineage(procs: &[Proc]) -> HashSet<u32> {
 }
 
 /// The marker's value in a NUL-separated environment block.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 pub fn marker_in(environ: &[u8]) -> Option<String> {
     let prefix = format!("{THREAD_MARKER}=");
     environ
@@ -196,6 +198,7 @@ pub fn snapshot() -> Option<Vec<Proc>> {
 }
 
 /// The start time of `pid` now, or `None` when it no longer runs (or is a zombie waiting for its parent).
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 pub fn start_of(pid: u32) -> Option<u64> {
     #[cfg(target_os = "linux")]
     {
