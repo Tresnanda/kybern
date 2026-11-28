@@ -3,6 +3,7 @@
 // Contract: the doc comments on `LOGIN_REQUEST_TOOL`, `PROMPT_REQUEST_TOOL`, `PERMISSION_REQUEST_TOOL`, `QuestionDeadline` and
 // `RequestProgress` in `types.ts`. A secret never passes through here; records show the command, never a value.
 import { DAEMON_RESTARTED, questionsFor } from "./userInput.ts"
+import { describeProblem, LOGIN_REQUEST_SUBJECT, type ProblemView } from "./problems.ts"
 import {
   CURSOR_QUESTION_TOOL,
   LOGIN_REQUEST_TOOL,
@@ -47,6 +48,9 @@ export function loginRequestInput(approval: Approvalish): LoginRequestInput | nu
     command: text(input.command),
     methods: methods.length ? methods : ["browser", "terminal"],
     custom: input.custom === true,
+    verify: maybe(input.verify),
+    machine_id: maybe(input.machine_id),
+    machine_name: maybe(input.machine_name),
   }
 }
 
@@ -199,7 +203,59 @@ export function wrongAnswerError(input: Pick<PromptRequestInput, "purpose" | "co
   return `That password didn't work. sudo allows ${left} more ${left === 1 ? "try" : "tries"}.`
 }
 
-export const loginTitle = (input: Pick<LoginRequestInput, "service">) => `Sign in to ${input.service} to continue`
+/**
+ * Where a sign-in card signs a CLI in, as the person reads it. `here` is the client's own phrase for its own computer ("this
+ * Mac", "this computer"); `remote` is the name of the agent's machine when it isn't the one the person is at (null when it is,
+ * or when the client can't tell).
+ */
+export interface LoginWhere {
+  here: string
+  remote: string | null
+}
+
+/** "Sign in to Cloudflare on fedora" on another machine's thread; "Sign in to Cloudflare to continue" on this one. */
+export const loginTitle = (input: Pick<LoginRequestInput, "service">, remote?: string | null) =>
+  remote ? `Sign in to ${input.service} on ${remote}` : `Sign in to ${input.service} to continue`
+
+/** The Signs in line, naming the machine that gets signed in. Older daemons' own line ("… for this Mac, …") is reworded. */
+export function loginSignsIn(input: Pick<LoginRequestInput, "cli" | "signs_in" | "custom" | "verify">, where: LoginWhere): string {
+  const machine = where.remote ?? where.here
+  if (input.custom) {
+    if (input.verify) return `\`${input.cli}\` on ${machine}. Kybern checks with \`${input.verify}\``
+    return input.signs_in.replace(/ for this Mac/, ` on ${machine}`)
+  }
+  return `\`${input.cli}\` on ${machine}, so your terminal${where.remote ? " there" : ""} uses it too`
+}
+
+/** Why the card asks for the address the page ended on: the page returns to the agent's machine, which the browser can't reach. */
+export function loginCallbackWhy(callback: { port: number }, where: LoginWhere & { remote: string }, busy = false): string {
+  return busy
+    ? `Port ${callback.port} is in use on ${where.here}, so the page can't hand the sign-in back to ${where.remote}.`
+    : `The page ends at localhost:${callback.port} on ${where.remote}, which ${where.here} can't reach.`
+}
+
+/**
+ * What went wrong on a sign-in card, worded for the card: the daemon's `problem` (or, from an older daemon, its `error`
+ * sentence) as a headline, one sentence, Try again and the CLI's own words behind Show details. Null when nothing failed.
+ */
+export function loginFailure(progress: Pick<RequestProgress, "problem" | "error"> | null | undefined, service: string): ProblemView | null {
+  if (!progress?.problem && !progress?.error) return null
+  const problem = progress.problem ?? {
+    kind: "internal" as const,
+    subject: LOGIN_REQUEST_SUBJECT,
+    title: "The sign-in didn't finish",
+    hint: progress.error ?? "",
+    action: { id: "retry", label: "Try again" },
+    retryable: true,
+  }
+  const error = Object.assign(new Error(problem.hint ?? ""), { data: { problem: { ...problem, subject: LOGIN_REQUEST_SUBJECT } } })
+  const view = describeProblem(error, { action: `sign in to ${service}` })
+  // The hint is the body; only the CLI's own words go behind Show details.
+  return { ...view, detail: problem.detail ?? "" }
+}
+
+/** The field's placeholder: the start of the address the page ends on. */
+export const loginCallbackPlaceholder = (callback: { port: number }) => `http://localhost:${callback.port}/…`
 export const loginDoneTitle = (service: string, account?: string | null) => (account ? `Signed in to ${service} as ${account}` : `Signed in to ${service}`)
 
 /** The status line while Kybern waits for the sign-in to finish. */

@@ -84,6 +84,7 @@ async fn dispatch_part_1(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
                     features.push(kybern_protocol::features::ANTIGRAVITY_ACCOUNTS_V1.to_string());
                     features.push(kybern_protocol::features::ACCOUNTS_SHARED_V1.to_string());
                     features.push(kybern_protocol::features::SESSION_CLEAR_V1.to_string());
+                    features.push(kybern_protocol::features::ACCOUNT_WAIT_CONTINUE_V1.to_string());
                     features
                 },
             };
@@ -224,6 +225,7 @@ async fn dispatch_part_3(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
         }
         AccountsLoginFinish::NAME => ok(state.account_logins.finish(state, parse(params)?).await.map_err(bad)?),
         AccountsLoginHandoff::NAME => ok(crate::login_handoff::start(state, parse(params)?).await?),
+        RequestsLoginHandoff::NAME => ok(crate::login_handoff::start_request(state, parse(params)?).await?),
         AccountsLoginHandoffCancel::NAME => {
             let p: AccountLoginHandoffCancelParams = parse(params)?;
             crate::login_handoff::cancel(&p.login_id).await;
@@ -680,6 +682,11 @@ async fn dispatch_part_8(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
             let p: ThreadsInterruptParams = parse(params)?;
             state.orchestrator.clear_session(p.thread_id).await.map_err(bad)?;
             ok(Empty {})
+        }
+        ThreadsAccountWaitContinue::NAME => {
+            let p: ThreadsInterruptParams = parse(params)?;
+            let continued = state.orchestrator.continue_account_wait_now(p.thread_id).await.map_err(provider_err)?;
+            ok(ThreadsAccountWaitContinueResult { continued })
         }
         ThreadMessagesList::NAME => {
             let p: ThreadMessagesListParams = parse(params)?;

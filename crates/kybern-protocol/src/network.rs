@@ -98,6 +98,9 @@ pub mod features {
     /// `key` and `terminal`, a signed-out terminal login can be signed in, and `accounts.offers` answers.
     /// A daemon feature, not a network one, so it is not part of [`ALL`].
     pub const ACCOUNTS_SHARED_V1: &str = "accounts.shared.v1";
+    /// `threads.account_wait.continue`: a thread waiting for its limit to reset can continue now.
+    /// A daemon feature, not a network one, so it is not part of [`ALL`].
+    pub const ACCOUNT_WAIT_CONTINUE_V1: &str = "account_wait.continue.v1";
     /// The peer side of accounts across machines: `peer.accounts.sync`.
     pub const ACCOUNTS_SYNC_V1: &str = "accounts.sync.v1";
     /// Understands the `accounts:write` scope: a device token minted for this machine may carry it.
@@ -113,9 +116,13 @@ pub mod features {
     /// Authorize-only sign-in for another machine: `providers.accounts.login.handoff` here and
     /// `peer.accounts.login.peek` / `peer.accounts.login.callback` on the machine being signed in.
     pub const ACCOUNTS_LOGIN_HANDOFF_V1: &str = "accounts.login.handoff.v1";
+    /// The same for sign-in cards (`kybern_request_login`): `requests.login.handoff` here and
+    /// `peer.requests.login.peek` / `peer.requests.login.callback` on the machine being signed in, which
+    /// also takes `requests.act` `callback` and reports `RequestProgress.callback`.
+    pub const REQUESTS_LOGIN_HANDOFF_V1: &str = "requests.login.handoff.v1";
 
     /// Every feature the network design names, in design order.
-    pub const ALL: [&str; 37] = [
+    pub const ALL: [&str; 38] = [
         NETWORK_V1,
         SPACES_SYNC_V1,
         RELAY_V1,
@@ -150,6 +157,7 @@ pub mod features {
         REMOVAL_PROOF_V1,
         ACCOUNTS_SYNC_V1,
         ACCOUNTS_LOGIN_HANDOFF_V1,
+        REQUESTS_LOGIN_HANDOFF_V1,
         ACCOUNTS_WRITE_V1,
         LOGIN_BROKER_CHOICE_V1,
         LOGIN_BROKER_PER_KIND_V1,

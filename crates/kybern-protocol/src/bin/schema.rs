@@ -124,6 +124,9 @@ fn main() {
     method::<AccountsLoginHandoffCancel>(&mut methods);
     method::<PeerAccountsLoginPeek>(&mut methods);
     method::<PeerAccountsLoginCallback>(&mut methods);
+    method::<RequestsLoginHandoff>(&mut methods);
+    method::<PeerRequestsLoginPeek>(&mut methods);
+    method::<PeerRequestsLoginCallback>(&mut methods);
     method::<AccountsUpdate>(&mut methods);
     method::<AccountsSignOut>(&mut methods);
     method::<AccountsOffers>(&mut methods);
@@ -207,6 +210,7 @@ fn main() {
     method::<ThreadsAnswer>(&mut methods);
     method::<ThreadsInterrupt>(&mut methods);
     method::<ThreadsSessionClear>(&mut methods);
+    method::<ThreadsAccountWaitContinue>(&mut methods);
     method::<ThreadMessagesList>(&mut methods);
     method::<ThreadMessagesDeliver>(&mut methods);
     method::<ThreadMessagesDismiss>(&mut methods);

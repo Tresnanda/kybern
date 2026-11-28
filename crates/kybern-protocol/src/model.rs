@@ -1750,7 +1750,8 @@ pub struct LoginRequestInput {
     /// The Access line (scopes), if the CLI has any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<String>,
-    /// What the sign-in changes, e.g. "`gh` for this Mac, so your terminal uses it too".
+    /// What the sign-in changes, without naming a machine: "`gh`, so your terminal uses it too". Clients
+    /// that read `machine_id` word the machine themselves.
     pub signs_in: String,
     /// The command that signs in, as the terminal path runs it.
     pub command: String,
@@ -1759,6 +1760,15 @@ pub struct LoginRequestInput {
     /// The CLI is not in Kybern's table; the agent supplied the command.
     #[serde(default)]
     pub custom: bool,
+    /// The custom command's check, for a card that words the Signs in line itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify: Option<String>,
+    /// The machine whose CLI is signed in: the daemon that runs the sign-in. Absent when it is in no
+    /// machine network (it is then the client's own computer, or the one the phone is paired with).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_id: Option<crate::MachineId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_name: Option<String>,
 }
 
 /// The `input` of a [`PROMPT_REQUEST_TOOL`] approval.
@@ -1895,6 +1905,14 @@ pub struct RequestProgress {
     /// What went wrong, in a sentence that says what to do next.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// `error` in the shape clients word: a failed attempt's headline, sentence, technical detail and fix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<crate::rpc::Problem>,
+    /// A login's page returns to this loopback port and path on the daemon's machine. A browser on
+    /// another computer can't reach it: that computer's daemon catches it (`requests.login.handoff`),
+    /// or the user pastes the address the page ended on (`requests.act` `callback`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callback: Option<crate::methods::LoginHandoff>,
     /// When the wait ends: a login's timeout or a question's deadline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ends_at: Option<DateTime<Utc>>,

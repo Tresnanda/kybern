@@ -1,7 +1,8 @@
 // Live state of the daemon's multi-step request cards (sign-in, permission, a question with a deadline), keyed by approval id.
 // The daemon pushes `requests.progress`; `requests.progress` (the method) lists every live card on connect, and a card asks again
 // when it mounts. Tiny and never persisted: an entry goes when its approval resolves. A `terminal` item has no card: its
-// terminal opens as a tab of the thread, once.
+// terminal opens as a tab of the thread, once. This computer's daemon is followed all the time; a card of another machine's
+// thread follows that machine while it is mounted (`followThreadProgress`), so its sign-in moves on and its terminal opens.
 import { useSyncExternalStore } from 'react'
 import { REQUESTS_PROGRESS_NOTIFICATION, type RequestProgress, type ThreadEvent } from '../../../../packages/kybern-client/src/types.ts'
 import { onLiveEvent } from '../nav/live.ts'
@@ -44,10 +45,17 @@ export function forgetProgress(approvalId: string) {
   if (items.delete(approvalId)) emit()
 }
 
+type Client = NonNullable<ReturnType<typeof localClient>>
+type Resolve = (threadId: string | null | undefined) => Client | null
+/** The client of the machine that owns a thread (`threadClient`); tests replace it. */
+let resolveClient: Resolve = (threadId) => threadClient(threadId)
+export function setProgressClients(resolve: Resolve | null) { resolveClient = resolve ?? ((threadId) => threadClient(threadId)) }
+
+const ownerOf = (threadId: string | null | undefined): Client | null => { try { return resolveClient(threadId) } catch { return null } } // that machine is offline
+
 /** Read the live cards (all of them, or one thread's) and fold them in. */
 export async function refreshProgress(threadId?: string): Promise<void> {
-  let client: ReturnType<typeof localClient>
-  try { client = threadId ? threadClient(threadId) : localClient() } catch { return } // the machine owning the thread is offline
+  const client = threadId ? ownerOf(threadId) : localClient()
   if (!client || client.status !== 'open') return
   try {
     const { items: list } = await client.call('requests.progress', threadId ? { thread_id: threadId } : {})
@@ -55,16 +63,64 @@ export async function refreshProgress(threadId?: string): Promise<void> {
   } catch { /* an older daemon has no request progress: the cards keep their asking state */ }
 }
 
-/** A button that is not an answer (`requests.act`). Throws the daemon's sentence, which the card shows under its title. */
-export async function actOnRequest(approvalId: string, action: string, value?: string): Promise<void> {
-  // The card's thread owns the approval: read from the live progress, else from the panes showing it.
-  const threadId = items.get(approvalId)?.thread_id ?? getPaneIds().flatMap(id => getPaneState(id).open.pendingApprovals).find(a => a.id === approvalId)?.thread_id
-  const client = threadClient(threadId)
+/** The thread a card belongs to: the live progress, else the panes showing it. */
+const threadOfApproval = (approvalId: string) =>
+  items.get(approvalId)?.thread_id ?? getPaneIds().flatMap(id => getPaneState(id).open.pendingApprovals).find(a => a.id === approvalId)?.thread_id
+
+/** A button that is not an answer (`requests.act`), sent to the machine that owns the card's thread. Throws when it can't be
+ *  sent; what the button did arrives as progress, which is read again once the daemon has it. */
+export async function actOnRequest(approvalId: string, action: string, value?: string, threadId = threadOfApproval(approvalId)): Promise<void> {
+  const client = ownerOf(threadId)
   if (!client) throw new Error('Kybern is not connected. Reconnect, then try again.')
   await client.call('requests.act', { approval_id: approvalId, action, ...(value === undefined ? {} : { value }) })
+  // The daemon handles the press after answering; a remote card may also have missed a notification while it reconnected.
+  if (threadId) void refreshProgress(threadId)
 }
 
-let owner: ReturnType<typeof localClient> = null
+/** Clients of other machines whose request progress is followed, with the threads whose cards are mounted. */
+const followed = new Map<Client, { threads: Map<string, number>; stops: (() => void)[] }>()
+
+/**
+ * Follow the request progress of the machine that owns `threadId` while a card of it is mounted. This computer's daemon is
+ * always followed (`startRequestProgress`); another machine's pushes its own `requests.progress` notifications, and a
+ * reconnect reads its cards again. Returns the stop for the card's unmount.
+ */
+export function followThreadProgress(threadId: string): () => void {
+  const client = ownerOf(threadId)
+  void refreshProgress(threadId)
+  if (!client || client === owner) return () => {}
+  let entry = followed.get(client)
+  if (!entry) {
+    const threads = new Map<string, number>()
+    entry = {
+      threads,
+      stops: [
+        client.onNotification(REQUESTS_PROGRESS_NOTIFICATION, (params) => {
+          const next = params as RequestProgress | null
+          if (next && typeof next === 'object' && threads.has(next.thread_id)) applyProgress(next)
+        }),
+        client.onStatus((status) => { if (status === 'open') for (const id of threads.keys()) void refreshProgress(id) }),
+      ],
+    }
+    followed.set(client, entry)
+  }
+  const { threads } = entry
+  threads.set(threadId, (threads.get(threadId) ?? 0) + 1)
+  let stopped = false
+  return () => {
+    if (stopped) return
+    stopped = true
+    const left = (threads.get(threadId) ?? 1) - 1
+    if (left > 0) threads.set(threadId, left)
+    else threads.delete(threadId)
+    if (threads.size === 0) {
+      for (const stop of followed.get(client)?.stops ?? []) stop()
+      followed.delete(client)
+    }
+  }
+}
+
+let owner: Client | null = null
 let stops: (() => void)[] = []
 /** Follow the daemon's request progress. Called by the app shell with the other live feeds (`startAgentToasts`). */
 export function startRequestProgress() {

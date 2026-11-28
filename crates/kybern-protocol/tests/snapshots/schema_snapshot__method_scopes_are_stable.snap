@@ -62,6 +62,12 @@ expression: scopes
   - "machine:logins"
 - - peer.accounts.login.callback
   - "machine:logins"
+- - requests.login.handoff
+  - "access:write"
+- - peer.requests.login.peek
+  - "machine:logins"
+- - peer.requests.login.callback
+  - "machine:logins"
 - - providers.accounts.update
   - "orchestration:operate"
 - - providers.accounts.sign_out
@@ -225,6 +231,8 @@ expression: scopes
 - - threads.interrupt
   - "orchestration:operate"
 - - threads.session.clear
+  - "orchestration:operate"
+- - threads.account_wait.continue
   - "orchestration:operate"
 - - threads.messages.list
   - "orchestration:read"

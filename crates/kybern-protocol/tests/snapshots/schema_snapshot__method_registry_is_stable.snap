@@ -32,6 +32,9 @@ expression: names
 - providers.accounts.login.handoff.cancel
 - peer.accounts.login.peek
 - peer.accounts.login.callback
+- requests.login.handoff
+- peer.requests.login.peek
+- peer.requests.login.callback
 - providers.accounts.update
 - providers.accounts.sign_out
 - accounts.offers
@@ -114,6 +117,7 @@ expression: names
 - threads.answer
 - threads.interrupt
 - threads.session.clear
+- threads.account_wait.continue
 - threads.messages.list
 - threads.messages.deliver
 - threads.messages.dismiss

@@ -45,7 +45,7 @@ import { applyIndexEvent } from "./indexProjection";
 import { ThreadCache } from "./threadCache";
 import { attachNotes, loadNotes, resetNotes } from "./notes";
 import { attachTasks, loadTasks, resetTasks } from "./tasks";
-import { attachRequestProgress } from "./requestProgress";
+import { attachRequestProgress, setRequestRouter } from "./requestProgress";
 import { attachPreviews } from "./previewRequests";
 import {
   KybernClient,
@@ -478,6 +478,20 @@ const LIVE_MACHINE = new Set(["online", "relaying", "needs-update"]);
 /** The machine a thread lives on, or undefined for the computer the phone is at (and with one machine). */
 export function threadMachine(threadId: string | null | undefined): MachineId | undefined {
   return threadId ? remoteOwner(threadId) : undefined;
+}
+
+/** Whether the daemon a thread lives on lists `feature` in `daemon.info`, so a control an older daemon lacks can hide. */
+export function threadSupports(threadId: string, feature: string): boolean {
+  const machineId = threadMachine(threadId);
+  let target: KybernClient | null = client;
+  if (machineId && hub && machineId !== hub.primaryMachineId) {
+    try {
+      target = hub.clientFor(machineId);
+    } catch {
+      return false;
+    }
+  }
+  return !!target?.info?.features?.includes(feature);
 }
 
 /** How a machine's connection reads on a thread screen. */
@@ -945,6 +959,11 @@ export function connect(id: string | null) {
   attachNotes(next, () => generation === thisGeneration, env.id);
   attachTasks(next, () => generation === thisGeneration, env.id);
   attachRequestProgress(next, () => generation === thisGeneration);
+  // A card of another machine's thread is read and pressed there, as its approval is answered there.
+  setRequestRouter((threadId) => {
+    const owner = threadMachine(threadId);
+    return owner && hub ? hub.clientFor(owner) : null;
+  });
   attachHooks.forEach((attach) => attach(next, () => generation === thisGeneration && client === next));
   attachPreviews(next, () => generation === thisGeneration);
   // Projects added or removed elsewhere (desktop, CLI) arrive as the whole list.

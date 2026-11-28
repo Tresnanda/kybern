@@ -475,6 +475,8 @@ enum Cmd {
     },
     /// Interrupt the running turn.
     Interrupt { thread: String },
+    /// Continue a thread waiting for its account's limit to reset now, on the same account.
+    ContinueNow { thread: String },
     /// Compact context using the harness native operation.
     Compact { thread: String },
     /// Answer a non-blocking question; provide one answer per question in order.
@@ -2470,6 +2472,10 @@ pub async fn run() -> Result<()> {
         Cmd::Interrupt { thread } => {
             client.call::<ThreadsInterrupt>(ThreadsInterruptParams { thread_id: thread.parse()? }).await?;
             println!("interrupt sent");
+        }
+        Cmd::ContinueNow { thread } => {
+            let result = client.call::<ThreadsAccountWaitContinue>(ThreadsInterruptParams { thread_id: thread.parse()? }).await?;
+            println!("{}", if result.continued { "continuing" } else { "not waiting" });
         }
         Cmd::Tasks { thread, cmd } => {
             let thread_id = thread.parse()?;
