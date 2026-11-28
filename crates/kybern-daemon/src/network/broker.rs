@@ -2143,16 +2143,18 @@ fn forget_pushed_secrets(state: &AppState) {
             return;
         }
     };
-    let mut settings = state.settings.get();
-    match store.forget_pushed(&mut settings) {
-        Ok((0, _)) => {}
-        Ok((deleted, unwired)) => {
-            if unwired > 0
-                && let Err(error) = state.settings.set(settings)
-            {
+    // The store first, outside the settings lock; then the references, against the settings saved at that moment.
+    match store.delete_pushed() {
+        Ok(deleted) if deleted.is_empty() => {}
+        Ok(deleted) => {
+            let unwired = state.settings.update(|current| {
+                let mut next = current.clone();
+                (crate::secret_store::unwire(&mut next, &deleted) > 0).then_some((next, ()))
+            });
+            if let Err(error) = unwired {
                 tracing::warn!(target: TARGET, %error, "could not remove the references to pushed keys from settings");
             }
-            tracing::info!(target: TARGET, deleted, "this machine was removed; deleted the keys other machines pushed to it");
+            tracing::info!(target: TARGET, deleted = deleted.len(), "this machine was removed; deleted the keys other machines pushed to it");
         }
         Err(error) => tracing::warn!(target: TARGET, %error, "could not delete the keys other machines pushed"),
     }
@@ -2432,9 +2434,15 @@ pub fn serve_secrets_put(state: &AppState, from: &str, params: PeerSecretsPutPar
     let sealed = crate::secret_store::SealedSecret { name: params.name.clone(), sealed: params.sealed };
     store.put_sealed(&membership.keys(), &sealed, from, &this).map_err(|error| RpcError::invalid_params(format!("{error:#}")))?;
     if let Some((kind, env)) = pushed_env_target(&params.name) {
-        let mut settings = state.settings.get();
-        settings.providers.entry(kind).or_default().env.insert(env, crate::secret_store::reference(&params.name));
-        state.settings.set(settings).map_err(RpcError::internal)?;
+        let reference = crate::secret_store::reference(&params.name);
+        state
+            .settings
+            .update(|current| {
+                let mut next = current.clone();
+                next.providers.entry(kind).or_default().env.insert(env, reference);
+                Some((next, ()))
+            })
+            .map_err(RpcError::internal)?;
     }
     tracing::info!(target: TARGET, machine = from, "stored a pushed key");
     Ok(())

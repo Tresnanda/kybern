@@ -83,19 +83,28 @@ pub async fn set_enabled(state: &AppState, enabled: bool) -> Result<(), JoinErro
 /// over a later automatic setup. This is an authenticated NetworkAdmin RPC, never discovery.
 pub async fn set_enabled_guarded(state: &AppState, enabled: bool, only_if_unconfigured: bool) -> Result<(), JoinError> {
     let _guard = state.network.enabled_change.lock().await;
-    let mut settings = state.settings.get();
-    if only_if_unconfigured {
-        if !enabled {
-            return Err(JoinError::Invalid("Guarded setup can only turn the network on.".into()));
-        }
-        if settings.network.configured {
-            return Ok(());
-        }
+    if only_if_unconfigured && !enabled {
+        return Err(JoinError::Invalid("Guarded setup can only turn the network on.".into()));
     }
-    if settings.network.enabled != enabled || !settings.network.configured {
-        settings.network.enabled = enabled;
-        settings.network.configured = true;
-        state.settings.set(settings).map_err(|error| JoinError::Unavailable(format!("{error:#}")))?;
+    let mut already_configured = false;
+    state
+        .settings
+        .update(|current| {
+            if only_if_unconfigured && current.network.configured {
+                already_configured = true;
+                return None;
+            }
+            if current.network.enabled == enabled && current.network.configured {
+                return None;
+            }
+            let mut next = current.clone();
+            next.network.enabled = enabled;
+            next.network.configured = true;
+            Some((next, ()))
+        })
+        .map_err(|error| JoinError::Unavailable(format!("{error:#}")))?;
+    if already_configured {
+        return Ok(());
     }
     state.network.set_enabled(enabled);
     // Either way the worker starts over: dials in flight are given up and every wait after failed attempts ends, so

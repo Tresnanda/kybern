@@ -947,12 +947,15 @@ impl ComputerUse {
             ConsentAnswer::Always => {
                 state.session_grants.insert((key, mode));
                 drop(threads);
-                let mut current = self.inner.settings.get();
-                if !current.computer_use.always_allowed_apps.iter().any(|allowed| allowed.eq_ignore_ascii_case(app)) {
-                    current.computer_use.always_allowed_apps.push(app.to_owned());
-                    current.computer_use.always_allowed_apps.sort_by_key(|allowed| allowed.to_lowercase());
-                    self.inner.settings.set(current)?;
-                }
+                self.inner.settings.update(|current| {
+                    if current.computer_use.always_allowed_apps.iter().any(|allowed| allowed.eq_ignore_ascii_case(app)) {
+                        return None;
+                    }
+                    let mut next = current.clone();
+                    next.computer_use.always_allowed_apps.push(app.to_owned());
+                    next.computer_use.always_allowed_apps.sort_by_key(|allowed| allowed.to_lowercase());
+                    Some((next, ()))
+                })?;
                 Ok(())
             }
             ConsentAnswer::Denied(reason) => Err(anyhow!(
