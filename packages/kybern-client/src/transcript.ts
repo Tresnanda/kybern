@@ -35,6 +35,7 @@ import type {
 
 export type Block =
   | { kind: "visual"; id: string; turnId: TurnId; at: string; seq: number; visual: import("./types.ts").HtmlVisual; answer?: import("./types.ts").VisualAnswerRecord | null }
+  | { kind: "browser_open"; id: string; turnId: TurnId; at: string; seq: number; request: import("./types.ts").BrowserOpenRequest; resolution: import("./types.ts").BrowserOpenResolution | null }
   | { kind: "image"; id: string; turnId: TurnId; at: string; seq: number; source: string }
   | { kind: "user"; id: string; turnId: TurnId; at: string; seq: number; message: UserMessage }
   | {
@@ -244,6 +245,7 @@ export function applyBackgroundEvent(state: ThreadState, event: ThreadEvent): Th
 function entryToBlock(e: TranscriptEntry): Block | null {
   switch (e.role) {
     case "visual": return { kind: "visual", id: e.visual.id, turnId: e.turn_id, at: e.at, seq: e.seq, visual: e.visual, answer: e.answer ?? null }
+    case "browser_open": return { kind: "browser_open", id: e.request.id, turnId: e.turn_id, at: e.at, seq: e.seq, request: e.request, resolution: e.resolution ?? null }
     case "image": return e.origin.kind === "root" ? { kind: "image", id: e.id, turnId: e.turn_id, at: e.at, seq: e.seq, source: e.media ? mediaSource(e.media) : e.source } : null
     case "approval":
       return { kind: "approval", id: `approval:${e.approval.id}`, turnId: e.turn_id, at: e.approval.created_at, seq: e.seq ?? 0, approval: e.approval, decision: e.decision ?? null, ...(e.auto ? { auto: true } : {}), ...(e.answered_by ? { answeredBy: e.answered_by } : {}) }
@@ -503,6 +505,18 @@ export function applyEvent(state: ThreadState, ev: ThreadEvent): ThreadState {
       if (b && b.kind === "visual") blocks = replaceAt(blocks, idx, { ...b, answer: { status: ev.status, answer: ev.answer ?? null, label: ev.label ?? null, at } })
       // A typed reply is the reader's own message in the turn.
       if (ev.message_id && ev.message && !blocks.some((block) => block.kind === "user" && block.id === ev.message_id)) blocks = [...blocks, { kind: "user", id: ev.message_id, turnId, at, seq: ev.seq, message: ev.message }]
+      break
+    }
+    case "browser_open_requested": {
+      // A page a background command opens after the turn settled belongs to the latest turn, as the daemon projects it.
+      const owner = ev.turn_id ?? latestTurnId(blocks)
+      if (owner && !blocks.some(block => block.kind === "browser_open" && block.id === ev.request.id)) blocks = [...blocks, { kind: "browser_open", id: ev.request.id, turnId: owner, at, seq: ev.seq, request: ev.request, resolution: null }]
+      break
+    }
+    case "browser_open_resolved": {
+      const idx = blocks.findIndex(block => block.kind === "browser_open" && block.id === ev.request_id)
+      const b = blocks[idx]
+      if (b && b.kind === "browser_open" && !b.resolution) blocks = replaceAt(blocks, idx, { ...b, resolution: ev.resolution })
       break
     }
     case "html_published": {
@@ -869,6 +883,7 @@ export function isHiddenBetweenText(
     case "runtime_task":
       return taskNestsUnderKnownParent(block.task, hasTool, hasTask)
     case "visual":
+    case "browser_open":
     case "outside_repo_changed":
       return true
     default:
@@ -1079,6 +1094,8 @@ export interface TurnGroup {
   /** Tool calls, thinking, notices and intermediate assistant text, in order. */
   images: Extract<Block, { kind: "image" }>[]
   visuals?: Extract<Block, { kind: "visual" }>[]
+  /** Pages a command asked to open (`browser_open`). Shown under the turn whether or not its work is folded. */
+  pages?: Extract<Block, { kind: "browser_open" }>[]
   /** How many `work` blocks preceded the first visual. A running turn renders its visuals row
    * there, with the later work below it. Only meaningful while `running`: settlement folds
    * the work and moves the visuals above the answer. */
@@ -1414,6 +1431,9 @@ export function groupTurns(blocks: Block[]): TurnGroup[] {
       case "user":
         if (!g.user) g.user = b
         else g.work.push(b)
+        break
+      case "browser_open":
+        (g.pages ??= []).push(b)
         break
       case "visual":
         if (!g.visuals) {

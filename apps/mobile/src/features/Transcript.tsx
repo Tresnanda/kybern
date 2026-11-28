@@ -2,9 +2,10 @@ import * as Clipboard from "expo-clipboard";
 import { useViewability } from "@legendapp/list/react-native";
 import { router } from "expo-router";
 import { memo, useCallback, useMemo, useState } from "react";
-import { Share, StyleSheet, View } from "react-native";
+import { Linking, Platform, Share, StyleSheet, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { GROUP_COPY, outsideChangeText } from "../../../../packages/kybern-client/src/groups";
+import { pageRowDone } from "../../../../packages/kybern-client/src/browserOpen";
 import { forkNotice, forkNoticeText } from "../../../../packages/kybern-client/src/forkMachine";
 import { hookWarningDetails, hookWarningHelp } from "../../../../packages/kybern-client/src/hookWarnings";
 import { Details } from "../ui/Problem";
@@ -27,7 +28,7 @@ import type { LoginRecipe } from "../../../../packages/kybern-client/src/loginRe
 import { sendFollowUp } from "../state/followUp";
 import { createNote } from "../state/notes";
 import { type ApprovalDecision, type ApprovalRequest } from "../state/protocol";
-import { getState, problemFor } from "../state/runtime";
+import { errorText, getState, problemFor, rpc } from "../state/runtime";
 import { agentImageSource } from "../state/machineRequests";
 import { type Block } from "../state/transcript";
 import type { TurnRow } from "../state/turnRows";
@@ -74,6 +75,46 @@ function OutsideChangeRow({ block, threadId }: { block: Extract<Block, { kind: "
           {GROUP_COPY.outsideChangeOpen}
         </T>
       </Tap>
+    </View>
+  );
+}
+
+/** A page a command in the agent's session tried to open: a link that opens in this device's browser, or Dismiss. */
+function PageRow({ block, threadId }: { block: Extract<Block, { kind: "browser_open" }>; threadId: string }) {
+  const { colors } = useTheme();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const { request, resolution } = block;
+  const here = Platform.OS === "ios" ? (Platform.isPad ? "iPad" : "iPhone") : "this phone";
+  const resolve = async (outcome: "opened" | "dismissed") => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (outcome === "opened") await Linking.openURL(request.url);
+      await rpc("threads.browser.resolve", { thread_id: threadId, request_id: request.id, outcome, ...(outcome === "opened" ? { opened_on: here } : {}) });
+    } catch (e) {
+      setError(errorText(e, outcome === "opened" ? "open the page" : "dismiss the page"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (resolution) return <SettledLine icon={resolution.outcome === "opened" ? "checkmark" : "globe"} text={pageRowDone(request, resolution).replaceAll("`", "")} />;
+  return (
+    <View style={{ gap: space.xs }}>
+      <View style={[styles.line, { gap: space.sm }]}>
+        <Icon name="globe" size={14} color={colors.muted} />
+        <Tap label={`Open ${request.host}`} onPress={() => void resolve("opened")} style={{ flex: 1, minHeight: 36, justifyContent: "center" }}>
+          <T variant="footnote" tone="secondary">
+            {`${request.machine_name || "A command"} wants to open `}
+            <T variant="footnote" tone="accent" style={{ fontWeight: "500" }}>{request.host}</T>
+          </T>
+        </Tap>
+        <Tap label={`Dismiss ${request.host}`} onPress={() => void resolve("dismissed")} style={{ minHeight: 36, justifyContent: "center" }}>
+          <T variant="footnote" tone="secondary">Dismiss</T>
+        </Tap>
+      </View>
+      {error ? <T variant="footnote" tone="negative">{error}</T> : null}
     </View>
   );
 }
@@ -464,6 +505,8 @@ export const TranscriptBlock = memo(function TranscriptBlock({
       );
     case "outside_repo_changed":
       return <OutsideChangeRow block={block} threadId={threadId} />;
+    case "browser_open":
+      return <PageRow block={block} threadId={threadId} />;
     case "rotation":
       return <RotationRow block={block} threadId={threadId} />;
     case "idle_compaction":
