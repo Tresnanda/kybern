@@ -25,7 +25,7 @@ pub(super) const HOST_LINGER: Duration = Duration::from_millis(1500);
 /// Recent host stderr kept for crash diagnostics.
 const STDERR_LINES: usize = 64;
 const RESTORING: &str = "Cursor is resuming after its host restarted.";
-const SCOPED_ENV: [&str; 7] = [
+const SCOPED_ENV: [&str; 11] = [
     "SUDO_ASKPASS",
     "SSH_ASKPASS",
     "SSH_ASKPASS_REQUIRE",
@@ -33,6 +33,11 @@ const SCOPED_ENV: [&str; 7] = [
     "GIT_TERMINAL_PROMPT",
     "KYBERN_ASKPASS_URL",
     "KYBERN_ASKPASS_TOKEN",
+    // The browser handoff (`crate::no_browser::HANDOFF_KEYS`).
+    "BROWSER",
+    "KYBERN_BROWSER_URL",
+    "KYBERN_BROWSER_TOKEN",
+    "KYBERN_BROWSER_OPENERS",
 ];
 
 enum Command {
@@ -561,17 +566,25 @@ for line in sys.stdin:
         let root = tempfile::tempdir().unwrap();
         let mut context = fixture(root.path());
         context.env.insert("KYBERN_ASKPASS_TOKEN".into(), "first-capability".into());
+        context.env.insert("KYBERN_BROWSER_TOKEN".into(), "first-browser".into());
         let (first, mut events) = spawn(&context);
         let a = first.call("open", json!({"cwd":root.path(),"model":"first","mode":"auto"})).await.unwrap();
         let second_dir = root.path().join("other");
         std::fs::create_dir(&second_dir).unwrap();
         context.cwd = Some(second_dir.clone());
         context.env.insert("KYBERN_ASKPASS_TOKEN".into(), "second-capability".into());
+        context.env.insert("KYBERN_BROWSER_TOKEN".into(), "second-browser".into());
         let (second, mut second_events) = spawn(&context);
         let b = second.call("open", json!({"cwd":second_dir,"model":"second","mode":"full-access"})).await.unwrap();
         assert_eq!(a["pid"], b["pid"]);
         assert_eq!(a["env"]["KYBERN_ASKPASS_TOKEN"], "first-capability");
         assert_eq!(b["env"]["KYBERN_ASKPASS_TOKEN"], "second-capability");
+        // The page-handoff capability is the session's own too, and every handoff variable is kept per session.
+        assert_eq!(
+            (a["env"]["KYBERN_BROWSER_TOKEN"].as_str(), b["env"]["KYBERN_BROWSER_TOKEN"].as_str()),
+            (Some("first-browser"), Some("second-browser"))
+        );
+        assert!(crate::no_browser::HANDOFF_KEYS.iter().all(|key| SCOPED_ENV.contains(key)));
         first.call("send", json!({})).await.unwrap();
         assert!(matches!(events.recv().await, Some(DriverEvent::ResponseStarted)));
         assert!(matches!(events.recv().await,Some(DriverEvent::TextDelta{delta,..}) if delta==first.id));

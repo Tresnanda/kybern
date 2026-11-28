@@ -35,6 +35,11 @@ expression: names
 - requests.login.handoff
 - peer.requests.login.peek
 - peer.requests.login.callback
+- threads.browser.resolve
+- threads.browser.callback
+- browser.handoff
+- peer.browser.peek
+- peer.browser.callback
 - providers.accounts.update
 - providers.accounts.sign_out
 - accounts.offers

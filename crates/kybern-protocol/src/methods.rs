@@ -812,6 +812,60 @@ method!(
     PeerRequestsLoginCallbackParams,
     PeerLoginCallbackResult
 );
+/// `threads.browser.resolve`, sent to the thread's own daemon: Open or Dismiss on a page row
+/// (`BrowserOpenRequested`). The client opens the page itself before it reports `opened`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadsBrowserResolveParams {
+    pub thread_id: ThreadId,
+    pub request_id: uuid::Uuid,
+    pub outcome: crate::BrowserOpenOutcome,
+    /// The computer the page was opened on, as the client names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_on: Option<String>,
+}
+/// `threads.browser.callback`: the address an opened page ended on, pasted by the user when the
+/// browser could not come back to the agent's machine by itself (busy port, older daemon). Replayed to
+/// the program waiting on the page's loopback port there.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadsBrowserCallbackParams {
+    pub thread_id: ThreadId,
+    pub request_id: uuid::Uuid,
+    pub address: String,
+}
+/// `browser.handoff`, sent to the daemon on the computer with the browser: catch the loopback redirect of
+/// the page row `request_id` of `thread_id`, which runs on `machine_id`, and hand it to that machine. Like
+/// `requests.login.handoff`: the port is let go after one redirect, when the row is dismissed, and after
+/// 10 minutes. `providers.accounts.login.handoff.cancel` with `login_id` `<thread_id>/<request_id>` stops it.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct BrowserHandoffParams {
+    pub machine_id: crate::MachineId,
+    pub thread_id: ThreadId,
+    pub request_id: uuid::Uuid,
+}
+/// `peer.browser.peek`: the page, loopback redirect and `state` of an opened page row.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PeerBrowserPeekParams {
+    pub thread_id: ThreadId,
+    pub request_id: uuid::Uuid,
+}
+/// `peer.browser.callback`: the redirect the browser made, path and query only.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PeerBrowserCallbackParams {
+    pub thread_id: ThreadId,
+    pub request_id: uuid::Uuid,
+    pub path_and_query: String,
+}
+method!(ThreadsBrowserResolve, "threads.browser.resolve", Some(Scope::OrchestrationOperate), ThreadsBrowserResolveParams, Empty);
+method!(
+    ThreadsBrowserCallback,
+    "threads.browser.callback",
+    Some(Scope::OrchestrationOperate),
+    ThreadsBrowserCallbackParams,
+    PeerLoginCallbackResult
+);
+method!(BrowserHandoff, "browser.handoff", Some(Scope::AccessWrite), BrowserHandoffParams, AccountLoginHandoffResult);
+method!(PeerBrowserPeek, "peer.browser.peek", Some(Scope::MachineLogins), PeerBrowserPeekParams, PeerLoginPeek);
+method!(PeerBrowserCallback, "peer.browser.callback", Some(Scope::MachineLogins), PeerBrowserCallbackParams, PeerLoginCallbackResult);
 /// Sent to every client that may read orchestration state whenever a sign-in changes phase. Params are an `AccountLogin`.
 pub const ACCOUNTS_LOGIN_CHANGED_NOTIFICATION: &str = "providers.accounts.login.changed";
 
@@ -5599,6 +5653,11 @@ registry!(
     RequestsLoginHandoff,
     PeerRequestsLoginPeek,
     PeerRequestsLoginCallback,
+    ThreadsBrowserResolve,
+    ThreadsBrowserCallback,
+    BrowserHandoff,
+    PeerBrowserPeek,
+    PeerBrowserCallback,
     AccountsUpdate,
     AccountsSignOut,
     AccountsOffers,

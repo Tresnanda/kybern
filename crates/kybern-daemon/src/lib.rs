@@ -9,6 +9,7 @@ mod artifacts;
 mod askpass;
 mod auth;
 mod bounded_broadcast;
+mod browser_open;
 mod chips;
 mod cli_login;
 mod computer;

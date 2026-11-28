@@ -619,6 +619,20 @@ fn apply_transcript_event(
                     out.push(TranscriptEntry::User { id: *message_id, turn_id, seq: ev.seq, message: message.clone(), at: ev.at });
                 }
             }
+            EventPayload::BrowserOpenRequested { request } => {
+                let Some(turn_id) = turn_id.or(last_turn_id_value) else { continue };
+                out.push(TranscriptEntry::BrowserOpen { turn_id, seq: ev.seq, at: ev.at, request: request.clone(), resolution: None });
+            }
+            EventPayload::BrowserOpenResolved { request_id, resolution } => {
+                for entry in out.iter_mut().rev() {
+                    if let TranscriptEntry::BrowserOpen { request, resolution: record, .. } = entry
+                        && request.id == *request_id
+                    {
+                        record.get_or_insert_with(|| resolution.clone());
+                        break;
+                    }
+                }
+            }
             EventPayload::ToolCallStarted { call, origin } => {
                 let Some(turn_id) = turn_id.or(last_turn_id_value) else { continue };
                 out.push(TranscriptEntry::ToolCall {

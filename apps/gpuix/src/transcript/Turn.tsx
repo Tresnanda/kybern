@@ -4,6 +4,7 @@ import { osLabels } from '../platform/os.ts'
 import { useWorkspaceProgress } from '../groups/store.ts'
 import { editedFilesTitle, groupFilesByRepo, includedMembers, stripRepoPrefix, workspaceProgressLabel } from '../../../../packages/kybern-client/src/groups.ts'
 import { OutsideChange } from './OutsideChange.tsx'
+import { PageRow } from './PageRow.tsx'
 import { PrCard } from './PrCard.tsx'
 import { openTab } from '../tabs/open.ts'
 import { expiredQuestion } from '../../../../packages/kybern-client/src/requestCards.ts'
@@ -217,6 +218,7 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
       )}
 
       {group.visuals?.map(block => <VisualCard key={block.id} visual={block.visual} answer={block.answer} threadId={threadId} />)}
+      {group.pages?.map(block => <PageRow key={block.id} threadId={threadId} request={block.request} resolution={block.resolution} />)}
       {running && (
         <div testId="live-work" style={{ display: 'flex', flexDirection: 'column', paddingBottom: 8 }}>
           <WorkingHeader since={group.user?.at ?? group.work[0]?.at ?? ''} lastAt={lastActivityAt(group)} quiet={!hasLiveWork} threadId={threadId} />

@@ -1136,8 +1136,15 @@ export interface VisualAnswerInput { visual_id: Uuid; title: string; schema?: Js
 /** One control in a visual's picture, in CSS pixels from the page's top-left. */
 export interface VisualControl { x: number; y: number; w: number; h: number; r: number; role: string }
 export interface HtmlSnapshotResult { key: string; width: number; height: number; scale: number; clamped?: boolean; clamp: number; controls: VisualControl[] }
+/** A web page a command in the agent's session tried to open (`BROWSER`, `xdg-open`, `open`, … run `kybern open-url`).
+ *  It waits as a row in the thread on every client until someone opens it there (`openExternal`) or dismisses it;
+ *  nothing opens it by itself. `callback` is set when the page returns to a loopback port on the agent's machine. */
+export interface BrowserOpenRequest { id: Uuid; url: string; host: string; machine_id?: MachineId | null; machine_name?: string | null; opener?: string | null; callback?: LoginHandoff | null }
+export type BrowserOpenOutcome = "opened" | "dismissed";
+export interface BrowserOpenResolution { outcome: BrowserOpenOutcome; opened_on?: string | null; at: DateTime }
 export type TranscriptEntry =
   | { role: "visual"; turn_id: TurnId; seq: EventSeq; at: DateTime; visual: HtmlVisual; answer?: VisualAnswerRecord | null }
+  | { role: "browser_open"; turn_id: TurnId; seq: EventSeq; at: DateTime; request: BrowserOpenRequest; resolution?: BrowserOpenResolution | null }
   | { role: "image"; id: string; turn_id: TurnId; seq: number; at: string; origin: EventOrigin; source: string; media?: MediaRef | null }
   | {
       role: "user";
@@ -1412,6 +1419,8 @@ export interface RecoveredAssistantBlock {
 export type EventPayload =
   | { kind: "assistant_message_blocks_recovered"; message_id: MessageId; session_id: string; native_entry_id: string; blocks: RecoveredAssistantBlock[]; terminal_message_id: MessageId }
   | { kind: "html_published"; visual: HtmlVisual }
+  | { kind: "browser_open_requested"; request: BrowserOpenRequest }
+  | { kind: "browser_open_resolved"; request_id: Uuid; resolution: BrowserOpenResolution }
   | { kind: "visual_answered"; visual_id: Uuid; status: VisualAnswerStatus; answer?: JsonValue | null; label?: string | null; message_id?: MessageId | null; message?: UserMessage | null }
   | { kind: "async_questions_requested"; request: AsyncQuestionRequest }
   | { kind: "async_questions_answered"; request_id: string; answers: string[]; message_id: MessageId; message: UserMessage }
@@ -3224,6 +3233,14 @@ export interface LoginHandoff { port: number; path: string }
  *  (`requests.login.handoff`) and the machine being signed in replays it. Both daemons need it. */
 export const REQUESTS_LOGIN_HANDOFF_FEATURE = "requests.login.handoff.v1";
 export interface RequestsLoginHandoffParams { machine_id: MachineId; approval_id: ApprovalId }
+/** Page rows (`browser_open_requested`) of another machine: this computer's daemon catches the page's loopback redirect
+ *  (`browser.handoff`) and the agent's machine replays it (`peer.browser.*`). Both daemons need it. */
+export const BROWSER_HANDOFF_FEATURE = "browser.handoff.v1";
+export interface BrowserHandoffParams { machine_id: MachineId; thread_id: ThreadId; request_id: Uuid }
+/** The `login_id` that `providers.accounts.login.handoff.cancel` takes to stop a page row's catch. */
+export const browserHandoffId = (threadId: ThreadId, requestId: Uuid): string => `${threadId}/${requestId}`
+/** What the waiting program answered a replayed redirect with. */
+export interface LoginCallbackResult { status: number; location?: string | null }
 /** Stop catching a sign-in's redirect on this computer and let its port go. */
 export interface LoginHandoffCancelParams { login_id: string }
 /** `url`: the authorize page to open in this computer's browser; the callback is forwarded to the other machine. */
@@ -5125,6 +5142,12 @@ export interface Methods {
   "providers.accounts.login.handoff": [LoginHandoffParams, LoginHandoffResult];
   "requests.login.handoff": [RequestsLoginHandoffParams, LoginHandoffResult];
   "providers.accounts.login.handoff.cancel": [LoginHandoffCancelParams, Empty];
+  /** Sent to the thread's own daemon after the client opened the page itself, or when the user dismissed it. */
+  "threads.browser.resolve": [{ thread_id: ThreadId; request_id: Uuid; outcome: BrowserOpenOutcome; opened_on?: string | null }, Empty];
+  /** The address an opened page ended on, pasted when its redirect couldn't come back by itself. */
+  "threads.browser.callback": [{ thread_id: ThreadId; request_id: Uuid; address: string }, LoginCallbackResult];
+  /** Called on the daemon of the computer with the browser, before it opens a page whose redirect returns to the agent's machine. */
+  "browser.handoff": [BrowserHandoffParams, LoginHandoffResult];
   "providers.accounts.update": [{ kind: ProviderKind; instance: string; name?: string | null; color?: string | null }, AccountSummary];
   /** `confirm_terminal` signs the terminal login (`default`) out; without it the daemon refuses that instance. */
   "providers.accounts.sign_out": [ProviderInstance & { confirm_terminal?: boolean }, AccountSummary];

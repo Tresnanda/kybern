@@ -186,6 +186,8 @@ pub async fn cancel(login_id: &str) {
 pub(crate) enum Source {
     Account,
     Request,
+    /// A page row (`kybern open-url`); the id is `<thread_id>/<request_id>`.
+    Browser,
 }
 
 impl Source {
@@ -193,6 +195,10 @@ impl Source {
         let params = match self {
             Source::Account => serde_json::to_value(PeerLoginPeekParams { login_id: id.to_string() }),
             Source::Request => serde_json::to_value(PeerRequestsLoginPeekParams { approval_id: approval_id(id)? }),
+            Source::Browser => {
+                let (thread_id, request_id) = browser_id(id)?;
+                serde_json::to_value(PeerBrowserPeekParams { thread_id, request_id })
+            }
         };
         Ok((self.peek_method(), params.map_err(RpcError::internal)?))
     }
@@ -201,6 +207,7 @@ impl Source {
         match self {
             Source::Account => PeerAccountsLoginPeek::NAME,
             Source::Request => PeerRequestsLoginPeek::NAME,
+            Source::Browser => PeerBrowserPeek::NAME,
         }
     }
 
@@ -215,6 +222,14 @@ impl Source {
                 serde_json::to_value(PeerRequestsLoginCallbackParams { approval_id: approval_id(id)?, path_and_query })
                     .map_err(RpcError::internal)?,
             ),
+            Source::Browser => {
+                let (thread_id, request_id) = browser_id(id)?;
+                (
+                    PeerBrowserCallback::NAME,
+                    serde_json::to_value(PeerBrowserCallbackParams { thread_id, request_id, path_and_query })
+                        .map_err(RpcError::internal)?,
+                )
+            }
         })
     }
 
@@ -222,12 +237,23 @@ impl Source {
     fn agrees(self, peek: &PeerLoginPeek) -> bool {
         match self {
             Source::Account => loopback_redirect(&peek.url) == Some((peek.handoff.clone(), peek.state.clone())),
-            Source::Request => {
+            Source::Request | Source::Browser => {
                 let state = (!peek.state.is_empty()).then(|| peek.state.clone());
                 loopback_callback(&peek.url) == Some((peek.handoff.clone(), state))
             }
         }
     }
+}
+
+/// The handoff id of a page row: `<thread_id>/<request_id>`.
+pub fn browser_handoff_id(thread_id: kybern_protocol::ThreadId, request_id: uuid::Uuid) -> String {
+    format!("{thread_id}/{request_id}")
+}
+
+fn browser_id(id: &str) -> Result<(kybern_protocol::ThreadId, uuid::Uuid), RpcError> {
+    let missing = || RpcError::invalid_params("That page isn't in the chat anymore.");
+    let (thread, request) = id.split_once('/').ok_or_else(missing)?;
+    Ok((thread.parse().map_err(|_| missing())?, request.parse().map_err(|_| missing())?))
 }
 
 fn approval_id(id: &str) -> Result<kybern_protocol::ApprovalId, RpcError> {
@@ -274,6 +300,21 @@ pub async fn start_request(state: &AppState, params: RequestsLoginHandoffParams)
     }
     let params = AccountLoginHandoffParams { machine_id: params.machine_id, login_id: params.approval_id.to_string() };
     start_with(hub, Source::Request, params, LISTEN_FOR, WATCH_EVERY).await
+}
+
+/// `browser.handoff`: the same catch for a page row (`kybern open-url`) on another machine, started when
+/// the user presses Open here.
+pub async fn start_browser(state: &AppState, params: BrowserHandoffParams) -> Result<AccountLoginHandoffResult, RpcError> {
+    let hub = state
+        .orchestrator
+        .remote_hub()
+        .cloned()
+        .ok_or_else(|| failure(codes::NOT_AVAILABLE, "This daemon cannot reach other machines."))?;
+    if params.machine_id == hub.self_id() {
+        return Err(RpcError::invalid_params("The page comes back to this computer by itself; no handoff is needed."));
+    }
+    let login_id = browser_handoff_id(params.thread_id, params.request_id);
+    start_with(hub, Source::Browser, AccountLoginHandoffParams { machine_id: params.machine_id, login_id }, LISTEN_FOR, WATCH_EVERY).await
 }
 
 pub(crate) async fn start_with(

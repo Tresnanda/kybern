@@ -156,6 +156,16 @@ pub enum EventPayload {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<UserMessage>,
     },
+    /// A command in the session asked to open a web page. It waits for the user (see
+    /// [`BrowserOpenRequest`]).
+    BrowserOpenRequested {
+        request: BrowserOpenRequest,
+    },
+    /// A page row was opened on a client or dismissed.
+    BrowserOpenResolved {
+        request_id: uuid::Uuid,
+        resolution: BrowserOpenResolution,
+    },
     ToolCallStarted {
         call: ToolCall,
         #[serde(default)]
@@ -426,6 +436,8 @@ impl EventPayload {
             Self::AssistantMessageBlocksRecovered { .. } => "assistant_message_blocks_recovered",
             Self::HtmlPublished { .. } => "html_published",
             Self::VisualAnswered { .. } => "visual_answered",
+            Self::BrowserOpenRequested { .. } => "browser_open_requested",
+            Self::BrowserOpenResolved { .. } => "browser_open_resolved",
             Self::ToolCallStarted { .. } => "tool_call_started",
             Self::ToolCallOutputDelta { .. } => "tool_call_output_delta",
             Self::ToolCallCompleted { .. } => "tool_call_completed",

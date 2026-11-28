@@ -372,6 +372,14 @@ pub fn transcript(r: &ThreadsGetResult) {
             TranscriptEntry::Visual { visual, .. } => {
                 println!("  [Visual: {} — open the desktop to interact; id {}]", visual.title, visual.id)
             }
+            TranscriptEntry::BrowserOpen { request, resolution, .. } => {
+                let state = match resolution.as_ref().map(|r| r.outcome) {
+                    Some(BrowserOpenOutcome::Opened) => "opened",
+                    Some(BrowserOpenOutcome::Dismissed) => "dismissed",
+                    None => "waiting",
+                };
+                println!("  [Page to open ({state}): {} — id {}]", request.url, request.id)
+            }
             TranscriptEntry::User { message, .. } => println!("\n> {}\n", message.plain_text()),
             TranscriptEntry::Assistant { text, thinking, .. } => {
                 if let Some(th) = thinking {

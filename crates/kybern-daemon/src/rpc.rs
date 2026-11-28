@@ -226,6 +226,16 @@ async fn dispatch_part_3(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
         AccountsLoginFinish::NAME => ok(state.account_logins.finish(state, parse(params)?).await.map_err(bad)?),
         AccountsLoginHandoff::NAME => ok(crate::login_handoff::start(state, parse(params)?).await?),
         RequestsLoginHandoff::NAME => ok(crate::login_handoff::start_request(state, parse(params)?).await?),
+        BrowserHandoff::NAME => ok(crate::login_handoff::start_browser(state, parse(params)?).await?),
+        ThreadsBrowserResolve::NAME => {
+            let p: ThreadsBrowserResolveParams = parse(params)?;
+            state.orchestrator.resolve_browser_open(p.thread_id, p.request_id, p.outcome, p.opened_on).map_err(bad)?;
+            ok(Empty {})
+        }
+        ThreadsBrowserCallback::NAME => {
+            let p: ThreadsBrowserCallbackParams = parse(params)?;
+            ok(state.orchestrator.browser_pasted_callback(p.thread_id, p.request_id, &p.address).await.map_err(bad)?)
+        }
         AccountsLoginHandoffCancel::NAME => {
             let p: AccountLoginHandoffCancelParams = parse(params)?;
             crate::login_handoff::cancel(&p.login_id).await;

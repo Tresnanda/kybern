@@ -62,9 +62,9 @@ pub async fn askpass(prompt: &[String]) -> Result<()> {
     std::process::exit(1);
 }
 
-/// One HTTP/1.1 POST to the daemon's loopback endpoint. The prompt may wait for
-/// a person for minutes, so reads are not bounded here; the daemon bounds them.
-async fn post(url: &str, token: &str, body: &Value) -> Result<Value> {
+/// One HTTP/1.1 POST to the daemon's loopback endpoint (askpass and `open-url`). The prompt may wait
+/// for a person for minutes, so reads are not bounded here; the daemon bounds them.
+pub(crate) async fn post(url: &str, token: &str, body: &Value) -> Result<Value> {
     let rest = url.strip_prefix("http://").context("the askpass endpoint must be a loopback http address")?;
     let (authority, path) = rest.split_once('/').map_or((rest, "/"), |(a, p)| (a, p));
     let path = if path == "/" { "/".to_string() } else { format!("/{path}") };

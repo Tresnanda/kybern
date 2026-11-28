@@ -2421,6 +2421,48 @@ pub struct HtmlVisual {
     pub ask: Option<VisualAsk>,
 }
 
+/// A web page a command in the agent's session tried to open (`BROWSER`, `xdg-open`, `open`, … run
+/// `kybern open-url`). It waits as a row in the thread on every connected client until someone opens
+/// it there, dismisses it, or the thread is archived; nothing opens it by itself.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct BrowserOpenRequest {
+    pub id: uuid::Uuid,
+    /// The page, `http` or `https`, at most 4096 characters.
+    pub url: String,
+    /// The page's host, for the row's headline.
+    pub host: String,
+    /// The machine whose agent asked, when it is in a machine network.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_id: Option<crate::MachineId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_name: Option<String>,
+    /// The program that was asked to open it (`xdg-open`, `open`, `browser`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opener: Option<String>,
+    /// Set when the page sends the browser back to a loopback port on the agent's machine (an OAuth
+    /// `redirect_uri` on `localhost`): a client on another computer catches it there with
+    /// `browser.handoff` before it opens the page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callback: Option<crate::methods::LoginHandoff>,
+}
+
+/// How a page row ended.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserOpenOutcome {
+    Opened,
+    Dismissed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct BrowserOpenResolution {
+    pub outcome: BrowserOpenOutcome,
+    /// The computer it was opened on, as the client named it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_on: Option<String>,
+    pub at: DateTime<Utc>,
+}
+
 /// What a visual asks the reader.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct VisualAsk {
@@ -2532,6 +2574,15 @@ pub struct HarnessRef {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "role", rename_all = "snake_case")]
 pub enum TranscriptEntry {
+    /// A page a command asked to open (`BrowserOpenRequested`), with how it ended.
+    BrowserOpen {
+        turn_id: TurnId,
+        seq: EventSeq,
+        at: DateTime<Utc>,
+        request: BrowserOpenRequest,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resolution: Option<BrowserOpenResolution>,
+    },
     Visual {
         turn_id: TurnId,
         seq: EventSeq,
