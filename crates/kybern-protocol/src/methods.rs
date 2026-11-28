@@ -661,6 +661,10 @@ pub struct AccountLogin {
     pub previous_email: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// `error` as an actionable problem: its headline and sentence, and the harness's own words as
+    /// `detail` for Show details. `error` stays the plain fallback for older clients.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<crate::rpc::Problem>,
     pub expires_at: chrono::DateTime<chrono::Utc>,
     /// Set while the harness (Claude Code or Codex, browser mode) waits for its loopback redirect, so the
     /// machine with the browser can catch it for this one (`providers.accounts.login.handoff`).
@@ -1924,6 +1928,10 @@ pub struct ThreadsAnswerParams {
 method!(ThreadsAnswer, "threads.answer", Some(Scope::OrchestrationOperate), ThreadsAnswerParams, Empty);
 method!(ThreadsCompact, "threads.compact", Some(Scope::OrchestrationOperate), ThreadsInterruptParams, ThreadsSendResult);
 method!(ThreadsInterrupt, "threads.interrupt", Some(Scope::OrchestrationOperate), ThreadsInterruptParams, Empty);
+// `/clear`: close the thread's agent and start its next turn in a fresh provider session (same harness, account,
+// model, effort and mode). The transcript stays, with a `SessionCleared` divider. Refused while a turn runs.
+// Daemons that have it list `session.clear.v1` in `daemon.info` features.
+method!(ThreadsSessionClear, "threads.session.clear", Some(Scope::OrchestrationOperate), ThreadsInterruptParams, Empty);
 /// Continue a thread waiting for its account's limit to reset now, on the same account (Continue now).
 /// Daemons that list `account_wait.continue.v1` in `daemon.info` take it.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -5672,6 +5680,7 @@ registry!(
     ThreadsCompact,
     ThreadsAnswer,
     ThreadsInterrupt,
+    ThreadsSessionClear,
     ThreadsAccountWaitContinue,
     ThreadMessagesList,
     ThreadMessagesDeliver,

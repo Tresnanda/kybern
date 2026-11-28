@@ -659,6 +659,91 @@ expression: schema_for!(TranscriptEntry)
       ]
     },
     {
+      "description": "`/clear`: a fresh provider session began here. Shown as a \"New session\" divider after the turn it followed.",
+      "type": "object",
+      "properties": {
+        "turn_id": {
+          "description": "The turn the clear followed.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "seq": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "role": {
+          "type": "string",
+          "const": "session_cleared"
+        }
+      },
+      "required": [
+        "role",
+        "turn_id",
+        "at"
+      ]
+    },
+    {
+      "description": "The model or effort changed before the next turn (`TurnSettingsChanged`), shown after the turn it followed.",
+      "type": "object",
+      "properties": {
+        "turn_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "seq": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0
+        },
+        "provider": {
+          "$ref": "#/$defs/ProviderInstance"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "previous_model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "previous_effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "role": {
+          "type": "string",
+          "const": "settings_changed"
+        }
+      },
+      "required": [
+        "role",
+        "turn_id",
+        "provider",
+        "at"
+      ]
+    },
+    {
       "description": "What a thread moved here with \"Continue on…\" said and did on its first machine.",
       "type": "object",
       "properties": {
@@ -2283,6 +2368,22 @@ expression: schema_for!(TranscriptEntry)
       },
       "required": [
         "kind"
+      ]
+    },
+    "ProviderInstance": {
+      "description": "A configured account/instance of a provider. `default` is created implicitly.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ProviderKind"
+        },
+        "instance": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "instance"
       ]
     },
     "HistoryItem": {

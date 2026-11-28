@@ -742,6 +742,24 @@ fn apply_transcript_event(
                     out.push(TranscriptEntry::Notice { turn_id, seq: ev.seq, level: NoticeLevel::Info, text: text.clone(), at: ev.at, data: None, problem: None });
                 }
             }
+            // `/clear` and a model/effort change happen between turns: each is a line after the last one.
+            EventPayload::SessionCleared { .. } => {
+                let Some(turn_id) = turn_id.or(last_turn_id_value) else { continue };
+                out.push(TranscriptEntry::SessionCleared { turn_id, seq: ev.seq, at: ev.at });
+            }
+            EventPayload::TurnSettingsChanged { provider, model, effort, previous_model, previous_effort } => {
+                let Some(turn_id) = turn_id.or(last_turn_id_value) else { continue };
+                out.push(TranscriptEntry::SettingsChanged {
+                    turn_id,
+                    seq: ev.seq,
+                    provider: provider.clone(),
+                    model: model.clone(),
+                    effort: effort.clone(),
+                    previous_model: previous_model.clone(),
+                    previous_effort: previous_effort.clone(),
+                    at: ev.at,
+                });
+            }
             // Account switches and waits happen between turns: they belong to the last one.
             EventPayload::AccountSwitched { from, to, reason, text } => {
                 let Some(turn_id) = turn_id.or(last_turn_id_value) else { continue };
@@ -1120,7 +1138,7 @@ pub fn project_provider_usage(events: &[ThreadEvent]) -> ProviderUsage {
         }
         // A fresh session starts with an empty context; plan limits are the account's.
         // A failed refresh kept the old session, and its context.
-        if matches!(event.payload, EventPayload::ContextRotated { session_kept: false, .. }) {
+        if matches!(event.payload, EventPayload::ContextRotated { session_kept: false, .. } | EventPayload::SessionCleared { .. }) {
             result.context = None;
             result.prompt_cache = None;
         }
@@ -2414,5 +2432,59 @@ mod account_switch_tests {
         let wire = serde_json::to_value(&events[2]).unwrap();
         assert_eq!(wire["kind"], "account_switched");
         assert_eq!(wire["to"]["instance"], "work");
+    }
+}
+
+#[cfg(test)]
+mod session_marker_tests {
+    use super::*;
+
+    fn event(seq: EventSeq, turn_id: Option<TurnId>, payload: EventPayload) -> ThreadEvent {
+        ThreadEvent { seq, thread_id: ThreadId::nil(), turn_id, at: chrono::Utc::now(), payload }
+    }
+
+    fn done() -> EventPayload {
+        EventPayload::TurnCompleted {
+            stop_reason: StopReason::Completed,
+            usage: Usage::default(),
+            cost_usd: None,
+            duration_ms: 1,
+            terminal_message_id: None,
+        }
+    }
+
+    #[test]
+    fn a_clear_and_a_settings_change_are_one_line_each_after_the_turn_they_followed() {
+        let (t1, t2) = (TurnId::from_u128(1), TurnId::from_u128(2));
+        let provider = ProviderInstance::default_for(ProviderKind::ClaudeCode);
+        let events = vec![
+            event(1, Some(t1), EventPayload::TurnStarted { message_id: MessageId::from_u128(11), message: UserMessage::text("one") }),
+            event(2, Some(t1), done()),
+            event(3, None, EventPayload::SessionCleared { previous_session_id: Some("a".into()), provider: provider.clone() }),
+            event(
+                4,
+                None,
+                EventPayload::TurnSettingsChanged {
+                    provider,
+                    model: Some("opus".into()),
+                    effort: Some("high".into()),
+                    previous_model: None,
+                    previous_effort: None,
+                },
+            ),
+            event(5, Some(t2), EventPayload::TurnStarted { message_id: MessageId::from_u128(12), message: UserMessage::text("two") }),
+        ];
+        let rows = project_transcript(&events);
+        let shape: Vec<_> = rows
+            .iter()
+            .map(|row| match row {
+                TranscriptEntry::User { turn_id, .. } => ("user", *turn_id),
+                TranscriptEntry::TurnSummary { turn_id, .. } => ("summary", *turn_id),
+                TranscriptEntry::SessionCleared { turn_id, .. } => ("cleared", *turn_id),
+                TranscriptEntry::SettingsChanged { turn_id, .. } => ("settings", *turn_id),
+                _ => ("other", TurnId::nil()),
+            })
+            .collect();
+        assert_eq!(shape, [("user", t1), ("summary", t1), ("cleared", t1), ("settings", t1), ("user", t2)]);
     }
 }

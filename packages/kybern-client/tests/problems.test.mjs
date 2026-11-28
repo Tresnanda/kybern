@@ -134,3 +134,14 @@ test("a large group repository offers its own copy button", () => {
   assert.equal(view.action?.label, "Copy it (850 MB)");
   assert.equal(view.action?.params?.copy_large, true);
 });
+
+test("a named Antigravity sign-in keeps agy's words in the detail and never says the code was wrong", () => {
+  const agy = 'couldn\'t log in: token exchange failed: Post "https://oauth2.googleapis.com/token": dial tcp: no such host';
+  const failed = describeProblem({ message: "x", data: { problem: { kind: "internal", subject: "antigravity_login", detail: agy } } }, { action: "sign in" });
+  assert.equal(failed.title, "Antigravity couldn't finish signing in");
+  assert.match(failed.body, /newest link/);
+  assert.equal(failed.detail, agy);
+  const replaced = describeProblem({ message: "x", data: { problem: { kind: "conflict", subject: "antigravity_shared_login", detail: "changed" } } }, { action: "sign in", machine: "MacBook" });
+  assert.equal(replaced.title, "Antigravity may have replaced MacBook's own sign-in");
+  assert.doesNotMatch(replaced.body, /code/);
+});

@@ -75,6 +75,9 @@ pub(crate) fn typed(error: &anyhow::Error) -> Option<Problem> {
         if let Some(problem) = from_store(cause, &detail) {
             return Some(problem);
         }
+        if let Some(refused) = cause.downcast_ref::<crate::orchestrator::ClearRefused>() {
+            return Some(refused.0.clone());
+        }
         if cause.is::<crate::files::WriteConflict>() {
             return Some(Problem::new(ProblemKind::Conflict, detail));
         }

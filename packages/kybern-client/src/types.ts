@@ -1266,6 +1266,25 @@ export type TranscriptEntry =
       at: DateTime;
     }
   | {
+      /** `/clear`: a fresh provider session began after this turn. */
+      role: "session_cleared";
+      turn_id: TurnId;
+      seq: EventSeq;
+      at: DateTime;
+    }
+  | {
+      /** The model or effort changed before the next turn, on the same account. */
+      role: "settings_changed";
+      turn_id: TurnId;
+      seq: EventSeq;
+      provider: ProviderInstance;
+      model?: string | null;
+      effort?: string | null;
+      previous_model?: string | null;
+      previous_effort?: string | null;
+      at: DateTime;
+    }
+  | {
       /** What a thread moved here with "Continue on…" said and did on its first machine. */
       role: "history";
       turn_id: TurnId;
@@ -1414,6 +1433,10 @@ export type EventPayload =
   | { kind: "turn_started"; message_id: MessageId; message: UserMessage }
   | { kind: "turn_resumed" }
   | { kind: "session_transitioned"; from: ProviderInstance; to: ProviderInstance; native_resume: boolean; text: string }
+  /** `/clear` (`threads.session.clear`): the next turn starts a fresh provider session. Daemons with `session.clear.v1`. */
+  | { kind: "session_cleared"; previous_session_id?: string | null; provider: ProviderInstance }
+  /** The model or effort changed since the previous turn on the same account; emitted before the turn that uses it. */
+  | { kind: "turn_settings_changed"; provider: ProviderInstance; model?: string | null; effort?: string | null; previous_model?: string | null; previous_effort?: string | null }
   /** The user moved the thread to another account (at a limit, or because its account is not on the machine). `text` is a ready sentence. */
   | { kind: "account_switched"; from: ProviderInstance; to: ProviderInstance; reason: AccountSwitchReason; text: string }
   /** The thread's account is out: it continues on that account at `until`. `threads.interrupt` cancels the wait. */
@@ -3186,6 +3209,8 @@ export type AccountSwitchReason = "limit" | "unavailable";
 /** A daemon that stores and syncs `Settings.accounts_shared`, sets `AccountSummary.key` / `terminal`, answers `accounts.offers`
  * and signs a signed-out terminal login in (`providers.accounts.login.start` with instance `default`). */
 export const ACCOUNTS_SHARED_FEATURE = "accounts.shared.v1";
+/** The daemon has `threads.session.clear` (`/clear`) and its transcript rows. */
+export const SESSION_CLEAR_FEATURE = "session.clear.v1";
 /** Account sign-ins and borrows need the `accounts:write` scope; a daemon from before it asks for `access:write`. */
 export const ACCOUNTS_WRITE_FEATURE = "accounts.write.v1";
 /** A daemon that continues a thread waiting for its limit to reset on request (`threads.account_wait.continue`). */
@@ -3289,6 +3314,8 @@ export interface AccountLogin {
   duplicate_of?: string;
   previous_email?: string;
   error?: string;
+  /** `error` as an actionable problem; its `detail` is the harness's own words, for Show details. */
+  problem?: Problem;
   expires_at: string;
   /** The harness waits for a loopback redirect: another machine's daemon can catch it (`providers.accounts.login.handoff`). */
   handoff?: { port: number; path: string } | null;
@@ -5189,6 +5216,8 @@ export interface Methods {
   "threads.answer": [ThreadsAnswerParams, Empty];
   "threads.compact": [ThreadsInterruptParams, ThreadsSendResult];
   "threads.interrupt": [ThreadsInterruptParams, Empty];
+  /** `/clear`: the next turn starts a fresh provider session; refused while a turn runs. Daemons with `session.clear.v1`. */
+  "threads.session.clear": [ThreadsInterruptParams, Empty];
   "threads.account_wait.continue": [ThreadsInterruptParams, ThreadsAccountWaitContinueResult];
   "threads.messages.list": [ThreadMessagesListParams, ThreadMessagesListResult];
   "threads.messages.deliver": [{ message_id: MessageId }, ThreadMessageRecord];

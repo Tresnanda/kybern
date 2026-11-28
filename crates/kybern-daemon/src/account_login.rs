@@ -23,6 +23,7 @@ use chrono::Utc;
 use kybern_drivers::ProbeContext;
 use kybern_drivers::account_auth as auth;
 use kybern_protocol::methods::*;
+use kybern_protocol::rpc::{Problem, ProblemKind};
 use kybern_protocol::{ProviderAccount, ProviderInstance, ProviderKind};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{broadcast, mpsc, oneshot};
@@ -39,7 +40,12 @@ const RETAIN: Duration = Duration::from_secs(10 * 60);
 /// A stdout URL is preferred only after the shim had this long to report the real one.
 const STDOUT_URL_GRACE: Duration = Duration::from_millis(1500);
 const BUFFER_CAP: usize = 64 * 1024;
-const WRONG_CODE: &str = "That code didn't work. Open the sign-in page again and paste the new code.";
+const WRONG_CODE: &str =
+    "That code didn't work. Open the sign-in page again and paste the new code. Each code works only with the newest link.";
+/// `Problem.subject` of a named Antigravity sign-in that failed for a reason other than its code.
+const ANTIGRAVITY_LOGIN_SUBJECT: &str = "antigravity_login";
+/// `Problem.subject` of a named Antigravity sign-in during which the machine's own login changed.
+const ANTIGRAVITY_SHARED_LOGIN_SUBJECT: &str = "antigravity_shared_login";
 /// Written into a staging folder when a new sign-in creates it and removed once the account is registered.
 /// Only a folder carrying it is ever swept at start: a folder without it is somebody's account, even when
 /// settings no longer list it (an overwrite, an older settings file), and is never deleted.
@@ -107,6 +113,9 @@ struct Spec {
     url_file: PathBuf,
     cwd: PathBuf,
     hidden_pty: bool,
+    /// For a named Antigravity account: the machine's own login before `agy` ran. If it changes, `agy`
+    /// stored the new sign-in over it instead of in the account's profile.
+    shared_mark: Option<kybern_drivers::antigravity::SharedLoginMark>,
 }
 
 struct Attempt {
@@ -333,6 +342,8 @@ impl AccountLogins {
         if antigravity {
             std::fs::create_dir_all(data_dir.join("run").join("antigravity-login"))?;
         }
+        let shared_mark =
+            if antigravity && !machine_login { Some(kybern_drivers::antigravity::shared_login_mark(&env).await) } else { None };
         let shim = install_shim(&data_dir)?;
         let url_dir = data_dir.join("run/logins");
         std::fs::create_dir_all(&url_dir)?;
@@ -361,6 +372,7 @@ impl AccountLogins {
             // Claude's paste prompt is a terminal prompt; a hidden pseudo-terminal
             // is the interface it is known to accept a code through.
             hidden_pty: kind == ProviderKind::ClaudeCode && params.mode == AccountLoginMode::Paste,
+            shared_mark,
         };
         let attempt = match spawn_attempt(state, &spec, params.mode == AccountLoginMode::Terminal) {
             Ok(attempt) => attempt,
@@ -389,6 +401,7 @@ impl AccountLogins {
             duplicate_of: None,
             previous_email: None,
             error: None,
+            problem: None,
             expires_at: Utc::now() + chrono::Duration::from_std(LOGIN_TIMEOUT).unwrap_or_default(),
             handoff: None,
         };
@@ -799,6 +812,11 @@ impl AccountLogins {
                 Outcome::Canceled => break 'attempts End::Canceled,
                 Outcome::TimedOut => break 'attempts End::Failed("Sign-in timed out. Try again when you're ready.".into()),
                 Outcome::Exited(code) => {
+                    if let Some(before) = &spec.shared_mark
+                        && before.changed(&kybern_drivers::antigravity::shared_login_mark(&spec.env).await)
+                    {
+                        break 'attempts End::Problem(Box::new(shared_login_replaced(&buffer)));
+                    }
                     let code_sent = self.lock().get(&id).is_some_and(|login| login.code_sent);
                     let signed_in_marker = spec.kind == ProviderKind::Cursor && cursor_logged_in(&buffer);
                     let exited_ok = if spec.kind == ProviderKind::Cursor { signed_in_marker && code == Some(0) } else { code == Some(0) };
@@ -806,7 +824,9 @@ impl AccountLogins {
                         break 'attempts End::Verify;
                     }
                     if spec.mode == AccountLoginMode::Paste && code_sent {
-                        // A code is single-use: restart the harness in the same folder and ask again.
+                        // A code is single-use: restart the harness in the same folder and ask again. `agy`
+                        // says why: only Google's `invalid_grant` is a wrong or used code.
+                        let problem = (spec.kind == ProviderKind::Antigravity).then(|| antigravity_paste_failure(&buffer)).flatten();
                         if let Some(terminal) = attempt.terminal.take() {
                             let _ = state.terminals.close(terminal.info().id);
                         }
@@ -821,7 +841,8 @@ impl AccountLogins {
                                     login.code_sent = false;
                                     login.public.url = None;
                                     login.public.phase = AccountLoginPhase::Starting;
-                                    login.public.error = Some(WRONG_CODE.into());
+                                    login.public.error = Some(problem.as_ref().map_or_else(|| WRONG_CODE.into(), problem_sentence));
+                                    login.public.problem = problem;
                                 });
                                 continue 'attempts;
                             }
@@ -859,6 +880,14 @@ impl AccountLogins {
                 self.update(&id, |login| {
                     login.public.phase = AccountLoginPhase::Failed;
                     login.public.error = Some(error);
+                });
+            }
+            End::Problem(problem) => {
+                self.cleanup(&state, &id).await;
+                self.update(&id, |login| {
+                    login.public.phase = AccountLoginPhase::Failed;
+                    login.public.error = Some(problem_sentence(&problem));
+                    login.public.problem = Some(*problem);
                 });
             }
         }
@@ -1058,6 +1087,48 @@ enum End {
     Verify,
     Canceled,
     Failed(String),
+    Problem(Box<Problem>),
+}
+
+/// A problem's headline and sentence as one line, for `AccountLogin.error`.
+fn problem_sentence(problem: &Problem) -> String {
+    [problem.title.as_deref(), problem.hint.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(". ")
+}
+
+/// `agy`'s own last error line: `couldn't log in: …` or `Error: …`, else its last line.
+fn agy_error_line(buffer: &str) -> Option<String> {
+    let lines = || buffer.lines().rev().map(str::trim).filter(|line| !line.is_empty());
+    lines()
+        .find(|line| line.contains("couldn't log in") || line.starts_with("Error:"))
+        .or_else(|| lines().next())
+        .map(|line| auth::redact(line).chars().take(500).collect())
+}
+
+/// Why `agy` stopped after a pasted code: `None` for Google's `invalid_grant` (a wrong, used or old
+/// code, worded as [`WRONG_CODE`]); anything else is `agy`'s own message behind Show details.
+fn antigravity_paste_failure(buffer: &str) -> Option<Problem> {
+    if buffer.contains("invalid_grant") {
+        return None;
+    }
+    let detail = agy_error_line(buffer).unwrap_or_else(|| "agy stopped without saying why.".into());
+    Some(Problem::new(ProblemKind::Internal, detail).with_subject(ANTIGRAVITY_LOGIN_SUBJECT).with_copy(
+        "Antigravity couldn't finish signing in",
+        "Open the sign-in page again and paste the new code. Each code works only with the newest link.",
+    ))
+}
+
+/// The machine's own Antigravity login changed while a named account signed in: `agy` stored the new
+/// login in the shared Keychain or token file instead of the account's profile.
+fn shared_login_replaced(buffer: &str) -> Problem {
+    let host = host_name();
+    let detail = format!(
+        "The machine's own agy login (the gemini/antigravity keyring item or ~/.gemini/antigravity-cli token) changed during a named account's sign-in. agy said: {}",
+        agy_error_line(buffer).unwrap_or_else(|| "nothing".into())
+    );
+    Problem::new(ProblemKind::Conflict, detail).with_subject(ANTIGRAVITY_SHARED_LOGIN_SUBJECT).with_copy(
+        format!("Antigravity may have replaced {host}'s own sign-in"),
+        format!("Kybern didn't add the account. Run agy in a terminal on {host} and sign your own account back in if it changed."),
+    )
 }
 
 fn writer_for(attempt: &Attempt) -> Option<Writer> {
@@ -1498,6 +1569,7 @@ mod tests {
             url_file: PathBuf::new(),
             cwd: PathBuf::new(),
             hidden_pty: false,
+            shared_mark: None,
         };
         let sentence = failure_sentence(&spec, Some(1), "ok\nlogin failed at https://x.test/cb?code=SECRETCODE&state=SECRETSTATE");
         assert!(!sentence.contains("SECRET"), "{sentence}");
@@ -1549,19 +1621,32 @@ esac
 exit 0
 "#;
 
-    /// `agy acp --gemini-dir <profile> --login`: prints Google's page, takes the code on stdin and
-    /// keeps the login as a file in the profile, only when told to stay out of the keyring.
+    /// `agy` 1.5.19's `acp --gemini-dir <profile> --login`: prints Google's page and takes the code
+    /// on stdin. Only `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` keeps the login a file in the profile; without
+    /// it (the older `AGY_ACP_FORCE_FILE_STORAGE` and `SSH_CONNECTION` included) the login goes into the
+    /// machine's shared store, played by the token file in `$HOME`, as a Mac's unlocked Keychain does.
+    /// `steal` is an `agy` that ignores the request. A wrong code is Google's `invalid_grant`; `offline`
+    /// fails another way.
     const FAKE_AGY: &str = r#"#!/bin/sh
 case "$1" in
 acp)
   [ "$2" = "--gemini-dir" ] && [ "$4" = "--login" ] || exit 3
-  [ -n "$SSH_CONNECTION" ] && [ "$AGY_ACP_FORCE_FILE_STORAGE" = "1" ] || exit 4
   echo "Open this link in a browser to log in with Google:"
   echo "  https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=S"
   read code
-  [ "$code" = "good" ] || { echo "login cancelled"; exit 1; }
-  mkdir -p "$3/antigravity-cli"
-  printf '{"token":{"access_token":"t","expiry":"2099-01-01T00:00:00Z"},"auth_method":"oauth-personal","id_token_email":"second@arunika.co"}' > "$3/antigravity-cli/antigravity-oauth-token"
+  case "$code" in
+  good|steal) ;;
+  offline) echo 'couldn'"'"'t log in: token exchange failed: Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com: no such host'; exit 1 ;;
+  *) echo 'couldn'"'"'t log in: token exchange failed: oauth2: "invalid_grant" "Bad Request"'; exit 1 ;;
+  esac
+  dir="$3/antigravity-cli"
+  if [ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" != "1" ] || [ "$code" = "steal" ]; then
+    # Never a real home: only one `isolate_antigravity_home` made.
+    [ -f "$HOME/.fake-agy-home" ] || { echo "Error: the fake agy won't write a real home"; exit 5; }
+    dir="$HOME/.gemini/antigravity-cli"
+  fi
+  mkdir -p "$dir"
+  printf '{"token":{"access_token":"t","expiry":"2099-01-01T00:00:00Z"},"auth_method":"oauth-personal","id_token_email":"second@arunika.co"}' > "$dir/antigravity-oauth-token"
   echo "Logged in as second@arunika.co."
   exit 0 ;;
 models)
@@ -1639,12 +1724,16 @@ exit 0
 switch ($args[0]) {
     'acp' {
         if ($args[1] -ne '--gemini-dir' -or $args[3] -ne '--login') { exit 3 }
-        if (!$env:SSH_CONNECTION -or $env:AGY_ACP_FORCE_FILE_STORAGE -ne '1') { exit 4 }
         'Open this link in a browser to log in with Google:'
         '  https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=S'
         $code = [Console]::In.ReadLine()
-        if ($code -ne 'good') { 'login cancelled'; exit 1 }
+        if ($code -eq 'offline') { 'couldn''t log in: token exchange failed: Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com: no such host'; exit 1 }
+        if ($code -ne 'good' -and $code -ne 'steal') { 'couldn''t log in: token exchange failed: oauth2: "invalid_grant" "Bad Request"'; exit 1 }
         $dir = Join-Path $args[2] 'antigravity-cli'
+        if ($env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE -ne '1' -or $code -ne 'good') {
+            if (!(Test-Path (Join-Path $env:USERPROFILE '.fake-agy-home'))) { "Error: the fake agy won't write a real home"; exit 5 }
+            $dir = Join-Path $env:USERPROFILE '.gemini/antigravity-cli'
+        }
         New-Item -ItemType Directory -Force $dir | Out-Null
         [IO.File]::WriteAllText((Join-Path $dir 'antigravity-oauth-token'), '{"token":{"access_token":"t","expiry":"2099-01-01T00:00:00Z"},"auth_method":"oauth-personal","id_token_email":"second@arunika.co"}')
         'Logged in as second@arunika.co.'
@@ -1694,6 +1783,7 @@ exit 2
     fn isolate_antigravity_home(fixture: &Fixture) -> PathBuf {
         let home = fixture.root.join("agy-home");
         std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join(".fake-agy-home"), b"").unwrap();
         let mut settings = fixture.state.settings.get();
         let agy = settings.providers.entry(ProviderKind::Antigravity).or_default();
         agy.env.insert("HOME".into(), home.to_string_lossy().into_owned());
@@ -2031,6 +2121,8 @@ exit 2
     async fn a_second_antigravity_account_signs_in_to_its_own_profile_with_a_pasted_code() {
         let fixture = fixture();
         let state = &fixture.state;
+        // The computer's own login: what agy 1.5.19 replaced on a Mac when only the old variable was set.
+        let shared = isolate_antigravity_home(&fixture).join(".gemini/antigravity-cli/antigravity-oauth-token");
         // A named account takes the code from Google's page; a terminal is the machine's own login.
         let error = state.account_logins.start(state, params(ProviderKind::Antigravity, AccountLoginMode::Browser)).await.unwrap_err();
         assert!(error.to_string().contains("Paste code"), "{error}");
@@ -2049,6 +2141,7 @@ exit 2
         let done = wait_for(state, &login.id, |login| login.phase == AccountLoginPhase::SignedIn).await;
         assert_eq!(done.identity.unwrap().email.as_deref(), Some("second@arunika.co"));
         assert!(folder.join(".gemini/antigravity-cli/antigravity-oauth-token").is_file(), "the login is a file in the account's profile");
+        assert!(!shared.exists(), "the computer's own login is left alone");
 
         let instance = state
             .account_logins
@@ -2059,6 +2152,34 @@ exit 2
         assert_eq!(std::path::Path::new(&provider.accounts[&instance.instance].directory), folder);
         let env = crate::provider_accounts::environment(&provider, ProviderKind::Antigravity, &instance.instance).unwrap();
         assert_eq!(kybern_drivers::antigravity::account::account_home(&env).as_deref(), Some(folder.as_path()));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_named_antigravity_sign_in_says_why_agy_failed_and_never_succeeds_over_the_computers_login() {
+        let fixture = fixture();
+        let state = &fixture.state;
+        let shared = isolate_antigravity_home(&fixture).join(".gemini/antigravity-cli");
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::write(shared.join("antigravity-oauth-token"), r#"{"token":{"access_token":"mine"},"id_token_email":"me@arunika.co"}"#)
+            .unwrap();
+
+        let login = state.account_logins.start(state, params(ProviderKind::Antigravity, AccountLoginMode::Paste)).await.unwrap();
+        // Not Google's `invalid_grant`: agy's own words go behind Show details, not "That code didn't work".
+        state.account_logins.input(&login.id, "offline".into()).await.unwrap();
+        let retry = wait_for(state, &login.id, |login| login.phase == AccountLoginPhase::Waiting && login.error.is_some()).await;
+        let problem = retry.problem.expect("a problem with agy's message");
+        assert_eq!(problem.subject.as_deref(), Some(ANTIGRAVITY_LOGIN_SUBJECT));
+        assert!(problem.detail.as_deref().unwrap().contains("no such host"), "{problem:?}");
+        assert_ne!(retry.error.as_deref(), Some(WRONG_CODE));
+
+        // An agy that stores the new login over the computer's own: never signed in, never a wrong code.
+        state.account_logins.input(&login.id, "steal".into()).await.unwrap();
+        let failed = wait_for(state, &login.id, |login| login.phase == AccountLoginPhase::Failed).await;
+        let problem = failed.problem.expect("the replaced-login problem");
+        assert_eq!(problem.subject.as_deref(), Some(ANTIGRAVITY_SHARED_LOGIN_SUBJECT));
+        assert!(failed.error.unwrap().contains("own sign-in"));
+        assert!(failed.identity.is_none());
+        assert!(!fixture.login_dir(&login).exists(), "no account is added");
     }
 
     #[tokio::test(flavor = "multi_thread")]

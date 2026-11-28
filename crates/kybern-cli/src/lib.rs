@@ -488,6 +488,8 @@ enum Cmd {
     },
     /// Release an idle agent process; preserve its conversation for resume.
     Release { thread: String },
+    /// Start the thread's next turn in a fresh agent session (`/clear`); the transcript stays.
+    Clear { thread: String },
     /// Inspect or control provider-owned agents and background processes.
     Tasks {
         thread: String,
@@ -2456,6 +2458,9 @@ pub async fn run() -> Result<()> {
         }
         Cmd::Release { thread } => {
             client.call::<ThreadsRelease>(ThreadsInterruptParams { thread_id: thread.parse()? }).await?;
+        }
+        Cmd::Clear { thread } => {
+            client.call::<ThreadsSessionClear>(ThreadsInterruptParams { thread_id: thread.parse()? }).await?;
         }
         Cmd::Answer { thread, request_id, answers } => {
             client.call::<ThreadsAnswer>(ThreadsAnswerParams { thread_id: thread.parse()?, request_id, answers }).await?;

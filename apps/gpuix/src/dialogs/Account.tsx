@@ -33,6 +33,7 @@ import { toast } from '../shell/toasts.tsx'
 import { plainSentence, type ProblemView } from '../../../../packages/kybern-client/src/problems.ts'
 import { useNav } from '../nav/store.ts'
 import { Button } from '../kit/Button.tsx'
+import { useDetails } from '../kit/Problem.tsx'
 import { Checkbox } from '../kit/Checkbox.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
 import { TextField } from '../kit/Field.tsx'
@@ -572,7 +573,7 @@ function SignInStep({ item, view, multiple, onResult, dismiss, close, reconnect 
   } else if (step === 'paste' && login) {
     const sending = api.codeState === 'sending' || verifying
     const submit = () => { if (code.trim() && !sending) void api.submitCode(code) }
-    body = <PasteStep title={multiple || remote ? `Paste ${item.machine}’s sign-in code` : 'Paste the sign-in code'} login={login} remote={remote} host={item.machine} transport={transport} wrong={api.codeState === 'wrong'} unsent={api.codeState === 'unsent'} code={code} onCode={setCode} shown={codeShown} onShown={setCodeShown} onSubmit={submit} onTerminal={showTerminal} />
+    body = <PasteStep title={multiple || remote ? `Paste ${item.machine}’s sign-in code` : 'Paste the sign-in code'} login={login} problem={loginProblem(login)} remote={remote} host={item.machine} transport={transport} wrong={api.codeState === 'wrong'} unsent={api.codeState === 'unsent'} code={code} onCode={setCode} shown={codeShown} onShown={setCodeShown} onSubmit={submit} onTerminal={showTerminal} />
     footer = <>{footerLead}<Button size="lg" testId="account-paste-submit" variant="primary" busy={sending} disabled={sending} onClick={submit}>Sign in</Button></>
   } else if (step === 'device' && login) {
     const url = loginHost(login.url)
@@ -614,8 +615,9 @@ function SignInStep({ item, view, multiple, onResult, dismiss, close, reconnect 
     // The machine restarted, updated or went away under a running sign-in.
     const lost = failure ? null : api.lost === 'offline' ? { title: `Lost the connection to ${item.machine}`, message: 'Try again when it’s back.' }
       : api.lost === 'ended' ? { title: 'The sign-in ended', message: `${item.machine} restarted or stopped waiting for it. Try again.` } : null
-    const message = failure ?? (login?.error && plainSentence(login.error)) ?? 'Try again, or show the terminal.'
-    body = <ErrorBody title={lost?.title ?? 'Unable to sign in'} message={lost?.message ?? message} />
+    const problem = failure || lost ? null : loginProblem(login)
+    const message = failure ?? problem?.body ?? (login?.error && plainSentence(login.error)) ?? 'Try again, or show the terminal.'
+    body = <ErrorBody title={lost?.title ?? problem?.title ?? 'Unable to sign in'} message={lost?.message ?? message} detail={problem?.detail} />
     footer = <>{footerLead}{!lost && login?.mode !== 'terminal' && !legacy && <Button size="lg" testId="account-show-terminal" onClick={showTerminal}>Show terminal</Button>}<Button size="lg" testId="account-retry" variant="primary" onClick={tryAgain}>Try again</Button></>
   } else {
     body = <Body><Title pe>{`Sign in to ${agent}${onMachine}`}</Title><div style={{ height: 64, marginTop: 12, borderRadius: 6, backgroundColor: t.buttonSecondary }} /></Body>
@@ -681,13 +683,20 @@ function Footer({ children }: { children: ReactNode }) {
 function Body({ children, gap = 12, align, top }: { children: ReactNode; gap?: number; align?: 'center'; top?: number }) {
   return <div style={{ display: 'flex', flexDirection: 'column', gap, paddingLeft: 16, paddingRight: 16, paddingTop: top ?? 16, paddingBottom: 16, ...(align ? { alignItems: 'center' } : {}) }}>{children}</div>
 }
-function ErrorBody({ title, message }: { title: string; message: string }) {
+function ErrorBody({ title, message, detail }: { title: string; message: string; detail?: string }) {
   const t = useTheme()
+  const details = useDetails(detail, 'account-error')
   return <Body align="center" top={16} gap={8}>
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 40, height: 40, borderRadius: 20, backgroundColor: t.v('--destructive') + '1a' }}><Icon source={S.circleAlert} size={20} color={t.v('--destructive')} /></div>
     <Title center>{title}</Title>
     <Desc center testId="account-error">{message}</Desc>
+    {details.toggle}
+    {details.box}
   </Body>
+}
+/** The daemon's `problem` for a sign-in, in the shared words; `null` when it sent only `error`. */
+function loginProblem(login: AccountLogin | null | undefined): ProblemView | null {
+  return login?.problem ? describe({ message: login.error ?? '', data: { problem: login.problem } }, { action: 'sign in' }) : null
 }
 function Title({ children, center, pe }: { children: ReactNode; center?: boolean; pe?: boolean }) {
   const t = useTheme()
@@ -764,8 +773,9 @@ export function PickStep(props: { providers: AccountPickerOption[]; kind: Provid
   </>
 }
 
-function PasteStep({ title, login, remote, host, transport, wrong, unsent, code, onCode, shown, onShown, onSubmit, onTerminal }: { title: string; login: { url?: string }; remote: boolean; host: string; transport: 'SSH' | 'Tailscale'; wrong: boolean; unsent: boolean; code: string; onCode: (value: string) => void; shown: boolean; onShown: (value: boolean) => void; onSubmit: () => void; onTerminal?: () => void }) {
+function PasteStep({ title, login, problem, remote, host, transport, wrong, unsent, code, onCode, shown, onShown, onSubmit, onTerminal }: { title: string; login: { url?: string }; problem: ProblemView | null; remote: boolean; host: string; transport: 'SSH' | 'Tailscale'; wrong: boolean; unsent: boolean; code: string; onCode: (value: string) => void; shown: boolean; onShown: (value: boolean) => void; onSubmit: () => void; onTerminal?: () => void }) {
   const t = useTheme()
+  const details = useDetails(problem?.detail, 'account-code-problem')
   return <Body gap={12}>
     <Title pe>{title}</Title>
     {remote && <RemoteNote host={host} transport={transport} />}
@@ -776,7 +786,8 @@ function PasteStep({ title, login, remote, host, transport, wrong, unsent, code,
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <Label color={t.text} size={14} lineHeight={21} weight={500}>Code from the page</Label>
       <TextField testId="account-code" label="Code" size="lg" secure={!shown} autoFocus={wrong} placeholder="Paste code" value={code} onChange={onCode} onSubmit={onSubmit} invalid={wrong} mono={!!code} width="100%" trailing={<IconButton testId="account-code-toggle" icon={S.eye} label="Show code" size="sm" active={shown} onClick={() => onShown(!shown)} />} />
-      {wrong && <ErrorLabel>That code didn’t work. Open the sign-in page again and paste the new code.</ErrorLabel>}
+      {wrong && <ErrorLabel>{problem ? `${problem.title}. ${problem.body}` : 'That code didn’t work. Open the sign-in page again and paste the new code. Each code works only with the newest link.'}</ErrorLabel>}
+      {wrong && details.toggle && <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>{details.toggle}{details.box}</div>}
       {unsent && <ErrorLabel>{`Couldn’t send the code to ${host}. Try again.`}</ErrorLabel>}
     </div>
     {onTerminal && <QuietLink testId="account-show-terminal" onClick={onTerminal}>Having trouble? Show terminal</QuietLink>}

@@ -1,6 +1,6 @@
 import type { ProviderCommand, ProviderKind } from './types.ts';
 
-export const LOCAL_COMMAND_NAMES = ['resume', 'sessions', 'new', 'stop', 'activity', 'agents', 'reconnect', 'attach', 'changes', 'terminal', 'files', 'environment', 'pr', 'archive', 'settings', 'usage'];
+export const LOCAL_COMMAND_NAMES = ['resume', 'sessions', 'clear', 'new', 'stop', 'activity', 'agents', 'reconnect', 'attach', 'changes', 'terminal', 'files', 'environment', 'pr', 'archive', 'settings', 'usage'];
 const controls = new Set(['model', 'effort', 'fast', 'switch', 'new', 'resume', 'fork', 'clear', 'approvals']);
 const ompTerminal = new Set(['stats', 'trace', 'browser', 'ssh', 'marketplace', 'share', 'computer', 'move', 'wt', 'fullscreen']);
 

@@ -125,6 +125,10 @@ export type Block =
       /** Older items left out to fit the size cap. */
       omitted: number
     }
+  /** `/clear`: a fresh provider session began after this turn ("New session"). */
+  | { kind: "session_cleared"; id: string; turnId: TurnId; at: string; seq: number }
+  /** The model or effort changed before the next turn, on the same account ("Opus 5.5 · High"). */
+  | { kind: "settings_changed"; id: string; turnId: TurnId; at: string; seq: number; change: SettingsChange }
   /** Deselected repositories of a group worktree thread changed outside its worktree during this turn. */
   | { kind: "outside_repo_changed"; id: string; turnId: TurnId; at: string; seq: number; repos: OutsideRepoChange[] }
   /** A pull request this turn created or pushed to: clients draw a live card under the turn. */
@@ -236,7 +240,7 @@ export function applyBackgroundEvent(state: ThreadState, event: ThreadEvent): Th
     case "thread_notes_updated":
     case "approval_requested": case "user_input_requested": case "approval_resolved":
     case "async_questions_requested": case "async_questions_answered":
-    case "provider_commands_updated": case "provider_usage_updated": case "session_transitioned": case "context_rotated":
+    case "provider_commands_updated": case "provider_usage_updated": case "session_transitioned": case "context_rotated": case "session_cleared":
     case "subagent_message_updated":
       return compactThreadState(applyEvent(compact, event))
     default:
@@ -321,6 +325,10 @@ function entryToBlock(e: TranscriptEntry): Block | null {
       return { kind: "outside_repo_changed", id: `outside:${e.seq}`, turnId: e.turn_id, at: e.at, seq: e.seq ?? 0, repos: e.repos }
     case "pull_request_linked":
       return { kind: "pull_request", id: pullRequestBlockId(e.turn_id, e.link), turnId: e.turn_id, at: e.at, seq: e.seq ?? 0, link: e.link }
+    case "session_cleared":
+      return { kind: "session_cleared", id: `cleared:${e.seq}`, turnId: e.turn_id, at: e.at, seq: e.seq ?? 0 }
+    case "settings_changed":
+      return { kind: "settings_changed", id: `settings:${e.seq}`, turnId: e.turn_id, at: e.at, seq: e.seq ?? 0, change: settingsChangeOf(e) }
     case "turn_summary":
       return {
         kind: "turn_end",
@@ -664,6 +672,18 @@ export function applyEvent(state: ThreadState, ev: ThreadEvent): ThreadState {
       if (owner && !blocks.some((block) => block.id === id)) blocks = [...blocks, { kind: "pull_request", id, turnId: owner, at, seq: ev.seq, link: ev.link }]
       break
     }
+    case "session_cleared": {
+      // A line after the turn it followed. The fresh session starts with an empty context meter and no
+      // commands until it reports its own; plan limits are the account's and stay.
+      const owner = turnId || latestConversationTurnId(blocks)
+      if (owner && !blocks.some((block) => block.id === `cleared:${ev.seq}`)) blocks = [...blocks, { kind: "session_cleared", id: `cleared:${ev.seq}`, turnId: owner, at, seq: ev.seq }]
+      return { ...state, providerUsage: withoutContext(state.providerUsage), blocks, lastSeq: ev.seq }
+    }
+    case "turn_settings_changed": {
+      const owner = turnId || latestConversationTurnId(blocks)
+      if (owner && !blocks.some((block) => block.id === `settings:${ev.seq}`)) blocks = [...blocks, { kind: "settings_changed", id: `settings:${ev.seq}`, turnId: owner, at, seq: ev.seq, change: settingsChangeOf(ev) }]
+      break
+    }
     case "provider_session_bound":
       break
     case "history_imported":
@@ -726,6 +746,32 @@ export function applyEvent(state: ThreadState, ev: ThreadEvent): ThreadState {
       break
   }
   return { subagentMessages: state.subagentMessages, notes, pendingQuestions, providerCommands: state.providerCommands, providerUsage: state.providerUsage, thread, blocks, pendingApprovals: pending, checkpoints, lastSeq: ev.seq, loaded: state.loaded, nextBeforeSeq: state.nextBeforeSeq, loadingEarlier: state.loadingEarlier }
+}
+
+/** A model or effort change between turns: what it was and what it is now (absent: the harness default). */
+export interface SettingsChange {
+  provider: import("./types.ts").ProviderInstance
+  model: string | null
+  effort: string | null
+  previousModel: string | null
+  previousEffort: string | null
+}
+
+function settingsChangeOf(source: { provider: import("./types.ts").ProviderInstance; model?: string | null; effort?: string | null; previous_model?: string | null; previous_effort?: string | null }): SettingsChange {
+  return { provider: source.provider, model: source.model ?? null, effort: source.effort ?? null, previousModel: source.previous_model ?? null, previousEffort: source.previous_effort ?? null }
+}
+
+/**
+ * The line a settings change shows: "Opus 5.5 · High" when the model changed, "Effort: High" when only the
+ * effort did. `modelName` and `effortName` turn ids into the words the client's pickers use.
+ */
+export function settingsChangeText(change: SettingsChange, modelName: (model: string) => string, effortName: (effort: string) => string): string {
+  const effort = change.effort ? effortName(change.effort) : null
+  if (change.model !== change.previousModel) {
+    const model = change.model ? modelName(change.model) : "Default model"
+    return effort ? `${model} · ${effort}` : model
+  }
+  return `Effort: ${effort ?? "Default"}`
 }
 
 type NoticeBlock = Extract<Block, { kind: "notice" }>
@@ -1112,6 +1158,8 @@ export interface TurnGroup {
   outside?: Extract<Block, { kind: "outside_repo_changed" }>[]
   /** Pull requests this turn created or pushed to, in the order they were linked. */
   pulls?: Extract<Block, { kind: "pull_request" }>[]
+  /** Lines after this turn: "New session" (`/clear`) and model/effort changes, in order. */
+  markers?: Extract<Block, { kind: "session_cleared" | "settings_changed" }>[]
   running: boolean
 }
 
@@ -1457,6 +1505,10 @@ export function groupTurns(blocks: Block[]): TurnGroup[] {
         break
       case "pull_request":
         (g.pulls ??= []).push(b)
+        break
+      case "session_cleared":
+      case "settings_changed":
+        (g.markers ??= []).push(b)
         break
       default:
         g.work.push(b)

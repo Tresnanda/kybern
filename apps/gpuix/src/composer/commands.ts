@@ -12,9 +12,9 @@ import { archiveThread } from '../nav/actions.ts'
 import { setNav } from '../nav/store.ts'
 import { launchBrowser } from '../preview/browser.ts'
 import { toast } from '../shell/toasts.tsx'
-import { callThread, useApp, type StateThread } from '../state.ts'
+import { callThread, threadClient, useApp, type StateThread } from '../state.ts'
 import { toastProblem } from '../problems/toast.ts'
-import type { MethodName, ParamsOf } from '../../../../packages/kybern-client/src/types.ts'
+import { SESSION_CLEAR_FEATURE, type MethodName, type ParamsOf } from '../../../../packages/kybern-client/src/types.ts'
 import { G } from './glyphs.ts'
 import { interruptThread } from './store.ts'
 import type { SlashCommand } from './Completion.tsx'
@@ -25,6 +25,8 @@ export function useThreadCommands(thread: StateThread | null, attach: () => void
   const nativeCommands = useApp(s => (thread && s.open.thread?.id === thread.id ? s.open.providerCommands : undefined) ?? EMPTY)
   const freeChat = !!thread && isFreeChatProject(thread.project_id)
   const canCompact = !!thread?.provider_session_id && (['codex', 'pi', 'omp', 'opencode', 'cursor', 'claude-code'].includes(thread!.provider.kind))
+  // `/clear` needs a daemon that has it (`session.clear.v1`) on the thread's machine.
+  const canClear = !!thread && !thread.subagent && !!threadClient(thread.id, thread.machineId)?.info?.features?.includes(SESSION_CLEAR_FEATURE)
   return useMemo<SlashCommand[]>(() => {
     if (!thread) return []
     const panel = (tab: DockTab) => () => { setDock(thread.id, { open: true }); chooseTab(thread.id, tab) }
@@ -35,6 +37,9 @@ export function useThreadCommands(thread: StateThread | null, attach: () => void
       sessions: { icon: G.clock, run: sessions },
       compact: { icon: G.workflow, run: () => {
         void call('threads.compact', { thread_id: thread.id }).catch(error => toastProblem(error, { action: 'compact the context' }))
+      } },
+      clear: { icon: G.workflow, run: () => {
+        void call('threads.session.clear', { thread_id: thread.id }).catch(error => toastProblem(error, { action: 'start a new session' }))
       } },
       new: { icon: N.newThread, run: () => newThread(freeChat ? undefined : thread.project_id) },
       reconnect: { icon: G.workflow, run: () => {
@@ -58,9 +63,9 @@ export function useThreadCommands(thread: StateThread | null, attach: () => void
       usage: { icon: N.usage, run: () => goPage('usage') },
     }
     // The names, hints and order are the desktop's (`lib/threadCommands.ts`); only the icons and handlers are ours.
-    return threadCommandSpecs({ freeChat, canCompact, providerKind: thread.provider.kind, nativeCommands }).map((spec): SlashCommand =>
+    return threadCommandSpecs({ freeChat, canCompact, canClear, providerKind: thread.provider.kind, nativeCommands }).map((spec): SlashCommand =>
       spec.kind === 'native'
         ? { name: spec.name, label: spec.label, invocation: spec.invocation, hint: spec.hint, icon: G.terminal, insert: true, run: () => {} }
         : { name: spec.name, hint: spec.hint, ...handlers[spec.id] })
-  }, [thread?.id, thread?.project_id, thread?.provider.kind, freeChat, canCompact, nativeCommands, attach])
+  }, [thread?.id, thread?.project_id, thread?.provider.kind, freeChat, canCompact, canClear, nativeCommands, attach])
 }

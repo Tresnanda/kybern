@@ -230,6 +230,8 @@ expression: scopes
   - "orchestration:operate"
 - - threads.interrupt
   - "orchestration:operate"
+- - threads.session.clear
+  - "orchestration:operate"
 - - threads.account_wait.continue
   - "orchestration:operate"
 - - threads.messages.list

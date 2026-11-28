@@ -275,6 +275,8 @@ export function createTurnRows(threadId: string) {
       // Pull requests this turn created or pushed to (#297 §6).
       group.pulls?.forEach((block) => add(block));
       rotations.forEach((block) => add(block));
+      // `/clear` ("New session") and model/effort changes: lines between this turn and the next.
+      group.markers?.forEach((block) => add(block));
       next.set(group.turnId, { group: grouped, expanded, rows });
       result.push(...rows);
     }
