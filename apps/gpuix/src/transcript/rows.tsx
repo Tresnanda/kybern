@@ -28,7 +28,7 @@ import type { LoginRecipe } from '../../../../packages/kybern-client/src/loginRe
 // (`buildWorkHierarchy`), reasoning, approvals, notices, runtime tasks, and
 // compact subagent and delegation groups. Labels and icons come from the
 // desktop's own helpers.
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toolLine, toolVisualKind, type ToolVisualKind } from '../../../../packages/kybern-client/src/toolActivity.ts'
 import { toolSurface, surfaceHasOutputText, surfaceOutputText, type ToolSurface } from '../../../../packages/kybern-client/src/toolSurface.ts'
 import { hasOutputText, outputText } from '../shared/lib/format.ts'
@@ -59,6 +59,10 @@ import { markTreeOpen, TICK_GAP, TreeBox, TreeGroup, TreeItem, TreeLines, useTre
 import { useLoopVisibility } from '../native/loop-visibility.ts'
 import { Shimmer, SwapOnChange, useFresh, useSmoothText, useStreamEffects } from './motion.tsx'
 import { hydrateToolOutput, useRowState, usePacedAssistant, type ToolBlock } from './store.ts'
+import { useFindInside, useFindMark, useFindTarget, useOpenForFind, type FindHighlight } from '../find/mark.ts'
+import { useFind } from '../find/store.ts'
+import { matchesBefore, nthMatch } from '../find/model.ts'
+import type { PublicInstance } from '@gpuix/react'
 
 export interface RowContext {
   threadId: ThreadId
@@ -323,6 +327,8 @@ function RowLine({
   onClick,
   testId,
   stem = false,
+  highlight,
+  markRef,
 }: {
   icon: React.ReactNode
   iconColor?: string
@@ -335,10 +341,15 @@ function RowLine({
   testId?: string
   /** Its children are open below: the tree's stem starts under the icon. */
   stem?: boolean
+  /** The active find match is in this line (a tool's input). */
+  highlight?: FindHighlight
+  markRef?: (node: PublicInstance | null) => void
 }) {
   const t = useTheme()
   return (
     <div
+      ref={markRef}
+      highlight={highlight}
       testId={testId}
       onClick={onClick}
       style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, cursor: onClick ? 'pointer' : 'default' }}
@@ -479,6 +490,12 @@ const ToolRow = memo(function ToolRow({ block, ctx }: { block: ToolBlock; ctx: R
   const child = isAgentLaunchBlock(block, task) || isDelegationLaunchBlock(block) ? launchThread(block, ctx) : undefined
   const opensActivity = isAgentLaunchBlock(block, task) || !!child
   const canExpand = !opensActivity && (children.length > 0 || view.hasOutput)
+  // Find in thread: a match in this call's result, or in a call nested under it, opens it; one in its input marks the line.
+  const outputTarget = useFindTarget(block.seq, 'tool_output')
+  const nestedTarget = useFindInside(children)
+  useOpenForFind(canExpand ? (outputTarget?.generation ?? nestedTarget) : 0, open, setOpen)
+  const inputTarget = useFindTarget(block.seq, 'tool_input')
+  const inputMark = useFindMark(inputTarget, inputTarget?.occurrence ?? null)
   const tone = block.isError ? destructive(t, 0.8) : muted(t)
   // Decided once on mount: only a row that just arrived plays `t-row-enter`.
   const fresh = useFresh(block.at)
@@ -489,6 +506,8 @@ const ToolRow = memo(function ToolRow({ block, ctx }: { block: ToolBlock; ctx: R
     <Rise kind="row" play={fresh} paint={tree.rise} style={{ position: 'relative', paddingTop: 4, paddingBottom: 4, minWidth: 0 }}>
       <RowLine
         testId={`tool-row-${block.call.id}`}
+        highlight={inputMark.highlight}
+        markRef={inputMark.ref}
         icon={workIcon(view.visual, block.isError)}
         iconColor={tone}
         label={view.label}
@@ -558,6 +577,22 @@ function languageFor(path: string | undefined): string | undefined {
   return ext && ext !== path ? ext : undefined
 }
 
+/** The part of a result its card shows: the first lines, or, for a find match past them (`at`), the lines around it. */
+function resultWindow(out: string, lines: readonly string[], at: number): { preview: string; start: number; hidden: number } {
+  const lineOfMatch = at >= 0 ? lineCountBefore(out, at) : 0
+  const first = lineOfMatch >= PREVIEW_LINES - 4 ? Math.max(0, lineOfMatch - 8) : 0
+  const shown = lines.slice(first, first + PREVIEW_LINES)
+  const hidden = lines.length - shown.length
+  if (!first && !(at > TOOL_RESULT_CHAR_LIMIT - 400)) return { preview: shown.join('\n').slice(0, TOOL_RESULT_CHAR_LIMIT), start: 0, hidden }
+  let lineStart = 0
+  for (let i = 0; i < first; i++) lineStart += lines[i]!.length + 1
+  // One very long line: start a little before the match.
+  const start = at - lineStart > TOOL_RESULT_CHAR_LIMIT - 400 ? at - 400 : lineStart
+  const end = Math.min(start + TOOL_RESULT_CHAR_LIMIT, Math.max(lineStart + shown.join('\n').length, at + 400))
+  return { preview: out.slice(start, end), start, hidden }
+}
+const lineCountBefore = (text: string, at: number) => { let n = 0; for (let i = text.indexOf('\n'); i >= 0 && i < at; i = text.indexOf('\n', i + 1)) n++; return n }
+
 /** `ToolResult`: screenshots, then the text in a code-surface card. GPUIX has no
  *  nested scroller, so long output shows its first lines and a "Show all" row. */
 function ToolResult({ block, threadId, surface, item, screenshots }: { block: ToolBlock; threadId: ThreadId; surface: ToolSurface | null; item: boolean; screenshots: string[] }) {
@@ -572,11 +607,16 @@ function ToolResult({ block, threadId, surface, item, screenshots }: { block: To
     return item ? agentItemResultText(text) : text
   }, [surface, item, block.output, block.stream])
   const lines = useMemo(() => out.replace(/\n+$/, '').split('\n'), [out])
+  // Find in thread: the active match in this result. Past the first lines, the card shows the lines around it instead.
+  // A result still loading shows no text, so nothing is marked until the real text is here.
+  const target = useFindTarget(block.seq, 'tool_output')
+  const query = useFind((session) => (target ? session?.searched ?? '' : ''))
+  const at = target && out.trim() ? nthMatch(out, query, false, target.occurrence) : -1
+  const view = useMemo(() => resultWindow(out, lines, at), [out, lines, at])
+  const mark = useFindMark(at >= 0 ? target : null, at >= 0 ? matchesBefore(view.preview, query, false, at - view.start) : null, at >= 0 ? 10 + lineCountBefore(view.preview, at - view.start) * CODE.lineHeight : 0)
   if ((block.outputOmitted || block.streamOmitted) && !out.trim() && screenshots.length === 0)
     return <Para color={muted(t, 0.7)} size={13} lineHeight={19.5}>Loading the saved result.</Para>
-  const shown = lines.slice(0, PREVIEW_LINES)
-  const preview = shown.join('\n').slice(0, TOOL_RESULT_CHAR_LIMIT)
-  const hidden = lines.length - shown.length
+  const { preview, hidden } = view
   const path = (() => {
     const input = block.call.input as Record<string, unknown> | null
     return toolLine(block.call).kind === 'read' && input && typeof input === 'object' && typeof input.file_path === 'string' ? input.file_path : undefined
@@ -592,6 +632,8 @@ function ToolResult({ block, threadId, surface, item, screenshots }: { block: To
       )}
       {out.trim() && (
         <div
+          ref={mark.ref}
+          highlight={mark.highlight}
           testId={`tool-result-${block.call.id}`}
           style={{
             display: 'flex',
@@ -656,6 +698,14 @@ const AssistantWorkRow = memo(function AssistantWorkRow({ block, tone, live, thi
   // A "Thought" line is the step (its tick); prose after it, or prose alone, lets the stem run past.
   const head = useTreeSlot()
   const rest = useTreeSlot('rest')
+  // Find in thread: a match in the reasoning opens it; either part draws the active match.
+  const thoughtTarget = useFindTarget(hasThinking ? block.seq : undefined, 'reasoning')
+  useOpenForFind(thoughtTarget?.generation ?? 0, open, setOpen)
+  const thoughtMark = useFindMark(thoughtTarget, thoughtTarget?.occurrence ?? null)
+  const textTarget = useFindTarget(showText ? block.seq : undefined, 'message')
+  const textMark = useFindMark(textTarget, textTarget?.occurrence ?? null)
+  const markText = textMark.ref
+  const proseRef = useCallback((node: PublicInstance | null) => { caret.ref.current = node; markText?.(node) }, [caret.ref, markText])
   if (!hasThinking && !showText) return null
   const prose = hasThinking ? rest : head
   return (
@@ -680,7 +730,7 @@ const AssistantWorkRow = memo(function AssistantWorkRow({ block, tone, live, thi
           </div>
           <Collapse open={open}>
             {/* A column, so the text takes the row's width and wraps (desktop: `min-w-0 whitespace-pre-wrap`). */}
-            <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingTop: 8, marginLeft: 28 }}>
+            <div ref={thoughtMark.ref} highlight={thoughtMark.highlight} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingTop: 8, marginLeft: 28 }}>
               <text style={{ color: muted(t), fontSize: TEXT.size, lineHeight: TEXT.lineHeight, fontFamily: FONT_UI, userSelect: 'text' }}>{block.thinking}</text>
             </div>
           </Collapse>
@@ -688,7 +738,7 @@ const AssistantWorkRow = memo(function AssistantWorkRow({ block, tone, live, thi
         </div>
       )}
       {showText && (
-        <div ref={caret.ref} paintTransform={prose.rise} style={{ position: 'relative', display: 'flex', flexDirection: 'column', paddingLeft: 2, paddingRight: 2 }}>
+        <div ref={proseRef} highlight={textMark.highlight} paintTransform={prose.rise} style={{ position: 'relative', display: 'flex', flexDirection: 'column', paddingLeft: 2, paddingRight: 2 }}>
           <BoundedMarkdown text={text} tone={tone} stream={stream} at={block.at} />
           {prose.lines}
         </div>

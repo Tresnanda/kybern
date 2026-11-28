@@ -1861,6 +1861,64 @@ pub struct ThreadsToolOutputResult {
 }
 method!(ThreadsToolOutput, "threads.tool_output", Some(Scope::OrchestrationRead), ThreadsToolOutputParams, ThreadsToolOutputResult);
 
+/// Find in thread (⌘F): every match of `query` in the thread's whole persisted history, including pages the client
+/// has not loaded and the full text of tool results that pages leave out. Stored images and files are never searched.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadsFindParams {
+    pub thread_id: ThreadId,
+    /// Matched as a plain substring (no patterns). Up to 1,000 characters; a match never crosses a line.
+    pub query: String,
+    /// Case-insensitive unless true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub case_sensitive: Option<bool>,
+    /// The most hits to return (1..=1000, default 500).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// Which text of a transcript row a find hit is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadFindPart {
+    /// A prompt's text, or an assistant message's text.
+    Message,
+    /// An assistant message's reasoning.
+    Reasoning,
+    /// The text values of a tool call's input.
+    ToolInput,
+    /// A tool call's result, as its text.
+    ToolOutput,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadFindHit {
+    /// The transcript row's `seq` (a `threads.get` row, and a `before_seq` cursor to page it in).
+    pub seq: EventSeq,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<TurnId>,
+    pub part: ThreadFindPart,
+    /// The row's message id or tool call id.
+    pub item_id: String,
+    /// Where the match starts in that part's text, in UTF-16 code units. Hits of one part come in this order.
+    pub offset: u32,
+    /// The match's length in UTF-16 code units.
+    pub length: u32,
+    /// The match with a little text around it, on one line.
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadsFindResult {
+    /// In transcript order: by row, then part (reasoning before message, input before output), then offset.
+    pub hits: Vec<ThreadFindHit>,
+    /// More matches exist than `limit`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+    /// The event sequence the search read through.
+    pub through_seq: EventSeq,
+}
+method!(ThreadsFind, "threads.find", Some(Scope::OrchestrationRead), ThreadsFindParams, ThreadsFindResult);
+
 /// Restore exact historical OMP message boundaries from its retained native session.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadsRecoverOmpAnswerParams {
@@ -5698,6 +5756,7 @@ registry!(
     ThreadsCreate,
     ThreadsGet,
     ThreadsToolOutput,
+    ThreadsFind,
     ThreadsRecoverOmpAnswer,
     ThreadsUpdate,
     ThreadsArchive,

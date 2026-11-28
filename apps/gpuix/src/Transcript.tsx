@@ -29,7 +29,7 @@ import { MermaidBlock } from './transcript/MermaidBlock.tsx'
 import { MessageRail, type RailItem } from './transcript/rail.tsx'
 import { createTranscriptNavigation } from './shared/lib/transcriptNavigation.ts'
 import { T } from './transcript/glyphs.ts'
-import { alpha, muted } from './transcript/kit.tsx'
+import { alpha, CODE, muted } from './transcript/kit.tsx'
 import { over } from './theme.ts'
 import { AnswerImages, DateSeparator, Turn, TurnFooter, turnTimestamp } from './transcript/Turn.tsx'
 import { RotationRow } from './transcript/Rotation.tsx'
@@ -39,6 +39,12 @@ import { useComposerOverlayHeight } from './composer/height.ts'
 import { GlassEdge } from './kit/GlassEdge.tsx'
 import { frostBackdrop, frostFill, frostHoverFill, useGlass } from './platform/glass.ts'
 import { loadEarlier, useEarlierError, usePacedBlocks } from './transcript/store.ts'
+import { FindBar } from './find/FindBar.tsx'
+import { setFindReadingPosition, useFind } from './find/store.ts'
+import { findWash, useFindMark, useFindTarget, type FindHighlight } from './find/mark.ts'
+import { matchesBefore, nthMatch } from './find/model.ts'
+import type { FindRowInfo } from './find/jump.ts'
+import { useFindJump } from './find/useFindJump.ts'
 
 export { markdownTheme } from './transcript/kit.tsx'
 
@@ -172,7 +178,7 @@ export function Transcript() {
 
   // Every answer block/chunk is a direct virtual-list item. Expanding a 5k
   // line fence never mounts 5k native rows, nor adds a nested scroller.
-  type RenderRow = {key: string; turn: TurnGroup; node: React.ReactNode; estimate?: number}
+  type RenderRow = FindRowInfo & {key: string; turn: TurnGroup; node: React.ReactNode; estimate?: number}
   const rowCache = useMemo(() => new Map<string, {turn: TurnGroup; date: string | null; isLast: boolean; running: boolean; code: typeof codeState; rows: RenderRow[]}>(), [threadId])
   const keyOf = useMemo(() => keyTurns(new Map()), [threadId])
   const rows = useMemo(() => {
@@ -193,11 +199,16 @@ export function Transcript() {
         rowCache.set(key, { turn, date, isLast, running, code: codeState, rows })
         return rows
       }
-      const result: RenderRow[] = [{ key, turn, estimate: (turn.user ? 52 : 0) + (turn.work.length ? 36 : 0) + (startsDay ? 44 : 0), node: <TurnItem nodes={turnNodes.current} turn={turn} threadId={threadId!} isLast={i === turns.length - 1} threadRunning={i === turns.length - 1 && threadRunning} dateAt={startsDay ? at : null} /> }]
+      const result: RenderRow[] = [{ key, turn, main: true, estimate: (turn.user ? 52 : 0) + (turn.work.length ? 36 : 0) + (startsDay ? 44 : 0), node: <TurnItem nodes={turnNodes.current} turn={turn} threadId={threadId!} isLast={i === turns.length - 1} threadRunning={i === turns.length - 1 && threadRunning} dateAt={startsDay ? at : null} /> }]
       const remember = () => { rowCache.set(key, {turn, date, isLast, running, code:codeState, rows:result}); return result }
       if (running) return remember()
       result.push({ key: `${key}:images`, turn, estimate: turn.images.length * 234, node: <Row><AnswerImages group={turn} threadId={threadId!} /></Row> })
-      const parts = markdownParts(turn.answer?.text ?? '')
+      const answerText = turn.answer?.text ?? ''
+      const answerSeq = turn.answer?.seq ?? -1
+      const parts = markdownParts(answerText)
+      // Where each piece sits in the answer's text, so find can tell which row holds a match (`find/jump.ts`).
+      let cursor = 0
+      const locate = (text: string, from: number) => { const at = text ? answerText.indexOf(text, from) : -1; return at < 0 ? from : at }
       for (const [partIndex, part] of parts.entries()) {
         const partKey = `${key}:answer:${part.key}`
         const chunks = part.kind === 'code' ? lineChunks(part.text) : textChunks(part.text)
@@ -215,15 +226,22 @@ export function Transcript() {
           // Desktop code starts unwrapped; horizontal scrolling preserves long lines.
           const state = codeState[partKey] ?? { expanded: false, wrap: false }
           const update = (patch: Partial<typeof state>) => setCodeState(value => ({ ...value, [partKey]: { ...state, ...patch } }))
-          result.push({ key: partKey, turn, estimate: 27.2, node: <Row><CodeHeader part={part} {...state} onWrap={() => update({ wrap: !state.wrap })} onExpand={chunks.length > 1 ? () => update({ expanded: !state.expanded }) : undefined} /></Row> })
+          const partStart = locate(part.text, cursor)
+          cursor = partStart + part.text.length
+          result.push({ key: partKey, turn, estimate: 27.2, answer: { start: partStart, end: cursor, partKey, code: true, header: true }, node: <Row><CodeHeader part={part} {...state} onWrap={() => update({ wrap: !state.wrap })} onExpand={chunks.length > 1 ? () => update({ expanded: !state.expanded }) : undefined} /></Row> })
+          let inPart = partStart
           for (const [chunkIndex, chunk] of (state.expanded ? chunks : chunks.slice(0, 1)).entries()) {
-            result.push({ key: `${partKey}:${chunkIndex}`, turn, node: <Row><CodeChunk text={chunk} language={part.language} wrap={state.wrap} first={chunkIndex === 0} last={!state.expanded || chunkIndex === chunks.length - 1} /></Row> })
+            const start = locate(chunk, inPart)
+            inPart = start + chunk.length
+            result.push({ key: `${partKey}:${chunkIndex}`, turn, answer: { start, end: inPart, partKey, code: true }, node: <AnswerPiece seq={answerSeq} answer={answerText} start={start} text={chunk} code><CodeChunk text={chunk} language={part.language} wrap={state.wrap} first={chunkIndex === 0} last={!state.expanded || chunkIndex === chunks.length - 1} /></AnswerPiece> })
           }
         } else {
           for (const [chunkIndex, chunk] of chunks.entries()) {
             // Pieces are whole blocks (`textChunks`); between them goes the margin those blocks have in one document.
             if (chunkIndex > 0) result.push({ key: `${partKey}:${chunkIndex}:before`, turn, estimate: chunkGap(chunks[chunkIndex - 1]!, chunk), node: <div style={{ height: chunkGap(chunks[chunkIndex - 1]!, chunk) }} /> })
-            result.push({ key: `${partKey}:${chunkIndex}`, turn, node: <Row><Prose text={chunk} /></Row> })
+            const start = locate(chunk, cursor)
+            cursor = start + chunk.length
+            result.push({ key: `${partKey}:${chunkIndex}`, turn, answer: { start, end: cursor, partKey }, node: <AnswerPiece seq={answerSeq} answer={answerText} start={start} text={chunk}><Prose text={chunk} /></AnswerPiece> })
           }
         }
       }
@@ -253,7 +271,19 @@ export function Transcript() {
   const now = Date.now()
   const rowKeys = useMemo(() => rows.map(row => row.key), [rows])
   const estimates = useMemo(() => rows.map(row => row.estimate ?? 160), [rows])
-  const mountWindow = useTranscriptWindow(rowKeys, list, paneHeight, threadId, paneWidth, estimates, index => setActiveId(rows[index]?.turn.user?.id ?? null))
+  const readIndex = useRef(0)
+  const mountWindow = useTranscriptWindow(rowKeys, list, paneHeight, threadId, paneWidth, estimates, index => { readIndex.current = index; setActiveId(rows[index]?.turn.user?.id ?? null) })
+  // Find in thread (#297): the first jump goes forward from the row the reader is on.
+  const readRows = useRef(rows)
+  readRows.current = rows
+  useEffect(() => {
+    if (pane.frozen) return
+    setFindReadingPosition(pane.id, () => {
+      const turn = readRows.current[readIndex.current]?.turn
+      return turn ? (turn.user?.seq ?? turn.work[0]?.seq ?? turn.answer?.seq ?? null) : null
+    })
+    return () => setFindReadingPosition(pane.id, null)
+  }, [pane])
   // Reuse the element itself for unchanged slots. Memoizing the component alone
   // still allocates and compares thousands of fresh element/props objects on a
   // live-tail update or a mount-window boundary.
@@ -336,6 +366,14 @@ export function Transcript() {
     pendingAnchor.current = null
     renderer.scrollToItem?.(list.current.id, anchor.index, anchor.offset)
   }, [firstKey, renderer])
+
+  const find = useFindJump({
+    pane, threadId, rows, rowKeys, lead, count, list, surface: surfaceNode, renderer, mountWindow, atTail, setAtTail,
+    expandCode: (partKey) => setCodeState((value) => ({ ...value, [partKey]: { ...(value[partKey] ?? { expanded: false, wrap: false }), expanded: true } })),
+    rowHeight: (item) => { const row = rows[item - lead]; return row ? mountWindow.height(row.key, row.estimate) : item < lead ? (hasEarlier ? 48 : 16) : 0 },
+  })
+  const washKey = useFind((session) => (session && session.threadId === threadId ? findWash(session)?.query ?? '' : ''), pane.id)
+  const surfaceWash = useMemo(() => (washKey ? { query: washKey } : null), [washKey])
 
   // A message the reader just sent brings the tail back into view (`followKey`).
   const latestUser = useMemo(() => {
@@ -430,7 +468,7 @@ export function Transcript() {
   }
 
   return (
-    <TranscriptTail.Provider value={tailRef}><TranscriptFocusRestoration.Provider value={restoreFocus}><TranscriptRowStateScope.Provider value={rowStateScope}><SparseRetention.Provider value={nativeWindow.context}><div ref={surfaceRef} testId="transcript-surface" onScroll={wheelAtTop} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minHeight: 0, position: 'relative' }}>
+    <TranscriptTail.Provider value={tailRef}><TranscriptFocusRestoration.Provider value={restoreFocus}><TranscriptRowStateScope.Provider value={rowStateScope}><SparseRetention.Provider value={nativeWindow.context}><div ref={surfaceRef} testId="transcript-surface" highlight={surfaceWash} onScroll={(event: { deltaY?: number }) => { if (event.deltaY) find.noteScroll(); wheelAtTop(event) }} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minHeight: 0, position: 'relative' }}>
       <virtual-list
         {...TRANSCRIPT_SCROLL_LAYOUT}
         {...(sparse ? { estimatedItemHeight: 160, itemCount: count, windowStart: windowIndices?.[0] ?? 0, windowIndices, ...nativeWindow.props } : { estimatedItemHeight: 160 })}
@@ -499,6 +537,7 @@ export function Transcript() {
         setJump(old => ({id,index,generation:(old?.generation ?? 0)+1}))
       }} />}
       <OverlayScrollButton visible={!atTail} onClick={scrollToBottom} />
+      {find.open && !pane.frozen && <FindBar />}
     </div></SparseRetention.Provider></TranscriptRowStateScope.Provider></TranscriptFocusRestoration.Provider></TranscriptTail.Provider>
   )
 }
@@ -517,14 +556,27 @@ function OverlayScrollButton({ visible, onClick }: { visible: boolean; onClick: 
   return <ScrollToBottom visible={visible} bottom={useOverlay() + 24} onClick={onClick} />
 }
 
-/** The centred chat column (`ROW`: 736px, no inset of its own). */
-function Row({ children }: { children: React.ReactNode }) {
+/** The centred chat column (`ROW`: 736px, no inset of its own). `highlight` and `markRef`: the active find match is in it. */
+function Row({ children, highlight, markRef }: { children: React.ReactNode; highlight?: FindHighlight; markRef?: (node: PublicInstance | null) => void }) {
   const gutter = usePaneCompact() ? 20 : GUTTER
   return (
     <div style={{ display: 'flex', justifyContent: 'center', width: '100%', paddingLeft: gutter, paddingRight: gutter }}>
-      <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, width: '100%', minWidth: 0, maxWidth: COLUMN }}>{children}</div>
+      <div ref={markRef} highlight={highlight} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, width: '100%', minWidth: 0, maxWidth: COLUMN }}>{children}</div>
     </div>
   )
+}
+
+/** A piece of a settled answer (`text` at `start` of `answer`): it draws the active find match when that match falls in it. */
+const lineCount = (text: string) => { let n = 0; for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) n++; return n }
+function AnswerPiece({ seq, answer, start, text, code = false, children }: { seq: number; answer: string; start: number; text: string; code?: boolean; children: React.ReactNode }) {
+  const target = useFindTarget(seq, 'message')
+  const query = useFind((session) => (target ? session?.searched ?? '' : ''))
+  const at = target ? nthMatch(answer, query, false, target.occurrence) : -1
+  const inside = at >= start && at < start + text.length
+  // In a code piece the match is on its own line, up to a chunk of lines down.
+  const dy = inside && code ? lineCount(text.slice(0, at - start)) * CODE.lineHeight : 0
+  const mark = useFindMark(inside ? target : null, inside ? matchesBefore(text, query, false, at - start) : null, dy)
+  return <Row highlight={mark.highlight} markRef={mark.ref}>{children}</Row>
 }
 
 const TurnItem = memo(function TurnItem({ turn, threadId, isLast, threadRunning, dateAt, nodes }: { turn: TurnGroup; threadId: string; isLast: boolean; threadRunning: boolean; dateAt: string | null; nodes: TurnNodes }) {

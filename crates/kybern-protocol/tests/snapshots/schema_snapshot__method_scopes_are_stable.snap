@@ -158,6 +158,8 @@ expression: scopes
   - "orchestration:read"
 - - threads.tool_output
   - "orchestration:read"
+- - threads.find
+  - "orchestration:read"
 - - threads.recover_omp_answer
   - "orchestration:operate"
 - - threads.update

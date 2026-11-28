@@ -2244,6 +2244,38 @@ export interface ThreadsToolOutputResult {
   is_error: boolean;
 }
 
+/** Find in thread (⌘F): every match in the thread's whole persisted history, tool results included. */
+export interface ThreadsFindParams {
+  thread_id: ThreadId;
+  /** A plain substring of one line, up to 1,000 characters. */
+  query: string;
+  /** Case-insensitive unless true. */
+  case_sensitive?: boolean;
+  /** 1..1000, default 500. */
+  limit?: number;
+}
+export type ThreadFindPart = "message" | "reasoning" | "tool_input" | "tool_output";
+export interface ThreadFindHit {
+  /** The transcript row's `seq`. */
+  seq: EventSeq;
+  turn_id?: TurnId;
+  part: ThreadFindPart;
+  /** The row's message id or tool call id. */
+  item_id: string;
+  /** Start of the match in that part's text, in UTF-16 code units. */
+  offset: number;
+  length: number;
+  /** The match with some text around it, on one line. */
+  snippet: string;
+}
+export interface ThreadsFindResult {
+  /** In transcript order. */
+  hits: ThreadFindHit[];
+  /** More matches exist than `limit`. */
+  truncated?: boolean;
+  through_seq: EventSeq;
+}
+
 export interface AsyncQuestionRequest { id: string; questions: { title: string; options: string[] }[] }
 export interface ThreadsAnswerParams { thread_id: ThreadId; request_id: string; answers: string[] }
 export interface ThreadsGetResult {
@@ -5231,6 +5263,7 @@ export interface Methods {
   "threads.get": [ThreadsGetParams, ThreadsGetResult];
   "threads.recover_omp_answer": [ThreadsRecoverOmpAnswerParams, ThreadsRecoverOmpAnswerResult];
   "threads.tool_output": [ThreadsToolOutputParams, ThreadsToolOutputResult];
+  "threads.find": [ThreadsFindParams, ThreadsFindResult];
   "threads.update": [ThreadsUpdateParams, Thread];
   "threads.archive": [ThreadsArchiveParams, Empty];
   "threads.unarchive": [ThreadsUnarchiveParams, Thread];
