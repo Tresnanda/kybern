@@ -84,6 +84,23 @@ export function fuzzyScore(value: string, query: string): number | null {
   return 10 + (haystack.length - needle.length) / 100
 }
 
+/** Below this a `fuzzyScore` is a real substring or word-start match; at or above it, only letters scattered in order. */
+export const SCATTERED_SCORE = 10
+
+/**
+ * One score for a command or skill row: its best match over `names` (the name and display name, scattered letters allowed),
+ * or over `details` (a description or hint) as a substring or word start only, a step lower, so letters strewn through a long
+ * description never rank a row. Null is no match.
+ */
+export function rowScore(names: readonly string[], details: readonly string[], query: string): number | null {
+  const scores = [
+    ...names.map((value) => fuzzyScore(value, query)),
+    // A detail match ranks a step below the same match on a name.
+    ...details.map((value) => { const score = fuzzyScore(value, query); return score != null && score < SCATTERED_SCORE ? score + 1 : null }),
+  ].filter((score): score is number => score != null)
+  return scores.length ? Math.min(...scores) : null
+}
+
 const isEmptyThreadNote = (note: NoteSummary) => note.scope === "thread" && !note.preview.trim() && note.checklist.total === 0
 
 /**

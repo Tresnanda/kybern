@@ -1,5 +1,6 @@
 // The skills on every machine (ADE-86): `skills.network_view` read from the machine the user is at, which asks the other
-// members. Read while Settings → Skills shows it, and again when the outbox or a machine changes. Copies go to the same
+// members. Read while Settings → Skills shows it or a composer's `/` or `$` list is up (`watchSkills`), and again when the outbox
+// or a machine changes; the answer is kept for the app session. Copies go to the same
 // daemon (`skills.copy`), which forwards one to the machine that sends the skill.
 import { problemSentence } from '../problems/sentence.ts'
 import { useEffect, useSyncExternalStore } from 'react'
@@ -47,16 +48,35 @@ export async function copySkill(params: SkillsCopyParams): Promise<SkillsCopyRes
   return result
 }
 
+export const getSkillsView = (): SkillsNetworkView | null => state.view
+export function subscribeSkills(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
+/**
+ * Keeps the view fresh for the rest of the app session: re-read when the outbox or a machine changes on the connection it was
+ * read from. The first call reads it; later calls only re-attach after a reconnect made a new client.
+ */
+let watched: { client: KybernClient; stop: () => void } | null = null
+/** True when this call started a read. */
+export function watchSkills(): boolean {
+  const client = skillsClient()
+  if (!client || watched?.client === client) return false
+  watched?.stop()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const soon = () => { clearTimeout(timer); timer = setTimeout(() => void refreshSkills(), 400) }
+  const stops = [client.onNotification(OUTBOX_CHANGED_NOTIFICATION, soon), client.onNotification(NETWORK_MACHINE_CHANGED_NOTIFICATION, soon)]
+  watched = { client, stop: () => { clearTimeout(timer); for (const stop of stops) stop() } }
+  void refreshSkills()
+  return true
+}
+
 export function useSkillsView(): SkillsState {
-  const current = useSyncExternalStore((fn) => { listeners.add(fn); return () => { listeners.delete(fn) } }, () => state)
+  const current = useSyncExternalStore(subscribeSkills, () => state)
   useEffect(() => {
-    const client = skillsClient()
-    void refreshSkills()
-    if (!client) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const soon = () => { clearTimeout(timer); timer = setTimeout(() => void refreshSkills(), 400) }
-    const stops = [client.onNotification(OUTBOX_CHANGED_NOTIFICATION, soon), client.onNotification(NETWORK_MACHINE_CHANGED_NOTIFICATION, soon)]
-    return () => { clearTimeout(timer); for (const stop of stops) stop() }
+    // Settings → Skills reads it fresh each time it opens.
+    if (!watchSkills()) void refreshSkills()
   }, [])
   return current
 }

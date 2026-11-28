@@ -298,3 +298,45 @@ export function copyButtonLabel(targets: readonly CopyTargetModel[], replace: bo
   if (!replace) return `Copy to ${name}`;
   return targets.every((target) => target.state === "different") ? `Replace on ${name}` : "Copy and replace";
 }
+
+// ---- the composer's "On <machine>" rows (#368) ----
+
+/** A skill another online machine has and the target machine lacks, with the machine that would send it. */
+export interface ElsewhereSkill {
+  entry: SkillNetworkEntry;
+  source: SkillsMachineView;
+}
+
+/** The view's row for a machine: by id, or the machine the view was read on when `machineId` is unset. */
+export function viewMachine(view: SkillsNetworkView, machineId: MachineId | null | undefined): SkillsMachineView | null {
+  return view.machines.find((machine) => (machineId ? machine.id === machineId : machine.is_self)) ?? null;
+}
+
+/**
+ * The skills only other machines have, for a composer whose chat runs on `target` (unset: the machine the view was read on).
+ * Only machines that reported (online) send, the target itself never does, and a name the target already lists (`known`,
+ * lowercase) is left out. Each comes from the machine whose copy is the common version, else the first that has it.
+ */
+export function skillsElsewhere(view: SkillsNetworkView, target: MachineId | null | undefined, known: ReadonlySet<string> = new Set()): ElsewhereSkill[] {
+  const here = viewMachine(view, target);
+  if (!here) return [];
+  return view.skills.flatMap((entry) => {
+    if (known.has(entry.name.toLowerCase()) || entry.machines.some((on) => on.machine_id === here.id)) return [];
+    const sources = sourcesOf(view, entry).filter((machine) => machine.id !== here.id);
+    const main = entry.versions[0];
+    const source = sources.find((machine) => entry.machines.find((on) => on.machine_id === machine.id)?.copies.some((copy) => copy.hash === main)) ?? sources[0];
+    return source ? [{ entry, source }] : [];
+  });
+}
+
+/**
+ * "Copy here": the `skills.copy` request that sends a skill to the chat's machine, into the homes it is in on the source plus,
+ * when none of those is read by the chat's agent, the first home that agent reads (a Codex skill copied for Claude Code also lands
+ * in `~/.claude/skills`).
+ */
+export function copyHereRequest(entry: SkillNetworkEntry, source: SkillsMachineView, target: MachineId, provider?: ProviderKind): SkillsCopyParams {
+  const homes = sourceHomes(entry, source.id);
+  const reads = provider && SKILL_HOMES.find((home) => SKILL_HOME_DETAILS[home].readers.includes(provider));
+  if (provider && reads && !homes.some((home) => SKILL_HOME_DETAILS[home].readers.includes(provider))) homes.push(reads);
+  return { name: entry.name, ...(source.is_self ? {} : { from: source.id }), to: [{ machine: target, homes }] };
+}

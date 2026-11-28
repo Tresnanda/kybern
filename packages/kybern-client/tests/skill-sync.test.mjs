@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   copyButtonLabel,
+  copyHereRequest,
   copyRequest,
   copyTargets,
   defaultSource,
@@ -11,6 +12,7 @@ import {
   missingRequests,
   readersText,
   skillRows,
+  skillsElsewhere,
   sourceHomes,
 } from "../src/skillSync.ts";
 
@@ -77,4 +79,19 @@ test("copy targets say what each machine has, and Replace sends only the version
 test("homes name the harnesses that read them", () => {
   assert.equal(readersText("agents"), "Codex, Cursor, OpenCode, Oh My Pi, Antigravity, and Grok Build");
   assert.deepEqual(harnessesOf(["claude", "pi"]), ["claude-code", "cursor", "opencode", "pi", "omp"]);
+});
+
+// #368: the composer offers only what the chat's machine lacks, from a machine that is online, into a home its agent reads.
+test("skills elsewhere leave out what the target has or lists, and never come from an offline machine", () => {
+  const offline = { ...view, skills: [...view.skills, { name: "vps-only", machines: [{ machine_id: "vps", copies: [copy("agents", "v1")] }], versions: ["v1"], differs: false }] };
+  // satyamas lacks deploy (on os-kdi); vps-only is only on an offline machine.
+  assert.deepEqual(skillsElsewhere(offline, "win").map(({ entry, source }) => [entry.name, source.id]), [["deploy", "kdi"]]);
+  // A name the target's own list already has (a project skill, a plugin) is not offered.
+  assert.deepEqual(skillsElsewhere(offline, "win", new Set(["deploy"])), []);
+  // The machine the view was read on is the default target.
+  assert.deepEqual(skillsElsewhere(offline, undefined).map(({ entry }) => entry.name), ["deploy"]);
+  // deploy is only in ~/.codex/skills on os-kdi: Claude Code on satyamas would never read it there.
+  const [deploy] = skillsElsewhere(offline, "win");
+  assert.deepEqual(copyHereRequest(deploy.entry, deploy.source, "win", "claude-code"), { name: "deploy", from: "kdi", to: [{ machine: "win", homes: ["codex", "claude"] }] });
+  assert.deepEqual(copyHereRequest(deploy.entry, deploy.source, "win", "codex").to[0].homes, ["codex"]);
 });
