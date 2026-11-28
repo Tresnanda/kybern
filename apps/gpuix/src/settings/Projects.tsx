@@ -70,9 +70,12 @@ function FolderRow({ cleanup, onSave }: { cleanup: ThreadCleanupSettings; onSave
     setDraft(names.join(', '))
     if (names.join(', ') !== folderText(cleanup)) onSave(names)
   }
-  return <Row title="Build output folders" description="Only folders git ignores are removed.">
-    <TextField label="Build output folders" testId="projects-folders" width={260} value={draft} onChange={setDraft} onBlur={save} onSubmit={save} />
-  </Row>
+  const t = useTheme()
+  // The list is long, so the field takes the row's full width under its description.
+  return <Row title="Build output folders" description={<div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%', minWidth: 0 }}>
+    <Label color={t.textSecondary} size={14} lineHeight={21.7}>Only folders git ignores are removed.</Label>
+    <TextField label="Build output folders" testId="projects-folders" width="100%" value={draft} onChange={setDraft} onBlur={save} onSubmit={save} />
+  </div>} />
 }
 
 function Worktrees({ projectId }: { projectId: string }) {
