@@ -59,6 +59,8 @@ pub(crate) mod remote_delegation;
 mod request_tools;
 mod resend;
 mod rotation;
+mod schedules;
+pub use schedules::ScheduleError;
 mod secret_request;
 mod session_clear;
 mod spaces;
@@ -673,6 +675,7 @@ struct Inner {
     resends: resend::Resends,
     /// Probes, waits and automatic switches for threads that ran out of limit.
     account_switch: account_switch::SwitchState,
+    schedules: schedules::ScheduleState,
 }
 
 struct LiveSession {
@@ -817,6 +820,11 @@ impl Orchestrator {
     /// `kybern://task/<id>` mention the task.
     /// Everything else passes through unchanged; the stored message keeps the chips.
     fn provider_message<'a>(&self, message: &'a UserMessage, live: &LiveSession) -> std::borrow::Cow<'a, UserMessage> {
+        // "From schedule …" is the person's row; the provider gets only the prompt.
+        if message.parts.iter().any(schedules::is_schedule_row) {
+            let prompt = UserMessage { parts: message.parts.iter().filter(|part| !schedules::is_schedule_row(part)).cloned().collect() };
+            return std::borrow::Cow::Owned(self.provider_message(&prompt, live).into_owned());
+        }
         // The tools are in this session but not set up on this machine: they reach another one.
         let remote_only = live.computer_tools && !self.inner.computer.locally_offerable();
         let computer = crate::computer::ComputerUse::expand_mention(message, live.computer_tools, remote_only);
@@ -1133,6 +1141,7 @@ impl Orchestrator {
                 older_sweeps: Default::default(),
                 resends: Default::default(),
                 account_switch: Default::default(),
+                schedules: schedules::ScheduleState::new(),
             }),
         }
     }
@@ -11549,6 +11558,7 @@ for line in sys.stdin:
     include!("orchestrator/account_tests.rs");
     include!("orchestrator/account_switch_tests.rs");
     include!("orchestrator/worktree_tests.rs");
+    include!("orchestrator/schedules_tests.rs");
     include!("orchestrator/older_tests.rs");
     include!("orchestrator/subagent_messaging_tests.rs");
     include!("orchestrator/full_access_tests.rs");

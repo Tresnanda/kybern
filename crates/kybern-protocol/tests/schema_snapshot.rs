@@ -149,6 +149,28 @@ fn notes_wire_shape_is_stable() {
 }
 
 #[test]
+fn schedules_wire_shape_is_stable() {
+    insta::assert_json_snapshot!("schedule_schema", schema_for!(Schedule));
+    insta::assert_json_snapshot!("schedule_run_schema", schema_for!(ScheduleRun));
+    insta::assert_json_snapshot!("peer_schedules_start_params", schema_for!(PeerSchedulesStartParams));
+    let timing: ScheduleTiming = serde_json::from_value(serde_json::json!({"kind": "weekly", "days": [1, 3], "time": "09:30"})).unwrap();
+    assert_eq!(timing, ScheduleTiming::Weekly { days: vec![1, 3], time: "09:30".into() });
+    // A draft from an older client gets the defaults: enabled, a new thread each run, run once after a miss.
+    let draft: ScheduleDraft = serde_json::from_value(serde_json::json!({
+        "prompt": "Check CI",
+        "project_id": uuid::Uuid::nil(),
+        "provider": {"kind": "codex", "instance": "default"},
+        "machine": {"kind": "any"},
+        "timing": {"kind": "cron", "expr": "0 9 * * *"},
+    }))
+    .unwrap();
+    assert!(draft.enabled);
+    assert_eq!((draft.thread_policy, draft.missed), (ScheduleThreadPolicy::NewEach, ScheduleMissed::RunOnce));
+    assert_eq!(serde_json::to_value(SystemRowKind::Schedule).unwrap(), "schedule");
+    assert_eq!(SCHEDULES_CHANGED_NOTIFICATION, "schedules.changed");
+}
+
+#[test]
 fn task_items_wire_shape_is_stable() {
     insta::assert_json_snapshot!("task_item_schema", schema_for!(TaskItem));
     insta::assert_json_snapshot!("task_items_changed_notification", schema_for!(TaskItemsChangedNotification));

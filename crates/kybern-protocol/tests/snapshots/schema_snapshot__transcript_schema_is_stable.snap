@@ -1493,6 +1493,11 @@ expression: schema_for!(TranscriptEntry)
           "description": "The user chose \"Tidy notes\": the Coordinator was asked to check outdated\nmemory notes. The provider's copy carries the instructions.",
           "type": "string",
           "const": "coordinator_tidy_notes"
+        },
+        {
+          "description": "A schedule started this run (\"From schedule Nightly triage\"). Only the\nrow is Kybern's; the prompt that follows is the provider's copy.",
+          "type": "string",
+          "const": "schedule"
         }
       ]
     },
