@@ -92,6 +92,8 @@ classify!(SETTINGS_FIELDS, every_settings_field_is_classified, Settings, {
     older_after => Shared,
     // The same on every machine, but kept in step by its own exchange (`network::accounts_sync`), never by a patch.
     accounts_shared => PerMachine,
+    // Keyed by this machine's project ids.
+    thread_cleanup => PerMachine,
 });
 
 classify!(PROVIDER_FIELDS, every_provider_field_is_classified, ProviderSettings, {
@@ -545,6 +547,7 @@ mod tests {
                 defaults: [(ProviderKind::Codex, "codex:me@example.com".to_string())].into(),
                 ..Default::default()
             },
+            thread_cleanup: [("p".to_string(), kybern_protocol::ThreadCleanupSettings::default())].into(),
             ..Settings::default()
         };
         let mut provider = ProviderSettings::default();

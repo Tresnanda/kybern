@@ -90,6 +90,7 @@ export const SLOW_PREFIXES: readonly string[] = [
   "login.broker.",
   // An MCP App's tool calls and reads go to its MCP server.
   "threads.mcp_apps.",
+  "cleanup.",
 ];
 
 /** Lists that also ask other machines when the call names one. */

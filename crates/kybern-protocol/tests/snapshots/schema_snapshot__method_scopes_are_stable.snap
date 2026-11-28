@@ -654,6 +654,16 @@ expression: scopes
   - "orchestration:operate"
 - - ports.keep
   - "orchestration:operate"
+- - cleanup.thread
+  - "orchestration:read"
+- - cleanup.thread.stop
+  - "orchestration:operate"
+- - cleanup.worktrees
+  - "orchestration:read"
+- - cleanup.worktree.usage
+  - "orchestration:read"
+- - cleanup.worktree.clean
+  - "orchestration:operate"
 - - clipboard.set
   - "orchestration:operate"
 - - clipboard.get

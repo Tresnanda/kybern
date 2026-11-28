@@ -628,6 +628,12 @@ pub trait AgentSession: Send + Sync {
     fn take_settled_steer(&self, _message_id: &str) -> Option<SteerOutcome> {
         None
     }
+    /// The harness process this session owns alone, while it runs. `None` for a host shared by several sessions
+    /// (Cursor's per-account host) or a process started per turn. Kybern keeps this process and its process group out
+    /// of "what a thread started": they stop with the session.
+    fn pid(&self) -> Option<u32> {
+        None
+    }
 }
 
 pub struct SpawnedSession {

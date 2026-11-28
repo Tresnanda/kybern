@@ -116,6 +116,10 @@ impl TerminalManager {
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         cmd.env("KYBERN", "1");
+        // What runs in a thread's terminal counts as started by that thread (`settle`).
+        if let Some(thread_id) = thread_id {
+            cmd.env(crate::settle::THREAD_MARKER, thread_id.to_string());
+        }
         for (key, value) in env {
             cmd.env(key, value);
         }
@@ -210,6 +214,20 @@ impl TerminalManager {
 
     pub fn get(&self, id: TerminalId) -> Option<Arc<Terminal>> {
         self.terminals.lock().unwrap().get(&id).cloned()
+    }
+
+    /// The shells of a thread's live terminals. They belong to their tab, so stopping what a thread started leaves
+    /// them alone and stops only what runs inside.
+    pub fn thread_shell_pids(&self, thread_id: ThreadId) -> Vec<u32> {
+        let terminals: Vec<Arc<Terminal>> = self.terminals.lock().unwrap().values().cloned().collect();
+        terminals
+            .into_iter()
+            .filter(|terminal| {
+                let info = terminal.info.lock().unwrap();
+                info.alive && info.thread_id == Some(thread_id)
+            })
+            .filter_map(|terminal| terminal.child.lock().unwrap().process_id())
+            .collect()
     }
 
     pub fn list(&self, thread_id: Option<ThreadId>) -> Vec<TerminalInfo> {

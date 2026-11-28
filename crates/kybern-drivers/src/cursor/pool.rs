@@ -25,7 +25,7 @@ pub(super) const HOST_LINGER: Duration = Duration::from_millis(1500);
 /// Recent host stderr kept for crash diagnostics.
 const STDERR_LINES: usize = 64;
 const RESTORING: &str = "Cursor is resuming after its host restarted.";
-const SCOPED_ENV: [&str; 11] = [
+const SCOPED_ENV: [&str; 12] = [
     "SUDO_ASKPASS",
     "SSH_ASKPASS",
     "SSH_ASKPASS_REQUIRE",
@@ -38,6 +38,8 @@ const SCOPED_ENV: [&str; 11] = [
     "KYBERN_BROWSER_URL",
     "KYBERN_BROWSER_TOKEN",
     "KYBERN_BROWSER_OPENERS",
+    // Marks every process a thread's commands start, so Kybern can tell them apart in the shared host.
+    "KYBERN_THREAD_ID",
 ];
 
 enum Command {

@@ -2952,6 +2952,72 @@ pub struct Settings {
     /// daemons themselves (`peer.accounts.sync`). Each daemon maps a key to its own login by email.
     #[serde(default, skip_serializing_if = "AccountsShared::is_empty")]
     pub accounts_shared: AccountsShared,
+    /// What happens when a thread settles, by project id. A project that is absent keeps everything off.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub thread_cleanup: BTreeMap<String, ThreadCleanupSettings>,
+}
+
+/// When an idle thread counts as settled. An archived thread is always settled; a thread whose turn just ended is
+/// not, since agents often leave a dev server running on purpose.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SettleAfter {
+    /// Only archiving settles a thread.
+    #[default]
+    Never,
+    ThirtyMinutes,
+    TwoHours,
+    OneDay,
+}
+
+impl SettleAfter {
+    /// How long a thread goes without a turn before it settles, or `None` when only archiving settles it.
+    pub fn duration(self) -> Option<chrono::Duration> {
+        match self {
+            Self::Never => None,
+            Self::ThirtyMinutes => Some(chrono::Duration::minutes(30)),
+            Self::TwoHours => Some(chrono::Duration::hours(2)),
+            Self::OneDay => Some(chrono::Duration::days(1)),
+        }
+    }
+}
+
+/// The build output folders "Clean build output" removes when a project names none.
+pub const DEFAULT_BUILD_OUTPUT_FOLDERS: [&str; 11] =
+    ["target", "node_modules", ".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache", "dist", "build", "DerivedData", ".build"];
+
+/// A project's cleanup when its threads settle. Everything is off by default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct ThreadCleanupSettings {
+    /// When an idle thread settles.
+    pub settle_after: SettleAfter,
+    /// Stop the processes and ports a thread started once it settles.
+    pub stop_on_settle: bool,
+    /// Remove the build output of a thread's worktree when the thread is archived.
+    pub clean_on_archive: bool,
+    /// Folder names "Clean build output" removes. Empty: [`DEFAULT_BUILD_OUTPUT_FOLDERS`]. Only folders git ignores
+    /// are ever removed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub build_output_folders: Vec<String>,
+}
+
+impl ThreadCleanupSettings {
+    /// The folder names cleaning looks for: the project's own list, else the default one.
+    pub fn folders(&self) -> Vec<String> {
+        if self.build_output_folders.is_empty() {
+            DEFAULT_BUILD_OUTPUT_FOLDERS.iter().map(|name| name.to_string()).collect()
+        } else {
+            self.build_output_folders.clone()
+        }
+    }
+}
+
+impl Settings {
+    /// The cleanup settings of one project; all off when it has none.
+    pub fn cleanup_for(&self, project_id: &str) -> ThreadCleanupSettings {
+        self.thread_cleanup.get(project_id).cloned().unwrap_or_default()
+    }
 }
 
 /// What every machine agrees on about the provider accounts. A key is `<kind>:<email>`, lowercase
@@ -3418,6 +3484,7 @@ impl Default for Settings {
             compaction: CompactionSettings::default(),
             older_after: OlderAfter::default(),
             accounts_shared: AccountsShared::default(),
+            thread_cleanup: BTreeMap::new(),
         }
     }
 }

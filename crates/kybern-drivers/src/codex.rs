@@ -2560,6 +2560,9 @@ impl AgentSession for Handle {
         let response = self.0.call("mcpServer/resource/read", json!({ "threadId": thread_id, "server": server, "uri": uri })).await?;
         Ok(json!({ "contents": response.get("contents").cloned().unwrap_or_else(|| json!([])) }))
     }
+    fn pid(&self) -> Option<u32> {
+        self.0.child.pid()
+    }
     async fn compact(&self) -> Result<()> {
         let thread_id = self.0.state.lock().await.thread_id.clone().ok_or_else(|| DriverError::Protocol("no Codex thread".into()))?;
         *self.0.turn_usage.lock().await = None;

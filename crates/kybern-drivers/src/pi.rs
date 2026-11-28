@@ -2197,6 +2197,9 @@ fn prompt_text(message: &UserMessage) -> String {
 
 #[async_trait]
 impl AgentSession for Handle {
+    fn pid(&self) -> Option<u32> {
+        self.0.child.pid()
+    }
     async fn compact(&self) -> Result<()> {
         let admitted_at = self.0.admission_revision().await;
         self.0.wait_initialized().await?;

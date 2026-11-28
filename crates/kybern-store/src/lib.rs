@@ -195,6 +195,18 @@ pub struct OlderRow {
     pub waiting: bool,
 }
 
+/// A thread that could settle by being idle (`Store::settle_candidates`).
+#[derive(Debug, Clone)]
+pub struct SettleRow {
+    pub thread_id: ThreadId,
+    pub project_id: ProjectId,
+    pub status: ThreadStatus,
+    /// When its latest turn started or ended, else its creation.
+    pub active_at: DateTime<Utc>,
+    /// Something waits on it: a queued message or an unanswered request.
+    pub waiting: bool,
+}
+
 /// What removing a project moved to Recently deleted.
 #[derive(Debug, Clone, Default)]
 pub struct ProjectRemoval {
@@ -899,6 +911,40 @@ impl Store {
                     older_at: r.get::<_, Option<String>>(4)?.map(parse_time).transpose()?,
                     active_at: [Some(created_at), last_turn, reset].into_iter().flatten().max().unwrap_or(created_at),
                     waiting: r.get(8)?,
+                })
+            })?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+    }
+
+    /// Threads of these projects that could settle by being idle: not archived, not a subagent or another machine's
+    /// stand-in. `active_at` is when its latest turn started or ended (else its creation), all of it read from the
+    /// store, so the idle clock survives a restart.
+    pub fn settle_candidates(&self, projects: &[ProjectId]) -> Result<Vec<SettleRow>> {
+        if projects.is_empty() {
+            return Ok(Vec::new());
+        }
+        let list = projects.iter().map(|id| format!("'{id}'")).collect::<Vec<_>>().join(",");
+        self.with(|c| {
+            let mut st = c.prepare(&format!(
+                "SELECT t.id, t.project_id, t.status, t.created_at,
+                        (SELECT e.at FROM events e WHERE e.thread_id = t.id AND e.kind IN ('turn_started','turn_completed','turn_failed')
+                          ORDER BY e.seq DESC LIMIT 1),
+                        EXISTS (SELECT 1 FROM queued_messages q WHERE q.thread_id = t.id AND q.pending = 1)
+                          OR EXISTS (SELECT 1 FROM approvals a WHERE a.thread_id = t.id AND a.resolved = 0)
+                 FROM threads t
+                 WHERE t.status != 'archived' AND t.subagent IS NULL AND t.inbound IS NULL AND t.project_id IN ({list})"
+            ))?;
+            let rows = st.query_map([], |r| {
+                let status: String = r.get(2)?;
+                let created_at = parse_time(r.get(3)?)?;
+                let last_turn = r.get::<_, Option<String>>(4)?.map(parse_time).transpose()?;
+                Ok(SettleRow {
+                    thread_id: parse_uuid(r.get::<_, String>(0)?)?,
+                    project_id: parse_uuid(r.get::<_, String>(1)?)?,
+                    status: serde_json::from_value(serde_json::Value::String(status)).map_err(other)?,
+                    active_at: last_turn.map_or(created_at, |at| at.max(created_at)),
+                    waiting: r.get(5)?,
                 })
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

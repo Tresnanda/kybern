@@ -186,6 +186,7 @@ const SLOW_PREFIXES: &[&str] = &[
     "login.broker.",
     // An MCP App's tool calls and reads go to its MCP server.
     "threads.mcp_apps.",
+    "cleanup.",
 ];
 
 /// Methods that fan out to other machines when the call names one (`machine`).
