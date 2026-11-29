@@ -28,16 +28,29 @@ export function focusLeft(focused: number | null | undefined, inside: readonly (
   return focused != null && !inside.includes(focused)
 }
 
-export function McpAppFullscreen({ server, onExit, onSize, children }: {
+type Props = {
   server: string
   onExit: () => void
   /** The app's box in window pixels, for its `containerDimensions`. */
   onSize: (size: { width: number; height: number }) => void
   children: (height: number) => ReactNode
+}
+
+export function McpAppFullscreen(props: Props) {
+  const size = useNativeWindowSize()
+  const strip = useWindowControlsStrip()
+  return <FullscreenView {...props} size={size} strip={strip ? TITLEBAR : 0}
+    controls={strip ? <><WindowControls side="left" /><WindowControls side="right" /></> : null} />
+}
+
+/** The view itself, given the window's size and the title-bar strip it keeps clear (with the window's buttons in it). */
+export function FullscreenView({ server, onExit, onSize, children, size, strip, controls }: Props & {
+  size: { width: number; height: number }
+  strip: number
+  controls: ReactNode
 }) {
-  const t = useTheme(), size = useNativeWindowSize()
+  const t = useTheme()
   const { renderer } = useGpuix()
-  const strip = useWindowControlsStrip() ? TITLEBAR : 0
   const layer = useRef<PublicInstance | null>(null), exit = useRef<PublicInstance | null>(null)
   const [box, setBox] = useState<PublicInstance | null>(null)
   const [height, setHeight] = useState(Math.max(0, size.height - strip - HEADER))
@@ -58,10 +71,7 @@ export function McpAppFullscreen({ server, onExit, onSize, children }: {
     onMouseDown={() => { markUserInput(); if (layer.current && renderer?.getFocusedElementId?.() !== exit.current?.id) renderer?.focusElement?.(layer.current.id) }}
     onKeyDown={(e: { key?: string }) => { if (e.key === 'escape') leave.current() }} onBlur={blurred}
     style={{ display: 'flex', flexDirection: 'column', width: size.width, height: size.height, paddingTop: strip, backgroundColor: t.surface }}>
-    {strip > 0 && <div windowDrag style={{ position: 'absolute', left: 0, top: 0, right: 0, height: strip }}>
-      <WindowControls side="left" />
-      <WindowControls side="right" />
-    </div>}
+    {strip > 0 && <div windowDrag style={{ position: 'absolute', left: 0, top: 0, right: 0, height: strip }}>{controls}</div>}
     <div testId="mcp-app-fullscreen-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: HEADER, flexShrink: 0, paddingLeft: 12, paddingRight: 12, borderBottomWidth: 1, borderColor: t.border }}>
       <Label color={t.text} size={14} lineHeight={20} truncate style={{ flexShrink: 1, minWidth: 0 }}>{server}</Label>
       <IconButton ref={exit} testId="mcp-app-fullscreen-exit" icon={EXIT} label="Exit full screen" onClick={() => leave.current()} onBlur={blurred} />

@@ -4,11 +4,7 @@ import { pathToFileURL } from 'node:url'
 import path from 'node:path'
 
 mock.module('../native/visibility.ts', () => ({ isWindowVisible: () => true, onWindowVisibility: () => () => {} }))
-mock.module('../native/layout-hooks.ts', () => ({ useNativeWindowSize: () => ({ width: 1200, height: 800 }) }))
-mock.module('../native/layout.ts', () => ({ observeElementBounds: () => () => {} }))
-mock.module('../nav/TitleBar.tsx', () => ({ TITLEBAR: 46 }))
-mock.module('../nav/WindowControls.tsx', () => ({ useWindowControlsStrip: () => false, WindowControls: () => null }))
-const { McpAppFullscreen } = await import('./McpAppFullscreen.tsx')
+const { FullscreenView } = await import('./McpAppFullscreen.tsx')
 const { installFocusHandback } = await import('../native/focusHandback.ts')
 const { ThemeProvider } = await import('../ui.tsx')
 const entry = createRequire(import.meta.url).resolve('@gpuix/react')
@@ -36,7 +32,7 @@ test('full screen returns inline when focus moves outside it, and stays when the
   installFocusHandback(renderer)
   const find = (testId: string) => [...custom].find(([, props]) => props.testId === testId)![0]
   let exits = 0
-  flushSync(() => createRoot(renderer).render(<ThemeProvider><McpAppFullscreen server="counter" onSize={() => {}} onExit={() => { exits++ }}>{() => <div />}</McpAppFullscreen></ThemeProvider>))
+  flushSync(() => createRoot(renderer).render(<ThemeProvider><FullscreenView server="counter" size={{ width: 1200, height: 800 }} strip={0} controls={null} onSize={() => {}} onExit={() => { exits++ }}>{() => <div />}</FullscreenView></ThemeProvider>))
   const view = find('mcp-app-fullscreen')
 
   // A press on the view's own header focuses the view (so Escape works there).
