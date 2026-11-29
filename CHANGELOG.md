@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.28.0
+
+<!-- kybern-release-title: Schedules, any ACP agent, and MCP Apps -->
+<!-- kybern-release-summary: Run an agent on a timer, add any agent from the ACP registry, see MCP Apps inside threads, find anything in a thread with ⌘F, and sign in from your desktop when the agent runs on another machine. -->
+
+- **Schedules.** Run an agent with a prompt on a timer: every day or chosen weekdays at a time, every few hours, once, or a cron line. Each schedule picks its project, agent, model and the computer it runs on (this one, a fixed one, or any online one). A run continues one thread, starts a new one, or keeps one thread with a fresh session each time. Missed runs either run once when Kybern is back or are skipped, and a run on another machine reports how it ended. Schedules sit below Tasks, and a task offers **Schedule…**.
+- **More agents.** Settings → Agent providers lists agents you can add from the Agent Client Protocol registry, with their logos: Gemini CLI, Goose, GitHub Copilot, Qwen Code, Cline and more, or your own command. Kybern installs the exact version without running install scripts, checks npm signatures, needs a checksum for downloads, and never updates an agent by itself. API keys go in a private field. Their saved sessions can be imported, and their `$` commands appear in the skills menu. Agents that speak ACP v2 get it, others stay on v1.
+- **MCP Apps.** When a Claude Code or Codex tool comes with its own page, the page shows in the thread instead of the raw result: it follows your theme, can go full screen, and asks before it runs a tool or sends a message.
+- **Find in thread.** ⌘F (Ctrl+F) searches the whole thread, including older history and full tool output, and jumps to each match.
+- **Sign-in cards work for an agent on another machine.** The card names the machine that gets signed in, follows its progress, and finishes a `localhost` sign-in (like `wrangler login`) from the computer you're at, or asks you to paste the address the page ended on.
+- **Pages an agent's command opens wait for you.** Instead of opening a browser on the agent's machine, the thread shows "fedora wants to open …" with **Open**, and the page opens on the computer where you click.
+- **Pull request cards.** A turn that opens a pull request or pushes to one shows a card with its checks and review state, and **Squash and merge**.
+- **`/clear`** starts a fresh agent session in the same thread, and a thin line marks each model or effort change.
+- **Cleanup when a thread settles.** When a thread is archived (or idle as long as you choose), it lists the servers and processes it left running, with **Stop all**. Settings → Projects shows each worktree's size and cleans its build output.
+- **Continue now** on a thread waiting for a usage limit to reset, on desktop and mobile; mobile's limit rings show the even pace.
+- Cards that need your answer (a picker, an app, a page to open) now sit at the end of the turn, right above the composer, instead of above the work.
+- `/` and `$` in a new chat list the skills of the computer the chat will run on, and offer skills that only another of your machines has, with **Copy here**.
+- Antigravity edits now open to a diff at the right lines of the file.
+- Adding a named Antigravity account on agy 1.5.19 or later no longer replaces the computer's own agy login, and a wrong sign-in code is told apart from other sign-in errors.
+- Settings saves no longer undo a change that another machine or window made in between.
+- The Linux packages' web view loads again: its libraries were linked to the build machine's paths.
+- A repository copy that fails because a connection dropped is retried within seconds instead of 30 minutes.
+- **Before going back to an older version:** an older Kybern can't read settings that contain an added ACP agent. Remove those agents first (Settings → Agent providers).
+
 ## 0.27.3
 
 <!-- kybern-release-title: No false sign-in warnings on other machines' threads -->
