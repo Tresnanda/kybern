@@ -1930,7 +1930,9 @@ Lamport ordering (the preference files' shape, with a digest round so equal sets
   SHA-256, makes the folder a repository on the same branch and sets `origin` when the URL is a plain remote.
   Logins never move. Up to 200 MB this happens by itself; above it the `Problem` offers "Copy it (N MB)"
   (`copy_large` on `projects.members.retry`), up to the 2 GiB provisioning cap. Failures carry a `Problem`
-  (`subject: group_member`) and retry after 30 minutes or on `projects.members.retry`;
+  (`subject: group_member`) and retry after 30 minutes or on `projects.members.retry`; a failure that passes
+  by itself (a dropped or busy call to the other machine, an unreachable host) is retried after 15 s, doubling
+  per failure in a row up to 30 minutes with jitter, and shows its problem from the third in a row;
   `projects.members.status` lists them under `pending`. A group never shrinks below two members by sync, and
   the group folder's own repository (`.`) is never added.
 - Groups that already differed before both machines ran this version are different lineages; one Add to

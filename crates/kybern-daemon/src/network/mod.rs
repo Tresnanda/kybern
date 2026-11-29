@@ -168,6 +168,9 @@ pub struct Timing {
     /// past it is given up and counted as a failure; one in flight when the network changes (a wake, a tailnet change,
     /// the switch) is given up at once and tried again without waiting.
     pub dial_deadline: Duration,
+    /// The first wait before a group repository whose add failed for a passing reason (the link dropped, the other
+    /// machine was busy) is tried again; each further failure doubles it, up to the long wait of a lasting failure.
+    pub group_retry_min: Duration,
 }
 
 impl Default for Timing {
@@ -197,6 +200,7 @@ impl Default for Timing {
             status_poll: Duration::from_secs(30),
             removal_notice_every: Duration::from_secs(30),
             dial_deadline: Duration::from_secs(45),
+            group_retry_min: Duration::from_secs(15),
         }
     }
 }
@@ -228,6 +232,8 @@ impl Timing {
             status_poll: Duration::from_millis(300),
             removal_notice_every: Duration::from_secs(1),
             dial_deadline: Duration::from_secs(3),
+            // The next sync round tries it again, so a test drives retries by rounds, not by a clock.
+            group_retry_min: Duration::ZERO,
         }
     }
 }
