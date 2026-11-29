@@ -519,16 +519,17 @@ struct Connection<F> {
 
 /// Synthetic message ids: one per contiguous run of agent chunks. A run also ends where the agent's
 /// own message id changes, on V1 and V2 (T3 Code's `appendText`), and it keeps what it streamed, so a
-/// V2 whole message can replace it (T3 Code's `replaceText`). A run that ends because a new message
-/// begins is `split`: the session marks it with [`DriverEvent::ResponseBoundary`], so the next run is
-/// its own transcript block.
+/// V2 whole message can replace it (T3 Code's `replaceText`). A run of another message id than the
+/// last one is `split`, also when a tool call ended the last run: the session marks it with
+/// [`DriverEvent::ResponseBoundary`], so the daemon opens a new message for it and a whole message
+/// replaces only its own text, never the text before the tool (T3 Code's segments by message id).
 #[derive(Default)]
 struct MessageIds {
     count: u64,
     open: bool,
-    /// An open run ended because another message began, and the session has not yet said so.
+    /// Another message began since the last run, and the session has not yet said so.
     split: bool,
-    /// The agent's message ids of the open run's text and reasoning.
+    /// The agent's message ids of the last run's text and reasoning, kept after it ends.
     sources: [Option<String>; 2],
     /// The open run's text and reasoning.
     streamed: [String; 2],
@@ -556,10 +557,10 @@ impl MessageIds {
     /// another one than the run's starts a new run.
     fn chunk(&mut self, part: Part, source: Option<&str>, delta: &str) -> String {
         let slot = part as usize;
-        if let (Some(source), Some(open)) = (source, &self.sources[slot])
-            && source != open
+        if let (Some(source), Some(last)) = (source, &self.sources[slot])
+            && source != last
         {
-            self.split |= self.open;
+            self.split = true;
             self.open = false;
         }
         let id = self.current();
@@ -592,6 +593,14 @@ impl MessageIds {
         match part {
             Part::Text => DriverEvent::TextDelta { message_id, origin: EventOrigin::Root, delta: text },
             Part::Thinking => DriverEvent::ThinkingDelta { message_id, origin: EventOrigin::Root, delta: text },
+        }
+    }
+
+    /// A tool call ends a run of unnamed chunks; a named one goes on past it, so its whole message
+    /// still replaces all of it (T3 Code's `closeTextStreamsForNewTool`).
+    fn tool_started(&mut self) {
+        if self.sources.iter().all(Option::is_none) {
+            self.open = false;
         }
     }
 
@@ -968,8 +977,7 @@ impl<F: AcpFlavor> Connection<F> {
                         }
                     }
                     SessionUpdate::ToolCall(tc) => {
-                        // A tool call ends the current assistant message run.
-                        messages.lock().await.open = false;
+                        messages.lock().await.tool_started();
                         let (name, input) = flavor.tool_call(&tc);
                         Some(DriverEvent::ToolStarted(ToolCall { id: tc.tool_call_id.to_string(), name, input, parent_id: None }))
                     }
