@@ -28,6 +28,7 @@ import { errorText, getState, rpc, useApp } from "../state/runtime";
 import { runtimeStatus } from "../state/status";
 import type { Block } from "../state/transcript";
 import { Code } from "../ui/Markdown";
+import { toolDiff } from "./toolDiff";
 import { Button, Icon, T, Tap } from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
 import { StatusGlyph } from "../ui/TaskGlyphs";
@@ -52,27 +53,6 @@ const head = (text: string) => {
     ? { text: lines.slice(0, MAX_LINES).join("\n"), cut: lines.length - MAX_LINES }
     : { text, cut: 0 };
 };
-
-const record = (value: unknown): Record<string, unknown> =>
-  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-const lines = (text: unknown) => (typeof text === "string" && text ? text.replace(/\n$/, "").split("\n") : []);
-
-/** An edit's input as a diff: replaced strings, a written file, or the patch itself. */
-export function editPreview(input: JsonValue): string | null {
-  const fields = record(input);
-  const pairs: [unknown, unknown][] = [];
-  if ("old_string" in fields || "new_string" in fields) pairs.push([fields.old_string, fields.new_string]);
-  if (Array.isArray(fields.edits))
-    for (const edit of fields.edits) pairs.push([record(edit).old_string, record(edit).new_string]);
-  if (pairs.length)
-    return pairs
-      .map(([before, after]) => [...lines(before).map((l) => `-${l}`), ...lines(after).map((l) => `+${l}`)].join("\n"))
-      .join("\n@@\n");
-  if (typeof fields.content === "string") return lines(fields.content).map((l) => `+${l}`).join("\n");
-  for (const key of ["patch", "diff", "input"])
-    if (typeof fields[key] === "string" && /^[-+@]/m.test(fields[key] as string)) return fields[key] as string;
-  return null;
-}
 
 /** What a row names: the cleaned command, else the activity's own target. */
 export function workTarget(call: ToolBlock["call"], complete: boolean) {
@@ -202,7 +182,7 @@ export const ToolWorkRow = memo(function ToolWorkRow({
   // Screenshots and images the tool returned: inline in older threads, stored on the thread's machine since 0.24.
   const images = expanded ? responseImages(fetched ? fetched.output : block.output).slice(0, 4) : [];
   const command = activity.kind === "command" ? unwrapShellCommand(commandOf(block.call.input)) : "";
-  const diff = activity.kind === "edit" || activity.kind === "write" ? editPreview(block.call.input) : null;
+  const diff = toolDiff(activity.kind, block.call.input, fetched ? fetched.output : block.output);
   const status = block.isError ? "failed" : block.complete ? "done" : "running";
   return (
     <View>

@@ -57,6 +57,8 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 uuid = { version = "1.26.0", features = ["v4", "v7", "serde"] }
 which = "8"
+# Line diffs for a V1 ACP edit's patch (`acp/diff.rs`); the version insta already brings.
+similar = "=2.7.0"
 insta = { version = "1", features = ["json", "yaml"] }
 
 [profile.release]

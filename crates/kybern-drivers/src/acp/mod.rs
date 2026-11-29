@@ -21,6 +21,7 @@
 //! `session_meta` carries what `session/new` and `session/load` need (an appended system prompt).
 
 mod content;
+mod diff;
 pub(crate) mod permission;
 mod startup;
 mod turn;
@@ -516,13 +517,17 @@ struct Connection<F> {
     stderr_closed: tokio::sync::watch::Sender<bool>,
 }
 
-/// Synthetic message ids: one per contiguous run of agent chunks. On V2 a run also ends where the
-/// agent's own message id changes (T3 Code's `appendText`), and it keeps what it streamed, so a whole
-/// message can replace it (T3 Code's `replaceText`).
+/// Synthetic message ids: one per contiguous run of agent chunks. A run also ends where the agent's
+/// own message id changes, on V1 and V2 (T3 Code's `appendText`), and it keeps what it streamed, so a
+/// V2 whole message can replace it (T3 Code's `replaceText`). A run that ends because a new message
+/// begins is `split`: the session marks it with [`DriverEvent::ResponseBoundary`], so the next run is
+/// its own transcript block.
 #[derive(Default)]
 struct MessageIds {
     count: u64,
     open: bool,
+    /// An open run ended because another message began, and the session has not yet said so.
+    split: bool,
     /// The agent's message ids of the open run's text and reasoning.
     sources: [Option<String>; 2],
     /// The open run's text and reasoning.
@@ -547,13 +552,14 @@ impl MessageIds {
         format!("m{}", self.count)
     }
 
-    /// The run a chunk of `part` belongs to, with `delta` added. `source` is the agent's message id
-    /// (V2 only): another one than the run's starts a new run.
+    /// The run a chunk of `part` belongs to, with `delta` added. `source` is the agent's message id:
+    /// another one than the run's starts a new run.
     fn chunk(&mut self, part: Part, source: Option<&str>, delta: &str) -> String {
         let slot = part as usize;
         if let (Some(source), Some(open)) = (source, &self.sources[slot])
             && source != open
         {
+            self.split |= self.open;
             self.open = false;
         }
         let id = self.current();
@@ -580,12 +586,18 @@ impl MessageIds {
                 thinking,
             };
         }
+        self.split |= self.open;
         self.open = false;
         let message_id = self.chunk(part, source, &text);
         match part {
             Part::Text => DriverEvent::TextDelta { message_id, origin: EventOrigin::Root, delta: text },
             Part::Thinking => DriverEvent::ThinkingDelta { message_id, origin: EventOrigin::Root, delta: text },
         }
+    }
+
+    /// Whether a run ended for a new message since the last call.
+    fn take_split(&mut self) -> bool {
+        std::mem::take(&mut self.split)
     }
 }
 
@@ -600,29 +612,10 @@ pub(crate) fn per_turn_usage(usage: Option<&Value>) -> Usage {
     Usage { input_tokens: input - read - write, output_tokens: number("outputTokens"), cache_read_tokens: read, cache_write_tokens: write }
 }
 
-/// A chunk's agent message id on V2, and whether it is the whole message ([`wire::WHOLE_MESSAGE`]).
+/// A chunk's agent message id, and whether it is the whole message ([`wire::WHOLE_MESSAGE`], V2 only).
 fn chunk_source(chunk: &agent_client_protocol::schema::v1::ContentChunk, v2: bool) -> (Option<String>, bool) {
-    if !v2 {
-        return (None, false);
-    }
-    let whole = chunk.meta.as_ref().and_then(|meta| meta.get(wire::WHOLE_MESSAGE)).and_then(Value::as_bool) == Some(true);
+    let whole = v2 && chunk.meta.as_ref().and_then(|meta| meta.get(wire::WHOLE_MESSAGE)).and_then(Value::as_bool) == Some(true);
     (chunk.message_id.as_ref().map(|id| id.to_string()), whole)
-}
-
-/// The unified diff a finished V2 tool call's content carries ([`wire::DIFF`]), for the diff view.
-fn content_diff(content: Option<&Vec<agent_client_protocol::schema::v1::ToolCallContent>>) -> Option<String> {
-    use agent_client_protocol::schema::v1::ToolCallContent;
-    let patches: Vec<&str> = content?
-        .iter()
-        .filter_map(|item| match item {
-            ToolCallContent::Content(c) if c.meta.as_ref().is_some_and(|meta| meta.get(wire::DIFF).is_some()) => match &c.content {
-                ContentBlock::Text(text) => Some(text.text.as_str()),
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect();
-    (!patches.is_empty()).then(|| patches.join("\n"))
 }
 
 /// What `session/prompt`'s wait can do to the agent: cancel, and steer by sending the next prompt.
@@ -675,8 +668,8 @@ fn send_prompt<'a, F: AcpFlavor>(
 /// The client's end of the agent's pipes, through the V2 translation ([`wire::Wire`]): what the
 /// client writes reaches the agent's stdin translated, and the agent's stdout reaches the client
 /// translated and rewritten by the flavor (`REWRITES_INCOMING`), with the answers the translation
-/// gives in the agent's place. On V1 without a rewrite, lines pass as they are. A line that is not
-/// JSON passes as it is.
+/// gives in the agent's place. On V1 without a rewrite, lines pass as they are, but for a prompt
+/// answer's usage ([`wire::keep_prompt_usage`]). A line that is not JSON passes as it is.
 fn pipes<F: AcpFlavor>(
     flavor: Arc<F>,
     wire: Arc<wire::Wire>,
@@ -709,7 +702,7 @@ fn pipes<F: AcpFlavor>(
             }
             let text = String::from_utf8_lossy(&line);
             let raw = text.trim_end_matches(['\n', '\r']);
-            let out = if wire_in.passes_through() && !F::REWRITES_INCOMING {
+            let out = if wire_in.passes_through() && !F::REWRITES_INCOMING && !wire::may_carry_prompt_usage(raw) {
                 vec![raw.to_owned()]
             } else {
                 match serde_json::from_str::<Value>(raw) {
@@ -983,7 +976,7 @@ impl<F: AcpFlavor> Connection<F> {
                     SessionUpdate::ToolCallUpdate(u) => {
                         let status = u.fields.status.map(|s| format!("{s:?}").to_lowercase());
                         if matches!(status.as_deref(), Some("completed") | Some("failed")) {
-                            let diff = content_diff(u.fields.content.as_ref());
+                            let diff = diff::content_diff(u.fields.content.as_ref());
                             let (mut output, is_error) = flavor.tool_output(status.as_deref(), u.fields);
                             if let (Some(diff), Some(object)) = (diff, output.as_object_mut()) {
                                 object.entry("diff").or_insert(Value::String(diff));
@@ -1001,6 +994,10 @@ impl<F: AcpFlavor> Connection<F> {
                     other => flavor.other_update(other),
                 };
                 if let Some(event) = event {
+                    // A new message of the agent's is a new block, not more of the one before.
+                    if messages.lock().await.take_split() {
+                        let _ = events.send(DriverEvent::ResponseBoundary).await;
+                    }
                     let _ = events.send(event).await;
                 }
                 Ok(())

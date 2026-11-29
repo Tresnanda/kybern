@@ -94,6 +94,15 @@ fn agys_tool_names_and_prompt_usage_survive_acps_types() {
 }
 
 #[test]
+fn cache_writes_are_capped_at_the_input_they_are_part_of() {
+    // T3 Code's Gemini mapping: input is agy's count plus cache reads, and writes fit in what reads leave of it.
+    let usage = json!({ "inputTokens": 100, "cachedReadTokens": 50, "cachedWriteTokens": 300, "outputTokens": 5 });
+    assert_eq!(prompt_usage(Some(&usage)), Usage { input_tokens: 0, output_tokens: 5, cache_read_tokens: 50, cache_write_tokens: 100 });
+    let usage = json!({ "inputTokens": 100, "cachedReadTokens": 50, "cachedWriteTokens": 40, "outputTokens": 5 });
+    assert_eq!(prompt_usage(Some(&usage)), Usage { input_tokens: 60, output_tokens: 5, cache_read_tokens: 50, cache_write_tokens: 40 });
+}
+
+#[test]
 fn tool_results_read_as_print_reads_them() {
     let fields = |value: Value| -> ToolCallUpdateFields { serde_json::from_value(value).unwrap() };
     let (output, failed) = tool_output(

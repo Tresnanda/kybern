@@ -126,6 +126,36 @@ async fn an_acp_agent_runs_a_recorded_turn_and_its_requests_follow_the_permissio
         })
         .collect();
     assert!(text.ends_with("echo: hello"), "the agent's answer reached the thread: {text:?}");
+    let events = fixture.store.events_for_thread(supervised.id).unwrap();
+    // Each of the agent's message ids is its own block, on V1 too (T3 Code's `appendText`).
+    let transcript = fixture.store.project_transcript_through(supervised.id, events.last().expect("events").seq).unwrap();
+    let answers: Vec<&str> = transcript
+        .iter()
+        .filter_map(|entry| match entry {
+            TranscriptEntry::Assistant { text, .. } if !text.is_empty() => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answers, ["Edited.", "echo: hello"], "{transcript:?}");
+    // The edit's old and new text are the patch the transcript draws (T3 Code's `structuredPatch`).
+    let edit = events
+        .iter()
+        .find_map(|event| match &event.payload {
+            EventPayload::ToolCallCompleted { tool_call_id, output, .. } if tool_call_id == "edit-1" => Some(output.clone()),
+            _ => None,
+        })
+        .expect("the edit finished");
+    assert_eq!(
+        edit["diff"],
+        "--- /tmp/kybern-acp-outside.txt\n+++ /tmp/kybern-acp-outside.txt\n@@ -1,1 +1,1 @@\n-before\n+after\n",
+        "{edit}"
+    );
+    // A generic agent's prompt usage isn't trusted as the turn's (only GLM's is, below).
+    let usage = events.iter().find_map(|event| match &event.payload {
+        EventPayload::TurnCompleted { usage, .. } => Some(usage.clone()),
+        _ => None,
+    });
+    assert_eq!(usage.map(|usage| usage.input_tokens), Some(0));
 
     // Full access: nothing asks, and the agent gets "allow once", never a lasting grant.
     std::fs::remove_file(fixture.root.join("acp-received.jsonl")).unwrap();
@@ -140,6 +170,29 @@ async fn an_acp_agent_runs_a_recorded_turn_and_its_requests_follow_the_permissio
     assert_eq!(learned.modes, ["default", "yolo"]);
     assert_eq!(learned.capabilities.as_ref().and_then(|c| c.agent_name.as_deref()), Some("Echo"));
     assert_eq!(learned.capabilities.as_ref().map(|c| c.protocol_version), Some(1));
+    let _ = std::fs::remove_dir_all(&cache);
+    fixture.orchestrator.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_v1_glm_agent_records_its_prompts_usage_as_the_turns() {
+    // GLM reports each prompt's own usage (T3 Code's `reportsPerTurnPromptUsage`); the V1 types drop it.
+    let (fixture, echo, cache) = acp_fixture(include_str!("acp_fixtures/echo-agent.json"), "glm-acp-agent");
+    let thread = fixture.orchestrator.create_thread(acp_create(&fixture.project, &echo, PermissionMode::FullAccess)).await.unwrap();
+    acp_turn(&fixture, &thread, "hello", false).await;
+    let usage = fixture
+        .store
+        .events_for_thread(thread.id)
+        .unwrap()
+        .into_iter()
+        .find_map(|event| match event.payload {
+            EventPayload::TurnCompleted { usage, .. } => Some(usage),
+            _ => None,
+        })
+        .expect("the prompt's answer ended the turn");
+    // ACP's input counts the 100 cached tokens Kybern keeps apart.
+    assert_eq!((usage.input_tokens, usage.cache_read_tokens, usage.output_tokens), (20, 100, 30), "{usage:?}");
     let _ = std::fs::remove_dir_all(&cache);
     fixture.orchestrator.shutdown().await;
 }

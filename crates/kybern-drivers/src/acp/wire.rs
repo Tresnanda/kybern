@@ -15,11 +15,16 @@
 //! - V2 has no `tool_call`: a call's first `tool_call_update` starts it. Content chunks add to its
 //!   content, and a diff's patch becomes text content marked [`DIFF`], with Git headers when it is one
 //!   file's bare hunks (T3 Code's `acpToolCallDiffPatch`).
-//! - A whole `agent_message` or `agent_thought` is one chunk of its text marked [`WHOLE_MESSAGE`]: the
-//!   session replaces the message's streamed text with it (T3 Code's `replaceText`). Updates V1 has no
-//!   place for (state, terminals, compaction) are dropped.
+//! - A whole `agent_message` or `agent_thought` is one chunk of its text marked [`WHOLE_MESSAGE`], with
+//!   T3 Code's placeholders for images, links and audio ([`display_text`]): the session replaces the
+//!   message's streamed text with it (T3 Code's `replaceText`). Updates V1 has no place for (state,
+//!   terminals, compaction) are dropped.
 //! - `session/request_permission` names its subject instead of a tool call; a command becomes an
 //!   `execute` call with the command as input.
+//!
+//!
+//! On V1 one thing changes: a prompt answer's `usage`, which the V1 types drop, moves into its `_meta`
+//! under [`PROMPT_USAGE`] ([`keep_prompt_usage`]; T3 Code reads `PromptResponse.usage`).
 //!
 //! The V2 shapes follow the draft schema T3 Code generates (`packages/effect-acp`, schema 1.5.0).
 
@@ -28,7 +33,7 @@ use std::sync::Mutex;
 
 use serde_json::{Map, Value, json};
 
-/// `_meta` key of a V1 prompt answer: the usage V2's `idle` reported for the turn.
+/// `_meta` key of a V1 prompt answer: its own `usage`, or the usage V2's `idle` reported for the turn.
 pub(crate) const PROMPT_USAGE: &str = "kybern/promptUsage";
 /// `_meta` key of a message chunk that is the whole message, not a piece of it.
 pub(crate) const WHOLE_MESSAGE: &str = "kybern/wholeMessage";
@@ -198,6 +203,7 @@ impl Wire {
                 return vec![message];
             }
             if state.generation != Some(Generation::V2) {
+                keep_prompt_usage(&mut message);
                 return vec![message];
             }
             let Some(sent) = state.requests.remove(&key(id)) else { return vec![message] };
@@ -295,7 +301,7 @@ impl State {
             "agent_message" | "agent_thought" => {
                 let Some(content) = update.get("content") else { return (vec![], vec![]) };
                 let chunk = if kind == "agent_message" { "agent_message_chunk" } else { "agent_thought_chunk" };
-                let text: Vec<&str> = content.as_array().into_iter().flatten().filter_map(display_text).collect();
+                let text: Vec<String> = content.as_array().into_iter().flatten().map(display_text).collect();
                 let whole = json!({
                     "sessionUpdate": chunk,
                     "messageId": update.get("messageId"),
@@ -591,12 +597,84 @@ fn with_git_headers(text: &str, format: Option<&str>, changes: Option<&Value>) -
     format!("diff --git {} {}\n--- {before}\n+++ {after}\n{}", quoted(format!("a/{old}")), quoted(format!("b/{path}")), text.trim_start())
 }
 
-/// The text a content block shows: a text block's text, or an embedded resource's.
-fn display_text(block: &Value) -> Option<&str> {
-    match block.get("type").and_then(Value::as_str)? {
-        "text" => block.get("text").and_then(Value::as_str),
-        "resource" => block.pointer("/resource/text").and_then(Value::as_str),
-        _ => None,
+/// Whether a line from a V1 agent may be a prompt answer with `usage` ([`keep_prompt_usage`]), so it is
+/// worth reading as JSON; every other V1 line passes as it is.
+pub(crate) fn may_carry_prompt_usage(line: &str) -> bool {
+    line.contains("\"stopReason\"") && line.contains("\"usage\"")
+}
+
+/// A V1 prompt answer's `usage` (which the V1 types drop) moved into its `_meta` under [`PROMPT_USAGE`],
+/// where a flavor's `turn_usage` reads it (T3 Code's `PromptResponse.usage`).
+pub(crate) fn keep_prompt_usage(message: &mut Value) {
+    let Some(result) = message.get_mut("result").and_then(Value::as_object_mut) else { return };
+    if result.get("stopReason").is_none() || !result.get("usage").is_some_and(Value::is_object) {
+        return;
+    }
+    let Some(usage) = result.remove("usage") else { return };
+    let meta = result.entry("_meta").or_insert_with(|| json!({}));
+    if !meta.is_object() {
+        *meta = json!({});
+    }
+    meta[PROMPT_USAGE] = usage;
+}
+
+/// The longest text a content block shows (T3 Code's `MAX_ACP_CONTENT_TEXT_LENGTH`).
+const MAX_TEXT: usize = 65_536;
+
+/// The first `max` characters of `text`.
+fn bounded(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
+}
+
+/// A block's `key`, trimmed and bounded (T3 Code's `boundedContentMetadata`).
+fn metadata(block: &Value, key: &str, max: usize) -> String {
+    block.get(key).and_then(Value::as_str).map(|value| bounded(value.trim(), max)).unwrap_or_default()
+}
+
+/// A block's `uri`, left out when it is a `data:` URI (T3 Code's `boundedContentUri`).
+fn content_uri(block: &Value) -> String {
+    let uri = metadata(block, "uri", 4_096);
+    if uri.to_lowercase().starts_with("data:") { String::new() } else { uri }
+}
+
+/// The text a content block shows in a message (T3 Code's `acpContentBlockDisplayText`): its text, an
+/// embedded resource's text, or a placeholder naming the image, link, audio or resource it is.
+pub(crate) fn display_text(block: &Value) -> String {
+    let kind = block.get("type").and_then(Value::as_str).unwrap_or_default();
+    let with_uri = |uri: String| if uri.is_empty() { String::new() } else { format!(": {uri}") };
+    match kind {
+        "text" => bounded(block.get("text").and_then(Value::as_str).unwrap_or_default(), MAX_TEXT),
+        "resource_link" => {
+            let label = [metadata(block, "title", 512), metadata(block, "name", 512)]
+                .into_iter()
+                .find(|label| !label.is_empty())
+                .unwrap_or_else(|| "resource".to_owned());
+            let description = metadata(block, "description", 2_048);
+            let uri = content_uri(block);
+            let head = if description.is_empty() { label } else { format!("{label}: {description}") };
+            if uri.is_empty() { head } else { format!("{head}\n{uri}") }
+        }
+        "resource" => {
+            let resource = block.get("resource").unwrap_or(&Value::Null);
+            if let Some(text) = resource.get("text").and_then(Value::as_str) {
+                return bounded(text, MAX_TEXT);
+            }
+            let mime = metadata(resource, "mimeType", 256);
+            let mime = if mime.is_empty() { String::new() } else { format!(" ({mime})") };
+            format!("[ACP binary resource{mime}{}]", with_uri(content_uri(resource)))
+        }
+        "image" => {
+            let mime = Some(metadata(block, "mimeType", 256)).filter(|mime| !mime.is_empty()).unwrap_or_else(|| "unknown type".into());
+            format!("[ACP image ({mime}){}]", with_uri(content_uri(block)))
+        }
+        "audio" => {
+            let mime = Some(metadata(block, "mimeType", 256)).filter(|mime| !mime.is_empty()).unwrap_or_else(|| "unknown type".into());
+            format!("[ACP audio ({mime})]")
+        }
+        other => {
+            let other = bounded(other.trim(), 128);
+            format!("[Unsupported ACP content: {}]", if other.is_empty() { "unknown" } else { other.as_str() })
+        }
     }
 }
 

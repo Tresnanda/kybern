@@ -1,5 +1,5 @@
 {
-  "agent": "Kybern's ACP echo agent: one turn that reads, asks to edit outside the workspace, and answers.",
+  "agent": "Kybern's ACP echo agent: one turn that reads, asks to edit outside the workspace (its diff as old and new text), and answers in two messages, each with its own messageId. The prompt's answer carries its usage.",
   "initialize": {
     "protocolVersion": 1,
     "agentInfo": { "name": "echo-acp", "title": "Echo", "version": "0.1.0" },
@@ -25,8 +25,10 @@
     { "ask": { "method": "session/request_permission", "params": { "sessionId": "$SESSION",
       "toolCall": { "toolCallId": "edit-1", "title": "Edit /tmp/outside.txt", "kind": "edit", "locations": [{ "path": "/tmp/kybern-acp-outside.txt" }] },
       "options": [{ "optionId": "edit-once", "name": "Allow", "kind": "allow_once" }, { "optionId": "edit-always", "name": "Always", "kind": "allow_always" }, { "optionId": "edit-no", "name": "Reject", "kind": "reject_once" }] } } },
-    { "update": { "sessionUpdate": "tool_call_update", "toolCallId": "edit-1", "status": "completed" } },
-    { "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "echo: $PROMPT" } } },
-    { "reply": { "stopReason": "end_turn" } }
+    { "update": { "sessionUpdate": "tool_call_update", "toolCallId": "edit-1", "status": "completed",
+      "content": [{ "type": "diff", "path": "/tmp/kybern-acp-outside.txt", "oldText": "before\n", "newText": "after\n" }] } },
+    { "update": { "sessionUpdate": "agent_message_chunk", "messageId": "a1", "content": { "type": "text", "text": "Edited." } } },
+    { "update": { "sessionUpdate": "agent_message_chunk", "messageId": "a2", "content": { "type": "text", "text": "echo: $PROMPT" } } },
+    { "reply": { "stopReason": "end_turn", "usage": { "totalTokens": 150, "inputTokens": 120, "outputTokens": 30, "cachedReadTokens": 100 } } }
   ]]
 }

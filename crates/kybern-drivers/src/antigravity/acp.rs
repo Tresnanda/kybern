@@ -567,12 +567,7 @@ fn rewrite(message: &mut Value, hidden: &std::sync::Mutex<HashSet<String>>, refu
                 // The quota is told from this flag; the turn itself ended normally.
                 result.insert("stopReason".into(), json!("end_turn"));
             }
-            if let Some(usage) = result.remove("usage") {
-                let meta = result.entry("_meta").or_insert_with(|| json!({}));
-                if let Value::Object(meta) = meta {
-                    meta.insert(USAGE.into(), usage);
-                }
-            }
+            crate::acp::wire::keep_prompt_usage(message);
         }
         _ => {}
     }
@@ -591,15 +586,19 @@ fn keep_tool_name(call: &mut Value) -> bool {
 }
 
 /// A prompt answer's usage, mapped as `-p`'s per-step usage is: input as reported (it leaves out cache
-/// reads, which are their own count) and output as reported (it already counts thinking).
+/// reads, which are their own count) and output as reported (it already counts thinking). Cache writes
+/// are part of the input: they are capped at it and counted apart from it (T3 Code's Gemini mapping in
+/// `acpPerTurnPromptUsage`, which caps them at what the cache reads leave of the input).
 pub(crate) fn prompt_usage(usage: Option<&Value>) -> Usage {
     let Some(usage) = usage else { return Usage::default() };
     let number = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let input = number("inputTokens");
+    let write = number("cachedWriteTokens").min(input);
     Usage {
-        input_tokens: number("inputTokens"),
+        input_tokens: input - write,
         output_tokens: number("outputTokens"),
         cache_read_tokens: number("cachedReadTokens"),
-        cache_write_tokens: number("cachedWriteTokens"),
+        cache_write_tokens: write,
     }
 }
 
