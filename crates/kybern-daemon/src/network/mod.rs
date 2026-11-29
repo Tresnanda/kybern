@@ -301,6 +301,9 @@ pub struct Network {
     /// Features that come and go while the daemon runs (computer use is listed only while this
     /// machine's tools are ready). Appended to [`Network::features`] after the static list.
     dynamic_features: Mutex<std::collections::BTreeSet<&'static str>>,
+    /// Features a test leaves out, to play an older Kybern.
+    #[cfg(test)]
+    withheld_features: Mutex<std::collections::BTreeSet<&'static str>>,
     wake: Notify,
     changed: broadcast::Sender<()>,
     /// Outbox items as they change, forwarded to clients as `outbox.changed`.
@@ -394,6 +397,8 @@ impl Network {
             removal_notices: Default::default(),
             farewell_wanted: Default::default(),
             dynamic_features: Default::default(),
+            #[cfg(test)]
+            withheld_features: Default::default(),
             wake: Notify::new(),
             changed: broadcast::channel(16).0,
             outbox_changed: broadcast::channel(64).0,
@@ -472,8 +477,11 @@ impl Network {
             features::PLUGINS_SYNC_V1.to_string(),
             features::REMOVAL_PROOF_V1.to_string(),
             features::SCHEDULES_FRESH_SESSION_V1.to_string(),
+            features::SCHEDULES_REPORT_V1.to_string(),
         ];
         list.extend(self.lock(&self.dynamic_features).iter().map(|feature| feature.to_string()));
+        #[cfg(test)]
+        list.retain(|feature| !self.lock(&self.withheld_features).contains(feature.as_str()));
         list
     }
 
@@ -487,6 +495,13 @@ impl Network {
         if changed {
             self.wake();
         }
+    }
+
+    /// Leave `feature` out of this machine's list, as a Kybern from before it would.
+    #[cfg(test)]
+    pub(crate) fn withhold_feature(&self, feature: &'static str) {
+        self.lock(&self.withheld_features).insert(feature);
+        self.wake();
     }
 
     /// `settings.network.enabled`, as the worker last saw it.

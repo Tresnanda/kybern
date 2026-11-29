@@ -103,7 +103,8 @@ expression: schema_for!(OutboxItem)
         "move",
         "provision",
         "skill_copy",
-        "plugin_install"
+        "plugin_install",
+        "schedule_report"
       ]
     },
     "Origin": {

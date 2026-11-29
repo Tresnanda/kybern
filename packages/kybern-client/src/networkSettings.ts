@@ -43,6 +43,7 @@ const OUTBOX_KIND: Record<OutboxKind, string> = {
   provision: "Project for another machine",
   plugin_install: "Install plugin",
   skill_copy: "Skill",
+  schedule_report: "Schedule result",
 }
 
 export interface OutboxRowModel {

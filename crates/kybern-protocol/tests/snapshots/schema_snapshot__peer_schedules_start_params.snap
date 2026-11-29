@@ -111,6 +111,14 @@ expression: schema_for!(PeerSchedulesStartParams)
         "fresh_session": {
           "description": "Start the continued thread's run in a new agent session (`threads.session.clear` first). Sent only to a\nmachine that lists `schedules.fresh_session.v1`.",
           "type": "boolean"
+        },
+        "run_id": {
+          "description": "The home machine's run: when its turn ends, the target reports how with `peer.schedules.report`. Sent only\nto a machine that lists `schedules.report.v1`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
         }
       },
       "required": [

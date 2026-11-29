@@ -11665,6 +11665,7 @@ for line in sys.stdin:
     include!("orchestrator/account_switch_tests.rs");
     include!("orchestrator/worktree_tests.rs");
     include!("orchestrator/schedules_tests.rs");
+    include!("orchestrator/schedules_remote_tests.rs");
     include!("orchestrator/older_tests.rs");
     include!("orchestrator/subagent_messaging_tests.rs");
     include!("orchestrator/full_access_tests.rs");

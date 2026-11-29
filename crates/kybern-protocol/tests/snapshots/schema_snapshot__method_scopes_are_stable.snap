@@ -580,6 +580,8 @@ expression: scopes
   - "orchestration:read"
 - - peer.schedules.start
   - "machine:delegate"
+- - peer.schedules.report
+  - "machine:delegate"
 - - threads.fork_note
   - "orchestration:read"
 - - threads.fork_to_machine

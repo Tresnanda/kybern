@@ -60,6 +60,14 @@ expression: schema_for!(ScheduleRun)
         "string",
         "null"
       ]
+    },
+    "ended_at": {
+      "description": "When its turn ended (completed, failed or stopped), here or as the machine that ran it reported. A run\nthat ended takes no further report.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
     }
   },
   "required": [

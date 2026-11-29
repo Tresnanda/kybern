@@ -323,6 +323,7 @@ mod tests {
             thread_id: None,
             outcome: ScheduleRunOutcome::Starting,
             reason: None,
+            ended_at: None,
         };
         let claim = ScheduleClaim { expected_due: Some(due), next_run_at: Some(at("2026-11-30T10:00:00Z")), message_id: Uuid::now_v7() };
         assert!(store.schedule_claim(&run(Uuid::now_v7()), &claim).unwrap());

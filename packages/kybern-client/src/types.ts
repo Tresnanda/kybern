@@ -2734,6 +2734,8 @@ export interface ScheduleRun {
   thread_id?: ThreadId | null;
   outcome: ScheduleRunOutcome;
   reason?: string | null;
+  /** When its turn ended, here or as the machine that ran it reported. */
+  ended_at?: string | null;
 }
 
 export interface Schedule extends ScheduleDraft {
@@ -5065,7 +5067,8 @@ export type OutboxKind =
   | "move"
   | "provision"
   | "plugin_install"
-  | "skill_copy";
+  | "skill_copy"
+  | "schedule_report";
 export type OutboxState = "queued" | "sending" | "delivered" | "failed" | "expired" | "cancelled";
 
 /** One queued piece of work for another machine. */

@@ -43,6 +43,9 @@ pub enum OutboxKind {
     // Copy a skill of this machine to the target (`skills.copy`; payload `SkillCopyPayload`).
     SkillCopy,
     PluginInstall,
+    // Tell a schedule's home machine how a run's turn ended (`peer.schedules.report`; payload
+    // `PeerSchedulesReportParams`).
+    ScheduleReport,
 }
 
 impl OutboxKind {
@@ -60,6 +63,7 @@ impl OutboxKind {
             OutboxKind::Provision => "provision",
             OutboxKind::SkillCopy => "skill_copy",
             OutboxKind::PluginInstall => "plugin_install",
+            OutboxKind::ScheduleReport => "schedule_report",
         }
     }
 }

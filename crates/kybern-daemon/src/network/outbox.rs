@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use kybern_protocol::methods::{Method, PeerThreadCreate, PeerThreadSend, ThreadsCreateParams, ThreadsSendParams};
+use kybern_protocol::methods::{Method, PeerSchedulesReport, PeerThreadCreate, PeerThreadSend, ThreadsCreateParams, ThreadsSendParams};
 use kybern_protocol::*;
 use serde_json::Value;
 use tokio::sync::{Notify, broadcast};
@@ -328,6 +328,7 @@ async fn deliver(state: &AppState, item: &OutboxItem) -> Delivery {
         OutboxKind::Provision => super::provision::deliver(state, item).await,
         OutboxKind::SkillCopy => super::skill_sync::deliver(state, item).await,
         OutboxKind::PluginInstall => super::plugin_sync::deliver(state, item).await,
+        OutboxKind::ScheduleReport => state.orchestrator.remote_deliver_call(item, PeerSchedulesReport::NAME).await,
     }
 }
 

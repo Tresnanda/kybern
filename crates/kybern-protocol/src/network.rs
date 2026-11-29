@@ -131,6 +131,9 @@ pub mod features {
     /// `peer.schedules.start` takes `ScheduleLaunch.fresh_session`: the run continues the kept thread in a new
     /// agent session. A schedule in that mode runs only on machines that list it.
     pub const SCHEDULES_FRESH_SESSION_V1: &str = "schedules.fresh_session.v1";
+    /// `peer.schedules.start` takes `ScheduleLaunch.run_id`, and the machine reports how that run's turn ended with
+    /// `peer.schedules.report`. A run on a machine that doesn't list it stays "started" on the home machine.
+    pub const SCHEDULES_REPORT_V1: &str = "schedules.report.v1";
 
     /// Every feature the network design names, in design order.
     pub const ALL: [&str; 40] = [
