@@ -30,7 +30,9 @@ export function agentFacts(agent: AcpAgentSummary): { can: string[]; cannot: str
   if (caps?.load_session) can.push('Reopens conversations')
   if (caps?.images) can.push('Reads images')
   if (agent.permission_modes.includes('auto')) can.push('Has its own Auto mode')
-  return { can, cannot: 'No fork, rewind, subagents, usage meter or session import' }
+  // Kybern imports an agent's sessions when it lists them and can reopen them (`session/list` and `session/load`).
+  const imports = !!caps?.list_sessions && !!caps.load_session
+  return { can, cannot: imports ? 'No fork, rewind, subagents or usage meter' : 'No fork, rewind, subagents, usage meter or session import' }
 }
 
 /** One argument per non-empty line, without the spaces around it: no shell splitting, quoting or expansion. */

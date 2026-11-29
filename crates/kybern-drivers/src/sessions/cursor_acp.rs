@@ -93,6 +93,12 @@ pub(super) async fn read_with(rpc: &mut ReadRpc, context: &ProbeContext, id: &st
 }
 
 pub(super) fn parse(session: SavedSession, updates: Vec<Value>) -> SessionHistory {
+    parse_replay(session, updates, "[Image from the original Cursor session]")
+}
+
+/// A `session/load` replay as history: message chunks joined per role, tool calls with their final status.
+/// `image_note` stands in for an image the replay carried.
+pub(super) fn parse_replay(session: SavedSession, updates: Vec<Value>, image_note: &str) -> SessionHistory {
     let mut history = History::default();
     let mut role = "";
     let mut text = String::new();
@@ -120,7 +126,9 @@ pub(super) fn parse(session: SavedSession, updates: Vec<Value>) -> SessionHistor
                 text.push_str(chunk);
             }
             if update["content"]["type"] == "image" {
-                text.push_str("\n[Image from the original Cursor session]\n");
+                text.push('\n');
+                text.push_str(image_note);
+                text.push('\n');
             }
         } else if kind == "tool_call" || kind == "tool_call_update" {
             flush(&mut history, role, &mut text);
