@@ -328,6 +328,12 @@ def prompt(mid, sid, text):
         tool(sid, "c8", "run_command", "execute", "cat a.txt", {"CommandLine": "cat a.txt"})
         done(sid, "c8", "run_command", {"output": "Command exited with code 0.\n", "exit_code": 0})
         steps(sid, [(21, b"\x00")])
+    elif text == "placeholders":
+        steps(sid, [(14, b"\x00"), (15, b"\x00")])
+        chunk(sid, "Here: ")
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "image", "mimeType": "image/png", "data": "iVBOR", "uri": "file:///w/shot.png"}})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "resource_link", "name": "spec.md", "uri": "file:///w/spec.md"}})
+        update(sid, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "audio", "mimeType": "audio/wav", "data": "UklG"}})
     elif text == "warn_only":
         steps(sid, [(14, b"\x00"), (15, b"\x00")])
         chunk(sid, "\u26a0 nothing to change")
@@ -986,6 +992,22 @@ mod session {
         assert_eq!(texts(&only), "\u{26a0} nothing to change");
         assert!(matches!(end(&only), DriverEvent::TurnCompleted { stop_reason: StopReason::Completed, .. }), "{only:?}");
         assert_eq!(texts(&send(&*session, &mut rx, "hello").await), "new answer");
+        session.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn streamed_images_links_and_audio_show_t3_codes_placeholders() {
+        // agy shows no images of its own: a chunk that isn't text reads as T3 Code's `acpContentBlockDisplayText`.
+        let fake = Fake::new();
+        let driver = AntigravityDriver::default();
+        let crate::SpawnedSession { session, events: mut rx } = spawn(&driver, fake.config(PermissionMode::FullAccess, &[])).await.unwrap();
+        let events = send(&*session, &mut rx, "placeholders").await;
+        assert_eq!(texts(&events), "Here: [ACP image (image/png): file:///w/shot.png]spec.md\nfile:///w/spec.md", "{events:?}");
+        let thinking: String = events
+            .iter()
+            .filter_map(|event| if let DriverEvent::ThinkingDelta { delta, .. } = event { Some(delta.as_str()) } else { None })
+            .collect();
+        assert_eq!(thinking, "[ACP audio (audio/wav)]");
         session.close().await.unwrap();
     }
 

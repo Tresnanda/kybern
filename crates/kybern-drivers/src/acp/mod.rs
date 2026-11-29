@@ -956,24 +956,26 @@ impl<F: AcpFlavor> Connection<F> {
                             let _ = events.send(image).await;
                         }
                         let (source, whole) = chunk_source(&c, v2);
-                        match c.content {
-                            ContentBlock::Text(t) if whole => Some(messages.lock().await.whole(Part::Text, source.as_deref(), t.text)),
-                            ContentBlock::Text(t) => {
-                                let message_id = messages.lock().await.chunk(Part::Text, source.as_deref(), &t.text);
-                                Some(DriverEvent::TextDelta { message_id, origin: EventOrigin::Root, delta: t.text })
-                            }
-                            _ => None,
+                        // An image Kybern shows needs no placeholder; any other block that is not text
+                        // reads as T3 Code's (`acpContentBlockDisplayText`).
+                        if F::AGENT_IMAGES && matches!(c.content, ContentBlock::Image(_)) {
+                            None
+                        } else if whole {
+                            Some(messages.lock().await.whole(Part::Text, source.as_deref(), wire::chunk_text(&c.content)))
+                        } else {
+                            let delta = wire::chunk_text(&c.content);
+                            let message_id = messages.lock().await.chunk(Part::Text, source.as_deref(), &delta);
+                            Some(DriverEvent::TextDelta { message_id, origin: EventOrigin::Root, delta })
                         }
                     }
                     SessionUpdate::AgentThoughtChunk(c) => {
                         let (source, whole) = chunk_source(&c, v2);
-                        match c.content {
-                            ContentBlock::Text(t) if whole => Some(messages.lock().await.whole(Part::Thinking, source.as_deref(), t.text)),
-                            ContentBlock::Text(t) => {
-                                let message_id = messages.lock().await.chunk(Part::Thinking, source.as_deref(), &t.text);
-                                Some(DriverEvent::ThinkingDelta { message_id, origin: EventOrigin::Root, delta: t.text })
-                            }
-                            _ => None,
+                        let text = wire::chunk_text(&c.content);
+                        if whole {
+                            Some(messages.lock().await.whole(Part::Thinking, source.as_deref(), text))
+                        } else {
+                            let message_id = messages.lock().await.chunk(Part::Thinking, source.as_deref(), &text);
+                            Some(DriverEvent::ThinkingDelta { message_id, origin: EventOrigin::Root, delta: text })
                         }
                     }
                     SessionUpdate::ToolCall(tc) => {

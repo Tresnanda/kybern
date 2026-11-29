@@ -678,6 +678,14 @@ pub(crate) fn display_text(block: &Value) -> String {
     }
 }
 
+/// The text a streamed message or reasoning chunk shows ([`display_text`], as T3 Code's chunks do).
+pub(crate) fn chunk_text(block: &agent_client_protocol::schema::v1::ContentBlock) -> String {
+    match block {
+        agent_client_protocol::schema::v1::ContentBlock::Text(text) if text.text.len() <= MAX_TEXT => text.text.clone(),
+        other => serde_json::to_value(other).map(|block| display_text(&block)).unwrap_or_default(),
+    }
+}
+
 /// A V2 stop reason V1 knows, else `end_turn`.
 fn v1_stop_reason(reason: Option<&Value>) -> &'static str {
     match reason.and_then(Value::as_str) {
