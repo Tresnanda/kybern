@@ -117,13 +117,35 @@ export function timingShort(timing: ScheduleTiming): string {
   }
 }
 
-/** What the list row says under the name: a problem or a pause first, else how often (and where, when it isn't here). */
-export function listLine(schedule: Schedule, machineName?: string): { text: string; tone: 'normal' | 'muted' | 'danger' } {
+/**
+ * What the list row says under the name: a problem or a pause first, else how often, the project, and the machine when it isn't
+ * this computer ("Weekdays at 9:00 AM · acme-web · fedora"). Past `max` characters the project name is cut at a word so the
+ * machine stays; when not even its first word fits beside the machine, the machine goes and the line is cut instead.
+ */
+export function listLine(schedule: Schedule, names: { machine?: string; project?: string } = {}, max = Infinity): { text: string; tone: 'normal' | 'muted' | 'danger' } {
   if (schedule.last_run?.outcome === 'failed') return { text: 'Last run didn’t start', tone: 'danger' }
   if (!schedule.enabled) return { text: 'Paused', tone: 'muted' }
   if (schedule.timing.kind === 'once' && !schedule.next_run_at) return { text: 'Done', tone: 'muted' }
-  const where = schedule.machine.kind === 'fixed' ? (machineName ?? schedule.machine.name) : schedule.machine.kind === 'any' ? 'any computer' : ''
-  return { text: [timingShort(schedule.timing), where].filter(Boolean).join(' · '), tone: 'normal' }
+  const where = schedule.machine.kind === 'fixed' ? (names.machine ?? schedule.machine.name) : schedule.machine.kind === 'any' ? 'any computer' : ''
+  const line = (project?: string) => [timingShort(schedule.timing), project, where].filter(Boolean).join(' · ')
+  const full = line(names.project)
+  if (full.length <= max || !names.project || !where) return { text: fitWords(full, max), tone: 'normal' }
+  // The project's first word and the machine both fit: cut the project. Else the project matters more than the machine.
+  const room = max - line().length - 3
+  if (room > names.project.split(/[ -]/)[0]!.length) return { text: line(fitWords(names.project, room)), tone: 'normal' }
+  return { text: fitWords([timingShort(schedule.timing), names.project].join(' · '), max), tone: 'normal' }
+}
+
+/**
+ * `text` cut at the last whole word that fits `max` characters, with "…": words end at spaces and at the hyphens of names like
+ * "kybern-website-redesign"; a separator never ends the line.
+ */
+export function fitWords(text: string, max: number): string {
+  if (text.length <= max) return text
+  const room = text.slice(0, Math.max(1, max - 1))
+  const end = Math.max(room.lastIndexOf(' '), room.lastIndexOf('-'))
+  const cut = (end > 0 ? room.slice(0, end) : room).replace(/[\s·,-]+$/, '')
+  return `${cut}…`
 }
 
 export interface SummaryInput {
