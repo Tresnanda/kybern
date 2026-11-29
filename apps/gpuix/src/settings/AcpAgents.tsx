@@ -1,97 +1,122 @@
-// Settings › Agent providers › ACP agents (#297 item 7). Agents that speak the Agent Client Protocol, on the connected machine:
-// the ones added (each an account of the `acp` harness), what each can and can't do, its keys, and the ACP registry to add more.
-// The daemon installs at the registry's exact version and never updates by itself; a newer version is offered here.
+// Settings › Agent providers: "More agents" and "Agents you can add" (#297 item 7; the agents speak the Agent Client
+// Protocol, a word the page doesn't use). Each added agent is one row: its name, where it stands in a few words, and at most one
+// fix (Update, Add key, Sign in, Install again, Fix command, Check again). Everything else (its command, every key, a sign-in
+// terminal, removing it) is in the row's ··· menu and opens under the row. The agents you can add list popular ones first,
+// each with Install; the confirmation says in plain words what Kybern will do. The daemon installs at the registry's exact
+// version and never updates by itself.
 import { useState } from 'react'
-import { ACP_AGENTS_FEATURE, type AcpAgentSummary, type AcpRegistryAgent, type Problem, type TerminalInfo } from '../../../../packages/kybern-client/src/types.ts'
+import { ACP_AGENTS_FEATURE, type AcpAgentSummary, type AcpAuthEnvVar, type AcpRegistryAgent, type TerminalInfo } from '../../../../packages/kybern-client/src/types.ts'
 import { describe } from '../problems/describe.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { requireClient } from '../state.ts'
 import { loadProviders } from '../nav/live.ts'
 import { toast } from '../shell/toasts.tsx'
+import { activeEnvironment } from '../shell/environment.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { FONT_MONO } from '../theme.ts'
+import { Avatar } from '../kit/Avatar.tsx'
 import { Button } from '../kit/Button.tsx'
+import { IconButton } from '../kit/IconButton.tsx'
 import { TextField } from '../kit/Field.tsx'
 import { TextArea } from '../kit/TextArea.tsx'
 import { SearchField } from '../kit/SearchField.tsx'
 import { ProblemRow } from '../kit/Problem.tsx'
 import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../kit/AlertDialog.tsx'
+import { Menu, MenuItem, MenuSeparator } from '../nav/overlay.tsx'
+import { ICONS } from '../icons.tsx'
 import { Screen as TerminalScreen } from '../terminal/Terminal.tsx'
 import { Row, Section } from './controls.tsx'
 import { useResource } from './resource.ts'
-import { agentFacts, installLine, publisherLine, splitArguments } from './acpAgentsModel.ts'
+import { agentFacts, agentStatus, installSentence, publisherLine, registryOrder, splitArguments } from './acpAgentsModel.ts'
 
-const REGISTRY_PAGE = 12
+/** How many agents "Agents you can add" shows before "Show all". */
+const FIRST_PAGE = 6
 /** How the daemon writes a value it keeps in the secret store (`kybern-secret:<name>`). */
 const SECRET_REFERENCE = 'kybern-secret:'
+
+/** "this computer", or the connected machine's name in a sentence. */
+const where = () => (activeEnvironment().local ? 'this computer' : 'the connected computer')
 
 export function AcpAgents() {
   const info = useResource('daemon.info', {})
   const supported = !!info.data?.features?.includes(ACP_AGENTS_FEATURE)
   const list = useResource('acp.agents.list', { probe: true }, supported)
-  const [adding, setAdding] = useState(false)
   if (!info.data) return null
   if (!supported) {
-    return <Section title="ACP agents"><Row title="Update Kybern on this machine to add ACP agents" description="It runs an older Kybern that can't install or run them." /></Section>
+    return <Section title="More agents"><Row title="Update Kybern on this machine to add more agents" description="It runs an older Kybern that can't install or run them." /></Section>
   }
   const agents = list.data?.agents ?? []
   const changed = () => { list.refresh(); void loadProviders(true) }
-  const rows = agents.flatMap((agent) => agentRows(agent, changed))
   return <>
-    <Section id="acp-agents" title="ACP agents" accessory={!adding && <Button testId="acp-add-local" size="sm" onClick={() => setAdding(true)}>Add local command</Button>}>
-      {agents.length === 0 && !adding && <Row key="empty" title="No ACP agents yet" description={list.loading ? 'Checking this machine…' : 'Add one from the registry below, or run an ACP command you already have.'} />}
-      {rows}
-      {adding && <LocalCommand key="local" onDone={(added) => { setAdding(false); if (added) changed() }} />}
-    </Section>
-    <Registry installed={agents} onInstalled={changed} />
+    {agents.length > 0 && <Section id="acp-agents" title="More agents">
+      {agents.flatMap((agent) => [<AgentRow key={agent.instance} agent={agent} changed={changed} />])}
+    </Section>}
+    <Registry installed={agents} onInstalled={changed} anchor={agents.length === 0} />
   </>
 }
 
-/** An agent's rows: the agent, its problem, what it can do, its keys and sign-in. */
-function agentRows(agent: AcpAgentSummary, changed: () => void) {
-  const rows = [<AgentRow key={`${agent.instance}:agent`} agent={agent} changed={changed} />]
-  if (agent.problem) rows.push(<AgentProblem key={`${agent.instance}:problem`} problem={agent.problem} name={agent.name} />)
-  const methods = agent.capabilities?.auth_methods ?? []
-  for (const method of methods) {
-    if (method.kind === 'env_var') for (const variable of method.env ?? []) rows.push(<KeyRow key={`${agent.instance}:key:${variable.name}`} agent={agent} name={variable.name} label={variable.label ?? method.name} set={!!variable.set} secret={variable.secret !== false} changed={changed} />)
-  }
-  // Keys saved for variables the agent didn't advertise (`GEMINI_API_KEY` for Gemini CLI), then a row to add one.
-  const advertised = new Set(methods.flatMap((method) => (method.env ?? []).map((variable) => variable.name)))
-  for (const [name, value] of Object.entries(agent.agent.env ?? {})) {
-    if (!advertised.has(name) && value.startsWith(SECRET_REFERENCE)) rows.push(<KeyRow key={`${agent.instance}:key:${name}`} agent={agent} name={name} label={name} set secret changed={changed} />)
-  }
-  rows.push(<AddKey key={`${agent.instance}:add-key`} agent={agent} changed={changed} />)
-  if (methods.some((method) => method.kind === 'terminal')) rows.push(<TerminalSignIn key={`${agent.instance}:terminal`} agent={agent} />)
-  return rows
-}
+type Panel = 'key' | 'keys' | 'command' | 'terminal' | 'details' | null
 
+/** An added agent: name, status, one fix, and the ··· menu. A panel (a key, the keys, the command, a terminal) opens under it. */
 function AgentRow({ agent, changed }: { agent: AcpAgentSummary; changed: () => void }) {
   const t = useTheme()
   const [busy, setBusy] = useState<'update' | 'remove' | null>(null)
+  const [panel, setPanel] = useState<Panel>(null)
   const [confirming, setConfirming] = useState(false)
+  const status = agentStatus(agent)
+  const terminal = agent.capabilities?.auth_methods?.some((method) => method.kind === 'terminal')
+  const ownCommand = agent.agent.source !== 'registry'
   const upgrade = async () => {
     setBusy('update')
-    try { await requireClient().call('acp.agents.update', { instance: agent.instance, upgrade: true }); toast.success(`${agent.name} updated to ${agent.latest_version}`); changed() }
-    catch (error) { toastProblem(error, { action: `update ${agent.name}` }) } finally { setBusy(null) }
+    try {
+      const updated = await requireClient().call('acp.agents.update', { instance: agent.instance, upgrade: true })
+      toast.success(`${agent.name} ${status.fix === 'reinstall' ? 'installed again' : `updated to ${updated.agent.version ?? agent.latest_version}`}`)
+      changed()
+    } catch (error) { toastProblem(error, { action: `update ${agent.name}` }) } finally { setBusy(null) }
   }
   const remove = async () => {
     setBusy('remove')
     try { await requireClient().call('acp.agents.remove', { instance: agent.instance }); toast.success(`${agent.name} removed`); changed() }
     catch (error) { toastProblem(error, { action: `remove ${agent.name}` }) } finally { setBusy(null) }
   }
-  const version = agent.capabilities?.agent_version ?? agent.agent.version
-  // Honest parity: what it can do here, and what no ACP agent can yet.
-  const facts = agentFacts(agent)
-  return <>
-    <Row title={agent.name} mark="acp" description={<div testId={`acp-agent-${agent.instance}`} style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-      <Label color={t.textSecondary} size={12} lineHeight={18} font={FONT_MONO} truncate style={{ maxWidth: 451 }}>{[agent.agent.program, ...(agent.agent.args ?? [])].join(' ')}</Label>
-      <Label color={t.textSecondary} size={13} lineHeight={19.5} style={{ maxWidth: 451 }}>{[installLine(agent), ...facts.can].join(' · ')}</Label>
-      <Label color={t.textSecondary} size={13} lineHeight={19.5} style={{ maxWidth: 451 }}>{facts.cannot}</Label>
-    </div>}>
-      {version && <Label color={t.textSecondary} size={12}>{version}</Label>}
-      {agent.latest_version && <Button testId={`acp-agent-update-${agent.instance}`} busy={busy === 'update'} disabled={!!busy} onClick={() => void upgrade()}>Update to {agent.latest_version}</Button>}
-      <Button testId={`acp-agent-remove-${agent.instance}`} variant="ghost" busy={busy === 'remove'} disabled={!!busy} onClick={() => setConfirming(true)}>Remove</Button>
+  const toggle = (next: Panel) => setPanel((open) => (open === next ? null : next))
+  const fix = (() => {
+    switch (status.fix) {
+      case 'update': return <Button testId={`acp-agent-update-${agent.instance}`} size="sm" busy={busy === 'update'} disabled={!!busy} onClick={() => void upgrade()}>Update</Button>
+      case 'reinstall': return <Button testId={`acp-agent-reinstall-${agent.instance}`} size="sm" busy={busy === 'update'} disabled={!!busy} onClick={() => void upgrade()}>Install again</Button>
+      case 'add_key': return <Button testId={`acp-agent-add-key-${agent.instance}`} size="sm" onClick={() => toggle(status.key ? 'key' : 'keys')}>Add key</Button>
+      case 'sign_in': return <Button testId={`acp-agent-sign-in-${agent.instance}`} size="sm" onClick={() => toggle('terminal')}>Sign in</Button>
+      case 'edit_command': return <Button testId={`acp-agent-fix-${agent.instance}`} size="sm" onClick={() => toggle('command')}>Fix command</Button>
+      case 'check_again': return <Button testId={`acp-agent-check-${agent.instance}`} size="sm" onClick={changed}>Check again</Button>
+      default: return null
+    }
+  })()
+  return <div testId={`acp-agent-${agent.instance}`} style={{ display: 'flex', flexDirection: 'column' }}>
+    <Row
+      title={agent.name}
+      lead={<Avatar login={agent.name} size={28} />}
+      description={<Label color={status.tone === 'danger' ? t.red : status.tone === 'warning' ? t.warning : t.textSecondary} size={13} lineHeight={19.5} truncate>{status.line}</Label>}
+    >
+      {fix}
+      <Menu
+        testId={`acp-agent-menu-${agent.instance}`}
+        align="end"
+        trigger={() => <div style={{ display: 'flex' }}><IconButton testId={`acp-agent-more-${agent.instance}`} icon={ICONS.ellipsis} label={`More for ${agent.name}`} glyph={16} onClick={() => {}} /></div>}
+      >
+        {ownCommand && <MenuItem id="command" testId={`acp-agent-command-${agent.instance}`} label="Edit command…" onSelect={() => setPanel('command')} />}
+        <MenuItem id="keys" testId={`acp-agent-keys-${agent.instance}`} label="API keys…" onSelect={() => setPanel('keys')} />
+        {terminal && <MenuItem id="terminal" testId={`acp-agent-terminal-${agent.instance}`} label="Sign in in a terminal" onSelect={() => setPanel('terminal')} />}
+        {agent.problem && <MenuItem id="details" testId={`acp-agent-details-${agent.instance}`} label="Show details" onSelect={() => setPanel('details')} />}
+        <MenuItem id="check" label="Check again" onSelect={changed} />
+        <MenuSeparator />
+        <MenuItem id="remove" testId={`acp-agent-remove-${agent.instance}`} label={`Remove ${agent.name}…`} destructive onSelect={() => setConfirming(true)} />
+      </Menu>
     </Row>
+    {panel === 'key' && status.key && <KeyPanel agent={agent} variable={status.key} onDone={(saved) => { setPanel(null); if (saved) changed() }} />}
+    {panel === 'keys' && <KeysPanel agent={agent} changed={changed} onClose={() => setPanel(null)} />}
+    {panel === 'command' && <CommandPanel agent={agent} onDone={(saved) => { setPanel(null); if (saved) changed() }} />}
+    {panel === 'terminal' && <TerminalPanel agent={agent} onClose={() => setPanel(null)} />}
+    {panel === 'details' && agent.problem && <Inset><ProblemRow testId={`acp-problem-${agent.instance}`} tone="danger" {...(() => { const view = describe({ data: { problem: agent.problem } }, { action: `start ${agent.name}` }); return { title: agent.problem.title ?? view.title, body: agent.problem.hint ?? view.body, detail: view.detail } })()} /></Inset>}
     <AlertDialog open={confirming} onOpenChange={setConfirming} width={448} testId="acp-remove">
       <AlertDialogHeader>
         <AlertDialogTitle>{`Remove ${agent.name}?`}</AlertDialogTitle>
@@ -102,53 +127,109 @@ function AgentRow({ agent, changed }: { agent: AcpAgentSummary; changed: () => v
         <AlertDialogClose variant="destructive" testId="acp-remove-confirm" onClick={() => void remove()}>{`Remove ${agent.name}`}</AlertDialogClose>
       </AlertDialogFooter>
     </AlertDialog>
-  </>
+  </div>
 }
 
-function AgentProblem({ problem, name }: { problem: Problem; name: string }) {
-  const view = describe({ data: { problem } }, { action: `start ${name}` })
-  return <div style={{ paddingLeft: 18, paddingRight: 18, paddingBottom: 16 }}><ProblemRow tone={problem.kind === 'signed_out' ? 'warning' : 'danger'} title={view.title} body={view.body} detail={view.detail} testId={`acp-problem-${name}`} /></div>
+/** A field's visible name, above it. */
+function FieldLabel({ children }: { children: string }) {
+  const t = useTheme()
+  return <Label color={t.textSecondary} size={12} lineHeight={16} weight={500} style={{ marginBottom: -4 }}>{children}</Label>
 }
 
-function KeyRow({ agent, name, label, set, secret, changed }: { agent: AcpAgentSummary; name: string; label: string; set: boolean; secret: boolean; changed: () => void }) {
+/** A panel under a row, lined up with the row's text. */
+function Inset({ children, gap = 10 }: { children: React.ReactNode; gap?: number }) {
+  return <div style={{ display: 'flex', flexDirection: 'column', gap, paddingLeft: 58, paddingRight: 18, paddingBottom: 16 }}>{children}</div>
+}
+
+/** One key, pasted and saved ("Add key" on a row that needs one). */
+function KeyPanel({ agent, variable, onDone }: { agent: AcpAgentSummary; variable: AcpAuthEnvVar; onDone: (saved: boolean) => void }) {
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
-  const write = async (next: string) => {
+  const save = async () => {
+    if (!value.trim() || busy) return
     setBusy(true)
-    try { await requireClient().call('acp.agents.set_secret', { instance: agent.instance, name, value: next }); setValue(''); toast.success(next ? `${label} saved` : `${label} removed`); changed() }
-    catch (error) { toastProblem(error, { action: `save ${label}` }) } finally { setBusy(false) }
+    try { await requireClient().call('acp.agents.set_secret', { instance: agent.instance, name: variable.name, value: value.trim() }); toast.success(`${agent.name}’s key saved`); onDone(true) }
+    catch (error) { toastProblem(error, { action: `save ${agent.name}’s key` }) } finally { setBusy(false) }
   }
-  return <Row title={label} description={set ? `Saved as ${name}. Only ${agent.name} reads it.` : `Kept in this machine's secret store as ${name}.`}>
-    {set
-      ? <Button testId={`acp-key-remove-${name}`} disabled={busy} onClick={() => void write('')}>Remove key</Button>
-      : <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <TextField testId={`acp-key-${name}`} label={label} secure={secret} placeholder={name} value={value} onChange={setValue} onSubmit={() => { if (value.trim() && !busy) void write(value.trim()) }} width={200} />
-        <Button testId={`acp-key-save-${name}`} variant="primary" busy={busy} disabled={busy || !value.trim()} onClick={() => void write(value.trim())}>Save key</Button>
-      </div>}
-  </Row>
+  return <Inset>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <TextField testId={`acp-key-${variable.name}`} label={`${agent.name} API key`} secure={variable.secret !== false} autoFocus placeholder={`Paste your ${agent.name} API key`} value={value} onChange={setValue} onSubmit={() => void save()} width="100%" />
+      <Button testId={`acp-key-save-${variable.name}`} variant="primary" size="sm" busy={busy} disabled={busy || !value.trim()} onClick={() => void save()}>Save</Button>
+      <Button testId={`acp-key-cancel-${variable.name}`} variant="ghost" size="sm" disabled={busy} onClick={() => onDone(false)}>Cancel</Button>
+    </div>
+    <KeyNote agent={agent} name={variable.name} />
+  </Inset>
 }
 
-/** A key for any variable the agent reads, kept in the secret store like the ones it advertises. */
-function AddKey({ agent, changed }: { agent: AcpAgentSummary; changed: () => void }) {
+function KeyNote({ agent, name }: { agent: AcpAgentSummary; name: string }) {
+  const t = useTheme()
+  return <Label color={t.textTertiary} size={12} lineHeight={16}>{`Kept in ${where()}’s secret store as ${name}. Only ${agent.name} reads it.`}</Label>
+}
+
+/** Every key the agent reads (the ones it names and the ones saved for it), and a row to save one for any other variable. */
+function KeysPanel({ agent, changed, onClose }: { agent: AcpAgentSummary; changed: () => void; onClose: () => void }) {
+  const t = useTheme()
+  const advertised = (agent.capabilities?.auth_methods ?? []).filter((method) => method.kind === 'env_var').flatMap((method) => method.env ?? [])
+  const names = new Set(advertised.map((variable) => variable.name))
+  const extra = Object.entries(agent.agent.env ?? {}).filter(([name, value]) => !names.has(name) && value.startsWith(SECRET_REFERENCE)).map(([name]) => ({ name, label: name, set: true, secret: true }) as AcpAuthEnvVar)
+  const keys = [...advertised, ...extra]
   const [name, setName] = useState('')
   const [value, setValue] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<string | null>(null)
   const valid = /^[A-Za-z_][A-Za-z0-9_]*$/.test(name.trim())
-  const save = async () => {
-    setBusy(true)
-    try { await requireClient().call('acp.agents.set_secret', { instance: agent.instance, name: name.trim(), value: value.trim() }); toast.success(`${name.trim()} saved`); setName(''); setValue(''); changed() }
-    catch (error) { toastProblem(error, { action: `save ${name.trim()}` }) } finally { setBusy(false) }
+  const write = async (variable: string, next: string) => {
+    setBusy(variable)
+    try {
+      await requireClient().call('acp.agents.set_secret', { instance: agent.instance, name: variable, value: next })
+      toast.success(next ? `${variable} saved` : `${variable} removed`)
+      if (next) { setName(''); setValue('') }
+      changed()
+    } catch (error) { toastProblem(error, { action: `save ${variable}` }) } finally { setBusy(null) }
   }
-  return <Row title="Add a key" description="For a key it reads from its environment.">
+  return <Inset gap={8}>
+    {keys.length === 0 && <Label color={t.textSecondary} size={13} lineHeight={19.5}>{`${agent.name} doesn’t name a key it reads. If its documentation names one, save it below.`}</Label>}
+    {keys.map((variable) => <div key={variable.name} style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 28 }}>
+      <Label color={t.text} size={13} lineHeight={18} font={FONT_MONO}>{variable.name}</Label>
+      <Label color={t.textSecondary} size={12} lineHeight={16} style={{ flexGrow: 1 }}>{variable.set ? 'Saved' : 'Not set'}</Label>
+      {variable.set && <Button testId={`acp-key-remove-${variable.name}`} variant="ghost" size="sm" danger busy={busy === variable.name} disabled={!!busy} onClick={() => void write(variable.name, '')}>Remove</Button>}
+    </div>)}
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
       <TextField testId={`acp-add-key-name-${agent.instance}`} label="Variable" mono placeholder="API_KEY" value={name} onChange={setName} width={150} invalid={!!name.trim() && !valid} />
-      <TextField testId={`acp-add-key-value-${agent.instance}`} label="Key" secure placeholder="Key" value={value} onChange={setValue} onSubmit={() => { if (valid && value.trim() && !busy) void save() }} width={150} />
-      <Button testId={`acp-add-key-save-${agent.instance}`} variant="primary" busy={busy} disabled={busy || !valid || !value.trim()} onClick={() => void save()}>Save key</Button>
+      <TextField testId={`acp-add-key-value-${agent.instance}`} label="Key" secure placeholder="Key" value={value} onChange={setValue} onSubmit={() => { if (valid && value.trim() && !busy) void write(name.trim(), value.trim()) }} width="100%" />
+      <Button testId={`acp-add-key-save-${agent.instance}`} variant="primary" size="sm" busy={busy === name.trim()} disabled={!!busy || !valid || !value.trim()} onClick={() => void write(name.trim(), value.trim())}>Save</Button>
+      <Button testId={`acp-keys-close-${agent.instance}`} variant="ghost" size="sm" onClick={onClose}>Done</Button>
     </div>
-  </Row>
+  </Inset>
 }
 
-function TerminalSignIn({ agent }: { agent: AcpAgentSummary }) {
+/** The program and arguments of an agent that runs your own command, and what it can do in Kybern. */
+function CommandPanel({ agent, onDone }: { agent: AcpAgentSummary; onDone: (saved: boolean) => void }) {
+  const t = useTheme()
+  const [program, setProgram] = useState(agent.agent.program)
+  const [args, setArgs] = useState((agent.agent.args ?? []).join('\n'))
+  const [busy, setBusy] = useState(false)
+  const facts = agentFacts(agent)
+  const local = agent.agent.source === 'local'
+  const save = async () => {
+    setBusy(true)
+    try { await requireClient().call('acp.agents.update', { instance: agent.instance, program: program.trim(), ...(local ? { args: splitArguments(args) } : {}) }); toast.success(`${agent.name} saved`); onDone(true) }
+    catch (error) { toastProblem(error, { action: `save ${agent.name}’s command` }) } finally { setBusy(false) }
+  }
+  return <Inset>
+    <FieldLabel>Program</FieldLabel>
+    <TextField testId={`acp-command-program-${agent.instance}`} label="Program" mono placeholder="/usr/local/bin/my-agent" value={program} onChange={setProgram} width="100%" />
+    {local && <FieldLabel>Arguments, one per line</FieldLabel>}
+    {local && <TextArea testId={`acp-command-args-${agent.instance}`} label="Arguments, one per line" placeholder={'--acp'} value={args} onChange={setArgs} width="100%" minRows={2} maxRows={6} style={{ fontFamily: FONT_MONO }} />}
+    <Label color={t.textTertiary} size={12} lineHeight={16}>{[...facts.can, `Not yet in Kybern: ${facts.cannot.replace(/^No /, '').toLowerCase()}`].join(' · ')}</Label>
+    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+      <Button testId={`acp-command-cancel-${agent.instance}`} variant="ghost" size="sm" disabled={busy} onClick={() => onDone(false)}>Cancel</Button>
+      <Button testId={`acp-command-save-${agent.instance}`} variant="primary" size="sm" busy={busy} disabled={busy || !program.trim()} onClick={() => void save()}>Save</Button>
+    </div>
+  </Inset>
+}
+
+function TerminalPanel({ agent, onClose }: { agent: AcpAgentSummary; onClose: () => void }) {
+  const t = useTheme()
   const [terminal, setTerminal] = useState<TerminalInfo | null>(null)
   const [busy, setBusy] = useState(false)
   const open = async () => {
@@ -156,15 +237,20 @@ function TerminalSignIn({ agent }: { agent: AcpAgentSummary }) {
     try { setTerminal(await requireClient().call('providers.accounts.sign_in', { kind: 'acp', instance: agent.instance })) }
     catch (error) { toastProblem(error, { action: `sign in to ${agent.name}` }) } finally { setBusy(false) }
   }
-  if (terminal) return <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 18 }}>
-    <div style={{ height: 260, display: 'flex' }}><TerminalScreen key={terminal.id} info={terminal} width={600} /></div>
-    <div style={{ display: 'flex', justifyContent: 'flex-end' }}><Button testId="acp-terminal-done" onClick={() => setTerminal(null)}>Done</Button></div>
-  </div>
-  return <Row title="Sign in in a terminal" description={`Runs ${agent.name}'s own sign-in. Its next thread starts with the new login.`}>
-    <Button testId={`acp-terminal-${agent.instance}`} busy={busy} disabled={busy} onClick={() => void open()}>Open terminal</Button>
-  </Row>
+  if (terminal) return <Inset>
+    <div style={{ height: 260, display: 'flex' }}><TerminalScreen key={terminal.id} info={terminal} width={560} /></div>
+    <div style={{ display: 'flex', justifyContent: 'flex-end' }}><Button testId="acp-terminal-done" size="sm" onClick={onClose}>Done</Button></div>
+  </Inset>
+  return <Inset>
+    <Label color={t.textSecondary} size={13} lineHeight={19.5}>{`Runs ${agent.name}’s own sign-in in a terminal. Its next thread starts with the new login.`}</Label>
+    <div style={{ display: 'flex', gap: 8 }}>
+      <Button testId={`acp-terminal-${agent.instance}`} variant="primary" size="sm" busy={busy} disabled={busy} onClick={() => void open()}>Open terminal</Button>
+      <Button variant="ghost" size="sm" disabled={busy} onClick={onClose}>Cancel</Button>
+    </div>
+  </Inset>
 }
 
+/** "Add your own": a program you already have, run without a shell. */
 function LocalCommand({ onDone }: { onDone: (added: boolean) => void }) {
   const t = useTheme()
   const [name, setName] = useState('')
@@ -177,84 +263,99 @@ function LocalCommand({ onDone }: { onDone: (added: boolean) => void }) {
     catch (error) { toastProblem(error, { action: 'add the agent' }) } finally { setBusy(false) }
   }
   const ready = !!name.trim() && !!program.trim() && !busy
-  return <div testId="acp-local-form" style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: 18 }}>
-    <Label color={t.textSecondary} size={13} lineHeight={19.5}>Kybern runs the program directly, without a shell. Put each argument on its own line.</Label>
+  return <div testId="acp-local-form" style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingLeft: 18, paddingRight: 18, paddingBottom: 16 }}>
+    <FieldLabel>Name</FieldLabel>
     <TextField testId="acp-local-name" label="Name" placeholder="My agent" value={name} onChange={setName} width="100%" />
+    <FieldLabel>Program</FieldLabel>
     <TextField testId="acp-local-program" label="Program" mono placeholder="/usr/local/bin/my-agent" value={program} onChange={setProgram} width="100%" />
-    <TextArea testId="acp-local-args" label="Arguments" placeholder={'--acp\n--verbose'} value={args} onChange={setArgs} width="100%" minRows={2} maxRows={6} style={{ fontFamily: FONT_MONO }} />
+    <FieldLabel>Arguments, one per line</FieldLabel>
+    <TextArea testId="acp-local-args" label="Arguments, one per line" placeholder={'--acp'} value={args} onChange={setArgs} width="100%" minRows={2} maxRows={6} style={{ fontFamily: FONT_MONO }} />
+    <Label color={t.textTertiary} size={12} lineHeight={16}>Kybern runs the program directly, without a shell. It must speak the Agent Client Protocol.</Label>
     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-      <Button testId="acp-local-cancel" variant="secondary" disabled={busy} onClick={() => onDone(false)}>Cancel</Button>
-      <Button testId="acp-local-add" variant="primary" busy={busy} disabled={!ready} onClick={() => void add()}>Add agent</Button>
+      <Button testId="acp-local-cancel" variant="ghost" size="sm" disabled={busy} onClick={() => onDone(false)}>Cancel</Button>
+      <Button testId="acp-local-add" variant="primary" size="sm" busy={busy} disabled={!ready} onClick={() => void add()}>Add agent</Button>
     </div>
   </div>
 }
 
-function Registry({ installed, onInstalled }: { installed: AcpAgentSummary[]; onInstalled: () => void }) {
+function Registry({ installed, onInstalled, anchor }: { installed: AcpAgentSummary[]; onInstalled: () => void; anchor: boolean }) {
   const t = useTheme()
   const registry = useResource('acp.registry.list', {})
   const [query, setQuery] = useState('')
-  const [count, setCount] = useState(REGISTRY_PAGE)
+  const [all, setAll] = useState(false)
   const [pending, setPending] = useState<{ agent: AcpRegistryAgent; program?: string } | null>(null)
+  // The confirmation keeps its words while it fades out.
+  const [shownPending, setShownPending] = useState(pending)
+  if (pending && pending !== shownPending) setShownPending(pending)
   const [own, setOwn] = useState<AcpRegistryAgent | null>(null)
   const [ownProgram, setOwnProgram] = useState('')
+  const [adding, setAdding] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const added = new Set(installed.map((agent) => agent.agent.registry_id).filter(Boolean))
-  const lower = query.trim().toLowerCase()
-  const agents = (registry.data?.agents ?? []).filter((agent) => !lower || `${agent.name} ${agent.id} ${agent.description ?? ''} ${(agent.authors ?? []).join(' ')}`.toLowerCase().includes(lower))
+  const searching = !!query.trim()
+  // Agents already added stay out of the list until a search asks for them (then they show as Added).
+  const ordered = registryOrder(registry.data?.agents ?? [], query).filter((agent) => searching || !added.has(agent.id))
+  const shown = all || searching ? ordered : ordered.slice(0, FIRST_PAGE)
   const install = async (agent: AcpRegistryAgent, program?: string) => {
     setBusy(agent.id)
     try { const result = await requireClient().call('acp.agents.install', { registry_id: agent.id, ...(program ? { program } : {}) }); toast.success(`${result.name} added`); setOwn(null); setOwnProgram(''); onInstalled() }
     catch (error) { toastProblem(error, { action: `add ${agent.name}` }) } finally { setBusy(null) }
   }
   const problem = registry.data?.problem
-  const view = problem ? describe({ data: { problem } }, { action: 'load the ACP registry' }) : null
+  const view = problem ? describe({ data: { problem } }, { action: 'load the agents you can add' }) : null
   return <>
-    <Section title="Add from the ACP registry" accessory={<SearchField testId="acp-registry-search" label="Search the ACP registry" value={query} onChange={setQuery} width={200} />}>
+    <Section id={anchor ? 'acp-agents' : undefined} title="Agents you can add" accessory={<SearchField testId="acp-registry-search" label="Search agents" placeholder="Search agents" value={query} onChange={setQuery} width={200} />}>
       {view && <div key="problem" style={{ padding: 18 }}><ProblemRow tone="warning" title={view.title} body={view.body} detail={view.detail} primary={{ label: 'Try again', onClick: () => registry.refresh() }} testId="acp-registry-problem" /></div>}
-      {!registry.data && <Row key="loading" title="Loading the registry…" />}
-      {registry.data && agents.length === 0 && <Row key="none" title={lower ? `No agents match “${query.trim()}”` : 'No registry agents run on this machine'} />}
-      {agents.slice(0, count).map((agent) => <Row key={agent.id} title={agent.name} mark="acp" description={<div testId={`acp-registry-${agent.id}`} style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-        {agent.description && <Label color={t.textSecondary} size={13} lineHeight={19.5} style={{ maxWidth: 451 }}>{agent.description}</Label>}
-        <Label color={t.textSecondary} size={12} lineHeight={18} style={{ maxWidth: 451 }}>{publisherLine(agent)}</Label>
-        {agent.looks_like && <Label color={t.warning} size={12} lineHeight={18} style={{ maxWidth: 451 }}>{`Its name is close to ${agent.looks_like}, but it's a different agent. Check the publisher.`}</Label>}
-        {agent.unavailable_reason && <Label color={t.textSecondary} size={12} lineHeight={18} style={{ maxWidth: 451 }}>{agent.unavailable_reason}</Label>}
-        {own?.id === agent.id && <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
-          <TextField testId={`acp-own-program-${agent.id}`} label={`${agent.name} program`} mono placeholder="/usr/local/bin/agent" value={ownProgram} onChange={setOwnProgram} width={280} />
-          <Button testId={`acp-own-add-${agent.id}`} variant="primary" busy={busy === agent.id} disabled={!ownProgram.trim() || !!busy} onClick={() => setPending({ agent, program: ownProgram.trim() })}>Add</Button>
-        </div>}
-      </div>}>
-        {added.has(agent.id)
-          ? <Label color={t.textSecondary} size={12}>Added</Label>
-          : agent.install
-            ? <Button testId={`acp-install-${agent.id}`} busy={busy === agent.id} disabled={!!busy} onClick={() => setPending({ agent })}>Install</Button>
-            : agent.allows_override && own?.id !== agent.id && <Button testId={`acp-own-${agent.id}`} onClick={() => { setOwn(agent); setOwnProgram('') }}>Use my copy</Button>}
-      </Row>)}
-      {agents.length > count && <Row key="more" title=""><Button variant="ghost" onClick={() => setCount((value) => value + REGISTRY_PAGE)}>Show more</Button></Row>}
+      {!registry.data && <Row key="loading" title="Loading agents…" />}
+      {registry.data && ordered.length === 0 && <Row key="none" title={searching ? `No agents match “${query.trim()}”` : 'No agents run on this computer yet'} />}
+      {shown.map((agent) => <div key={agent.id} testId={`acp-registry-${agent.id}`} style={{ display: 'flex', flexDirection: 'column' }}>
+        <Row title={agent.name} lead={<Avatar login={agent.name} size={28} />} description={<div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+          {agent.description && <Label color={t.textSecondary} size={13} lineHeight={19.5} truncate>{agent.description}</Label>}
+          {agent.looks_like && <Label color={t.warning} size={12} lineHeight={18}>{`Not ${agent.looks_like}: only its name is similar. Check who publishes it.`}</Label>}
+          {!agent.install && agent.unavailable_reason && <Label color={t.textTertiary} size={12} lineHeight={18}>{agent.allows_override ? 'Install it yourself first, then choose its program.' : agent.unavailable_reason}</Label>}
+        </div>}>
+          {added.has(agent.id)
+            ? <Label color={t.textSecondary} size={13}>Added</Label>
+            : agent.install
+              ? <Button testId={`acp-install-${agent.id}`} size="sm" busy={busy === agent.id} disabled={!!busy} onClick={() => setPending({ agent })}>Install</Button>
+              : agent.allows_override && own?.id !== agent.id && <Button testId={`acp-own-${agent.id}`} size="sm" onClick={() => { setOwn(agent); setOwnProgram('') }}>Use my copy</Button>}
+        </Row>
+        {own?.id === agent.id && <Inset>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <TextField testId={`acp-own-program-${agent.id}`} label={`${agent.name} program`} mono autoFocus placeholder="/usr/local/bin/agent" value={ownProgram} onChange={setOwnProgram} width="100%" />
+            <Button testId={`acp-own-add-${agent.id}`} variant="primary" size="sm" disabled={!ownProgram.trim() || !!busy} onClick={() => setPending({ agent, program: ownProgram.trim() })}>Add</Button>
+            <Button variant="ghost" size="sm" onClick={() => setOwn(null)}>Cancel</Button>
+          </div>
+        </Inset>}
+        {shownPending?.agent.id === agent.id && <InstallConfirm open={!!pending} pending={shownPending} onClose={() => setPending(null)} onInstall={(agent, program) => void install(agent, program)} />}
+      </div>)}
+      {!searching && !all && ordered.length > FIRST_PAGE && <Row key="more" title=""><Button testId="acp-registry-all" variant="ghost" size="sm" onClick={() => setAll(true)}>{`Show all ${ordered.length} agents`}</Button></Row>}
+      <div key="own" style={{ display: 'flex', flexDirection: 'column' }}>
+        <Row title="Not in the list?" description="Add an agent you already have on this computer.">
+          {!adding && <Button testId="acp-add-local" size="sm" onClick={() => setAdding(true)}>Add your own</Button>}
+        </Row>
+        {adding && <LocalCommand onDone={(ok) => { setAdding(false); if (ok) onInstalled() }} />}
+      </div>
     </Section>
-    <AlertDialog open={!!pending} onOpenChange={(open) => { if (!open) setPending(null) }} width={480} testId="acp-install-confirm">
-      {pending && <>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{pending.program ? `Run ${pending.agent.name} from your copy?` : `Install ${pending.agent.name} ${pending.agent.version}?`}</AlertDialogTitle>
-          <AlertDialogDescription>{confirmText(pending.agent, pending.program)}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogClose variant="outline" testId="acp-install-cancel">Cancel</AlertDialogClose>
-          <AlertDialogClose variant="default" testId="acp-install-go" onClick={() => void install(pending.agent, pending.program)}>{pending.program ? 'Add agent' : 'Install'}</AlertDialogClose>
-        </AlertDialogFooter>
-      </>}
-    </AlertDialog>
   </>
 }
 
-function confirmText(agent: AcpRegistryAgent, program?: string): string {
-  const who = publisherLine(agent)
-  const how = program
-    ? `Kybern runs ${program} with the registry's arguments.`
-    : agent.install === 'npm'
-      ? `Kybern installs ${agent.package} on this machine without running its install scripts, and checks its npm signatures.`
-      : agent.install === 'uv'
-        ? `Kybern installs ${agent.package} with uv on this machine.`
-        : 'Kybern downloads it and checks it against the registry’s SHA-256 before it runs.'
-  const lookalike = agent.looks_like ? ` Its name is close to ${agent.looks_like}, but it's a different agent.` : ''
-  return `${who}. ${how} It never updates by itself.${lookalike}`
+/** The install confirmation. It is mounted in the row it was opened from: as its own block at the end of the settings list,
+ * focusing it scrolled the page there. */
+function InstallConfirm({ open, pending, onClose, onInstall }: { open: boolean; pending: { agent: AcpRegistryAgent; program?: string }; onClose: () => void; onInstall: (agent: AcpRegistryAgent, program?: string) => void }) {
+  return <AlertDialog open={open} onOpenChange={(open) => { if (!open) onClose() }} width={460} testId="acp-install-confirm">
+      <>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{pending.program ? `Add ${pending.agent.name}?` : `Install ${pending.agent.name}?`}</AlertDialogTitle>
+          <AlertDialogDescription>{`Version ${pending.agent.version} · ${publisherLine(pending.agent)}`}</AlertDialogDescription>
+          <AlertDialogDescription>{installSentence(pending.agent, where(), pending.program)}</AlertDialogDescription>
+          {pending.agent.looks_like && <AlertDialogDescription>{`Its name is close to ${pending.agent.looks_like}, but it’s a different agent.`}</AlertDialogDescription>}
+          <AlertDialogDescription>Some Kybern features, like rewinding and subagents, don’t work with these agents yet.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogClose variant="outline" testId="acp-install-cancel">Cancel</AlertDialogClose>
+          <AlertDialogClose variant="default" testId="acp-install-go" onClick={() => onInstall(pending.agent, pending.program)}>{pending.program ? 'Add agent' : 'Install'}</AlertDialogClose>
+        </AlertDialogFooter>
+      </>
+    </AlertDialog>
 }

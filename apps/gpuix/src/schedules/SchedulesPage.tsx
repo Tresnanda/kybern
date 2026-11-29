@@ -33,6 +33,7 @@ export function SchedulesPage({ width }: { width?: number }) {
   const schedule = useSchedules((s) => (s.openId ? s.schedules[s.openId] ?? null : null))
   const loaded = useSchedules((s) => s.loaded)
   const error = useSchedules((s) => s.error)
+  const hasAny = useSchedules((s) => Object.keys(s.schedules).length > 0)
   const size = useWindowSize({ intervalMs: 300 })
   const sidebar = useSidebarWidth()
   const available = width ?? size.width - 52 - sidebar - 8
@@ -43,8 +44,8 @@ export function SchedulesPage({ width }: { width?: number }) {
       <Empty testId="schedules-empty" style={{ flexGrow: 1 }}>
         <EmptyHeader play={false}>
           <EmptyMedia variant="icon" icon={N.schedules} />
-          <EmptyTitle>{openId ? 'This schedule was deleted' : 'Run an agent on a schedule'}</EmptyTitle>
-          <EmptyDescription>Pick a prompt, an agent and a time. Each run is a thread you can open.</EmptyDescription>
+          <EmptyTitle>{openId ? 'This schedule was deleted' : hasAny ? 'Choose a schedule' : 'No schedules yet'}</EmptyTitle>
+          <EmptyDescription>A schedule runs an agent with your prompt at the times you pick, like every weekday at 9:00.</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
           <Button testId="schedules-create" variant="primary" icon="plus" onClick={() => newSchedule()}>New schedule</Button>
