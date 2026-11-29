@@ -275,7 +275,7 @@ export function ScheduleEditor({ schedule }: { schedule: Schedule | null }) {
               testId="schedule-last-failed"
               tone="danger"
               title="The last run didn’t start"
-              body={lastFailed.reason ? `${lastFailed.reason.replace(/\.$/, '')}. Fix that, then try again.` : 'Try again, or check the agent and the computer it runs on.'}
+              body={lastFailed.reason ?? 'Try again, or check the agent and the computer it runs on.'}
               primary={{ label: 'Try again', onClick: () => void runScheduleNow(schedule!) }}
             />
           )}
