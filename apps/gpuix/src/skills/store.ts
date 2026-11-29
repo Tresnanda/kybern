@@ -3,6 +3,7 @@
 // or a machine changes; the answer is kept for the app session. Copies go to the same
 // daemon (`skills.copy`), which forwards one to the machine that sends the skill.
 import { problemSentence } from '../problems/sentence.ts'
+import { normalizeSkillsView } from '../../../../packages/kybern-client/src/skillSync.ts'
 import { useEffect, useSyncExternalStore } from 'react'
 import type { KybernClient } from '../../../../packages/kybern-client/src/client.ts'
 import { NETWORK_MACHINE_CHANGED_NOTIFICATION, OUTBOX_CHANGED_NOTIFICATION, type SkillsCopyParams, type SkillsCopyResult, type SkillsNetworkView } from '../../../../packages/kybern-client/src/types.ts'
@@ -30,7 +31,8 @@ export async function refreshSkills(): Promise<void> {
     do {
       again = false
       try {
-        const view = await client.call('skills.network_view', {})
+        // A partial or empty answer (an older daemon, a stub) is "no other machines", never a view that throws downstream.
+        const view = normalizeSkillsView(await client.call('skills.network_view', {}))
         if (skillsClient() !== client) return
         emit({ view, error: '', loading: false })
       } catch (e) {
