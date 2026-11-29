@@ -1,5 +1,5 @@
 {
-  "agent": "Kybern's ACP echo agent on protocol V2 (draft schema 1.5.0): the V1 recording's turn in V2's shapes. Modes are a config option, tool calls start at their first update, the prompt is acknowledged at once and the turn ends with state_update idle.",
+  "agent": "Kybern's ACP echo agent on protocol V2 (draft schema 1.5.0): the V1 recording's turn in V2's shapes. Modes are a config option, tool calls start at their first update, the edit's diff is a bare git_patch hunk, the answer streams a draft that its whole agent_message replaces, the prompt is acknowledged at once and the turn ends with state_update idle and the prompt's usage.",
   "initialize": {
     "protocolVersion": 2,
     "info": { "name": "echo-acp", "title": "Echo", "version": "0.2.0" },
@@ -30,9 +30,13 @@
     { "ask": { "method": "session/request_permission", "params": { "sessionId": "$SESSION", "title": "Edit /tmp/outside.txt",
       "subject": { "type": "tool_call", "toolCall": { "toolCallId": "edit-1", "title": "Edit /tmp/outside.txt", "kind": "edit", "locations": [{ "path": "/tmp/kybern-acp-outside.txt" }] } },
       "options": [{ "optionId": "edit-once", "name": "Allow", "kind": "allow_once" }, { "optionId": "edit-always", "name": "Always", "kind": "allow_always" }, { "optionId": "edit-no", "name": "Reject", "kind": "reject_once" }] } } },
+    { "update": { "sessionUpdate": "tool_call_content_chunk", "toolCallId": "edit-1", "content": { "type": "diff",
+      "changes": [{ "operation": "modify", "path": "/tmp/kybern-acp-outside.txt" }],
+      "patch": { "format": "git_patch", "text": "@@ -1 +1 @@\n-before\n+after\n" } } } },
     { "update": { "sessionUpdate": "tool_call_update", "toolCallId": "edit-1", "status": "completed" } },
-    { "update": { "sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": { "type": "text", "text": "echo: $PROMPT" } } },
+    { "update": { "sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": { "type": "text", "text": "echo: dra" } } },
     { "update": { "sessionUpdate": "agent_message", "messageId": "m1", "content": [{ "type": "text", "text": "echo: $PROMPT" }] } },
-    { "update": { "sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn" } }
+    { "update": { "sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn",
+      "usage": { "totalTokens": 150, "inputTokens": 120, "outputTokens": 30, "cachedReadTokens": 100 } } }
   ]]
 }

@@ -83,7 +83,7 @@ fn agys_tool_names_and_prompt_usage_survive_acps_types() {
     let mut answer = json!({"jsonrpc": "2.0", "id": 5, "result": {"stopReason": "end_turn",
         "usage": {"inputTokens": 2397, "outputTokens": 56, "cachedReadTokens": 6735, "cachedWriteTokens": 0, "thoughtTokens": 52, "totalTokens": 9188}}});
     rewrite(&mut answer, &hidden, &refused);
-    let usage = prompt_usage(answer.pointer("/result/_meta/kybern~1agyUsage"));
+    let usage = prompt_usage(answer.pointer("/result/_meta").and_then(|meta| meta.get(USAGE)));
     // Recorded from agy 1.5.14: input leaves out cache reads, output already counts thinking (as on `-p`).
     assert_eq!(usage, Usage { input_tokens: 2397, output_tokens: 56, cache_read_tokens: 6735, cache_write_tokens: 0 });
     assert!(!refused.load(Ordering::SeqCst));
@@ -358,10 +358,14 @@ def handle(msg):
             caps["_meta"] = {"antigravity": {"tier": True, "systemPrompt": {"append": True}}}
         if not os.environ.get("FAKE_AGY_NO_LOGOUT"):
             caps["auth"] = {"logout": {}}
+        if os.environ.get("FAKE_AGY_V2"):
+            send({"id": mid, "result": {"protocolVersion": 2, "info": {"name": "Antigravity ACP Server", "version": VERSION},
+                "capabilities": {"session": {}}, "authMethods": [{"type": "agent", "methodId": "login", "name": "Sign in"}]}})
+            return
         send({"id": mid, "result": {"protocolVersion": 1, "agentCapabilities": caps, "agentInfo": {"name": "Antigravity ACP Server", "version": VERSION}, "authMethods": []}})
     elif method == "session/new":
         send({"id": mid, "result": {"sessionId": "s-new", "modes": modes(), "configOptions": options()}})
-    elif method == "logout":
+    elif method in ("logout", "auth/logout"):
         token = os.path.join(GEMINI, "antigravity-cli", "antigravity-oauth-token")
         if os.path.exists(token):
             os.remove(token)
@@ -623,6 +627,20 @@ mod session {
         sign_out(&fake.binary, &env).await.unwrap();
         assert!(!token.exists(), "agy removed the account's login");
         assert_eq!(fake.sent("logout").len(), 1);
+        // The probe negotiates as a session does: V2 offered beside V1, and agy's V1 answer kept.
+        let init = &fake.sent("initialize")[0];
+        assert_eq!((init["protocolVersion"].as_u64(), init["info"]["name"].as_str()), (Some(2), Some("kybern")), "{init}");
+        assert_eq!(init["clientInfo"]["name"], "kybern");
+
+        // An agy answering in V2's shape signs out with V2's `auth/logout`.
+        let v2 = Fake::new();
+        std::fs::create_dir_all(token.parent().unwrap()).unwrap();
+        std::fs::write(&token, "{}").unwrap();
+        let mut env: BTreeMap<String, String> = v2.config(PermissionMode::FullAccess, &account_env).env.into_iter().collect();
+        env.insert("FAKE_AGY_V2".into(), "1".into());
+        sign_out(&v2.binary, &env).await.unwrap();
+        assert!(!token.exists());
+        assert_eq!((v2.sent("auth/logout").len(), v2.sent("logout").len()), (1, 0));
 
         // An agy without `auth.logout` is asked nothing, and the sentence says to update it.
         let old = Fake::new();

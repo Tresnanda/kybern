@@ -10,19 +10,30 @@
 //!   `session/set_config_option` gains its `type`; `session/set_mode` sets the config option whose
 //!   category is `mode` (V2 has no modes), and the modes the session reports come from that option.
 //! - `session/prompt` answers at once in V2: the answer is held, and the turn ends with
-//!   `state_update` `idle`, which becomes the prompt's V1 answer with its stop reason.
+//!   `state_update` `idle`, which becomes the prompt's V1 answer with its stop reason and, in `_meta`
+//!   under [`PROMPT_USAGE`], its token usage.
 //! - V2 has no `tool_call`: a call's first `tool_call_update` starts it. Content chunks add to its
-//!   content, a diff's patch is shown as text, a whole `agent_message` the agent never streamed is one
-//!   chunk, and updates V1 has no place for (state, terminals, compaction) are dropped.
+//!   content, and a diff's patch becomes text content marked [`DIFF`], with Git headers when it is one
+//!   file's bare hunks (T3 Code's `acpToolCallDiffPatch`).
+//! - A whole `agent_message` or `agent_thought` is one chunk of its text marked [`WHOLE_MESSAGE`]: the
+//!   session replaces the message's streamed text with it (T3 Code's `replaceText`). Updates V1 has no
+//!   place for (state, terminals, compaction) are dropped.
 //! - `session/request_permission` names its subject instead of a tool call; a command becomes an
 //!   `execute` call with the command as input.
 //!
 //! The V2 shapes follow the draft schema T3 Code generates (`packages/effect-acp`, schema 1.5.0).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use serde_json::{Map, Value, json};
+
+/// `_meta` key of a V1 prompt answer: the usage V2's `idle` reported for the turn.
+pub(crate) const PROMPT_USAGE: &str = "kybern/promptUsage";
+/// `_meta` key of a message chunk that is the whole message, not a piece of it.
+pub(crate) const WHOLE_MESSAGE: &str = "kybern/wholeMessage";
+/// `_meta` key of tool call text content that is a unified diff.
+pub(crate) const DIFF: &str = "kybern/diff";
 
 /// The protocol generation an agent speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,8 +97,6 @@ struct State {
     prompts: HashMap<String, Vec<Value>>,
     /// Tool calls started, with the content their chunks built.
     tools: HashMap<String, Vec<Value>>,
-    /// Messages the agent streamed in chunks.
-    chunked: HashSet<String>,
     /// Each session's `mode` config option.
     mode_option: HashMap<String, String>,
 }
@@ -144,6 +153,7 @@ impl Wire {
                 ("session/resume".to_owned(), params)
             }
             "authenticate" => ("auth/login".to_owned(), params),
+            "logout" => ("auth/logout".to_owned(), params),
             "session/set_config_option" => ("session/set_config_option".to_owned(), typed_config_value(params)),
             "session/set_mode" => {
                 let Some(option) = state.mode_option.get(&session).cloned() else {
@@ -279,25 +289,20 @@ impl State {
     fn v1_updates(&mut self, session: &Value, mut update: Value) -> (Vec<Value>, Vec<Value>) {
         let kind = update.get("sessionUpdate").and_then(Value::as_str).unwrap_or_default().to_owned();
         match kind.as_str() {
-            "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk" => {
-                if let Some(id) = update.get("messageId").and_then(Value::as_str) {
-                    self.chunked.insert(id.to_owned());
-                }
-                (vec![update], vec![])
-            }
-            // A whole message: shown only when the agent never streamed it (T3 Code replaces the text).
+            "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk" => (vec![update], vec![]),
+            // A whole message replaces the text streamed for it (T3 Code's `replaceText`); one with no
+            // `content` changes nothing.
             "agent_message" | "agent_thought" => {
-                let streamed = update.get("messageId").and_then(Value::as_str).is_some_and(|id| self.chunked.contains(id));
-                if streamed {
-                    return (vec![], vec![]);
-                }
+                let Some(content) = update.get("content") else { return (vec![], vec![]) };
                 let chunk = if kind == "agent_message" { "agent_message_chunk" } else { "agent_thought_chunk" };
-                let blocks = update.get("content").and_then(Value::as_array).cloned().unwrap_or_default();
-                let updates = blocks
-                    .into_iter()
-                    .map(|content| json!({ "sessionUpdate": chunk, "messageId": update.get("messageId"), "content": content }))
-                    .collect();
-                (updates, vec![])
+                let text: Vec<&str> = content.as_array().into_iter().flatten().filter_map(display_text).collect();
+                let whole = json!({
+                    "sessionUpdate": chunk,
+                    "messageId": update.get("messageId"),
+                    "content": { "type": "text", "text": text.join("\n") },
+                    "_meta": { WHOLE_MESSAGE: true },
+                });
+                (vec![whole], vec![])
             }
             "tool_call_update" => (self.v1_tool_update(update), vec![]),
             "tool_call_content_chunk" => {
@@ -323,6 +328,13 @@ impl State {
                 let mut result = json!({ "stopReason": stop });
                 if let Some(meta) = update.get("_meta").filter(|meta| !meta.is_null()) {
                     result["_meta"] = meta.clone();
+                }
+                // V1's answer has no usage field the session reads (T3 Code's `PromptResponse.usage`).
+                if let Some(usage) = update.get("usage").filter(|usage| usage.is_object()) {
+                    if !result["_meta"].is_object() {
+                        result["_meta"] = json!({});
+                    }
+                    result["_meta"][PROMPT_USAGE] = usage.clone();
                 }
                 let answers = ids.into_iter().map(|id| json!({ "jsonrpc": "2.0", "id": id, "result": result })).collect();
                 (vec![], answers)
@@ -442,6 +454,10 @@ pub(crate) fn v1_initialize(result: &Value) -> Value {
             "http": present(mcp.and_then(|m| m.get("http"))),
         },
     });
+    // V2 signs out with `auth/logout` whenever it lists a sign-in (T3 Code's `normalizeInitializeResponse`).
+    if result.get("authMethods").and_then(Value::as_array).is_some_and(|methods| !methods.is_empty()) {
+        capabilities["auth"] = json!({ "logout": {} });
+    }
     if let Some(session) = session {
         let mut list = json!({ "list": {}, "resume": {}, "close": {} });
         for extra in ["delete", "fork", "additionalDirectories"] {
@@ -540,14 +556,46 @@ fn modes_of(options: &[Value]) -> Option<Value> {
 }
 
 /// A V2 tool call content item as V1's. A diff names its changes and a patch, not old and new text:
-/// the patch is shown as text.
+/// the patch becomes text content marked [`DIFF`], which the transcript draws as a diff. A patch
+/// marked `snippet` (no known line) or `omitted` (too large) stays plain text: T3 Code previews neither.
 fn v1_tool_content(content: &Value) -> Option<Value> {
     match content.get("type").and_then(Value::as_str)? {
         "content" | "terminal" => Some(content.clone()),
         "diff" => {
             let text = content.pointer("/patch/text").and_then(Value::as_str)?;
-            Some(json!({ "type": "content", "content": { "type": "text", "text": text } }))
+            let format = content.pointer("/patch/format").and_then(Value::as_str);
+            if matches!(format, Some("snippet" | "omitted")) {
+                return Some(json!({ "type": "content", "content": { "type": "text", "text": text } }));
+            }
+            let text = with_git_headers(text, format, content.get("changes"));
+            Some(json!({ "type": "content", "content": { "type": "text", "text": text }, "_meta": { DIFF: true } }))
         }
+        _ => None,
+    }
+}
+
+/// One file's bare `git_patch` hunks with the Git headers a diff view needs to name the file (T3 Code's
+/// `acpToolCallDiffPatch`); any other patch as it is.
+fn with_git_headers(text: &str, format: Option<&str>, changes: Option<&Value>) -> String {
+    let change = changes.and_then(Value::as_array).filter(|changes| changes.len() == 1).map(|changes| &changes[0]);
+    let path = change.and_then(|change| change.get("path")).and_then(Value::as_str);
+    let (Some(change), Some(path)) = (change, path) else { return text.to_owned() };
+    if format != Some("git_patch") || !text.trim_start().starts_with("@@ ") {
+        return text.to_owned();
+    }
+    let quoted = |path: String| serde_json::to_string(&path).unwrap_or(path);
+    let old = change.get("oldPath").and_then(Value::as_str).unwrap_or(path);
+    let operation = change.get("operation").and_then(Value::as_str);
+    let before = if operation == Some("add") { "/dev/null".to_owned() } else { quoted(format!("a/{old}")) };
+    let after = if operation == Some("delete") { "/dev/null".to_owned() } else { quoted(format!("b/{path}")) };
+    format!("diff --git {} {}\n--- {before}\n+++ {after}\n{}", quoted(format!("a/{old}")), quoted(format!("b/{path}")), text.trim_start())
+}
+
+/// The text a content block shows: a text block's text, or an embedded resource's.
+fn display_text(block: &Value) -> Option<&str> {
+    match block.get("type").and_then(Value::as_str)? {
+        "text" => block.get("text").and_then(Value::as_str),
+        "resource" => block.pointer("/resource/text").and_then(Value::as_str),
         _ => None,
     }
 }

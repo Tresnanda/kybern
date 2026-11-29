@@ -385,37 +385,66 @@ struct ReadRpc {
     child: Arc<NdjsonChild>,
     _lifetime: SessionLifetime,
     next_id: i64,
+    /// ACP's V2 translation, for an ACP agent: messages go through it both ways ([`crate::acp::wire`]).
+    wire: Option<crate::acp::wire::Wire>,
 }
 
 impl ReadRpc {
     fn spawn(cmd: Command) -> Result<Self> {
         let child = Arc::new(NdjsonChild::spawn(cmd)?);
         let lifetime = SessionLifetime::new(child.clone());
-        Ok(Self { child, _lifetime: lifetime, next_id: 1 })
+        Ok(Self { child, _lifetime: lifetime, next_id: 1, wire: None })
+    }
+
+    /// An ACP agent's reader: `initialize` offers V2 as a session's does, and a V2 agent's messages
+    /// read in V1's shapes.
+    fn spawn_acp(cmd: Command) -> Result<Self> {
+        Ok(Self { wire: Some(crate::acp::wire::Wire::default()), ..Self::spawn(cmd)? })
     }
 
     async fn call(&mut self, method: &str, params: Value) -> Result<(Value, Vec<Value>)> {
         let id = self.next_id;
         self.next_id += 1;
-        self.child.write(&json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params})).await?;
+        let request = json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params});
+        let mut pending = Vec::new();
+        match &self.wire {
+            Some(wire) => {
+                let out = wire.outgoing(request);
+                for line in &out.to_agent {
+                    self.child.write(line).await?;
+                }
+                pending = out.to_client;
+            }
+            None => self.child.write(&request).await?,
+        }
         tokio::time::timeout(Duration::from_secs(30), async {
             let mut notifications = Vec::new();
             let mut bytes = 0;
             loop {
-                let value = self.child.lines.lock().await.recv().await
-                    .ok_or_else(|| DriverError::ProcessExited("Session reader closed. Check that the harness is signed in and try again.".into()))?;
-                if value.get("id").and_then(Value::as_i64) == Some(id) && value.get("method").is_none() {
-                    if let Some(error) = value.get("error") {
-                        return Err(DriverError::Protocol(error.get("message").and_then(Value::as_str).unwrap_or("Unable to read saved session. Update the harness and try again.").to_string()));
+                let messages = if pending.is_empty() {
+                    let value = self.child.lines.lock().await.recv().await
+                        .ok_or_else(|| DriverError::ProcessExited("Session reader closed. Check that the harness is signed in and try again.".into()))?;
+                    match &self.wire {
+                        Some(wire) => wire.incoming(value),
+                        None => vec![value],
                     }
-                    return Ok((value.get("result").cloned().unwrap_or(Value::Null), notifications));
-                }
-                if value.get("method").is_some() && value.get("id").is_some() {
-                    self.child.write(&json!({"jsonrpc":"2.0", "id":value["id"], "error":{"code":-32601,"message":"Tools are unavailable while importing history"}})).await?;
-                } else if value["method"] == "session/update" {
-                    bytes += value.to_string().len() as u64;
-                    if bytes > MAX_HISTORY_BYTES { return Err(DriverError::Unsupported("Session history exceeds the 64 MB import limit. Fork a shorter conversation and try again.".into())); }
-                    notifications.push(value);
+                } else {
+                    std::mem::take(&mut pending)
+                };
+                for value in messages {
+                    if value.get("id").and_then(Value::as_i64) == Some(id) && value.get("method").is_none() {
+                        if let Some(error) = value.get("error") {
+                            return Err(DriverError::Protocol(error.get("message").and_then(Value::as_str).unwrap_or("Unable to read saved session. Update the harness and try again.").to_string()));
+                        }
+                        return Ok((value.get("result").cloned().unwrap_or(Value::Null), notifications));
+                    }
+                    if value.get("method").is_some() && value.get("id").is_some() {
+                        self.child.write(&json!({"jsonrpc":"2.0", "id":value["id"], "error":{"code":-32601,"message":"Tools are unavailable while importing history"}})).await?;
+                    } else if value["method"] == "session/update" {
+                        bytes += value.to_string().len() as u64;
+                        if bytes > MAX_HISTORY_BYTES { return Err(DriverError::Unsupported("Session history exceeds the 64 MB import limit. Fork a shorter conversation and try again.".into())); }
+                        notifications.push(value);
+                    }
                 }
             }
         }).await.map_err(|_| DriverError::Protocol("Reading saved sessions timed out. Check the harness and try again.".into()))?
