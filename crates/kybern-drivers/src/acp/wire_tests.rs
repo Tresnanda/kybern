@@ -1,0 +1,162 @@
+use super::*;
+
+fn negotiated(answer: Value) -> Wire {
+    let wire = Wire::default();
+    let sent = wire.outgoing(json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+        "protocolVersion": 1, "clientCapabilities": {}, "clientInfo": { "name": "kybern", "version": "1" } } }));
+    let params = &sent.to_agent[0]["params"];
+    assert_eq!(params["protocolVersion"], 2, "V2 is offered");
+    assert_eq!(params["info"]["name"], "kybern", "in V2's shape");
+    assert_eq!(params["clientInfo"]["name"], "kybern", "and V1's");
+    assert_eq!(params["clientCapabilities"], json!({}));
+    wire.incoming(json!({ "jsonrpc": "2.0", "id": 0, "result": answer }));
+    wire
+}
+
+fn v2() -> Wire {
+    let wire = negotiated(json!({ "protocolVersion": 2, "info": { "name": "echo", "version": "1" }, "capabilities": {} }));
+    let new = wire.outgoing(json!({ "jsonrpc": "2.0", "id": 1, "method": "session/new", "params": { "cwd": "/w", "mcpServers": [] } }));
+    assert!(new.to_client.is_empty());
+    wire.incoming(json!({ "jsonrpc": "2.0", "id": 1, "result": { "sessionId": "s", "configOptions": [
+        { "configId": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "ask",
+          "options": [{ "value": "ask", "name": "Ask" }, { "value": "yolo", "name": "Yolo" }] }] } }));
+    wire
+}
+
+fn update(update: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "s", "update": update } })
+}
+
+#[test]
+fn an_answer_in_v1_shape_is_v1_whatever_number_it_reports() {
+    // Antigravity answers `protocolVersion: 2` with V1's `agentInfo` and `agentCapabilities`.
+    let wire = negotiated(json!({ "protocolVersion": 2, "agentInfo": { "name": "agy", "version": "1" }, "agentCapabilities": {} }));
+    assert_eq!(wire.generation(), Some(Generation::V1));
+    assert!(wire.passes_through());
+    let load = json!({ "jsonrpc": "2.0", "id": 1, "method": "session/load", "params": { "sessionId": "s" } });
+    assert_eq!(wire.outgoing(load.clone()).to_agent, [load]);
+}
+
+#[test]
+fn a_v2_answer_reads_as_v1_and_its_session_setup_is_translated() {
+    let wire = negotiated(json!({ "protocolVersion": 2, "info": { "name": "echo", "title": "Echo", "version": "1" },
+        "capabilities": { "session": { "prompt": { "image": {} }, "mcp": { "http": {} } } },
+        "authMethods": [{ "type": "agent", "methodId": "login", "name": "Sign in" }] }));
+    assert_eq!(wire.generation(), Some(Generation::V2));
+    let resume = wire.outgoing(json!({ "jsonrpc": "2.0", "id": 1, "method": "session/load", "params": {
+        "sessionId": "s", "cwd": "/w", "mcpServers": [{ "name": "k", "command": "/bin/k", "args": [], "env": [] }] } }));
+    let sent = &resume.to_agent[0];
+    assert_eq!(sent["method"], "session/resume");
+    assert_eq!(sent["params"]["replayFrom"], json!({ "type": "start" }));
+    assert_eq!(sent["params"]["mcpServers"][0]["type"], "stdio");
+    let login = wire.outgoing(json!({ "jsonrpc": "2.0", "id": 2, "method": "authenticate", "params": { "methodId": "login" } }));
+    assert_eq!(login.to_agent[0]["method"], "auth/login");
+
+    let caps =
+        crate::acp_agent::probe::capabilities(&json!({ "protocolVersion": 2, "info": { "name": "echo", "title": "Echo", "version": "1" },
+        "capabilities": { "session": { "prompt": { "image": {} }, "mcp": { "http": {} } } },
+        "authMethods": [{ "type": "agent", "methodId": "login", "name": "Sign in" }] }));
+    assert_eq!(
+        (caps.protocol_version, caps.agent_name.as_deref(), caps.load_session, caps.images, caps.mcp_http),
+        (2, Some("Echo"), true, true, true)
+    );
+    assert_eq!(caps.auth_methods[0].id, "login");
+}
+
+#[test]
+fn a_v2_prompt_ends_when_the_session_goes_idle() {
+    let wire = v2();
+    wire.outgoing(json!({ "jsonrpc": "2.0", "id": 5, "method": "session/prompt", "params": { "sessionId": "s", "prompt": [] } }));
+    assert!(wire.incoming(json!({ "jsonrpc": "2.0", "id": 5, "result": {} })).is_empty(), "accepted is not the end");
+    assert!(wire.incoming(update(json!({ "sessionUpdate": "state_update", "state": "running" }))).is_empty());
+    let end = wire.incoming(update(json!({ "sessionUpdate": "state_update", "state": "idle", "stopReason": "cancelled" })));
+    assert_eq!(end, [json!({ "jsonrpc": "2.0", "id": 5, "result": { "stopReason": "cancelled" } })]);
+
+    // `idle` before the acknowledgement: the prompt still ends once, and the late acknowledgement is dropped.
+    wire.outgoing(json!({ "jsonrpc": "2.0", "id": 6, "method": "session/prompt", "params": { "sessionId": "s", "prompt": [] } }));
+    let end = wire.incoming(update(json!({ "sessionUpdate": "state_update", "state": "idle" })));
+    assert_eq!(end[0]["result"]["stopReason"], "end_turn");
+    assert!(wire.incoming(json!({ "jsonrpc": "2.0", "id": 6, "result": {} })).is_empty());
+
+    // A refused prompt fails as in V1.
+    wire.outgoing(json!({ "jsonrpc": "2.0", "id": 7, "method": "session/prompt", "params": { "sessionId": "s", "prompt": [] } }));
+    let refused = json!({ "jsonrpc": "2.0", "id": 7, "error": { "code": -32603, "message": "busy" } });
+    assert_eq!(wire.incoming(refused.clone()), [refused]);
+    assert!(wire.incoming(update(json!({ "sessionUpdate": "state_update", "state": "idle" }))).is_empty());
+}
+
+#[test]
+fn a_v2_tool_call_starts_at_its_first_update_and_ends_with_its_streamed_content() {
+    let wire = v2();
+    let start = wire.incoming(update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t", "name": "read", "title": "Read a", "kind": "read", "status": "pending" })));
+    assert_eq!(start.len(), 1);
+    assert_eq!(start[0]["params"]["update"]["sessionUpdate"], "tool_call");
+    assert_eq!(start[0]["params"]["update"]["title"], "Read a");
+    let chunk = json!({ "type": "content", "content": { "type": "text", "text": "line" } });
+    assert!(wire.incoming(update(json!({ "sessionUpdate": "tool_call_content_chunk", "toolCallId": "t", "content": chunk }))).is_empty());
+    let diff = json!({ "type": "diff", "changes": [{ "operation": "modify", "path": "/w/a" }], "patch": { "format": "unified", "text": "@@ -1 +1 @@" } });
+    wire.incoming(update(json!({ "sessionUpdate": "tool_call_content_chunk", "toolCallId": "t", "content": diff })));
+    let done = wire.incoming(update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t", "status": "completed" })));
+    let done = &done[0]["params"]["update"];
+    assert_eq!(done["sessionUpdate"], "tool_call_update");
+    assert_eq!(done["content"][0], chunk);
+    assert_eq!(done["content"][1]["content"]["text"], "@@ -1 +1 @@", "a diff's patch shows as text");
+
+    // A call first seen already finished starts and ends.
+    let both =
+        wire.incoming(update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "u", "status": "failed", "rawOutput": "no" })));
+    let kinds: Vec<_> = both.iter().map(|m| m["params"]["update"]["sessionUpdate"].clone()).collect();
+    assert_eq!(kinds, [json!("tool_call"), json!("tool_call_update")]);
+}
+
+#[test]
+fn a_v2_whole_message_shows_only_when_it_was_not_streamed() {
+    let wire = v2();
+    let text = |t: &str| json!({ "type": "text", "text": t });
+    wire.incoming(update(json!({ "sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": text("hi") })));
+    assert!(wire.incoming(update(json!({ "sessionUpdate": "agent_message", "messageId": "m1", "content": [text("hi")] }))).is_empty());
+    let whole = wire.incoming(update(json!({ "sessionUpdate": "agent_message", "messageId": "m2", "content": [text("whole")] })));
+    assert_eq!(
+        whole[0]["params"]["update"],
+        json!({ "sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": text("whole") })
+    );
+}
+
+#[test]
+fn a_v2_permission_request_names_its_subject_as_the_tool_call() {
+    let wire = v2();
+    let asked = wire.incoming(json!({ "jsonrpc": "2.0", "id": "p1", "method": "session/request_permission", "params": {
+        "sessionId": "s", "title": "Run ls", "subject": { "type": "command", "command": "ls", "cwd": "/w" },
+        "options": [{ "optionId": "y", "name": "Allow", "kind": "allow_once" }] } }));
+    let call = &asked[0]["params"]["toolCall"];
+    assert_eq!((call["toolCallId"].as_str(), call["kind"].as_str(), call["title"].as_str()), (Some("p1"), Some("execute"), Some("Run ls")));
+    assert_eq!(call["rawInput"]["command"], "ls");
+    let parsed: agent_client_protocol::schema::v1::RequestPermissionRequest = serde_json::from_value(asked[0]["params"].clone()).unwrap();
+    assert_eq!(parsed.options.len(), 1);
+}
+
+#[test]
+fn v2_modes_come_from_the_mode_option_and_set_mode_writes_it() {
+    let wire = negotiated(json!({ "protocolVersion": 2, "info": { "name": "echo", "version": "1" } }));
+    wire.outgoing(json!({ "jsonrpc": "2.0", "id": 1, "method": "session/new", "params": { "cwd": "/w" } }));
+    let created = wire.incoming(json!({ "jsonrpc": "2.0", "id": 1, "result": { "sessionId": "s", "configOptions": [
+        { "configId": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "ask",
+          "options": [{ "value": "ask", "name": "Ask" }, { "value": "yolo", "name": "Yolo" }] }] } }));
+    let created: agent_client_protocol::schema::v1::NewSessionResponse = serde_json::from_value(created[0]["result"].clone()).unwrap();
+    let modes = created.modes.expect("modes");
+    assert_eq!(modes.available_modes.iter().map(|m| m.id.to_string()).collect::<Vec<_>>(), ["ask", "yolo"]);
+    assert_eq!(created.config_options.unwrap()[0].id.to_string(), "mode");
+
+    let set =
+        wire.outgoing(json!({ "jsonrpc": "2.0", "id": 2, "method": "session/set_mode", "params": { "sessionId": "s", "modeId": "yolo" } }));
+    assert_eq!(set.to_agent[0]["method"], "session/set_config_option");
+    assert_eq!(set.to_agent[0]["params"], json!({ "sessionId": "s", "configId": "mode", "value": "yolo", "type": "id" }));
+    let answer = wire.incoming(json!({ "jsonrpc": "2.0", "id": 2, "result": { "configOptions": [] } }));
+    assert_eq!(answer[0]["result"], json!({}));
+
+    // A session without a mode option: set_mode is answered here, never sent.
+    let other = wire
+        .outgoing(json!({ "jsonrpc": "2.0", "id": 3, "method": "session/set_mode", "params": { "sessionId": "other", "modeId": "yolo" } }));
+    assert!(other.to_agent.is_empty());
+    assert_eq!(other.to_client[0]["error"]["code"], -32601);
+}
