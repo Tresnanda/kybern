@@ -261,13 +261,24 @@ export function ScheduleEditor({ schedule }: { schedule: Schedule | null }) {
       {schedule && parts && <div style={{ paddingTop: 16 }}><Summary parts={parts} prominent tone={!draft.enabled ? 'paused' : lastFailed ? 'failed' : 'on'} /></div>}
       {lastFailed && (
         <div style={{ paddingTop: 10 }}>
-          <ProblemRow
-            testId="schedule-last-failed"
-            tone="danger"
-            title="The last run didn’t start"
-            body={lastFailed.reason ? `${lastFailed.reason}. Fix that, then try again.` : 'Try again, or check the agent and the computer it runs on.'}
-            primary={{ label: 'Try again', onClick: () => void runScheduleNow(schedule!) }}
-          />
+          {lastFailed.thread_id ? (
+            <ProblemRow
+              testId="schedule-last-failed"
+              tone="danger"
+              title="The last run failed"
+              body={lastFailed.reason ?? 'Open its thread to see why.'}
+              primary={{ label: 'Open thread', onClick: () => openThread(lastFailed.thread_id!, lastFailed.machine_id || undefined) }}
+              secondary={{ label: 'Try again', onClick: () => void runScheduleNow(schedule!) }}
+            />
+          ) : (
+            <ProblemRow
+              testId="schedule-last-failed"
+              tone="danger"
+              title="The last run didn’t start"
+              body={lastFailed.reason ?? 'Try again, or check the agent and the computer it runs on.'}
+              primary={{ label: 'Try again', onClick: () => void runScheduleNow(schedule!) }}
+            />
+          )}
         </div>
       )}
 
@@ -331,6 +342,7 @@ export function ScheduleEditor({ schedule }: { schedule: Schedule | null }) {
             options={[
               { value: 'new_each', label: 'Starts a new thread', detail: 'Each run is its own thread you can open.' },
               { value: 'continue', label: 'Adds to one thread', detail: 'Every run continues the same conversation.' },
+              { value: 'fresh_session', label: 'Adds to one thread, new session', detail: 'Every run starts fresh, without the earlier runs’ context.' },
             ]}
           />
         </FormRow>
@@ -817,7 +829,7 @@ function PastRuns({ schedule }: { schedule: Schedule }) {
                 {[fullWhen(run.started_at), run.reason ?? run.machine_name].filter(Boolean).join(' · ')}
               </Label>
             </div>
-            {run.thread_id && run.outcome === 'started' && (
+            {run.thread_id && (run.outcome === 'started' || run.outcome === 'failed') && (
               <Button testId={`schedule-run-open-${run.id}`} variant="ghost" size="sm" onClick={() => openThread(run.thread_id!, run.machine_id || undefined)}>Open thread</Button>
             )}
           </div>

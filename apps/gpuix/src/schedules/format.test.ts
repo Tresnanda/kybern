@@ -71,6 +71,8 @@ describe('timing words', () => {
     expect(listLine({ ...base, enabled: false }, { project: 'acme-web' }).text).toBe('Paused')
     expect(listLine({ ...base, enabled: false }).text).toBe('Paused')
     expect(listLine({ ...base, last_run: { outcome: 'failed' } as Schedule['last_run'] })).toEqual({ text: 'Last run didn’t start', tone: 'danger' })
+    // A run whose turn failed has a thread to open; one that never started has none.
+    expect(listLine({ ...base, last_run: { outcome: 'failed', thread_id: 't' } as Schedule['last_run'] })).toEqual({ text: 'Last run failed', tone: 'danger' })
   })
   test('a long line is cut at a whole word, never after a separator', () => {
     expect(fitWords('Weekdays at 9:00 AM · acme-web', 40)).toBe('Weekdays at 9:00 AM · acme-web')

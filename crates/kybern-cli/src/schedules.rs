@@ -53,6 +53,9 @@ pub struct CreateArgs {
     /// Continue one thread instead of starting a new one each run.
     #[arg(long)]
     keep_thread: bool,
+    /// Continue one thread, each run in a new agent session (implies --keep-thread).
+    #[arg(long)]
+    fresh_session: bool,
     /// Skip runs missed while the daemon was off, instead of running once when it's back.
     #[arg(long)]
     skip_missed: bool,
@@ -180,6 +183,7 @@ pub async fn run(client: &Client, cmd: SchedulesCmd, json: bool) -> Result<()> {
                 cron,
                 time_zone,
                 keep_thread,
+                fresh_session,
                 skip_missed,
                 paused,
                 prompt,
@@ -202,7 +206,13 @@ pub async fn run(client: &Client, cmd: SchedulesCmd, json: bool) -> Result<()> {
                 machine,
                 timing,
                 time_zone: time_zone.unwrap_or_default(),
-                thread_policy: if keep_thread { ScheduleThreadPolicy::Continue } else { ScheduleThreadPolicy::NewEach },
+                thread_policy: if fresh_session {
+                    ScheduleThreadPolicy::FreshSession
+                } else if keep_thread {
+                    ScheduleThreadPolicy::Continue
+                } else {
+                    ScheduleThreadPolicy::NewEach
+                },
                 missed: if skip_missed { ScheduleMissed::Skip } else { ScheduleMissed::RunOnce },
                 enabled: !paused,
             };

@@ -53,6 +53,16 @@ pub enum ScheduleThreadPolicy {
     /// Every run starts its own thread.
     #[default]
     NewEach,
+    /// Every run is a message in one kept thread, in a new agent session: the thread shows a "New session"
+    /// divider before it, and the agent starts without the earlier runs' context (T3 Code's `fresh_session`).
+    FreshSession,
+}
+
+impl ScheduleThreadPolicy {
+    /// Runs go to one kept thread.
+    pub fn keeps_thread(self) -> bool {
+        matches!(self, Self::Continue | Self::FreshSession)
+    }
 }
 
 /// What happens to a due time that passed while the daemon was off or asleep.
@@ -166,13 +176,13 @@ pub enum ScheduleRunTrigger {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ScheduleRunOutcome {
-    /// Claimed and being started; a daemon that restarts here finishes starting it.
+    /// Claimed and being started. A daemon that stops here marks it failed when it is back (T3 Code's rule).
     Starting,
-    /// The thread got the prompt.
+    /// The thread got the prompt (or queued it behind the turn in progress).
     Started,
     /// Nothing ran; `reason` says why.
     Skipped,
-    /// Starting it failed; `reason` says why.
+    /// It did not start, or its turn failed or was stopped; `reason` says why.
     Failed,
 }
 
@@ -311,6 +321,10 @@ pub struct ScheduleLaunch {
     /// Continue this thread instead of starting one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continue_thread: Option<ThreadId>,
+    /// Start the continued thread's run in a new agent session (`threads.session.clear` first). Sent only to a
+    /// machine that lists `schedules.fresh_session.v1`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fresh_session: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

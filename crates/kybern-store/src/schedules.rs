@@ -3,7 +3,7 @@
 
 use anyhow::Result;
 use chrono::{DateTime, SecondsFormat, Utc};
-use kybern_protocol::{Schedule, ScheduleDraft, ScheduleId, ScheduleRun, ScheduleRunOutcome, ThreadId};
+use kybern_protocol::{Schedule, ScheduleDraft, ScheduleId, ScheduleRun, ScheduleRunId, ScheduleRunOutcome, ThreadId};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
@@ -193,14 +193,30 @@ impl Store {
         })
     }
 
-    /// Keep `thread_id` (on `machine_id`, empty for this one) as the thread later runs continue.
-    pub fn schedule_keep_thread(&self, id: ScheduleId, thread_id: Option<ThreadId>, machine_id: &str) -> Result<()> {
+    /// Keep `thread_id` (on `machine_id`, empty for this one) as the thread later runs continue. Writes only while
+    /// the row is the one the run read (`read_at` is its `updated_at`): an edit made during the run (another
+    /// project, machine or thread mode) is not undone. Returns whether it was written.
+    pub fn schedule_keep_thread(
+        &self,
+        id: ScheduleId,
+        thread_id: Option<ThreadId>,
+        machine_id: &str,
+        read_at: DateTime<Utc>,
+    ) -> Result<bool> {
         self.with(|c| {
-            c.execute(
-                "UPDATE schedules SET thread_id = ?2, thread_machine_id = ?3 WHERE id = ?1",
-                params![id.to_string(), thread_id.map(|id| id.to_string()), machine_id],
-            )?;
-            Ok(())
+            Ok(c.execute(
+                "UPDATE schedules SET thread_id = ?2, thread_machine_id = ?3 WHERE id = ?1 AND updated_at = ?4",
+                params![id.to_string(), thread_id.map(|id| id.to_string()), machine_id, ts(read_at)],
+            )? == 1)
+        })
+    }
+
+    pub fn schedule_run_get(&self, id: ScheduleRunId) -> Result<Option<ScheduleRun>> {
+        self.with(|c| {
+            c.query_row("SELECT run FROM schedule_runs WHERE id = ?1", [id.to_string()], |r| r.get::<_, String>(0))
+                .optional()?
+                .map(|json| Ok(serde_json::from_str(&json)?))
+                .transpose()
         })
     }
 
@@ -317,5 +333,10 @@ mod tests {
         assert_eq!(stored.last_run.unwrap().outcome, ScheduleRunOutcome::Starting);
         assert_eq!(store.schedule_runs_starting().unwrap().len(), 1);
         assert_eq!(stored.name, "Nightly");
+        // A run binds its thread only to the row it read: an edit saved since then wins.
+        let thread = Uuid::now_v7();
+        assert!(!store.schedule_keep_thread(schedule.id, Some(thread), "", due - chrono::Duration::seconds(1)).unwrap());
+        assert!(store.schedule_keep_thread(schedule.id, Some(thread), "", due).unwrap());
+        assert_eq!(store.schedule_get(schedule.id).unwrap().unwrap().thread_id, Some(thread));
     }
 }

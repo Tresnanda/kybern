@@ -128,9 +128,12 @@ pub mod features {
     /// `peer.browser.peek` / `peer.browser.callback` on the machine the agent runs on, which also takes
     /// `threads.browser.resolve` and `threads.browser.callback`.
     pub const BROWSER_HANDOFF_V1: &str = "browser.handoff.v1";
+    /// `peer.schedules.start` takes `ScheduleLaunch.fresh_session`: the run continues the kept thread in a new
+    /// agent session. A schedule in that mode runs only on machines that list it.
+    pub const SCHEDULES_FRESH_SESSION_V1: &str = "schedules.fresh_session.v1";
 
     /// Every feature the network design names, in design order.
-    pub const ALL: [&str; 39] = [
+    pub const ALL: [&str; 40] = [
         NETWORK_V1,
         SPACES_SYNC_V1,
         RELAY_V1,
@@ -170,6 +173,7 @@ pub mod features {
         ACCOUNTS_WRITE_V1,
         LOGIN_BROKER_CHOICE_V1,
         LOGIN_BROKER_PER_KIND_V1,
+        SCHEDULES_FRESH_SESSION_V1,
     ];
 }
 

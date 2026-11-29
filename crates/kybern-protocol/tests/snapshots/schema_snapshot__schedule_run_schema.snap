@@ -92,12 +92,12 @@ expression: schema_for!(ScheduleRun)
     "ScheduleRunOutcome": {
       "oneOf": [
         {
-          "description": "Claimed and being started; a daemon that restarts here finishes starting it.",
+          "description": "Claimed and being started. A daemon that stops here marks it failed when it is back (T3 Code's rule).",
           "type": "string",
           "const": "starting"
         },
         {
-          "description": "The thread got the prompt.",
+          "description": "The thread got the prompt (or queued it behind the turn in progress).",
           "type": "string",
           "const": "started"
         },
@@ -107,7 +107,7 @@ expression: schema_for!(ScheduleRun)
           "const": "skipped"
         },
         {
-          "description": "Starting it failed; `reason` says why.",
+          "description": "It did not start, or its turn failed or was stopped; `reason` says why.",
           "type": "string",
           "const": "failed"
         }

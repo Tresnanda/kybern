@@ -471,6 +471,7 @@ impl Network {
             features::SKILLS_SYNC_V1.to_string(),
             features::PLUGINS_SYNC_V1.to_string(),
             features::REMOVAL_PROOF_V1.to_string(),
+            features::SCHEDULES_FRESH_SESSION_V1.to_string(),
         ];
         list.extend(self.lock(&self.dynamic_features).iter().map(|feature| feature.to_string()));
         list

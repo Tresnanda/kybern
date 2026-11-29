@@ -99,6 +99,12 @@ mod schedule_tests {
             .await
         }
 
+        /// The `index`th agent process reports its provider session.
+        async fn bind_session(&self, index: usize, session: &str) {
+            let agent = eventually(|| async { self.drivers.lock().unwrap().get(index).cloned() }).await;
+            agent.tx.send(DriverEvent::SessionBound { session_id: session.into(), model: None }).await.unwrap();
+        }
+
         /// End the running turn, once its agent has the prompt.
         async fn finish_turn(&self) {
             let agent = eventually(|| async { self.drivers.lock().unwrap().last().cloned() }).await;
@@ -144,34 +150,107 @@ mod schedule_tests {
     }
 
     #[tokio::test]
-    async fn a_run_a_restart_cut_off_starts_once_when_the_daemon_is_back() {
+    async fn a_claimed_run_that_never_started_is_failed_after_a_restart() {
         let t = Scheduled::new();
         let due = utc("2026-11-29T09:00:00Z");
+        let next = utc("2026-11-30T09:00:00Z");
         let schedule = t.due_at(t.draft(ScheduleTiming::Daily { time: "09:00".into() }, ScheduleThreadPolicy::NewEach, ScheduleMissed::RunOnce), due);
-        // The daemon claimed the run, then stopped before starting it.
-        let run = ScheduleRun {
+        let claimed = |due_at| ScheduleRun {
             id: Uuid::now_v7(),
             schedule_id: schedule.id,
-            due_at: Some(due),
+            due_at: Some(due_at),
             occurrences: 1,
             trigger: ScheduleRunTrigger::Scheduled,
-            started_at: due,
+            started_at: due_at,
             machine_id: String::new(),
             machine_name: String::new(),
             thread_id: Some(Uuid::now_v7()),
             outcome: ScheduleRunOutcome::Starting,
             reason: None,
         };
-        let claim = ScheduleClaim { expected_due: Some(due), next_run_at: Some(utc("2026-11-30T09:00:00Z")), message_id: Uuid::now_v7() };
+        // The daemon claimed the run, then stopped before starting it.
+        let run = claimed(due);
+        let claim = ScheduleClaim { expected_due: Some(due), next_run_at: Some(next), message_id: Uuid::now_v7() };
         assert!(t.fixture.store.schedule_claim(&run, &claim).unwrap());
-        // Two restarts in a row both see the unfinished run.
+        // Two restarts in a row: T3 Code's rule, the run failed; nothing is started late.
         t.restarted().schedules_recover().await;
         t.restarted().schedules_recover().await;
-        let runs = t.settled(schedule.id).await;
-        assert_eq!((runs.len(), runs[0].outcome, runs[0].thread_id), (1, ScheduleRunOutcome::Started, run.thread_id));
-        let threads = t.threads();
-        assert_eq!(threads.len(), 1);
-        assert_eq!(t.turns_started(threads[0].id), 1, "the message is sent once");
+        let runs = t.runs(schedule.id);
+        assert_eq!((runs.len(), runs[0].outcome, runs[0].thread_id), (1, ScheduleRunOutcome::Failed, None));
+        assert!(runs[0].reason.as_deref().unwrap().starts_with("Kybern stopped before this run started"));
+        assert!(t.threads().is_empty());
+        assert_eq!(t.fixture.store.schedule_get(schedule.id).unwrap().unwrap().next_run_at, Some(next), "the next due time still runs");
+
+        // One whose message reached its thread before the stop did start, and says so.
+        let run = claimed(next);
+        let message_id = Uuid::now_v7();
+        let claim = ScheduleClaim { expected_due: Some(next), next_run_at: None, message_id };
+        assert!(t.fixture.store.schedule_claim(&run, &claim).unwrap());
+        let launch = ScheduleLaunch {
+            schedule_id: schedule.id,
+            schedule_name: schedule.name.clone(),
+            prompt: schedule.prompt.clone(),
+            provider: schedule.provider.clone(),
+            model: None,
+            effort: None,
+            permission_mode: schedule.permission_mode,
+            thread_id: run.thread_id.unwrap(),
+            message_id,
+            continue_thread: None,
+            fresh_session: false,
+        };
+        t.fixture.orchestrator.schedule_launch_here(t.fixture.project.id, &launch).await.unwrap();
+        t.restarted().schedules_recover().await;
+        let latest = t.runs(schedule.id).into_iter().next().unwrap();
+        assert_eq!((latest.id, latest.outcome, latest.thread_id), (run.id, ScheduleRunOutcome::Started, run.thread_id));
+        assert_eq!(t.threads().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn fresh_session_keeps_one_thread_with_a_new_agent_session_each_run() {
+        let t = Scheduled::new();
+        let timing = ScheduleTiming::EveryHours { hours: 1, from: Utc::now() };
+        let schedule = t.fixture.orchestrator.schedule_create(t.draft(timing, ScheduleThreadPolicy::FreshSession, ScheduleMissed::RunOnce)).unwrap();
+        let first = t.fixture.orchestrator.schedule_run_now(schedule.id).await.unwrap();
+        t.bind_session(0, "session-1").await;
+        t.finish_turn().await;
+        let second = t.fixture.orchestrator.schedule_run_now(schedule.id).await.unwrap();
+        t.bind_session(1, "session-2").await;
+        assert_eq!((second.outcome, second.thread_id), (ScheduleRunOutcome::Started, first.thread_id));
+        let thread_id = first.thread_id.unwrap();
+        assert_eq!(t.threads().len(), 1);
+        // The second run has an agent process of its own.
+        eventually(|| async { (t.drivers.lock().unwrap().len() == 2).then_some(()) }).await;
+        let agent = t.drivers.lock().unwrap()[1].clone();
+        let sent = eventually(|| async { Some(agent.transcript().await).filter(|sent| sent.contains("nightly build")) }).await;
+        assert!(sent.contains("nightly build"));
+        eventually(|| async {
+            (t.fixture.store.thread_get(thread_id).unwrap().unwrap().provider_session_id.as_deref() == Some("session-2")).then_some(())
+        })
+        .await;
+
+        // While a run is going the next one waits in the thread's queue, and gets its own session when it starts.
+        let queued = t.fixture.orchestrator.schedule_run_now(schedule.id).await.unwrap();
+        assert_eq!((queued.outcome, queued.thread_id), (ScheduleRunOutcome::Started, first.thread_id));
+        t.finish_turn().await;
+        t.fixture.orchestrator.drain_queues().await.unwrap();
+        eventually(|| async { (t.turns_started(thread_id) == 3).then_some(()) }).await;
+        eventually(|| async { (t.drivers.lock().unwrap().len() == 3).then_some(()) }).await;
+
+        // Each later run follows a "New session" divider that names the session it replaced.
+        let kinds: Vec<_> = t
+            .fixture
+            .store
+            .events_for_thread(thread_id)
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                EventPayload::TurnStarted { .. } => Some("turn".to_string()),
+                EventPayload::SessionCleared { previous_session_id, .. } => Some(format!("new session after {}", previous_session_id.unwrap_or_default())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(kinds, ["turn", "new session after session-1", "turn", "new session after session-2", "turn"]);
     }
 
     #[tokio::test]
@@ -207,22 +286,36 @@ mod schedule_tests {
     }
 
     #[tokio::test]
-    async fn continue_keeps_one_thread_and_new_each_starts_one_per_run() {
+    async fn continue_queues_one_run_behind_a_busy_turn_and_new_each_starts_one_per_run() {
         let every_hour = || ScheduleTiming::EveryHours { hours: 1, from: Utc::now() };
         let t = Scheduled::new();
         let kept = t.fixture.orchestrator.schedule_create(t.draft(every_hour(), ScheduleThreadPolicy::Continue, ScheduleMissed::RunOnce)).unwrap();
         let first = t.fixture.orchestrator.schedule_run_now(kept.id).await.unwrap();
         assert_eq!(first.outcome, ScheduleRunOutcome::Started);
-        // The previous run is still going: the next one is skipped, not queued behind it.
+        // The previous run is still going: the next one waits in the thread's queue (T3 Code's rule)...
+        let queued = t.fixture.orchestrator.schedule_run_now(kept.id).await.unwrap();
+        assert_eq!((queued.outcome, queued.thread_id), (ScheduleRunOutcome::Started, first.thread_id));
+        // ...and only one: a third, while that one still waits, is skipped.
         let busy = t.fixture.orchestrator.schedule_run_now(kept.id).await.unwrap();
         assert_eq!(busy.outcome, ScheduleRunOutcome::Skipped);
-        assert!(busy.reason.as_deref().unwrap().contains("still going"));
+        assert!(busy.reason.as_deref().unwrap().contains("hadn't started yet"));
         t.finish_turn().await;
-        let second = t.fixture.orchestrator.schedule_run_now(kept.id).await.unwrap();
-        assert_eq!((second.outcome, second.thread_id), (ScheduleRunOutcome::Started, first.thread_id));
+        // The daemon's queue loop delivers it once the thread is idle.
+        t.fixture.orchestrator.drain_queues().await.unwrap();
+        let thread_id = first.thread_id.unwrap();
+        eventually(|| async { (t.turns_started(thread_id) == 2).then_some(()) }).await;
         assert_eq!(t.threads().len(), 1);
-        assert_eq!(t.turns_started(first.thread_id.unwrap()), 2);
+        assert_eq!(t.drivers.lock().unwrap().len(), 1, "continue stays in the one agent session");
+        assert!(!t.fixture.store.events_for_thread(thread_id).unwrap().iter().any(|event| matches!(event.payload, EventPayload::SessionCleared { .. })));
         assert_eq!(t.fixture.store.schedule_get(kept.id).unwrap().unwrap().thread_id, first.thread_id);
+        // Switching between the two one-thread modes keeps the thread; to a thread per run lets it go.
+        let mut draft = t.fixture.store.schedule_get(kept.id).unwrap().unwrap().draft();
+        draft.thread_policy = ScheduleThreadPolicy::FreshSession;
+        let edited = t.fixture.orchestrator.schedule_update(SchedulesUpdateParams { id: kept.id, draft: draft.clone() }).unwrap();
+        assert_eq!(edited.thread_id, first.thread_id);
+        draft.thread_policy = ScheduleThreadPolicy::NewEach;
+        let edited = t.fixture.orchestrator.schedule_update(SchedulesUpdateParams { id: kept.id, draft }).unwrap();
+        assert_eq!(edited.thread_id, None);
 
         let t = Scheduled::new();
         let fresh = t.fixture.orchestrator.schedule_create(t.draft(every_hour(), ScheduleThreadPolicy::NewEach, ScheduleMissed::RunOnce)).unwrap();
@@ -231,6 +324,32 @@ mod schedule_tests {
         assert_eq!((one.outcome, two.outcome), (ScheduleRunOutcome::Started, ScheduleRunOutcome::Started));
         assert_ne!(one.thread_id, two.thread_id);
         assert_eq!(t.threads().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_run_whose_turn_fails_is_failed_and_a_spent_one_time_schedule_is_removed() {
+        let t = Scheduled::new();
+        let every_hour = ScheduleTiming::EveryHours { hours: 1, from: Utc::now() };
+        let schedule = t.fixture.orchestrator.schedule_create(t.draft(every_hour, ScheduleThreadPolicy::NewEach, ScheduleMissed::RunOnce)).unwrap();
+        let run = t.fixture.orchestrator.schedule_run_now(schedule.id).await.unwrap();
+        assert_eq!(run.outcome, ScheduleRunOutcome::Started);
+        let agent = eventually(|| async { t.drivers.lock().unwrap().first().cloned() }).await;
+        agent.tx.send(DriverEvent::TurnFailed { error: "socket closed".into(), problem: None }).await.unwrap();
+        let failed = eventually(|| async { t.runs(schedule.id).into_iter().find(|run| run.outcome == ScheduleRunOutcome::Failed) }).await;
+        assert_eq!((failed.id, failed.thread_id), (run.id, run.thread_id), "the run keeps its thread to open");
+        assert_eq!(failed.reason.as_deref(), Some("The run failed. Open its thread to see why."));
+
+        // A one-time schedule whose run completed is spent: it goes, its thread stays.
+        let t = Scheduled::new();
+        let at = Utc::now() - chrono::Duration::seconds(30);
+        let once = t.fixture.orchestrator.schedule_create(t.draft(ScheduleTiming::Once { at }, ScheduleThreadPolicy::NewEach, ScheduleMissed::RunOnce)).unwrap();
+        assert_eq!(once.next_run_at, Some(at));
+        t.fixture.orchestrator.schedules_fire_due(Utc::now()).await.unwrap();
+        t.settled(once.id).await;
+        assert!(t.fixture.store.schedule_get(once.id).unwrap().is_some(), "kept until its turn ends");
+        t.finish_turn().await;
+        eventually(|| async { t.fixture.store.schedule_get(once.id).unwrap().is_none().then_some(()) }).await;
+        assert_eq!(t.threads().len(), 1);
     }
 
     /// Two other members: `b` and `c`. Each answers `peer.schedules.start` with a thread of its own.

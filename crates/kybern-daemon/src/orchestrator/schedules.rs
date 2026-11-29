@@ -4,16 +4,25 @@
 //! every 30 s (so a clock jump or a wake from sleep is noticed), and after every change. A due run is claimed
 //! by moving the schedule's `next_run_at` on in the same transaction that records the run, guarded by the due
 //! time it read, so a due time runs once even across a restart. The new thread's id and the message id are
-//! fixed at the claim: a daemon that stops between the claim and the start finishes starting the run when it
-//! comes back, and the thread and the message dedupe on those ids.
+//! fixed at the claim. A daemon that stops between the claim and the start marks the run failed when it is
+//! back (T3 Code's rule), unless the run's message did reach its thread here; the next due time still runs.
 //!
 //! **Missed runs** (T3 Code's rule, with the choice made per schedule). A run that starts more than
 //! [`MISSED_GRACE`] after its due time was missed: the daemon was off or asleep. All the due times that passed
 //! are one run (`occurrences` counts them), and the next due time is the first one after now. `run_once` runs
 //! it then, as a catch-up; `skip` records it as skipped.
 //!
-//! **Overlap** (T3 Code's rule). A run that continues the kept thread is skipped while that thread is still busy
-//! with an earlier run, instead of piling up prompts. A run that starts a new thread always starts.
+//! **Overlap** (T3 Code's rule). A run for the kept thread waits in that thread's queue while a turn is in
+//! progress, and starts when it ends. One run of a schedule waits there at most: while it does, later runs are
+//! skipped instead of piling up prompts. A run that starts a new thread always starts.
+//!
+//! **Thread modes.** `new_each` starts a thread per run. `continue` and `fresh_session` keep the thread the first
+//! run made; `fresh_session` clears the agent session before each later run (`threads.session.clear`, which
+//! leaves a "New session" divider), so every run starts without the earlier runs' context.
+//!
+//! **Outcome** (T3 Code's rule). A run is `started` once its thread has the prompt; when that turn fails or is
+//! stopped, the run becomes `failed` with the reason. A one-time schedule whose run at (or after) its time
+//! completed is spent and removed; its thread stays.
 //!
 //! **Machines.** `home` runs here. `fixed` runs on that member through `peer.schedules.start`, which finds the
 //! member's own checkout of the repository; offline, the run is skipped with the reason. `any` takes this
@@ -244,8 +253,10 @@ impl Orchestrator {
         let now = Utc::now();
         // Only a change to when it runs (or resuming) moves the next due time; a new prompt keeps it.
         let timing_changed = schedule.timing != draft.timing || schedule.time_zone != draft.time_zone || schedule.enabled != draft.enabled;
-        let policy_changed =
-            schedule.thread_policy != draft.thread_policy || schedule.project_id != draft.project_id || schedule.machine != draft.machine;
+        // Switching between the two one-thread modes keeps the thread (T3 Code's rule).
+        let policy_changed = schedule.thread_policy.keeps_thread() != draft.thread_policy.keeps_thread()
+            || schedule.project_id != draft.project_id
+            || schedule.machine != draft.machine;
         let next = if timing_changed { Self::first_due(&draft, &zone, now)? } else { schedule.next_run_at };
         schedule = Schedule {
             name: draft.name,
@@ -340,16 +351,48 @@ impl Orchestrator {
         }
     }
 
-    /// Start the runs a daemon claimed and did not finish starting.
+    /// Settle the runs a daemon claimed and did not finish starting (T3 Code's rule: they failed). One whose
+    /// message reached a thread on this machine before the stop did start, and is recorded so.
     pub(crate) async fn schedules_recover(&self) {
         let starting = match self.inner.store.schedule_runs_starting() {
             Ok(starting) => starting,
             Err(error) => return tracing::warn!(%error, "could not read the schedule runs a restart cut off"),
         };
-        for (run, message_id) in starting {
-            let Ok(Some(schedule)) = self.inner.store.schedule_get(run.schedule_id) else { continue };
-            self.schedule_launch(&schedule, run, message_id).await;
+        for (mut run, message_id) in starting {
+            let delivered = if run.machine_id.is_empty() { self.delivered_thread(message_id) } else { None };
+            match delivered {
+                Some(thread_id) => {
+                    run.outcome = ScheduleRunOutcome::Started;
+                    run.thread_id = Some(thread_id);
+                    run.reason = None;
+                    self.track_schedule_message(message_id, run.id);
+                    if let Ok(Some(schedule)) = self.inner.store.schedule_get(run.schedule_id)
+                        && schedule.thread_policy.keeps_thread()
+                        && schedule.thread_id != Some(thread_id)
+                    {
+                        let _ = self.inner.store.schedule_keep_thread(schedule.id, Some(thread_id), "", schedule.updated_at);
+                    }
+                }
+                None => {
+                    run.outcome = ScheduleRunOutcome::Failed;
+                    run.reason = Some(RESTART_REASON.into());
+                    // It never reached a thread, so it has none to open.
+                    run.thread_id = None;
+                }
+            }
+            if let Err(error) = self.inner.store.schedule_run_update(&run) {
+                tracing::warn!(schedule = %run.schedule_id, %error, "could not record a schedule run a restart cut off");
+            }
+            self.publish_schedule(run.schedule_id);
         }
+    }
+
+    /// The thread on this machine that got `message_id`, sent or waiting in its queue.
+    fn delivered_thread(&self, message_id: Uuid) -> Option<ThreadId> {
+        if let Ok(Some((thread_id, _, _))) = self.inner.store.turn_started_receipt(message_id) {
+            return Some(thread_id);
+        }
+        self.inner.store.queue_receipt(message_id).ok().flatten().map(|queued| queued.thread_id)
     }
 
     /// Fire every schedule due at `now`. Each due time is claimed before anything starts.
@@ -442,8 +485,11 @@ impl Orchestrator {
         };
         run.outcome = outcome;
         run.reason = reason;
-        if outcome != ScheduleRunOutcome::Started && schedule.thread_policy == ScheduleThreadPolicy::NewEach {
-            run.thread_id = None;
+        if outcome != ScheduleRunOutcome::Started {
+            let _ = self.inner.store.meta_delete_prefix(&format!("{RUN_MESSAGE_PREFIX}{message_id}"));
+            if schedule.thread_policy == ScheduleThreadPolicy::NewEach {
+                run.thread_id = None;
+            }
         }
         if let Err(error) = self.inner.store.schedule_run_update(&run) {
             tracing::warn!(schedule = %schedule.id, %error, "could not record a schedule run");
@@ -460,7 +506,7 @@ impl Orchestrator {
             .store
             .project_get(schedule.project_id)?
             .ok_or_else(|| anyhow!("The schedule's project was removed. Choose another project."))?;
-        let keep = schedule.thread_policy == ScheduleThreadPolicy::Continue;
+        let keep = schedule.thread_policy.keeps_thread();
         let kept = schedule.thread_id.filter(|_| keep);
         let mut launch = ScheduleLaunch {
             schedule_id: schedule.id,
@@ -474,6 +520,7 @@ impl Orchestrator {
             thread_id: run.thread_id.unwrap_or(run.id),
             message_id,
             continue_thread: kept,
+            fresh_session: schedule.thread_policy == ScheduleThreadPolicy::FreshSession,
         };
         let candidates = if !run.machine_id.is_empty() {
             // A run a restart cut off goes back where it was sent, where its ids dedupe.
@@ -494,6 +541,10 @@ impl Orchestrator {
             };
             // Saved before the start, so a restart sends a cut-off run to the same machine.
             self.inner.store.schedule_run_update(run)?;
+            // Followed from before the send: the turn starts inside it.
+            if placement == Placement::Here {
+                self.track_schedule_message(message_id, run.id);
+            }
             let result = match &placement {
                 Placement::Here => self.schedule_launch_here(project.id, &launch).await.map_err(LaunchFailure::Error),
                 Placement::Peer { id, name } => self.schedule_launch_peer(id, name, &project, &launch).await,
@@ -506,13 +557,14 @@ impl Orchestrator {
                             Placement::Here => String::new(),
                             Placement::Peer { id, .. } => id.clone(),
                         };
-                        self.inner.store.schedule_keep_thread(schedule.id, Some(thread_id), &machine)?;
+                        // An edit during the run (another project, machine or mode) wins over this binding.
+                        self.inner.store.schedule_keep_thread(schedule.id, Some(thread_id), &machine, schedule.updated_at)?;
                     }
                     return Ok(None);
                 }
                 Ok(ScheduleLaunchResult::Busy) => {
                     run.thread_id = kept;
-                    return Ok(Some("The previous run was still going, so this one was skipped.".into()));
+                    return Ok(Some("The previous run hadn't started yet, so this one was skipped.".into()));
                 }
                 Err(LaunchFailure::Skip(reason)) => last_skip = Some(reason),
                 // `any`: a member without a checkout is not a failure; the next one may have it.
@@ -586,6 +638,12 @@ impl Orchestrator {
         if !target.online || target.paused {
             return Err(LaunchFailure::Skip(format!("{} was offline, so the run was skipped.", target.name)));
         }
+        if launch.fresh_session
+            && launch.continue_thread.is_some()
+            && !target.features.as_ref().is_some_and(|list| list.iter().any(|feature| feature == features::SCHEDULES_FRESH_SESSION_V1))
+        {
+            return Err(LaunchFailure::NoCheckout(format!("Update Kybern on {} to run this schedule there.", target.name)));
+        }
         let Some(repo) = project.repo.clone().filter(|repo| !repo.is_empty()) else {
             return Err(LaunchFailure::NoCheckout(format!(
                 "{} isn't a git repository, so it can run only on {}.",
@@ -615,11 +673,24 @@ impl Orchestrator {
             && thread.status != ThreadStatus::Archived
             && thread.moved.is_none()
         {
-            if self.inner.store.turn_started_receipt(launch.message_id)?.is_some() {
+            // Sent or queued already: a repeated request after a lost answer.
+            if self.inner.store.turn_started_receipt(launch.message_id)?.is_some()
+                || self.inner.store.queue_receipt(launch.message_id)?.is_some()
+            {
                 return Ok(ScheduleLaunchResult::Started { thread_id });
             }
-            if matches!(thread.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval) {
-                return Ok(ScheduleLaunchResult::Busy);
+            if matches!(thread.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval) || self.is_rotating(thread_id) {
+                // T3 Code queues a run behind the turn in progress, one of a schedule's runs at most.
+                if self.schedule_waiting_in_queue(thread_id, launch.schedule_id)? {
+                    return Ok(ScheduleLaunchResult::Busy);
+                }
+                let marker = format!("{}{}", launch.schedule_id, if launch.fresh_session { FRESH_SUFFIX } else { "" });
+                self.inner.store.meta_set(&queued_key(launch.message_id), &marker)?;
+                self.enqueue(methods::QueuedMessage { id: launch.message_id, thread_id, message })?;
+                return Ok(ScheduleLaunchResult::Started { thread_id });
+            }
+            if launch.fresh_session {
+                self.schedule_fresh_session(thread_id).await?;
             }
             self.send_client_message(methods::ThreadsSendParams { thread_id, message, message_id: Some(launch.message_id) }).await?;
             return Ok(ScheduleLaunchResult::Started { thread_id });
@@ -661,6 +732,121 @@ impl Orchestrator {
         let this_machine = self.remote_hub().map(|hub| hub.self_name()).unwrap_or_else(crate::rpc::hostname);
         let project = self.match_project(&params.repo, Some(&params.project_name), &this_machine).await?;
         self.schedule_launch_here(project.id, &params.launch).await.map_err(super::remote_delegation::thread_error)
+    }
+}
+
+impl Orchestrator {
+    /// Whether one of this schedule's runs waits in the thread's queue.
+    fn schedule_waiting_in_queue(&self, thread_id: ThreadId, schedule_id: ScheduleId) -> Result<bool> {
+        for queued in self.inner.store.queue_list(Some(thread_id))? {
+            if self.inner.store.meta_get(&queued_key(queued.id))?.is_some_and(|marker| marker.starts_with(&schedule_id.to_string())) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Before a queued message starts its turn: a `fresh_session` run clears the session first.
+    pub(super) async fn schedule_before_queued_send(&self, thread_id: ThreadId, message_id: MessageId) {
+        let key = queued_key(message_id);
+        let Ok(Some(marker)) = self.inner.store.meta_get(&key) else { return };
+        if marker.ends_with(FRESH_SUFFIX)
+            && let Err(error) = self.schedule_fresh_session(thread_id).await
+        {
+            tracing::warn!(%thread_id, error = format!("{error:#}"), "a fresh-session schedule run continues the current session");
+        }
+        let _ = self.inner.store.meta_delete_prefix(&key);
+    }
+
+    /// Start the thread's next turn in a new agent session, once: a retry after a clear clears nothing more.
+    async fn schedule_fresh_session(&self, thread_id: ThreadId) -> Result<()> {
+        let latest = self.inner.store.latest_event_of_kinds(thread_id, &["turn_started", "session_cleared"])?;
+        if latest.is_none_or(|event| matches!(event.payload, EventPayload::SessionCleared { .. })) {
+            return Ok(());
+        }
+        self.clear_session(thread_id).await.map_err(|error| match error.downcast_ref::<super::ClearRefused>() {
+            Some(_) => anyhow!("Work from the previous run was still going, so this run couldn't start a new session."),
+            None => error,
+        })
+    }
+
+    /// Follow the turn `message_id` starts, so the run records how it ended.
+    fn track_schedule_message(&self, message_id: Uuid, run_id: ScheduleRunId) {
+        if let Err(error) = self.inner.store.meta_set(&format!("{RUN_MESSAGE_PREFIX}{message_id}"), &run_id.to_string()) {
+            tracing::warn!(%error, "could not follow a schedule run's turn");
+        }
+    }
+
+    /// From `emit`: a run's turn started or ended. A failed or stopped turn fails its run; a completed one spends a
+    /// one-time schedule.
+    pub(super) fn schedule_track_turn(&self, event: &ThreadEvent) {
+        if let Err(error) = self.schedule_track_turn_inner(event) {
+            tracing::warn!(thread_id = %event.thread_id, error = format!("{error:#}"), "could not record a schedule run's outcome");
+        }
+    }
+
+    fn schedule_track_turn_inner(&self, event: &ThreadEvent) -> Result<()> {
+        let store = &self.inner.store;
+        let Some(turn_id) = event.turn_id else { return Ok(()) };
+        if let EventPayload::TurnStarted { message_id, .. } = &event.payload {
+            let key = format!("{RUN_MESSAGE_PREFIX}{message_id}");
+            if let Some(run_id) = store.meta_get(&key)?.filter(|value| !value.is_empty()) {
+                store.meta_set(&format!("{RUN_TURN_PREFIX}{turn_id}"), &run_id)?;
+                store.meta_delete_prefix(&key)?;
+            }
+            return Ok(());
+        }
+        let failure = match &event.payload {
+            EventPayload::TurnCompleted { stop_reason: StopReason::Completed | StopReason::MaxTurns, .. } => None,
+            EventPayload::TurnCompleted { stop_reason: StopReason::Interrupted, .. } => Some("The run was stopped.".to_string()),
+            EventPayload::TurnCompleted { stop_reason: StopReason::Error, .. } => Some("The run failed.".to_string()),
+            EventPayload::TurnFailed { problem, .. } => Some(turn_failure(problem.as_ref())),
+            _ => return Ok(()),
+        };
+        let key = format!("{RUN_TURN_PREFIX}{turn_id}");
+        let Some(run_id) = store.meta_get(&key)?.filter(|value| !value.is_empty()) else { return Ok(()) };
+        store.meta_delete_prefix(&key)?;
+        let Some(mut run) = store.schedule_run_get(run_id.parse()?)? else { return Ok(()) };
+        if run.outcome != ScheduleRunOutcome::Started {
+            return Ok(());
+        }
+        if let Some(reason) = failure {
+            run.outcome = ScheduleRunOutcome::Failed;
+            run.reason = Some(reason);
+            store.schedule_run_update(&run)?;
+            self.publish_schedule(run.schedule_id);
+            return Ok(());
+        }
+        // A one-time schedule is spent by a completed run at or after its time; Run now before it leaves it.
+        if let Some(schedule) = store.schedule_get(run.schedule_id)?
+            && let ScheduleTiming::Once { at } = schedule.timing
+            && schedule.next_run_at.is_none()
+            && run.started_at >= at
+            && schedule.last_run.as_ref().is_some_and(|last| last.id == run.id)
+            && store.schedule_delete(schedule.id)?
+        {
+            self.publish_schedule(schedule.id);
+        }
+        Ok(())
+    }
+}
+
+/// `meta` key of a run waiting in a thread's queue; the value is its schedule id, with [`FRESH_SUFFIX`] for a
+/// `fresh_session` run.
+fn queued_key(message_id: Uuid) -> String {
+    format!("schedule_queued:{message_id}")
+}
+const FRESH_SUFFIX: &str = ":fresh";
+/// `meta` keys that follow a run's turn: its message id, then its turn id, to the run id.
+const RUN_MESSAGE_PREFIX: &str = "schedule_run_message:";
+const RUN_TURN_PREFIX: &str = "schedule_run_turn:";
+const RESTART_REASON: &str = "Kybern stopped before this run started. The next run is on schedule.";
+
+/// The failure's headline when Kybern could word it; the thread shows the rest.
+fn turn_failure(problem: Option<&kybern_protocol::rpc::Problem>) -> String {
+    match problem.and_then(|problem| problem.title.as_deref()).map(str::trim).filter(|title| !title.is_empty()) {
+        Some(title) => title.chars().take(400).collect(),
+        None => "The run failed. Open its thread to see why.".into(),
     }
 }
 

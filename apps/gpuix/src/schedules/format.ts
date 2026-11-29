@@ -123,7 +123,7 @@ export function timingShort(timing: ScheduleTiming): string {
  * machine stays; when not even its first word fits beside the machine, the machine goes and the line is cut instead.
  */
 export function listLine(schedule: Schedule, names: { machine?: string; project?: string } = {}, max = Infinity): { text: string; tone: 'normal' | 'muted' | 'danger' } {
-  if (schedule.last_run?.outcome === 'failed') return { text: 'Last run didn’t start', tone: 'danger' }
+  if (schedule.last_run?.outcome === 'failed') return { text: schedule.last_run.thread_id ? 'Last run failed' : 'Last run didn’t start', tone: 'danger' }
   if (!schedule.enabled) return { text: 'Paused', tone: 'muted' }
   if (schedule.timing.kind === 'once' && !schedule.next_run_at) return { text: 'Done', tone: 'muted' }
   const where = schedule.machine.kind === 'fixed' ? (names.machine ?? schedule.machine.name) : schedule.machine.kind === 'any' ? 'any computer' : ''
@@ -170,7 +170,7 @@ export function outcomeLabel(run: ScheduleRun): string {
     case 'skipped':
       return 'Skipped' + missed
     case 'failed':
-      return 'Didn’t start'
+      return run.thread_id ? 'Failed' : 'Didn’t start'
   }
 }
 
