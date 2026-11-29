@@ -376,9 +376,8 @@ impl Orchestrator {
                 None => {
                     run.outcome = ScheduleRunOutcome::Failed;
                     run.reason = Some(RESTART_REASON.into());
-                    if run.thread_id.is_some_and(|id| self.inner.store.thread_get(id).ok().flatten().is_none()) {
-                        run.thread_id = None;
-                    }
+                    // It never reached a thread, so it has none to open.
+                    run.thread_id = None;
                 }
             }
             if let Err(error) = self.inner.store.schedule_run_update(&run) {
