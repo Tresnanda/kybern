@@ -41,6 +41,9 @@ pub(crate) const WHOLE_MESSAGE: &str = "kybern/wholeMessage";
 pub(crate) const DIFF: &str = "kybern/diff";
 /// `_meta` key of tool call text content that is a patch no view can draw (`snippet` or `omitted`).
 pub(crate) const UNPREVIEWABLE: &str = "kybern/unpreviewableDiff";
+/// `_meta` key of an [`UNPREVIEWABLE`] `snippet` patch that came with its old and new text
+/// (`{ "oldText", "newText" }`), which the call shows as an edit (T3 Code's `acpToolCallSnippetEdit`).
+pub(crate) const SNIPPET_EDIT: &str = "kybern/snippetEdit";
 
 /// The protocol generation an agent speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -566,7 +569,8 @@ fn modes_of(options: &[Value]) -> Option<Value> {
 /// A V2 tool call content item as V1's. A diff names its changes and a patch, not old and new text:
 /// the patch becomes text content marked [`DIFF`], which the transcript draws as a diff. A patch
 /// marked `snippet` (no known line) or `omitted` (too large) stays text marked [`UNPREVIEWABLE`]: T3 Code
-/// then previews none of the call's diffs (`acpToolCallDiffUnpreviewable`).
+/// then previews none of the call's diffs (`acpToolCallDiffUnpreviewable`). A `snippet` that also
+/// carries its old and new text keeps them under [`SNIPPET_EDIT`].
 fn v1_tool_content(content: &Value) -> Option<Value> {
     match content.get("type").and_then(Value::as_str)? {
         "content" | "terminal" => Some(content.clone()),
@@ -574,7 +578,12 @@ fn v1_tool_content(content: &Value) -> Option<Value> {
             let text = content.pointer("/patch/text").and_then(Value::as_str)?;
             let format = content.pointer("/patch/format").and_then(Value::as_str);
             if matches!(format, Some("snippet" | "omitted")) {
-                return Some(json!({ "type": "content", "content": { "type": "text", "text": text }, "_meta": { UNPREVIEWABLE: true } }));
+                let mut meta = json!({ UNPREVIEWABLE: true });
+                let (old, new) = (content.get("oldText").and_then(Value::as_str), content.get("newText").and_then(Value::as_str));
+                if let (Some("snippet"), Some(old), Some(new)) = (format, old, new) {
+                    meta[SNIPPET_EDIT] = json!({ "oldText": old, "newText": new });
+                }
+                return Some(json!({ "type": "content", "content": { "type": "text", "text": text }, "_meta": meta }));
             }
             let text = with_git_headers(text, format, content.get("changes"));
             Some(json!({ "type": "content", "content": { "type": "text", "text": text }, "_meta": { DIFF: true } }))

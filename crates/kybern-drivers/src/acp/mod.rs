@@ -20,6 +20,7 @@
 //! by the next prompt says so in `steers_with_prompt`; `EFFORT_OPTION` names its thinking option, and
 //! `session_meta` carries what `session/new` and `session/load` need (an appended system prompt).
 
+mod code_span;
 mod content;
 mod diff;
 pub(crate) mod permission;
@@ -596,10 +597,12 @@ impl MessageIds {
         }
     }
 
-    /// A tool call ends a run of unnamed chunks; a named one goes on past it, so its whole message
-    /// still replaces all of it (T3 Code's `closeTextStreamsForNewTool`).
+    /// A tool call ends a run of unnamed chunks, unless its text or reasoning stops inside a code fence
+    /// or span, where ending it would break the Markdown (T3 Code's `closeTextStreamsForNewTool` and
+    /// `acpUnnamedTextEndsInsideCode`). A named run goes on past it, so its whole message still replaces
+    /// all of it. Text and reasoning share a run here, so it ends only where T3 Code ends both.
     fn tool_started(&mut self) {
-        if self.sources.iter().all(Option::is_none) {
+        if self.sources.iter().zip(&self.streamed).all(|(source, text)| source.is_none() && !code_span::ends_inside_code(text)) {
             self.open = false;
         }
     }
@@ -1535,5 +1538,31 @@ impl<F: AcpFlavor> AgentSession for Handle<F> {
             let _ = closed.changed().await;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod message_ids_tests {
+    use super::{MessageIds, Part};
+
+    #[test]
+    fn unnamed_text_open_in_a_code_fence_at_a_tool_call_goes_on_past_it() {
+        // T3 Code's `closeTextStreamsForNewTool` keeps the segment while `acpUnnamedTextEndsInsideCode`.
+        let mut ids = MessageIds::default();
+        let first = ids.chunk(Part::Text, None, "Here is the script:\n```bash\necho 'done.'\n");
+        ids.tool_started();
+        assert_eq!(ids.chunk(Part::Text, None, "```\n"), first, "the fence stays one message");
+        ids.tool_started();
+        assert_ne!(ids.chunk(Part::Text, None, "Next."), first, "a closed fence ends the run at the next tool");
+        assert!(!ids.take_split(), "an unnamed run ends without a boundary, as before");
+    }
+
+    #[test]
+    fn open_reasoning_code_keeps_the_shared_run_and_closed_text_alone_does_not_end_it() {
+        let mut ids = MessageIds::default();
+        let first = ids.chunk(Part::Thinking, None, "Try `ls");
+        ids.chunk(Part::Text, None, "Checking.");
+        ids.tool_started();
+        assert_eq!(ids.chunk(Part::Text, None, " Done."), first, "T3 Code keeps the reasoning open; the run holds both");
     }
 }
