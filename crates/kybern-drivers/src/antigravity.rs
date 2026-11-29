@@ -21,6 +21,7 @@
 //! environment of the `agy` process, never on its command line.
 pub mod account;
 mod acp;
+mod edit_location;
 mod login;
 mod stream;
 pub(crate) mod tools;
@@ -572,7 +573,7 @@ impl AgentDriver for AntigravityDriver {
         let state = self.acp_state(&binary, &env, !full_access).await;
         self.record(state);
         if state == Acp::Ready {
-            let flavor = acp::AgyAcp::new(account::agy_home(&env), config.native_tool_bridge.as_ref())?;
+            let flavor = acp::AgyAcp::new(account::agy_home(&env), config.native_tool_bridge.as_ref(), config.cwd.clone())?;
             let failed_to_start = flavor.failed_to_start.clone();
             match crate::acp::spawn(flavor, config.clone()).await {
                 Ok(session) => return Ok(session),

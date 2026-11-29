@@ -22,7 +22,7 @@
 
 mod code_span;
 mod content;
-mod diff;
+pub(crate) mod diff;
 pub(crate) mod permission;
 mod startup;
 mod turn;
@@ -991,6 +991,11 @@ impl<F: AcpFlavor> Connection<F> {
                         if matches!(status.as_deref(), Some("completed") | Some("failed")) {
                             let diff = diff::content_diff(u.fields.content.as_ref());
                             let (mut output, is_error) = flavor.tool_output(status.as_deref(), u.fields);
+                            // A flavor whose output is text (Antigravity's, as `-p` reports it) keeps it beside the diff;
+                            // an empty one is left out, so clients still see a result to open.
+                            if let (Some(_), Value::String(text)) = (&diff, &output) {
+                                output = if text.is_empty() { json!({}) } else { json!({ "output": text }) };
+                            }
                             if let (Some(diff), Some(object)) = (diff, output.as_object_mut()) {
                                 object.entry("diff").or_insert(Value::String(diff));
                             }

@@ -265,6 +265,27 @@ def prompt(mid, sid, text):
         tool(sid, "c2", "write_file", "edit", "File b.txt", raw, status="pending", locations=[{"path": path}])
         permission(sid, "c2", "write_file", "edit", "File b.txt", raw, locations=[{"path": path}])
         done(sid, "c2", "write_file", {})
+    elif text in ("replace", "replace_outside"):
+        # `replace_file_content` reports bare snippets while pending; the file changes once allowed.
+        path = os.path.join(os.getcwd(), "mid.txt") if text == "replace" else os.path.join(os.path.dirname(os.getcwd()), "outside.txt")
+        raw = {"TargetFile": path, "TargetContent": "line 15\n", "ReplacementContent": "line FIFTEEN\n"}
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "c7", "name": "replace_file_content", "kind": "edit", "title": "Edit", "status": "pending",
+            "rawInput": raw, "locations": [{"path": path}], "content": [{"type": "diff", "path": path, "oldText": "line 15\n", "newText": "line FIFTEEN\n"}]})
+        sync()
+        with open(path) as f:
+            body = f.read()
+        with open(path, "w") as f:
+            f.write(body.replace("line 15\n", "line FIFTEEN\n"))
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "c7", "status": "completed", "rawOutput": {}})
+    elif text == "edit_file":
+        # Recorded from agy 1.5.20: the finished update carries the whole file before and after.
+        path = os.path.join(os.getcwd(), "mid.txt")
+        old = "".join("line %d\n" % i for i in range(1, 31))
+        raw = {"Path": path, "Replacement": "line FIFTEEN", "Target": "line 15"}
+        tool(sid, "c8", "edit_file", "edit", "File mid.txt", raw, locations=[{"path": path}])
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "c8", "name": "edit_file", "status": "completed", "kind": "edit",
+            "title": "File mid.txt", "rawInput": raw, "rawOutput": {},
+            "content": [{"type": "diff", "path": path, "newText": old.replace("line 15\n", "line FIFTEEN\n"), "oldText": old}]})
     elif text == "mcp":
         cache = os.path.join(GEMINI, "antigravity-cli/mcp/kybern/kybern_thread_read.json")
         tool(sid, "c3", "view_file", "read", "Read schema", {"AbsolutePath": cache})
@@ -682,6 +703,44 @@ mod session {
         let driver = AntigravityDriver::default();
         let crate::SpawnedSession { session, mut events } = spawn(&driver, fake.config(PermissionMode::FullAccess, &env)).await.unwrap();
         assert_eq!(texts(&send(&*session, &mut events, "hello").await), "from print");
+    }
+
+    /// The `output.diff` of the one finished tool call in `events`.
+    fn finished_diff(events: &[DriverEvent]) -> Option<String> {
+        events.iter().find_map(|event| match event {
+            DriverEvent::ToolCompleted { output, .. } => Some(output.get("diff").and_then(Value::as_str).map(str::to_owned)),
+            _ => None,
+        })?
+    }
+
+    #[tokio::test]
+    async fn an_edit_shows_at_its_real_lines() {
+        let fake = Fake::new();
+        // The workspace is a folder of the fake's root, so the root is outside it.
+        let workspace = fake.root.path().join("ws");
+        std::fs::create_dir(&workspace).unwrap();
+        let mut config = fake.config(PermissionMode::FullAccess, &[]);
+        config.cwd = workspace.clone();
+        let file: String = (1..=30).map(|i| format!("line {i}\n")).collect();
+        let driver = AntigravityDriver::default();
+        let crate::SpawnedSession { session, events: mut rx } = spawn(&driver, config).await.unwrap();
+        // A pending snippet is placed in the file before the edit runs.
+        std::fs::write(workspace.join("mid.txt"), &file).unwrap();
+        let events = send(&*session, &mut rx, "replace").await;
+        // agy names the file by its real path (macOS: /private/var for /var).
+        let path = workspace.canonicalize().unwrap().join("mid.txt").display().to_string();
+        let located = format!("--- {path}\n+++ {path}\n@@ -15,1 +15,1 @@\n-line 15\n+line FIFTEEN\n");
+        assert_eq!(finished_diff(&events).as_deref(), Some(located.as_str()));
+        // agy 1.5.20's `edit_file` sends the whole file: drawn as it is, at its lines.
+        std::fs::write(workspace.join("mid.txt"), &file).unwrap();
+        let events = send(&*session, &mut rx, "edit_file").await;
+        let diff = finished_diff(&events).expect("a diff");
+        assert!(diff.contains("@@ -12,7 +12,7 @@\n line 12\n line 13\n line 14\n-line 15\n+line FIFTEEN\n"), "{diff}");
+        // A file outside the workspace is not read: the edit stays a snippet, drawn as an edit with no line.
+        std::fs::write(fake.root.path().join("outside.txt"), &file).unwrap();
+        let events = send(&*session, &mut rx, "replace_outside").await;
+        assert_eq!(finished_diff(&events).as_deref(), Some("-line 15\n+line FIFTEEN"));
+        session.close().await.unwrap();
     }
 
     #[tokio::test]

@@ -93,17 +93,29 @@ enum Run {
     Added,
 }
 
-struct Hunk {
-    old_start: usize,
-    old_lines: usize,
-    new_start: usize,
-    new_lines: usize,
-    lines: Vec<String>,
+#[derive(Clone, Debug)]
+pub(crate) struct Hunk {
+    pub(crate) old_start: usize,
+    pub(crate) old_lines: usize,
+    pub(crate) new_start: usize,
+    pub(crate) new_lines: usize,
+    pub(crate) lines: Vec<String>,
 }
 
 /// `old` to `new` as a unified diff with file headers only, as jsdiff 8 writes it; `None` when nothing
 /// changed or, `bounded`, more than [`MAX_EDITS`] lines did.
 pub(crate) fn text_patch(old_name: &str, new_name: &str, old: &str, new: &str, bounded: bool) -> Option<String> {
+    let hunks = structured_patch(old, new, CONTEXT, bounded.then_some(MAX_EDITS))?;
+    if hunks.is_empty() {
+        return None;
+    }
+    Some(format_patch(old_name, new_name, &hunks))
+}
+
+/// jsdiff 8's `structuredPatch` hunks of `old` to `new` with `context` lines around each change, their
+/// lines without line breaks (with jsdiff's "\\ No newline at end of file" lines); `None` when more lines
+/// than `max_edits` changed (jsdiff's `maxEditLength`).
+pub(crate) fn structured_patch(old: &str, new: &str, context: usize, max_edits: Option<usize>) -> Option<Vec<Hunk>> {
     let diff = TextDiff::configure().algorithm(Algorithm::Myers).timeout(DEADLINE).diff_lines(old, new);
     let (olds, news) = (diff.old_slices(), diff.new_slices());
     let mut runs: Vec<(Run, &[&str])> = Vec::new();
@@ -126,35 +138,38 @@ pub(crate) fn text_patch(old_name: &str, new_name: &str, old: &str, new: &str, b
             }
         }
     }
-    if bounded && edits > MAX_EDITS {
+    if max_edits.is_some_and(|max| edits > max) {
         return None;
     }
-    let hunks = hunks(runs);
-    if hunks.is_empty() {
-        return None;
+    let mut hunks = hunks(runs, context);
+    for hunk in &mut hunks {
+        hunk.lines = std::mem::take(&mut hunk.lines)
+            .into_iter()
+            .flat_map(|line| match line.strip_suffix('\n') {
+                Some(line) => vec![line.to_owned()],
+                None => vec![line, "\\ No newline at end of file".to_owned()],
+            })
+            .collect();
     }
+    Some(hunks)
+}
+
+/// Hunks as jsdiff 8's `formatPatch(…, FILE_HEADERS_ONLY)` writes them.
+pub(crate) fn format_patch(old_name: &str, new_name: &str, hunks: &[Hunk]) -> String {
     let mut out = vec![format!("--- {old_name}"), format!("+++ {new_name}")];
     for hunk in hunks {
         // An empty side's start is one lower than its first line (the unified diff convention).
         let old_start = if hunk.old_lines == 0 { hunk.old_start - 1 } else { hunk.old_start };
         let new_start = if hunk.new_lines == 0 { hunk.new_start - 1 } else { hunk.new_start };
         out.push(format!("@@ -{old_start},{} +{new_start},{} @@", hunk.old_lines, hunk.new_lines));
-        for line in hunk.lines {
-            match line.strip_suffix('\n') {
-                Some(line) => out.push(line.to_owned()),
-                None => {
-                    out.push(line);
-                    out.push("\\ No newline at end of file".to_owned());
-                }
-            }
-        }
+        out.extend(hunk.lines.iter().cloned());
     }
-    Some(out.join("\n") + "\n")
+    out.join("\n") + "\n"
 }
 
-/// jsdiff's `structuredPatch` hunks over the runs of a line diff: changes with up to [`CONTEXT`] lines
+/// jsdiff's `structuredPatch` hunks over the runs of a line diff: changes with up to `context` lines
 /// around them, joined where the lines between them are no more than twice that.
-fn hunks(mut runs: Vec<(Run, &[&str])>) -> Vec<Hunk> {
+fn hunks(mut runs: Vec<(Run, &[&str])>, context_size: usize) -> Vec<Hunk> {
     runs.push((Run::Same, &[]));
     let context = |lines: &[&str]| lines.iter().map(|line| format!(" {line}")).collect::<Vec<_>>();
     let mut hunks = Vec::new();
@@ -163,10 +178,10 @@ fn hunks(mut runs: Vec<(Run, &[&str])>) -> Vec<Hunk> {
     for (i, &(run, lines)) in runs.iter().enumerate() {
         if run == Run::Same {
             if old_start != 0 {
-                if lines.len() <= CONTEXT * 2 && i + 2 < runs.len() {
+                if lines.len() <= context_size * 2 && i + 2 < runs.len() {
                     current.extend(context(lines));
                 } else {
-                    let size = lines.len().min(CONTEXT);
+                    let size = lines.len().min(context_size);
                     current.extend(context(&lines[..size]));
                     hunks.push(Hunk {
                         old_start,
@@ -185,7 +200,7 @@ fn hunks(mut runs: Vec<(Run, &[&str])>) -> Vec<Hunk> {
         if old_start == 0 {
             (old_start, new_start) = (old_line, new_line);
             if let Some(&(_, previous)) = i.checked_sub(1).and_then(|i| runs.get(i)) {
-                current = context(&previous[previous.len().saturating_sub(CONTEXT)..]);
+                current = context(&previous[previous.len().saturating_sub(context_size)..]);
                 old_start -= current.len();
                 new_start -= current.len();
             }
