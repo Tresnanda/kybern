@@ -1319,14 +1319,16 @@ async fn the_machine_that_becomes_the_lender_stops_borrowing_itself() {
         .await
         .unwrap();
     let broker = l.broker(&l.b);
+    // Unbinding ends with the lent email forgotten, after the loan goes back to the VPS (a peer call): wait for that
+    // end state, not only for the binding and the loan.
     eventually("the PC's borrowed account stops borrowing", WAIT, || {
         broker.binding(ProviderKind::ClaudeCode, &l.local_account).is_none()
             && l.b.state.store.loans_open(kybern_store::LoanRole::Borrower).unwrap().is_empty()
+            // The shared account maps to the PC's own login, not to the empty one.
+            && email_of(&l.b, ProviderKind::ClaudeCode, &l.local_account).is_none()
     })
     .await;
     assert!(broker.account_view(ProviderKind::ClaudeCode, &l.local_account).is_none(), "the account still points at a lender");
-    // The shared account maps to the PC's own login, not to the empty one.
-    assert_eq!(email_of(&l.b, ProviderKind::ClaudeCode, &l.local_account), None);
     let settings = l.b.state.settings.get();
     let terminal = crate::accounts_shared::terminal_emails(Some(&l.b.state.store));
     assert_eq!(
