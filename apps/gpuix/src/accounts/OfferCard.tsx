@@ -1,6 +1,5 @@
 // Offer cards: on opening, one non-blocking card at the top right (never a dialog); the same offers stay listed on
 // Settings › Accounts. "Not now" waits for the situation to change, "Never" ends it (`accounts_shared.offers`).
-import { useWindowSize } from '@gpuix/react'
 import { useEffect, useState } from 'react'
 import { Button } from '../kit/Button.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
@@ -18,6 +17,7 @@ import { useDialog } from '../dialogs/store.ts'
 import { useFlow } from '../onboarding/flow.ts'
 import { useIntro } from '../machines/intro.ts'
 import { useApp } from '../state.ts'
+import { useNativeWindowSize } from '../native/layout-hooks.ts'
 import { AccountMarkStack } from '../usage/AccountMark.tsx'
 import { acceptOffer, answerOffer } from './actions.ts'
 import { nextCard, offerCopy, type Offer } from './offers.ts'
@@ -72,7 +72,8 @@ function Cards() {
   const handle = (taken: Offer) => { handledThisRun.add(`${taken.id}:${taken.fingerprint}`); setHandled((n) => n + 1) }
   // Never over a dialog, and not on Settings, whose Accounts page lists the same offers.
   const show = !!offer && !dialog && !settings
-  const size = useWindowSize({ intervalMs: 500 })
+  // Resize events, not a poll: this stays mounted all session, and a polled read is a waited bridge call every 500 ms.
+  const size = useNativeWindowSize()
   const [last, setLast] = useState<Offer | null>(offer)
   if (offer && offer !== last) setLast(offer)
   const card = offer ?? last
