@@ -307,8 +307,30 @@ export interface ElsewhereSkill {
   source: SkillsMachineView;
 }
 
+/**
+ * A `skills.network_view` answer as a well-formed view, or `null` when it holds no machine list: an older daemon, a daemon
+ * without the machine network or a stub can answer `{}` or a partial view, which means "no other machines", never a throw.
+ * Machines without an id, skills without a name and malformed per-machine copies are dropped.
+ */
+export function normalizeSkillsView(raw: unknown): SkillsNetworkView | null {
+  if (!isRecord(raw) || !Array.isArray(raw.machines)) return null;
+  const machines = raw.machines.filter((machine): machine is SkillsMachineView => isRecord(machine) && typeof machine.id === "string");
+  const skills = (Array.isArray(raw.skills) ? raw.skills : []).flatMap((entry): SkillNetworkEntry[] => {
+    if (!isRecord(entry) || typeof entry.name !== "string") return [];
+    const on = (Array.isArray(entry.machines) ? entry.machines : [])
+      .filter((item): item is Record<string, unknown> => isRecord(item) && typeof item.machine_id === "string")
+      .map((item) => ({ ...item, copies: Array.isArray(item.copies) ? item.copies.filter(isRecord) : [] }) as unknown as SkillNetworkEntry["machines"][number]);
+    const versions = Array.isArray(entry.versions) ? entry.versions.filter((hash): hash is string => typeof hash === "string") : [];
+    return [{ ...entry, machines: on, versions, differs: entry.differs === true } as SkillNetworkEntry];
+  });
+  return { ...raw, machines, skills } as SkillsNetworkView;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
 /** The view's row for a machine: by id, or the machine the view was read on when `machineId` is unset. */
-export function viewMachine(view: SkillsNetworkView, machineId: MachineId | null | undefined): SkillsMachineView | null {
+export function viewMachine(view: SkillsNetworkView | null | undefined, machineId: MachineId | null | undefined): SkillsMachineView | null {
+  if (!Array.isArray(view?.machines)) return null;
   return view.machines.find((machine) => (machineId ? machine.id === machineId : machine.is_self)) ?? null;
 }
 
@@ -317,14 +339,15 @@ export function viewMachine(view: SkillsNetworkView, machineId: MachineId | null
  * Only machines that reported (online) send, the target itself never does, and a name the target already lists (`known`,
  * lowercase) is left out. Each comes from the machine whose copy is the common version, else the first that has it.
  */
-export function skillsElsewhere(view: SkillsNetworkView, target: MachineId | null | undefined, known: ReadonlySet<string> = new Set()): ElsewhereSkill[] {
+export function skillsElsewhere(view: SkillsNetworkView | null | undefined, target: MachineId | null | undefined, known: ReadonlySet<string> = new Set()): ElsewhereSkill[] {
   const here = viewMachine(view, target);
-  if (!here) return [];
+  if (!view || !here || !Array.isArray(view.skills)) return [];
   return view.skills.flatMap((entry) => {
+    if (!Array.isArray(entry?.machines) || typeof entry.name !== "string") return [];
     if (known.has(entry.name.toLowerCase()) || entry.machines.some((on) => on.machine_id === here.id)) return [];
     const sources = sourcesOf(view, entry).filter((machine) => machine.id !== here.id);
-    const main = entry.versions[0];
-    const source = sources.find((machine) => entry.machines.find((on) => on.machine_id === machine.id)?.copies.some((copy) => copy.hash === main)) ?? sources[0];
+    const main = entry.versions?.[0];
+    const source = sources.find((machine) => entry.machines.find((on) => on.machine_id === machine.id)?.copies?.some((copy) => copy.hash === main)) ?? sources[0];
     return source ? [{ entry, source }] : [];
   });
 }

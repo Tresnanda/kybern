@@ -10,9 +10,11 @@ import {
   harnessesOf,
   machineSummaries,
   missingRequests,
+  normalizeSkillsView,
   readersText,
   skillRows,
   skillsElsewhere,
+  viewMachine,
   sourceHomes,
 } from "../src/skillSync.ts";
 
@@ -94,4 +96,16 @@ test("skills elsewhere leave out what the target has or lists, and never come fr
   const [deploy] = skillsElsewhere(offline, "win");
   assert.deepEqual(copyHereRequest(deploy.entry, deploy.source, "win", "claude-code"), { name: "deploy", from: "kdi", to: [{ machine: "win", homes: ["codex", "claude"] }] });
   assert.deepEqual(copyHereRequest(deploy.entry, deploy.source, "win", "codex").to[0].homes, ["codex"]);
+});
+
+test("an answer without machines (older daemon, no network, stub) lists nothing elsewhere and never throws", () => {
+  for (const raw of [undefined, null, {}, { skills: view.skills }, { machines: null }, "error", []]) {
+    assert.equal(normalizeSkillsView(raw), null);
+    assert.equal(viewMachine(raw, null), null);
+    assert.deepEqual(skillsElsewhere(raw, "win"), []);
+  }
+  const partial = normalizeSkillsView({ machines, skills: [{ name: "deploy" }, { name: "lint", machines: [{ machine_id: "kdi" }], versions: null }, { description: "no name" }] });
+  assert.deepEqual(partial.skills.map((entry) => [entry.name, entry.machines, entry.versions]), [["deploy", [], []], ["lint", [{ machine_id: "kdi", copies: [] }], []]]);
+  assert.deepEqual(skillsElsewhere(partial, "win"), []);
+  assert.deepEqual(normalizeSkillsView(view), view);
 });
