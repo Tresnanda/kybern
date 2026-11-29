@@ -303,8 +303,6 @@ impl AgentDriver for ClaudeDriver {
         // still turn them off.
         cmd.env("CLAUDE_CODE_ARTIFACT", "1");
         cmd.env("CLAUDE_CODE_ARTIFACT_AUTO_OPEN", "0");
-        // Kybern hosts MCP Apps: Claude advertises `io.modelcontextprotocol/ui` to servers.
-        cmd.env("CLAUDE_CODE_MCP_APPS_HOST", "1");
         // Kybern's auto-compact threshold. Claude reads it before its own
         // `autoCompactWindow` setting; a value in the account's env still wins.
         if let Some(tokens) = config.compaction.auto_compact_tokens {
@@ -967,9 +965,6 @@ struct TurnState {
     mcp_apps: bool,
     /// Root `mcp__…` tool calls awaiting their result, by tool use id: each may have opened an MCP App.
     mcp_calls: HashMap<String, String>,
-    /// MCP App calls in flight, by Claude tool name. Claude asks for them (`can_use_tool`, an `toolu_mcp_call_` id)
-    /// after the user already consented in Kybern, so those requests are allowed without asking again.
-    app_calls: HashMap<String, usize>,
     /// uuid of the most recent assistant frame this turn (the rewind anchor).
     last_assistant_uuid: Option<String>,
     /// Our uuid for the current turn's user message.
@@ -1553,6 +1548,13 @@ impl ClaudeSession {
         Ok(status.get("mcpServers").and_then(Value::as_array).cloned().unwrap_or_default())
     }
 
+    /// Claude's live permission rules (what `/permissions` lists), complete or an error.
+    async fn permission_rules(&self) -> Result<Vec<Value>> {
+        let reply = self.send_control("list_permission_rules", json!({})).await?;
+        crate::mcp_apps::claude_permission_rules(&reply)
+            .ok_or_else(|| DriverError::Protocol("Claude skipped a settings file, so its permission rules are incomplete.".into()))
+    }
+
     async fn handle_frame(&self, v: Value) {
         let ty = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
         match ty {
@@ -1672,14 +1674,6 @@ impl ClaudeSession {
             "can_use_tool" => {
                 let tool_name = req.get("tool_name").and_then(|s| s.as_str()).unwrap_or("tool").to_string();
                 let input = req.get("input").cloned().unwrap_or(Value::Null);
-                // An MCP App's own call, which the user already allowed in Kybern (or which is read-only). Claude's
-                // deny rules have refused it before this; its allow and ask rules end here.
-                if req.get("tool_use_id").and_then(Value::as_str).is_some_and(|id| id.starts_with("toolu_mcp_call_"))
-                    && self.state.lock().await.app_calls.get(&tool_name).is_some_and(|count| *count > 0)
-                {
-                    let _ = self.respond_control(&request_id, Ok(json!({ "behavior": "allow", "updatedInput": input }))).await;
-                    return;
-                }
                 let suggestions = req.get("permission_suggestions").and_then(|s| s.as_array()).cloned().unwrap_or_default();
                 let tool_call_id = req.get("tool_use_id").and_then(|s| s.as_str()).map(str::to_string);
                 let summary = match req.get("description").and_then(|s| s.as_str()) {
@@ -1830,8 +1824,8 @@ impl ClaudeSession {
                 self.emit(DriverEvent::Notice {
                     level: NoticeLevel::Info,
                     text: match meta.get("post_tokens").and_then(Value::as_u64) {
-                        Some(after) => format!("Context compacted to {after} tokens"),
-                        None => "Context compacted".into(),
+                        Some(after) => format!("{} to {after} tokens", crate::mcp_apps::CONTEXT_COMPACTED),
+                        None => crate::mcp_apps::CONTEXT_COMPACTED.into(),
                     },
                     data: Some(meta.clone()),
                 })
@@ -2495,10 +2489,11 @@ fn claude_block(part: &ContentPart) -> Option<Value> {
 impl AgentSession for SessionHandle {
     async fn mcp_app_tools(&self, server: &str) -> Result<Vec<Value>> {
         let servers = self.0.mcp_servers().await?;
+        let rules = self.0.permission_rules().await.ok();
         let status = servers.iter().find(|status| status.get("name").and_then(Value::as_str) == Some(server));
         Ok(status
             .and_then(|status| status.get("tools").and_then(Value::as_array))
-            .map(|tools| tools.iter().map(crate::mcp_apps::claude_tool_for_apps).collect())
+            .map(|tools| tools.iter().map(|tool| crate::mcp_apps::claude_tool_for_apps(tool, rules.as_deref())).collect())
             .unwrap_or_default())
     }
     async fn mcp_app_call(&self, server: &str, tool: &str, arguments: Value) -> Result<Value> {
@@ -2507,25 +2502,17 @@ impl AgentSession for SessionHandle {
         // `refresh.weather` and `refresh_weather` reach Claude as one name, so the tool checked may not be the one run.
         match crate::mcp_apps::find_claude_tool(&servers, &name) {
             Some((found, _)) if found == server => {}
-            _ => return Err(DriverError::Protocol(format!("{name} is ambiguous or not connected, so it was not called."))),
+            _ => return Err(DriverError::Protocol("Another tool on this MCP server has the same Claude tool name.".into())),
         }
-        *self.0.state.lock().await.app_calls.entry(name.clone()).or_default() += 1;
-        let result = self
-            .0
-            .send_control(
-                "mcp_call",
-                json!({ "tool": name, "arguments": arguments, "result_not_for_model": true, "check_permissions": true }),
-            )
-            .await;
-        let mut st = self.0.state.lock().await;
-        if let Some(count) = st.app_calls.get_mut(&name) {
-            *count -= 1;
-            if *count == 0 {
-                st.app_calls.remove(&name);
-            }
+        // `mcp_call` skips Claude's permission check, so its deny rules are applied here (T3 Code).
+        let rules = self.0.permission_rules().await.map_err(|_| {
+            DriverError::Protocol(format!("Claude's permission rules could not be read, so {name} was not called."))
+        })?;
+        if crate::mcp_apps::claude_rules_may_cover_mcp_tools(&rules, &["deny"]) {
+            return Err(DriverError::Protocol(format!("A Claude deny rule may cover {name}, so it was not called.")));
         }
-        drop(st);
-        Ok(crate::mcp_apps::call_tool_result(&result?))
+        let result = self.0.send_control("mcp_call", json!({ "tool": name, "arguments": arguments, "result_not_for_model": true })).await?;
+        Ok(crate::mcp_apps::call_tool_result(&result))
     }
     async fn mcp_app_read(&self, server: &str, uri: &str) -> Result<Value> {
         if !self.0.state.lock().await.mcp_apps {

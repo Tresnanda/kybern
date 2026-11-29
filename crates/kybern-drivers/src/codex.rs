@@ -2361,7 +2361,7 @@ impl CodexSession {
             "contextCompaction" => {
                 self.emit(DriverEvent::Notice {
                     level: NoticeLevel::Info,
-                    text: if completed { "Context compacted" } else { "Compacting context…" }.into(),
+                    text: if completed { crate::mcp_apps::CONTEXT_COMPACTED } else { "Compacting context…" }.into(),
                     data: None,
                 })
                 .await;

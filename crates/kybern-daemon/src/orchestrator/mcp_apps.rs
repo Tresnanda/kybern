@@ -98,7 +98,7 @@ impl Orchestrator {
             read_only: tool.as_ref().and_then(|tool| tool.pointer("/annotations/readOnlyHint")).and_then(Value::as_bool) == Some(true),
             title: tool
                 .as_ref()
-                .and_then(|tool| tool.pointer("/annotations/title").or_else(|| tool.get("title")))
+                .and_then(|tool| tool.pointer("/annotations/title"))
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             tool,
@@ -130,19 +130,25 @@ impl Orchestrator {
             .map_err(Into::into)
     }
 
+    /// A turn ended: the app notes its messages carried count as delivered to its session only if it `completed`.
+    pub(super) fn mcp_context_turn_ended(&self, thread: &Thread, live: &LiveSession, completed: bool) {
+        let offered = live.mcp_context_offered.lock().unwrap_or_else(|poison| poison.into_inner()).take();
+        if let (true, Some(offered), Some(session)) = (completed, offered, thread.provider_session_id.as_deref())
+            && let Err(error) = self.inner.store.mcp_app_context_delivered(thread.id, session, &offered)
+        {
+            tracing::warn!(thread_id = %thread.id, %error, "could not record delivered MCP app context");
+        }
+    }
+
+    /// Kept with the thread (T3 stores it in SQLite) and sent with its provider turns until the session has it.
     pub(crate) fn mcp_app_context(&self, params: methods::McpAppContextParams) -> Result<()> {
         let app = self
             .inner
             .store
             .mcp_app_for_call(params.thread_id, &params.tool_call_id)?
             .ok_or_else(|| anyhow!("This tool call has no app."))?;
-        crate::mcp_apps::set_context(
-            params.thread_id,
-            &params.tool_call_id,
-            &app,
-            params.content.as_deref(),
-            params.structured_content.as_ref(),
-        )
+        let text = crate::mcp_apps::context_text(params.content.as_deref(), params.structured_content.as_ref())?;
+        self.inner.store.mcp_app_context_set(params.thread_id, &params.tool_call_id, &app.server, &app.tool, &text)
     }
 }
 
