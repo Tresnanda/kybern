@@ -132,6 +132,42 @@ fn a_v2_whole_message_is_one_chunk_marked_whole() {
 }
 
 #[test]
+fn a_whole_message_shows_t3_codes_placeholders_for_what_is_not_text() {
+    let wire = v2();
+    let content = json!([
+        { "type": "text", "text": "Here:" },
+        { "type": "image", "mimeType": "image/png", "data": "AAAA", "uri": "file:///w/shot.png" },
+        { "type": "image", "data": "AAAA", "uri": "data:image/png;base64,AAAA" },
+        { "type": "resource_link", "name": "spec.md", "title": " Spec ", "description": "The plan", "uri": "file:///w/spec.md" },
+        { "type": "resource_link", "name": "", "uri": "" },
+        { "type": "audio", "mimeType": "audio/wav", "data": "AAAA" },
+        { "type": "resource", "resource": { "uri": "file:///w/a.bin", "mimeType": "application/octet-stream", "blob": "AAAA" } },
+        { "type": "resource", "resource": { "uri": "file:///w/a.txt", "text": "inline" } },
+    ]);
+    let whole = wire.incoming(update(json!({ "sessionUpdate": "agent_message", "messageId": "m4", "content": content })));
+    // What T3 Code's `acpContentBlockDisplayText` gives for the same blocks.
+    assert_eq!(
+        whole[0]["params"]["update"]["content"]["text"],
+        "Here:\n[ACP image (image/png): file:///w/shot.png]\n[ACP image (unknown type)]\nSpec: The plan\nfile:///w/spec.md\nresource\n\
+         [ACP audio (audio/wav)]\n[ACP binary resource (application/octet-stream): file:///w/a.bin]\ninline"
+    );
+}
+
+#[test]
+fn a_v1_prompt_answer_keeps_its_usage_in_meta() {
+    let wire = negotiated(json!({ "protocolVersion": 1, "agentInfo": { "name": "glm", "version": "1" }, "agentCapabilities": {} }));
+    let usage = json!({ "totalTokens": 150, "inputTokens": 120, "outputTokens": 30, "cachedReadTokens": 100 });
+    let line = json!({ "jsonrpc": "2.0", "id": 4, "result": { "stopReason": "end_turn", "usage": usage, "_meta": { "x": 1 } } });
+    assert!(may_carry_prompt_usage(&line.to_string()));
+    assert_eq!(
+        wire.incoming(line),
+        [json!({ "jsonrpc": "2.0", "id": 4, "result": { "stopReason": "end_turn", "_meta": { "x": 1, PROMPT_USAGE: usage } } })]
+    );
+    let other = json!({ "jsonrpc": "2.0", "id": 5, "result": { "usage": usage } });
+    assert_eq!(wire.incoming(other.clone()), [other], "only a prompt answer");
+}
+
+#[test]
 fn a_v2_permission_request_names_its_subject_as_the_tool_call() {
     let wire = v2();
     let asked = wire.incoming(json!({ "jsonrpc": "2.0", "id": "p1", "method": "session/request_permission", "params": {
