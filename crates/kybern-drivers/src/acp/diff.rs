@@ -1,6 +1,7 @@
 //! The unified diff a finished tool call's content shows in the diff view (T3 Code's
 //! `acpToolCallDiffPatch`): a V2 patch the wire marked [`wire::DIFF`], or a V1 diff's old and new text
 //! as the patch T3 Code builds with jsdiff's `structuredPatch` and `formatPatch(…, FILE_HEADERS_ONLY)`.
+//! A call with any patch no view can draw ([`wire::UNPREVIEWABLE`]) previews none of its diffs.
 
 use agent_client_protocol::schema::v1::{ContentBlock, ToolCallContent};
 use similar::{Algorithm, DiffOp, TextDiff};
@@ -15,10 +16,16 @@ const MAX_EDITS: usize = 1_000;
 /// How long the line diff may search before settling for a longer answer.
 const DEADLINE: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// The patch the content's diffs make, `None` when there is none to draw.
+/// The patch the content's diffs make, `None` when there is none to draw or one of them is a `snippet`
+/// or `omitted` patch (T3 Code's `acpToolCallDiffUnpreviewable`).
 pub(crate) fn content_diff(content: Option<&Vec<ToolCallContent>>) -> Option<String> {
+    let content = content?;
+    let marked = |item: &ToolCallContent, key: &str| matches!(item, ToolCallContent::Content(c) if c.meta.as_ref().is_some_and(|meta| meta.get(key).is_some()));
+    if content.iter().any(|item| marked(item, wire::UNPREVIEWABLE)) {
+        return None;
+    }
     let mut patches: Vec<(String, Option<String>)> = Vec::new();
-    for item in content? {
+    for item in content {
         match item {
             ToolCallContent::Content(c) if c.meta.as_ref().is_some_and(|meta| meta.get(wire::DIFF).is_some()) => {
                 if let ContentBlock::Text(text) = &c.content {
@@ -206,6 +213,18 @@ mod tests {
         assert_eq!(content_diff(Some(&content)), None);
         let created = v1(json!([{ "type": "diff", "path": "/w/a.txt", "newText": new }]));
         assert!(content_diff(Some(&created)).unwrap().starts_with("--- /dev/null\n+++ /w/a.txt\n@@ -0,0 +1,600 @@\n"));
+    }
+
+    #[test]
+    fn one_snippet_or_omitted_patch_leaves_the_whole_call_unpreviewed() {
+        let drawn = json!({ "type": "content", "content": { "type": "text", "text": "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-x\n+y\n" },
+          "_meta": { wire::DIFF: true } });
+        let unpreviewable =
+            json!({ "type": "content", "content": { "type": "text", "text": "-a\n+b" }, "_meta": { wire::UNPREVIEWABLE: true } });
+        assert!(content_diff(Some(&v1(json!([drawn.clone()])))).is_some());
+        assert_eq!(content_diff(Some(&v1(json!([drawn, unpreviewable.clone()])))), None);
+        let v1_diff = json!({ "type": "diff", "path": "/w/a", "oldText": "a\n", "newText": "b\n" });
+        assert_eq!(content_diff(Some(&v1(json!([unpreviewable, v1_diff])))), None);
     }
 
     #[test]

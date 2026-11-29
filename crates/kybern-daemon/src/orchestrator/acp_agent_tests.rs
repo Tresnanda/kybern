@@ -284,3 +284,27 @@ async fn an_acp_v2_agent_runs_the_recorded_turn_through_the_same_session() {
     let _ = std::fs::remove_dir_all(&cache);
     fixture.orchestrator.shutdown().await;
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_acp_v2_whole_message_after_a_tool_call_replaces_only_its_own_text() {
+    // Text, a tool call, text under another message id, then that message whole: the text before the
+    // tool stays (T3 Code segments by message id; `replaceText` replaces only its own segment). Then a
+    // message that a tool call interrupts, whole after it: it replaces all of its own text, once.
+    let (fixture, echo, cache) = acp_fixture(include_str!("acp_fixtures/text-around-tool-v2.json"), "replay.py");
+    let thread = fixture.orchestrator.create_thread(acp_create(&fixture.project, &echo, PermissionMode::FullAccess)).await.unwrap();
+    acp_turn(&fixture, &thread, "done", false).await;
+    let events = fixture.store.events_for_thread(thread.id).unwrap();
+    let transcript = fixture.store.project_transcript_through(thread.id, events.last().expect("events").seq).unwrap();
+    let answers: Vec<&str> = transcript
+        .iter()
+        .filter_map(|entry| match entry {
+            TranscriptEntry::Assistant { text, .. } if !text.is_empty() => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    // The interrupted message is shown once, split where the tool sits (the shared client folds the same).
+    assert_eq!(answers, ["Checking the README.", "It says: done", "Then ", "the notes."], "{transcript:#?}");
+    let _ = std::fs::remove_dir_all(&cache);
+    fixture.orchestrator.shutdown().await;
+}
