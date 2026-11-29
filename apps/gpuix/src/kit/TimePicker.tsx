@@ -2,12 +2,13 @@
 // 176 px tall with a hairline between, each a column of small buttons (`Button size="sm"`: 28 px, radius 10,
 // `--app-font-size-ui` medium; the chosen value `variant="default"` on `--primary`, the rest `ghost` in the
 // secondary text colour, hover `--color-background-button-secondary-hover`). Opening centres the chosen value in its
-// column, scrolling only that column. Emits "HH:MM". The scrollbars are hidden, as on the desktop.
+// column once it has been laid out, scrolling only that column. Emits "HH:MM". The scrollbars are hidden, as on the desktop.
 import { useGpuixRequired, type PublicInstance, type StyleDesc } from '@gpuix/react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { getAppTypographyScale } from '@/lib/kit/appTypography'
 import { Label, useTheme } from '../ui.tsx'
 import { Button } from './Button.tsx'
+import { observeElementBounds } from '../native/layout.ts'
 
 const HOURS = Array.from({ length: 24 }, (_, i) => i)
 const MINUTES = Array.from({ length: 60 }, (_, i) => i)
@@ -52,9 +53,31 @@ function TimeColumn({ label, values, selected, onSelect, testId }: { label: stri
   const renderer = useGpuixRequired()
   const scroll = useRef<PublicInstance>(null)
   // Centre the chosen value once, when the picker opens (`scrollTop = offsetTop - clientHeight / 2 + itemHeight / 2`; the item's clientHeight excludes its 1px borders).
+  // A scroll sent before the column is laid out and known as a scroller is dropped (KYB-8): wait for its first painted bounds,
+  // then send it until the column reports the offset (a few turns at most, while the popup's first frame settles).
   useLayoutEffect(() => {
-    const top = PAD + selected * (ITEM + GAP) - HEIGHT / 2 + (ITEM - 2) / 2
-    if (scroll.current) renderer.scrollTo?.(scroll.current.id, 0, -Math.max(0, top))
+    const element = scroll.current
+    if (!element) return
+    const top = -Math.max(0, PAD + selected * (ITEM + GAP) - HEIGHT / 2 + (ITEM - 2) / 2)
+    let stop: (() => void) | null = null
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let started = false
+    let tries = 0
+    const landed = () => Math.abs((renderer.getScrollOffset?.(element.id)?.[1] ?? Number.NaN) - top) < 1
+    const send = () => {
+      timer = undefined
+      if (top === 0 || landed()) return
+      renderer.scrollTo?.(element.id, 0, top)
+      if (!landed() && ++tries < 20) timer = setTimeout(send, 16)
+    }
+    const begin = () => { if (started) return; started = true; stop?.(); send() }
+    try {
+      stop = observeElementBounds(renderer, element.id, (event) => { if (event.rect && event.rect.height > 0) begin() })
+    } catch {
+      begin()
+    }
+    if (started) stop?.()
+    return () => { stop?.(); if (timer !== undefined) clearTimeout(timer) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   return (
