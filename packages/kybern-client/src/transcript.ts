@@ -1165,9 +1165,9 @@ export interface TurnGroup {
   visuals?: Extract<Block, { kind: "visual" }>[]
   /** Pages a command asked to open (`browser_open`). Shown under the turn whether or not its work is folded. */
   pages?: Extract<Block, { kind: "browser_open" }>[]
-  /** How many `work` blocks preceded the first visual. A running turn renders its visuals row
-   * there, with the later work below it. Only meaningful while `running`: settlement folds
-   * the work and moves the visuals above the answer. */
+  /** How many `work` blocks preceded the first visual. GPUIX does not use it: it renders a turn's
+   * visuals, apps and pages in one slot after the work, live or settled (`Turn.tsx`), so a card
+   * that waits is at the bottom and never moves; mobile orders live rows by `seq`. */
   visualsAt?: number
   /** Root tool calls that opened an MCP App: each shows as its app, in place of its row in `work`. */
   apps?: Extract<Block, { kind: "tool" }>[]

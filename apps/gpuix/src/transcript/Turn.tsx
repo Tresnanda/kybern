@@ -21,8 +21,8 @@ import { agentItemTool, agentItemWriteResult, parseAgentItemResult, placeItemCar
 import { AgentItemCard } from '../coordinator/AgentItem.tsx'
 // One turn (`Turn` in `views/Transcript.tsx`): the user's bubble, live work
 // under "Working for", or the settled work (delegations visible, the rest
-// folded under "Worked for"), then the answer with its error/stopped lines,
-// the "Edited N files" card and the footer.
+// folded under "Worked for"), then its visuals, MCP apps and page rows, then
+// the answer with its error/stopped lines, the "Edited N files" card and the footer.
 import { SubagentDivider } from '../subagents/Page.tsx'
 import { Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useFindInside, useFindMark, useFindTarget, useOpenForFind } from '../find/mark.ts'
@@ -225,9 +225,6 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
         </div>
       )}
 
-      {group.visuals?.map(block => <VisualCard key={block.id} visual={block.visual} answer={block.answer} threadId={threadId} />)}
-      {group.pages?.map(block => <PageRow key={block.id} threadId={threadId} request={block.request} resolution={block.resolution} />)}
-      {group.apps?.map(block => <McpAppCard key={block.id} block={block} threadId={threadId} />)}
       {running && (
         <div testId="live-work" style={{ display: 'flex', flexDirection: 'column', paddingBottom: 8 }}>
           <WorkingHeader since={group.user?.at ?? group.work[0]?.at ?? ''} lastAt={lastActivityAt(group)} quiet={!hasLiveWork} threadId={threadId} />
@@ -270,6 +267,15 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
           <div style={{ height: 1, marginTop: 4, backgroundColor: t.border }} />
         </div>
       )}
+
+      {/* Visuals, MCP apps and pages a command asked to open: one slot after the work, live or settled. A card that waits
+          on the reader is the newest thing in the turn, right above the composer, and the list's tail follow brings it
+          into view like any new output. The slot is the same child of this row before and after the turn settles (the
+          live work folds above it and the answer rows follow it), so a card never remounts and its page keeps its
+          state: a half-picked option, its scroll and the answer draft. */}
+      {group.visuals?.map(block => <VisualCard key={block.id} visual={block.visual} answer={block.answer} threadId={threadId} />)}
+      {group.pages?.map(block => <PageRow key={block.id} threadId={threadId} request={block.request} resolution={block.resolution} />)}
+      {group.apps?.map(block => <McpAppCard key={block.id} block={block} threadId={threadId} />)}
 
     </div>
   )
