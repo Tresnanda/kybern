@@ -24,7 +24,7 @@
 //! conversation's own database; a backgrounded command outlives its prompt and agy replies by itself
 //! when it ends; a prompt can go silent.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,6 +40,7 @@ use kybern_protocol::*;
 use serde_json::{Value, json};
 use tokio::process::Command;
 
+use super::edit_location::{self, CallState};
 use super::stream::failed;
 use super::{BRIDGE_AUTHORIZATION, BRIDGE_URL, EFFORTS, Scratch, tools};
 use crate::acp::{
@@ -80,7 +81,14 @@ pub(crate) struct AgyAcp {
     prompt: std::sync::Mutex<Option<OpenPrompt>>,
     /// Held text of a prompt that succeeded, for [`AcpFlavor::released_text`].
     released: std::sync::Mutex<String>,
+    /// The workspace: the only place a pre-edit file is read from ([`edit_location`]).
+    cwd: PathBuf,
+    /// Open edit calls as T3 Code keeps them, by session and tool call id ([`AgyAcp::locate_edits`]).
+    edits: std::sync::Mutex<HashMap<String, CallState>>,
 }
+
+/// The most open tool calls whose state [`AgyAcp::locate_edits`] keeps.
+const OPEN_EDITS: usize = 256;
 
 /// What Kybern keeps of an open prompt to tell agy's failures from its answer.
 struct OpenPrompt {
@@ -110,7 +118,7 @@ impl OpenPrompt {
 const FAILURE_TEXT_BYTES: usize = 16_384;
 
 impl AgyAcp {
-    pub(crate) fn new(home: Option<PathBuf>, bridge: Option<&NativeToolBridge>) -> Result<Self> {
+    pub(crate) fn new(home: Option<PathBuf>, bridge: Option<&NativeToolBridge>, cwd: PathBuf) -> Result<Self> {
         let bridge_env = match bridge {
             Some(NativeToolBridge { endpoint: Some(endpoint), authorization: Some(authorization), .. }) => {
                 vec![(BRIDGE_URL, endpoint.clone()), (BRIDGE_AUTHORIZATION, authorization.clone())]
@@ -126,7 +134,65 @@ impl AgyAcp {
             refused: AtomicBool::new(false),
             prompt: std::sync::Mutex::new(None),
             released: std::sync::Mutex::new(String::new()),
+            cwd,
+            edits: std::sync::Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Give an edit's diffs real line numbers (T3 Code's `withAntigravityEditPatches`): agy's
+    /// `replace_file_content` sends bare old/new snippets, which are placed in the file while the edit is
+    /// pending. A diff becomes a located patch, a `snippet` or an `omitted` one ([`edit_location`]),
+    /// carried as the content [`crate::acp::diff::content_diff`] reads. A finished call without content
+    /// gets the diffs an earlier update carried, as T3 Code's merged call state keeps them.
+    fn locate_edits(&self, message: &mut Value) {
+        if message.get("method").and_then(Value::as_str) != Some("session/update") {
+            return;
+        }
+        let session_id = message.pointer("/params/sessionId").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let Some(update) = message.pointer_mut("/params/update") else { return };
+        if !matches!(update.get("sessionUpdate").and_then(Value::as_str), Some("tool_call" | "tool_call_update")) {
+            return;
+        }
+        let Some(id) = update.get("toolCallId").and_then(Value::as_str) else { return };
+        let key = format!("{session_id}\u{0}{id}");
+        let finished = matches!(update.get("status").and_then(Value::as_str), Some("completed" | "failed" | "cancelled"));
+        let mut edits = self.edits.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Only edits are normalized; a call is one from its first notification on.
+        if !edits.contains_key(&key) && update.get("kind").and_then(Value::as_str).map(str::trim) != Some("edit") {
+            return;
+        }
+        if !edits.contains_key(&key)
+            && edits.len() >= OPEN_EDITS
+            && let Some(oldest) = edits.keys().next().cloned()
+        {
+            edits.remove(&oldest);
+        }
+        let cwd = self.cwd.clone();
+        let diffs = edits.entry(key.clone()).or_default().apply(update, &|path| edit_location::read_pre_edit_file(&cwd, path));
+        if finished {
+            edits.remove(&key);
+        }
+        drop(edits);
+        let Some(mut diffs) = diffs else { return };
+        match update.get_mut("content").and_then(Value::as_array_mut) {
+            Some(content) => {
+                let mut diffs = diffs.drain(..);
+                content.retain_mut(|entry| {
+                    if entry.get("type").and_then(Value::as_str) != Some("diff") {
+                        return true;
+                    }
+                    match diffs.next() {
+                        Some(diff) => {
+                            *entry = diff;
+                            true
+                        }
+                        None => false,
+                    }
+                });
+            }
+            None if finished => update["content"] = Value::Array(diffs),
+            None => {}
+        }
     }
 
     fn lock_prompt(&self) -> std::sync::MutexGuard<'_, Option<OpenPrompt>> {
@@ -302,6 +368,7 @@ impl AcpFlavor for AgyAcp {
 
     fn rewrite_incoming(&self, message: &mut Value) -> Option<Value> {
         let before = self.release_before(message);
+        self.locate_edits(message);
         if message.get("method").and_then(Value::as_str) == Some("session/update")
             && message.pointer("/params/update/sessionUpdate").and_then(Value::as_str) == Some("agent_message_chunk")
             && let Some(text) = message.pointer("/params/update/content/text").and_then(Value::as_str)
@@ -609,8 +676,17 @@ fn tool_output(status: Option<&str>, fields: &ToolCallUpdateFields) -> (Value, b
     let mut text = raw.and_then(|raw| raw.get("output")).and_then(Value::as_str).map(str::to_string).unwrap_or_default();
     if text.is_empty() {
         let content = serde_json::to_value(&fields.content).unwrap_or(Value::Null);
-        let texts: Vec<&str> =
-            content.as_array().into_iter().flatten().filter_map(|item| item.pointer("/content/text").and_then(Value::as_str)).collect();
+        // A diff carried as text (`locate_edits`) is the call's diff, not its output.
+        let diff = |item: &Value| {
+            item.get("_meta").is_some_and(|meta| meta.get(acp::wire::DIFF).is_some() || meta.get(acp::wire::UNPREVIEWABLE).is_some())
+        };
+        let texts: Vec<&str> = content
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|item| !diff(item))
+            .filter_map(|item| item.pointer("/content/text").and_then(Value::as_str))
+            .collect();
         text = texts.join("\n");
     }
     if text.is_empty() {
