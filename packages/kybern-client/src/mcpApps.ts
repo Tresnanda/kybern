@@ -19,6 +19,15 @@ const isObject = (value: unknown): value is Obj => typeof value === "object" && 
 
 export type McpAppDisplayMode = "inline" | "fullscreen" | "pip"
 
+/** T3 Code's `PAGE_ACTIVATION_MS`: input elsewhere in the window this recently may be what left the app its activation. */
+export const MCP_APP_PAGE_INPUT_MS = 5_000
+
+/** Whether `ui/request-display-mode` may take the app full screen (T3's `requestDisplayMode`): a press in the app produced the
+ *  request, nothing else in the window had input in the last 5 s, nothing is asking the person, and no other app is full screen. */
+export function mcpAppMayGoFullscreen(state: { pressedInApp: boolean; sincePageInputMs: number; asking: boolean; otherFullscreen: boolean }): boolean {
+  return state.pressedInApp && state.sincePageInputMs >= MCP_APP_PAGE_INPUT_MS && !state.asking && !state.otherFullscreen
+}
+
 export interface McpAppHostContext {
   theme: "light" | "dark"
   styles: { variables: Record<string, string> }

@@ -7,26 +7,24 @@
 // as tall as the app reports (80–2,000 px), and follows the theme through `ui/notifications/host-context-changed`.
 // It is live only while on screen (`liveSlot`), like a row T3's virtualised timeline unmounts; full screen keeps its row
 // mounted. A dialog that asks the person returns the app inline and hides the page so the question stays on top.
-// `ui/request-display-mode` takes it full screen (T3's rules: only from a press in the app, never while the thread or Kybern
-// is asking something, one app at a time): the same live document moves into the full-screen viewer, so it keeps its state.
+// `ui/request-display-mode` takes it full screen (T3's rules: only from a press in the app with no input elsewhere in the
+// window for 5 s, never while the thread or Kybern is asking something, one app at a time): the same live document moves into
+// the full-window view (`McpAppFullscreen.tsx`), so it keeps its state, and comes back inline when focus leaves it.
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
+import { useGpuixRequired } from '@gpuix/react'
 import { DashboardSquare01Icon } from '@hugeicons/core-free-icons'
 import type { Block } from '../../../../packages/kybern-client/src/transcript.ts'
 import type { ThreadId } from '../../../../packages/kybern-client/src/types.ts'
 import {
-  clampMcpAppHeight, makeMcpAppHost, mcpAppAllowAttribute, mcpAppConsent, mcpAppStyleVariables, mcpAppToolResult,
+  clampMcpAppHeight, makeMcpAppHost, mcpAppAllowAttribute, mcpAppConsent, mcpAppMayGoFullscreen, mcpAppStyleVariables, mcpAppToolResult,
   MCP_APP_DEFAULT_HEIGHT, MCP_APP_MAX_HEIGHT, McpAppRefusal, type McpAppAsk, type McpAppDisplayMode, type McpAppHost, type McpAppHostContext,
 } from '../../../../packages/kybern-client/src/mcpApps.ts'
 import { errorMessage } from '../../../../packages/kybern-client/src/problem.ts'
 import { callThread, useApp } from '../state.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { Button } from '../kit/Button.tsx'
-import { IconButton } from '../kit/IconButton.tsx'
-import { Dialog, Tip, useDialogClose } from '../nav/overlay.tsx'
-import { useNativeWindowSize } from '../native/layout-hooks.ts'
+import { sinceUserInput } from '../platform/userInput.ts'
 import { problemSentence } from '../problems/sentence.ts'
-import { T } from './glyphs.ts'
 import { useTranscriptRowLease } from './Window.tsx'
 import { Spinner } from '../kit/Spinner.tsx'
 import { ProblemState } from '../kit/Problem.tsx'
@@ -43,6 +41,7 @@ import { webDocumentEnter } from '../motion/kit.tsx'
 import { hydrateToolOutput } from './store.ts'
 import { claimDoc, docState, dropDoc, listenDoc, liveSlot, markDocReady, mcpDocId, releaseDoc, reloadDoc, subscribeDocs, themeDoc, type DocSource } from './visualDocs.ts'
 import { figureTheme, VisualSlot } from './Visual.tsx'
+import { McpAppFullscreen } from './McpAppFullscreen.tsx'
 import { visualMode } from './visualFallback.ts'
 
 type ToolBlock = Extract<Block, { kind: 'tool' }>
@@ -175,7 +174,10 @@ export const McpAppCard = memo(function McpAppCard({ block, threadId }: { block:
       app, hostVersion: 'kybern', post: message => webHost.sendMcp(id, message), hostContext,
       requestDisplayMode: async mode => {
         const current = live.current.displayMode
-        if (mode === 'fullscreen' && (!pressed.current || live.current.asking || live.current.status === 'awaiting-approval' || (fullscreenApp !== null && fullscreenApp !== id))) return current
+        if (mode === 'fullscreen' && !mcpAppMayGoFullscreen({
+          pressedInApp: pressed.current, sincePageInputMs: sinceUserInput(),
+          asking: live.current.asking || live.current.status === 'awaiting-approval', otherFullscreen: fullscreenApp !== null && fullscreenApp !== id,
+        })) return current
         setDisplayMode(mode)
         return mode
       },
@@ -262,7 +264,9 @@ export const McpAppCard = memo(function McpAppCard({ block, threadId }: { block:
       <Label color={t.textSecondary} size={12} lineHeight={16} weight={500} truncate style={{ flexShrink: 1, minWidth: 0 }}>{app.server}</Label>
       {connected === false && <Label color={t.textTertiary} size={12} lineHeight={16} truncate style={{ flexShrink: 1, minWidth: 0 }}>· View only. Send a message to use the app again.</Label>}
     </div>
-    {fullscreen && <McpAppViewer id={id} server={app.server} shown={shown} onSize={setViewer} onClose={() => setDisplayMode('inline')} />}
+    {fullscreen && <McpAppFullscreen server={app.server} onSize={setViewer} onExit={() => { webHost.releaseFocus(); setDisplayMode('inline') }}>
+      {height => <VisualSlot id={id} height={height} active={owner === 'modal' && shown} />}
+    </McpAppFullscreen>}
     {q && asking && <AlertDialog open onOpenChange={open => { if (!open) answer(false) }} testId="mcp-app-ask">
       <AlertDialogHeader>
         <AlertDialogTitle>{q.title}</AlertDialogTitle>
@@ -275,44 +279,6 @@ export const McpAppCard = memo(function McpAppCard({ block, threadId }: { block:
     </AlertDialog>}
   </div>
 })
-
-/** The app at the window's size: the visuals' full-screen viewer, holding the same live document as the figure. */
-function McpAppViewer({ id, server, shown, onSize, onClose }: { id: string; server: string; shown: boolean; onSize: (size: { width: number; height: number }) => void; onClose: () => void }) {
-  const renderer = useGpuixRequired(), size = useNativeWindowSize()
-  const raw = useDocReady(id)
-  const [box, setBox] = useState<PublicInstance | null>(null)
-  const [height, setHeight] = useState(400)
-  useEffect(() => box ? observeElementBounds(renderer, box.id, e => {
-    const r = e.rect
-    if (!r) return
-    setHeight(h => Math.abs(h - r.height) < 0.5 ? h : r.height)
-    onSize({ width: Math.round(r.width), height: Math.round(r.height) })
-  }) : undefined, [renderer, box])
-  const close = () => { webHost.releaseFocus(); onClose() }
-  return <Dialog testId="mcp-app-viewer" width={Math.min(1280, size.width - 64)} radius={16} onClose={close}>
-    <div style={{ display: 'flex', flexDirection: 'column', height: Math.max(240, size.height - 64) }}>
-      <McpAppViewerHeader id={id} server={server} onClose={close} />
-      <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minHeight: 0, paddingLeft: 24, paddingRight: 24, paddingBottom: 24 }}>
-        <div ref={setBox as never} testId="mcp-app-viewer-page" style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minHeight: 0, position: 'relative' }}>
-          <VisualSlot id={id} height={height} active={raw.startsWith('modal|') && shown} />
-        </div>
-      </div>
-    </div>
-  </Dialog>
-}
-
-function McpAppViewerHeader({ id, server, onClose }: { id: string; server: string; onClose: () => void }) {
-  const t = useTheme()
-  const exit = useDialogClose()
-  // A pointer close plays the dialog's exit; the page, which cannot fade with it, leaves first.
-  const closeWithExit = () => { webHost.hide(id); if (exit) exit(onClose); else onClose() }
-  return <div testId="mcp-app-viewer-header" style={{ display: 'flex', alignItems: 'center', gap: 6, height: 48, flexShrink: 0, paddingLeft: 18, paddingRight: 10 }}>
-    <Icon source={APP} size={14} color={t.textTertiary} />
-    <Label color={t.text} size={13} lineHeight={18} weight={500} truncate style={{ flexShrink: 1, minWidth: 0 }}>{server}</Label>
-    <div style={{ flexGrow: 1 }} />
-    <Tip label="Exit full screen" shortcut={['esc']} side="bottom" size={24}><IconButton testId="mcp-app-viewer-close" size="sm" icon={T.close} label="Exit full screen" onClick={closeWithExit} /></Tip>
-  </div>
-}
 
 function StoppedApp({ server, reason, onShow }: { server: string; reason: Exclude<Stopped, null>; onShow: () => void }) {
   const t = useTheme()
