@@ -132,7 +132,10 @@ mod tests {
         };
         let store = Store::open(&path).unwrap();
         let notes = store.mcp_app_context_for_thread(thread).unwrap();
-        assert_eq!(notes.iter().map(|n| (n.tool_call_id.as_str(), n.text.as_str())).collect::<Vec<_>>(), [("call_a", "count is 4"), ("call_b", "draft")]);
+        assert_eq!(
+            notes.iter().map(|n| (n.tool_call_id.as_str(), n.text.as_str())).collect::<Vec<_>>(),
+            [("call_a", "count is 4"), ("call_b", "draft")]
+        );
         assert_eq!(notes[1].delivered_digest.as_deref(), Some("digest-b"));
         assert_eq!(notes[1].delivered_session.as_deref(), Some("session-1"));
         store.mcp_app_context_set(thread, "call_a", "counter", "show", "  ").unwrap();

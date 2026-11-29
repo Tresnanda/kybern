@@ -213,9 +213,12 @@ fn context_key(tool_call_id: &str) -> String {
     format!("mcp_app_{id}")
 }
 
+/// What a completed turn records as delivered: each note's tool call id and the digest of its text.
+pub(crate) type Delivery = Vec<(String, String)>;
+
 pub(crate) fn context_digest(text: &str) -> String {
-    use sha2::Digest as _;
     use base64::Engine as _;
+    use sha2::Digest as _;
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(text.as_bytes()))
 }
 
@@ -229,12 +232,12 @@ pub(crate) fn provider_context(
     session: Option<&str>,
     claude: bool,
     message: &UserMessage,
-) -> Option<(Vec<ContentPart>, Vec<(String, String)>)> {
+) -> Option<(Vec<ContentPart>, Delivery)> {
     let slash = matches!(message.parts.as_slice(), [ContentPart::Text { text }] if text.starts_with('/'));
     if notes.is_empty() || slash {
         return None;
     }
-    let digests: Vec<(String, String)> = notes.iter().map(|note| (note.tool_call_id.clone(), context_digest(&note.text))).collect();
+    let digests: Delivery = notes.iter().map(|note| (note.tool_call_id.clone(), context_digest(&note.text))).collect();
     let parts: Vec<ContentPart> = notes
         .iter()
         .zip(&digests)
@@ -338,11 +341,15 @@ mod tests {
         let notes = [note("toolu_1", "count is 4", Some(("s1", "count is 4"))), note("toolu/2", "draft", Some(("s1", "older")))];
         let (parts, delivered) = provider_context(&notes, Some("s1"), true, &message).unwrap();
         assert_eq!(parts.len(), 1, "an unchanged note the session has is not sent again");
-        assert!(matches!(&parts[0], ContentPart::Text { text } if text == "<external_mcp_app_toolu_2 updated_at=\"2026-11-29T00:00:00+00:00\">draft</external_mcp_app_toolu_2>"));
+        assert!(
+            matches!(&parts[0], ContentPart::Text { text } if text == "<external_mcp_app_toolu_2 updated_at=\"2026-11-29T00:00:00+00:00\">draft</external_mcp_app_toolu_2>")
+        );
         assert_eq!(delivered.len(), 2, "a completed turn records every note");
         let (parts, _) = provider_context(&notes, Some("s2"), false, &message).unwrap();
         assert_eq!(parts.len(), 2, "another session has none of them");
-        assert!(matches!(&parts[0], ContentPart::Text { text } if text == "<external_mcp_app_toolu_1>count is 4</external_mcp_app_toolu_1>"));
+        assert!(
+            matches!(&parts[0], ContentPart::Text { text } if text == "<external_mcp_app_toolu_1>count is 4</external_mcp_app_toolu_1>")
+        );
         assert!(provider_context(&notes, None, true, &UserMessage::text("/compact")).is_none(), "a slash command carries none");
         assert!(provider_context(&notes[..1], Some("s1"), true, &message).is_none());
     }
