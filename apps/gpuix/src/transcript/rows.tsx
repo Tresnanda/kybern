@@ -29,7 +29,8 @@ import type { LoginRecipe } from '../../../../packages/kybern-client/src/loginRe
 // compact subagent and delegation groups. Labels and icons come from the
 // desktop's own helpers.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { toolLine, toolVisualKind, type ToolVisualKind } from '../../../../packages/kybern-client/src/toolActivity.ts'
+import { toolLine, toolOutputDiff, toolVisualKind, type ToolVisualKind } from '../../../../packages/kybern-client/src/toolActivity.ts'
+import { DiffChunk } from './DiffChunk.tsx'
 import { toolSurface, surfaceHasOutputText, surfaceOutputText, type ToolSurface } from '../../../../packages/kybern-client/src/toolSurface.ts'
 import { hasOutputText, outputText } from '../shared/lib/format.ts'
 import { responseImages } from '../../../../packages/kybern-client/src/responseImages.ts'
@@ -601,11 +602,14 @@ function ToolResult({ block, threadId, surface, item, screenshots }: { block: To
   useEffect(() => {
     if (block.outputOmitted || block.streamOmitted) void hydrateToolOutput(threadId, block)
   }, [threadId, block])
+  // A patch the agent reported is drawn as a diff (T3 Code's tool diff preview).
+  const diff = useMemo(() => (surface || item ? null : toolOutputDiff(block.output)), [surface, item, block.output])
   const out = useMemo(() => {
+    if (diff) return diff
     if (surface) return surfaceOutputText(block.output)
     const text = outputText(block.output, block.stream)
     return item ? agentItemResultText(text) : text
-  }, [surface, item, block.output, block.stream])
+  }, [diff, surface, item, block.output, block.stream])
   const lines = useMemo(() => out.replace(/\n+$/, '').split('\n'), [out])
   // Find in thread: the active match in this result. Past the first lines, the card shows the lines around it instead.
   // A result still loading shows no text, so nothing is marked until the real text is here.
@@ -646,7 +650,7 @@ function ToolResult({ block, threadId, surface, item, screenshots }: { block: To
             minWidth: 0,
           }}
         >
-          <code
+          {diff ? <DiffChunk text={preview} wrap /> : <code
             code={preview}
             path={path}
             language={path ? languageFor(path) : 'text'}
@@ -662,7 +666,7 @@ function ToolResult({ block, threadId, surface, item, screenshots }: { block: To
               color: block.isError ? destructive(t, 0.9) : fg(t, 0.92),
               userSelect: 'text',
             }}
-          />
+          />}
           {all && <TextDetail text={out} title="Tool output" code onClose={() => setAll(false)} />}
           {(hidden > 0 || out.length > TOOL_RESULT_CHAR_LIMIT) && (
             <div

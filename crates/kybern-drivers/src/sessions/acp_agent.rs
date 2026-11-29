@@ -24,7 +24,7 @@ async fn connect(context: &ProbeContext) -> Result<Agent> {
     let bin = launch.resolve_program(context.env.get("PATH").map(String::as_str))?;
     let mut cmd = agent_command(&launch, &bin, &context.env);
     cmd.current_dir(context.cwd.clone().unwrap_or_else(std::env::temp_dir));
-    let mut rpc = ReadRpc::spawn(cmd)?;
+    let mut rpc = ReadRpc::spawn_acp(cmd)?;
     let (init, _) = rpc
         .call(
             "initialize",

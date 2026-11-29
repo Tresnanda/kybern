@@ -185,6 +185,56 @@ fn cursor_replay_coalesces_chunks_and_finishes_tools() {
     );
 }
 
+/// A Cursor `acp` that speaks V2 when it is offered: logs what it reads, lists one session and replays it.
+#[cfg(unix)]
+const FAKE_CURSOR_V2: &str = r#"#!/usr/bin/env python3
+import json, os, sys
+log = open(os.path.join(os.path.dirname(sys.argv[0]), "received.jsonl"), "a")
+def send(message):
+    message["jsonrpc"] = "2.0"
+    sys.stdout.write(json.dumps(message) + "\n"); sys.stdout.flush()
+def update(update):
+    send({"method": "session/update", "params": {"sessionId": "c1", "update": update}})
+for line in sys.stdin:
+    log.write(line); log.flush()
+    msg = json.loads(line)
+    method, mid, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
+    if method == "initialize":
+        if params.get("protocolVersion") == 2 and "info" in params:
+            send({"id": mid, "result": {"protocolVersion": 2, "info": {"name": "cursor", "version": "1"}, "capabilities": {"session": {}}}})
+        else:
+            send({"id": mid, "error": {"code": -32602, "message": "V2 only"}})
+    elif method == "session/list":
+        send({"id": mid, "result": {"sessions": [{"sessionId": "c1", "cwd": "/w", "title": "Fix it", "updatedAt": "2026-11-01T00:00:00Z"}]}})
+    elif method == "auth/login":
+        send({"id": mid, "result": {}})
+    elif method == "session/resume":
+        update({"sessionUpdate": "user_message_chunk", "messageId": "u1", "content": {"type": "text", "text": "Fix it"}})
+        update({"sessionUpdate": "agent_message_chunk", "messageId": "a1", "content": {"type": "text", "text": "Fixi"}})
+        update({"sessionUpdate": "agent_message", "messageId": "a1", "content": [{"type": "text", "text": "Fixed."}]})
+        send({"id": mid, "result": {}})
+    elif mid is not None:
+        send({"id": mid, "error": {"code": -32601, "message": "unknown " + str(method)}})
+"#;
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_cursor_acp_reader_negotiates_v2_like_a_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let binary = temp.path().join("cursor-agent");
+    kybern_protocol::process::write_executable(&binary, FAKE_CURSOR_V2).unwrap();
+    let context = ProbeContext { binary: Some(binary), cwd: None, env: Default::default() };
+    let listed = cursor_acp::list(&context, None, "").await.unwrap();
+    assert_eq!(listed.sessions.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["c1"]);
+    let history = cursor_acp::read(&context, "c1").await.unwrap();
+    assert_eq!(users(&history), ["Fix it"]);
+    assert_eq!(answers(&history), ["Fixed."], "the whole message replaced what was streamed");
+    let received = std::fs::read_to_string(temp.path().join("received.jsonl")).unwrap();
+    let methods: Vec<String> =
+        received.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()?["method"].as_str().map(str::to_owned)).collect();
+    assert!(methods.contains(&"auth/login".to_owned()) && methods.contains(&"session/resume".to_owned()), "{methods:?}");
+}
+
 #[test]
 fn unfinished_native_tools_are_interrupted_instead_of_restarted() {
     let mut history = History::default();

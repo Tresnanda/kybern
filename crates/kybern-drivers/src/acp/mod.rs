@@ -516,11 +516,24 @@ struct Connection<F> {
     stderr_closed: tokio::sync::watch::Sender<bool>,
 }
 
-/// Synthetic message ids: one per contiguous run of agent chunks.
+/// Synthetic message ids: one per contiguous run of agent chunks. On V2 a run also ends where the
+/// agent's own message id changes (T3 Code's `appendText`), and it keeps what it streamed, so a whole
+/// message can replace it (T3 Code's `replaceText`).
 #[derive(Default)]
 struct MessageIds {
     count: u64,
     open: bool,
+    /// The agent's message ids of the open run's text and reasoning.
+    sources: [Option<String>; 2],
+    /// The open run's text and reasoning.
+    streamed: [String; 2],
+}
+
+/// What a chunk carries: the message's text or its reasoning.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Part {
+    Text = 0,
+    Thinking = 1,
 }
 
 impl MessageIds {
@@ -528,9 +541,88 @@ impl MessageIds {
         if !self.open {
             self.count += 1;
             self.open = true;
+            self.sources = Default::default();
+            self.streamed = Default::default();
         }
         format!("m{}", self.count)
     }
+
+    /// The run a chunk of `part` belongs to, with `delta` added. `source` is the agent's message id
+    /// (V2 only): another one than the run's starts a new run.
+    fn chunk(&mut self, part: Part, source: Option<&str>, delta: &str) -> String {
+        let slot = part as usize;
+        if let (Some(source), Some(open)) = (source, &self.sources[slot])
+            && source != open
+        {
+            self.open = false;
+        }
+        let id = self.current();
+        if let Some(source) = source {
+            self.sources[slot] = Some(source.to_owned());
+        }
+        self.streamed[slot].push_str(delta);
+        id
+    }
+
+    /// A whole message of `part`: it completes the open run it streamed into, replacing that part's
+    /// text; any other is a new run holding it.
+    fn whole(&mut self, part: Part, source: Option<&str>, text: String) -> DriverEvent {
+        let slot = part as usize;
+        if self.open && source.is_some() && self.sources[slot].as_deref() == source {
+            self.open = false;
+            self.streamed[slot] = text;
+            let [streamed, thinking] = std::mem::take(&mut self.streamed);
+            let thinking = (!thinking.is_empty()).then_some(thinking);
+            return DriverEvent::MessageCompleted {
+                message_id: format!("m{}", self.count),
+                origin: EventOrigin::Root,
+                text: streamed,
+                thinking,
+            };
+        }
+        self.open = false;
+        let message_id = self.chunk(part, source, &text);
+        match part {
+            Part::Text => DriverEvent::TextDelta { message_id, origin: EventOrigin::Root, delta: text },
+            Part::Thinking => DriverEvent::ThinkingDelta { message_id, origin: EventOrigin::Root, delta: text },
+        }
+    }
+}
+
+/// A prompt's own token usage as the turn's (T3 Code's `acpPerTurnPromptUsage`). ACP's `inputTokens`
+/// counts the cache read and written, which Kybern keeps apart; each count is clamped to what holds it.
+pub(crate) fn per_turn_usage(usage: Option<&Value>) -> Usage {
+    let Some(usage) = usage else { return Usage::default() };
+    let number = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let input = number("inputTokens");
+    let read = number("cachedReadTokens").min(input);
+    let write = number("cachedWriteTokens").min(input - read);
+    Usage { input_tokens: input - read - write, output_tokens: number("outputTokens"), cache_read_tokens: read, cache_write_tokens: write }
+}
+
+/// A chunk's agent message id on V2, and whether it is the whole message ([`wire::WHOLE_MESSAGE`]).
+fn chunk_source(chunk: &agent_client_protocol::schema::v1::ContentChunk, v2: bool) -> (Option<String>, bool) {
+    if !v2 {
+        return (None, false);
+    }
+    let whole = chunk.meta.as_ref().and_then(|meta| meta.get(wire::WHOLE_MESSAGE)).and_then(Value::as_bool) == Some(true);
+    (chunk.message_id.as_ref().map(|id| id.to_string()), whole)
+}
+
+/// The unified diff a finished V2 tool call's content carries ([`wire::DIFF`]), for the diff view.
+fn content_diff(content: Option<&Vec<agent_client_protocol::schema::v1::ToolCallContent>>) -> Option<String> {
+    use agent_client_protocol::schema::v1::ToolCallContent;
+    let patches: Vec<&str> = content?
+        .iter()
+        .filter_map(|item| match item {
+            ToolCallContent::Content(c) if c.meta.as_ref().is_some_and(|meta| meta.get(wire::DIFF).is_some()) => match &c.content {
+                ContentBlock::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    (!patches.is_empty()).then(|| patches.join("\n"))
 }
 
 /// What `session/prompt`'s wait can do to the agent: cancel, and steer by sending the next prompt.
@@ -796,9 +888,17 @@ impl<F: AcpFlavor> Connection<F> {
         let (completions_tx, mut completions) = mpsc::unbounded_channel::<F::Completion>();
 
         let on_update = {
-            let (flavor, shared, events, messages, loading, last_replay) =
-                (flavor.clone(), shared.clone(), shared.events.clone(), messages.clone(), loading.clone(), last_replay.clone());
+            let (flavor, shared, events, messages, loading, last_replay, wire) = (
+                flavor.clone(),
+                shared.clone(),
+                shared.events.clone(),
+                messages.clone(),
+                loading.clone(),
+                last_replay.clone(),
+                wire.clone(),
+            );
             async move |n: SessionNotification, _cx| {
+                let v2 = wire.generation() == Some(wire::Generation::V2);
                 // The agent's config options are its state, whenever they change.
                 if let SessionUpdate::ConfigOptionUpdate(update) = &n.update {
                     shared.lock_config().options = update.config_options.clone();
@@ -853,21 +953,27 @@ impl<F: AcpFlavor> Connection<F> {
                                 DriverEvent::ImageReceived { id: uuid::Uuid::new_v4().to_string(), origin: EventOrigin::Root, source };
                             let _ = events.send(image).await;
                         }
+                        let (source, whole) = chunk_source(&c, v2);
                         match c.content {
+                            ContentBlock::Text(t) if whole => Some(messages.lock().await.whole(Part::Text, source.as_deref(), t.text)),
                             ContentBlock::Text(t) => {
-                                let message_id = messages.lock().await.current();
+                                let message_id = messages.lock().await.chunk(Part::Text, source.as_deref(), &t.text);
                                 Some(DriverEvent::TextDelta { message_id, origin: EventOrigin::Root, delta: t.text })
                             }
                             _ => None,
                         }
                     }
-                    SessionUpdate::AgentThoughtChunk(c) => match c.content {
-                        ContentBlock::Text(t) => {
-                            let message_id = messages.lock().await.current();
-                            Some(DriverEvent::ThinkingDelta { message_id, origin: EventOrigin::Root, delta: t.text })
+                    SessionUpdate::AgentThoughtChunk(c) => {
+                        let (source, whole) = chunk_source(&c, v2);
+                        match c.content {
+                            ContentBlock::Text(t) if whole => Some(messages.lock().await.whole(Part::Thinking, source.as_deref(), t.text)),
+                            ContentBlock::Text(t) => {
+                                let message_id = messages.lock().await.chunk(Part::Thinking, source.as_deref(), &t.text);
+                                Some(DriverEvent::ThinkingDelta { message_id, origin: EventOrigin::Root, delta: t.text })
+                            }
+                            _ => None,
                         }
-                        _ => None,
-                    },
+                    }
                     SessionUpdate::ToolCall(tc) => {
                         // A tool call ends the current assistant message run.
                         messages.lock().await.open = false;
@@ -877,7 +983,11 @@ impl<F: AcpFlavor> Connection<F> {
                     SessionUpdate::ToolCallUpdate(u) => {
                         let status = u.fields.status.map(|s| format!("{s:?}").to_lowercase());
                         if matches!(status.as_deref(), Some("completed") | Some("failed")) {
-                            let (output, is_error) = flavor.tool_output(status.as_deref(), u.fields);
+                            let diff = content_diff(u.fields.content.as_ref());
+                            let (mut output, is_error) = flavor.tool_output(status.as_deref(), u.fields);
+                            if let (Some(diff), Some(object)) = (diff, output.as_object_mut()) {
+                                object.entry("diff").or_insert(Value::String(diff));
+                            }
                             Some(DriverEvent::ToolCompleted { tool_call_id: u.tool_call_id.to_string(), output, is_error })
                         } else {
                             None

@@ -69,8 +69,9 @@ fn a_v2_prompt_ends_when_the_session_goes_idle() {
     wire.outgoing(json!({ "jsonrpc": "2.0", "id": 5, "method": "session/prompt", "params": { "sessionId": "s", "prompt": [] } }));
     assert!(wire.incoming(json!({ "jsonrpc": "2.0", "id": 5, "result": {} })).is_empty(), "accepted is not the end");
     assert!(wire.incoming(update(json!({ "sessionUpdate": "state_update", "state": "running" }))).is_empty());
-    let end = wire.incoming(update(json!({ "sessionUpdate": "state_update", "state": "idle", "stopReason": "cancelled" })));
-    assert_eq!(end, [json!({ "jsonrpc": "2.0", "id": 5, "result": { "stopReason": "cancelled" } })]);
+    let usage = json!({ "totalTokens": 12, "inputTokens": 9, "outputTokens": 3 });
+    let end = wire.incoming(update(json!({ "sessionUpdate": "state_update", "state": "idle", "stopReason": "cancelled", "usage": usage })));
+    assert_eq!(end, [json!({ "jsonrpc": "2.0", "id": 5, "result": { "stopReason": "cancelled", "_meta": { PROMPT_USAGE: usage } } })]);
 
     // `idle` before the acknowledgement: the prompt still ends once, and the late acknowledgement is dropped.
     wire.outgoing(json!({ "jsonrpc": "2.0", "id": 6, "method": "session/prompt", "params": { "sessionId": "s", "prompt": [] } }));
@@ -94,13 +95,21 @@ fn a_v2_tool_call_starts_at_its_first_update_and_ends_with_its_streamed_content(
     assert_eq!(start[0]["params"]["update"]["title"], "Read a");
     let chunk = json!({ "type": "content", "content": { "type": "text", "text": "line" } });
     assert!(wire.incoming(update(json!({ "sessionUpdate": "tool_call_content_chunk", "toolCallId": "t", "content": chunk }))).is_empty());
-    let diff = json!({ "type": "diff", "changes": [{ "operation": "modify", "path": "/w/a" }], "patch": { "format": "unified", "text": "@@ -1 +1 @@" } });
+    // One file's bare hunks gain the Git headers that name it (T3 Code's `acpToolCallDiffPatch`).
+    let diff = json!({ "type": "diff", "changes": [{ "operation": "modify", "path": "/w/a" }], "patch": { "format": "git_patch", "text": "@@ -1 +1 @@\n-a\n+b" } });
     wire.incoming(update(json!({ "sessionUpdate": "tool_call_content_chunk", "toolCallId": "t", "content": diff })));
+    let snippet = json!({ "type": "diff", "changes": [], "patch": { "format": "snippet", "text": "-a\n+b" } });
+    wire.incoming(update(json!({ "sessionUpdate": "tool_call_content_chunk", "toolCallId": "t", "content": snippet })));
     let done = wire.incoming(update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t", "status": "completed" })));
     let done = &done[0]["params"]["update"];
     assert_eq!(done["sessionUpdate"], "tool_call_update");
     assert_eq!(done["content"][0], chunk);
-    assert_eq!(done["content"][1]["content"]["text"], "@@ -1 +1 @@", "a diff's patch shows as text");
+    assert_eq!(
+        done["content"][1]["content"]["text"],
+        "diff --git \"a//w/a\" \"b//w/a\"\n--- \"a//w/a\"\n+++ \"b//w/a\"\n@@ -1 +1 @@\n-a\n+b"
+    );
+    assert_eq!(done["content"][1]["_meta"][DIFF], true, "drawn as a diff");
+    assert!(done["content"][2]["_meta"].is_null(), "a snippet has no line to draw from: text, as T3 Code shows no preview");
 
     // A call first seen already finished starts and ends.
     let both =
@@ -110,16 +119,16 @@ fn a_v2_tool_call_starts_at_its_first_update_and_ends_with_its_streamed_content(
 }
 
 #[test]
-fn a_v2_whole_message_shows_only_when_it_was_not_streamed() {
+fn a_v2_whole_message_is_one_chunk_marked_whole() {
     let wire = v2();
     let text = |t: &str| json!({ "type": "text", "text": t });
-    wire.incoming(update(json!({ "sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": text("hi") })));
-    assert!(wire.incoming(update(json!({ "sessionUpdate": "agent_message", "messageId": "m1", "content": [text("hi")] }))).is_empty());
-    let whole = wire.incoming(update(json!({ "sessionUpdate": "agent_message", "messageId": "m2", "content": [text("whole")] })));
+    let whole =
+        wire.incoming(update(json!({ "sessionUpdate": "agent_message", "messageId": "m2", "content": [text("one"), text("two")] })));
     assert_eq!(
         whole[0]["params"]["update"],
-        json!({ "sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": text("whole") })
+        json!({ "sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": text("one\ntwo"), "_meta": { WHOLE_MESSAGE: true } })
     );
+    assert!(wire.incoming(update(json!({ "sessionUpdate": "agent_message", "messageId": "m3" }))).is_empty(), "no content changes nothing");
 }
 
 #[test]
