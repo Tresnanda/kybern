@@ -67,6 +67,9 @@ Known gaps: a disabled `TextField` shows the ink edge only (the spec's 45° hatc
 - `Avatar` (`login`, `url?`, `size` 16): GitHub's picture when there is one, else the first letter on a hue taken from the login. The picture is fetched once
   per url into the image cache (`transcript/imageFiles.ts`) and painted from that file; only `https` urls, and GitHub's CDN is asked for twice the slot.
   A failed fetch keeps the letter for the session. 1 px white edge at 10%.
+- `AgentTile` (`name`, `svg?`, `kind?`, `size` 40): an agent's logo on an app-icon tile (radius 26%, lit from the top, hairline edge). `kind` paints
+  a built-in harness's `ProviderMark`; `svg` a registry agent's monochrome logo (`settings/acpIcons.ts`, fetched and checked by the daemon's
+  `acp.registry.icons`) in the theme's ink; with neither, the first letter on the name's hue. A logo that arrives later swaps in without moving anything.
 - `StatusChip` (`tone`, `icon?`, `lead?`, `dot?`, children): the tone at ~11% behind a 14 px glyph (or a 7 px label dot, or a ready-made `lead` mark such as a `ProviderMark`) and the label in normal ink; 22 high, radius 6. Machine cards use it neutral for specs and harnesses. `LabelDot` is that dot on its own (the Issues list rows use it): it sits on the label's x-height centre, not the line box's middle (`xCentreNudge` in `platform/fonts.ts`), `LABEL_DOT_GAP` from the name.
 - `Card` (`tone?`): radius 13, padding 14, 10 between parts. A tone tints it (7% fill, 17% edge); without one it is the neutral card (`cardEdge`).
 - `InspectorGroup` / `InspectorRow` / `SectionHeader`: hairline-separated groups of a 76 px label column and its values, as `tasks/TaskDetail.tsx` does inline.
@@ -109,7 +112,7 @@ does not close it, →, Enter and Space open it and light the first item, ← / 
 ## Dialogs and sheets (`AlertDialog.tsx`, `Sheet.tsx`)
 
 `AlertDialog` (props `open`/`defaultOpen`/`onOpenChange`, `width` 512, `testId`) with `AlertDialogHeader`, `AlertDialogTitle`,
-`AlertDialogDescription`, `AlertDialogFooter` (`variant: 'default' | 'bare'`), `AlertDialogClose` (`variant` outline, `onClick`).
+`AlertDialogDescription`, `AlertDialogFooter` (`variant: 'default' | 'bare'`), `AlertDialogClose` (`variant` outline, `onClick`, `block` to share the footer's width).
 `Sheet` (`side` right/left/top/bottom, `variant`, `showCloseButton`, `dismissible`, `width` 448) with `SheetHeader`, `SheetTitle`,
 `SheetDescription`, `SheetPanel`, `SheetFooter`, `SheetClose`. The alert card fades and scales from 0.98; the sheet fades and slides
 32px; both take 200 ms in and out. `ModalLayer` runs them as paint-only `paintTransform`s on the layer's content (the anchored

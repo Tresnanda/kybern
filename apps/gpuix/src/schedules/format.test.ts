@@ -1,8 +1,8 @@
-// The schedule editor's sentence and the list's line: they name the machine, say what happens when it can't run, and keep the
+// The schedule editor's summary, countdown and day caption, and the list's line: they name the machine, say what happens when it can't run, and keep the
 // When choice that was picked.
 import { describe, expect, test } from 'bun:test'
 import type { Schedule, ScheduleDraft } from '../../../../packages/kybern-client/src/types.ts'
-import { clockLabel, listLine, presetOf, summarySentence, timingPhrase } from './format.ts'
+import { clockLabel, countdown, daysCaption, listLine, presetOf, summaryParts, timingPhrase } from './format.ts'
 
 // The clock follows the locale the suite runs in ("9:00 AM" or "09:00"), so expected times come from the same formatter.
 const nine = clockLabel('09:00')
@@ -13,26 +13,46 @@ const tomorrowNine = new Date(2026, 10, 30, 9, 0).toISOString()
 const weekdays: ScheduleDraft['timing'] = { kind: 'weekly', days: [1, 2, 3, 4, 5], time: '09:00' }
 const draft = (patch: Partial<ScheduleDraft> = {}) => ({ timing: weekdays, machine: { kind: 'home' }, missed: 'skip', enabled: true, ...patch }) as ScheduleDraft
 
-describe('summarySentence', () => {
-  test('names the machine, the next run, and what an offline machine means', () => {
+describe('summaryParts', () => {
+  test('the headline is the next run; the detail names the machine and what an offline machine means', () => {
     const fedora = draft({ machine: { kind: 'fixed', machine_id: 'm1', name: 'fedora' } })
-    expect(summarySentence({ draft: fedora, machine: 'fedora', next: tomorrowNine, now })).toBe(`Runs every weekday at ${nine} on fedora. Next run: tomorrow at ${nine}. If fedora is offline then, that run is skipped.`)
+    expect(summaryParts({ draft: fedora, machine: 'fedora', next: tomorrowNine, now })).toEqual({
+      headline: `Next run tomorrow at ${nine}`,
+      detail: 'Every weekday on fedora. If fedora is offline then, that run is skipped.',
+      next: tomorrowNine,
+    })
   })
-  test('this computer follows the missed-run rule', () => {
-    expect(summarySentence({ draft: draft({ missed: 'run_once' }), machine: 'this computer', next: tomorrowNine, creating: true, now })).toContain('First run: tomorrow')
-    expect(summarySentence({ draft: draft({ missed: 'run_once' }), machine: 'this computer', now })).toContain('it runs once when it’s back')
-    expect(summarySentence({ draft: draft(), machine: 'this computer', now })).toContain('that run is skipped')
+  test('this computer follows the missed-run rule; a new schedule says "First run"', () => {
+    expect(summaryParts({ draft: draft({ missed: 'run_once' }), machine: 'this computer', next: tomorrowNine, creating: true, now }).headline).toBe(`First run tomorrow at ${nine}`)
+    expect(summaryParts({ draft: draft({ missed: 'run_once' }), machine: 'this computer', next: tomorrowNine, now }).detail).toContain('it runs once when it’s back')
+    expect(summaryParts({ draft: draft(), machine: 'this computer', next: tomorrowNine, now }).detail).toContain('that run is skipped')
   })
-  test('any computer says which goes first; paused says so first', () => {
-    expect(summarySentence({ draft: draft({ machine: { kind: 'any' } }), machine: 'this computer', projectName: 'acme-web', now })).toContain('on any computer that’s online. This computer goes first, else another online computer that has acme-web.')
-    expect(summarySentence({ draft: draft({ enabled: false }), machine: 'this computer', next: tomorrowNine, now })).toMatch(/^Paused\. Once resumed, it runs every weekday/)
+  test('any computer says which goes first; paused says so in the headline', () => {
+    expect(summaryParts({ draft: draft({ machine: { kind: 'any' } }), machine: 'this computer', projectName: 'acme-web', next: tomorrowNine, now }).detail).toBe('Every weekday on any computer that’s online. This computer goes first, else another online computer that has acme-web.')
+    expect(summaryParts({ draft: draft({ enabled: false }), machine: 'this computer', next: tomorrowNine, now })).toEqual({ headline: 'Paused', detail: `Once resumed, it runs every weekday at ${nine} on this computer.`, next: null })
   })
-  test('a one-time schedule says its date once', () => {
-    const once = draft({ timing: { kind: 'once', at: tomorrowNine } })
-    const sentence = summarySentence({ draft: once, machine: 'this computer', next: tomorrowNine, now })
-    expect(sentence).toContain(`at ${nine} on this computer.`)
-    expect(sentence.match(new RegExp(nine.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'))).toHaveLength(1)
-    expect(sentence).not.toContain('Next run')
+  test('a one-time schedule says its time once', () => {
+    const parts = summaryParts({ draft: draft({ timing: { kind: 'once', at: tomorrowNine } }), machine: 'this computer', next: tomorrowNine, now })
+    expect(parts.headline).toBe(`Next run tomorrow at ${nine}`)
+    expect(parts.detail).not.toContain(nine)
+  })
+})
+
+describe('countdown and days', () => {
+  test('the countdown rounds to what a glance needs', () => {
+    const at = (minutes: number) => new Date(now.getTime() + minutes * 60_000).toISOString()
+    expect(countdown(at(0.4), now)).toBe('now')
+    expect(countdown(at(5), now)).toBe('in 5 min')
+    expect(countdown(at(192), now)).toBe('in 3 h 12 min')
+    expect(countdown(at(14 * 60 + 20), now)).toBe('in 14 h')
+    expect(countdown(at(3 * 1440), now)).toBe('in 3 days')
+  })
+  test('the caption under the day pills names the pattern', () => {
+    expect(daysCaption([1, 2, 3, 4, 5])).toBe('Every weekday')
+    expect(daysCaption([0, 1, 2, 3, 4, 5, 6])).toBe('Every day')
+    expect(daysCaption([6, 0])).toBe('Every weekend')
+    expect(daysCaption([5, 1])).toBe('Mondays and Fridays')
+    expect(daysCaption([])).toBe('Pick at least one day')
   })
 })
 

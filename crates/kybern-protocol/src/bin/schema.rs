@@ -252,6 +252,7 @@ fn main() {
     method::<CursorStatusGet>(&mut methods);
     method::<CursorSetup>(&mut methods);
     method::<AcpRegistryListMethod>(&mut methods);
+    method::<AcpRegistryIconsMethod>(&mut methods);
     method::<AcpAgentsListMethod>(&mut methods);
     method::<AcpAgentsInstall>(&mut methods);
     method::<AcpAgentsAddLocal>(&mut methods);
