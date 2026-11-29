@@ -119,7 +119,7 @@ export function timingShort(timing: ScheduleTiming): string {
 
 /** What the list row says under the name: a problem or a pause first, else how often (and where, when it isn't here). */
 export function listLine(schedule: Schedule, machineName?: string): { text: string; tone: 'normal' | 'muted' | 'danger' } {
-  if (schedule.last_run?.outcome === 'failed') return { text: 'Last run didn’t start', tone: 'danger' }
+  if (schedule.last_run?.outcome === 'failed') return { text: schedule.last_run.thread_id ? 'Last run failed' : 'Last run didn’t start', tone: 'danger' }
   if (!schedule.enabled) return { text: 'Paused', tone: 'muted' }
   if (schedule.timing.kind === 'once' && !schedule.next_run_at) return { text: 'Done', tone: 'muted' }
   const where = schedule.machine.kind === 'fixed' ? (machineName ?? schedule.machine.name) : schedule.machine.kind === 'any' ? 'any computer' : ''
@@ -173,6 +173,6 @@ export function outcomeLabel(run: ScheduleRun): string {
     case 'skipped':
       return 'Skipped' + missed
     case 'failed':
-      return 'Didn’t start'
+      return run.thread_id ? 'Failed' : 'Didn’t start'
   }
 }

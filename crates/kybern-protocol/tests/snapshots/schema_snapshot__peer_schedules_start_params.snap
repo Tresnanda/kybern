@@ -107,6 +107,10 @@ expression: schema_for!(PeerSchedulesStartParams)
             "null"
           ],
           "format": "uuid"
+        },
+        "fresh_session": {
+          "description": "Start the continued thread's run in a new agent session (`threads.session.clear` first). Sent only to a\nmachine that lists `schedules.fresh_session.v1`.",
+          "type": "boolean"
         }
       },
       "required": [

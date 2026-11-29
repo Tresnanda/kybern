@@ -346,6 +346,11 @@ expression: schema_for!(Schedule)
           "description": "Every run starts its own thread.",
           "type": "string",
           "const": "new_each"
+        },
+        {
+          "description": "Every run is a message in one kept thread, in a new agent session: the thread shows a \"New session\"\ndivider before it, and the agent starts without the earlier runs' context (T3 Code's `fresh_session`).",
+          "type": "string",
+          "const": "fresh_session"
         }
       ]
     },
@@ -452,12 +457,12 @@ expression: schema_for!(Schedule)
     "ScheduleRunOutcome": {
       "oneOf": [
         {
-          "description": "Claimed and being started; a daemon that restarts here finishes starting it.",
+          "description": "Claimed and being started. A daemon that stops here marks it failed when it is back (T3 Code's rule).",
           "type": "string",
           "const": "starting"
         },
         {
-          "description": "The thread got the prompt.",
+          "description": "The thread got the prompt (or queued it behind the turn in progress).",
           "type": "string",
           "const": "started"
         },
@@ -467,7 +472,7 @@ expression: schema_for!(Schedule)
           "const": "skipped"
         },
         {
-          "description": "Starting it failed; `reason` says why.",
+          "description": "It did not start, or its turn failed or was stopped; `reason` says why.",
           "type": "string",
           "const": "failed"
         }

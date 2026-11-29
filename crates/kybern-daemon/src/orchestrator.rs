@@ -1570,6 +1570,9 @@ impl Orchestrator {
             self.track_task_run(&ev);
         }
         drop(task_order);
+        if matches!(ev.payload, EventPayload::TurnStarted { .. } | EventPayload::TurnCompleted { .. } | EventPayload::TurnFailed { .. }) {
+            self.schedule_track_turn(&ev);
+        }
         Ok(ev)
     }
 
@@ -3122,6 +3125,7 @@ impl Orchestrator {
                 waiting |= matches!(thread.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval);
                 continue;
             }
+            self.schedule_before_queued_send(thread.id, queued.id).await;
             if let Err(error) = self.send_with_id(thread.id, queued.id, queued.message, true, false).await {
                 tracing::debug!(%error, "queue changed before dispatch");
             }

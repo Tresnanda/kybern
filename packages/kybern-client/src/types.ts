@@ -2695,7 +2695,7 @@ export type ScheduleMachine =
   /** Any online machine with the project, the home machine first. */
   | { kind: "any" };
 
-export type ScheduleThreadPolicy = "continue" | "new_each";
+export type ScheduleThreadPolicy = "continue" | "new_each" | "fresh_session";
 export type ScheduleMissed = "run_once" | "skip";
 
 export interface ScheduleDraft {
