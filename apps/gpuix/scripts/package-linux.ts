@@ -60,6 +60,11 @@ rmSync(work, { recursive: true, force: true })
 mkdirSync(work, { recursive: true })
 const run = (command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) =>
   execFileSync(command, args, { stdio: 'inherit', ...options })
+// Every folder copy keeps symlinks as written. Without verbatimSymlinks, cpSync rewrites a relative link
+// (WPE's libWPEWebKit-2.0.so.1 -> libWPEWebKit-2.0.so.1.11.5) as the absolute path of its source on the build
+// machine, which dangles on every other machine (KYB-9). packaging/check-linux-links.sh guards the packages.
+const copyTree = (source: string, target: string, filter?: (source: string) => boolean) =>
+  cpSync(source, target, { recursive: true, verbatimSymlinks: true, filter })
 const tool = (name: string) => { try { return execFileSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).trim() || null } catch { return null } }
 
 // The app folder every format installs.
@@ -80,8 +85,8 @@ if (webView) {
   requireArch(companion)
   requireArch(path.join(wpe, 'lib/libWPEWebKit-2.0.so.1'))
   cpSync(companion, path.join(resources, 'libkybern-webview.so'))
-  cpSync(path.join(wpe, 'lib'), path.join(resources, 'wpe/lib'), { recursive: true, filter: source => !source.includes(`${path.sep}pkgconfig`) })
-  cpSync(path.join(wpe, 'share/licenses'), path.join(resources, 'wpe/licenses'), { recursive: true })
+  copyTree(path.join(wpe, 'lib'), path.join(resources, 'wpe/lib'), source => !source.includes(`${path.sep}pkgconfig`))
+  copyTree(path.join(wpe, 'share/licenses'), path.join(resources, 'wpe/licenses'))
   cpSync(path.join(wpe, 'SOURCES.txt'), path.join(resources, 'wpe/SOURCES.txt'))
 } else if (process.env.KYBERN_REQUIRE_WEBVIEW === '1') {
   throw Error(`Build the web view first (native/wpe/build-wpe.sh, then bun native/build-webview.ts): ${companion}`)
@@ -90,8 +95,8 @@ if (webView) {
 }
 // Mermaid ships for parity with macOS; off macOS it needs the web view that WP4/WP10 brings (diagrams show as text).
 cpSync(path.join(root, 'node_modules/mermaid/dist/mermaid.min.js'), path.join(resources, 'mermaid.min.js'))
-cpSync(path.join(root, 'src/assets/fonts'), path.join(resources, 'src/assets/fonts'), { recursive: true })
-cpSync(path.join(root, 'src/assets/providers'), path.join(resources, 'src/assets/providers'), { recursive: true })
+copyTree(path.join(root, 'src/assets/fonts'), path.join(resources, 'src/assets/fonts'))
+copyTree(path.join(root, 'src/assets/providers'), path.join(resources, 'src/assets/providers'))
 cpSync(path.join(root, 'src/assets/release-artwork.jpg'), path.join(resources, 'src/assets/release-artwork.jpg'))
 cpSync(path.join(root, 'src/assets/release-artwork-card.jpg'), path.join(resources, 'src/assets/release-artwork-card.jpg'))
 cpSync(path.join(root, '../../assets/release-background.png'), path.join(resources, 'release-background.png'))
@@ -153,7 +158,7 @@ const iconSource = (file: string) => path.join(root, 'packaging/icons', file)
 /** The FHS tree the deb and rpm install: the app folder, its launcher link, the desktop entry and icons. */
 function systemTree(format: 'deb' | 'rpm') {
   const tree = path.join(work, `${format}-root`)
-  cpSync(app, path.join(tree, `usr/lib/${PACKAGE}`), { recursive: true })
+  copyTree(app, path.join(tree, `usr/lib/${PACKAGE}`))
   writeFileSync(path.join(tree, `usr/lib/${PACKAGE}/resources/package`), `${format}\n`)
   mkdirSync(path.join(tree, 'usr/bin'), { recursive: true })
   symlinkSync(`../lib/${PACKAGE}/${PACKAGE}`, path.join(tree, `usr/bin/${PACKAGE}`))
@@ -183,7 +188,7 @@ if (formats.has('appimage')) {
   if (!appimagetool) throw Error('Set APPIMAGETOOL to appimagetool (github.com/AppImage/appimagetool), or pass --formats deb,rpm')
   if (!runtime || !existsSync(runtime)) throw Error(`Set APPIMAGE_RUNTIME to the type2-runtime for ${machine} (github.com/AppImage/type2-runtime); appimagetool would download an unpinned one`)
   const appDir = path.join(work, 'AppDir')
-  cpSync(app, path.join(appDir, `usr/lib/${PACKAGE}`), { recursive: true })
+  copyTree(app, path.join(appDir, `usr/lib/${PACKAGE}`))
   writeFileSync(path.join(appDir, `usr/lib/${PACKAGE}/resources/package`), 'appimage\n')
   // Started as `kybern` (a `~/.local/bin/kybern` link to the image, `platform/cli.ts`), it runs the CLI instead of the app.
   writeFileSync(path.join(appDir, 'AppRun'), `#!/bin/sh\n# The runtime mounts the image and sets APPDIR, APPIMAGE and ARGV0 (packaging/entry-linux.ts reads them).\nHERE="$(dirname "$(readlink -f "$0")")"\nif [ "$(basename "\${ARGV0:-$0}")" = kybern ]; then exec "$HERE/usr/lib/${PACKAGE}/kybern" "$@"; fi\nexec "$HERE/usr/lib/${PACKAGE}/${PACKAGE}" "$@"\n`)
