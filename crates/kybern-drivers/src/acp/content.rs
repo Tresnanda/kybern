@@ -9,8 +9,11 @@ use serde_json::{Value, json};
 
 use crate::{DriverError, DriverEvent, NativeToolBridge, Result};
 
-/// A user message as ACP blocks, one per part: text parts as text (a skill as its `/name` command, a
-/// mention as `@name`), an image as an image block.
+/// Where the composer files an ACP agent's `$name` command (`agentCommandSkills` in `packages/kybern-client`).
+pub(crate) const AGENT_SKILL_PREFIX: &str = "acp://skill/";
+
+/// A user message as ACP blocks, one per part: text parts as text (a skill as its `/name` command, or
+/// `$name` for the agent's own `$` command; a mention as `@name`), an image as an image block.
 pub(crate) fn prompt_blocks(message: &UserMessage) -> Vec<ContentBlock> {
     let text = |text: String| ContentBlock::Text(TextContent::new(text));
     let mut out = Vec::new();
@@ -19,6 +22,8 @@ pub(crate) fn prompt_blocks(message: &UserMessage) -> Vec<ContentBlock> {
             ContentPart::Text { text: t } => out.push(text(t.clone())),
             ContentPart::FileMention { path } => out.push(text(format!("@{path}"))),
             ContentPart::ThreadReference { thread_id, title, .. } => out.push(text(thread_reference_text(*thread_id, title))),
+            // An agent's own `$` command, picked from the skills menu, goes back as the agent wrote it.
+            ContentPart::Skill { name, path } if path.starts_with(AGENT_SKILL_PREFIX) => out.push(text(format!("${name}"))),
             ContentPart::Skill { name, .. } => out.push(text(format!("/{name}"))),
             ContentPart::Mention { name, .. } => out.push(text(format!("@{name}"))),
             ContentPart::Image { media_type, data } => out.push(ContentBlock::Image(ImageContent::new(data.clone(), media_type.clone()))),
@@ -158,6 +163,19 @@ mod tests {
         let merged = merge_text_blocks(per_part);
         let [ContentBlock::Text(text), ContentBlock::Image(_)] = merged.as_slice() else { panic!("{merged:?}") };
         assert_eq!(text.text, "a/s");
+    }
+
+    #[test]
+    fn an_agents_dollar_command_goes_back_as_its_own_text() {
+        let message = UserMessage {
+            parts: vec![
+                ContentPart::Skill { name: "review".into(), path: format!("{AGENT_SKILL_PREFIX}review") },
+                ContentPart::Text { text: " the diff".into() },
+            ],
+        };
+        let merged = merge_text_blocks(prompt_blocks(&message));
+        let [ContentBlock::Text(text)] = merged.as_slice() else { panic!("{merged:?}") };
+        assert_eq!(text.text, "$review the diff");
     }
 
     // Moved from the Cursor ACP driver: every flavor builds its MCP server here.
