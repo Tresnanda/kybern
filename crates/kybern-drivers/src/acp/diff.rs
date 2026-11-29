@@ -1,7 +1,8 @@
 //! The unified diff a finished tool call's content shows in the diff view (T3 Code's
 //! `acpToolCallDiffPatch`): a V2 patch the wire marked [`wire::DIFF`], or a V1 diff's old and new text
 //! as the patch T3 Code builds with jsdiff's `structuredPatch` and `formatPatch(…, FILE_HEADERS_ONLY)`.
-//! A call with any patch no view can draw ([`wire::UNPREVIEWABLE`]) previews none of its diffs.
+//! A call with any patch no view can draw ([`wire::UNPREVIEWABLE`]) previews none of its diffs, unless
+//! its one diff is a `snippet` with old and new text ([`wire::SNIPPET_EDIT`]): that is an edit.
 
 use agent_client_protocol::schema::v1::{ContentBlock, ToolCallContent};
 use similar::{Algorithm, DiffOp, TextDiff};
@@ -17,10 +18,21 @@ const MAX_EDITS: usize = 1_000;
 const DEADLINE: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// The patch the content's diffs make, `None` when there is none to draw or one of them is a `snippet`
-/// or `omitted` patch (T3 Code's `acpToolCallDiffUnpreviewable`).
+/// or `omitted` patch (T3 Code's `acpToolCallDiffUnpreviewable`). A call whose one diff is a `snippet`
+/// with old and new text shows them as an edit instead ([`snippet_edit`]).
 pub(crate) fn content_diff(content: Option<&Vec<ToolCallContent>>) -> Option<String> {
     let content = content?;
     let marked = |item: &ToolCallContent, key: &str| matches!(item, ToolCallContent::Content(c) if c.meta.as_ref().is_some_and(|meta| meta.get(key).is_some()));
+    let diffs: Vec<&ToolCallContent> = content
+        .iter()
+        .filter(|item| matches!(item, ToolCallContent::Diff(_)) || marked(item, wire::DIFF) || marked(item, wire::UNPREVIEWABLE))
+        .collect();
+    if let [ToolCallContent::Content(only)] = diffs[..]
+        && let Some(edit) = only.meta.as_ref().and_then(|meta| meta.get(wire::SNIPPET_EDIT))
+    {
+        let text = |key: &str| edit.get(key).and_then(serde_json::Value::as_str).unwrap_or_default();
+        return Some(snippet_edit(text("oldText"), text("newText")));
+    }
     if content.iter().any(|item| marked(item, wire::UNPREVIEWABLE)) {
         return None;
     }
@@ -58,6 +70,20 @@ pub(crate) fn content_diff(content: Option<&Vec<ToolCallContent>>) -> Option<Str
         })
         .collect();
     Some(sections.join("\n"))
+}
+
+/// A snippet's old and new text as an edit (T3 Code's `acpToolCallSnippetEdit`): every old line removed,
+/// every new line added, with no hunk header, since a snippet has no known line. The same lines the
+/// clients draw for an edit's `old_string` and `new_string`.
+fn snippet_edit(old: &str, new: &str) -> String {
+    let lines = |text: &str, sign: char| -> Vec<String> {
+        if text.is_empty() {
+            vec![]
+        } else {
+            text.strip_suffix('\n').unwrap_or(text).split('\n').map(|line| format!("{sign}{line}")).collect()
+        }
+    };
+    [lines(old, '-'), lines(new, '+')].concat().join("\n")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

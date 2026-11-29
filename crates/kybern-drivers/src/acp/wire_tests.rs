@@ -206,3 +206,34 @@ fn v2_modes_come_from_the_mode_option_and_set_mode_writes_it() {
     assert!(other.to_agent.is_empty());
     assert_eq!(other.to_client[0]["error"]["code"], -32601);
 }
+
+#[test]
+fn a_v2_snippet_with_old_and_new_text_is_an_edit() {
+    // Each expectation is what T3 Code's `acpToolCallSnippetEdit` answers for the same content, run in node:
+    // the call's one diff, a `snippet`, with both texts, is `{ oldStr, newStr }`; anything else is not.
+    let diff_of = |content: Value| {
+        let wire = v2();
+        for item in content.as_array().unwrap() {
+            wire.incoming(update(json!({ "sessionUpdate": "tool_call_content_chunk", "toolCallId": "t", "content": item })));
+        }
+        let done = wire.incoming(update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t", "status": "completed" })));
+        let content: Vec<agent_client_protocol::schema::v1::ToolCallContent> =
+            serde_json::from_value(done[0]["params"]["update"]["content"].clone()).unwrap();
+        crate::acp::diff::content_diff(Some(&content))
+    };
+    let snippet = |extra: Value| {
+        let mut diff = json!({ "type": "diff", "changes": [], "patch": { "format": "snippet", "text": "-a\n+b" } });
+        diff.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        diff
+    };
+    // T3: { oldStr: "a\n", newStr: "b\nc" }.
+    assert_eq!(diff_of(json!([snippet(json!({ "oldText": "a\n", "newText": "b\nc" }))])).as_deref(), Some("-a\n+b\n+c"));
+    // T3: { oldStr: "", newStr: "b" }; other content does not count.
+    let text = json!({ "type": "content", "content": { "type": "text", "text": "t" } });
+    assert_eq!(diff_of(json!([text, snippet(json!({ "oldText": "", "newText": "b" }))])).as_deref(), Some("+b"));
+    // T3: undefined, and the snippet leaves the call unpreviewed.
+    assert_eq!(diff_of(json!([snippet(json!({ "oldText": "a" }))])), None);
+    let patch =
+        json!({ "type": "diff", "changes": [], "patch": { "format": "git_patch", "text": "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-x\n+y\n" } });
+    assert_eq!(diff_of(json!([snippet(json!({ "oldText": "a", "newText": "b" })), patch])), None);
+}
