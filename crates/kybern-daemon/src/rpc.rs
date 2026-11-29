@@ -907,6 +907,10 @@ async fn dispatch_part_10(state: &AppState, ctx: &ConnectionCtx, method: &str, s
             ok(crate::cursor_setup::setup(state, p.action).await.map_err(bad)?)
         }
         AcpRegistryListMethod::NAME => ok(crate::acp_agents::registry_list(state, parse_or_default(params)?).await.map_err(bad)?),
+        AcpRegistryIconsMethod::NAME => {
+            let params: AcpRegistryIconsParams = parse(params)?;
+            ok(AcpRegistryIcons { icons: crate::acp_agents::icons::icons(&state.paths.root, &params.ids).await })
+        }
         AcpAgentsListMethod::NAME => ok(crate::acp_agents::agents_list(state, parse_or_default(params)?).await.map_err(bad)?),
         AcpAgentsInstall::NAME => ok(crate::acp_agents::install(state, parse(params)?).await.map_err(bad)?),
         AcpAgentsAddLocal::NAME => ok(crate::acp_agents::add_local(state, parse(params)?).await.map_err(bad)?),

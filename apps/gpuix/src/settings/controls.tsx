@@ -124,6 +124,22 @@ export function Section({ id, title, accessory, children }: { id?: SettingsSecti
   </>
 }
 
+/**
+ * A section's title line on its own, for a section that isn't one card of rows (a grid of cards). It enters with the page and is
+ * a link target like `Section`'s (no tint: there is no single card to light).
+ */
+export function SectionHeading({ id, title, accessory }: { id?: SettingsSectionId; title: string; accessory?: ReactNode }) {
+  const t = useTheme()
+  const header = useRef<PublicInstance>(null)
+  const entry = useContext(SectionEnter)
+  const [enterIndex] = useState(() => (entry?.play ? entry.next() : -1))
+  const { aimed } = useLanding(id)
+  const list = useContext(SettingsList)
+  const { renderer } = useGpuix()
+  useEffect(() => { if (aimed && id && renderer) land(id, () => revealHeader(renderer, list, header)) }, [aimed, id, renderer, list])
+  return <PageBlock enter={enterIndex >= 0 ? blockEnter(enterIndex) : undefined} testId={id ? `settings-section-${id}` : undefined} blockRef={header}><div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 24, marginBottom: 12 }}><Label color={t.text} size={14} lineHeight={19.6} weight={600} style={{ paddingLeft: 2 }}>{title}</Label>{accessory && <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>{accessory}</div>}</div></PageBlock>
+}
+
 /** The radii just inside the 1 px border (absolute children are placed against the border box). */
 const insetCorners = (corners: Record<string, number>) => Object.fromEntries(Object.entries(corners).map(([key, radius]) => [key, Math.max(0, radius - 1)]))
 

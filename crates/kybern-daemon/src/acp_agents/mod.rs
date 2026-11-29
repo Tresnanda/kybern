@@ -9,6 +9,7 @@
 //! - Nothing updates by itself: the daily harness version check refreshes the registry, and Settings
 //!   offers the newer version.
 
+pub mod icons;
 pub mod install;
 pub mod registry;
 

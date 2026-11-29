@@ -14,6 +14,7 @@ import { canCheckForUpdates, canUpdateNow, cursorSdkLine, discoveryNote, failure
 import { Label, useTheme } from '../ui.tsx'
 import { FONT_MONO } from '../theme.ts'
 import { Button } from '../kit/Button.tsx'
+import { AgentTile } from '../kit/AgentTile.tsx'
 import { Row, Section } from './controls.tsx'
 import { CursorSdkAction, type CursorSetup } from './Cursor.tsx'
 
@@ -81,7 +82,7 @@ function AgentRow({ provider, record, cursor, failure, checkable, updatable, sta
   // Trailing: the version it reports; "Not installed" only when no binary was found at all.
   const trailing = provider.version ?? (provider.available || provider.binary_path || isCursor ? null : 'Not installed')
   return (
-    <Row title={provider.display_name} description={
+    <Row title={provider.display_name} lead={<div style={{ display: 'flex', paddingRight: 4, opacity: provider.available ? 1 : 0.55 }}><AgentTile name={provider.display_name} kind={provider.kind} size={40} /></div>} description={
       <div testId={`agent-row-${provider.kind}`} style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
         {state}
         {note && <Label color={t.textSecondary} size={13} lineHeight={19.5} style={{ maxWidth: 451 }}>{note}</Label>}

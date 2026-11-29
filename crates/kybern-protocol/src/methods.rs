@@ -2753,6 +2753,20 @@ pub struct AcpRegistryList {
 }
 method!(AcpRegistryListMethod, "acp.registry.list", Some(Scope::OrchestrationRead), AcpRegistryListParams, AcpRegistryList);
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct AcpRegistryIconsParams {
+    /// Registry agent ids (at most 128). Unknown ids are left out of the answer.
+    pub ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct AcpRegistryIcons {
+    /// The agent's logo as monochrome SVG text (checked: no scripts, styles, images or outside references),
+    /// by registry id. An agent without a usable icon is missing; the client keeps its own placeholder.
+    pub icons: BTreeMap<String, String>,
+}
+method!(AcpRegistryIconsMethod, "acp.registry.icons", Some(Scope::OrchestrationRead), AcpRegistryIconsParams, AcpRegistryIcons);
+
 /// What an installed ACP agent negotiated the last time Kybern started it (`initialize` only).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AcpAgentCapabilities {
@@ -6339,6 +6353,7 @@ registry!(
     CursorStatusGet,
     CursorSetup,
     AcpRegistryListMethod,
+    AcpRegistryIconsMethod,
     AcpAgentsListMethod,
     AcpAgentsInstall,
     AcpAgentsAddLocal,

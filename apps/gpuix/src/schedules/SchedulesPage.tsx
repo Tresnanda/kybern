@@ -9,7 +9,11 @@ import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFoote
 import { IconButton } from '../kit/IconButton.tsx'
 import { Menu, MenuItem, MenuSeparator, Tip } from '../nav/overlay.tsx'
 import { LoadFailure } from '../tasks/LoadFailure.tsx'
-import { ICONS } from '../icons.tsx'
+import { Icon, ICONS } from '../icons.tsx'
+import { useControls } from '../kit/controls.ts'
+import { settingsCardStyle, useGlass } from '../platform/glass.ts'
+import { timingShort } from './format.ts'
+import type { ScheduleTiming } from '../../../../packages/kybern-client/src/types.ts'
 import { N } from '../nav/glyphs.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { ScheduleEditor } from './ScheduleEditor.tsx'
@@ -27,6 +31,8 @@ import {
 } from './store.ts'
 
 export function SchedulesPage({ width }: { width?: number }) {
+  const t = useTheme()
+  const c = useControls()
   useSchedulesFeed()
   const openId = useSchedules((s) => s.openId)
   const creating = useSchedules((s) => s.creating)
@@ -40,15 +46,17 @@ export function SchedulesPage({ width }: { width?: number }) {
   const gutter = Math.max(24, (available - 620) / 2)
   if (error && !loaded) return <div style={{ display: 'flex', flexGrow: 1, alignItems: 'center', justifyContent: 'center' }}><LoadFailure error={error.error} retry={refreshSchedules} /></div>
   if (!creating && !schedule) {
+    const empty = !openId && !hasAny
     return (
       <Empty testId="schedules-empty" style={{ flexGrow: 1 }}>
         <EmptyHeader play={false}>
-          <EmptyMedia variant="icon" icon={N.schedules} />
+          <EmptyMedia variant="icon" icon={N.schedules} tint={empty ? { fill: c.chip.selBg, edge: c.acc(0.3), backFill: c.acc(t.variant === 'dark' ? 0.12 : 0.07), backEdge: c.acc(0.18), icon: c.chip.selFg } : undefined} />
           <EmptyTitle>{openId ? 'This schedule was deleted' : hasAny ? 'Choose a schedule' : 'No schedules yet'}</EmptyTitle>
-          <EmptyDescription>A schedule runs an agent with your prompt at the times you pick, like every weekday at 9:00.</EmptyDescription>
+          <EmptyDescription>An agent runs your prompt at the times you pick.</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
           <Button testId="schedules-create" variant="primary" icon="plus" onClick={() => newSchedule()}>New schedule</Button>
+          {empty && <Examples />}
         </EmptyContent>
       </Empty>
     )
@@ -62,6 +70,43 @@ export function SchedulesPage({ width }: { width?: number }) {
       </virtual-list>
       <DeleteSchedule />
     </>
+  )
+}
+
+/** Three ready-made schedules under "No schedules yet": each opens a new schedule with its name, prompt and timing filled in. */
+const EXAMPLES: { name: string; prompt: string; timing: ScheduleTiming; icon: string }[] = [
+  { name: 'Morning CI check', prompt: 'Check last night’s CI runs and open an issue for each new failure.', timing: { kind: 'weekly', days: [1, 2, 3, 4, 5], time: '09:00' }, icon: N.alert },
+  { name: 'Dependency updates', prompt: 'Update outdated dependencies, run the tests, and open a pull request if they pass.', timing: { kind: 'weekly', days: [1], time: '07:30' }, icon: N.refresh },
+  { name: 'Triage new issues', prompt: 'Label new issues, close duplicates, and tell me about anything urgent.', timing: { kind: 'every_hours', hours: 4, from: new Date().toISOString() }, icon: N.filter },
+]
+
+function Examples() {
+  const t = useTheme()
+  const c = useControls()
+  const card = { ...settingsCardStyle(t, useGlass()), borderRadius: 12 }
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, paddingTop: 28, width: 560 }}>
+      <Label color={t.textSecondary} size={12} lineHeight={16}>Start from an example</Label>
+      <div style={{ display: 'flex', gap: 8, width: '100%' }}>
+        {EXAMPLES.map((example, i) => (
+          <div
+            key={example.name}
+            testId={`schedules-example-${i}`}
+            role="button"
+            tabIndex={0}
+            onClick={() => newSchedule(example.prompt, null, { name: example.name, timing: { ...example.timing, ...(example.timing.kind === 'every_hours' ? { from: new Date().toISOString() } : {}) } as ScheduleTiming })}
+            onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') newSchedule(example.prompt, null, { name: example.name, timing: example.timing }) }}
+            style={{ ...card, display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexBasis: 0, minWidth: 0, padding: 11, cursor: 'pointer', hover: { borderColor: c.acc(0.35) }, focusVisible: { borderColor: c.focus } }}
+          >
+            <div style={{ display: 'flex', width: 26, height: 26, marginBottom: 8, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: c.chip.bg, pointerEvents: 'none' }}>
+              <Icon source={example.icon} size={14} color={t.textSecondary} />
+            </div>
+            <Label color={t.text} size={13} lineHeight={18} weight={600} truncate style={{ pointerEvents: 'none' }}>{example.name}</Label>
+            <Label color={t.textSecondary} size={12} lineHeight={16} truncate style={{ pointerEvents: 'none' }}>{timingShort(example.timing)}</Label>
+          </div>
+        ))}
+      </div>
+    </div>
   )
 }
 

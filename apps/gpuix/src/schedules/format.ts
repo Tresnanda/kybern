@@ -1,4 +1,4 @@
-// Words for schedules: when one runs, where, what happens when it can't, and how a run went. The editor's summary sentence and
+// Words for schedules: when one runs, where, what happens when it can't, and how a run went. The editor's summary card and
 // the list's second line are built here, so both say the same thing in the same words.
 import type { Schedule, ScheduleDraft, ScheduleRun, ScheduleTiming } from '../../../../packages/kybern-client/src/types.ts'
 
@@ -138,31 +138,6 @@ export interface SummaryInput {
   now?: Date
 }
 
-/**
- * The editor's sentence: what will happen, where, when next, and what happens when the machine can't run it.
- * "Runs every weekday at 9:00 AM on fedora. Next run: tomorrow at 9:00 AM. If fedora is offline then, that run is skipped."
- */
-export function summarySentence({ draft, machine, projectName, next, creating, now = new Date() }: SummaryInput): string {
-  const timing = timingPhrase(draft.timing)
-  const place = draft.machine.kind === 'any' ? 'on any computer that’s online' : `on ${machine}`
-  if (!draft.enabled) return `Paused. Once resumed, it runs ${timing} ${place}.`
-  const parts = [`Runs ${timing} ${place}.`]
-  if (next && draft.timing.kind !== 'once') parts.push(`${creating ? 'First run' : 'Next run'}: ${whenPhrase(next, now)}.`)
-  else if (!next && draft.timing.kind === 'once' && !creating) parts.push('It has run.')
-  switch (draft.machine.kind) {
-    case 'home':
-      parts.push(draft.missed === 'skip' ? 'If this computer is off or asleep then, that run is skipped.' : 'If this computer is off or asleep then, it runs once when it’s back.')
-      break
-    case 'fixed':
-      parts.push(`If ${machine} is offline then, that run is skipped.`)
-      break
-    case 'any':
-      parts.push(`This computer goes first, else another online computer that has ${projectName ?? 'the project'}. If none is online, that run is skipped.`)
-      break
-  }
-  return parts.join(' ')
-}
-
 export function outcomeLabel(run: ScheduleRun): string {
   const missed = run.occurrences > 1 ? ` · ${run.occurrences} missed runs` : ''
   switch (run.outcome) {
@@ -175,4 +150,48 @@ export function outcomeLabel(run: ScheduleRun): string {
     case 'failed':
       return 'Didn’t start'
   }
+}
+
+/** How long until a run: "in 5 min", "in 3 h 12 min", "in 14 h", "in 3 days"; "now" within the minute. */
+export function countdown(iso: string, now = new Date()): string {
+  const minutes = Math.round((new Date(iso).getTime() - now.getTime()) / 60_000)
+  if (minutes < 1) return 'now'
+  if (minutes < 60) return `in ${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  if (hours < 10) return rest ? `in ${hours} h ${rest} min` : `in ${hours} h`
+  if (hours < 48) return `in ${Math.round(minutes / 60)} h`
+  return `in ${Math.round(minutes / 1440)} days`
+}
+
+/** Under the day pills: what the chosen days amount to ("Every weekday", "Every day", "Mondays and Fridays"). */
+export function daysCaption(days: readonly number[]): string {
+  const sorted = [...new Set(days)].sort()
+  if (sorted.length === 0) return 'Pick at least one day'
+  if (sorted.length === 7) return 'Every day'
+  if (sorted.join() === WEEKDAYS) return 'Every weekday'
+  if (sorted.join() === '0,6') return 'Every weekend'
+  return list(sorted.map((d) => `${DAY_NAMES[d]}s`))
+}
+const list = (items: string[]) => days.format(items)
+
+/**
+ * The summary card's two lines: the next run as the headline ("First run tomorrow at 9:00 AM"), and how often, where and what
+ * happens when the computer can't run it as the detail. Paused and finished schedules say so in the headline.
+ */
+export function summaryParts({ draft, machine, projectName, next, creating, now = new Date() }: SummaryInput): { headline: string; detail: string; next: string | null } {
+  const timing = timingPhrase(draft.timing)
+  const place = draft.machine.kind === 'any' ? 'on any computer that’s online' : `on ${machine}`
+  const how = `${timing.charAt(0).toUpperCase()}${timing.slice(1)} ${place}.`
+  if (!draft.enabled) return { headline: 'Paused', detail: `Once resumed, it runs ${timing} ${place}.`, next: null }
+  const missed = draft.machine.kind === 'home'
+    ? draft.missed === 'skip' ? 'If this computer is off or asleep then, that run is skipped.' : 'If this computer is off or asleep then, it runs once when it’s back.'
+    : draft.machine.kind === 'fixed'
+      ? `If ${machine} is offline then, that run is skipped.`
+      : `This computer goes first, else another online computer that has ${projectName ?? 'the project'}.`
+  if (!next) return { headline: draft.timing.kind === 'once' && !creating ? 'It has run' : 'No run coming up', detail: how, next: null }
+  const headline = `${creating ? 'First run' : 'Next run'} ${whenPhrase(next, now)}`
+  // The headline already says the time of day; the detail says only how often and where.
+  const often = draft.timing.kind === 'daily' || draft.timing.kind === 'weekly' ? how.replace(` at ${clockLabel(draft.timing.time)}`, '') : how
+  return { headline, detail: draft.timing.kind === 'once' ? missed : `${often} ${missed}`, next }
 }

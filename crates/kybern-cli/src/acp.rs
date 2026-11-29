@@ -15,6 +15,8 @@ pub enum AcpCmd {
         #[arg(long)]
         refresh: bool,
     },
+    /// Fetch registry agents' logos (monochrome SVG) and print each one's size, or the SVG with `--json`.
+    Icons { ids: Vec<String> },
     /// The ACP agents added on this machine, and what each negotiated (`initialize` only, never a session).
     List,
     /// Install a registry agent at its exact version, or run your own copy of it with `--program`.
@@ -62,6 +64,18 @@ pub async fn acp(client: &Client, cmd: AcpCmd, json: bool) -> Result<()> {
                 };
                 let lookalike = agent.looks_like.as_ref().map(|name| format!("  (looks like {name})")).unwrap_or_default();
                 println!("{:<24} {:<10} {}{lookalike}", agent.id, agent.version, how);
+            }
+        }
+        AcpCmd::Icons { ids } => {
+            let found = client.call::<AcpRegistryIconsMethod>(AcpRegistryIconsParams { ids: ids.clone() }).await?;
+            if json {
+                return print(&found);
+            }
+            for id in &ids {
+                match found.icons.get(id) {
+                    Some(svg) => println!("{id:<24} {} bytes", svg.len()),
+                    None => println!("{id:<24} no icon"),
+                }
             }
         }
         AcpCmd::List => {

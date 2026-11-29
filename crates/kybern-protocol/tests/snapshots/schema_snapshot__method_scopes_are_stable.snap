@@ -310,6 +310,8 @@ expression: scopes
   - "access:write"
 - - acp.registry.list
   - "orchestration:read"
+- - acp.registry.icons
+  - "orchestration:read"
 - - acp.agents.list
   - "orchestration:read"
 - - acp.agents.install

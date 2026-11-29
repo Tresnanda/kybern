@@ -155,6 +155,7 @@ const SLOW: &[&str] = &[
     "cursor.status",
     "cursor.setup",
     "acp.registry.list",
+    "acp.registry.icons",
     "acp.agents.list",
     "acp.agents.install",
     "acp.agents.add_local",

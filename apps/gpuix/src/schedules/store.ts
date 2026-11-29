@@ -6,6 +6,7 @@ import type {
   Schedule,
   ScheduleDraft,
   ScheduleRun,
+  ScheduleTiming,
   SchedulesChangedNotification,
 } from '../../../../packages/kybern-client/src/types.ts'
 import { failure, type Failure } from '../problems/Line.tsx'
@@ -20,6 +21,9 @@ export interface NewSchedule {
   projectId: ProjectId | null
   /** Changes each time "New schedule" or "Schedule…" opens one, so the editor starts over. */
   nonce: number
+  /** An example's name and timing (the empty page's examples). */
+  name?: string
+  timing?: ScheduleTiming
 }
 
 interface State {
@@ -56,8 +60,8 @@ export function openSchedule(id: string | null) {
 }
 
 /** "New schedule", or "Schedule…" on a task with its text as the prompt. */
-export function newSchedule(prompt = '', projectId: ProjectId | null = null) {
-  setSchedules({ openId: null, creating: { prompt, projectId, nonce: Date.now() } })
+export function newSchedule(prompt = '', projectId: ProjectId | null = null, example?: { name: string; timing: ScheduleTiming }) {
+  setSchedules({ openId: null, creating: { prompt, projectId, nonce: Date.now(), ...example } })
 }
 
 function put(schedule: Schedule) {
