@@ -1,9 +1,10 @@
 // An ACP agent's turn through the real orchestrator and the generic ACP driver, against a replay of a
-// recorded session (`acp_fixtures/`). Included into `orchestrator::tests` for its fixture.
+// recorded session (`acp_fixtures/`): the V1 recording (Kybern offers V2 and falls back) and the V2 one.
+// Included into `orchestrator::tests` for its fixture.
 
-/// The replay agent as one ACP account of this fixture, with the driver that runs it.
+/// The replay agent of `recording` as one ACP account of this fixture, with the driver that runs it.
 #[cfg(unix)]
-fn acp_fixture() -> (Fixture, ProviderInstance, std::path::PathBuf) {
+fn acp_fixture(recording: &str) -> (Fixture, ProviderInstance, std::path::PathBuf) {
     let mut drivers = DriverRegistry::default();
     let probe_cache = std::env::temp_dir().join(format!("kybern-acp-cache-{}", Uuid::now_v7()));
     drivers.register(Arc::new(kybern_drivers::acp_agent::AcpAgentDriver::new(Some(&probe_cache))));
@@ -11,8 +12,9 @@ fn acp_fixture() -> (Fixture, ProviderInstance, std::path::PathBuf) {
     std::fs::create_dir_all(&fixture.root).unwrap();
     let agent = fixture.root.join("replay.py");
     kybern_protocol::process::write_executable(&agent, include_str!("acp_fixtures/replay.py")).unwrap();
-    let recording = fixture.root.join("echo-agent.json");
-    std::fs::write(&recording, include_str!("acp_fixtures/echo-agent.json")).unwrap();
+    let recording_path = fixture.root.join("echo-agent.json");
+    std::fs::write(&recording_path, recording).unwrap();
+    let recording = recording_path;
     let mut settings = fixture.orchestrator.inner.settings.get();
     settings.providers.entry(ProviderKind::Acp).or_default().accounts.insert(
         "echo".into(),
@@ -35,6 +37,24 @@ fn acp_fixture() -> (Fixture, ProviderInstance, std::path::PathBuf) {
 #[cfg(unix)]
 fn acp_create(project: &Project, provider: &ProviderInstance, mode: PermissionMode) -> methods::ThreadsCreateParams {
     methods::ThreadsCreateParams { provider: provider.clone(), permission_mode: Some(mode), ..antigravity_create(project, Some(mode)) }
+}
+
+/// What the replay agent received, in order.
+#[cfg(unix)]
+fn acp_received(root: &std::path::Path) -> Vec<serde_json::Value> {
+    let received = std::fs::read_to_string(root.join("acp-received.jsonl")).unwrap_or_default();
+    received.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
+}
+
+/// Kybern's `initialize` offers V2 in its shape and V1 in its own.
+#[cfg(unix)]
+fn assert_offers_v2(received: &[serde_json::Value]) {
+    let init = received.iter().find(|message| message["method"] == "initialize").expect("initialize");
+    let params = &init["params"];
+    assert_eq!(params["protocolVersion"], 2, "{params}");
+    assert_eq!(params["info"]["name"], "kybern");
+    assert_eq!(params["clientInfo"]["name"], "kybern");
+    assert!(params["capabilities"].is_object() && params["clientCapabilities"].is_object(), "{params}");
 }
 
 /// What the replay agent was told for each of its permission requests, by tool call.
@@ -82,7 +102,7 @@ async fn acp_turn(fixture: &Fixture, thread: &Thread, text: &str, approve: bool)
 #[cfg(unix)]
 #[tokio::test]
 async fn an_acp_agent_runs_a_recorded_turn_and_its_requests_follow_the_permission_mode() {
-    let (fixture, echo, cache) = acp_fixture();
+    let (fixture, echo, cache) = acp_fixture(include_str!("acp_fixtures/echo-agent.json"));
 
     // Supervised: the read never waits; the edit outside the workspace is the one card, answered once.
     let supervised = fixture.orchestrator.create_thread(acp_create(&fixture.project, &echo, PermissionMode::Supervised)).await.unwrap();
@@ -90,6 +110,10 @@ async fn an_acp_agent_runs_a_recorded_turn_and_its_requests_follow_the_permissio
     assert_eq!(cards, 1, "only the edit asks");
     assert_eq!(settled.provider_session_id.as_deref(), Some("echo-session-1"));
     assert_eq!(acp_answers(&fixture.root), [("agent-1".to_string(), "read-once".to_string()), ("agent-2".to_string(), "edit-once".to_string())]);
+    // Offered V2, answered in V1's shape: the session ran on V1.
+    let received = acp_received(&fixture.root);
+    assert_offers_v2(&received);
+    assert!(received.iter().any(|message| message["method"] == "session/set_mode"), "V1 sets the mode itself");
     let text: String = fixture
         .store
         .events_for_thread(supervised.id)
@@ -114,6 +138,67 @@ async fn an_acp_agent_runs_a_recorded_turn_and_its_requests_follow_the_permissio
     assert_eq!(learned.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["echo-small", "echo-large"]);
     assert_eq!(learned.modes, ["default", "yolo"]);
     assert_eq!(learned.capabilities.as_ref().and_then(|c| c.agent_name.as_deref()), Some("Echo"));
+    assert_eq!(learned.capabilities.as_ref().map(|c| c.protocol_version), Some(1));
+    let _ = std::fs::remove_dir_all(&cache);
+    fixture.orchestrator.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_acp_v2_agent_runs_the_recorded_turn_through_the_same_session() {
+    let (fixture, echo, cache) = acp_fixture(include_str!("acp_fixtures/echo-agent-v2.json"));
+
+    let supervised = fixture.orchestrator.create_thread(acp_create(&fixture.project, &echo, PermissionMode::Supervised)).await.unwrap();
+    let (cards, settled) = acp_turn(&fixture, &supervised, "hello", true).await;
+    assert_eq!(cards, 1, "only the edit asks");
+    assert_eq!(settled.provider_session_id.as_deref(), Some("echo-session-2"));
+    assert_eq!(acp_answers(&fixture.root), [("agent-1".to_string(), "read-once".to_string()), ("agent-2".to_string(), "edit-once".to_string())]);
+
+    let received = acp_received(&fixture.root);
+    assert_offers_v2(&received);
+    // V2 has no `session/set_mode`: the mode is its config option.
+    assert!(!received.iter().any(|message| message["method"] == "session/set_mode"));
+    let mode = received
+        .iter()
+        .find(|message| message["method"] == "session/set_config_option" && message["params"]["configId"] == "mode")
+        .expect("the mode is set through its option");
+    assert_eq!(mode["params"]["type"], "id");
+
+    let events = fixture.store.events_for_thread(supervised.id).unwrap();
+    let text: String = events
+        .iter()
+        .filter_map(|event| match &event.payload {
+            EventPayload::AssistantTextDelta { delta, .. } => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(text.ends_with("echo: hello"), "the streamed answer, not repeated by the whole message: {text:?}");
+    assert_eq!(text.matches("echo: hello").count(), 1, "{text:?}");
+    let tools: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match &event.payload {
+            EventPayload::ToolCallStarted { call, .. } => Some(call.id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tools, ["read-1", "edit-1"], "each call starts at its first update");
+    let read = events
+        .iter()
+        .find_map(|event| match &event.payload {
+            EventPayload::ToolCallCompleted { tool_call_id, output, .. } if tool_call_id == "read-1" => Some(output.to_string()),
+            _ => None,
+        })
+        .expect("the read finished");
+    assert!(read.contains("# Fixture"), "the streamed content reached the result: {read}");
+    assert!(
+        events.iter().any(|event| matches!(&event.payload, EventPayload::TurnCompleted { .. })),
+        "state_update idle ended the turn"
+    );
+
+    let learned = kybern_drivers::acp_agent::Learned::read(&cache.join("acp-agents/echo.json"));
+    assert_eq!(learned.modes, ["default", "yolo"], "modes from the mode option");
+    let capabilities = learned.capabilities.expect("capabilities");
+    assert_eq!((capabilities.protocol_version, capabilities.agent_name.as_deref()), (2, Some("Echo")));
     let _ = std::fs::remove_dir_all(&cache);
     fixture.orchestrator.shutdown().await;
 }
