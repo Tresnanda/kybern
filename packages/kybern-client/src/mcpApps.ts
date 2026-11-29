@@ -46,7 +46,7 @@ export type McpAppDownload =
   | { kind: "embedded"; name: string; mimeType: string; bytes: Uint8Array }
   | { kind: "link"; name: string; uri: string; mimeType?: string }
 
-/** A refusal whose message the app may see ("Declined by the user."). */
+/** A refusal whose message the app sees ("Declined by the user.", or why its request failed). */
 export class McpAppRefusal extends Error {}
 
 export interface McpAppHostOptions {
@@ -103,7 +103,8 @@ export function normalizeToolResult(result: unknown): McpAppCallToolResult {
   }
 }
 
-const errorMessage = (error: unknown) => error instanceof McpAppRefusal ? error.message : "Request failed."
+const errorMessage = (error: unknown) =>
+  error instanceof McpAppRefusal || (error instanceof Error && error.message.trim() !== "") ? (error as Error).message : "Request failed."
 
 export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
   let initialized = false
@@ -367,13 +368,20 @@ export function mcpAppStyleVariables(theme: Record<string, string>): Record<stri
     ["--color-background-secondary", theme["--card"] ?? theme["--surface"]],
     ["--color-background-tertiary", theme["--muted"]],
     ["--color-background-inverse", theme["--foreground"]],
+    ["--color-background-info", theme["--info"]],
+    ["--color-background-danger", theme["--destructive-surface"]],
+    ["--color-background-warning", theme["--warning-surface"]],
     ["--color-text-primary", theme["--foreground"]],
     ["--color-text-secondary", theme["--muted-foreground"]],
     ["--color-text-tertiary", theme["--muted-foreground"]],
     ["--color-text-inverse", theme["--background"]],
-    ["--color-text-danger", theme["--destructive"]],
+    ["--color-text-info", theme["--info-foreground"]],
+    ["--color-text-danger", theme["--destructive-foreground"]],
+    ["--color-text-success", theme["--success-foreground"]],
+    ["--color-text-warning", theme["--warning-foreground"]],
     ["--color-border-primary", theme["--border"]],
     ["--color-border-secondary", theme["--input"] ?? theme["--border"]],
+    ["--color-border-danger", theme["--destructive"]],
     ["--color-ring-primary", theme["--ring"] ?? theme["--accent"]],
     ["--font-sans", theme["--font-sans"]],
     ["--font-mono", theme["--font-mono"]],

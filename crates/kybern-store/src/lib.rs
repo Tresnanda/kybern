@@ -6,6 +6,7 @@
 mod broker;
 mod find;
 mod groups;
+mod mcp_app_context;
 mod media;
 mod network;
 mod notes;
@@ -25,6 +26,7 @@ mod visuals;
 pub use broker::{LoanRole, LoanRow};
 pub use find::{FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT, FIND_MAX_QUERY_CHARS, FindOutcome, FindQuery};
 pub use groups::{GROUP_FOLDER_MEMBER, folder_name, member_display_names};
+pub use mcp_app_context::McpAppNote;
 pub use media::{MediaDir, hex_sha256, inline_message, inline_value, is_hash as is_media_hash, payload_refs};
 pub use network::{NetworkOpRecord, TokenOrigin};
 pub use notes::{

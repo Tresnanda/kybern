@@ -736,6 +736,7 @@ impl Orchestrator {
             daemon_approvals: AsyncMutex::new(HashMap::new()),
             app_tool_requests: AsyncMutex::new(std::collections::HashSet::new()),
             app_tool_permits: Arc::new(tokio::sync::Semaphore::new(crate::app_tools::MAX_CONCURRENT_REQUESTS)),
+            mcp_context_offered: Default::default(),
             brief_revision: AsyncMutex::new(None),
             lead_settings: AsyncMutex::new(None),
             context_usage: std::sync::Mutex::new(None),
