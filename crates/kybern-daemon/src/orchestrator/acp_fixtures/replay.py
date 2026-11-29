@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """An ACP agent that replays a recorded session (`--fixture <file>`).
 
-The fixture holds the agent's side of a recorded conversation: the answers to `initialize` and
-`session/new`, and for each `session/prompt` the messages the agent sent, in order. `"$SESSION"`
+The fixture holds the agent's side of a recorded conversation (ACP V1 or V2): the answers to
+`initialize` and `session/new`, and for each `session/prompt` the messages the agent sent, in order. `"$SESSION"`
 stands for the session id and `"$PROMPT"` for the prompt's last line of text. A step `{"ask": …}`
 sends a request to the client and waits for its answer. `session/list` answers with the fixture's
 entry, and `session/load` replays the fixture's updates for that session id, then answers. Everything
@@ -37,7 +37,7 @@ turn = 0
 while True:
     message = read()
     method, mid, params = message.get("method"), message.get("id"), message.get("params") or {}
-    if method in ("initialize", "session/new", "session/list", "session/set_mode", "session/set_config_option", "authenticate"):
+    if method in ("initialize", "session/new", "session/list", "session/set_mode", "session/set_config_option", "authenticate", "auth/login"):
         send({"id": mid, "result": fixture.get(method, {})})
     elif method == "session/load" and params.get("sessionId") in fixture.get("session/load", {}):
         for update in fixture["session/load"][params["sessionId"]]:

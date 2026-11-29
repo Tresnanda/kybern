@@ -24,6 +24,7 @@ mod content;
 pub(crate) mod permission;
 mod startup;
 mod turn;
+pub(crate) mod wire;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -256,9 +257,17 @@ pub(crate) trait AcpFlavor: Send + Sync + Sized + 'static {
     fn session_mode(&self, _mode: PermissionMode) -> Option<&'static str> {
         None
     }
-    /// The session is bound: what `initialize` and `session/new` (or `session/load`) reported, with the
-    /// config options once the model and effort were applied.
-    fn session_bound(&self, _init: &InitializeResponse, _modes: Option<&SessionModeState>, _options: &[SessionConfigOption]) {}
+    /// The session is bound: what `initialize` and `session/new` (or `session/load`) reported (in V1's
+    /// shape whichever `protocol` the agent speaks, 1 or 2), with the config options once the model and
+    /// effort were applied.
+    fn session_bound(
+        &self,
+        _init: &InitializeResponse,
+        _protocol: u32,
+        _modes: Option<&SessionModeState>,
+        _options: &[SessionConfigOption],
+    ) {
+    }
     /// Whether this agent carries a running turn on when it gets the next prompt (else steering falls back).
     fn steers_with_prompt(&self, _init: &InitializeResponse) -> bool {
         false
@@ -571,12 +580,33 @@ fn send_prompt<'a, F: AcpFlavor>(
     (prompt_id, Box::pin(answer))
 }
 
-/// The agent's stdout with each message rewritten by the flavor (`REWRITES_INCOMING`). A line that is
-/// not JSON passes as it is.
-fn rewritten<F: AcpFlavor>(flavor: Arc<F>, stdout: tokio::process::ChildStdout) -> tokio::io::DuplexStream {
-    let (mut writer, reader) = tokio::io::duplex(64 * 1024);
+/// The client's end of the agent's pipes, through the V2 translation ([`wire::Wire`]): what the
+/// client writes reaches the agent's stdin translated, and the agent's stdout reaches the client
+/// translated and rewritten by the flavor (`REWRITES_INCOMING`), with the answers the translation
+/// gives in the agent's place. On V1 without a rewrite, lines pass as they are. A line that is not
+/// JSON passes as it is.
+fn pipes<F: AcpFlavor>(
+    flavor: Arc<F>,
+    wire: Arc<wire::Wire>,
+    stdin: tokio::process::ChildStdin,
+    stdout: tokio::process::ChildStdout,
+) -> (tokio::io::DuplexStream, tokio::io::DuplexStream) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let (to_client, client_reads) = tokio::io::duplex(64 * 1024);
+    let (client_writes, from_client) = tokio::io::duplex(64 * 1024);
+    let to_client = Arc::new(Mutex::new(to_client));
+    async fn send(to: &Mutex<tokio::io::DuplexStream>, lines: &[String]) -> bool {
+        let mut to = to.lock().await;
+        for line in lines {
+            if to.write_all(line.as_bytes()).await.is_err() || to.write_all(b"\n").await.is_err() {
+                return false;
+            }
+        }
+        true
+    }
+
+    let (wire_in, client) = (wire.clone(), to_client.clone());
     tokio::spawn(async move {
-        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
         let mut stdout = tokio::io::BufReader::new(stdout);
         let mut line = Vec::new();
         loop {
@@ -586,19 +616,64 @@ fn rewritten<F: AcpFlavor>(flavor: Arc<F>, stdout: tokio::process::ChildStdout) 
                 Ok(_) => {}
             }
             let text = String::from_utf8_lossy(&line);
-            let out = match serde_json::from_str::<Value>(text.trim_end()) {
-                Ok(mut message) => match flavor.rewrite_incoming(&mut message) {
-                    Some(before) => format!("{before}\n{message}"),
-                    None => message.to_string(),
-                },
-                Err(_) => text.trim_end_matches(['\n', '\r']).to_string(),
+            let raw = text.trim_end_matches(['\n', '\r']);
+            let out = if wire_in.passes_through() && !F::REWRITES_INCOMING {
+                vec![raw.to_owned()]
+            } else {
+                match serde_json::from_str::<Value>(raw) {
+                    Ok(message) => {
+                        let mut out = Vec::new();
+                        for mut message in wire_in.incoming(message) {
+                            if F::REWRITES_INCOMING
+                                && let Some(before) = flavor.rewrite_incoming(&mut message)
+                            {
+                                out.push(before.to_string());
+                            }
+                            out.push(message.to_string());
+                        }
+                        out
+                    }
+                    Err(_) => vec![raw.to_owned()],
+                }
             };
-            if writer.write_all(out.as_bytes()).await.is_err() || writer.write_all(b"\n").await.is_err() {
+            if !send(&client, &out).await {
+                break;
+            }
+        }
+        // The agent's output ended: so does the client's input.
+        let _ = client.lock().await.shutdown().await;
+    });
+
+    tokio::spawn(async move {
+        let mut from_client = tokio::io::BufReader::new(from_client);
+        let mut stdin = stdin;
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match from_client.read_until(b'\n', &mut line).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            let text = String::from_utf8_lossy(&line);
+            let raw = text.trim_end_matches(['\n', '\r']);
+            let (to_agent, local) = match serde_json::from_str::<Value>(raw) {
+                Ok(message) if !wire.passes_through() => {
+                    let out = wire.outgoing(message);
+                    (out.to_agent.iter().map(Value::to_string).collect(), out.to_client.iter().map(Value::to_string).collect())
+                }
+                _ => (vec![raw.to_owned()], vec![]),
+            };
+            let mut ok = true;
+            for line in &to_agent {
+                ok &= stdin.write_all(line.as_bytes()).await.is_ok() && stdin.write_all(b"\n").await.is_ok();
+            }
+            ok &= stdin.flush().await.is_ok();
+            if !ok || !send(&to_client, &local).await {
                 break;
             }
         }
     });
-    reader
+    (client_writes, client_reads)
 }
 
 /// Set the model and effort through the session's config options: the model now in use, or (when it
@@ -706,9 +781,9 @@ impl<F: AcpFlavor> Connection<F> {
                 let _ = stderr_closed_tx.send(true);
             });
         }
-        let incoming: std::pin::Pin<Box<dyn tokio::io::AsyncRead + Send>> =
-            if F::REWRITES_INCOMING { Box::pin(rewritten(flavor.clone(), stdout)) } else { Box::pin(stdout) };
-        let agent = ByteStreams::new(stdin.compat_write(), incoming.compat());
+        let wire = Arc::new(wire::Wire::default());
+        let (outgoing, incoming) = pipes(flavor.clone(), wire.clone(), stdin, stdout);
+        let agent = ByteStreams::new(outgoing.compat_write(), incoming.compat());
         let _child_guard = child; // killed on drop when the connection ends
 
         let cwd = config.cwd.clone();
@@ -1020,7 +1095,8 @@ impl<F: AcpFlavor> Connection<F> {
 
                 {
                     let state = shared.lock_config();
-                    flavor.session_bound(&init, state.modes.as_ref(), &state.options);
+                    let protocol = wire.generation().unwrap_or(wire::Generation::V1).number();
+                    flavor.session_bound(&init, protocol, state.modes.as_ref(), &state.options);
                 }
                 if let Some(b) = bound.take() {
                     let _ = b.send(Ok(Bound { steers: flavor.steers_with_prompt(&init), guide_in_system_prompt }));

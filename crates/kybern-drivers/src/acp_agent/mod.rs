@@ -14,7 +14,7 @@
 //!   their own that runs no tool.
 //! - Permissions follow the thread's mode (`policy.rs`); only the modes the agent itself can honor are
 //!   offered.
-//! - ACP protocol V1. The crate's V2 is an unstable draft with its own message types (see the PR).
+//! - ACP V2 is offered first and V1 is the fallback, as in T3 Code (`acp/wire.rs`, shared by every ACP flavor).
 
 mod flavors;
 pub mod policy;
@@ -418,7 +418,7 @@ impl AcpFlavor for Agent {
             .and_then(|option| option["id"].as_str().map(str::to_owned))
     }
 
-    fn session_bound(&self, init: &InitializeResponse, modes: Option<&SessionModeState>, options: &[SessionConfigOption]) {
+    fn session_bound(&self, init: &InitializeResponse, protocol: u32, modes: Option<&SessionModeState>, options: &[SessionConfigOption]) {
         let Some(path) = &self.learned else { return };
         {
             let mut last = self.last_options.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -434,6 +434,7 @@ impl AcpFlavor for Agent {
         }
         if let Ok(value) = serde_json::to_value(init) {
             let mut capabilities = probe::capabilities(&value);
+            capabilities.protocol_version = protocol;
             // The session's typed answer drops what an `env_var` method asks for; the probe read it whole.
             if let Some(old) = learned.capabilities.take()
                 && capabilities.auth_methods.iter().all(|method| method.env.is_empty())
