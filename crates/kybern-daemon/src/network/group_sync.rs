@@ -18,8 +18,10 @@
 //! what the group holds is the other machines' edits, applied here.
 //!
 //! **Adding** clones from the member's `origin` with this machine's own git credentials, never a copy from another
-//! machine, in the background. A failure is kept with a `Problem` and tried again after [`RETRY_AFTER`] or on
-//! `projects.members.retry`; `projects.members.status` lists it under `pending`.
+//! machine, in the background. A failure is kept with a `Problem`. One that may pass by itself (the link dropped,
+//! the other machine was busy, the host was unreachable) is tried again soon, waiting twice as long after each
+//! further failure up to [`RETRY_AFTER`]; any other is tried again after [`RETRY_AFTER`]. `projects.members.retry`
+//! tries them all now; `projects.members.status` lists them under `pending`.
 
 use super::{git_transfer, keys, ops, peers::PeerLink, repo_identity, spaces};
 use crate::orchestrator::provision::{clone_remote, inside, safe_relative, strip_credentials};
@@ -31,6 +33,7 @@ use chrono::{DateTime, Utc};
 use kybern_protocol::methods::*;
 use kybern_protocol::rpc::{Problem, ProblemAction, ProblemKind, codes};
 use kybern_protocol::*;
+use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
@@ -52,8 +55,10 @@ const MAX_BODY: usize = 4096;
 const MAX_HISTORY: usize = 16;
 /// A group never shrinks below this many members by sync (as `projects.update` requires).
 const MIN_MEMBERS: usize = 2;
-/// How long a failed add waits before it is tried again by itself.
+/// How long a failed add waits before it is tried again by itself, and the longest a passing failure waits.
 const RETRY_AFTER: chrono::TimeDelta = chrono::TimeDelta::minutes(30);
+/// Passing failures in a row before `pending` shows the problem: one dropped call isn't worth a warning.
+const SHOW_PASSING_AFTER: u32 = 3;
 /// A repository this machine couldn't clone is copied from another machine without asking up to this size.
 const AUTO_COPY_BYTES: u64 = 200 * 1024 * 1024;
 /// The largest repository copied from another machine at all (as for Add to machine).
@@ -71,11 +76,20 @@ pub struct Local {
     busy: Mutex<BTreeSet<ProjectId>>,
     /// Bundles up to this size are copied from another machine without asking ([`AUTO_COPY_BYTES`]; tests lower it).
     auto_copy: AtomicU64,
+    /// Bundle requests this machine refuses as busy before it serves one, to play a busy machine.
+    #[cfg(test)]
+    refuse_bundles: std::sync::atomic::AtomicU32,
 }
 
 impl Default for Local {
     fn default() -> Self {
-        Self { lock: Default::default(), busy: Default::default(), auto_copy: AtomicU64::new(AUTO_COPY_BYTES) }
+        Self {
+            lock: Default::default(),
+            busy: Default::default(),
+            auto_copy: AtomicU64::new(AUTO_COPY_BYTES),
+            #[cfg(test)]
+            refuse_bundles: Default::default(),
+        }
     }
 }
 
@@ -120,6 +134,48 @@ struct Failure {
     repo: RepoIdentity,
     at: DateTime<Utc>,
     problem: Problem,
+    /// Passing failures in a row (the link dropped, a timeout); 0 for one that won't pass by itself.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    passing: u32,
+    /// When it is tried again by itself. Records from before it was kept wait [`RETRY_AFTER`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retry_at: Option<DateTime<Utc>>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+impl Failure {
+    fn due(&self) -> DateTime<Utc> {
+        self.retry_at.unwrap_or(self.at + RETRY_AFTER)
+    }
+}
+
+/// How long the `passing`th passing failure in a row waits: `min` doubled per earlier one, at most [`RETRY_AFTER`],
+/// times `jitter` (0.8 to 1) so machines that lost the same link don't all come back at once.
+fn passing_wait(min: Duration, passing: u32, jitter: f64) -> chrono::TimeDelta {
+    let cap = RETRY_AFTER.to_std().unwrap_or_default();
+    let wait = min.saturating_mul(1u32.checked_shl(passing.saturating_sub(1)).unwrap_or(u32::MAX)).min(cap);
+    chrono::TimeDelta::from_std(wait.mul_f64(jitter.clamp(0.0, 1.0))).unwrap_or(RETRY_AFTER)
+}
+
+/// Why an add failed, and whether trying again soon may work.
+struct AddFailure {
+    problem: Box<Problem>,
+    passing: bool,
+}
+
+impl AddFailure {
+    fn lasting(problem: Box<Problem>) -> Self {
+        Self { problem, passing: false }
+    }
+}
+
+/// A call to another machine that may work when tried again: the session closed or didn't answer (the link dropped,
+/// a timeout; [`PeerLink::call`] reports those as internal), or the machine was too busy to take it.
+fn passing_rpc(error: &RpcError) -> bool {
+    matches!(error.code, codes::INTERNAL_ERROR | codes::CAPACITY_EXCEEDED | codes::NOT_AVAILABLE)
 }
 
 /// One member of a group as this machine sees it now.
@@ -451,7 +507,7 @@ fn reconcile_locked(
         local.failed.retain(|f| missing.iter().any(|m| git_transfer::same_repo(&m.repo, &f.repo)));
         let due: Vec<MemberValue> = missing
             .into_iter()
-            .filter(|m| local.failed.iter().find(|f| git_transfer::same_repo(&f.repo, &m.repo)).is_none_or(|f| now - f.at >= RETRY_AFTER))
+            .filter(|m| local.failed.iter().find(|f| git_transfer::same_repo(&f.repo, &m.repo)).is_none_or(|f| now >= f.due()))
             .collect();
         if !due.is_empty() {
             state.network.group_sync.busy.lock().unwrap_or_else(|e| e.into_inner()).insert(project.id);
@@ -536,8 +592,8 @@ async fn add_one(
     lineage: &str,
     member: &MemberValue,
     copy_large: bool,
-) -> Result<String, Box<Problem>> {
-    let refuse = |kind, hint: &str| problem(project_id, member, kind, hint.to_string(), String::new());
+) -> Result<String, AddFailure> {
+    let refuse = |kind, hint: &str| AddFailure::lasting(problem(project_id, member, kind, hint.to_string(), String::new()));
     if member.path == "." {
         return Err(refuse(
             ProblemKind::Conflict,
@@ -574,13 +630,13 @@ async fn add_one(
     if !present {
         if let Some(parent) = dir.parent() {
             std::fs::create_dir_all(parent).map_err(|error| {
-                problem(
+                AddFailure::lasting(problem(
                     project_id,
                     member,
                     ProblemKind::Internal,
                     "Kybern couldn't create its folder. Try again.".into(),
                     error.to_string(),
-                )
+                ))
             })?;
         }
         let url = member.remote_url.as_deref().filter(|url| plain_remote(url));
@@ -594,23 +650,31 @@ async fn add_one(
                         "Its remote holds a different repository than the one in the group. Check its origin on the machine that added it.",
                     ))
                 }
-                Err(error) => Err(clone_problem(project_id, member, error)),
+                Err(error) => {
+                    let problem = clone_problem(project_id, member, error);
+                    // The host was unreachable: that passes, a refused sign-in doesn't.
+                    let passing = problem.kind == ProblemKind::Offline;
+                    Err(AddFailure { problem, passing })
+                }
             },
             None if member.remote_url.is_some() => Err(refuse(
                 ProblemKind::InvalidInput,
                 "Its remote isn't one Kybern clones by itself. Clone it into the group folder yourself.",
             )),
-            None => {
-                Err(refuse(ProblemKind::NotFound, "It has no remote, and no machine that has it is online. Kybern copies it when one is."))
-            }
+            None => Err(AddFailure {
+                passing: true,
+                ..refuse(ProblemKind::NotFound, "It has no remote, and no machine that has it is online. Kybern copies it when one is.")
+            }),
         };
         // No clone: copy it from a machine of the group that has it.
         if let Err(clone_failed) = cloned {
             match copy_from_peer(state, lineage, member, &dir, url, copy_large).await {
                 Ok(()) => {}
-                Err(Copy::Unavailable) => return Err(clone_failed),
+                // A machine that has it dropped the call or was busy: the copy may work when tried again.
+                Err(Copy::Unavailable { dropped: true }) => return Err(AddFailure { passing: true, ..clone_failed }),
+                Err(Copy::Unavailable { dropped: false }) => return Err(clone_failed),
                 Err(Copy::Large(size)) => {
-                    let mut p = refuse(
+                    let AddFailure { problem: mut p, .. } = refuse(
                         ProblemKind::Conflict,
                         &format!("It's {} MB, so Kybern didn't copy it from another machine by itself.", megabytes(size)),
                     );
@@ -619,17 +683,20 @@ async fn add_one(
                         label: format!("Copy it ({} MB)", megabytes(size)),
                         params: Some(serde_json::json!({ "project_id": project_id, "copy_large": true })),
                     });
-                    p.detail = clone_failed.detail;
-                    return Err(p);
+                    p.detail = clone_failed.problem.detail;
+                    return Err(AddFailure::lasting(p));
                 }
-                Err(Copy::Failed(detail)) => {
-                    return Err(problem(
-                        project_id,
-                        member,
-                        ProblemKind::Internal,
-                        "Kybern couldn't clone it or copy it from another machine. Try again.".into(),
-                        detail,
-                    ));
+                Err(Copy::Failed { detail, passing }) => {
+                    return Err(AddFailure {
+                        problem: problem(
+                            project_id,
+                            member,
+                            ProblemKind::Internal,
+                            "Kybern couldn't clone it or copy it from another machine. Try again.".into(),
+                            detail,
+                        ),
+                        passing,
+                    });
                 }
             }
         }
@@ -641,11 +708,13 @@ async fn add_one(
 /// Why a copy from another machine did not happen.
 #[derive(Debug)]
 enum Copy {
-    /// No machine online has it (or lets this one copy it).
-    Unavailable,
+    /// No machine online has it (or lets this one copy it). `dropped` when a machine's answer was lost on the way or
+    /// it was too busy to give one, so a later try may find it.
+    Unavailable { dropped: bool },
     /// Over the automatic size; the person can allow it.
     Large(u64),
-    Failed(String),
+    /// The copy started and broke; `passing` when a call dropped or the repository changed meanwhile.
+    Failed { detail: String, passing: bool },
 }
 
 fn branch_name(name: &str) -> bool {
@@ -669,19 +738,25 @@ async fn copy_from_peer(
 ) -> Result<(), Copy> {
     let staged = state.paths.root.join("transfers").join(format!("group-in-{}.bundle", uuid::Uuid::now_v7()));
     let mut failed = None;
+    let mut dropped = false;
     for link in state.network.peers.links() {
         if !state.network.peers.status(&link.machine_id).presence.is_some_and(|p| p.features.iter().any(|f| f == features::GROUPS_SYNC_V1))
         {
             continue;
         }
         let ask = |offset| PeerGroupBundleParams { lineage: lineage.to_string(), repo: member.repo.clone(), offset };
-        let Ok(first) = link.call::<PeerGroupBundle>(ask(0)).await else { continue };
+        let first = match link.call::<PeerGroupBundle>(ask(0)).await {
+            Ok(first) => first,
+            Err(error) => {
+                dropped |= passing_rpc(&error);
+                continue;
+            }
+        };
         if first.total > MAX_COPY_BYTES {
-            return Err(Copy::Failed(format!(
-                "the repository is {} MB, over the {} MB limit",
-                megabytes(first.total),
-                megabytes(MAX_COPY_BYTES)
-            )));
+            return Err(Copy::Failed {
+                detail: format!("the repository is {} MB, over the {} MB limit", megabytes(first.total), megabytes(MAX_COPY_BYTES)),
+                passing: false,
+            });
         }
         if first.total > state.network.group_sync.auto_copy.load(Ordering::Relaxed) && !copy_large {
             return Err(Copy::Large(first.total));
@@ -690,25 +765,28 @@ async fn copy_from_peer(
             let mut chunk = first.clone();
             let mut held = 0;
             loop {
-                let data = B64.decode(chunk.data.as_bytes()).map_err(|e| format!("a chunk is not base64: {e}"))?;
+                let data = B64.decode(chunk.data.as_bytes()).map_err(|e| (format!("a chunk is not base64: {e}"), false))?;
                 if chunk.total != first.total || chunk.sha256 != first.sha256 {
-                    return Err("the repository changed while it was being copied; try again".to_string());
+                    return Err(("the repository changed while it was being copied; try again".to_string(), true));
                 }
-                held =
-                    git_transfer::append_chunk_within(&staged, held, first.total, &data, MAX_COPY_BYTES).map_err(|e| format!("{e:#}"))?;
+                held = git_transfer::append_chunk_within(&staged, held, first.total, &data, MAX_COPY_BYTES)
+                    .map_err(|e| (format!("{e:#}"), false))?;
                 if held >= first.total {
                     break;
                 }
                 if data.is_empty() {
-                    return Err("the other machine sent an empty chunk".into());
+                    return Err(("the other machine sent an empty chunk".into(), false));
                 }
-                chunk = link.call::<PeerGroupBundle>(ask(held)).await.map_err(|e| e.message)?;
+                chunk = link.call::<PeerGroupBundle>(ask(held)).await.map_err(|e| {
+                    let passing = passing_rpc(&e);
+                    (e.message, passing)
+                })?;
             }
-            let file = git_transfer::describe(&staged).map_err(|e| format!("{e:#}"))?;
+            let file = git_transfer::describe(&staged).map_err(|e| (format!("{e:#}"), false))?;
             if file.sha256 != first.sha256 {
-                return Err("the copied repository is damaged; try again".into());
+                return Err(("the copied repository is damaged; try again".into(), true));
             }
-            unpack(&staged, dir, &first, url).await
+            unpack(&staged, dir, &first, url).await.map_err(|e| (e, false))
         }
         .await;
         let _ = std::fs::remove_file(&staged);
@@ -723,7 +801,7 @@ async fn copy_from_peer(
             }
         }
     }
-    Err(failed.map_or(Copy::Unavailable, Copy::Failed))
+    Err(failed.map_or(Copy::Unavailable { dropped }, |(detail, passing)| Copy::Failed { detail, passing }))
 }
 
 /// Make `dir` a repository holding the bundle's commit on its branch, with `origin` set when there is one.
@@ -757,6 +835,10 @@ async fn unpack(bundle: &Path, dir: &Path, sent: &PeerGroupBundleResult, url: Op
 
 /// `peer.groups.bundle`: a chunk of a bundle of one member of a synced group, for `peer` that couldn't clone it.
 pub async fn serve_bundle(state: &AppState, peer: &str, p: PeerGroupBundleParams) -> Result<PeerGroupBundleResult, RpcError> {
+    #[cfg(test)]
+    if state.network.group_sync.refuse_bundles.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
+        return Err(RpcError::new(codes::CAPACITY_EXCEEDED, "This machine is busy."));
+    }
     let missing = || RpcError::not_found("This machine doesn't have that repository in a synced group.");
     let dir = {
         let locals = load_local(state).map_err(RpcError::internal)?;
@@ -828,13 +910,14 @@ async fn add_members(state: AppState, project_id: ProjectId, lineage: String, du
     for member in due {
         match add_one(&state, project_id, &folder, &lineage, &member, copy_large).await {
             Ok(path) => added.push((path, member)),
-            Err(problem) => {
-                tracing::info!(project = %project_id, member = %member.name, hint = ?problem.hint, "could not add a repository another machine added to a group");
-                failed.push(Failure { repo: member.repo, at: Utc::now(), problem: *problem });
+            Err(AddFailure { problem, passing }) => {
+                tracing::info!(project = %project_id, member = %member.name, hint = ?problem.hint, passing, "could not add a repository another machine added to a group");
+                failed.push((Failure { repo: member.repo, at: Utc::now(), problem: *problem, passing: 0, retry_at: None }, passing));
             }
         }
     }
     let _guard = state.network.group_sync.lock.lock().await;
+    let mut soon = false;
     let result: Result<()> = (|| {
         let mut locals = load_local(&state)?;
         let local = locals.entry(project_id).or_default();
@@ -864,12 +947,25 @@ async fn add_members(state: AppState, project_id: ProjectId, lineage: String, du
         }
         local.copy_large = false;
         local.failed.retain(|f| !added.iter().any(|(_, m)| git_transfer::same_repo(&m.repo, &f.repo)));
-        for failure in failed {
+        for (mut failure, passing) in failed {
+            let before = local.failed.iter().find(|f| git_transfer::same_repo(&f.repo, &failure.repo)).map_or(0, |f| f.passing);
+            if passing {
+                failure.passing = before.saturating_add(1);
+                let jitter = rand::rng().random_range(0.8..=1.0);
+                failure.retry_at = Some(failure.at + passing_wait(state.network.timing.group_retry_min, failure.passing, jitter));
+                soon = true;
+            } else {
+                failure.retry_at = Some(failure.at + RETRY_AFTER);
+            }
             local.failed.retain(|f| !git_transfer::same_repo(&f.repo, &failure.repo));
             local.failed.push(failure);
         }
         save_local(&state, &locals)
     })();
+    // A pass now sees the retry that is due soon and wakes for it ([`next_retry`]).
+    if soon {
+        state.network.wake();
+    }
     if let Err(error) = result {
         tracing::warn!(project = %project_id, %error, "could not record the repositories added to a group");
     }
@@ -877,6 +973,17 @@ async fn add_members(state: AppState, project_id: ProjectId, lineage: String, du
     if !added.is_empty() {
         state.orchestrator.spawn_repo_identity(project_id);
     }
+}
+
+/// How long until the soonest failed add is due again, for the network worker to wake then. Only ones still ahead:
+/// one already due waits for the next pass like any other change, so a group that can't take it now never spins.
+pub fn next_retry(state: &AppState) -> Option<Duration> {
+    if !active(state) {
+        return None;
+    }
+    let now = Utc::now();
+    let locals = load_local(state).ok()?;
+    locals.values().flat_map(|l| &l.failed).filter_map(|f| (f.due() - now).to_std().ok()).filter(|d| !d.is_zero()).min()
 }
 
 // ---- clients ----
@@ -893,7 +1000,12 @@ pub fn pending(state: &AppState, project_id: ProjectId) -> Vec<PendingMember> {
         if !m.present || contains(&local.base, &m.repo) || out.iter().any(|p| p.path == m.path) {
             continue;
         }
-        let problem = local.failed.iter().find(|f| git_transfer::same_repo(&f.repo, &m.repo)).map(|f| f.problem.clone());
+        let problem = local
+            .failed
+            .iter()
+            .find(|f| git_transfer::same_repo(&f.repo, &m.repo))
+            .filter(|f| f.passing == 0 || f.passing >= SHOW_PASSING_AFTER)
+            .map(|f| f.problem.clone());
         out.push(PendingMember { path: m.path, name: m.name, remote_url: m.remote_url, problem });
     }
     out

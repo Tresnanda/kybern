@@ -101,19 +101,10 @@ fn adding(node: &Node) -> bool {
     !node.state.network.group_sync.busy.lock().unwrap().is_empty()
 }
 
-/// Forget the recorded failures of every group, as Try again does, so the next round tries them now.
-async fn forget_failures(node: &Node) {
-    let _guard = node.state.network.group_sync.lock.lock().await;
-    let mut locals = load_local(&node.state).unwrap();
-    for local in locals.values_mut() {
-        local.failed.clear();
-    }
-    save_local(&node.state, &locals).unwrap();
-}
-
 /// Run [`round`]s, each to the end of the adds it starts, until `done` holds; panics with `what` after [`ROUNDS`].
 /// Bounded by rounds, not a clock: a busy computer makes each round slower, never fewer. An add that failed for a
-/// reason the test is not about (the link dropped under load) is tried again in the next round.
+/// passing reason (the link dropped under load) is tried again in the next round by itself: the harness's
+/// [`Timing::fast`] has no backoff.
 async fn rounds_until(p: &Pair, what: &str, mut done: impl FnMut() -> bool) {
     for _ in 0..ROUNDS {
         until(|| linked(&p.a, &p.b)).await;
@@ -122,8 +113,6 @@ async fn rounds_until(p: &Pair, what: &str, mut done: impl FnMut() -> bool) {
         if done() {
             return;
         }
-        forget_failures(&p.a).await;
-        forget_failures(&p.b).await;
     }
     panic!("not after {ROUNDS} rounds: {what}");
 }
@@ -136,6 +125,15 @@ fn group_keys_ignore_order_and_name_the_root_first() {
     assert_ne!(group_key(std::slice::from_ref(&a)), group_key(&[a.clone(), b.clone()]));
     assert_eq!(identity_key(&a).as_deref(), Some("root:aaa"));
     assert_eq!(member_entity("group:k", &b).as_deref(), Some("group:k|remote:github.com/x/b"));
+}
+
+#[test]
+fn a_passing_failure_waits_longer_each_time_up_to_the_long_wait() {
+    let min = Duration::from_secs(15);
+    let waits: Vec<i64> = (1..=10).map(|n| passing_wait(min, n, 1.0).num_seconds()).collect();
+    assert_eq!(waits, [15, 30, 60, 120, 240, 480, 960, 1800, 1800, 1800]);
+    assert_eq!(passing_wait(min, u32::MAX, 1.0), RETRY_AFTER, "never past the long wait, however many in a row");
+    assert_eq!(passing_wait(min, 1, 0.8).num_seconds(), 12, "jitter only shortens it");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -283,6 +281,15 @@ async fn a_large_copy_waits_for_the_person_and_then_goes() {
     };
     rounds_until(&t.p, "fedora offers to copy it", || offer().is_some()).await;
     assert_eq!(offer().unwrap().params.unwrap()["copy_large"], true);
+    // It won't pass by itself: later rounds leave it for the person, they don't try it again.
+    let tried = || load_local(&t.p.b.state).unwrap()[&t.on_b].failed.iter().map(|f| f.at).collect::<Vec<_>>();
+    let first = tried();
+    for _ in 0..3 {
+        round(&t.p).await;
+        until(|| !adding(&t.p.b)).await;
+    }
+    assert_eq!(tried(), first, "a lasting failure waits for Try again");
+    assert!(offer().is_some());
     assert!(!t.fedora.join("notes").exists());
     retry(&t.p.b.state, t.on_b, true).await.unwrap();
     rounds_until(&t.p, "fedora's group has notes", || member_paths(&t.p.b, t.on_b).contains(&"notes".to_string())).await;
@@ -299,4 +306,16 @@ async fn a_transport_helper_url_from_another_machine_is_never_run() {
     rounds_until(&t.p, "fedora's group has the repository, copied", || member_paths(&t.p.b, t.on_b).contains(&"evil".to_string())).await;
     assert!(!ran.exists(), "the helper never ran");
     assert_eq!(origin(&t.fedora.join("evil")), None, "the helper URL is not set as origin here");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_busy_machine_once_only_delays_the_copy() {
+    let Some(t) = shop("group-sync-busy").await else { return };
+    // The Mac turns fedora's first request away as busy, as a machine whose lanes are full does.
+    t.p.a.state.network.group_sync.refuse_bundles.store(1, Ordering::Relaxed);
+    local_repo(&t.mac.join("notes"));
+    set_members(&t.p.a, t.on_a, &["api", "web", "notes"]);
+    rounds_until(&t.p, "fedora's group has notes", || member_paths(&t.p.b, t.on_b).contains(&"notes".to_string())).await;
+    assert_eq!(t.p.a.state.network.group_sync.refuse_bundles.load(Ordering::Relaxed), 0, "the first try was turned away");
+    assert!(pending(&t.p.b.state, t.on_b).is_empty());
 }

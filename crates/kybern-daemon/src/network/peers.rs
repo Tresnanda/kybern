@@ -1550,6 +1550,8 @@ pub async fn run(state: AppState) {
             tracing::warn!(target: SESSION_TARGET, "syncing spaces with the other machines ran past its limit; going on");
         }
         let tick = if network.is_watching() { network.timing.tick_watching } else { network.timing.tick_idle };
+        // A group repository whose add failed for a passing reason is tried again on its own backoff, not the tick.
+        let retry = [retry, super::group_sync::next_retry(&state)].into_iter().flatten().min();
         let mut wait = retry.map_or(tick, |retry| retry.min(tick)).max(Duration::from_millis(20));
         // A listener that could not open (a daemon started at boot before Tailscale was up) is tried
         // again soon, not on the idle tick: until it opens, no other machine can reach this one.
