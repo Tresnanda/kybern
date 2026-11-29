@@ -4,13 +4,15 @@
 The fixture holds the agent's side of a recorded conversation (ACP V1 or V2): the answers to
 `initialize` and `session/new`, and for each `session/prompt` the messages the agent sent, in order. `"$SESSION"`
 stands for the session id and `"$PROMPT"` for the prompt's last line of text. A step `{"ask": …}`
-sends a request to the client and waits for its answer. Everything read is logged to
-`acp-received.jsonl` in the working folder, so a test can check what the client answered.
+sends a request to the client and waits for its answer. `session/list` answers with the fixture's
+entry, and `session/load` replays the fixture's updates for that session id, then answers. Everything
+read is logged to `acp-received.jsonl` in the working folder (or `--log <file>`), so a test can check
+what the client sent and answered.
 """
 import json, sys
 
 fixture = json.load(open(sys.argv[sys.argv.index("--fixture") + 1]))
-log = open("acp-received.jsonl", "a")
+log = open(sys.argv[sys.argv.index("--log") + 1] if "--log" in sys.argv else "acp-received.jsonl", "a")
 asked = 0
 
 def send(message):
@@ -30,13 +32,17 @@ def fill(value, session, prompt):
     text = json.dumps(value).replace('"$SESSION"', json.dumps(session)).replace("$PROMPT", prompt.replace('"', "'"))
     return json.loads(text)
 
-session = fixture["session/new"]["sessionId"]
+session = fixture.get("session/new", {}).get("sessionId")
 turn = 0
 while True:
     message = read()
     method, mid, params = message.get("method"), message.get("id"), message.get("params") or {}
-    if method in ("initialize", "session/new", "session/set_mode", "session/set_config_option", "authenticate", "auth/login"):
+    if method in ("initialize", "session/new", "session/list", "session/set_mode", "session/set_config_option", "authenticate", "auth/login"):
         send({"id": mid, "result": fixture.get(method, {})})
+    elif method == "session/load" and params.get("sessionId") in fixture.get("session/load", {}):
+        for update in fixture["session/load"][params["sessionId"]]:
+            send({"method": "session/update", "params": {"sessionId": params["sessionId"], "update": update}})
+        send({"id": mid, "result": {}})
     elif method == "session/prompt":
         blocks = [block.get("text", "") for block in params.get("prompt", []) if block.get("type") == "text"]
         prompt = ("".join(blocks).strip().splitlines() or [""])[-1]

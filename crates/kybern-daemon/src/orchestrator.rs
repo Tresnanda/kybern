@@ -702,6 +702,9 @@ struct LiveSession {
     retained: AtomicBool,
     /// Forced stop owns cleanup and discards late provider events.
     stop_cleanup: AtomicBool,
+    /// The MCP App notes (tool call id, digest) the current turn's messages carried; recorded as delivered only if the
+    /// turn completes (T3 Code's `appContextOffered`).
+    mcp_context_offered: std::sync::Mutex<Option<Vec<(String, String)>>>,
     /// The turn currently executing, if any.
     turn: Mutex<Option<ActiveTurn>>,
     /// A settled Claude turn can receive native background-task continuations.
@@ -822,11 +825,18 @@ impl Orchestrator {
                 Some(framed) => std::borrow::Cow::Owned(framed),
                 None => copy,
             };
-        // What the thread's MCP Apps told the agent since its last message (`ui/update-model-context`).
-        match crate::mcp_apps::take_context(thread.id) {
-            Some(context) => {
+        // The notes the thread's MCP Apps set (`ui/update-model-context`) that this session has not received, ahead of
+        // the message (T3 Code); they count as delivered once the turn completes.
+        let notes = self.inner.store.mcp_app_context_for_thread(thread.id).unwrap_or_else(|error| {
+            tracing::warn!(thread_id = %thread.id, %error, "could not read MCP app model context");
+            Vec::new()
+        });
+        let claude = thread.provider.kind == ProviderKind::ClaudeCode;
+        match crate::mcp_apps::provider_context(&notes, thread.provider_session_id.as_deref(), claude, &copy) {
+            Some((context, offered)) => {
+                *live.mcp_context_offered.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(offered);
                 let mut message = copy.into_owned();
-                message.parts.push(ContentPart::Text { text: format!("\n\n{context}") });
+                message.parts.splice(0..0, context);
                 std::borrow::Cow::Owned(message)
             }
             None => copy,
@@ -4458,6 +4468,9 @@ impl Orchestrator {
         }
         drop(checkpoint);
         self.emit(thread_id, Some(turn_id), EventPayload::WorkspaceReverted { to_turn_id: turn_id, commit: c.before.clone() })?;
+        // The rewound turns' apps are gone, and the forked conversation may not hold what the others were sent (T3 Code).
+        self.inner.store.mcp_app_context_drop(thread_id, Some(turn_id))?;
+        self.inner.store.mcp_app_context_forget_delivery(thread_id)?;
 
         if let Some(live) = self.inner.sessions.lock().await.remove(&thread_id) {
             live.mark_released();
@@ -4815,6 +4828,7 @@ impl Orchestrator {
             daemon_approvals: Mutex::new(HashMap::new()),
             app_tool_requests: Mutex::new(HashSet::new()),
             app_tool_permits: Arc::new(Semaphore::new(crate::app_tools::MAX_CONCURRENT_REQUESTS)),
+            mcp_context_offered: Default::default(),
             brief_revision: Mutex::new(None),
             lead_settings: Mutex::new(None),
             context_usage: std::sync::Mutex::new(None),
@@ -5970,6 +5984,7 @@ impl Orchestrator {
                 t.status = ThreadStatus::Idle;
                 let t = self.update_thread(t)?;
                 self.save_account_binding(&t)?;
+                self.mcp_context_turn_ended(&t, live, t.provider.kind != ProviderKind::ClaudeCode || stop_reason == StopReason::Completed);
                 if live.session.instructions_delivered().unwrap_or(true)
                     && live.instructions_unconfirmed.swap(false, Ordering::SeqCst)
                     && let Some(session_id) = &t.provider_session_id
@@ -6068,6 +6083,7 @@ impl Orchestrator {
                 // A driver that couldn't name the cause (or an event from a harness that doesn't try) gets a second reading
                 // by the thread's own harness.
                 let problem = problem.or_else(|| kybern_drivers::failure::classify(t.provider.kind, &error));
+                self.mcp_context_turn_ended(&t, live, false);
                 self.emit(thread_id, Some(turn_id), EventPayload::TurnFailed { error: error.clone(), problem })?;
                 // A failed turn may have hit a plan limit.
                 self.inner.usage.turn_finished(t.provider.kind);
@@ -6136,6 +6152,11 @@ impl Orchestrator {
             }
             DriverEvent::Notice { level, text, data } => {
                 crate::pi_sessions::note_switch(&self.inner.store, thread_id, turn_id, data.as_ref())?;
+                // The conversation now starts from a summary that may have dropped the apps' notes: send them again.
+                if text.starts_with(kybern_drivers::mcp_apps::CONTEXT_COMPACTED) {
+                    self.inner.store.mcp_app_context_forget_delivery(thread_id)?;
+                    live.mcp_context_offered.lock().unwrap_or_else(|poison| poison.into_inner()).take();
+                }
                 let problem = self.notice_problem(thread_id, level, &text);
                 self.emit(thread_id, turn_id, EventPayload::ProviderNotice { level, text, data, problem })?;
             }
@@ -7198,6 +7219,7 @@ mod tests {
             daemon_approvals: Mutex::new(HashMap::new()),
             app_tool_requests: Mutex::new(HashSet::new()),
             app_tool_permits: Arc::new(Semaphore::new(crate::app_tools::MAX_CONCURRENT_REQUESTS)),
+            mcp_context_offered: Default::default(),
             brief_revision: Mutex::new(None),
             lead_settings: Mutex::new(None),
             context_usage: std::sync::Mutex::new(None),
@@ -7585,6 +7607,7 @@ mod tests {
                 daemon_approvals: Mutex::new(HashMap::new()),
                 app_tool_requests: Mutex::new(HashSet::new()),
                 app_tool_permits: Arc::new(Semaphore::new(crate::app_tools::MAX_CONCURRENT_REQUESTS)),
+                mcp_context_offered: Default::default(),
                 brief_revision: Mutex::new(None),
                 lead_settings: Mutex::new(None),
                 context_usage: std::sync::Mutex::new(None),
@@ -7622,6 +7645,7 @@ mod tests {
                 daemon_approvals: Mutex::new(HashMap::new()),
                 app_tool_requests: Mutex::new(HashSet::new()),
                 app_tool_permits: Arc::new(Semaphore::new(crate::app_tools::MAX_CONCURRENT_REQUESTS)),
+                mcp_context_offered: Default::default(),
                 brief_revision: Mutex::new(None),
                 lead_settings: Mutex::new(None),
                 context_usage: std::sync::Mutex::new(None),
@@ -9072,6 +9096,7 @@ mod tests {
             daemon_approvals: Mutex::new(HashMap::new()),
             app_tool_requests: Mutex::new(HashSet::new()),
             app_tool_permits: Arc::new(Semaphore::new(crate::app_tools::MAX_CONCURRENT_REQUESTS)),
+            mcp_context_offered: Default::default(),
             brief_revision: Mutex::new(None),
             lead_settings: Mutex::new(None),
             context_usage: std::sync::Mutex::new(None),
@@ -9158,6 +9183,7 @@ mod tests {
             daemon_approvals: Mutex::new(HashMap::new()),
             app_tool_requests: Mutex::new(HashSet::new()),
             app_tool_permits: Arc::new(Semaphore::new(crate::app_tools::MAX_CONCURRENT_REQUESTS)),
+            mcp_context_offered: Default::default(),
             brief_revision: Mutex::new(None),
             lead_settings: Mutex::new(None),
             context_usage: std::sync::Mutex::new(None),
@@ -11549,6 +11575,7 @@ for line in sys.stdin:
             daemon_approvals: Mutex::new(HashMap::new()),
             app_tool_requests: Mutex::new(HashSet::new()),
             app_tool_permits: Arc::new(Semaphore::new(crate::app_tools::MAX_CONCURRENT_REQUESTS)),
+            mcp_context_offered: Default::default(),
             brief_revision: Mutex::new(None),
             lead_settings: Mutex::new(None),
             context_usage: std::sync::Mutex::new(None),

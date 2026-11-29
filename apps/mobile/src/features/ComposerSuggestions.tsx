@@ -1,4 +1,4 @@
-import { nativeCommandSpecs } from "../../../../packages/kybern-client/src/nativeCommands";
+import { agentCommandSkills, nativeCommandSpecs } from "../../../../packages/kybern-client/src/nativeCommands";
 import { providerDisplayName } from "../../../../packages/kybern-client/src/types";
 // The composer's completion panel. `/` lists actions, commands and skills; `$` skills;
 // `@` threads, notes, tasks, files and plugins, with a filter at the top and typed
@@ -194,7 +194,8 @@ export function ComposerSuggestions({
                 part: { type: "text", text: commandText(c.invocation) },
               }))
           : []),
-        ...skills
+        // An ACP agent's own `$` commands are skills of its own.
+        ...[...agentCommandSkills(commands, provider), ...skills]
           .filter((s) => s.scope !== "plugin" && matches(`${s.name} ${s.display_name ?? ""} ${s.description}`))
           .map((s): Row => ({ id: s.path, kind: "skill", title: s.display_name || s.name, detail: s.description || "Skill", part: capabilityPart(s) })),
       ];

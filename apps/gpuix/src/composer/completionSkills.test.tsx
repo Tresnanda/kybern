@@ -175,3 +175,34 @@ test('Copy here inserts nothing until the copy lands, then clears the target\'s 
   h.root.unmount()
   view = null
 })
+
+// KYB-12: an ACP agent's `$name` commands (its `available_commands_update`) are skills of its own, as in T3 Code.
+test('an ACP agent\'s $ commands are listed with its skills and picked as a skill the driver sends back as $name', async () => {
+  const { emptyThreadState } = await import('../../../../packages/kybern-client/src/transcript.ts')
+  const at = '2026-11-29T00:00:00Z'
+  const thread = { id: 'acp-chat', title: 'ACP chat', project_id: 'row-1', provider: { kind: 'acp', instance: 'goose' }, status: 'idle', permission_mode: 'supervised', created_at: at, updated_at: at } as any
+  const providerCommands = [{ name: '$review', description: 'Review the diff' }, { name: 'plan', description: 'Plan the work' }]
+  realState.set({ threads: [thread], open: { ...emptyThreadState(), loaded: true, thread, providerCommands } } as any)
+  catalogs.set('local:row-1', [skill('hairline-create')])
+  function AcpProbe() {
+    const [text, setText] = useState('$rev')
+    const completion = useCompletion({ draftKey: 'acp-skills', text, setText, attachments: [], commands: [], projectId: 'row-1', provider: thread.provider, currentThreadId: thread.id })
+    api = { text, setText, onKey: completion.onKey }
+    parts = completion.buildParts
+    return <div testId="probe">{completion.menu(600)}</div>
+  }
+  let parts: () => unknown[] = () => []
+  const h = harness()
+  h.render(<AcpProbe />)
+  await settle()
+  h.render(<AcpProbe />)
+  expect(h.rows()).toHaveLength(1)
+  expect(h.rows()[0]).toContain('Review')
+  expect(h.rows()[0]).toContain('Review the diff')
+  flushSync(() => api!.onKey('enter', false))
+  h.render(<AcpProbe />)
+  expect(api!.text).toBe('$review ')
+  expect(parts()).toContainEqual({ type: 'skill', name: 'review', path: 'acp://skill/review' })
+  h.root.unmount?.()
+  realState.set({ threads: [], open: emptyThreadState() } as any)
+})

@@ -49,6 +49,7 @@ import {
 import { createComposerThreadReference, type ComposerThreadReference } from '../../../../packages/kybern-client/src/threadReferences.ts'
 import { isChildThread } from '../../../../packages/kybern-client/src/subagents.ts'
 import { skillSourceLabel, uniqueSkills } from '../../../../packages/kybern-client/src/skillSources.ts'
+import { agentCommandSkills } from '../../../../packages/kybern-client/src/nativeCommands.ts'
 import { skillsElsewhere, viewMachine, type ElsewhereSkill } from '../../../../packages/kybern-client/src/skillSync.ts'
 import { isFreeChatProject, type ContentPart, type MachineId, type NoteId, type NoteSummary, type ProjectId, type ProviderKind, type SkillInfo, type TaskItem, type Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { getSkillsView, subscribeSkills, watchSkills } from '../skills/store.ts'
@@ -274,7 +275,11 @@ export function useCompletion({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [needsSkills, catalogKey, catalogEpoch])
-  const skills = catalog.key === catalogKey ? catalog.skills : []
+  // An ACP agent's own `$` commands join its skills (the open thread's `available_commands_update`).
+  const threadCommands = useApp((s) => (currentThreadId && s.open.thread?.id === currentThreadId ? s.open.providerCommands : undefined))
+  const agentSkills = useMemo(() => agentCommandSkills(threadCommands ?? [], provider?.kind), [threadCommands, provider?.kind])
+  const listedSkills = catalog.key === catalogKey ? catalog.skills : null
+  const skills = useMemo(() => [...agentSkills, ...(listedSkills ?? [])], [agentSkills, listedSkills])
 
   // Skills only the user's other online machines have (#368), read once per app session when a `/` or `$` list first opens.
   const elsewhereOpen = (!!skill || !!slash) && !!projectId && !!provider

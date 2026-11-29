@@ -99,3 +99,30 @@ test("an attached app takes its tool call out of the work rows", () => {
   assert.deepEqual(after.apps.map((b) => b.mcpApp.id), ["app-1"])
   assert.ok(!after.work.some((b) => b.kind === "tool"), "the app shows in place of its row")
 })
+
+test("full screen: the app's request is answered with the mode it got, and the new mode and box reach it as a context change", async () => {
+  const posted = []
+  let context = { theme: "dark", styles: { variables: {} }, displayMode: "inline", availableDisplayModes: ["inline", "fullscreen"], containerDimensions: { width: 600, maxHeight: 2000 }, platform: "desktop" }
+  let grant = true
+  const asked = []
+  const host = makeMcpAppHost({
+    app, hostVersion: "test", post: (message) => posted.push(message), hostContext: () => context,
+    requestDisplayMode: async (mode) => { asked.push(mode); if (!grant) return context.displayMode; context = { ...context, displayMode: mode, containerDimensions: { width: 1200, height: 800 } }; return mode },
+    onRequestTeardown: () => {}, onSizeChanged: () => {},
+    ...mcpAppConsent({ app, toolInfo: async () => ({ callable: false, read_only: false }), call: async () => ({}), read: async () => ({}), ask: async () => true, pressedInApp: () => false, openUrl: () => {}, send: undefined, setContext: async () => {}, save: async () => {} }),
+  })
+  let id = 0
+  const request = async (method, params) => { const rid = ++id; host.receive({ jsonrpc: "2.0", id: rid, method, params }); await tick(); await tick(); return posted.find((m) => m.id === rid) }
+  const init = await request("ui/initialize", { protocolVersion: "2026-01-26", appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] } })
+  assert.deepEqual(init.result.hostContext.availableDisplayModes, ["inline", "fullscreen"])
+  host.receive({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} })
+  assert.deepEqual((await request("ui/request-display-mode", { mode: "pip" })).result, { mode: "inline" }, "a mode the host lacks leaves the current one")
+  assert.deepEqual(asked, [])
+  assert.deepEqual((await request("ui/request-display-mode", { mode: "fullscreen" })).result, { mode: "fullscreen" })
+  host.updateHostContext()
+  const changed = posted.filter((m) => m.method === "ui/notifications/host-context-changed").at(-1)
+  assert.deepEqual(changed.params, { displayMode: "fullscreen", containerDimensions: { width: 1200, height: 800 } })
+  grant = false
+  context = { ...context, displayMode: "inline", containerDimensions: { width: 600, maxHeight: 2000 } }
+  assert.deepEqual((await request("ui/request-display-mode", { mode: "fullscreen" })).result, { mode: "inline" }, "a refused request answers the mode it stays in")
+})
