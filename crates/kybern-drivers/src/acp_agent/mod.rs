@@ -10,9 +10,11 @@
 //! - A status probe only runs `initialize` (`probe.rs`): it never opens a session, which could start
 //!   MCP servers, run hooks or a sign-in. Models, effort and session modes are learned from the last
 //!   real session and kept in `<cache>/acp-agents/<instance>.json`.
+//! - Saved sessions are listed and read by `sessions::acp_agent` (`session/list`, `session/load`), in a process of
+//!   their own that runs no tool.
 //! - Permissions follow the thread's mode (`policy.rs`); only the modes the agent itself can honor are
 //!   offered.
-//! - ACP protocol V1. The crate's V2 is an unstable draft with its own message types (see the PR).
+//! - ACP V2 is offered first and V1 is the fallback, as in T3 Code (`acp/wire.rs`, shared by every ACP flavor).
 
 mod flavors;
 pub mod policy;
@@ -287,6 +289,24 @@ impl AgentDriver for AcpAgentDriver {
         false
     }
 
+    // Saved sessions come from the agent itself (`session/list`, `session/load`), never from a status probe.
+    async fn list_sessions(
+        &self,
+        context: &ProbeContext,
+        cursor: Option<&str>,
+        query: &str,
+    ) -> Result<kybern_protocol::methods::SessionsListResult> {
+        crate::sessions::list(ProviderKind::Acp, context, cursor, query).await
+    }
+
+    async fn read_session(&self, context: &ProbeContext, id: &str) -> Result<crate::sessions::SessionHistory> {
+        crate::sessions::read(ProviderKind::Acp, context, id).await
+    }
+
+    async fn open_session_reader(&self, context: &ProbeContext) -> Result<Box<dyn crate::sessions::SessionReader>> {
+        crate::sessions::reader(ProviderKind::Acp, context).await
+    }
+
     async fn spawn(&self, config: SessionConfig) -> Result<SpawnedSession> {
         let launch = Launch::from_env(&config.env).ok_or_else(|| {
             DriverError::problem(
@@ -350,22 +370,7 @@ impl AcpFlavor for Agent {
     }
 
     fn command(&self, bin: &Path, config: &SessionConfig) -> Command {
-        let mut cmd = Command::new(bin).no_window();
-        cmd.args(&self.launch.args);
-        for (key, value) in &config.env {
-            if key == LAUNCH_ENV {
-                continue;
-            }
-            // An empty value is a credential the account didn't configure: the agent must not inherit
-            // the daemon's (another account's key, another agent's).
-            if value.is_empty() {
-                cmd.env_remove(key);
-            } else {
-                cmd.env(key, value);
-            }
-        }
-        self.quirks.command(&mut cmd);
-        cmd
+        agent_command(&self.launch, bin, &config.env)
     }
 
     fn startup_error(&self, step: Startup, detail: &str, stderr: &str) -> DriverError {
@@ -413,7 +418,7 @@ impl AcpFlavor for Agent {
             .and_then(|option| option["id"].as_str().map(str::to_owned))
     }
 
-    fn session_bound(&self, init: &InitializeResponse, modes: Option<&SessionModeState>, options: &[SessionConfigOption]) {
+    fn session_bound(&self, init: &InitializeResponse, protocol: u32, modes: Option<&SessionModeState>, options: &[SessionConfigOption]) {
         let Some(path) = &self.learned else { return };
         {
             let mut last = self.last_options.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -429,6 +434,7 @@ impl AcpFlavor for Agent {
         }
         if let Ok(value) = serde_json::to_value(init) {
             let mut capabilities = probe::capabilities(&value);
+            capabilities.protocol_version = protocol;
             // The session's typed answer drops what an `env_var` method asks for; the probe read it whole.
             if let Some(old) = learned.capabilities.take()
                 && capabilities.auth_methods.iter().all(|method| method.env.is_empty())
@@ -468,6 +474,27 @@ impl AcpFlavor for Agent {
         }
         DriverEvent::turn_failed(ProviderKind::Acp, error.to_string())
     }
+}
+
+/// The agent's process as a session starts it: its arguments, the account's environment without Kybern's launch key, and
+/// its flavor's tweaks. The session reader (`sessions::acp_agent`) starts it the same way.
+pub(crate) fn agent_command<'a>(launch: &Launch, bin: &Path, env: impl IntoIterator<Item = (&'a String, &'a String)>) -> Command {
+    let mut cmd = Command::new(bin).no_window();
+    cmd.args(&launch.args);
+    for (key, value) in env {
+        if key == LAUNCH_ENV {
+            continue;
+        }
+        // An empty value is a credential the account didn't configure: the agent must not inherit
+        // the daemon's (another account's key, another agent's).
+        if value.is_empty() {
+            cmd.env_remove(key);
+        } else {
+            cmd.env(key, value);
+        }
+    }
+    launch.quirks().command(&mut cmd);
+    cmd
 }
 
 /// What a failed start means: signed out (with Settings to add a key or sign in), a cause `failure::classify`

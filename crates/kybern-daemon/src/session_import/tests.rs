@@ -723,3 +723,76 @@ async fn the_picker_and_resume_know_a_session_a_thread_moved_out_of() {
     assert_eq!(resumed.id, thread.id);
     assert_eq!(f.state.store.threads_list(None, true).unwrap().len(), 1, "no second thread");
 }
+
+/// KYB-11: an ACP agent that lists and loads its sessions (a replay of one, `acp_fixtures/saved-sessions.json`).
+/// Listing starts it with `initialize` only, never `session/new`; each session becomes one thread, and the same
+/// session gives the same thread when it is imported again.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_acp_agents_sessions_are_listed_without_opening_one_and_import_once() {
+    let f = fixture();
+    let repo = f.dir("acp-app", true);
+    let agent = f.root.join("replay.py");
+    kybern_protocol::process::write_executable(&agent, include_str!("../orchestrator/acp_fixtures/replay.py")).unwrap();
+    let recording = f.root.join("saved-sessions.json");
+    let cwd = serde_json::to_string(&repo.to_string_lossy()).unwrap();
+    std::fs::write(&recording, include_str!("../orchestrator/acp_fixtures/saved-sessions.json").replace("\"$CWD\"", &cwd)).unwrap();
+    let log = f.root.join("acp-received.jsonl");
+    let mut settings = f.state.settings.get();
+    settings.providers.entry(ProviderKind::Acp).or_default().accounts.insert(
+        "saved".into(),
+        kybern_protocol::ProviderAccount {
+            name: "Saved".into(),
+            directory: f.root.join("saved-account").to_string_lossy().into_owned(),
+            acp: Some(kybern_protocol::AcpAgent {
+                source: kybern_protocol::AcpAgentSource::Local,
+                program: agent.to_string_lossy().into_owned(),
+                args: ["--fixture", &recording.to_string_lossy(), "--log", &log.to_string_lossy()].map(str::to_owned).to_vec(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    f.state.settings.set(settings).unwrap();
+    let root = SessionsImportRoot { root: root_of(&repo), project_id: None, providers: Some(vec![ProviderKind::Acp]), limit: None };
+
+    let job = f.import(vec![root.clone()], None).await;
+    assert_eq!((job.state, job.imported, job.skipped_count), (SessionsJobState::Done, 2, 0), "{job:?}");
+    let acp_threads = || {
+        let mut threads: Vec<_> =
+            f.state.store.threads_list(None, true).unwrap().into_iter().filter(|t| t.provider.kind == ProviderKind::Acp).collect();
+        threads.sort_by_key(|t| t.provider_session_id.clone());
+        threads
+    };
+    let threads = acp_threads();
+    assert_eq!(
+        threads.iter().map(|t| (t.provider_session_id.as_deref().unwrap(), t.title.as_str())).collect::<Vec<_>>(),
+        [("saved-1", "Fix the login"), ("saved-2", "Write the docs")]
+    );
+    assert!(threads.iter().all(|t| t.provider.instance == "saved" && t.cwd == repo.to_string_lossy()));
+    let answer: Vec<String> = f
+        .state
+        .store
+        .events_for_thread(threads[0].id)
+        .unwrap()
+        .into_iter()
+        .filter_map(|event| match event.payload {
+            EventPayload::AssistantMessageCompleted { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answer, ["The token expired."], "the session/load replay is the thread's history");
+
+    // The same sessions again: the same two threads, nothing new.
+    let again = f.import(vec![root], None).await;
+    assert_eq!((again.imported, again.already_imported), (0, 2));
+    assert_eq!(acp_threads().iter().map(|t| t.id).collect::<Vec<_>>(), threads.iter().map(|t| t.id).collect::<Vec<_>>());
+
+    let methods: Vec<String> = std::fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok()?["method"].as_str().map(str::to_owned))
+        .collect();
+    assert!(methods.iter().any(|m| m == "session/list") && methods.iter().any(|m| m == "session/load"), "{methods:?}");
+    assert!(!methods.iter().any(|m| m == "session/new" || m == "session/prompt"), "reading opened a session: {methods:?}");
+}

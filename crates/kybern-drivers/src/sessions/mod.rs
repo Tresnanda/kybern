@@ -1,5 +1,6 @@
 //! Native saved-session discovery and transcript readers. These never send a
 //! prompt or replay a tool. Each reader follows its harness own storage/API.
+mod acp_agent;
 pub(crate) mod antigravity;
 #[cfg(test)]
 mod antigravity_tests;
@@ -45,7 +46,8 @@ pub async fn list(kind: ProviderKind, context: &ProbeContext, cursor: Option<&st
         ProviderKind::Pi | ProviderKind::Omp => pi::list(kind, context, cursor, query).await,
         ProviderKind::Cursor => cursor::list(context, cursor, query).await,
         ProviderKind::Antigravity => antigravity::list(context, cursor, query).await,
-        ProviderKind::GrokBuild | ProviderKind::Acp => Ok(SessionsListResult { sessions: vec![], next_cursor: None }),
+        ProviderKind::Acp => acp_agent::list(context, cursor, query).await,
+        ProviderKind::GrokBuild => Ok(SessionsListResult { sessions: vec![], next_cursor: None }),
     }
 }
 
@@ -61,12 +63,12 @@ pub async fn read(kind: ProviderKind, context: &ProbeContext, id: &str) -> Resul
         ProviderKind::Cursor => cursor::read(context, id).await,
         ProviderKind::Antigravity => antigravity::read(context, id).await,
         ProviderKind::GrokBuild => Err(DriverError::Unsupported("Grok Build session history is not implemented yet".into())),
-        ProviderKind::Acp => Err(DriverError::Unsupported("Importing an ACP agent's sessions is not implemented yet".into())),
+        ProviderKind::Acp => acp_agent::read(context, id).await,
     }
 }
 
 /// One harness's saved sessions, read through a single helper process (Codex
-/// app-server, `opencode serve`, the Cursor sidecar or `cursor-agent acp`) kept
+/// app-server, `opencode serve`, the Cursor sidecar, `cursor-agent acp` or an ACP agent) kept
 /// for many calls, instead of one process per `list` or `read`. File-based
 /// harnesses start no process; they remember the file list and where each id lives.
 /// Dropping the reader (or `close`) ends the helper.
@@ -88,7 +90,7 @@ pub async fn reader(kind: ProviderKind, context: &ProbeContext) -> Result<Box<dy
         ProviderKind::Cursor => Box::new(cursor::Reader::new(context)),
         ProviderKind::Antigravity => Box::new(antigravity::Reader::new(context)?),
         ProviderKind::GrokBuild => return Err(DriverError::Unsupported("Grok Build session reader is not implemented yet".into())),
-        ProviderKind::Acp => return Err(DriverError::Unsupported("Importing an ACP agent's sessions is not implemented yet".into())),
+        ProviderKind::Acp => Box::new(acp_agent::Reader::new(context)),
     })
 }
 
@@ -395,14 +397,28 @@ impl ReadRpc {
     }
 
     async fn call(&mut self, method: &str, params: Value) -> Result<(Value, Vec<Value>)> {
+        self.call_until(method, params, Duration::from_secs(30), None).await
+    }
+
+    /// `call`, waiting up to `timeout`. With `idle`, a quiet that long after the first `session/update` also ends
+    /// the wait (with a null result): an ACP agent may replay a loaded session and never answer the load.
+    async fn call_until(&mut self, method: &str, params: Value, timeout: Duration, idle: Option<Duration>) -> Result<(Value, Vec<Value>)> {
         let id = self.next_id;
         self.next_id += 1;
         self.child.write(&json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params})).await?;
-        tokio::time::timeout(Duration::from_secs(30), async {
+        tokio::time::timeout(timeout, async {
             let mut notifications = Vec::new();
             let mut bytes = 0;
             loop {
-                let value = self.child.lines.lock().await.recv().await
+                let next = async { self.child.lines.lock().await.recv().await };
+                let received = match idle.filter(|_| !notifications.is_empty()) {
+                    Some(idle) => match tokio::time::timeout(idle, next).await {
+                        Ok(received) => received,
+                        Err(_) => return Ok((Value::Null, notifications)),
+                    },
+                    None => next.await,
+                };
+                let value = received
                     .ok_or_else(|| DriverError::ProcessExited("Session reader closed. Check that the harness is signed in and try again.".into()))?;
                 if value.get("id").and_then(Value::as_i64) == Some(id) && value.get("method").is_none() {
                     if let Some(error) = value.get("error") {

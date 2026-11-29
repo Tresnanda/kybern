@@ -249,12 +249,15 @@ enum TargetSlot {
 fn targets(state: &AppState, only: Option<&[ProviderKind]>) -> Vec<TargetSlot> {
     let settings = state.settings.get();
     let mut out = Vec::new();
-    for kind in ProviderKind::ALL {
+    // `ALL` leaves out ACP agents, which exist only as accounts.
+    for kind in ProviderKind::ALL.into_iter().chain([ProviderKind::Acp]) {
         if only.is_some_and(|only| !only.contains(&kind)) || state.drivers.get(kind).is_none() {
             continue;
         }
         let provider = settings.providers.get(&kind).cloned().unwrap_or_default();
-        let instances = std::iter::once("default".to_string()).chain(provider.accounts.keys().cloned());
+        // An ACP agent is always a named account: its "default" has nothing to run.
+        let default = (kind != ProviderKind::Acp).then(|| "default".to_string());
+        let instances = default.into_iter().chain(provider.accounts.keys().cloned());
         for instance in instances {
             let slot = match crate::provider_accounts::environment(&provider, kind, &instance) {
                 Ok(env) => {

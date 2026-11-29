@@ -838,6 +838,24 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX schedule_runs_recent ON schedule_runs(schedule_id, started_at);
     COMMIT;
     ",
+    // MCP Apps' `ui/update-model-context` (T3 Code's `059_McpAppModelContext`): each app's latest note per thread, kept
+    // across restarts and sent with the thread's provider turns. `delivered_digest` is the sha256 of the text the
+    // provider session `delivered_session` last received in a completed turn, so an unchanged note is not sent twice.
+    "
+    BEGIN;
+    CREATE TABLE mcp_app_model_context (
+        thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        tool_call_id TEXT NOT NULL,
+        server TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        text TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        delivered_digest TEXT,
+        delivered_session TEXT,
+        PRIMARY KEY (thread_id, tool_call_id)
+    );
+    COMMIT;
+    ",
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

@@ -60,11 +60,12 @@ pub async fn initialize(bin: &Path, args: &[String], env: &BTreeMap<String, Stri
         "jsonrpc": "2.0",
         "id": 0,
         "method": "initialize",
-        "params": {
+        // V2 offered first, as a session's `initialize` does.
+        "params": crate::acp::wire::negotiating_initialize(json!({
             "protocolVersion": 1,
             "clientCapabilities": {},
             "clientInfo": { "name": "kybern", "version": env!("CARGO_PKG_VERSION") },
-        },
+        })),
     });
     stdin.write_all(format!("{request}\n").as_bytes()).await?;
     stdin.flush().await?;
@@ -98,18 +99,26 @@ pub async fn initialize(bin: &Path, args: &[String], env: &BTreeMap<String, Stri
     }
 }
 
-/// What an `initialize` answer says the agent can do. V1 keys, plus V2's `info` and `capabilities`
-/// when an agent answers in the preview's shape.
+/// What an `initialize` answer says the agent can do, in V1's shape or V2's (an answer with `info`).
+/// The protocol version is the shape's, not the number: Antigravity reports `2` in V1's shape.
 pub fn capabilities(result: &Value) -> AcpAgentCapabilities {
-    let caps = result.get("agentCapabilities").or_else(|| result.get("capabilities")).cloned().unwrap_or(Value::Null);
-    let info = result.get("agentInfo").or_else(|| result.get("info")).cloned().unwrap_or(Value::Null);
+    let v2 = crate::acp::wire::is_v2_initialize(result);
+    let normalized;
+    let result = if v2 {
+        normalized = crate::acp::wire::v1_initialize(result);
+        &normalized
+    } else {
+        result
+    };
+    let caps = result.get("agentCapabilities").cloned().unwrap_or(Value::Null);
+    let info = result.get("agentInfo").cloned().unwrap_or(Value::Null);
     let text = |value: &Value| value.as_str().map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned);
     let flag = |pointer: &str| caps.pointer(pointer).is_some_and(|value| value.as_bool().unwrap_or(value.is_object()));
     AcpAgentCapabilities {
-        protocol_version: result.get("protocolVersion").and_then(Value::as_u64).unwrap_or(1) as u32,
+        protocol_version: if v2 { 2 } else { 1 },
         agent_name: text(&info["title"]).or_else(|| text(&info["name"])),
         agent_version: text(&info["version"]),
-        load_session: flag("/loadSession") || flag("/session"),
+        load_session: flag("/loadSession"),
         list_sessions: flag("/sessionCapabilities/list"),
         fork: flag("/sessionCapabilities/fork"),
         images: flag("/promptCapabilities/image"),

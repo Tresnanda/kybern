@@ -20,16 +20,19 @@ export function publisherLine(agent: AcpRegistryAgent): string {
 }
 
 /**
- * What an ACP agent can and can't do in Kybern, from what it negotiated: what it can (`Reopens conversations · Reads images`)
+ * What an ACP agent can and can't do in Kybern, from what it negotiated: the protocol and what it can (`ACP v2 · Reopens conversations · Reads images`)
  * and the line of what no ACP agent can do here yet. A rollback starts a fresh session instead of rewinding it.
  */
 export function agentFacts(agent: AcpAgentSummary): { can: string[]; cannot: string } {
   const caps = agent.capabilities
   const can: string[] = []
+  if (caps) can.push(`ACP v${caps.protocol_version}`)
   if (caps?.load_session) can.push('Reopens conversations')
   if (caps?.images) can.push('Reads images')
   if (agent.permission_modes.includes('auto')) can.push('Has its own Auto mode')
-  return { can, cannot: 'No fork, rewind, subagents, usage meter or session import' }
+  // Kybern imports an agent's sessions when it lists them and can reopen them (`session/list` and `session/load`).
+  const imports = !!caps?.list_sessions && !!caps.load_session
+  return { can, cannot: imports ? 'No fork, rewind, subagents or usage meter' : 'No fork, rewind, subagents, usage meter or session import' }
 }
 
 /** One argument per non-empty line, without the spaces around it: no shell splitting, quoting or expansion. */
