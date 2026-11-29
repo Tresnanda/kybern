@@ -727,7 +727,8 @@ mod session {
         // A pending snippet is placed in the file before the edit runs.
         std::fs::write(workspace.join("mid.txt"), &file).unwrap();
         let events = send(&*session, &mut rx, "replace").await;
-        let path = workspace.join("mid.txt").display().to_string();
+        // agy names the file by its real path (macOS: /private/var for /var).
+        let path = workspace.canonicalize().unwrap().join("mid.txt").display().to_string();
         let located = format!("--- {path}\n+++ {path}\n@@ -15,1 +15,1 @@\n-line 15\n+line FIFTEEN\n");
         assert_eq!(finished_diff(&events).as_deref(), Some(located.as_str()));
         // agy 1.5.20's `edit_file` sends the whole file: drawn as it is, at its lines.
