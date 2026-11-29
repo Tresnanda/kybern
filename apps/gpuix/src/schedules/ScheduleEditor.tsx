@@ -40,7 +40,7 @@ import { N } from '../nav/glyphs.ts'
 import { getClient, useApp } from '../state.ts'
 import { Label, ProviderMark, useTheme } from '../ui.tsx'
 import { Segmented } from '../kit/Segmented.tsx'
-import { useControls } from '../kit/controls.ts'
+import { HEIGHT, useControls } from '../kit/controls.ts'
 import { withAlpha } from '../kit/Switch.tsx'
 import { settingsCardStyle, useGlass } from '../platform/glass.ts'
 import { clockLabel, countdown, daysCaption, fullWhen, outcomeLabel, presetOf, summaryParts, type Preset } from './format.ts'
@@ -512,34 +512,34 @@ const segmentOf = (preset: Preset): Segment => (preset === 'every_hours' ? 'hour
 
 /**
  * When it runs, as something to look at: the kind of repeat, the time of day as the largest thing on the page, the days as pills
- * to tap, and the next runs as calendar tiles. A cron line (More options) takes the card's place with its field.
+ * to tap, and on the right the next runs as calendar tiles. A cron line (More options) takes the controls' place with its field.
  */
 function WhenCard({ preset, timing, preview, timingError, onPreset, onTiming }: { preset: Preset; timing: ScheduleTiming; preview: { times: string[]; error?: string | null } | null; timingError: string | null; onPreset: (preset: Preset) => void; onTiming: (timing: ScheduleTiming) => void }) {
   const t = useTheme()
   const passed = !!preview && preview.times.length === 0 && !timingError
+  const problem = timingError ?? (passed ? 'That time has passed. Pick one in the future.' : null)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {preset === 'cron' ? (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Label color={t.textSecondary} size={13} lineHeight={18}>Cron line</Label>
-          <TextField testId="schedule-cron" label="Cron line" mono width={220} invalid={!!timingError} placeholder="30 9 * * 1-5" value={timing.kind === 'cron' ? timing.expr : ''} onChange={(expr) => onTiming({ kind: 'cron', expr })} />
+      {/* The tiles take the right of the controls; on a narrow window they move under them. */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: 12, rowGap: 14 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0, flexShrink: 1 }}>
+          {preset === 'cron' ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <Label color={t.textSecondary} size={13} lineHeight={18}>Cron line</Label>
+              <TextField testId="schedule-cron" label="Cron line" mono width={220} invalid={!!timingError} placeholder="30 9 * * 1-5" value={timing.kind === 'cron' ? timing.expr : ''} onChange={(expr) => onTiming({ kind: 'cron', expr })} />
+            </div>
+          ) : (
+            <>
+              <div style={{ display: 'flex' }}>
+                <Segmented testId="schedule-preset" aria-label="Repeat" options={SEGMENTS} value={segmentOf(preset)} onChange={(value) => onPreset(value === 'hours' ? 'every_hours' : value === 'once' ? 'once' : 'weekdays')} />
+              </div>
+              <TimingControls timing={timing} onChange={onTiming} />
+            </>
+          )}
         </div>
-      ) : (
-        <>
-          <div style={{ display: 'flex' }}>
-            <Segmented testId="schedule-preset" aria-label="Repeat" options={SEGMENTS} value={segmentOf(preset)} onChange={(value) => onPreset(value === 'hours' ? 'every_hours' : value === 'once' ? 'once' : 'weekdays')} />
-          </div>
-          <TimingControls timing={timing} onChange={onTiming} />
-        </>
-      )}
-      <div style={{ height: 1, marginLeft: -14, marginRight: -14, backgroundColor: t.cardEdge }} />
-      {timingError ? (
-        <div testId="schedule-preview"><Label color={t.red} size={12} lineHeight={16}>{timingError}</Label></div>
-      ) : passed ? (
-        <div testId="schedule-preview"><Label color={t.red} size={12} lineHeight={16}>That time has passed. Pick one in the future.</Label></div>
-      ) : (
-        <NextRuns times={preview?.times ?? []} />
-      )}
+        {!problem && <NextRuns times={preview?.times ?? []} timeShown={timing.kind === 'daily' || timing.kind === 'weekly' || timing.kind === 'once'} />}
+      </div>
+      {problem && <div testId="schedule-preview"><Label color={t.red} size={12} lineHeight={16}>{problem}</Label></div>}
     </div>
   )
 }
@@ -663,30 +663,58 @@ function TimeHero({ value, onChange }: { value: string; onChange: (time: string)
 const tileWeekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' })
 const tileTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 
+/** How many next runs the When card shows, and the tile sizes: a date, a date with its time, a time with its day. */
+const TILES = 3
+const TILE = { date: 44, dated: 60, hourly: 68, height: 54, gap: 6 } as const
 
 /**
- * The next runs as calendar tiles: weekday, day of the month, time. Runs a few hours apart share a day, so there the time is the
- * large figure and the day the small one. The first tile is tinted.
+ * The next runs as calendar tiles beside the When controls: weekday and day of the month, with the time only when the controls
+ * don't already show it (an interval longer than a day, a cron line). Runs a few hours apart share a day, so there the time is
+ * the large figure. The first tile is tinted, with its countdown above it in the segments' row. The block takes the room the
+ * controls leave and shows as many whole tiles as fit there, against the card's right edge; it moves under the controls when
+ * not even one does.
  */
-function NextRuns({ times }: { times: string[] }) {
+function NextRuns({ times, timeShown }: { times: string[]; timeShown: boolean }) {
   const t = useTheme()
   const c = useControls()
-  if (!times.length) return <div style={{ height: 64 }} />
-  const dates = times.slice(0, 5).map((iso) => new Date(iso))
-  const hourly = dates.some((at, i) => i > 0 && at.toDateString() === dates[i - 1]!.toDateString())
+  const now = useMinute()
+  const [room, setRoom] = useState<number | null>(null)
+  if (!times.length) return null
+  const all = times.slice(0, TILES).map((iso) => new Date(iso))
+  const hourly = times.slice(0, TILES + 1).some((iso, i, list) => i > 0 && new Date(iso).toDateString() === new Date(list[i - 1]!).toDateString())
+  const withTime = !hourly && !timeShown
+  const width = hourly ? TILE.hourly : withTime ? TILE.dated : TILE.date
+  const span = (n: number) => n * width + (n - 1) * TILE.gap
+  const dates = all.slice(0, Math.max(1, Math.min(all.length, room === null ? all.length : Math.floor((room + TILE.gap) / (width + TILE.gap)))))
+  const until = countdown(times[0]!, now)
+  // A lone tile is narrower than "in 12 days": the countdown gets its own width (7 px a character, a bound) and both end at
+  // the right edge. Otherwise it starts over the first tile.
+  const lone = dates.length === 1
+  const least = Math.max(width, until.length * 7)
   return (
-    <div testId="schedule-preview" style={{ display: 'flex', gap: 8 }}>
-      {dates.map((at, i) => {
-        const first = i === 0
-        const [top, big, bottom] = hourly ? [`${tileWeekday.format(at)} ${at.getDate()}`, tileTime.format(at), ''] : [tileWeekday.format(at), String(at.getDate()), tileTime.format(at)]
-        return (
-          <div key={at.toISOString()} testId={`schedule-next-${i}`} aria-label={fullWhen(at.toISOString())} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flexGrow: 1, flexBasis: 0, minWidth: 0, maxWidth: 120, height: 64, borderRadius: 10, backgroundColor: first ? c.acc(t.variant === 'dark' ? 0.12 : 0.07) : c.chip.bg, borderWidth: first ? 1 : 0, borderColor: c.chip.selBg }}>
-            <Label color={first ? c.chip.selFg : t.textSecondary} size={11} lineHeight={14} weight={500}>{top}</Label>
-            <Label color={first ? c.chip.selFg : t.text} size={hourly ? 15 : 18} lineHeight={23} weight={650}>{big}</Label>
-            {bottom && <Label color={t.textTertiary} size={11} lineHeight={14}>{bottom}</Label>}
-          </div>
-        )
-      })}
+    <div
+      testId="schedule-preview"
+      onLayout={(e: { width?: number }) => { if (e.width !== undefined && e.width !== room) setRoom(e.width) }}
+      style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', flexGrow: 1, flexShrink: 1, flexBasis: least, minWidth: least, maxWidth: Math.max(least, span(all.length)) }}
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: lone ? 'flex-end' : 'flex-start', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', height: HEIGHT.md }}>
+          <Label color={c.chip.selFg} size={12} lineHeight={16} weight={600} style={{ whiteSpace: 'nowrap' }}>{until}</Label>
+        </div>
+        <div style={{ display: 'flex', gap: TILE.gap }}>
+          {dates.map((at, i) => {
+            const first = i === 0
+            const [top, big, bottom] = hourly ? [`${tileWeekday.format(at)} ${at.getDate()}`, tileTime.format(at), ''] : [tileWeekday.format(at), String(at.getDate()), withTime ? tileTime.format(at) : '']
+            return (
+              <div key={at.toISOString()} testId={`schedule-next-${i}`} aria-label={fullWhen(at.toISOString())} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flexShrink: 0, width, height: TILE.height, borderRadius: 10, backgroundColor: first ? c.acc(t.variant === 'dark' ? 0.12 : 0.07) : c.chip.bg, borderWidth: first ? 1 : 0, borderColor: c.chip.selBg }}>
+                <Label color={first ? c.chip.selFg : t.textSecondary} size={11} lineHeight={13} weight={500}>{top}</Label>
+                <Label color={first ? c.chip.selFg : t.text} size={hourly ? 13 : 18} lineHeight={hourly ? 18 : 22} weight={650}>{big}</Label>
+                {bottom && <Label color={t.textTertiary} size={11} lineHeight={13}>{bottom}</Label>}
+              </div>
+            )
+          })}
+        </div>
+      </div>
     </div>
   )
 }
@@ -724,16 +752,13 @@ function MachinePicker({ value, projectName, onChange }: { value: ScheduleMachin
   const fixed = value.kind === 'fixed' ? rows.find((row) => row.machineId === value.machine_id) : undefined
   if (!others.length && value.kind === 'home') {
     const openMachines = () => void import('../settings/SettingsScreen.tsx').then((m) => m.openSettingsTab('machines'))
+    // One line, as tall as the other rows: the machine, then the way to add another. The button's own padding sits after the dot.
     return (
-      <div testId="schedule-machine-single" style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, height: 30, paddingLeft: 2 }}>
-          <MachineBadge glyph={glyphOfMachine(local?.machineId ?? '')} size={16} />
-          <Label color={t.text} size={13} lineHeight={18} weight={500}>This computer</Label>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4, paddingLeft: 2 }}>
-          <Label color={t.textTertiary} size={12} lineHeight={16}>To run schedules on another computer, add it first.</Label>
-          <Button testId="schedule-add-machine" variant="ghost" accent size="sm" onClick={openMachines}>Add a computer</Button>
-        </div>
+      <div testId="schedule-machine-single" style={{ display: 'flex', alignItems: 'center', gap: 6, height: 30, paddingLeft: 2, minWidth: 0 }}>
+        <MachineBadge glyph={glyphOfMachine(local?.machineId ?? '')} size={16} />
+        <Label color={t.text} size={13} lineHeight={18} weight={500}>This computer</Label>
+        <Label color={t.textTertiary} size={13} lineHeight={18}>·</Label>
+        <Button testId="schedule-add-machine" variant="ghost" accent size="sm" onClick={openMachines} style={{ marginLeft: -6 }}>Add a computer</Button>
       </div>
     )
   }

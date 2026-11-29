@@ -2,7 +2,7 @@
 // When choice that was picked.
 import { describe, expect, test } from 'bun:test'
 import type { Schedule, ScheduleDraft } from '../../../../packages/kybern-client/src/types.ts'
-import { clockLabel, countdown, daysCaption, listLine, presetOf, summaryParts, timingPhrase } from './format.ts'
+import { clockLabel, countdown, daysCaption, fitWords, listLine, presetOf, summaryParts, timingPhrase } from './format.ts'
 
 // The clock follows the locale the suite runs in ("9:00 AM" or "09:00"), so expected times come from the same formatter.
 const nine = clockLabel('09:00')
@@ -57,6 +57,7 @@ describe('countdown and days', () => {
 })
 
 describe('timing words', () => {
+  const base = { ...draft(), name: 'x', prompt: 'x', project_id: 'p', provider: { kind: 'claude-code', instance: 'default' }, time_zone: '', thread_policy: 'new_each', id: 's', created_at: '', updated_at: '' } as unknown as Schedule
   test('presets keep "certain days" apart from weekdays', () => {
     expect(presetOf(weekdays)).toBe('weekdays')
     expect(presetOf({ kind: 'weekly', days: [1, 3], time: '18:00' })).toBe('days')
@@ -64,9 +65,21 @@ describe('timing words', () => {
     expect(timingPhrase({ kind: 'every_hours', hours: 1, from: '' })).toBe('every hour')
   })
   test('the list line puts a failed last run and a pause before the timing', () => {
-    const base = { ...draft(), name: 'x', prompt: 'x', project_id: 'p', provider: { kind: 'claude-code', instance: 'default' }, time_zone: '', thread_policy: 'new_each', id: 's', created_at: '', updated_at: '' } as unknown as Schedule
-    expect(listLine({ ...base, machine: { kind: 'fixed', machine_id: 'm1', name: 'old name' } }, 'fedora').text).toBe(`Weekdays at ${nine} · fedora`)
+    expect(listLine({ ...base, machine: { kind: 'fixed', machine_id: 'm1', name: 'old name' } }, { machine: 'fedora', project: 'acme-web' }).text).toBe(`Weekdays at ${nine} · acme-web · fedora`)
+    expect(listLine(base, { project: 'acme-web' }).text).toBe(`Weekdays at ${nine} · acme-web`)
+    expect(listLine(base).text).toBe(`Weekdays at ${nine}`)
+    expect(listLine({ ...base, enabled: false }, { project: 'acme-web' }).text).toBe('Paused')
     expect(listLine({ ...base, enabled: false }).text).toBe('Paused')
     expect(listLine({ ...base, last_run: { outcome: 'failed' } as Schedule['last_run'] })).toEqual({ text: 'Last run didn’t start', tone: 'danger' })
+  })
+  test('a long line is cut at a whole word, never after a separator', () => {
+    expect(fitWords('Weekdays at 9:00 AM · acme-web', 40)).toBe('Weekdays at 9:00 AM · acme-web')
+    expect(fitWords('Weekdays at 9:00 AM · kybern-website-redesign · fedora', 40)).toBe('Weekdays at 9:00 AM · kybern-website…')
+    expect(fitWords('Weekdays at 9:00 AM · kybern-website-redesign', 26)).toBe('Weekdays at 9:00 AM…')
+    const nightly = { ...base, timing: { kind: 'daily', time: '02:00' }, machine: { kind: 'fixed', machine_id: 'm1', name: 'fedora' } } as Schedule
+    const two = clockLabel('02:00')
+    expect(listLine(nightly, { project: 'kybern-website-redesign' }, 32 + two.length).text).toBe(`Every day at ${two} · kybern… · fedora`)
+    expect(listLine(nightly, { project: 'kybern-website-redesign' }, 25 + two.length).text).toBe(`Every day at ${two} · kybern…`)
+    expect(listLine(nightly, { project: 'kybern-website-redesign' }, 99).text).toBe(`Every day at ${two} · kybern-website-redesign · fedora`)
   })
 })
