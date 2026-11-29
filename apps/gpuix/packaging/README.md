@@ -335,6 +335,16 @@ Check a build in a container: `dpkg-deb -I` / `-c`, `rpm -qip` / `-qlp` /
 icons present). The GUI itself needs a display; `.github/workflows/gpuix-platforms.yml`
 is the on-screen check (Xvfb + lavapipe).
 
+**Symlinks stay relative.** Every folder copy in `package-linux.ts` goes through
+`copyTree` (`cpSync` with `verbatimSymlinks`): plain `cpSync` rewrites a relative
+link as the absolute path of its source, and 0.25–0.26 shipped
+`resources/wpe/lib/libWPEWebKit-2.0.so.1 -> /home/runner/work/…`, so the web
+view did not load anywhere but the build runner. `packaging/check-linux-links.sh
+<.deb|.rpm|.AppImage|folder>…` reads a package's own contents (no install, no
+sudo; `ar`/`tar` stand in for `dpkg-deb`) and fails on any absolute, dangling or
+outside link. `verify-linux.sh` runs it on all three packages first, since the
+ldd checks after it pass on the runner that still holds the build tree.
+
 ## Why compiled Bun
 
 [Bun's executable documentation](https://github.com/oven-sh/bun/blob/main/docs/bundler/executables.mdx)
