@@ -202,8 +202,6 @@ impl Orchestrator {
         // switch hands over only what follows the clear.
         self.forget_native_bindings(&thread)?;
         self.inner.store.meta_set(&format!("handoff:{thread_id}"), "")?;
-        // A fresh context starts without the apps' notes from before it (T3 Code's `/clear` boundary).
-        self.inner.store.mcp_app_context_drop(thread_id, None)?;
         self.emit(thread_id, None, EventPayload::SessionCleared { previous_session_id, provider })?;
         Ok(())
     }

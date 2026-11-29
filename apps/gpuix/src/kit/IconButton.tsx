@@ -2,8 +2,8 @@
 // `text`; `active` is the toggled or current state (the accent tint); `secondary` is the filled square. Replaces
 // `sidebar/rows.tsx` IconButton, `nav/TitleBar` ChromeIcon, `notes/EditorBar` IconButton, the terminal toolbar buttons,
 // Tasks `AddButton`, `ChromeButton` and `Toggle`'s icon form. The hit area is never under 24.
-import type { StyleDesc } from '@gpuix/react'
-import { useState, type ReactNode } from 'react'
+import type { PublicInstance, StyleDesc } from '@gpuix/react'
+import { useState, type ReactNode, type Ref } from 'react'
 import { Icon } from '../icons.tsx'
 import { SCALE } from '../motion/kit.tsx'
 import { pressTransform } from '../motion/press.ts'
@@ -42,9 +42,11 @@ export interface IconButtonProps {
   tabIndex?: number
   testId?: string
   style?: StyleDesc
+  /** The button's element (a view that asks whether focus is still inside it). */
+  ref?: Ref<PublicInstance>
 }
 
-export function IconButton({ icon, label, size = 'md', active = false, secondary = false, disabled = false, onClick, onKeyboard, glyph, color, children, onFocus, onBlur, onMouseEnter, onMouseLeave, onMouseDown, tabIndex, testId, style }: IconButtonProps) {
+export function IconButton({ icon, label, size = 'md', active = false, secondary = false, disabled = false, onClick, onKeyboard, glyph, color, children, onFocus, onBlur, onMouseEnter, onMouseLeave, onMouseDown, tabIndex, testId, style, ref }: IconButtonProps) {
   const t = useTheme()
   const c = useControls()
   const g = CONTROL[size]
@@ -54,6 +56,7 @@ export function IconButton({ icon, label, size = 'md', active = false, secondary
   const rest = active ? c.iconButton.activeBg : secondary ? c.secondary.bg : 'rgba(0, 0, 0, 0)'
   return (
     <div
+      ref={ref as never}
       testId={testId}
       role="button"
       tabIndex={tabIndex ?? (disabled || !onClick ? -1 : 0)}
