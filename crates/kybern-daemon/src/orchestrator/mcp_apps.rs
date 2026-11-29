@@ -96,11 +96,7 @@ impl Orchestrator {
         Ok(methods::McpAppToolInfo {
             callable: tool.is_some() && kybern_drivers::mcp_apps::tool_callable_by_app(&meta),
             read_only: tool.as_ref().and_then(|tool| tool.pointer("/annotations/readOnlyHint")).and_then(Value::as_bool) == Some(true),
-            title: tool
-                .as_ref()
-                .and_then(|tool| tool.pointer("/annotations/title"))
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            title: tool.as_ref().and_then(|tool| tool.pointer("/annotations/title")).and_then(Value::as_str).map(str::to_owned),
             tool,
         })
     }

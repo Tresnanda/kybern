@@ -2505,9 +2505,11 @@ impl AgentSession for SessionHandle {
             _ => return Err(DriverError::Protocol("Another tool on this MCP server has the same Claude tool name.".into())),
         }
         // `mcp_call` skips Claude's permission check, so its deny rules are applied here (T3 Code).
-        let rules = self.0.permission_rules().await.map_err(|_| {
-            DriverError::Protocol(format!("Claude's permission rules could not be read, so {name} was not called."))
-        })?;
+        let rules = self
+            .0
+            .permission_rules()
+            .await
+            .map_err(|_| DriverError::Protocol(format!("Claude's permission rules could not be read, so {name} was not called.")))?;
         if crate::mcp_apps::claude_rules_may_cover_mcp_tools(&rules, &["deny"]) {
             return Err(DriverError::Protocol(format!("A Claude deny rule may cover {name}, so it was not called.")));
         }

@@ -227,7 +227,9 @@ mod tests {
     fn a_claude_ask_or_deny_rule_that_may_cover_the_tool_makes_the_app_ask() {
         let read_only = &status()[0]["tools"][0];
         let rules = |rules: Value| claude_permission_rules(&json!({"state":{"rules":rules}})).unwrap();
-        let allow = rules(json!([{"behavior":"allow","rule":"mcp__counter__show_counter","source":"userSettings"},{"behavior":"ask","rule":"Bash(npm run *)"}]));
+        let allow = rules(
+            json!([{"behavior":"allow","rule":"mcp__counter__show_counter","source":"userSettings"},{"behavior":"ask","rule":"Bash(npm run *)"}]),
+        );
         assert_eq!(claude_tool_for_apps(read_only, Some(&allow))["annotations"], json!({"readOnlyHint": true}));
         for covering in [
             json!([{"behavior":"ask","rule":"mcp__counter__show_counter"}]),
