@@ -22,7 +22,11 @@
 //!
 //! **Outcome** (T3 Code's rule). A run is `started` once its thread has the prompt; when that turn fails or is
 //! stopped, the run becomes `failed` with the reason. A one-time schedule whose run at (or after) its time
-//! completed is spent and removed; its thread stays.
+//! completed is spent and removed; its thread stays. A run on another machine gets its outcome from that machine:
+//! when the turn ends there, it queues `peer.schedules.report` in its outbox for the home machine (so a home
+//! machine that is offline gets it later), which records it here as for a run of its own. A run that ended takes
+//! no second report, and one for a deleted schedule is dropped. A machine without `schedules.report.v1` reports
+//! nothing: its runs stay `started`, with a reason saying so.
 //!
 //! **Machines.** `home` runs here. `fixed` runs on that member through `peer.schedules.start`, which finds the
 //! member's own checkout of the repository; offline, the run is skipped with the reason. `any` takes this
@@ -36,7 +40,7 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use chrono::{DateTime, Utc};
-use kybern_protocol::methods::{self, Method, PeerSchedulesStart};
+use kybern_protocol::methods::{self, Empty, Method, PeerSchedulesStart};
 use kybern_protocol::*;
 use kybern_store::ScheduleClaim;
 use tokio::sync::{Notify, broadcast};
@@ -427,6 +431,7 @@ impl Orchestrator {
                 thread_id: None,
                 outcome: if skip { ScheduleRunOutcome::Skipped } else { ScheduleRunOutcome::Starting },
                 reason: skip.then(|| missed_reason(occurrences)),
+                ended_at: None,
             };
             if !skip && schedule.thread_policy == ScheduleThreadPolicy::NewEach {
                 run.thread_id = Some(Uuid::now_v7());
@@ -462,6 +467,7 @@ impl Orchestrator {
             thread_id: (schedule.thread_policy == ScheduleThreadPolicy::NewEach).then(Uuid::now_v7),
             outcome: ScheduleRunOutcome::Starting,
             reason: None,
+            ended_at: None,
         };
         let message_id = Uuid::now_v7();
         if !self.inner.store.schedule_claim(&run, &ScheduleClaim { expected_due: None, next_run_at: None, message_id })? {
@@ -476,7 +482,8 @@ impl Orchestrator {
             return run;
         }
         let (outcome, reason) = match self.schedule_launch_inner(schedule, &mut run, message_id).await {
-            Ok(None) => (ScheduleRunOutcome::Started, None),
+            // A started run may carry a note (a machine that won't report how it ends).
+            Ok(None) => (ScheduleRunOutcome::Started, run.reason.take()),
             Ok(Some(skipped)) => (ScheduleRunOutcome::Skipped, Some(skipped)),
             Err(error) => {
                 tracing::warn!(schedule = %schedule.id, error = format!("{error:#}"), "a schedule run did not start");
@@ -521,6 +528,7 @@ impl Orchestrator {
             message_id,
             continue_thread: kept,
             fresh_session: schedule.thread_policy == ScheduleThreadPolicy::FreshSession,
+            run_id: None,
         };
         let candidates = if !run.machine_id.is_empty() {
             // A run a restart cut off goes back where it was sent, where its ids dedupe.
@@ -547,7 +555,17 @@ impl Orchestrator {
             }
             let result = match &placement {
                 Placement::Here => self.schedule_launch_here(project.id, &launch).await.map_err(LaunchFailure::Error),
-                Placement::Peer { id, name } => self.schedule_launch_peer(id, name, &project, &launch).await,
+                Placement::Peer { id, name } => {
+                    let reports = self
+                        .remote_hub()
+                        .and_then(|hub| hub.target(id))
+                        .is_some_and(|target| has_feature(&target, features::SCHEDULES_REPORT_V1));
+                    launch.run_id = reports.then_some(run.id);
+                    if !reports {
+                        run.reason = Some(format!("Result not reported by {name} (update Kybern there)"));
+                    }
+                    self.schedule_launch_peer(id, name, &project, &launch).await
+                }
             };
             match result {
                 Ok(ScheduleLaunchResult::Started { thread_id }) => {
@@ -573,6 +591,7 @@ impl Orchestrator {
                 Err(LaunchFailure::Error(error)) => return Err(error),
             }
             launch.continue_thread = kept;
+            run.reason = None;
         }
         run.machine_id.clear();
         run.machine_name.clear();
@@ -638,10 +657,7 @@ impl Orchestrator {
         if !target.online || target.paused {
             return Err(LaunchFailure::Skip(format!("{} was offline, so the run was skipped.", target.name)));
         }
-        if launch.fresh_session
-            && launch.continue_thread.is_some()
-            && !target.features.as_ref().is_some_and(|list| list.iter().any(|feature| feature == features::SCHEDULES_FRESH_SESSION_V1))
-        {
+        if launch.fresh_session && launch.continue_thread.is_some() && !has_feature(&target, features::SCHEDULES_FRESH_SESSION_V1) {
             return Err(LaunchFailure::NoCheckout(format!("Update Kybern on {} to run this schedule there.", target.name)));
         }
         let Some(repo) = project.repo.clone().filter(|repo| !repo.is_empty()) else {
@@ -728,10 +744,43 @@ impl Orchestrator {
     }
 
     /// `peer.schedules.start`: another machine's schedule runs here, in this machine's checkout of the repository.
-    pub(super) async fn peer_schedules_start(&self, params: PeerSchedulesStartParams) -> Result<ScheduleLaunchResult, RpcError> {
+    pub(super) async fn peer_schedules_start(
+        &self,
+        from: &str,
+        params: PeerSchedulesStartParams,
+    ) -> Result<ScheduleLaunchResult, RpcError> {
         let this_machine = self.remote_hub().map(|hub| hub.self_name()).unwrap_or_else(crate::rpc::hostname);
         let project = self.match_project(&params.repo, Some(&params.project_name), &this_machine).await?;
-        self.schedule_launch_here(project.id, &params.launch).await.map_err(super::remote_delegation::thread_error)
+        let launch = &params.launch;
+        // Followed from before the send, as a run of this machine's own is; a repeated request whose turn already
+        // started follows nothing new.
+        let follow = launch.run_id.filter(|_| self.inner.store.turn_started_receipt(launch.message_id).ok().flatten().is_none());
+        if let Some(run_id) = follow {
+            let home = RemoteRun { run_id, schedule_id: launch.schedule_id, home: from.to_string() };
+            self.follow_run_message(launch.message_id, &home.encode());
+        }
+        let result = self.schedule_launch_here(project.id, launch).await;
+        if follow.is_some() && !matches!(result, Ok(ScheduleLaunchResult::Started { .. })) {
+            let _ = self.inner.store.meta_delete_prefix(&format!("{RUN_MESSAGE_PREFIX}{}", launch.message_id));
+        }
+        result.map_err(super::remote_delegation::thread_error)
+    }
+
+    /// `peer.schedules.report`: machine `from` ran one of this machine's runs, and its turn ended. Recorded as for a
+    /// run here; a run that ended already, is somewhere else, or whose schedule was deleted takes nothing.
+    pub(super) fn peer_schedules_report(&self, from: &str, params: PeerSchedulesReportParams) -> Result<Empty, RpcError> {
+        let store = &self.inner.store;
+        let internal = super::remote_delegation::internal;
+        let Some(run) = store.schedule_run_get(params.run_id).map_err(internal)? else { return Ok(Empty {}) };
+        if run.schedule_id != params.schedule_id || run.machine_id != from {
+            return Ok(Empty {});
+        }
+        if run.outcome == ScheduleRunOutcome::Starting {
+            // The report beat the answer to `peer.schedules.start`: the outbox tries again in a moment.
+            return Err(RpcError::new(codes::NOT_AVAILABLE, "This run is still being recorded. Try again in a moment."));
+        }
+        self.schedule_run_ended(run, Some(params.thread_id), params.failure).map_err(internal)?;
+        Ok(Empty {})
     }
 }
 
@@ -772,7 +821,12 @@ impl Orchestrator {
 
     /// Follow the turn `message_id` starts, so the run records how it ended.
     fn track_schedule_message(&self, message_id: Uuid, run_id: ScheduleRunId) {
-        if let Err(error) = self.inner.store.meta_set(&format!("{RUN_MESSAGE_PREFIX}{message_id}"), &run_id.to_string()) {
+        self.follow_run_message(message_id, &run_id.to_string());
+    }
+
+    /// `run` is a run id here, or an encoded [`RemoteRun`] for another machine's run.
+    fn follow_run_message(&self, message_id: Uuid, run: &str) {
+        if let Err(error) = self.inner.store.meta_set(&format!("{RUN_MESSAGE_PREFIX}{message_id}"), run) {
             tracing::warn!(%error, "could not follow a schedule run's turn");
         }
     }
@@ -804,17 +858,66 @@ impl Orchestrator {
             _ => return Ok(()),
         };
         let key = format!("{RUN_TURN_PREFIX}{turn_id}");
-        let Some(run_id) = store.meta_get(&key)?.filter(|value| !value.is_empty()) else { return Ok(()) };
+        let Some(value) = store.meta_get(&key)?.filter(|value| !value.is_empty()) else { return Ok(()) };
         store.meta_delete_prefix(&key)?;
-        let Some(mut run) = store.schedule_run_get(run_id.parse()?)? else { return Ok(()) };
-        if run.outcome != ScheduleRunOutcome::Started {
+        if let Some(remote) = RemoteRun::decode(&value) {
+            return self.schedule_report_home(remote, event.thread_id, failure);
+        }
+        let Some(run) = store.schedule_run_get(value.parse()?)? else { return Ok(()) };
+        self.schedule_run_ended(run, None, failure)
+    }
+
+    /// Queue the report of another machine's run for it: the outbox delivers it when that machine is online.
+    fn schedule_report_home(&self, remote: RemoteRun, thread_id: ThreadId, failure: Option<String>) -> Result<()> {
+        let params = PeerSchedulesReportParams { schedule_id: remote.schedule_id, run_id: remote.run_id, thread_id, failure };
+        let now = Utc::now();
+        let item = OutboxItem {
+            id: Uuid::now_v7(),
+            // One report per run: the outbox keeps the first.
+            operation_id: remote.run_id,
+            target: remote.home,
+            kind: OutboxKind::ScheduleReport,
+            payload: serde_json::to_value(&params)?,
+            origin: None,
+            state: OutboxState::Queued,
+            attempts: 0,
+            next_attempt_at: None,
+            last_error: None,
+            result: None,
+            created_at: now,
+            expires_at: now + chrono::Duration::days(self.outbox_expiry_days()),
+            updated_at: now,
+        };
+        self.inner.store.outbox_insert(&item)?;
+        if let Some(hub) = self.remote_hub() {
+            hub.kick();
+        }
+        Ok(())
+    }
+
+    /// A run's turn ended: completed (`failure` is `None`), failed or stopped. Only a started run that hasn't ended
+    /// changes, so a repeated or late report changes nothing.
+    fn schedule_run_ended(&self, mut run: ScheduleRun, thread_id: Option<ThreadId>, failure: Option<String>) -> Result<()> {
+        let store = &self.inner.store;
+        if run.outcome != ScheduleRunOutcome::Started || run.ended_at.is_some() {
             return Ok(());
         }
+        // A report for a deleted schedule is dropped.
+        if store.schedule_get(run.schedule_id)?.is_none() {
+            return Ok(());
+        }
+        run.ended_at = Some(Utc::now());
+        if run.thread_id.is_none() {
+            run.thread_id = thread_id;
+        }
+        let failed = failure.is_some();
         if let Some(reason) = failure {
             run.outcome = ScheduleRunOutcome::Failed;
             run.reason = Some(reason);
-            store.schedule_run_update(&run)?;
-            self.publish_schedule(run.schedule_id);
+        }
+        store.schedule_run_update(&run)?;
+        self.publish_schedule(run.schedule_id);
+        if failed {
             return Ok(());
         }
         // A one-time schedule is spent by a completed run at or after its time; Run now before it leaves it.
@@ -848,6 +951,33 @@ fn turn_failure(problem: Option<&kybern_protocol::rpc::Problem>) -> String {
         Some(title) => title.chars().take(400).collect(),
         None => "The run failed. Open its thread to see why.".into(),
     }
+}
+
+/// Another machine's run this machine follows: the value of its `meta` keys, `remote:<run id>:<schedule id>:<home>`.
+struct RemoteRun {
+    run_id: ScheduleRunId,
+    schedule_id: ScheduleId,
+    home: String,
+}
+
+impl RemoteRun {
+    const PREFIX: &str = "remote:";
+
+    fn encode(&self) -> String {
+        format!("{}{}:{}:{}", Self::PREFIX, self.run_id, self.schedule_id, self.home)
+    }
+
+    fn decode(value: &str) -> Option<Self> {
+        let mut parts = value.strip_prefix(Self::PREFIX)?.splitn(3, ':');
+        let run_id = parts.next()?.parse().ok()?;
+        let schedule_id = parts.next()?.parse().ok()?;
+        let home = parts.next().filter(|home| !home.is_empty())?.to_string();
+        Some(Self { run_id, schedule_id, home })
+    }
+}
+
+fn has_feature(target: &super::remote_delegation::RemoteTarget, feature: &str) -> bool {
+    target.features.as_ref().is_some_and(|list| list.iter().any(|listed| listed == feature))
 }
 
 enum LaunchFailure {

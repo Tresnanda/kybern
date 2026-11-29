@@ -5548,6 +5548,8 @@ method!(SchedulesRun, "schedules.run", Some(Scope::OrchestrationOperate), Schedu
 // The next few times a timing runs, or why it is not valid; for the editor as the person types.
 method!(SchedulesPreview, "schedules.preview", Some(Scope::OrchestrationRead), SchedulesPreviewParams, SchedulesPreviewResult);
 method!(PeerSchedulesStart, "peer.schedules.start", Some(Scope::MachineDelegate), PeerSchedulesStartParams, ScheduleLaunchResult);
+// The machine that ran a run reports how its turn ended, through its outbox (`schedule_report`).
+method!(PeerSchedulesReport, "peer.schedules.report", Some(Scope::MachineDelegate), PeerSchedulesReportParams, Empty);
 
 // ---- user tasks ----
 
@@ -6488,6 +6490,7 @@ registry!(
     SchedulesRun,
     SchedulesPreview,
     PeerSchedulesStart,
+    PeerSchedulesReport,
     ThreadsForkNote,
     ThreadsForkToMachine,
     PeerFork,

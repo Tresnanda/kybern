@@ -208,6 +208,10 @@ pub struct ScheduleRun {
     pub outcome: ScheduleRunOutcome,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// When its turn ended (completed, failed or stopped), here or as the machine that ran it reported. A run
+    /// that ended takes no further report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<DateTime<Utc>>,
 }
 
 fn one() -> u32 {
@@ -325,6 +329,23 @@ pub struct ScheduleLaunch {
     /// machine that lists `schedules.fresh_session.v1`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fresh_session: bool,
+    /// The home machine's run: when its turn ends, the target reports how with `peer.schedules.report`. Sent only
+    /// to a machine that lists `schedules.report.v1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<ScheduleRunId>,
+}
+
+/// `peer.schedules.report`: the machine that ran a run tells its home machine how the run's turn ended. Queued in
+/// the runner's outbox (it waits for a home machine that is offline) and idempotent: a run that ended already, or
+/// whose schedule was deleted, takes nothing from it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PeerSchedulesReportParams {
+    pub schedule_id: ScheduleId,
+    pub run_id: ScheduleRunId,
+    pub thread_id: ThreadId,
+    /// Why the turn failed or was stopped; `None` when it completed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

@@ -153,6 +153,7 @@ fn schedules_wire_shape_is_stable() {
     insta::assert_json_snapshot!("schedule_schema", schema_for!(Schedule));
     insta::assert_json_snapshot!("schedule_run_schema", schema_for!(ScheduleRun));
     insta::assert_json_snapshot!("peer_schedules_start_params", schema_for!(PeerSchedulesStartParams));
+    insta::assert_json_snapshot!("peer_schedules_report_params", schema_for!(PeerSchedulesReportParams));
     let timing: ScheduleTiming = serde_json::from_value(serde_json::json!({"kind": "weekly", "days": [1, 3], "time": "09:30"})).unwrap();
     assert_eq!(timing, ScheduleTiming::Weekly { days: vec![1, 3], time: "09:30".into() });
     // A draft from an older client gets the defaults: enabled, a new thread each run, run once after a miss.
@@ -545,6 +546,7 @@ fn outbox_states_and_kinds_use_the_names_the_tables_check() {
         OutboxKind::Provision,
         OutboxKind::SkillCopy,
         OutboxKind::PluginInstall,
+        OutboxKind::ScheduleReport,
     ] {
         assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
     }

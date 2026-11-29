@@ -167,6 +167,7 @@ mod schedule_tests {
             thread_id: Some(Uuid::now_v7()),
             outcome: ScheduleRunOutcome::Starting,
             reason: None,
+            ended_at: None,
         };
         // The daemon claimed the run, then stopped before starting it.
         let run = claimed(due);
@@ -198,6 +199,7 @@ mod schedule_tests {
             message_id,
             continue_thread: None,
             fresh_session: false,
+            run_id: None,
         };
         t.fixture.orchestrator.schedule_launch_here(t.fixture.project.id, &launch).await.unwrap();
         t.restarted().schedules_recover().await;

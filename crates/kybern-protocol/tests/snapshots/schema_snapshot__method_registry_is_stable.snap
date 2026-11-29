@@ -291,6 +291,7 @@ expression: names
 - schedules.run
 - schedules.preview
 - peer.schedules.start
+- peer.schedules.report
 - threads.fork_note
 - threads.fork_to_machine
 - peer.fork

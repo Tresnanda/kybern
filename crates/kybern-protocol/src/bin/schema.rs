@@ -387,6 +387,7 @@ fn main() {
     method::<SchedulesRun>(&mut methods);
     method::<SchedulesPreview>(&mut methods);
     method::<PeerSchedulesStart>(&mut methods);
+    method::<PeerSchedulesReport>(&mut methods);
     method::<ThreadsForkNote>(&mut methods);
     method::<ThreadsForkToMachine>(&mut methods);
     method::<PeerFork>(&mut methods);
