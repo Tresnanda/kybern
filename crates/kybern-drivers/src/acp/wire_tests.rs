@@ -109,7 +109,8 @@ fn a_v2_tool_call_starts_at_its_first_update_and_ends_with_its_streamed_content(
         "diff --git \"a//w/a\" \"b//w/a\"\n--- \"a//w/a\"\n+++ \"b//w/a\"\n@@ -1 +1 @@\n-a\n+b"
     );
     assert_eq!(done["content"][1]["_meta"][DIFF], true, "drawn as a diff");
-    assert!(done["content"][2]["_meta"].is_null(), "a snippet has no line to draw from: text, as T3 Code shows no preview");
+    assert_eq!(done["content"][2]["content"]["text"], "-a\n+b");
+    assert_eq!(done["content"][2]["_meta"][UNPREVIEWABLE], true, "a snippet has no line to draw from");
 
     // A call first seen already finished starts and ends.
     let both =
