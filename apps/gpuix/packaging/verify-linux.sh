@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks the built Linux packages of Kybern GPUIX on this machine, the counterpart of
 # windows/verify-install.ps1. CI runs it in desktop.yml's `gpuix-linux` job before the
-# packages are uploaded. It installs the .deb with apt (needs sudo), runs a smoke start of
+# packages are uploaded. It first checks every package's symlinks (check-linux-links.sh),
+# then installs the .deb with apt (needs sudo), runs a smoke start of
 # the installed app and of the AppImage (KYBERN_GPUIX_SMOKE=1: the native addon loads with
 # its libraries and the whole module graph imports, before any window or daemon exists),
 # reads the .rpm's header, then removes the .deb again. Do not run it where the
@@ -49,6 +50,10 @@ has_files() {
 }
 # A comma-separated dependency field names this package (alone or in an alternative).
 lists() { tr ',|' '\n\n' <<< "$1" | sed -E 's/^ *([^ (]+).*/\1/' | grep -qxF "$2"; }
+
+# Before anything installs: this runner still has the build tree, so a link to it would resolve in every check below.
+echo "== symlinks"
+"$(dirname "${BASH_SOURCE[0]}")/check-linux-links.sh" "${debs[0]}" "${rpms[0]}" "${appimages[0]}"
 
 echo "== deb: ${debs[0]##*/}"
 dpkg-deb --info "${debs[0]}" | sed -n 's/^ \(Package\|Version\|Architecture\|Depends\|Recommends\):/  \1:/p'
