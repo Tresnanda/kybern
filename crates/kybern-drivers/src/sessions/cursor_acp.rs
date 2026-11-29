@@ -3,7 +3,7 @@ use super::*;
 pub(super) async fn connect(context: &ProbeContext) -> Result<ReadRpc> {
     let mut cmd = command(ProviderKind::Cursor, context)?;
     cmd.arg("acp");
-    let mut rpc = ReadRpc::spawn(cmd)?;
+    let mut rpc = ReadRpc::spawn_acp(cmd)?;
     let (init, _) = rpc
         .call(
             "initialize",
@@ -122,6 +122,10 @@ pub(super) fn parse_replay(session: SavedSession, updates: Vec<Value>, image_not
                 flush(&mut history, role, &mut text);
             }
             role = kind;
+            // A V2 agent's whole message replaces what it streamed ([`crate::acp::wire::WHOLE_MESSAGE`]).
+            if update["_meta"][crate::acp::wire::WHOLE_MESSAGE] == true {
+                text.clear();
+            }
             if let Some(chunk) = update["content"]["text"].as_str() {
                 text.push_str(chunk);
             }

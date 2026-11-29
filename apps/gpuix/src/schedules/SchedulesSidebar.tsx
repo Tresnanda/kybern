@@ -1,5 +1,5 @@
-// The Schedules list in the thread panel's place (as `tasks/TasksSidebar.tsx`): each schedule with how often it runs (and
-// where, when that isn't this computer), that it is paused, or that its last run didn't start.
+// The Schedules list in the thread panel's place (as `tasks/TasksSidebar.tsx`): each schedule with how often it runs, its
+// project (and where, when that isn't this computer), that it is paused, or that its last run didn't start.
 import { useMemo } from 'react'
 import { useApp } from '../state.ts'
 import { N } from '../nav/glyphs.ts'
@@ -8,8 +8,12 @@ import { Tip } from '../nav/overlay.tsx'
 import { ProjectDot } from '../notes/kit.tsx'
 import { ink, Label, useTheme } from '../ui.tsx'
 import { listLine } from './format.ts'
+import { useSidebarWidth } from '../shell/layout.ts'
 import { useMachines } from '../machines/index.ts'
 import { newSchedule, openSchedule, sortedSchedules, useSchedules } from './store.ts'
+
+/** The scratch project chats without one belong to: a schedule there names no project. */
+const NO_PROJECT = '00000000-0000-0000-0000-000000000000'
 
 export function SchedulesSidebar() {
   const t = useTheme()
@@ -19,6 +23,9 @@ export function SchedulesSidebar() {
   const projects = useApp((s) => s.projects)
   const schedules = useMemo(() => sortedSchedules(map), [map])
   const machines = useMachines()
+  // The second line is cut at a word: the row's text column (panel less 16 + 16 padding, the dot and its gap) over the width
+  // of an average 12 px character. The label's own ellipsis stays as the fallback.
+  const lineChars = Math.floor((useSidebarWidth() - 57) / 6.4)
   return (
     <div testId="schedules-sidebar" style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', minHeight: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', height: 48, paddingLeft: 16, paddingRight: 10, gap: 8 }}>
@@ -39,7 +46,7 @@ export function SchedulesSidebar() {
           </div>
         )}
         {schedules.map((schedule) => {
-          const project = projects.find((p) => p.id === schedule.project_id)
+          const project = schedule.project_id === NO_PROJECT ? undefined : projects.find((p) => p.id === schedule.project_id)
           const selected = schedule.id === openId && !creating
           return (
             <div key={schedule.id} style={{ paddingLeft: 8, paddingRight: 8 }}>
@@ -63,7 +70,8 @@ export function SchedulesSidebar() {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 1, flexGrow: 1, minWidth: 0, pointerEvents: 'none' }}>
                   <Label color={schedule.enabled ? t.text : t.textSecondary} size={13} lineHeight={18} truncate>{schedule.name}</Label>
                   {(() => {
-                    const line = listLine(schedule, schedule.machine.kind === 'fixed' ? machines.find((row) => row.machineId === (schedule.machine as { machine_id: string }).machine_id)?.name : undefined)
+                    const machine = schedule.machine.kind === 'fixed' ? machines.find((row) => row.machineId === (schedule.machine as { machine_id: string }).machine_id)?.name : undefined
+                    const line = listLine(schedule, { machine, project: project?.name }, lineChars)
                     return <Label color={line.tone === 'danger' ? t.red : t.textTertiary} size={12} lineHeight={16} truncate>{line.text}</Label>
                   })()}
                 </div>

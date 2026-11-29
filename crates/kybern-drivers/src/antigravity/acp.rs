@@ -52,8 +52,8 @@ use crate::{DriverError, DriverEvent, NativeToolBridge, Result, SessionConfig};
 pub(crate) const MIN_ACP_VERSION: (u64, u64, u64) = (1, 5, 0);
 /// Where Kybern keeps agy's own tool name in a tool call's `_meta`.
 const TOOL_NAME: &str = "kybern/agyTool";
-/// Where Kybern keeps a prompt answer's usage in its `_meta`.
-const USAGE: &str = "kybern/agyUsage";
+/// Where Kybern keeps a prompt answer's usage in its `_meta`: a V1 answer's `usage`, or V2's `idle`'s.
+const USAGE: &str = crate::acp::wire::PROMPT_USAGE;
 /// agy's step types in a conversation's `steps` table (T3 Code, `AntigravityTurnOutcome.ts`).
 const ERROR_STEP: i64 = 17;
 const PLANNER_RESPONSE_STEP: i64 = 15;
@@ -882,31 +882,39 @@ async fn exchange(
     let talk = async {
         let mut stdin = child.stdin.take()?;
         let stdout = child.stdout.take()?;
+        // The sessions' negotiation: V2 offered beside V1, and a V2 answer read in V1's shape.
+        let wire = crate::acp::wire::Wire::default();
         let request = json!({
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
             "params": { "protocolVersion": 1, "clientCapabilities": {}, "clientInfo": { "name": "kybern", "version": env!("CARGO_PKG_VERSION") } }
         });
-        stdin.write_all(format!("{request}\n").as_bytes()).await.ok()?;
+        for line in wire.outgoing(request).to_agent {
+            stdin.write_all(format!("{line}\n").as_bytes()).await.ok()?;
+        }
         stdin.flush().await.ok()?;
         let mut lines = tokio::io::AsyncBufReadExt::lines(tokio::io::BufReader::new(stdout));
         let mut init = None;
         let mut next = Some(next);
         while let Ok(Some(line)) = lines.next_line().await {
             let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
-            if message.get("method").is_some() {
-                continue;
-            }
-            if init.is_none() && message.get("id") == Some(&json!(1)) {
-                let result = message.get("result").cloned().unwrap_or(Value::Null);
-                let Some((method, params)) = next.take().and_then(|pick| pick(&result)) else { return Some((result, None)) };
-                let request = json!({ "jsonrpc": "2.0", "id": 2, "method": method, "params": params });
-                stdin.write_all(format!("{request}\n").as_bytes()).await.ok()?;
-                stdin.flush().await.ok()?;
-                init = Some(result);
-            } else if let Some(result) = &init
-                && message.get("id") == Some(&json!(2))
-            {
-                return Some((result.clone(), Some(message)));
+            for message in wire.incoming(message) {
+                if message.get("method").is_some() {
+                    continue;
+                }
+                if init.is_none() && message.get("id") == Some(&json!(1)) {
+                    let result = message.get("result").cloned().unwrap_or(Value::Null);
+                    let Some((method, params)) = next.take().and_then(|pick| pick(&result)) else { return Some((result, None)) };
+                    let request = json!({ "jsonrpc": "2.0", "id": 2, "method": method, "params": params });
+                    for line in wire.outgoing(request).to_agent {
+                        stdin.write_all(format!("{line}\n").as_bytes()).await.ok()?;
+                    }
+                    stdin.flush().await.ok()?;
+                    init = Some(result);
+                } else if let Some(result) = &init
+                    && message.get("id") == Some(&json!(2))
+                {
+                    return Some((result.clone(), Some(message)));
+                }
             }
         }
         init.map(|result| (result, None))

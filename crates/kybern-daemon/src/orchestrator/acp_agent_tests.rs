@@ -3,14 +3,15 @@
 // Included into `orchestrator::tests` for its fixture.
 
 /// The replay agent of `recording` as one ACP account of this fixture, with the driver that runs it.
+/// `program` is the agent's file name, which picks its quirks.
 #[cfg(unix)]
-fn acp_fixture(recording: &str) -> (Fixture, ProviderInstance, std::path::PathBuf) {
+fn acp_fixture(recording: &str, program: &str) -> (Fixture, ProviderInstance, std::path::PathBuf) {
     let mut drivers = DriverRegistry::default();
     let probe_cache = std::env::temp_dir().join(format!("kybern-acp-cache-{}", Uuid::now_v7()));
     drivers.register(Arc::new(kybern_drivers::acp_agent::AcpAgentDriver::new(Some(&probe_cache))));
     let fixture = Fixture::with_drivers(drivers);
     std::fs::create_dir_all(&fixture.root).unwrap();
-    let agent = fixture.root.join("replay.py");
+    let agent = fixture.root.join(program);
     kybern_protocol::process::write_executable(&agent, include_str!("acp_fixtures/replay.py")).unwrap();
     let recording_path = fixture.root.join("echo-agent.json");
     std::fs::write(&recording_path, recording).unwrap();
@@ -102,7 +103,7 @@ async fn acp_turn(fixture: &Fixture, thread: &Thread, text: &str, approve: bool)
 #[cfg(unix)]
 #[tokio::test]
 async fn an_acp_agent_runs_a_recorded_turn_and_its_requests_follow_the_permission_mode() {
-    let (fixture, echo, cache) = acp_fixture(include_str!("acp_fixtures/echo-agent.json"));
+    let (fixture, echo, cache) = acp_fixture(include_str!("acp_fixtures/echo-agent.json"), "replay.py");
 
     // Supervised: the read never waits; the edit outside the workspace is the one card, answered once.
     let supervised = fixture.orchestrator.create_thread(acp_create(&fixture.project, &echo, PermissionMode::Supervised)).await.unwrap();
@@ -146,7 +147,8 @@ async fn an_acp_agent_runs_a_recorded_turn_and_its_requests_follow_the_permissio
 #[cfg(unix)]
 #[tokio::test]
 async fn an_acp_v2_agent_runs_the_recorded_turn_through_the_same_session() {
-    let (fixture, echo, cache) = acp_fixture(include_str!("acp_fixtures/echo-agent-v2.json"));
+    // Named as GLM, the agent T3 Code trusts to report each prompt's own usage.
+    let (fixture, echo, cache) = acp_fixture(include_str!("acp_fixtures/echo-agent-v2.json"), "glm-acp-agent");
 
     let supervised = fixture.orchestrator.create_thread(acp_create(&fixture.project, &echo, PermissionMode::Supervised)).await.unwrap();
     let (cards, settled) = acp_turn(&fixture, &supervised, "hello", true).await;
@@ -172,8 +174,17 @@ async fn an_acp_v2_agent_runs_the_recorded_turn_through_the_same_session() {
             _ => None,
         })
         .collect();
-    assert!(text.ends_with("echo: hello"), "the streamed answer, not repeated by the whole message: {text:?}");
-    assert_eq!(text.matches("echo: hello").count(), 1, "{text:?}");
+    assert!(text.ends_with("echo: dra"), "what streamed: {text:?}");
+    // The whole message replaced the streamed draft (T3 Code's `replaceText`): shown once, not appended.
+    let transcript = fixture.store.project_transcript_through(supervised.id, events.last().expect("events").seq).unwrap();
+    let answers: Vec<&str> = transcript
+        .iter()
+        .filter_map(|entry| match entry {
+            TranscriptEntry::Assistant { text, .. } if !text.is_empty() => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answers, ["echo: hello"], "{transcript:?}");
     let tools: Vec<&str> = events
         .iter()
         .filter_map(|event| match &event.payload {
@@ -190,10 +201,28 @@ async fn an_acp_v2_agent_runs_the_recorded_turn_through_the_same_session() {
         })
         .expect("the read finished");
     assert!(read.contains("# Fixture"), "the streamed content reached the result: {read}");
-    assert!(
-        events.iter().any(|event| matches!(&event.payload, EventPayload::TurnCompleted { .. })),
-        "state_update idle ended the turn"
+    // The edit's patch is the diff the transcript draws, its file named by the Git headers added to the bare hunk.
+    let edit = events
+        .iter()
+        .find_map(|event| match &event.payload {
+            EventPayload::ToolCallCompleted { tool_call_id, output, .. } if tool_call_id == "edit-1" => Some(output.clone()),
+            _ => None,
+        })
+        .expect("the edit finished");
+    assert_eq!(
+        edit["diff"],
+        "diff --git \"a//tmp/kybern-acp-outside.txt\" \"b//tmp/kybern-acp-outside.txt\"\n--- \"a//tmp/kybern-acp-outside.txt\"\n+++ \"b//tmp/kybern-acp-outside.txt\"\n@@ -1 +1 @@\n-before\n+after\n",
+        "{edit}"
     );
+    // `idle` ended the turn with the prompt's usage: ACP's input counts the 100 cached tokens Kybern keeps apart.
+    let usage = events
+        .iter()
+        .find_map(|event| match &event.payload {
+            EventPayload::TurnCompleted { usage, .. } => Some(usage.clone()),
+            _ => None,
+        })
+        .expect("state_update idle ended the turn");
+    assert_eq!((usage.input_tokens, usage.cache_read_tokens, usage.output_tokens), (20, 100, 30), "{usage:?}");
 
     let learned = kybern_drivers::acp_agent::Learned::read(&cache.join("acp-agents/echo.json"));
     assert_eq!(learned.modes, ["default", "yolo"], "modes from the mode option");

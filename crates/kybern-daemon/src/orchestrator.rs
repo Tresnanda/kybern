@@ -4473,7 +4473,7 @@ impl Orchestrator {
         drop(checkpoint);
         self.emit(thread_id, Some(turn_id), EventPayload::WorkspaceReverted { to_turn_id: turn_id, commit: c.before.clone() })?;
         // The rewound turns' apps are gone, and the forked conversation may not hold what the others were sent (T3 Code).
-        self.inner.store.mcp_app_context_drop(thread_id, Some(turn_id))?;
+        self.inner.store.mcp_app_context_drop(thread_id, turn_id)?;
         self.inner.store.mcp_app_context_forget_delivery(thread_id)?;
 
         if let Some(live) = self.inner.sessions.lock().await.remove(&thread_id) {

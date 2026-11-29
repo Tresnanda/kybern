@@ -3505,6 +3505,9 @@ export interface AcpRegistryAgent {
 }
 export interface AcpRegistryListParams { force_refresh?: boolean }
 export interface AcpRegistryList { agents: AcpRegistryAgent[]; platform: string; fetched_at?: DateTime | null; problem?: Problem | null }
+export interface AcpRegistryIconsParams { ids: string[] }
+/** Monochrome SVG text by registry id, checked by the daemon; paint it as a tinted glyph. */
+export interface AcpRegistryIcons { icons: Record<string, string> }
 export type AcpAuthKind = "agent" | "env_var" | "terminal";
 export interface AcpAuthEnvVar { name: string; label?: string | null; secret?: boolean; optional?: boolean; set?: boolean }
 export interface AcpAuthMethod { id: string; name: string; description?: string | null; kind: AcpAuthKind; env?: AcpAuthEnvVar[]; args?: string[] }
@@ -5613,6 +5616,7 @@ export interface Methods {
   "cursor.status": [Empty, CursorSetupStatus];
   "cursor.setup": [CursorSetupParams, CursorSetupStatus];
   "acp.registry.list": [AcpRegistryListParams, AcpRegistryList];
+  "acp.registry.icons": [AcpRegistryIconsParams, AcpRegistryIcons];
   "acp.agents.list": [AcpAgentsListParams, AcpAgentsList];
   "acp.agents.install": [AcpAgentsInstallParams, AcpAgentSummary];
   "acp.agents.add_local": [AcpAgentsAddLocalParams, AcpAgentSummary];

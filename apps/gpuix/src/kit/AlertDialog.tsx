@@ -318,10 +318,10 @@ export function AlertDialogFooter({ children, variant = 'default' }: { children:
 
 /** `AlertDialogClose render={<Button variant=… />}`: a footer button that runs `onClick`, then closes. Its slot is
  *  `alert-dialog-close`, so unlike a plain `Button` it does not squash on press. */
-export function AlertDialogClose({ children, variant = 'secondary', onClick, disabled, testId }: { children: string; variant?: ButtonVariant | ControlVariant; onClick?: () => void; disabled?: boolean; testId?: string }) {
+export function AlertDialogClose({ children, variant = 'secondary', onClick, disabled, testId, block }: { children: string; variant?: ButtonVariant | ControlVariant; onClick?: () => void; disabled?: boolean; testId?: string; /** Share the footer's width with the other buttons. */ block?: boolean }) {
   const ctx = useContext(AlertContext)
   const { variant: kind, danger } = controlVariant(variant)
-  return <Button size="lg" variant={kind} danger={danger} disabled={disabled} testId={testId} onClick={() => { onClick?.(); ctx?.close() }}>{children}</Button>
+  return <Button size="lg" variant={kind} danger={danger} disabled={disabled} testId={testId} block={block} style={block ? { flexGrow: 1, flexBasis: 0 } : undefined} onClick={() => { onClick?.(); ctx?.close() }}>{children}</Button>
 }
 
 /** The control system's variant for a legacy `KitButton` one (`outline`/`subtle`/`secondary` → secondary, `default` → primary). */

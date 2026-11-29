@@ -1081,6 +1081,12 @@ function changedFilePaths(input: JsonValue): string[] {
   return []
 }
 
+/** The unified diff a finished tool's result carries (`output.diff`: an ACP agent's patch), drawn as a diff. */
+export function toolOutputDiff(output: JsonValue | null): string | null {
+  const diff = asRecord(output)?.diff
+  return typeof diff === "string" && diff.trim() ? diff : null
+}
+
 /**
  * Lines an edit adds and removes, from its input: `old_string`/`new_string` (and `edits[]`), a written file's
  * `content`, or unified diffs in a patch. Lines both sides keep are not counted (a line diff). Null when the input

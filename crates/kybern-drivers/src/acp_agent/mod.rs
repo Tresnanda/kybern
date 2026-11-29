@@ -26,7 +26,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use agent_client_protocol::schema::v1::{
-    InitializeResponse, PermissionOption, RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption, SessionModeState,
+    InitializeResponse, Meta, PermissionOption, RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption, SessionModeState,
 };
 use async_trait::async_trait;
 use kybern_protocol::methods::AcpAgentCapabilities;
@@ -466,6 +466,13 @@ impl AcpFlavor for Agent {
         decision: Option<&ApprovalDecision>,
     ) -> (RequestPermissionResponse, Option<String>) {
         acp::permission_response(self.name(), None, options, decision)
+    }
+
+    fn turn_usage(&self, meta: Option<&Meta>) -> (Usage, Option<f64>) {
+        if !self.quirks.reports_turn_usage() {
+            return (Usage::default(), None);
+        }
+        (acp::per_turn_usage(meta.and_then(|meta| meta.get(acp::wire::PROMPT_USAGE))), None)
     }
 
     fn prompt_failure(&self, error: &agent_client_protocol::Error) -> DriverEvent {

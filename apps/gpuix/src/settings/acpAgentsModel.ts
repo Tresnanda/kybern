@@ -12,11 +12,40 @@ export function installLine(agent: AcpAgentSummary): string {
   }
 }
 
-/** Who publishes a registry agent, its license and its repository, for the browser and the install confirmation. */
-export function publisherLine(agent: AcpRegistryAgent): string {
-  const by = agent.authors?.length ? `By ${list(agent.authors)}` : 'Publisher not listed'
-  const link = (agent.repository ?? agent.website)?.replace(/^https:\/\//, '')
-  return [by, agent.license ? `${agent.license} license` : 'License not listed', link ?? 'No repository listed'].join(' · ')
+/** Who publishes a registry agent, by name only ("GitHub", "Moonshot AI"): the authors without their e-mail addresses. */
+export function publisherName(agent: AcpRegistryAgent): string | null {
+  const names = (agent.authors ?? []).map((author) => author.replace(/<[^>]*>/g, '').trim()).filter((name) => name && !name.includes('@'))
+  return names.length ? list(names) : null
+}
+
+/** A registry description short enough for two lines of a card: cut at a word and closed with an ellipsis. */
+export function shortDescription(text: string, max = 64): string {
+  const clean = text.replace(/\s+/g, ' ').trim()
+  if (clean.length <= max) return clean
+  const cut = clean.slice(0, max)
+  return `${cut.slice(0, cut.lastIndexOf(' ') > max * 0.6 ? cut.lastIndexOf(' ') : max).replace(/[\s,.;:–—-]+$/, '')}…`
+}
+
+/** The install sheet's chips: the version, the license, and how it arrives ("npm", "uv", "Download", "Your copy"). */
+export function installFacts(agent: AcpRegistryAgent, program?: string): string[] {
+  const how = program ? 'Your copy' : agent.install === 'npm' ? 'npm' : agent.install === 'uv' ? 'uv' : 'Download'
+  const license = agent.license ? agent.license.charAt(0).toUpperCase() + agent.license.slice(1) : 'No license listed'
+  return [`v${agent.version}`, license, how]
+}
+
+/** What the install sheet says Kybern does, one fact per line, for behind its disclosure. `info` is a limit, not a safeguard. */
+export function installSteps(agent: AcpRegistryAgent, program?: string): { kind: 'safe' | 'info'; text: string }[] {
+  const publisher = publisherName(agent)
+  const steps: { kind: 'safe' | 'info'; text: string }[] = program
+    ? [{ kind: 'safe', text: `Runs your copy at ${program}` }]
+    : agent.install === 'npm'
+      ? [{ kind: 'safe', text: publisher ? `Checks it’s the package ${publisher} published` : 'Checks it’s the published package' }, { kind: 'safe', text: 'Its install scripts don’t run' }]
+      : agent.install === 'uv'
+        ? [{ kind: 'safe', text: 'Installs the exact version with uv' }]
+        : [{ kind: 'safe', text: 'Checks the download before it runs' }]
+  steps.push({ kind: 'safe', text: 'Updates only when you choose' })
+  steps.push({ kind: 'info', text: 'Rewind and subagents don’t work with it yet' })
+  return steps
 }
 
 /**
@@ -44,7 +73,7 @@ export const splitArguments = (text: string): string[] => text.split('\n').map((
  * `edit_command` (your program is gone), `check_again` (it failed to start for another reason), or none.
  */
 export type AgentFix = 'update' | 'add_key' | 'sign_in' | 'reinstall' | 'edit_command' | 'check_again'
-export interface AgentStatus { line: string; tone: 'normal' | 'warning' | 'danger'; fix: AgentFix | null; key?: AcpAuthEnvVar }
+export interface AgentStatus { line: string; tone: 'normal' | 'warning' | 'danger'; fix: AgentFix | null; key?: AcpAuthEnvVar; /** An update: the installed and the newer version, shown as "1.60.0 → 1.61.1". */ update?: { from: string; to: string } }
 
 /** The key an agent needs before it can start: it asks for one, none is saved, and it offers no other sign-in. */
 export function neededKey(agent: AcpAgentSummary): AcpAuthEnvVar | undefined {
@@ -67,7 +96,7 @@ export function agentStatus(agent: AcpAgentSummary): AgentStatus {
   if (key) return { line: 'Needs an API key', tone: 'warning', fix: 'add_key', key }
   if (problem?.kind === 'signed_out') return { line: 'Needs you to sign in', tone: 'warning', fix: agent.capabilities?.auth_methods?.some((m) => m.kind === 'terminal') ? 'sign_in' : 'add_key' }
   if (problem) return { line: problem.title ?? 'Didn’t start', tone: 'danger', fix: 'check_again' }
-  if (agent.latest_version) return { line: `Version ${version ?? 'unknown'} · ${agent.latest_version} is available`, tone: 'normal', fix: 'update' }
+  if (agent.latest_version) return { line: `Version ${version ?? 'unknown'} · ${agent.latest_version} is available`, tone: 'normal', fix: 'update', update: { from: version ?? 'Installed', to: agent.latest_version } }
   switch (agent.agent.source) {
     case 'registry': return { line: version ? `Version ${version}` : 'Ready', tone: 'normal', fix: null }
     case 'override': return { line: version ? `Your installed copy · version ${version}` : 'Your installed copy', tone: 'normal', fix: null }
@@ -88,16 +117,4 @@ export function registryOrder(agents: readonly AcpRegistryAgent[], query = ''): 
   return agents
     .filter((agent) => !lower || `${agent.name} ${agent.id} ${agent.description ?? ''} ${(agent.authors ?? []).join(' ')}`.toLowerCase().includes(lower))
     .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
-}
-
-/** What the install confirmation says Kybern will do, in plain words. */
-export function installSentence(agent: AcpRegistryAgent, where: string, program?: string): string {
-  const how = program
-    ? `Kybern runs your copy at ${program}.`
-    : agent.install === 'npm'
-      ? `Kybern installs it from npm on ${where} and checks it’s the published package. Its install scripts don’t run.`
-      : agent.install === 'uv'
-        ? `Kybern installs it with uv on ${where}.`
-        : `Kybern downloads it to ${where} and checks the download before it runs.`
-  return `${how} It doesn’t update by itself: when there’s a new version, Update appears here.`
 }

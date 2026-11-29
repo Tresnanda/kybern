@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { makeMcpAppHost, mcpAppConsent } from "../src/mcpApps.ts"
+import { makeMcpAppHost, mcpAppConsent, mcpAppMayGoFullscreen } from "../src/mcpApps.ts"
 import { applyEvent, emptyThreadState, createTurnGrouper } from "../src/transcript.ts"
 
 const app = { id: "app-1", server: "counter", tool: "show_counter", resource_uri: "ui://counter/app" }
@@ -125,4 +125,12 @@ test("full screen: the app's request is answered with the mode it got, and the n
   grant = false
   context = { ...context, displayMode: "inline", containerDimensions: { width: 600, maxHeight: 2000 } }
   assert.deepEqual((await request("ui/request-display-mode", { mode: "fullscreen" })).result, { mode: "inline" }, "a refused request answers the mode it stays in")
+})
+
+test("full screen: refused for 5 s after input elsewhere in the window, then allowed (T3's page activation guard)", () => {
+  const request = { pressedInApp: true, asking: false, otherFullscreen: false }
+  assert.equal(mcpAppMayGoFullscreen({ ...request, sincePageInputMs: 4_999 }), false, "a click elsewhere a moment ago may be what activated the app")
+  assert.equal(mcpAppMayGoFullscreen({ ...request, sincePageInputMs: 5_000 }), true)
+  assert.equal(mcpAppMayGoFullscreen({ ...request, sincePageInputMs: Infinity }), true, "no input elsewhere yet")
+  assert.equal(mcpAppMayGoFullscreen({ ...request, pressedInApp: false, sincePageInputMs: Infinity }), false)
 })

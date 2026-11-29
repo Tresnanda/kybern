@@ -54,6 +54,13 @@ function linuxButtons(chrome: WindowChrome, side: 'left' | 'right'): WindowButto
 const linuxDrawn = (chrome: WindowChrome | null): chrome is WindowChrome => chrome?.platform === 'linux' && chrome.decorations === 'client' && !chrome.fullscreen
 const gnomeWidth = (n: number) => (n ? n * GNOME_BUTTON + (n - 1) * GNOME_GAP + EDGE : 0)
 
+/** Whether the window's buttons sit in Kybern's title bar (macOS traffic lights, Windows caption buttons, Linux client-side
+ *  decorations), so a view over the whole window keeps that strip clear, as T3 Code does for its native title bar. */
+export function useWindowControlsStrip(): boolean {
+  const chrome = useWindowChrome()
+  return MAC || (chrome?.platform === 'windows' && !chrome.fullscreen) || linuxDrawn(chrome)
+}
+
 /** Room the window buttons take at each end of the title bar: `leading` is where the app's own leading chrome starts. */
 export function useWindowControlsLayout(): { leading: number; trailing: number } {
   const chrome = useWindowChrome()
