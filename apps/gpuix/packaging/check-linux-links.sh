@@ -5,7 +5,7 @@
 # (KYB-9); the build machine's own ldd checks still passed because that path existed there.
 #
 # It reads each package's own contents, so it can run anywhere: verify-linux.sh calls it before installing.
-# An argument is a .deb (dpkg-deb, or ar and tar), an .rpm (rpm2cpio and cpio), an .AppImage (--appimage-extract)
+# An argument is a .deb (dpkg-deb, or ar and tar), an .rpm (its file list from rpm -qp), an .AppImage (--appimage-extract)
 # or an unpacked folder such as an installed /usr/lib/kybern-gpuix.
 #
 #   apps/gpuix/packaging/check-linux-links.sh <package or folder>...
@@ -29,8 +29,20 @@ unpack() {
         (cd "$scratch" && ar x "$file" "$data") && tar -xf "$scratch/$data" -C "$into" && rm -f "$scratch/$data"
       fi ;;
     *.rpm)
-      for tool in rpm2cpio cpio; do command -v $tool > /dev/null || { echo "FAILED: install $tool to read $file" >&2; return 1; }; done
-      rpm2cpio "$file" | (cd "$into" && cpio -idm --quiet --no-absolute-filenames) ;;
+      # The package's own file list, not its payload: cpio can fail to unpack an rpm (v0.28.0's release run:
+      # "cpio: ./usr/bin/kybern-gpuix: Cannot open"). Each directory, empty file and link is made as listed, with
+      # the link's target as written, which is all the check below reads.
+      command -v rpm > /dev/null || { echo "FAILED: install rpm to read $file" >&2; return 1; }
+      local mode name target listing
+      listing=$(rpm -qp --qf '[%{FILEMODES:perms}\t%{FILENAMES}\t%{FILELINKTOS}\n]' "$file") || { echo "FAILED: rpm could not read $file" >&2; return 1; }
+      while IFS=$'\t' read -r mode name target; do
+        [[ -n $name ]] || continue
+        case $mode in
+          d*) mkdir -p "$into$name" ;;
+          l*) mkdir -p "$(dirname "$into$name")" && ln -sfn "$target" "$into$name" ;;
+          *) mkdir -p "$(dirname "$into$name")" && : > "$into$name" ;;
+        esac
+      done <<< "$listing" ;;
     *.AppImage)
       chmod +x "$file"
       (cd "$into" && "$file" --appimage-extract > /dev/null) && mv "$into/squashfs-root" "$into/root"
