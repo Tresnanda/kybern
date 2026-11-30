@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.28.1
+
+<!-- kybern-release-title: Kybern 0.28 for Windows and Linux -->
+<!-- kybern-release-summary: The Windows and Linux desktop apps get everything in 0.28: schedules, more agents, MCP Apps and find in thread. -->
+
+- Kybern 0.28 for Windows and Linux: those builds were left out of 0.28.0. Mac users get the same app again.
+- The Windows installer carries Microsoft's current WebView2 setup, for machines that don't have the WebView2 runtime yet.
+
 ## 0.28.0
 
 <!-- kybern-release-title: Schedules, any ACP agent, and MCP Apps -->
