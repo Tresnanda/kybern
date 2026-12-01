@@ -684,7 +684,9 @@ impl Orchestrator {
                 let (candidate, matched) = self.group_target(work, params.project.as_deref(), &hub_name).await?;
                 (candidate.project, Some(matched))
             }
-            None => (self.match_project(&params.repo, params.project.as_deref(), &hub_name).await?, None),
+            None => {
+                (self.match_project(&params.repo, params.project.as_deref(), &hub_name, super::group_transfer::MatchFor::Work).await?, None)
+            }
         };
         let (kind, model, effort) = self.fork_provider(&project, ForkProvider::of(params), &hub_name).await?;
         // Nothing is made before every commit is here, so a fork that waits for a bundle leaves no half-built thread.

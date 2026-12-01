@@ -12,25 +12,67 @@ mod schedule_remote_tests {
         b: Node,
         spawned: Arc<std::sync::Mutex<Vec<ScriptedChild>>>,
         schedule: Schedule,
+        /// b's copy of the project, when it has one.
+        project_b: Option<Project>,
+    }
+
+    /// How the two machines are set up.
+    #[derive(Default)]
+    struct Setup {
+        /// b is a Kybern from before `schedules.report.v1`.
+        older: bool,
+        /// The project is a group of `api` and `web` on a; b has a group of these members (none: no group).
+        group_on_b: Option<&'static [&'static str]>,
+        /// b is a Kybern from before `schedules.group.v1`.
+        no_group_flag: bool,
+        /// After both groups synced, this member's folder is gone on b (not cloned back yet).
+        missing_on_b: Option<&'static str>,
     }
 
     impl Home {
-        /// `older`: b is a Kybern from before `schedules.report.v1`.
         async fn new(older: bool) -> Option<Self> {
+            Self::with(Setup { older, ..Default::default() }).await
+        }
+
+        async fn with(setup: Setup) -> Option<Self> {
             let cluster = Cluster::new(&[NodeSpec::owner("a"), NodeSpec::owner("b")])?;
             let spawned = Arc::new(std::sync::Mutex::new(Vec::new()));
-            let (repo_a, repo_b) = two_checkouts(cluster.dir.path());
+            let (project_a, project_b) = match setup.group_on_b {
+                None => {
+                    let (repo_a, repo_b) = two_checkouts(cluster.dir.path());
+                    (git_project("repo-a", &repo_a), Some(git_project("repo-b", &repo_b)))
+                }
+                Some(on_b) => {
+                    let (folder_a, folder_b) = group_checkouts(cluster.dir.path(), on_b);
+                    let on_b = (!on_b.is_empty()).then(|| group_project("acme-b", &folder_b, on_b));
+                    (group_project("acme", &folder_a, &["api", "web"]), on_b)
+                }
+            };
             let a = cluster.start_with("a", true, scripted_drivers(&Arc::new(std::sync::Mutex::new(Vec::new())))).await;
             let b = cluster.start_with("b", true, scripted_drivers(&spawned)).await;
-            if older {
+            if setup.older {
                 b.state.network.withhold_feature(features::SCHEDULES_REPORT_V1);
             }
+            if setup.no_group_flag {
+                b.state.network.withhold_feature(features::SCHEDULES_GROUP_V1);
+            }
             cluster.form(&a, &[&b], JoinVia::Auto).await;
-            let project_a = git_project("repo-a", &repo_a);
             a.state.store.project_insert(&project_a).unwrap();
             crate::network::repo_identity::refresh(&a.state.store, &project_a).await;
-            b.state.store.project_insert(&git_project("repo-b", &repo_b)).unwrap();
+            let project_a = a.state.store.project_get(project_a.id).unwrap().unwrap();
+            if let Some(project_b) = &project_b {
+                b.state.store.project_insert(project_b).unwrap();
+            }
             wait_until("a and b linked", WAIT, || crate::network::harness::linked(&a, &b)).await;
+            if let Some(member) = setup.missing_on_b {
+                let project_b = project_b.as_ref().unwrap();
+                crate::network::group_sync::reconcile(&a.state).await;
+                crate::network::group_sync::reconcile(&b.state).await;
+                let lineage_a = crate::network::group_sync::lineages(&a.state.store).remove(&project_a.id);
+                let lineage_b = crate::network::group_sync::lineages(&b.state.store).remove(&project_b.id);
+                assert!(lineage_a.is_some() && lineage_a == lineage_b, "{lineage_a:?} {lineage_b:?}");
+                std::fs::remove_dir_all(std::path::Path::new(&project_b.path).join(member)).unwrap();
+            }
             wait_until("a knows b's features", WAIT, || {
                 a.state.orchestrator.remote_hub().and_then(|hub| hub.target(&b.id())).is_some_and(|target| target.features.is_some())
             })
@@ -54,7 +96,19 @@ mod schedule_remote_tests {
                     enabled: true,
                 })
                 .unwrap();
-            Some(Self { _cluster: cluster, a, b, spawned, schedule })
+            Some(Self { _cluster: cluster, a, b, spawned, schedule, project_b })
+        }
+
+        fn b_name(&self) -> String {
+            self.a.state.orchestrator.remote_hub().and_then(|hub| hub.target(&self.b.id())).unwrap().name
+        }
+
+        /// Run now on b, expecting it not to start.
+        async fn refused(&self) -> ScheduleRun {
+            let run = self.a.state.orchestrator.schedule_run_now(self.schedule.id).await.unwrap();
+            assert_ne!(run.outcome, ScheduleRunOutcome::Started, "{run:?}");
+            assert!(self.spawned.lock().unwrap().is_empty(), "b started no agent");
+            run
         }
 
         /// Run now on b, and the agent b started for it.
@@ -130,7 +184,7 @@ mod schedule_remote_tests {
     async fn a_run_on_an_older_machine_stays_started_and_says_why() {
         let Some(home) = Home::new(true).await else { return };
         let (run, agent) = home.run().await;
-        let name = home.a.state.orchestrator.remote_hub().and_then(|hub| hub.target(&home.b.id())).unwrap().name;
+        let name = home.b_name();
         assert_eq!(run.reason, Some(format!("Result not reported by {name} (update Kybern there)")));
         agent.end(StopReason::Error).await;
         // b has its turn's end and nowhere to send it.
@@ -143,5 +197,79 @@ mod schedule_remote_tests {
         assert!(home.reports_on_b().is_empty());
         let still = home.run_on_a(run.id);
         assert_eq!((still.outcome, still.ended_at), (ScheduleRunOutcome::Started, None));
+    }
+
+    /// The run on b's thread: in b's group, in its folder, with every member, as a group chat started there.
+    fn assert_in_group(home: &Home, run: &ScheduleRun) {
+        let thread = home.b.state.store.thread_get(run.thread_id.unwrap()).unwrap().unwrap();
+        let group = home.project_b.as_ref().unwrap();
+        assert_eq!(thread.project_id, group.id, "the run starts in b's copy of the group");
+        assert_eq!(thread.cwd, group.path, "in the group's folder");
+        let members: Vec<&str> = thread.members.iter().map(|member| member.path.as_str()).collect();
+        let expected: Vec<&str> = group.members.iter().map(|member| member.path.as_str()).collect();
+        assert_eq!(members, expected);
+    }
+
+    // The bug on 0.28.1: a group project's schedule set to run on another machine that has the group failed with
+    // "b has no checkout of this repository", because b only looked at single-repository projects.
+    #[tokio::test]
+    async fn a_group_schedule_runs_in_the_other_machines_copy_of_the_group() {
+        let Some(home) = Home::with(Setup { group_on_b: Some(&["api", "web"]), ..Default::default() }).await else { return };
+        let (run, _agent) = home.run().await;
+        assert_in_group(&home, &run);
+    }
+
+    #[tokio::test]
+    async fn a_group_schedule_goes_to_the_synced_group_while_its_repositories_differ() {
+        // b's group lost `web` for now, but group sync tied it to a's group: the run still goes there.
+        let setup = Setup { group_on_b: Some(&["api", "web"]), missing_on_b: Some("web"), ..Default::default() };
+        let Some(home) = Home::with(setup).await else { return };
+        let (run, _agent) = home.run().await;
+        assert_in_group(&home, &run);
+    }
+
+    #[tokio::test]
+    async fn a_machine_without_the_group_says_so_and_offers_to_add_it() {
+        let Some(home) = Home::with(Setup { group_on_b: Some(&[]), ..Default::default() }).await else { return };
+        let run = home.refused().await;
+        let b = home.b_name();
+        assert_eq!(run.outcome, ScheduleRunOutcome::Failed);
+        assert_eq!(
+            run.reason,
+            Some(format!("{b} doesn't have the acme group. Add it there (its menu → Add to another machine…)."))
+        );
+
+        // The answer carries what the client's fix button needs.
+        let project = home.a.state.store.project_get(home.schedule.project_id).unwrap().unwrap();
+        let params = PeerSchedulesStartParams {
+            repo: project.repo.clone().unwrap(),
+            project_name: project.name.clone(),
+            launch: ScheduleLaunch {
+                schedule_id: home.schedule.id,
+                schedule_name: home.schedule.name.clone(),
+                prompt: home.schedule.prompt.clone(),
+                provider: home.schedule.provider.clone(),
+                model: None,
+                effort: None,
+                permission_mode: home.schedule.permission_mode,
+                thread_id: Uuid::now_v7(),
+                message_id: Uuid::now_v7(),
+                continue_thread: None,
+                fresh_session: false,
+                run_id: None,
+            },
+            group: Some(home.a.state.orchestrator.group_match(&project).await),
+        };
+        let error = home.b.state.orchestrator.peer_schedules_start(&home.a.id(), params).await.unwrap_err();
+        assert_eq!(error.code, codes::NOT_FOUND);
+        assert_eq!(error.data.as_ref().and_then(|data| data["needs"].as_str()), Some(NEEDS_PROJECT));
+    }
+
+    #[tokio::test]
+    async fn a_group_schedule_on_a_machine_from_before_group_schedules_asks_to_update_it() {
+        let setup = Setup { group_on_b: Some(&["api", "web"]), no_group_flag: true, ..Default::default() };
+        let Some(home) = Home::with(setup).await else { return };
+        let run = home.refused().await;
+        assert_eq!(run.reason, Some(format!("Update Kybern on {} to run this group's schedules there.", home.b_name())));
     }
 }

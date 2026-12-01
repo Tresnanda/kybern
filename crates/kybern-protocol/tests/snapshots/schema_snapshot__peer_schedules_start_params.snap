@@ -18,6 +18,17 @@ expression: schema_for!(PeerSchedulesStartParams)
     },
     "launch": {
       "$ref": "#/$defs/ScheduleLaunch"
+    },
+    "group": {
+      "description": "Set for a group project (to targets listing `schedules.group.v1`): the run starts in the target's copy of\nthis group rather than in a checkout of `repo`, which is then the group's primary member.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GroupMatch"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -184,6 +195,45 @@ expression: schema_for!(PeerSchedulesStartParams)
           "type": "string",
           "const": "full-access"
         }
+      ]
+    },
+    "GroupMatch": {
+      "description": "Which group project a request is for, without any work: the group's repositories and its group sync\nlineage. The target takes its group in the same lineage, else its group of exactly the same repositories.",
+      "type": "object",
+      "properties": {
+        "repos": {
+          "description": "Every repository of the sender's group project.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GroupRepo"
+          }
+        },
+        "lineage": {
+          "description": "The sender's group sync lineage for this group, when it has synced.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "repos"
+      ]
+    },
+    "GroupRepo": {
+      "description": "One member repository of a group project, named as its people know it.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "repo": {
+          "$ref": "#/$defs/RepoIdentity"
+        }
+      },
+      "required": [
+        "name",
+        "repo"
       ]
     }
   }

@@ -142,24 +142,42 @@ pub(super) fn needs_bundle(needs: &str, members: Vec<String>, project: ProjectId
         .with_data(json!({ "needs": needs, "members": members, "project_id": project }))
 }
 
-fn missing_message(machine: &str, repos: &[GroupRepo], closest: Option<(&GroupCandidate, Vec<String>, Vec<String>)>) -> String {
+/// Who asks for a project match, so the refusal offers what that person can do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MatchFor<'a> {
+    /// A delegation, fork, move or tool call: the work can also stay on the sending machine.
+    Work,
+    /// A schedule's run: it runs where the schedule says, so the only fix is adding the project there.
+    Schedule { project: &'a str },
+}
+
+fn missing_message(
+    machine: &str,
+    repos: &[GroupRepo],
+    closest: Option<(&GroupCandidate, Vec<String>, Vec<String>)>,
+    asker: MatchFor<'_>,
+) -> String {
     let all = join_names(&repos.iter().map(|repo| repo.name.as_str()).collect::<Vec<_>>());
-    match closest {
-        None => format!(
+    match (closest, asker) {
+        (None, MatchFor::Schedule { project }) => {
+            format!("{machine} doesn't have the {project} group. Add it there (its menu → Add to another machine…).")
+        }
+        (None, MatchFor::Work) => format!(
             "{machine} has no group project made of the same repositories ({all}). Add a group there that holds all of them, or work on this machine."
         ),
-        Some((candidate, missing, extra)) if !missing.is_empty() => {
+        (Some((candidate, missing, extra)), asker) if !missing.is_empty() => {
             let missing = join_names(&missing);
             let mut message = format!(
-                "{machine}'s group \"{}\" is missing {missing}. A group only matches a group of the same repositories: clone {missing} into it, or work on this machine.",
+                "{machine}'s group \"{}\" is missing {missing}. A group only matches a group of the same repositories: clone {missing} into it",
                 candidate.project.name
             );
+            message.push_str(if asker == MatchFor::Work { ", or work on this machine." } else { "." });
             if !extra.is_empty() {
                 message.push_str(&format!(" It also holds {}, which this project does not.", join_names(&extra)));
             }
             message
         }
-        Some((candidate, _, extra)) => format!(
+        (Some((candidate, _, extra)), _) => format!(
             "{machine}'s group \"{}\" also holds {}, which this project does not. A group only matches a group of exactly the same repositories ({all}).",
             candidate.project.name,
             join_names(&extra)
@@ -178,18 +196,7 @@ impl Orchestrator {
             .project_get(thread.project_id)
             .map_err(internal)?
             .ok_or_else(|| conflict("The thread's project no longer exists on this machine."))?;
-        let folder = PathBuf::from(&project.path);
-        let mut repos = Vec::new();
-        for member in &project.members {
-            let dir = member_dir(&folder, &member.path);
-            if !dir.join(".git").exists() {
-                continue;
-            }
-            let repo = git_transfer::identity_of(&dir).await;
-            if !repo.is_empty() {
-                repos.push(GroupRepo { name: member.name.clone(), repo });
-            }
-        }
+        let repos = self.group_repos(&project).await;
         let targets = group_git::targets(thread);
         if targets.is_empty() {
             return Err(conflict("None of this group's repositories is available in the thread, so there is nothing to send."));
@@ -205,7 +212,35 @@ impl Orchestrator {
             }
             members.push(GroupMemberWork { path: target.repo_path().to_string(), name: target.name.clone(), repo, commit: None });
         }
-        Ok((GroupWork { repos, members }, targets))
+        let lineage = self.group_lineage(project.id);
+        Ok((GroupWork { repos, members, lineage }, targets))
+    }
+
+    /// Every repository of a group project here, named as its members are. A member whose folder can't be read
+    /// now keeps the identity last read for it, so a group whose folder is away still names all of them.
+    pub(super) async fn group_repos(&self, project: &Project) -> Vec<GroupRepo> {
+        let folder = PathBuf::from(&project.path);
+        let cached = self.inner.store.project_repo_identity(project.id).ok().flatten().map(|cached| cached.members).unwrap_or_default();
+        let mut repos = Vec::new();
+        for member in &project.members {
+            let dir = member_dir(&folder, &member.path);
+            let read = if dir.join(".git").exists() { git_transfer::identity_of(&dir).await } else { RepoIdentity::default() };
+            let repo = if read.is_empty() { cached.get(&member.path).cloned().unwrap_or_default() } else { read };
+            if !repo.is_empty() {
+                repos.push(GroupRepo { name: member.name.clone(), repo });
+            }
+        }
+        repos
+    }
+
+    /// The group sync lineage of a group project here: its identity across machines, once it has synced.
+    pub(super) fn group_lineage(&self, project_id: ProjectId) -> Option<String> {
+        crate::network::group_sync::lineages(&self.inner.store).remove(&project_id)
+    }
+
+    /// What identifies a group project here to another machine.
+    pub(super) async fn group_match(&self, project: &Project) -> GroupMatch {
+        GroupMatch { repos: self.group_repos(project).await, lineage: self.group_lineage(project.id) }
     }
 
     /// `group_work` with each member's snapshot: its HEAD when clean, else a snapshot of its changes, or
@@ -360,21 +395,31 @@ impl Orchestrator {
         Ok(candidates)
     }
 
-    /// The group project of this machine made of exactly `repos` (§4.4, the rule clients merge by), or why
-    /// there is none: the closest group's missing repositories are named.
+    /// The group project of this machine in group sync `lineage` (the same group, synced), else the one made of
+    /// exactly `repos` (§4.4, the rule clients merge by), or why there is none: the closest group's missing
+    /// repositories are named.
     pub(super) async fn match_group(
         &self,
         repos: &[GroupRepo],
+        lineage: Option<&str>,
         hint: Option<&str>,
         this_machine: &str,
+        asker: MatchFor<'_>,
     ) -> Result<GroupCandidate, RpcError> {
         let wanted: Vec<RepoIdentity> = repos.iter().map(|repo| repo.repo.clone()).collect();
-        if wanted.is_empty() {
+        let lineage = lineage.filter(|lineage| !lineage.is_empty());
+        if wanted.is_empty() && lineage.is_none() {
             return Err(RpcError::invalid_params("a group has to name at least one repository"));
         }
+        let lineages = lineage.map(|_| crate::network::group_sync::lineages(&self.inner.store)).unwrap_or_default();
+        let mut synced: Vec<GroupCandidate> = Vec::new();
         let mut exact: Vec<GroupCandidate> = Vec::new();
         let mut closest: Option<(usize, GroupCandidate, Vec<String>, Vec<String>)> = None;
         for candidate in self.group_candidates().await? {
+            if lineage.is_some() && lineages.get(&candidate.project.id).map(String::as_str) == lineage {
+                synced.push(candidate);
+                continue;
+            }
             let have: Vec<RepoIdentity> = candidate.members.iter().map(|member| member.repo.clone()).collect();
             let pairs = pair_repos(&wanted, &have);
             let matched = pairs.iter().flatten().count();
@@ -390,9 +435,13 @@ impl Orchestrator {
                 .collect();
             if missing.is_empty() && extra.is_empty() {
                 exact.push(candidate);
-            } else if closest.as_ref().is_none_or(|(best, ..)| matched > *best) {
+            } else if matched > 0 && closest.as_ref().is_none_or(|(best, ..)| matched > *best) {
                 closest = Some((matched, candidate, missing, extra));
             }
+        }
+        // The same group synced wins over a look-alike: its repositories may differ while a sync catches up.
+        if !synced.is_empty() {
+            exact = synced;
         }
         if let Some(hint) = hint.map(str::trim).filter(|hint| !hint.is_empty()) {
             let narrowed: Vec<GroupCandidate> = exact
@@ -412,6 +461,7 @@ impl Orchestrator {
                 this_machine,
                 repos,
                 closest.as_ref().map(|(_, candidate, missing, extra)| (candidate, missing.clone(), extra.clone())),
+                asker,
             ))
             .with_data(serde_json::json!({ "needs": kybern_protocol::NEEDS_PROJECT }))),
             1 => Ok(exact.remove(0)),
@@ -451,7 +501,7 @@ impl Orchestrator {
         if group.members.is_empty() {
             return Err(RpcError::invalid_params("a group transfer has to name at least one member"));
         }
-        let candidate = self.match_group(&group.repos, hint, this_machine).await?;
+        let candidate = self.match_group(&group.repos, group.lineage.as_deref(), hint, this_machine, MatchFor::Work).await?;
         let matched = Self::group_pairs(&candidate, &group.members)?;
         Ok((candidate, matched))
     }
@@ -556,7 +606,7 @@ mod tests {
             GroupRepo { name: "web".into(), repo: id("w") },
             GroupRepo { name: "infra".into(), repo: id("i") },
         ];
-        let none = missing_message("satyamas", &repos, None);
+        let none = missing_message("satyamas", &repos, None, MatchFor::Work);
         assert!(none.contains("satyamas has no group project") && none.contains("api, web and infra"), "{none}");
     }
 
