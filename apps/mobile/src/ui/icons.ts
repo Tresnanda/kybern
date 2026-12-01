@@ -10,6 +10,7 @@ export const androidIcons = {
   "arrow.left": "arrow_back",
   "arrow.right": "arrow_forward",
   "arrow.triangle.branch": "fork_right",
+  "arrow.triangle.merge": "call_merge",
   "arrow.triangle.pull": "merge",
   "arrow.triangle.swap": "swap_horiz",
   "arrow.turn.down.right": "subdirectory_arrow_right",

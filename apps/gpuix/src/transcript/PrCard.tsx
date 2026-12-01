@@ -1,17 +1,20 @@
 // A pull request the turn created or pushed to (`pull_request_linked`, #297 §6), drawn under the turn like the edited-files card:
-// its title and number, state, checks and review, and the pull request page's main actions in place. The pull request is read
+// a state tile (GitHub's glyph in the state's colour), the title and number, then one line of facts that reads at a glance (the
+// checks as a segmented bar, the review as a glyph, the diff size and the branch), and the pull request page's main actions. The pull request is read
 // with `github.pr.detail` from the project that owns its repository, once per card mount, and kept per pull request so a
 // remounted row (virtual list, reload) draws at once. It reads again when a row mounts or the window shows after a minute,
 // on Try again, and after a merge.
-import { LinkSquare02Icon } from '@hugeicons/core-free-icons'
-import { memo, useEffect, useMemo, useState } from 'react'
-import { assessPullRequest, checksOutcome, checksPhrase, reviewDecisionWord } from '../../../../packages/kybern-client/src/pullRequests.ts'
+import { GitBranchIcon, GitMergeIcon, GitPullRequestClosedIcon, GitPullRequestDraftIcon, GitPullRequestIcon, LinkSquare02Icon } from '@hugeicons/core-free-icons'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { assessPullRequest, checksBrief, checksDotLabel, PR_STATE_WORDS, resolvePrStateKind, type PrStateKind } from '../../../../packages/kybern-client/src/pullRequests.ts'
 import { asError } from '../../../../packages/kybern-client/src/problem.ts'
-import type { PrDetailResult, PullRequestLink } from '../../../../packages/kybern-client/src/types.ts'
+import type { PrChecksSummary, PrDetailResult, PullRequestLink } from '../../../../packages/kybern-client/src/types.ts'
 import { Button } from '../kit/Button.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
 import { GlassEdge } from '../kit/GlassEdge.tsx'
-import { glyph } from '../icons.tsx'
+import { glyph, Icon } from '../icons.tsx'
+import { popTransform } from '../kit/Pop.tsx'
+import { Skeleton } from '../kit/Skeleton.tsx'
 import { Dialog, DialogHeader } from '../nav/overlay.tsx'
 import { getNav } from '../nav/store.ts'
 import { raisedRim, useGlass } from '../platform/glass.ts'
@@ -19,17 +22,20 @@ import { onWindowVisibility } from '../native/visibility.ts'
 import { problemLine } from '../problems/describe.ts'
 import { ProblemLine } from '../problems/Line.tsx'
 import { prCall } from '../pulls/client.ts'
-import { StatePill } from '../pulls/detail/Heading.tsx'
+import { G } from '../pulls/detail/glyphs.ts'
+import { DiffStat } from '../pulls/list/parts.tsx'
 import { knownPullTarget } from '../pulls/OpenPullRequest.tsx'
 import { openPullTab } from '../pulls/openTab.ts'
 import { openUrl } from '../pulls/PrStates.tsx'
 import type { PrTarget } from '../pulls/tabTargets.ts'
 import { useApp } from '../state.ts'
-import { over } from '../theme.ts'
-import { Label, useTheme } from '../ui.tsx'
+import { FONT_MONO, over, type Theme } from '../theme.ts'
+import { ink, Label, useTheme } from '../ui.tsx'
 import { alpha, fg, muted, TEXT } from './kit.tsx'
 
 const EXTERNAL = glyph(LinkSquare02Icon)
+const BRANCH = glyph(GitBranchIcon)
+const STATE_GLYPHS: Record<PrStateKind, string> = { open: glyph(GitPullRequestIcon), draft: glyph(GitPullRequestDraftIcon), conflicts: G.conflict, merged: glyph(GitMergeIcon), closed: glyph(GitPullRequestClosedIcon) }
 /** A card shows what it read up to this long ago before it reads again. */
 const FRESH_MS = 60_000
 const KEPT = 32
@@ -76,6 +82,74 @@ function usePull(link: PullRequestLink) {
   return { entry, refresh: () => setRevision(n => n + 1) }
 }
 
+/** The state's colour, as the pull requests page draws it: open green, merged in the link colour, conflicts red, draft and closed quiet. */
+function stateColor(t: Theme, kind: PrStateKind): string {
+  return kind === 'open' ? t.green : kind === 'merged' ? t.link : kind === 'conflicts' ? t.red : t.textSecondary
+}
+
+/** How often a known state changed while this card was shown; the first answer (null → open) is not a change. */
+function useStateChanges(kind: PrStateKind | null): number {
+  const last = useRef(kind)
+  const changes = useRef(0)
+  if (kind && last.current && kind !== last.current) changes.current++
+  if (kind) last.current = kind
+  return changes.current
+}
+
+/** The leading tile: the state's glyph on its own tint. It pops once when the state changes while the card is shown (a merge). */
+function StateTile({ kind }: { kind: PrStateKind | null }) {
+  const t = useTheme()
+  const pops = useStateChanges(kind)
+  const pop = pops ? popTransform() : undefined
+  const paint = pop ? { ...pop, generation: pops } : { initial: false as const, animate: { scale: 1, opacity: 1 }, transition: { duration: 0 }, generation: 0 }
+  const color = kind ? stateColor(t, kind) : t.textTertiary
+  return <div testId="pr-card-state" paintTransform={paint} style={{ width: 32, height: 32, flexShrink: 0, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: kind ? alpha(color, t.variant === 'dark' ? 0.16 : 0.12) : ink(t, 0.06) }}>
+    <Icon source={STATE_GLYPHS[kind ?? 'open']} size={17} color={color} />
+  </div>
+}
+
+const BUCKET_ORDER = ['failed', 'pending', 'passed', 'skipped'] as const
+
+/** The checks as a short segmented bar (one segment per bucket, sized by its count) and two or three words. Nothing when none ran. */
+function Checks({ summary }: { summary: PrChecksSummary | undefined }) {
+  const t = useTheme()
+  const brief = checksBrief(summary)
+  if (!summary || !brief) return null
+  const colors = { failed: t.red, pending: t.warning, passed: t.green, skipped: ink(t, 0.22) }
+  return <div testId="pr-card-checks" aria-label={checksDotLabel(summary)} style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+    <div style={{ display: 'flex', width: 30, height: 4, gap: 1.5 }}>
+      {BUCKET_ORDER.filter(b => summary[b] > 0).map(b => <div key={b} style={{ flexGrow: summary[b], flexBasis: 0, height: 4, borderRadius: 2, backgroundColor: colors[b] }} />)}
+    </div>
+    <Label color={brief.outcome === 'failed' ? t.red : brief.outcome === 'pending' ? t.warning : t.textSecondary} size={12} lineHeight={16} weight={brief.outcome === 'failed' ? 500 : 400}>{brief.label}</Label>
+  </div>
+}
+
+const REVIEW = {
+  APPROVED: { glyph: G.reviewOk, word: 'Approved', tone: 'green' },
+  CHANGES_REQUESTED: { glyph: G.reviewX, word: 'Changes requested', tone: 'red' },
+  REVIEW_REQUIRED: { glyph: G.message, word: 'Needs review', tone: 'quiet' },
+} as const
+
+function Review({ decision }: { decision: string | undefined }) {
+  const t = useTheme()
+  const review = REVIEW[(decision ?? '').toUpperCase() as keyof typeof REVIEW]
+  if (!review) return null
+  const color = review.tone === 'green' ? t.green : review.tone === 'red' ? t.red : t.textTertiary
+  return <div testId="pr-card-review" style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+    <Icon source={review.glyph} size={13} color={color} />
+    <Label color={t.textSecondary} size={12} lineHeight={16}>{review.word}</Label>
+  </div>
+}
+
+/** `head → base` with the branch glyph, quiet and the first thing to give way. */
+function Branches({ head, base }: { head: string; base: string }) {
+  const t = useTheme()
+  return <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 1, minWidth: 0 }}>
+    <Icon source={BRANCH} size={12} color={t.textTertiary} />
+    <Label color={t.textTertiary} size={11.5} lineHeight={16} font={FONT_MONO} truncate style={{ flexShrink: 1, minWidth: 0 }}>{`${head} → ${base}`}</Label>
+  </div>
+}
+
 export const PrCard = memo(function PrCard({ link }: { link: PullRequestLink }) {
   const t = useTheme()
   const g = useGlass()
@@ -86,29 +160,31 @@ export const PrCard = memo(function PrCard({ link }: { link: PullRequestLink }) 
   const target = entry?.target ?? null
   const assessment = useMemo(() => detail ? assessPullRequest(detail) : null, [detail])
   const canMerge = !!detail && pr?.state === 'OPEN' && assessment?.primary.kind === 'merge' && detail.viewer?.can_merge !== false
-  const summary = pr?.checks_summary
-  const outcome = checksOutcome(summary)
-  const checksColor = outcome === 'failed' ? t.red : outcome === 'pending' ? t.warning : outcome === 'passed' ? t.green : t.textSecondary
-  const review = pr?.state === 'OPEN' ? reviewDecisionWord(pr.review_decision) : ''
+  const kind = pr ? resolvePrStateKind(pr, detail?.merge_state_status ?? pr.merge_state_status) : null
   const border = t.variant === 'dark' ? alpha(t.borderLight, 0.55) : t.borderLight
   const radius = 10.4
   const title = pr?.title ?? `${link.owner}/${link.repo}`
+  const loading = !pr && !entry?.error
   return (
     <div testId="pr-card" style={{ position: 'relative', display: 'flex', flexDirection: 'column', marginTop: 8, marginBottom: 4, borderRadius: radius, overflow: 'hidden', borderWidth: 1, borderColor: raisedRim(g, border), backgroundColor: g.on ? g.raised : undefined }}>
       <GlassEdge radius={radius} color={g.highlight} />
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, paddingLeft: 12, paddingRight: 8, paddingTop: 8, paddingBottom: 8, backgroundColor: g.on ? g.band : over(alpha(t.codeSurface, 0.4), t.surface) }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingLeft: 10, paddingRight: 8, paddingTop: 9, paddingBottom: 9, backgroundColor: g.on ? g.band : over(alpha(t.codeSurface, 0.4), t.surface) }}>
+        <StateTile kind={kind} />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 3, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-            <Label color={fg(t, 0.92)} lineHeight={TEXT.lineHeight} weight={500} truncate style={{ flexShrink: 1, minWidth: 0 }}>{title}</Label>
+            <Label color={fg(t, 0.94)} lineHeight={TEXT.lineHeight} weight={600} truncate style={{ flexShrink: 1, minWidth: 0 }}>{title}</Label>
             <Label color={muted(t)} lineHeight={TEXT.lineHeight} style={{ flexShrink: 0 }}>{`#${link.number}`}</Label>
           </div>
-          {pr && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-              <StatePill pr={pr} />
-              {pr.state === 'OPEN' && <Label color={checksColor} size={12} lineHeight={16} truncate style={{ flexShrink: 1, minWidth: 0 }}>{checksPhrase(summary)}</Label>}
-              {review && <Label color={t.textSecondary} size={12} lineHeight={16} truncate style={{ flexShrink: 1, minWidth: 0 }}>{review}</Label>}
+          {pr && kind && (
+            <div testId="pr-card-facts" style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, height: 16 }}>
+              <Label color={stateColor(t, kind)} size={12} lineHeight={16} weight={500} style={{ flexShrink: 0 }}>{PR_STATE_WORDS[kind]}</Label>
+              {pr.state === 'OPEN' && <Checks summary={pr.checks_summary} />}
+              {pr.state === 'OPEN' && !pr.is_draft && <Review decision={pr.review_decision} />}
+              <DiffStat additions={pr.additions} deletions={pr.deletions} />
+              <Branches head={pr.head} base={pr.base} />
             </div>
           )}
+          {loading && <Skeleton width={180} height={10} radius={5} still style={{ marginTop: 3, marginBottom: 3 }} />}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
           {canMerge && <Button testId="pr-card-merge" size="sm" variant="primary" onClick={() => setConfirming(true)}>{assessment!.primary.label}</Button>}
