@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.28.2
+
+<!-- kybern-release-title: Schedules run on the machine you pick, even when this one sleeps -->
+<!-- kybern-release-summary: A schedule now lives on the computer that runs it, group projects work on your other machines, free chats list your skills, and pull request cards show only the right pull request, at a glance. -->
+
+- **Schedules live on the computer that runs them.** A schedule set to run on fedora is kept and fired by fedora, so it runs even when the computer you made it on is asleep. Changing **Runs on** moves it, and an older schedule offers **Move to fedora**. The Schedules page lists every computer's schedules, each with its computer's badge, and says which one has to be awake.
+- **Group projects work on your other machines.** A schedule or an agent sent to another machine for a group project (a folder of several repositories) now finds that machine's copy of the group, instead of saying it has no checkout.
+- **Free chats list your skills.** `/` and `$` in a free chat show your skills, plugin skills and commands, on this computer or the one the chat runs on.
+- **Pull request cards show only the right pull request.** A tag push, a branch delete or another person's fork no longer adds a card. The card shows the state, checks, review, line counts and branch at a glance.
+
 ## 0.28.1
 
 <!-- kybern-release-title: Kybern 0.28 for Windows and Linux -->
