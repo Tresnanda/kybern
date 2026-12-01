@@ -85,6 +85,16 @@ export function checksPhrase(summary: PrChecksSummary | null | undefined): strin
   return parts.join(" · ");
 }
 
+/** The checks in two or three words, for a compact row: "2 failing", "3 running", "6 passed"; null when none ran. */
+export function checksBrief(summary: PrChecksSummary | null | undefined): { label: string; outcome: CheckBucket } | null {
+  const outcome = checksOutcome(summary);
+  if (!summary || !outcome) return null;
+  if (outcome === "failed") return { label: `${summary.failed} failing`, outcome };
+  if (outcome === "pending") return { label: `${summary.pending} running`, outcome };
+  if (outcome === "skipped") return { label: `${summary.skipped} skipped`, outcome };
+  return { label: `${summary.passed} passed`, outcome };
+}
+
 /** Accessible label for the list's CI dot, e.g. "Checks: 2 failing of 14". */
 export function checksDotLabel(summary: PrChecksSummary): string {
   if (summary.failed) return `Checks: ${summary.failed} failing of ${summary.total}`;

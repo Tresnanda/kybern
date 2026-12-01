@@ -1,6 +1,7 @@
 /**
  * Pull request cards under turns (#297 §6), mock RPC only: an open pull request that is ready to merge, a merged one, one with
- * failing checks, and one whose detail fails because gh is missing (the Problem row with its install fix, never the raw text).
+ * failing checks, one whose detail fails because gh is missing (the Problem row with its install fix, never the raw text), then a
+ * draft, one with checks still running, a closed one, one with no checks and one with conflicts.
  * Merge asks first and sends `github.pr.action` with the head it showed. `bun src/transcript/verify.pr-cards.ts [--light]`
  */
 import assert from 'node:assert/strict'
@@ -14,7 +15,7 @@ const mode = process.argv.includes('--light') ? 'light' : 'dark'
 const out = process.env.KYBERN_VERIFY_OUTPUT ?? path.join(import.meta.dir, '../../../../.kybern-artifacts/pr-cards')
 mkdirSync(out, { recursive: true })
 const fixture = actionFixture({ prCards: true })
-const f = await launchFixture(path.join(import.meta.dir, '../main.tsx'), { ...fixture.env, KYBERN_APPEARANCE: mode })
+const f = await launchFixture(path.join(import.meta.dir, '../main.tsx'), { ...fixture.env, KYBERN_APPEARANCE: mode, KYBERN_WINDOW_SIZE: process.env.KYBERN_WINDOW_SIZE ?? '1180x1076' })
 const a = f.app
 const shot = async (name: string) => { const file = path.join(out, `${name}-${mode}.png`); try { captureWindow(f.pid, file) } catch { await a.screenshot({ path: file }) }; console.log(`[pr-cards] ${file}`) }
 const painted = async () => (await a.call('getPaintedText', {})).text.join('\n')
@@ -23,16 +24,19 @@ try {
   await a.getByTestId('pr-card-problem').waitFor({ timeoutMs: 15000 })
   await Bun.sleep(800)
   await shot('pr-cards')
-  const text = await painted()
+  let text = await painted()
+  // The first turn's cards are above the fold: scroll up for them (and for Merge, on the first card).
+  for (let i = 0; i < 8; i++) { await a.getByTestId('app-ready').wheel(0, 600); await Bun.sleep(120) }
+  await Bun.sleep(600)
+  await shot('pr-cards-top')
+  text += '\n' + await painted()
   assert.match(text, /Preserve reading position while streaming/)
-  assert.match(text, /All 6 passed/)
-  assert.match(text, /Address review on the reading-position fix/)
-  assert.match(text, /Merged/)
-  assert.match(text, /2 failing · 7 passed/)
-  assert.match(text, /Review required/)
-  assert.match(text, /Install GitHub CLI/)
+  for (const words of [/6 passed/, /Approved/, /Address review on the reading-position fix/, /Merged/, /2 failing/, /Needs review/, /Install GitHub CLI/,
+    /Draft/, /3 running/, /Changes requested/, /Closed/, /Has conflicts/, /fix\/reading-position → main/, /\+240/]) assert.match(text, words)
   assert.doesNotMatch(text, /program not found|RpcCallError/, 'the raw error stays behind Show details')
-  assert.equal(await a.getByTestId('pr-card').count(), 4, 'one card per linked pull request')
+  assert.doesNotMatch(text, /No checks reported/, 'a pull request without checks says nothing about them')
+  assert.equal(await a.getByTestId('pr-card').count(), 9, 'one card per linked pull request')
+  assert.equal(await a.getByTestId('pr-card-checks').count(), 4, 'only open pull requests with checks draw the checks bar')
   assert.equal(await a.getByTestId('pr-card-merge').count(), 1, 'only the ready pull request offers Merge')
 
   const details = fixture.calls.filter(m => m === 'github.pr.detail').length
