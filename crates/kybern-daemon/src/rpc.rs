@@ -1204,7 +1204,12 @@ async fn dispatch_part_13(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
         IntegrationLogin::NAME => ok(crate::integrations::login(state, parse(params)?).await.map_err(bad)?),
         SkillsList::NAME => {
             let p: SkillsListParams = parse(params)?;
-            let project = state.store.project_get(p.project_id).map_err(internal)?.ok_or_else(|| RpcError::not_found("project"))?;
+            // A machine that has never had a free chat has no free-chat project yet; a new free chat's `/` list still needs one.
+            let project = match state.store.project_get(p.project_id).map_err(internal)? {
+                Some(project) => project,
+                None if is_free_chat_project(p.project_id) => state.orchestrator.ensure_free_chat_project().map_err(internal)?,
+                None => return Err(RpcError::not_found("project")),
+            };
             let cwd = std::path::Path::new(&project.path);
             let settings = state.settings.get();
             let mut provider_settings = settings.providers.get(&p.provider).cloned().unwrap_or_default();

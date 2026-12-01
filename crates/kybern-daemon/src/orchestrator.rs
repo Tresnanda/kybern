@@ -2130,7 +2130,8 @@ impl Orchestrator {
         Ok(thread)
     }
 
-    fn ensure_free_chat_project(&self) -> Result<Project> {
+    /// The hidden project free chats run in, created on first use (a free chat, or `skills.list` before any).
+    pub(crate) fn ensure_free_chat_project(&self) -> Result<Project> {
         if let Some(project) = self.inner.store.project_get(FREE_CHAT_PROJECT_ID)? {
             return Ok(project);
         }
