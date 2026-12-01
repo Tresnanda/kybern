@@ -125,14 +125,23 @@ test('a new chat whose machine chip names another machine lists that machine\'s 
 })
 
 // A free chat has no project; its machine lists the agent's own and plugin skills under the free-chat id.
-test('a new free chat lists its machine\'s skills under the free-chat project id', async () => {
-  catalogs.set('fedora:00000000-0000-0000-0000-000000000001', [skill('interfaces:better-ui', 'Polish surfaces')])
+test('a new free chat lists its machine\'s skills under the free-chat project id, on the machine the chip names', async () => {
+  const FREE = '00000000-0000-0000-0000-000000000001'
+  catalogs.set(`local:${FREE}`, [skill('interfaces:better-ui', 'Polish surfaces')])
+  catalogs.set(`fedora:${FREE}`, [skill('interfaces:better-layout', 'Group and align')])
   const h = harness()
-  h.render(<Probe initial="/int" machine={{ id: 'fedora' }} projectId={null} />)
+  // The chip on the machine the user is at.
+  h.render(<Probe initial="/inter" machine={{ id: 'mac' }} projectId={null} />)
   await settle()
-  h.render(<Probe initial="/int" machine={{ id: 'fedora' }} projectId={null} />)
-  expect(listed.at(-1)).toEqual({ machine: 'fedora', project_id: '00000000-0000-0000-0000-000000000001', instance: 'default' })
+  h.render(<Probe initial="/inter" machine={{ id: 'mac' }} projectId={null} />)
+  expect(listed.at(-1)).toEqual({ machine: undefined, project_id: FREE, instance: 'default' })
   expect(h.rows()[0]).toContain('Interfaces: Better Ui')
+  // The chip on another machine: its own client is asked.
+  h.render(<Probe initial="/inter" machine={{ id: 'fedora' }} projectId={null} />)
+  await settle()
+  h.render(<Probe initial="/inter" machine={{ id: 'fedora' }} projectId={null} />)
+  expect(listed.at(-1)).toEqual({ machine: 'fedora', project_id: FREE, instance: 'default' })
+  expect(h.rows()[0]).toContain('Interfaces: Better Layout')
   h.root.unmount()
 })
 
