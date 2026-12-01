@@ -137,6 +137,10 @@ pub mod features {
     /// `peer.schedules.start` takes `group`: a group project's run is matched to the target's copy of that group
     /// (its group sync lineage, else the same repositories). A group's schedule runs only on machines that list it.
     pub const SCHEDULES_GROUP_V1: &str = "schedules.group.v1";
+    /// The machine keeps the schedules that run on it: `peer.schedules.adopt` stores one here (made for this machine
+    /// on another, or moved here with `schedules.move`), and its timer fires here. A schedule for a machine that
+    /// doesn't list it stays on the machine where it was made, which asks it to start each run.
+    pub const SCHEDULES_HOME_V1: &str = "schedules.home.v1";
 
     /// Every feature the network design names, in design order.
     pub const ALL: [&str; 40] = [

@@ -14,13 +14,18 @@ const weekdays: ScheduleDraft['timing'] = { kind: 'weekly', days: [1, 2, 3, 4, 5
 const draft = (patch: Partial<ScheduleDraft> = {}) => ({ timing: weekdays, machine: { kind: 'home' }, missed: 'skip', enabled: true, ...patch }) as ScheduleDraft
 
 describe('summaryParts', () => {
-  test('the headline is the next run; the detail names the machine and what an offline machine means', () => {
+  test('the headline is the next run; the detail names the machine that keeps the timer', () => {
     const fedora = draft({ machine: { kind: 'fixed', machine_id: 'm1', name: 'fedora' } })
+    // Kept on fedora: this computer can sleep.
     expect(summaryParts({ draft: fedora, machine: 'fedora', next: tomorrowNine, now })).toEqual({
       headline: `Next run tomorrow at ${nine}`,
-      detail: 'Every weekday on fedora. If fedora is offline then, that run is skipped.',
+      detail: 'Every weekday on fedora. fedora keeps the timer, so this computer can sleep. If fedora is off or asleep then, that run is skipped.',
       next: tomorrowNine,
     })
+    // Kept here (made before fedora kept its own): this computer has to be awake.
+    expect(summaryParts({ draft: fedora, machine: 'fedora', keeper: null, next: tomorrowNine, now }).detail).toBe(
+      `Every weekday on fedora. Runs from this computer: it must be awake at ${nine}. If fedora is offline then, that run is skipped.`,
+    )
   })
   test('this computer follows the missed-run rule; a new schedule says "First run"', () => {
     expect(summaryParts({ draft: draft({ missed: 'run_once' }), machine: 'this computer', next: tomorrowNine, creating: true, now }).headline).toBe(`First run tomorrow at ${nine}`)
@@ -28,7 +33,8 @@ describe('summaryParts', () => {
     expect(summaryParts({ draft: draft(), machine: 'this computer', next: tomorrowNine, now }).detail).toContain('that run is skipped')
   })
   test('any computer says which goes first; paused says so in the headline', () => {
-    expect(summaryParts({ draft: draft({ machine: { kind: 'any' } }), machine: 'this computer', projectName: 'acme-web', next: tomorrowNine, now }).detail).toBe('Every weekday on any computer that’s online. This computer goes first, else another online computer that has acme-web.')
+    expect(summaryParts({ draft: draft({ machine: { kind: 'any' } }), machine: 'this computer', keeper: null, projectName: 'acme-web', next: tomorrowNine, now }).detail).toBe(`Every weekday on any computer that’s online. Runs from this computer: it must be awake at ${nine}. This computer goes first, else another online computer that has acme-web.`)
+    expect(summaryParts({ draft: draft({ machine: { kind: 'any' } }), machine: 'this computer', keeper: 'fedora', projectName: 'acme-web', next: tomorrowNine, now }).detail).toBe(`Every weekday on any computer that’s online. Runs from fedora: it must be online at ${nine}. fedora goes first, else another online computer that has acme-web.`)
     expect(summaryParts({ draft: draft({ enabled: false }), machine: 'this computer', next: tomorrowNine, now })).toEqual({ headline: 'Paused', detail: `Once resumed, it runs every weekday at ${nine} on this computer.`, next: null })
   })
   test('a one-time schedule says its time once', () => {

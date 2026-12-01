@@ -1938,7 +1938,16 @@ Lamport ordering (the preference files' shape, with a digest round so equal sets
 - Groups that already differed before both machines ran this version are different lineages; one Add to
   machine (provisioning) brings them together.
 - **The lineage is the group's identity across machines.** A request for a group on another machine
-  (`peer.delegate`, `peer.fork`, `peer.move.prepare` in `GroupWork.lineage`; `peer.schedules.start` in
-  `group`, `schedules.group.v1`) carries the sender's lineage, and the target takes its group in that
+  (`peer.delegate`, `peer.fork`, `peer.move.prepare` in `GroupWork.lineage`; `peer.schedules.start` and
+  `peer.schedules.adopt` in `group`, `schedules.group.v1`) carries the sender's lineage, and the target takes its group in that
   lineage even while their repositories differ for a moment; without one, the group of exactly the same
   repositories.
+- **A schedule lives on the machine it runs on** (`schedules.home.v1`). A schedule whose Runs on is a fixed
+  member that lists the flag is stored and fired by that member: `schedules.create` on another machine hands
+  it over with `peer.schedules.adopt` (matched to the member's own checkout or group, as a run is), a
+  `schedules.update` that changes Runs on to such a member moves it, and `schedules.move` moves one made
+  before. A move pauses the sender's copy, sends the settings and run history, and deletes the copy once the
+  member answers; a refusal restores it, no answer leaves it paused so it never fires twice. "This computer",
+  "any machine" and members without the flag keep the schedule where it was made, which asks the member to
+  start each run (`peer.schedules.start`). Clients edit a schedule on the machine that keeps it
+  (`Schedule.home_machine_id`).

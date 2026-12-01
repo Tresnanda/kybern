@@ -28,6 +28,15 @@
 //! no second report, and one for a deleted schedule is dropped. A machine without `schedules.report.v1` reports
 //! nothing: its runs stay `started`, with a reason saying so.
 //!
+//! **Home.** The machine that keeps a schedule (stores it, fires its timer, records its runs) is its home. A schedule
+//! whose Runs on is a fixed member listing `schedules.home.v1` lives on that member: `schedules.create` here hands
+//! it over with `peer.schedules.adopt`, a `schedules.update` that changes Runs on to such a member moves it, and
+//! `schedules.move` moves one explicitly (the editor's "Move to …" for a schedule made before). A move pauses the
+//! copy here, hands the settings and run history over, then deletes the copy here; a member that refuses gets the
+//! copy back as it was, and one that didn't answer leaves it paused so it never fires twice. The target matches its
+//! own checkout of the project as `peer.schedules.start` does. "This computer", "any machine" and a member without
+//! the flag keep their home where the schedule was made.
+//!
 //! **Machines.** `home` runs here. `fixed` runs on that member through `peer.schedules.start`, which finds the
 //! member's own checkout of the repository; for a group project, its copy of the group (`group`: the group sync
 //! lineage, else the same repositories; `schedules.group.v1`), where the run starts as a local group chat does.
@@ -42,7 +51,7 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use chrono::{DateTime, Utc};
-use kybern_protocol::methods::{self, Empty, Method, PeerSchedulesStart};
+use kybern_protocol::methods::{self, Empty, Method, PeerSchedulesAdopt, PeerSchedulesStart};
 use kybern_protocol::*;
 use kybern_store::ScheduleClaim;
 use tokio::sync::{Notify, broadcast};
@@ -127,7 +136,7 @@ impl Orchestrator {
     }
 
     fn publish_schedule(&self, id: ScheduleId) {
-        let schedule = self.inner.store.schedule_get(id).ok().flatten();
+        let schedule = self.inner.store.schedule_get(id).ok().flatten().map(|schedule| self.stamp(schedule));
         let notification = match schedule {
             Some(schedule) => SchedulesChangedNotification { schedule: Some(schedule), deleted_id: None },
             None => SchedulesChangedNotification { schedule: None, deleted_id: Some(id) },
@@ -204,17 +213,243 @@ impl Orchestrator {
         timing::next_after(&draft.timing, zone, now).map_err(|error| ScheduleError::Invalid(error).into())
     }
 
+    /// A schedule as clients get it: `home_machine_id` names this machine.
+    pub fn stamp(&self, mut schedule: Schedule) -> Schedule {
+        schedule.home_machine_id = self.remote_hub().map(|hub| hub.self_id()).unwrap_or_default();
+        schedule
+    }
+
     pub fn schedules_list(&self, project_id: Option<ProjectId>) -> Result<SchedulesListResult> {
-        Ok(SchedulesListResult { schedules: self.inner.store.schedules_list(project_id)?, time_zone: timing::local_zone_name() })
+        let schedules = self.inner.store.schedules_list(project_id)?.into_iter().map(|schedule| self.stamp(schedule)).collect();
+        Ok(SchedulesListResult { schedules, time_zone: timing::local_zone_name() })
     }
 
     pub fn schedule_detail(&self, params: SchedulesGetParams) -> Result<ScheduleDetail> {
-        let schedule = self.inner.store.schedule_get(params.id)?.ok_or(ScheduleError::NotFound)?;
+        let schedule = self.stamp(self.inner.store.schedule_get(params.id)?.ok_or(ScheduleError::NotFound)?);
         let runs = self.inner.store.schedule_runs(params.id, params.run_limit.unwrap_or(50).clamp(1, 500))?;
         Ok(ScheduleDetail { schedule, runs })
     }
 
-    pub fn schedule_create(&self, mut draft: ScheduleDraft) -> Result<Schedule> {
+    /// `schedules.create`: here, or on the fixed member it runs on when that member keeps its own schedules.
+    pub async fn schedule_create_routed(&self, draft: ScheduleDraft) -> Result<Schedule> {
+        match self.adopting_member(&draft.machine) {
+            Some(target) => {
+                let schedule = self.new_schedule(draft)?;
+                Ok(self.schedule_hand_over(&schedule, &[], &target).await.map_err(HandOver::into_error)?)
+            }
+            None => self.schedule_create(draft).map(|schedule| self.stamp(schedule)),
+        }
+    }
+
+    /// `schedules.update`: a change of Runs on to a member that keeps its own schedules moves the schedule there.
+    pub async fn schedule_update_routed(&self, params: SchedulesUpdateParams) -> Result<Schedule> {
+        let schedule = self.inner.store.schedule_get(params.id)?.ok_or(ScheduleError::NotFound)?;
+        if schedule.machine != params.draft.machine
+            && let Some(target) = self.adopting_member(&params.draft.machine)
+        {
+            return self.schedule_move(SchedulesMoveParams { id: params.id, machine_id: target.id, draft: Some(params.draft) }).await;
+        }
+        self.schedule_update(params).map(|schedule| self.stamp(schedule))
+    }
+
+    /// The member a schedule with this Runs on is kept by, when that isn't this machine: a fixed member that lists
+    /// `schedules.home.v1`. One that doesn't (or hasn't said yet) leaves the schedule here.
+    fn adopting_member(&self, machine: &ScheduleMachine) -> Option<super::remote_delegation::RemoteTarget> {
+        let ScheduleMachine::Fixed { machine_id, .. } = machine else { return None };
+        let hub = self.remote_hub()?;
+        if hub.self_id() == *machine_id {
+            return None;
+        }
+        hub.target(machine_id).filter(|target| has_feature(target, features::SCHEDULES_HOME_V1))
+    }
+
+    /// `schedules.move`: hand the schedule (with `draft`'s changes) and its run history to another member, then delete
+    /// it here. See **Home** above.
+    pub async fn schedule_move(&self, params: SchedulesMoveParams) -> Result<Schedule> {
+        let store = &self.inner.store;
+        let schedule = store.schedule_get(params.id)?.ok_or(ScheduleError::NotFound)?;
+        let hub = self.remote_hub().ok_or_else(|| ScheduleError::Invalid("Turn on the machine network to move this schedule.".into()))?;
+        if params.machine_id == hub.self_id() {
+            return Err(ScheduleError::Invalid("This schedule is already on this machine.".into()).into());
+        }
+        let target = hub
+            .target(&params.machine_id)
+            .ok_or_else(|| ScheduleError::Invalid("That machine is no longer in your network. Choose another one.".into()))?;
+        if target.features.is_some() && !has_feature(&target, features::SCHEDULES_HOME_V1) {
+            return Err(ScheduleError::Invalid(format!("Update Kybern on {} to keep schedules there.", target.name)).into());
+        }
+        if !target.online || target.paused {
+            return Err(ScheduleError::Invalid(format!("{} is offline. Move this schedule when it’s back.", target.name)).into());
+        }
+        let mut draft = params.draft.unwrap_or_else(|| {
+            let mut draft = schedule.draft();
+            draft.machine = ScheduleMachine::Fixed { machine_id: target.id.clone(), name: target.name.clone() };
+            draft
+        });
+        let zone = self.validate_draft(&mut draft)?;
+        let runs = store.schedule_runs(schedule.id, 500)?;
+        if runs.iter().any(|run| run.outcome == ScheduleRunOutcome::Starting) {
+            return Err(ScheduleError::Invalid("A run is starting. Try again in a moment.".into()).into());
+        }
+        let now = Utc::now();
+        let timing_changed = schedule.timing != draft.timing || schedule.time_zone != draft.time_zone || schedule.enabled != draft.enabled;
+        let keeps_thread = schedule.thread_policy.keeps_thread() == draft.thread_policy.keeps_thread()
+            && schedule.project_id == draft.project_id
+            && schedule.machine == draft.machine;
+        let mut moved = Schedule {
+            next_run_at: if timing_changed { Self::first_due(&draft, &zone, now)? } else { schedule.next_run_at },
+            name: draft.name,
+            prompt: draft.prompt,
+            project_id: draft.project_id,
+            provider: draft.provider,
+            model: draft.model,
+            effort: draft.effort,
+            permission_mode: draft.permission_mode,
+            machine: draft.machine,
+            timing: draft.timing,
+            time_zone: draft.time_zone,
+            thread_policy: draft.thread_policy,
+            missed: draft.missed,
+            enabled: draft.enabled,
+            updated_at: now,
+            last_run: None,
+            ..schedule.clone()
+        };
+        if !keeps_thread {
+            moved.thread_id = None;
+            moved.thread_machine_id.clear();
+        }
+        // Paused here first, so this copy never fires while the other machine may already have its own.
+        let paused = Schedule { enabled: false, next_run_at: None, updated_at: now, ..schedule.clone() };
+        store.schedule_save(&paused)?;
+        self.publish_schedule(schedule.id);
+        match self.schedule_hand_over(&moved, &runs, &target).await {
+            Ok(adopted) => {
+                store.schedule_delete(schedule.id)?;
+                self.publish_schedule(schedule.id);
+                Ok(adopted)
+            }
+            Err(HandOver::Refused(reason)) => {
+                store.schedule_save(&schedule)?;
+                self.publish_schedule(schedule.id);
+                Err(ScheduleError::Invalid(reason).into())
+            }
+            Err(HandOver::NoAnswer) => Err(ScheduleError::Invalid(format!(
+                "{} didn’t answer, so this schedule is paused here. Move it again when {} is back.",
+                target.name, target.name
+            ))
+            .into()),
+        }
+    }
+
+    /// Send a schedule (and its runs) to `target` to keep. The result is the schedule as `target` stored it.
+    async fn schedule_hand_over(
+        &self,
+        schedule: &Schedule,
+        runs: &[ScheduleRun],
+        target: &super::remote_delegation::RemoteTarget,
+    ) -> Result<Schedule, HandOver> {
+        let hub = self
+            .remote_hub()
+            .ok_or_else(|| HandOver::Refused("Turn on the machine network to keep a schedule on another machine.".into()))?;
+        if !target.online || target.paused {
+            return Err(HandOver::Refused(format!(
+                "{} is offline. Save this schedule when it’s back, or choose another computer.",
+                target.name
+            )));
+        }
+        let project = self
+            .inner
+            .store
+            .project_get(schedule.project_id)
+            .map_err(|error| HandOver::Refused(format!("{error:#}")))?
+            .ok_or_else(|| HandOver::Refused("Choose a project for this schedule.".into()))?;
+        // A group is kept with the target's copy of the group, which only machines with the group flag can find.
+        let group = if project.kind == ProjectKind::Group {
+            if !has_feature(target, features::SCHEDULES_GROUP_V1) {
+                return Err(HandOver::Refused(format!("Update Kybern on {} to keep this group’s schedules there.", target.name)));
+            }
+            Some(self.group_match(&project).await).filter(|group| !group.repos.is_empty())
+        } else {
+            None
+        };
+        let primary = group.as_ref().and_then(|group| group.repos.first()).map(|repo| repo.repo.clone());
+        let Some(repo) = project.repo.clone().filter(|repo| !repo.is_empty()).or(primary) else {
+            return Err(HandOver::Refused(format!(
+                "{} isn’t a git repository, so {} can’t find it. Add it there, or keep this schedule on this computer.",
+                project.name, target.name
+            )));
+        };
+        let params =
+            PeerSchedulesAdoptParams { repo, project_name: project.name.clone(), schedule: schedule.clone(), runs: runs.to_vec(), group };
+        let value = serde_json::to_value(params).map_err(|error| HandOver::Refused(error.to_string()))?;
+        match hub.call(&target.id, PeerSchedulesAdopt::NAME, value).await {
+            Ok(value) => serde_json::from_value(value).map_err(|error| HandOver::Refused(error.to_string())),
+            Err(CallFailure::Offline(_)) => Err(HandOver::NoAnswer),
+            Err(CallFailure::Gone(reason)) => Err(HandOver::Refused(reason)),
+            Err(CallFailure::Remote(error)) if error.code == codes::METHOD_NOT_FOUND => {
+                Err(HandOver::Refused(format!("Update Kybern on {} to keep schedules there.", target.name)))
+            }
+            Err(CallFailure::Remote(error)) => Err(HandOver::Refused(error.message)),
+        }
+    }
+
+    /// `peer.schedules.adopt`: machine `from` hands this one a schedule to keep. It runs in this machine's checkout of
+    /// the project; machine ids are turned from `from`'s view into this one's.
+    pub(super) async fn peer_schedules_adopt(&self, from: &str, params: PeerSchedulesAdoptParams) -> Result<Schedule, RpcError> {
+        let internal = super::remote_delegation::internal;
+        let this_machine = self.remote_hub().map(|hub| hub.self_name()).unwrap_or_else(crate::rpc::hostname);
+        let self_id = self.remote_hub().map(|hub| hub.self_id()).unwrap_or_default();
+        let asker = MatchFor::Schedule { project: &params.project_name };
+        let project = match &params.group {
+            Some(group) => {
+                if group.repos.len() > MAX_GROUP_REPOS || group.lineage.as_ref().is_some_and(|lineage| lineage.len() > 256) {
+                    return Err(RpcError::invalid_params("a group has to name at most 64 repositories"));
+                }
+                self.match_group(&group.repos, group.lineage.as_deref(), Some(&params.project_name), &this_machine, asker).await?.project
+            }
+            None => self.match_project(&params.repo, Some(&params.project_name), &this_machine, asker).await?,
+        };
+        let here = |id: &str| -> String {
+            if id.is_empty() {
+                from.to_string()
+            } else if id == self_id {
+                String::new()
+            } else {
+                id.to_string()
+            }
+        };
+        let mut schedule = params.schedule;
+        schedule.project_id = project.id;
+        schedule.thread_machine_id = if schedule.thread_id.is_some() { here(&schedule.thread_machine_id) } else { String::new() };
+        schedule.last_run = None;
+        schedule.home_machine_id.clear();
+        let mut draft = schedule.draft();
+        self.validate_draft(&mut draft).map_err(|error| match error.downcast_ref::<ScheduleError>() {
+            Some(ScheduleError::Invalid(reason)) => RpcError::invalid_params(reason.clone()),
+            _ => internal(error),
+        })?;
+        let runs: Vec<ScheduleRun> = params
+            .runs
+            .into_iter()
+            .filter(|run| run.schedule_id == schedule.id)
+            .map(|mut run| {
+                run.machine_id = here(&run.machine_id);
+                if run.outcome == ScheduleRunOutcome::Starting {
+                    run.outcome = ScheduleRunOutcome::Failed;
+                    run.reason = Some("The schedule moved before this run started.".into());
+                }
+                run
+            })
+            .collect();
+        self.inner.store.schedule_adopt(&schedule, &runs).map_err(internal)?;
+        self.publish_schedule(schedule.id);
+        let stored = self.inner.store.schedule_get(schedule.id).map_err(internal)?.ok_or_else(|| internal(anyhow!("schedule vanished")))?;
+        Ok(self.stamp(stored))
+    }
+
+    /// A new schedule from `draft`, validated, not stored yet.
+    fn new_schedule(&self, mut draft: ScheduleDraft) -> Result<Schedule> {
         let zone = self.validate_draft(&mut draft)?;
         let now = Utc::now();
         if let ScheduleTiming::EveryHours { from, .. } = &mut draft.timing
@@ -249,7 +484,13 @@ impl Orchestrator {
             last_run: None,
             created_at: now,
             updated_at: now,
+            home_machine_id: String::new(),
         };
+        Ok(schedule)
+    }
+
+    pub fn schedule_create(&self, draft: ScheduleDraft) -> Result<Schedule> {
+        let schedule = self.new_schedule(draft)?;
         self.inner.store.schedule_insert(&schedule)?;
         self.publish_schedule(schedule.id);
         Ok(schedule)
@@ -886,6 +1127,10 @@ impl Orchestrator {
         let Some(value) = store.meta_get(&key)?.filter(|value| !value.is_empty()) else { return Ok(()) };
         store.meta_delete_prefix(&key)?;
         if let Some(remote) = RemoteRun::decode(&value) {
+            // The schedule moved here since the run started: it is a run of this machine's own now.
+            if let Some(run) = store.schedule_run_get(remote.run_id)? {
+                return self.schedule_run_ended(run, Some(event.thread_id), failure);
+            }
             return self.schedule_report_home(remote, event.thread_id, failure);
         }
         let Some(run) = store.schedule_run_get(value.parse()?)? else { return Ok(()) };
@@ -1003,6 +1248,23 @@ impl RemoteRun {
 
 fn has_feature(target: &super::remote_delegation::RemoteTarget, feature: &str) -> bool {
     target.features.as_ref().is_some_and(|list| list.iter().any(|listed| listed == feature))
+}
+
+/// Why a hand-over to another machine did not happen.
+enum HandOver {
+    /// It didn't take it, saying why.
+    Refused(String),
+    /// The request may or may not have arrived.
+    NoAnswer,
+}
+
+impl HandOver {
+    fn into_error(self) -> anyhow::Error {
+        match self {
+            Self::Refused(reason) => ScheduleError::Invalid(reason).into(),
+            Self::NoAnswer => ScheduleError::Invalid("That computer didn’t answer. Check that it’s online, then try again.".into()).into(),
+        }
+    }
 }
 
 enum LaunchFailure {

@@ -1,6 +1,6 @@
 // Schedules on another machine (#297): the machine that ran a run reports how its turn ended to the schedule's
-// home machine. Two real daemon states on the in-process multi-daemon harness, as in
-// `remote_delegation_tests.rs` (whose checkout helpers and scripted driver this uses): `a` is home, `b` runs.
+// home machine, and a schedule for a fixed machine lives on that machine. Two real daemon states on the in-process
+// multi-daemon harness, as in `remote_delegation_tests.rs` (whose checkout helpers and scripted driver this uses).
 
 mod schedule_remote_tests {
     use super::*;
@@ -50,6 +50,8 @@ mod schedule_remote_tests {
             };
             let a = cluster.start_with("a", true, scripted_drivers(&Arc::new(std::sync::Mutex::new(Vec::new())))).await;
             let b = cluster.start_with("b", true, scripted_drivers(&spawned)).await;
+            // These runs start from a's timer on b: b is a Kybern from before it kept its own schedules.
+            b.state.network.withhold_feature(features::SCHEDULES_HOME_V1);
             if setup.older {
                 b.state.network.withhold_feature(features::SCHEDULES_REPORT_V1);
             }
@@ -271,5 +273,167 @@ mod schedule_remote_tests {
         let Some(home) = Home::with(setup).await else { return };
         let run = home.refused().await;
         assert_eq!(run.reason, Some(format!("Update Kybern on {} to run this group's schedules there.", home.b_name())));
+    }
+}
+
+mod schedule_home_tests {
+    use super::*;
+    use crate::network::harness::{Cluster, Node, NodeSpec, WAIT, eventually as wait_until};
+
+    /// `a` is where the person is; `b` is the machine the schedule runs on. Both have a checkout of the repository.
+    struct Pair {
+        _cluster: Cluster,
+        a: Node,
+        b: Node,
+        project_a: Project,
+        project_b: Project,
+        spawned_b: Arc<std::sync::Mutex<Vec<ScriptedChild>>>,
+    }
+
+    impl Pair {
+        /// `older`: b is a Kybern from before `schedules.home.v1`.
+        async fn new(older: bool) -> Option<Self> {
+            let cluster = Cluster::new(&[NodeSpec::owner("a"), NodeSpec::owner("b")])?;
+            let spawned_b = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let (repo_a, repo_b) = two_checkouts(cluster.dir.path());
+            let a = cluster.start_with("a", true, scripted_drivers(&Arc::new(std::sync::Mutex::new(Vec::new())))).await;
+            let b = cluster.start_with("b", true, scripted_drivers(&spawned_b)).await;
+            if older {
+                b.state.network.withhold_feature(features::SCHEDULES_HOME_V1);
+            }
+            cluster.form(&a, &[&b], JoinVia::Auto).await;
+            let project_a = git_project("repo-a", &repo_a);
+            a.state.store.project_insert(&project_a).unwrap();
+            crate::network::repo_identity::refresh(&a.state.store, &project_a).await;
+            let project_b = git_project("repo-b", &repo_b);
+            b.state.store.project_insert(&project_b).unwrap();
+            wait_until("a and b linked", WAIT, || crate::network::harness::linked(&a, &b)).await;
+            wait_until("a knows b's features", WAIT, || {
+                a.state.orchestrator.remote_hub().and_then(|hub| hub.target(&b.id())).is_some_and(|target| target.features.is_some())
+            })
+            .await;
+            Some(Self { _cluster: cluster, a, b, project_a, project_b, spawned_b })
+        }
+
+        fn draft(&self, machine: ScheduleMachine) -> ScheduleDraft {
+            ScheduleDraft {
+                name: "Conversation review".into(),
+                prompt: "Review yesterday's conversations".into(),
+                project_id: self.project_a.id,
+                provider: ProviderInstance::default_for(ProviderKind::ClaudeCode),
+                model: None,
+                effort: None,
+                permission_mode: Some(PermissionMode::Supervised),
+                machine,
+                timing: ScheduleTiming::EveryHours { hours: 1, from: chrono::Utc::now() },
+                time_zone: "UTC".into(),
+                thread_policy: ScheduleThreadPolicy::NewEach,
+                missed: ScheduleMissed::RunOnce,
+                enabled: true,
+            }
+        }
+
+        fn on_b(&self) -> ScheduleMachine {
+            ScheduleMachine::Fixed { machine_id: self.b.id(), name: "b".into() }
+        }
+
+        fn list(node: &Node) -> Vec<Schedule> {
+            node.state.store.schedules_list(None).unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_schedule_made_on_a_for_b_is_kept_by_b_and_fires_there_while_a_is_away() {
+        let Some(pair) = Pair::new(false).await else { return };
+        let made = pair.a.state.orchestrator.schedule_create_routed(pair.draft(pair.on_b())).await.unwrap();
+        assert_eq!(made.home_machine_id, pair.b.id());
+        assert!(Pair::list(&pair.a).is_empty(), "nothing is kept on a");
+        let kept = Pair::list(&pair.b);
+        assert_eq!(kept.len(), 1);
+        assert_eq!((kept[0].id, kept[0].project_id), (made.id, pair.project_b.id), "b's own checkout of the project");
+
+        // Edited from a's window, through b's client: b's copy changes.
+        let mut draft = kept[0].draft();
+        draft.prompt = "Review today's conversations".into();
+        pair.b.state.orchestrator.schedule_update_routed(SchedulesUpdateParams { id: made.id, draft }).await.unwrap();
+        assert_eq!(Pair::list(&pair.b)[0].prompt, "Review today's conversations");
+        assert!(Pair::list(&pair.a).is_empty());
+
+        // a sleeps; b's timer still fires, and the run starts on b.
+        pair.a.set_network_enabled(false);
+        wait_until("b loses a", WAIT, || pair.b.state.network.peers.link(&pair.a.id()).is_none()).await;
+        let due = Pair::list(&pair.b)[0].next_run_at.unwrap();
+        pair.b.state.orchestrator.schedules_fire_due(due).await.unwrap();
+        let agent = eventually(|| async { pair.spawned_b.lock().unwrap().last().cloned() }).await;
+        eventually(|| async { agent.transcript().await.contains("Review today's conversations").then_some(()) }).await;
+        let run = eventually(|| async {
+            Pair::list(&pair.b)[0].last_run.clone().filter(|run| run.outcome != ScheduleRunOutcome::Starting)
+        })
+        .await;
+        assert_eq!((run.outcome, run.machine_id.as_str()), (ScheduleRunOutcome::Started, ""), "{:?}", run.reason);
+    }
+
+    #[tokio::test]
+    async fn changing_runs_on_to_b_moves_the_schedule_and_its_history_and_leaves_one_copy() {
+        let Some(pair) = Pair::new(false).await else { return };
+        let here = pair.a.state.orchestrator.schedule_create_routed(pair.draft(ScheduleMachine::Home)).await.unwrap();
+        // A run that was skipped on a, so the history has something to carry.
+        let run = ScheduleRun {
+            id: Uuid::now_v7(),
+            schedule_id: here.id,
+            due_at: None,
+            occurrences: 1,
+            trigger: ScheduleRunTrigger::Manual,
+            started_at: chrono::Utc::now(),
+            machine_id: String::new(),
+            machine_name: "a".into(),
+            thread_id: None,
+            outcome: ScheduleRunOutcome::Skipped,
+            reason: Some("skipped".into()),
+            ended_at: None,
+        };
+        let claim = kybern_store::ScheduleClaim { expected_due: None, next_run_at: None, message_id: Uuid::now_v7() };
+        assert!(pair.a.state.store.schedule_claim(&run, &claim).unwrap());
+
+        let mut draft = here.draft();
+        draft.machine = pair.on_b();
+        let moved = pair.a.state.orchestrator.schedule_update_routed(SchedulesUpdateParams { id: here.id, draft }).await.unwrap();
+        assert_eq!((moved.id, moved.home_machine_id.clone()), (here.id, pair.b.id()));
+        assert!(Pair::list(&pair.a).is_empty(), "the copy on a is gone");
+        assert_eq!(Pair::list(&pair.b).len(), 1);
+        let history = pair.b.state.store.schedule_runs(here.id, 10).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].machine_id, pair.a.id(), "a run that was a's is named as a's from b");
+
+        // Moved again (the editor's Move button after a lost answer): still one copy.
+        let made_before = Schedule { id: Uuid::now_v7(), machine: pair.on_b(), ..moved.clone() };
+        let made_before = Schedule { project_id: pair.project_a.id, home_machine_id: String::new(), ..made_before };
+        pair.a.state.store.schedule_insert(&made_before).unwrap();
+        let migrated = pair
+            .a
+            .state
+            .orchestrator
+            .schedule_move(SchedulesMoveParams { id: made_before.id, machine_id: pair.b.id(), draft: None })
+            .await
+            .unwrap();
+        assert_eq!(migrated.home_machine_id, pair.b.id());
+        assert!(Pair::list(&pair.a).is_empty());
+        assert_eq!(Pair::list(&pair.b).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn any_machine_stays_where_it_was_made_and_an_older_b_falls_back() {
+        let Some(pair) = Pair::new(true).await else { return };
+        let any = pair.a.state.orchestrator.schedule_create_routed(pair.draft(ScheduleMachine::Any)).await.unwrap();
+        assert_eq!(any.home_machine_id, pair.a.id());
+        // b is older: a keeps the schedule and asks b to start each run, as before.
+        let fixed = pair.a.state.orchestrator.schedule_create_routed(pair.draft(pair.on_b())).await.unwrap();
+        assert_eq!(fixed.home_machine_id, pair.a.id());
+        assert_eq!(Pair::list(&pair.a).len(), 2);
+        assert!(Pair::list(&pair.b).is_empty());
+        let refused =
+            pair.a.state.orchestrator.schedule_move(SchedulesMoveParams { id: fixed.id, machine_id: pair.b.id(), draft: None }).await;
+        assert!(format!("{:#}", refused.unwrap_err()).contains("Update Kybern on"));
+        assert_eq!(Pair::list(&pair.a).len(), 2, "nothing moved");
     }
 }

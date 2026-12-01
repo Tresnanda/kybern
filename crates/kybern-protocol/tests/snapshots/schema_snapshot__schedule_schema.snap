@@ -101,6 +101,10 @@ expression: schema_for!(Schedule)
     "updated_at": {
       "type": "string",
       "format": "date-time"
+    },
+    "home_machine_id": {
+      "description": "The machine that keeps this schedule (stores it and fires its timer), as that machine's daemon says.\nEmpty from a daemon outside a network or from before `schedules.home.v1`.",
+      "type": "string"
     }
   },
   "required": [

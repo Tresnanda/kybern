@@ -83,6 +83,12 @@ pub enum SchedulesCmd {
     Resume { id: ScheduleId },
     /// Delete a schedule and its run history. Its threads stay.
     Delete { id: ScheduleId },
+    /// Move a schedule, with its run history, to the machine of the network (id) that should keep and run it.
+    Move {
+        id: ScheduleId,
+        #[arg(long)]
+        machine: String,
+    },
 }
 
 fn timing_label(timing: &ScheduleTiming) -> String {
@@ -242,6 +248,15 @@ pub async fn run(client: &Client, cmd: SchedulesCmd, json: bool) -> Result<()> {
             client.call::<SchedulesDelete>(ScheduleRef { id }).await?;
             if !json {
                 println!("deleted");
+            }
+        }
+        SchedulesCmd::Move { id, machine } => {
+            let schedule = client.call::<SchedulesMove>(SchedulesMoveParams { id, machine_id: machine, draft: None }).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&schedule)?);
+            } else {
+                render(&schedule);
+                println!("now kept by {}", schedule.home_machine_id);
             }
         }
     }
