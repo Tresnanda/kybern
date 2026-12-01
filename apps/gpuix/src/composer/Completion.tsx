@@ -51,7 +51,7 @@ import { isChildThread } from '../../../../packages/kybern-client/src/subagents.
 import { skillSourceLabel, uniqueSkills } from '../../../../packages/kybern-client/src/skillSources.ts'
 import { agentCommandSkills } from '../../../../packages/kybern-client/src/nativeCommands.ts'
 import { skillsElsewhere, viewMachine, type ElsewhereSkill } from '../../../../packages/kybern-client/src/skillSync.ts'
-import { isFreeChatProject, type ContentPart, type MachineId, type NoteId, type NoteSummary, type ProjectId, type ProviderKind, type SkillInfo, type TaskItem, type Thread } from '../../../../packages/kybern-client/src/types.ts'
+import { FREE_CHAT_PROJECT_ID, isFreeChatProject, type ContentPart, type MachineId, type NoteId, type NoteSummary, type ProjectId, type ProviderKind, type SkillInfo, type TaskItem, type Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { getSkillsView, subscribeSkills, watchSkills } from '../skills/store.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { copyKey, copySkillHere, isCopying, useCopies } from './copyHere.ts'
@@ -193,6 +193,8 @@ export function useCompletion({
   const ownThread = currentThreadId ? threads.find((t) => t.id === currentThreadId) : undefined
   const listMachine = currentThreadId ? ownThread?.machineId : machine?.id
   const listProject = currentThreadId ? (ownThread && projectId ? ownProjectId(ownThread) : projectId) : machine?.projectId ?? projectId
+  // A free chat has no project, but its machine still lists the agent's user and plugin skills under the free-chat id.
+  const skillsProject = listProject ?? FREE_CHAT_PROJECT_ID
   const listClient = () => {
     if (currentThreadId) {
       const own = getState().threads.find((t) => t.id === currentThreadId)
@@ -222,13 +224,13 @@ export function useCompletion({
     return { start, query: skillOnly ? token.slice(6) : token, skillOnly }
   }, [text, caret])
   const skill = useMemo(() => {
-    if (!projectId || !provider) return null
+    if (!provider) return null
     const dollar = text.lastIndexOf('$', caret - 1)
     if (dollar < 0 || (dollar > 0 && !/\s/.test(text[dollar - 1]!))) return null
     const query = text.slice(dollar + 1, caret)
     if (!/^(?:[A-Za-z][A-Za-z0-9:_-]*)?$/.test(query)) return null
     return { start: dollar, query }
-  }, [text, caret, projectId, provider])
+  }, [text, caret, provider])
 
   // Searches wait 60ms for typing to settle, as on the desktop.
   useEffect(() => {
@@ -259,15 +261,15 @@ export function useCompletion({
     }
   }, [term, projectId, listMachine, listProject])
 
-  const catalogKey = projectId && provider ? `${listMachine ?? ''}:${listProject}:${provider.kind}:${provider.instance}` : ''
+  const catalogKey = provider ? `${listMachine ?? ''}:${skillsProject}:${provider.kind}:${provider.instance}` : ''
   const needsSkills = !!skill || !!slash || !!mention
   const mentionsOpen = !!mention
   useEffect(() => { if (mentionsOpen && localClient()) { void refreshNotes(); void refreshTasks() } }, [mentionsOpen])
   useEffect(() => {
-    if (!needsSkills || !projectId || !provider) return
+    if (!needsSkills || !provider) return
     let live = true
     void listClient()
-      ?.call('skills.list', { project_id: listProject ?? projectId, provider: provider.kind, instance: provider.instance, include_other_agents: true })
+      ?.call('skills.list', { project_id: skillsProject, provider: provider.kind, instance: provider.instance, include_other_agents: true })
       .then((r) => live && setCatalog({ key: catalogKey, skills: uniqueSkills(r.skills) }))
       .catch(() => live && setCatalog({ key: catalogKey, skills: [] }))
     return () => {
@@ -282,7 +284,7 @@ export function useCompletion({
   const skills = useMemo(() => [...agentSkills, ...(listedSkills ?? [])], [agentSkills, listedSkills])
 
   // Skills only the user's other online machines have (#368), read once per app session when a `/` or `$` list first opens.
-  const elsewhereOpen = (!!skill || !!slash) && !!projectId && !!provider
+  const elsewhereOpen = (!!skill || !!slash) && !!provider
   useEffect(() => { if (elsewhereOpen) watchSkills() }, [elsewhereOpen])
   const subscribeNetwork = useCallback((fn: () => void) => (elsewhereOpen ? subscribeSkills(fn) : () => {}), [elsewhereOpen])
   const network = useSyncExternalStore(subscribeNetwork, () => (elsewhereOpen ? getSkillsView() : null))
