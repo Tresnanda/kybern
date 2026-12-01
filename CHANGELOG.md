@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.28.3
+
+<!-- kybern-release-title: Antigravity lists the right models for each account -->
+<!-- kybern-release-summary: With more than one Antigravity account on a computer, each account's model picker now shows that account's own models, instead of switching between them. -->
+
+- **Each Antigravity account lists its own models.** On a computer with two Antigravity logins, both pickers showed whichever login Kybern had read last, so the list switched between Gemini 4 Hydrogen alone and the full list. Each account now keeps its own list.
+
 ## 0.28.2
 
 <!-- kybern-release-title: Schedules run on the machine you pick, even when this one sleeps -->
