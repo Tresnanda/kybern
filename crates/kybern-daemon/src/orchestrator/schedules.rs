@@ -349,9 +349,14 @@ impl Orchestrator {
         runs: &[ScheduleRun],
         target: &super::remote_delegation::RemoteTarget,
     ) -> Result<Schedule, HandOver> {
-        let hub = self.remote_hub().ok_or_else(|| HandOver::Refused("Turn on the machine network to keep a schedule on another machine.".into()))?;
+        let hub = self
+            .remote_hub()
+            .ok_or_else(|| HandOver::Refused("Turn on the machine network to keep a schedule on another machine.".into()))?;
         if !target.online || target.paused {
-            return Err(HandOver::Refused(format!("{} is offline. Save this schedule when it’s back, or choose another computer.", target.name)));
+            return Err(HandOver::Refused(format!(
+                "{} is offline. Save this schedule when it’s back, or choose another computer.",
+                target.name
+            )));
         }
         let project = self
             .inner
