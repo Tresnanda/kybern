@@ -1,76 +1,31 @@
 //! Pull request cards in the transcript (#297 §6). When a turn ends, Kybern
 //! looks at the shell commands it ran, through the normalized tool-call events
-//! every harness writes: a `gh pr create` that printed a pull request URL, or a
-//! `git push` (or an upstream that moved to HEAD) on a branch with an open pull
-//! request. Each pull request is linked once per turn with
+//! every harness writes, and links each pull request once per turn with
 //! `EventPayload::PullRequestLinked`; Create pull request links its own.
+//!
+//! - **Created:** a `gh pr create` printed the pull request's URL on a line of
+//!   its own. As in T3 Code, nothing is taken when the same command also lists
+//!   pull requests (`gh pr list`, `gh api`), names the URL's number elsewhere, or
+//!   printed more URLs than it ran creates.
+//! - **Pushed:** a `git push` updated a branch (not `--delete`, a tag or `--tags`
+//!   alone), or a script did (the upstream moved to HEAD and its reflog says
+//!   "update by push"). The branch must not be the remote's default branch, and
+//!   the open pull request `gh` finds for it must have its head in the
+//!   repository that was pushed to: `gh pr list --head` matches the branch name
+//!   in every fork.
 use super::*;
 use serde_json::Value;
 use std::collections::HashMap;
+
+mod shell;
+use shell::Command;
 
 /// Turns whose upstream is being watched at once (`record_upstream`).
 const UPSTREAM_BASELINES_KEPT: usize = 256;
 /// A command's printed text read for links; `gh pr create` prints its URL last, on one short line.
 const PRINTED_MAX: usize = 256 * 1024;
-
-/// What one shell command did, as far as pull requests go.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Command {
-    creates_pr: bool,
-    pushes: bool,
-}
-
-impl Command {
-    fn read(text: &str) -> Self {
-        let mut out = Self::default();
-        for segment in text.split([';', '&', '|', '\n', '(', ')', '`']) {
-            let words: Vec<&str> = segment.split_whitespace().map(|w| w.trim_matches(['\'', '"'])).filter(|w| !w.is_empty()).collect();
-            let Some((program, args)) = program_and_args(&words) else { continue };
-            let program = program.rsplit('/').next().unwrap_or(program);
-            match program {
-                // `gh [-R owner/repo] pr create|new`
-                "gh" => out.creates_pr |= matches!(subcommands(args, &["-R", "--repo"]).as_slice(), ["pr", "create" | "new", ..]),
-                // `git [-C dir] [-c k=v] push`
-                "git" => out.pushes |= subcommands(args, &["-C", "-c", "--git-dir", "--work-tree"]).first() == Some(&"push"),
-                _ => {}
-            }
-        }
-        out
-    }
-}
-
-/// A command's program and arguments, past `VAR=x`, `sudo`, `env`, `exec` and a
-/// `bash -lc` wrapper (Codex runs every command through one).
-fn program_and_args<'a>(mut words: &'a [&'a str]) -> Option<(&'a str, &'a [&'a str])> {
-    loop {
-        let (first, rest) = words.split_first()?;
-        let shell = matches!(first.rsplit('/').next(), Some("bash" | "sh" | "zsh"));
-        if first.contains('=') || matches!(*first, "sudo" | "env" | "exec" | "command" | "time" | "nohup") {
-            words = rest;
-        } else if shell && rest.first().is_some_and(|flag| flag.starts_with('-') && flag.contains('c')) {
-            words = &rest[1..];
-        } else {
-            return Some((first, rest));
-        }
-    }
-}
-
-/// The words that are not options, skipping the value of each option in `with_value`.
-fn subcommands<'a>(args: &'a [&'a str], with_value: &[&str]) -> Vec<&'a str> {
-    let mut out = Vec::new();
-    let mut skip = false;
-    for word in args {
-        if std::mem::take(&mut skip) {
-            continue;
-        }
-        if with_value.contains(word) {
-            skip = true;
-        } else if !word.starts_with('-') {
-            out.push(*word);
-        }
-    }
-    out
-}
+/// Pushed branches looked up with `gh` per turn.
+const PUSHED_BRANCHES_READ: usize = 4;
 
 /// The shell command a tool call ran, in any harness's shape: `command` or
 /// `cmd` as a string or argv, at the top or under `metadata`, `rawInput`,
@@ -81,12 +36,21 @@ pub(super) fn command_of(input: &Value) -> String {
         match source.get("command").or_else(|| source.get("cmd")) {
             Some(Value::String(text)) if !text.trim().is_empty() => return text.clone(),
             Some(Value::Array(words)) if !words.is_empty() => {
-                return words.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ");
+                return words.iter().filter_map(Value::as_str).map(quoted).collect::<Vec<_>>().join(" ");
             }
             _ => {}
         }
     }
     String::new()
+}
+
+/// One argv word as the shell would read it back: plain, or in single quotes.
+fn quoted(word: &str) -> String {
+    if !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:@%+,".contains(c)) {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
 }
 
 /// Every string a tool result holds (plain output, stdout and stderr, content
@@ -143,20 +107,194 @@ fn link(owner: String, repo: String, number: u64, reason: PullRequestLinkReason)
     PullRequestLink { owner, repo, number, url, reason }
 }
 
-/// The open pull request whose head is `cwd`'s current branch, from `gh`.
-async fn open_pull_for_branch(gh: &str, cwd: &Path) -> Option<PullRequestLink> {
-    let branch = crate::github::run(cwd, "git", &["rev-parse", "--abbrev-ref", "HEAD"]).await.ok()?;
-    if branch.is_empty() || branch == "HEAD" {
+/// The pull requests a `gh pr create` printed: URLs on lines of their own, none
+/// when the command also lists pull requests or printed more URLs than it ran
+/// creates, and never one whose number the command's other parts name (`gh pr view 12`).
+fn created_pulls(command: &Command, printed: &str) -> Vec<(String, String, u64)> {
+    if command.creates == 0 || command.lists_pulls {
+        return Vec::new();
+    }
+    let mut found: Vec<(String, String, u64)> = Vec::new();
+    for line in printed.lines().map(str::trim).filter(|line| line.starts_with("https://github.com/") && !line.contains(char::is_whitespace))
+    {
+        for pull in pull_urls(line) {
+            if !found.contains(&pull) && !names_number(&command.other_text, pull.2) {
+                found.push(pull);
+            }
+        }
+    }
+    if found.len() > command.creates { Vec::new() } else { found }
+}
+
+/// Whether `text` holds `number` as a word of its own (`12`, `#12`, `/pull/12`), not inside another number.
+fn names_number(text: &str, number: u64) -> bool {
+    let digits = number.to_string();
+    text.match_indices(&digits).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + digits.len()..].chars().next();
+        before.is_none_or(|c| c.is_whitespace() || "#/=(\"'".contains(c))
+            && after.is_none_or(|c| c.is_whitespace() || ")/;&|\"'".contains(c))
+    })
+}
+
+/// A branch a turn pushed: its name on the remote, and the remote (a name or a URL).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Pushed {
+    branch: String,
+    remote: String,
+}
+
+/// `git` in `cwd`, its output when it succeeded and printed something.
+async fn git(cwd: &Path, args: &[&str]) -> Option<String> {
+    crate::github::run(cwd, "git", args).await.ok().filter(|out| !out.is_empty())
+}
+
+async fn current_branch(cwd: &Path) -> Option<String> {
+    git(cwd, &["symbolic-ref", "--short", "-q", "HEAD"]).await
+}
+
+/// Where `branch` pushes by default: `branch.<b>.pushRemote`, `remote.pushDefault`, `branch.<b>.remote`, else `origin`.
+async fn push_remote_of(cwd: &Path, branch: &str) -> String {
+    for key in [format!("branch.{branch}.pushRemote"), "remote.pushDefault".to_owned(), format!("branch.{branch}.remote")] {
+        if let Some(remote) = git(cwd, &["config", "--get", &key]).await {
+            return remote;
+        }
+    }
+    "origin".into()
+}
+
+/// The branches one typed `git push` updated, in the thread's checkout.
+async fn pushed_branches(cwd: &Path, push: &shell::Push) -> Vec<Pushed> {
+    // `git -C <dir> push` counts only when `dir` is this checkout.
+    if let Some(dir) = &push.dir {
+        let here = git(cwd, &["rev-parse", "--show-toplevel"]).await;
+        if here.is_none() || git(&cwd.join(dir), &["rev-parse", "--show-toplevel"]).await != here {
+            return Vec::new();
+        }
+    }
+    let current = current_branch(cwd).await;
+    let mut out = Vec::new();
+    if push.refspecs.is_empty() {
+        let Some(current) = current else { return out };
+        let remote = match &push.remote {
+            Some(remote) => remote.clone(),
+            None => push_remote_of(cwd, &current).await,
+        };
+        // The name it lands under follows `push.default` (`@{push}`), else the branch's own.
+        let branch = git(cwd, &["rev-parse", "--symbolic-full-name", &format!("{current}@{{push}}")])
+            .await
+            .and_then(|full| full.strip_prefix(&format!("refs/remotes/{remote}/")).map(str::to_owned))
+            .unwrap_or(current);
+        out.push(Pushed { branch, remote });
+        return out;
+    }
+    for refspec in &push.refspecs {
+        let Some((src, dst)) = shell::refspec_sides(refspec) else { continue };
+        let local = if matches!(src, "HEAD" | "@") {
+            let Some(current) = &current else { continue };
+            current.clone()
+        } else {
+            let name = src.strip_prefix("refs/heads/").unwrap_or(src);
+            // A tag, a commit or another kind of ref is not a branch with a pull request.
+            if name.starts_with("refs/")
+                || crate::github::run(cwd, "git", &["show-ref", "--verify", "-q", &format!("refs/heads/{name}")]).await.is_err()
+            {
+                continue;
+            }
+            name.to_owned()
+        };
+        let branch = match dst {
+            None => local.clone(),
+            Some(dst) => match dst.strip_prefix("refs/heads/") {
+                Some(branch) => branch.to_owned(),
+                None if dst.starts_with("refs/") => continue,
+                None => dst.to_owned(),
+            },
+        };
+        let remote = match &push.remote {
+            Some(remote) => remote.clone(),
+            None => push_remote_of(cwd, &local).await,
+        };
+        out.push(Pushed { branch, remote });
+    }
+    out
+}
+
+/// The branch a script pushed: the upstream moved to HEAD during the turn, and
+/// its last reflog entry is a push (a fetch or pull moves it too).
+async fn pushed_by_script(cwd: &Path, before: Option<String>) -> Option<Pushed> {
+    let (after, head) = upstream_and_head(cwd).await;
+    if after.is_none() || after == before || after != head {
         return None;
     }
-    let out = crate::github::run(cwd, gh, &["pr", "list", "--head", &branch, "--state", "open", "--limit", "1", "--json", "number,url"])
+    let tracking = git(cwd, &["rev-parse", "--symbolic-full-name", "@{upstream}"]).await?;
+    let how = git(cwd, &["reflog", "show", "-n1", "--format=%gs", &tracking]).await?;
+    if !how.starts_with("update by push") {
+        return None;
+    }
+    let current = current_branch(cwd).await?;
+    let remote = git(cwd, &["config", "--get", &format!("branch.{current}.remote")]).await.unwrap_or_else(|| "origin".into());
+    let branch = tracking.strip_prefix(&format!("refs/remotes/{remote}/"))?.to_owned();
+    Some(Pushed { branch, remote })
+}
+
+/// Whether `branch` is `remote`'s default branch (`refs/remotes/<remote>/HEAD`; `main` or `master` when git doesn't know).
+async fn is_default_branch(cwd: &Path, remote: &str, branch: &str) -> bool {
+    match git(cwd, &["symbolic-ref", "--short", "-q", &format!("refs/remotes/{remote}/HEAD")]).await {
+        Some(head) => head.strip_prefix(&format!("{remote}/")) == Some(branch),
+        None => matches!(branch, "main" | "master"),
+    }
+}
+
+/// The GitHub owner and name of the repository a remote (a name or a URL) points at.
+async fn remote_repo(cwd: &Path, remote: &str) -> Option<(String, String)> {
+    let url = git(cwd, &["remote", "get-url", "--push", remote]).await.unwrap_or_else(|| remote.to_owned());
+    github_repo(&url)
+}
+
+/// `owner`, `repo` from `git@github.com:owner/repo.git`, `https://github.com/owner/repo` and the like.
+fn github_repo(url: &str) -> Option<(String, String)> {
+    let (_, rest) = url.split_once("github.com")?;
+    let rest = rest.strip_prefix(':').or_else(|| rest.strip_prefix('/'))?;
+    let mut parts = rest.trim_end_matches('/').split('/');
+    let owner = parts.next()?;
+    let repo = parts.next()?.trim_end_matches(".git");
+    (!owner.is_empty() && !repo.is_empty()).then(|| (owner.to_owned(), repo.to_owned()))
+}
+
+/// The open pull request for a pushed branch, from `gh`.
+async fn open_pull_for(gh: &str, cwd: &Path, pushed: &Pushed) -> Option<PullRequestLink> {
+    let pushed_to = remote_repo(cwd, &pushed.remote).await;
+    let fields = "number,url,headRefName,isCrossRepository,headRepositoryOwner,headRepository";
+    let out = crate::github::run(cwd, gh, &["pr", "list", "--head", &pushed.branch, "--state", "open", "--limit", "20", "--json", fields])
         .await
         .map_err(|error| tracing::debug!(%error, "no open pull request read for the pushed branch"))
         .ok()?;
-    let rows: Value = serde_json::from_str(&out).ok()?;
-    let url = rows.get(0)?.get("url")?.as_str()?;
-    let (owner, repo, number) = pull_urls(url).into_iter().next()?;
-    Some(link(owner, repo, number, PullRequestLinkReason::Pushed))
+    pick_pull(&serde_json::from_str(&out).ok()?, &pushed.branch, pushed_to.as_ref())
+}
+
+/// The row of `gh pr list --head <branch>` whose head is `branch` in the
+/// repository it was pushed to (`pushed_to`, when that is on GitHub), as T3
+/// Code matches a branch to its pull request. A pull request from a fork whose
+/// branch has the same name is not ours.
+fn pick_pull(rows: &Value, branch: &str, pushed_to: Option<&(String, String)>) -> Option<PullRequestLink> {
+    let same = |a: Option<&str>, b: &str| a.is_some_and(|a| a.eq_ignore_ascii_case(b));
+    rows.as_array()?.iter().find_map(|row| {
+        if row.get("headRefName")?.as_str()? != branch {
+            return None;
+        }
+        let (owner, repo, number) = pull_urls(row.get("url")?.as_str()?).into_iter().next()?;
+        let ours = match row.get("isCrossRepository")?.as_bool()? {
+            // The head is in the pull request's own repository: ours unless we pushed to someone else's.
+            false => pushed_to.is_none_or(|(to_owner, _)| same(Some(&owner), to_owner)),
+            // The head is in a fork: ours only when that fork is where we pushed.
+            true => pushed_to.is_some_and(|(to_owner, to_repo)| {
+                same(row.pointer("/headRepositoryOwner/login").and_then(Value::as_str), to_owner)
+                    && same(row.pointer("/headRepository/name").and_then(Value::as_str), to_repo)
+            }),
+        };
+        ours.then(|| link(owner, repo, number, PullRequestLinkReason::Pushed))
+    })
 }
 
 async fn upstream_and_head(cwd: &Path) -> (Option<String>, Option<String>) {
@@ -190,10 +328,10 @@ impl Orchestrator {
             Err(error) => return tracing::warn!(thread_id = %thread.id, %error, "could not read the turn's tool calls"),
         };
         let mut created = Vec::new();
-        let mut pushed = false;
+        let mut pushes = Vec::new();
         for (seq, call) in calls {
             let command = Command::read(&command_of(&call.input));
-            if command == Command::default() {
+            if command.creates == 0 && command.pushes.is_empty() {
                 continue;
             }
             let Ok(Some(result)) = self.inner.store.tool_call_result_through(thread.id, &call.id, Some(seq), EventSeq::MAX, true) else {
@@ -202,27 +340,37 @@ impl Orchestrator {
             if result.is_error {
                 continue;
             }
-            pushed |= command.pushes;
-            if command.creates_pr {
-                created.extend(pull_urls(&printed_text(&result.output, result.stream.as_deref())));
+            for pull in created_pulls(&command, &printed_text(&result.output, result.stream.as_deref())) {
+                if !created.contains(&pull) {
+                    created.push(pull);
+                }
             }
+            pushes.extend(command.pushes);
         }
         let mut links: Vec<PullRequestLink> =
             created.into_iter().map(|(owner, repo, number)| link(owner, repo, number, PullRequestLinkReason::Created)).collect();
         // Group threads run git in each member; only their `gh pr create` links are read.
         if !group_git::is_group(thread) {
             let cwd = Path::new(&thread.cwd);
-            let moved = match baseline {
-                Some(before) => {
-                    let (after, head) = upstream_and_head(cwd).await;
-                    after.is_some() && after != before && after == head
+            let mut branches: Vec<Pushed> = Vec::new();
+            for push in &pushes {
+                branches.extend(pushed_branches(cwd, push).await);
+            }
+            if let Some(before) = baseline {
+                branches.extend(pushed_by_script(cwd, before).await);
+            }
+            let mut seen = Vec::new();
+            for pushed in branches {
+                if seen.contains(&pushed) || seen.len() >= PUSHED_BRANCHES_READ {
+                    continue;
                 }
-                None => false,
-            };
-            if (pushed || moved)
-                && let Some(pull) = open_pull_for_branch(gh, cwd).await
-            {
-                links.push(pull);
+                seen.push(pushed.clone());
+                if is_default_branch(cwd, &pushed.remote, &pushed.branch).await {
+                    continue;
+                }
+                if let Some(pull) = open_pull_for(gh, cwd, &pushed).await {
+                    links.push(pull);
+                }
             }
         }
         for link in links {
@@ -262,17 +410,62 @@ mod tests {
     #[test]
     fn reads_create_and_push_in_every_shell_shape() {
         let cases = [
-            (json!({"command": "git add -A && git commit -m x && git push -u origin feat"}), false, true),
-            (json!({"cmd": ["bash", "-lc", "gh pr create --fill --base main"]}), true, false),
-            (json!({"rawInput": {"command": "cd api; /opt/homebrew/bin/gh -R acme/api pr create -t 'Fix'"}}), true, false),
-            (json!({"command": "gh pr view 12 && git -C web push"}), false, true),
-            (json!({"command": "echo 'gh pr create is how' > notes.md"}), false, false),
-            (json!({"command": "git commit -m 'push the fix' && GH_PAGER= gh pr list"}), false, false),
-            (json!({"file_path": "src/main.rs"}), false, false),
+            (json!({"command": "git add -A && git commit -m x && git push -u origin feat"}), 0, 1),
+            (json!({"cmd": ["bash", "-lc", "gh pr create --fill --base main"]}), 1, 0),
+            (json!({"cmd": ["/bin/zsh", "-lc", "git commit -m 'push it' && git push"]}), 0, 1),
+            (json!({"rawInput": {"command": "cd api; /opt/homebrew/bin/gh -R acme/api pr create -t 'Fix'"}}), 1, 0),
+            (json!({"command": "gh pr view 12 && git -C web push"}), 0, 1),
+            (json!({"command": "echo 'gh pr create is how' > notes.md"}), 0, 0),
+            (json!({"command": "git commit -m 'push the fix' && GH_PAGER= gh pr list"}), 0, 0),
+            (json!({"file_path": "src/main.rs"}), 0, 0),
         ];
-        for (input, creates_pr, pushes) in cases {
-            assert_eq!(Command::read(&command_of(&input)), Command { creates_pr, pushes }, "{input}");
+        for (input, creates, pushes) in cases {
+            let read = Command::read(&command_of(&input));
+            assert_eq!((read.creates, read.pushes.len()), (creates, pushes), "{input}");
         }
+    }
+
+    #[test]
+    fn a_create_links_only_the_urls_it_printed_as_new() {
+        let create = Command::read("gh pr create --fill");
+        assert_eq!(
+            created_pulls(&create, "Creating pull request\n\nhttps://github.com/acme/app/pull/42\n"),
+            [("acme".to_owned(), "app".to_owned(), 42)]
+        );
+        // Mentioned in prose, not printed as the result.
+        assert_eq!(created_pulls(&create, "see https://github.com/acme/app/pull/41 for context"), []);
+        // Two URLs from one create: something else printed one of them.
+        assert_eq!(created_pulls(&create, "https://github.com/acme/app/pull/41\nhttps://github.com/acme/app/pull/42"), []);
+        // A listing beside the create prints other pull requests.
+        assert_eq!(created_pulls(&Command::read("gh pr create --fill; gh pr list"), "https://github.com/acme/app/pull/42"), []);
+        // `gh pr view 12` printed an existing one.
+        assert_eq!(
+            created_pulls(&Command::read("gh pr view 12 --json url -q .url && gh pr create --fill"), "https://github.com/acme/app/pull/12"),
+            []
+        );
+    }
+
+    #[test]
+    fn a_fork_branch_with_the_same_name_is_not_ours() {
+        let fork = |number: u64, branch: &str, owner: &str| {
+            json!({"number": number, "url": format!("https://github.com/tresnanda/kybern/pull/{number}"), "headRefName": branch,
+                   "isCrossRepository": true, "headRepositoryOwner": {"login": owner}, "headRepository": {"name": "kybern"}})
+        };
+        let ours = |number: u64, branch: &str| {
+            json!({"number": number, "url": format!("https://github.com/tresnanda/kybern/pull/{number}"), "headRefName": branch,
+                   "isCrossRepository": false, "headRepositoryOwner": {"login": "tresnanda"}, "headRepository": {"name": "kybern"}})
+        };
+        let origin = ("Tresnanda".to_owned(), "kybern".to_owned());
+        // #304: `gh pr list --head main` answered with a fork's `main`.
+        assert_eq!(pick_pull(&json!([fork(304, "main", "threeanra")]), "main", Some(&origin)), None);
+        assert_eq!(pick_pull(&json!([fork(304, "main", "threeanra")]), "main", None), None);
+        let found = pick_pull(&json!([fork(9, "feat", "someone"), ours(5, "feat")]), "feat", Some(&origin));
+        assert_eq!(found.map(|l| l.number), Some(5));
+        // Pushed to our own fork of someone else's repository: its pull request has a cross-repository head.
+        let mine = ("threeanra".to_owned(), "kybern".to_owned());
+        assert_eq!(pick_pull(&json!([ours(5, "feat"), fork(9, "feat", "threeanra")]), "feat", Some(&mine)).map(|l| l.number), Some(9));
+        assert_eq!(github_repo("git@github.com:Tresnanda/kybern.git"), Some(origin.clone()));
+        assert_eq!(github_repo("https://github.com/Tresnanda/kybern"), Some(origin));
     }
 
     #[test]
