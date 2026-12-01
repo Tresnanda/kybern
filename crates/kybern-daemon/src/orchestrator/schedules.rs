@@ -38,7 +38,9 @@
 //! the flag keep their home where the schedule was made.
 //!
 //! **Machines.** `home` runs here. `fixed` runs on that member through `peer.schedules.start`, which finds the
-//! member's own checkout of the repository; offline, the run is skipped with the reason. `any` takes this
+//! member's own checkout of the repository; for a group project, its copy of the group (`group`: the group sync
+//! lineage, else the same repositories; `schedules.group.v1`), where the run starts as a local group chat does.
+//! Offline, the run is skipped with the reason. `any` takes this
 //! machine when it has the project, then the online members in name order, the first that has a checkout. A
 //! kept thread lives on the machine of the run that made it, so later runs go there.
 
@@ -57,6 +59,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::Orchestrator;
+use super::group_transfer::MatchFor;
 use super::remote_delegation::CallFailure;
 use crate::schedules::timing;
 
@@ -68,6 +71,8 @@ const LOOP_TICK: Duration = Duration::from_secs(30);
 const CATCH_UP_CAP: u32 = 10_000;
 const NAME_MAX_CHARS: usize = 120;
 const PROMPT_MAX_BYTES: usize = 64 * 1024;
+/// The most repositories a group in `peer.schedules.start` names (as a group transfer).
+const MAX_GROUP_REPOS: usize = 64;
 
 #[derive(Default)]
 pub(super) struct ScheduleState {
@@ -354,13 +359,24 @@ impl Orchestrator {
             .project_get(schedule.project_id)
             .map_err(|error| HandOver::Refused(format!("{error:#}")))?
             .ok_or_else(|| HandOver::Refused("Choose a project for this schedule.".into()))?;
-        let Some(repo) = project.repo.clone().filter(|repo| !repo.is_empty()) else {
+        // A group is kept with the target's copy of the group, which only machines with the group flag can find.
+        let group = if project.kind == ProjectKind::Group {
+            if !has_feature(target, features::SCHEDULES_GROUP_V1) {
+                return Err(HandOver::Refused(format!("Update Kybern on {} to keep this group’s schedules there.", target.name)));
+            }
+            Some(self.group_match(&project).await).filter(|group| !group.repos.is_empty())
+        } else {
+            None
+        };
+        let primary = group.as_ref().and_then(|group| group.repos.first()).map(|repo| repo.repo.clone());
+        let Some(repo) = project.repo.clone().filter(|repo| !repo.is_empty()).or(primary) else {
             return Err(HandOver::Refused(format!(
                 "{} isn’t a git repository, so {} can’t find it. Add it there, or keep this schedule on this computer.",
                 project.name, target.name
             )));
         };
-        let params = PeerSchedulesAdoptParams { repo, project_name: project.name.clone(), schedule: schedule.clone(), runs: runs.to_vec() };
+        let params =
+            PeerSchedulesAdoptParams { repo, project_name: project.name.clone(), schedule: schedule.clone(), runs: runs.to_vec(), group };
         let value = serde_json::to_value(params).map_err(|error| HandOver::Refused(error.to_string()))?;
         match hub.call(&target.id, PeerSchedulesAdopt::NAME, value).await {
             Ok(value) => serde_json::from_value(value).map_err(|error| HandOver::Refused(error.to_string())),
@@ -379,7 +395,16 @@ impl Orchestrator {
         let internal = super::remote_delegation::internal;
         let this_machine = self.remote_hub().map(|hub| hub.self_name()).unwrap_or_else(crate::rpc::hostname);
         let self_id = self.remote_hub().map(|hub| hub.self_id()).unwrap_or_default();
-        let project = self.match_project(&params.repo, Some(&params.project_name), &this_machine).await?;
+        let asker = MatchFor::Schedule { project: &params.project_name };
+        let project = match &params.group {
+            Some(group) => {
+                if group.repos.len() > MAX_GROUP_REPOS || group.lineage.as_ref().is_some_and(|lineage| lineage.len() > 256) {
+                    return Err(RpcError::invalid_params("a group has to name at most 64 repositories"));
+                }
+                self.match_group(&group.repos, group.lineage.as_deref(), Some(&params.project_name), &this_machine, asker).await?.project
+            }
+            None => self.match_project(&params.repo, Some(&params.project_name), &this_machine, asker).await?,
+        };
         let here = |id: &str| -> String {
             if id.is_empty() {
                 from.to_string()
@@ -845,7 +870,7 @@ impl Orchestrator {
                     out.push(Placement::Here);
                 }
                 if let Some(hub) = self.remote_hub()
-                    && project.repo.as_ref().is_some_and(|repo| !repo.is_empty())
+                    && (project.repo.as_ref().is_some_and(|repo| !repo.is_empty()) || !project.repos.is_empty())
                 {
                     let mut targets: Vec<_> = hub.targets().into_iter().filter(|target| target.online && !target.paused).collect();
                     targets.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
@@ -876,14 +901,25 @@ impl Orchestrator {
         if launch.fresh_session && launch.continue_thread.is_some() && !has_feature(&target, features::SCHEDULES_FRESH_SESSION_V1) {
             return Err(LaunchFailure::NoCheckout(format!("Update Kybern on {} to run this schedule there.", target.name)));
         }
-        let Some(repo) = project.repo.clone().filter(|repo| !repo.is_empty()) else {
+        // A group is matched to the target's copy of the group, which only machines with the flag can do: an older
+        // one would look for a checkout of the primary repository alone.
+        let group = if project.kind == ProjectKind::Group {
+            if !has_feature(&target, features::SCHEDULES_GROUP_V1) {
+                return Err(LaunchFailure::NoCheckout(format!("Update Kybern on {} to run this group's schedules there.", target.name)));
+            }
+            Some(self.group_match(project).await).filter(|group| !group.repos.is_empty())
+        } else {
+            None
+        };
+        let primary = group.as_ref().and_then(|group| group.repos.first()).map(|repo| repo.repo.clone());
+        let Some(repo) = project.repo.clone().filter(|repo| !repo.is_empty()).or(primary) else {
             return Err(LaunchFailure::NoCheckout(format!(
                 "{} isn't a git repository, so it can run only on {}.",
                 project.name,
                 self.home_name()
             )));
         };
-        let params = PeerSchedulesStartParams { repo, project_name: project.name.clone(), launch: launch.clone() };
+        let params = PeerSchedulesStartParams { repo, project_name: project.name.clone(), launch: launch.clone(), group };
         let value = serde_json::to_value(params).map_err(|error| LaunchFailure::Error(error.into()))?;
         match hub.call(id, PeerSchedulesStart::NAME, value).await {
             Ok(value) => serde_json::from_value(value).map_err(|error| LaunchFailure::Error(error.into())),
@@ -966,7 +1002,16 @@ impl Orchestrator {
         params: PeerSchedulesStartParams,
     ) -> Result<ScheduleLaunchResult, RpcError> {
         let this_machine = self.remote_hub().map(|hub| hub.self_name()).unwrap_or_else(crate::rpc::hostname);
-        let project = self.match_project(&params.repo, Some(&params.project_name), &this_machine).await?;
+        let asker = MatchFor::Schedule { project: &params.project_name };
+        let project = match &params.group {
+            Some(group) => {
+                if group.repos.len() > MAX_GROUP_REPOS || group.lineage.as_ref().is_some_and(|lineage| lineage.len() > 256) {
+                    return Err(RpcError::invalid_params("a group has to name at most 64 repositories"));
+                }
+                self.match_group(&group.repos, group.lineage.as_deref(), Some(&params.project_name), &this_machine, asker).await?.project
+            }
+            None => self.match_project(&params.repo, Some(&params.project_name), &this_machine, asker).await?,
+        };
         let launch = &params.launch;
         // Followed from before the send, as a run of this machine's own is; a repeated request whose turn already
         // started follows nothing new.

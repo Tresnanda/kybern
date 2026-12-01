@@ -610,7 +610,7 @@ impl Orchestrator {
             };
         }
         if let Some(repo) = &params.repo {
-            match self.match_project(repo, None, this_machine).await {
+            match self.match_project(repo, None, this_machine, super::group_transfer::MatchFor::Work).await {
                 Ok(project) => return Ok(project),
                 Err(error) if bound => return Err(error),
                 Err(_) => {}

@@ -344,6 +344,13 @@ expression: schema_for!(PeerDelegateParams)
           "items": {
             "$ref": "#/$defs/GroupMemberWork"
           }
+        },
+        "lineage": {
+          "description": "The sender's group sync lineage for this group, when it has one: the target's group in the same\nlineage is the match even while their repositories differ for a moment. Older senders leave it out.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

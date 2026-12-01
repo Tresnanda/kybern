@@ -237,6 +237,14 @@ fn save_local(state: &AppState, local: &BTreeMap<ProjectId, LocalGroup>) -> Resu
     state.store.meta_set(LOCAL, &serde_json::to_string(local)?)
 }
 
+/// The lineage each group project here joined: the network-wide identity of the group, the same on every
+/// machine that syncs it. A group that hasn't synced yet has none.
+pub fn lineages(store: &kybern_store::Store) -> BTreeMap<ProjectId, String> {
+    let local: BTreeMap<ProjectId, LocalGroup> =
+        store.meta_get(LOCAL).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    local.into_iter().filter(|(_, group)| !group.lineage.is_empty()).map(|(id, group)| (id, group.lineage)).collect()
+}
+
 fn history(registers: &Registers, lineage: &str) -> Vec<String> {
     registers
         .get(lineage)

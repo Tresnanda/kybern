@@ -134,6 +134,9 @@ pub mod features {
     /// `peer.schedules.start` takes `ScheduleLaunch.run_id`, and the machine reports how that run's turn ended with
     /// `peer.schedules.report`. A run on a machine that doesn't list it stays "started" on the home machine.
     pub const SCHEDULES_REPORT_V1: &str = "schedules.report.v1";
+    /// `peer.schedules.start` takes `group`: a group project's run is matched to the target's copy of that group
+    /// (its group sync lineage, else the same repositories). A group's schedule runs only on machines that list it.
+    pub const SCHEDULES_GROUP_V1: &str = "schedules.group.v1";
     /// The machine keeps the schedules that run on it: `peer.schedules.adopt` stores one here (made for this machine
     /// on another, or moved here with `schedules.move`), and its timer fires here. A schedule for a machine that
     /// doesn't list it stays on the machine where it was made, which asks it to start each run.
@@ -257,6 +260,21 @@ pub struct GroupWork {
     pub repos: Vec<GroupRepo>,
     /// The members the thread works in (all of them unless a worktree chat left some out).
     pub members: Vec<GroupMemberWork>,
+    /// The sender's group sync lineage for this group, when it has one: the target's group in the same
+    /// lineage is the match even while their repositories differ for a moment. Older senders leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lineage: Option<String>,
+}
+
+/// Which group project a request is for, without any work: the group's repositories and its group sync
+/// lineage. The target takes its group in the same lineage, else its group of exactly the same repositories.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GroupMatch {
+    /// Every repository of the sender's group project.
+    pub repos: Vec<GroupRepo>,
+    /// The sender's group sync lineage for this group, when it has synced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lineage: Option<String>,
 }
 
 impl GroupWork {

@@ -125,15 +125,18 @@ async fn a_group_missing_a_member_refuses_the_fork_by_name_and_transfers_nothing
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_group_with_an_extra_member_does_not_match_either() {
     let Some(p) = Pair::group(&["api", "web"]).await else { return };
-    // Machine b's group holds a repository the sender's group lacks.
+    // Machine b's group holds a repository the sender's group lacks. It is a group of its own (made with all three),
+    // not a's group with one added: group sync ties that one to a's group, which then matches.
     let project = p.b.state.store.projects_list().unwrap().into_iter().find(|project| project.kind == ProjectKind::Group).unwrap();
+    p.b.state.store.project_delete(project.id).unwrap();
+    let project = group_project("acme-b", &p.repo_b, &["api", "web", "infra"]);
+    p.b.state.store.project_insert(&project).unwrap();
     let extra = p.repo_b.join("infra");
     std::fs::create_dir_all(&extra).unwrap();
     run_git(&extra, &["init", "-q", "-b", "main"]);
     std::fs::write(extra.join("x.txt"), "infra\n").unwrap();
     run_git(&extra, &["add", "."]);
     run_git(&extra, &["commit", "-q", "-m", "init infra"]);
-    p.b.state.store.project_set_members(project.id, &["api".to_string(), "web".to_string(), "infra".to_string()]).unwrap();
     let fork = p.a.state.orchestrator.fork_to_machine(p.fork_params(false)).await.unwrap();
     let item = eventually(|| async { Some(p.fork_item(fork.operation_id)).filter(|item| item.state == OutboxState::Failed) }).await;
     let reason = item.last_error.unwrap();

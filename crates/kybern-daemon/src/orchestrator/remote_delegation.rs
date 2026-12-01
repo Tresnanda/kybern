@@ -39,7 +39,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::delegation::{cap_error, child_title, delegation_brief, validate_owns};
-use super::group_transfer::{SourceMember, needed_members, needs_bundle, validate_group};
+use super::group_transfer::{MatchFor, SourceMember, needed_members, needs_bundle, validate_group};
 use super::{LiveSession, Orchestrator};
 use crate::network::git_transfer;
 
@@ -1347,7 +1347,7 @@ impl Orchestrator {
                 let (candidate, matched) = self.group_target(work, params.project.as_deref(), &hub.self_name()).await?;
                 (candidate.project, Some(matched))
             }
-            None => (self.match_project(&params.repo, params.project.as_deref(), &hub.self_name()).await?, None),
+            None => (self.match_project(&params.repo, params.project.as_deref(), &hub.self_name(), MatchFor::Work).await?, None),
         };
         let kind = params.provider.ok_or_else(|| RpcError::invalid_params("provider is required"))?;
         if self.inner.drivers.get(kind).is_none() {
@@ -1529,7 +1529,13 @@ impl Orchestrator {
     }
 
     /// The one of this machine's projects that is the repository `repo` (§6.2).
-    pub(super) async fn match_project(&self, repo: &RepoIdentity, hint: Option<&str>, this_machine: &str) -> Result<Project, RpcError> {
+    pub(super) async fn match_project(
+        &self,
+        repo: &RepoIdentity,
+        hint: Option<&str>,
+        this_machine: &str,
+        asker: MatchFor<'_>,
+    ) -> Result<Project, RpcError> {
         let projects = self.inner.store.projects_list().map_err(internal)?;
         let mut matches = Vec::new();
         for project in projects.into_iter().filter(|project| project.kind.is_single() && project.is_git) {
@@ -1554,9 +1560,14 @@ impl Orchestrator {
         match matches.len() {
             0 => Err(RpcError::new(
                 codes::NOT_FOUND,
-                format!(
-                    "{this_machine} has no checkout of this repository. Add the project there (its menu → Add to another machine…), or delegate on this machine."
-                ),
+                match asker {
+                    MatchFor::Work => format!(
+                        "{this_machine} has no checkout of this repository. Add the project there (its menu → Add to another machine…), or delegate on this machine."
+                    ),
+                    MatchFor::Schedule { project } => {
+                        format!("{this_machine} doesn't have {project}. Add it there (its menu → Add to another machine…).")
+                    }
+                },
             )
             .with_data(json!({ "needs": NEEDS_PROJECT }))),
             1 => Ok(matches.remove(0)),
@@ -1634,11 +1645,11 @@ impl Orchestrator {
         }
         // A group member's bundle goes into that member's checkout of the matching group.
         let dir = if params.group_repos.is_empty() {
-            self.match_project(&params.repo, params.project.as_deref(), &hub.self_name()).await?.path
+            self.match_project(&params.repo, params.project.as_deref(), &hub.self_name(), MatchFor::Work).await?.path
         } else {
             let repos: Vec<GroupRepo> =
                 params.group_repos.iter().map(|repo| GroupRepo { name: String::new(), repo: repo.clone() }).collect();
-            let candidate = self.match_group(&repos, params.project.as_deref(), &hub.self_name()).await?;
+            let candidate = self.match_group(&repos, None, params.project.as_deref(), &hub.self_name(), MatchFor::Work).await?;
             let member =
                 candidate.members.iter().find(|member| git_transfer::same_repo(&params.repo, &member.repo)).ok_or_else(|| {
                     RpcError::new(codes::NOT_FOUND, "This machine has no checkout of that repository in the matching group.")

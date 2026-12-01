@@ -916,7 +916,7 @@ impl Orchestrator {
                 .zip(members.iter().chain(std::iter::repeat(&String::new())))
                 .map(|(repo, name)| GroupRepo { name: name.clone(), repo: repo.clone() })
                 .collect();
-            if let Ok(candidate) = self.match_group(&named, None, "").await {
+            if let Ok(candidate) = self.match_group(&named, None, None, "", super::group_transfer::MatchFor::Work).await {
                 return Ok(vec![view(&candidate.project)]);
             }
             return Ok(Vec::new());
