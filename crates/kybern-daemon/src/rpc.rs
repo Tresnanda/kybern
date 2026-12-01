@@ -666,9 +666,13 @@ async fn dispatch_part_8(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
             ok(state.orchestrator.schedules_list(p.project_id).map_err(schedule_err)?)
         }
         SchedulesGet::NAME => ok(state.orchestrator.schedule_detail(parse(params)?).map_err(schedule_err)?),
-        SchedulesCreate::NAME => ok(state.orchestrator.schedule_create(parse(params)?).map_err(schedule_err)?),
-        SchedulesUpdate::NAME => ok(state.orchestrator.schedule_update(parse(params)?).map_err(schedule_err)?),
-        SchedulesSetEnabled::NAME => ok(state.orchestrator.schedule_set_enabled(parse(params)?).map_err(schedule_err)?),
+        SchedulesCreate::NAME => ok(state.orchestrator.schedule_create_routed(parse(params)?).await.map_err(schedule_err)?),
+        SchedulesUpdate::NAME => ok(state.orchestrator.schedule_update_routed(parse(params)?).await.map_err(schedule_err)?),
+        SchedulesMove::NAME => ok(state.orchestrator.schedule_move(parse(params)?).await.map_err(schedule_err)?),
+        SchedulesSetEnabled::NAME => {
+            let schedule = state.orchestrator.schedule_set_enabled(parse(params)?).map_err(schedule_err)?;
+            ok(state.orchestrator.stamp(schedule))
+        }
         SchedulesDelete::NAME => {
             state.orchestrator.schedule_delete(parse::<ScheduleRef>(params)?.id).map_err(schedule_err)?;
             ok(Empty {})

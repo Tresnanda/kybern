@@ -70,6 +70,7 @@ fn read_schedule(c: &Connection, r: &rusqlite::Row<'_>) -> rusqlite::Result<Sche
         last_run,
         created_at: parse_time(r.get(6)?)?,
         updated_at: parse_time(r.get(7)?)?,
+        home_machine_id: String::new(),
     })
 }
 
@@ -138,6 +139,48 @@ impl Store {
                 c.prepare(&format!("SELECT {COLUMNS} FROM schedules WHERE ?1 IS NULL OR project_id = ?1 ORDER BY created_at, id"))?;
             let rows = statement.query_map([project_id.map(|id| id.to_string())], |r| read_schedule(c, r))?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    /// Store a schedule another machine handed over, with its runs, in one transaction. A copy stored under the same
+    /// id before (a repeated hand-over) is replaced, runs included.
+    pub fn schedule_adopt(&self, schedule: &Schedule, runs: &[ScheduleRun]) -> Result<()> {
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            tx.execute("DELETE FROM schedules WHERE id = ?1", [schedule.id.to_string()])?;
+            tx.execute(
+                "INSERT INTO schedules(id, project_id, config, enabled, next_run_at, thread_id, thread_machine_id, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    schedule.id.to_string(),
+                    schedule.project_id.to_string(),
+                    config_json(schedule)?,
+                    schedule.enabled as i64,
+                    schedule.next_run_at.map(ts),
+                    schedule.thread_id.map(|id| id.to_string()),
+                    schedule.thread_machine_id,
+                    ts(schedule.created_at),
+                    ts(schedule.updated_at),
+                ],
+            )?;
+            for run in runs.iter().filter(|run| run.schedule_id == schedule.id) {
+                // The message id only finishes a run a restart cut off, and a handed-over run has started already.
+                tx.execute(
+                    "INSERT OR IGNORE INTO schedule_runs(id, schedule_id, due_at, message_id, outcome, started_at, run)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        run.id.to_string(),
+                        run.schedule_id.to_string(),
+                        run.due_at.map(ts),
+                        Uuid::now_v7().to_string(),
+                        outcome_str(run.outcome),
+                        ts(run.started_at),
+                        serde_json::to_string(run)?,
+                    ],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
         })
     }
 
@@ -309,6 +352,7 @@ mod tests {
             last_run: None,
             created_at: due,
             updated_at: due,
+            home_machine_id: String::new(),
         };
         store.schedule_insert(&schedule).unwrap();
         let run = |id| ScheduleRun {

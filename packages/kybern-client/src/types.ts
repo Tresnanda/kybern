@@ -2748,6 +2748,8 @@ export interface Schedule extends ScheduleDraft {
   last_run?: ScheduleRun | null;
   created_at: string;
   updated_at: string;
+  /** The machine that keeps it (stores it and fires its timer). Empty outside a network and from older daemons. */
+  home_machine_id?: string;
 }
 
 export interface SchedulesChangedNotification {
@@ -4345,6 +4347,8 @@ export const NETWORK_FEATURES = {
   group: "group.v1",
   /** The relay serves ticket pages (`network.relay_page.open`) to a web view that cannot send the relay header. */
   relayPage: "relay.page.v1",
+  /** The machine keeps the schedules that run on it (`schedules.move`, `peer.schedules.adopt`); older ones are asked to start runs. */
+  schedulesHome: "schedules.home.v1",
 } as const;
 
 /** Scopes only a daemon-to-daemon grant carries, never a device token. */
@@ -5434,6 +5438,8 @@ export interface Methods {
   "schedules.set_enabled": [{ id: ScheduleId; enabled: boolean }, Schedule];
   "schedules.delete": [{ id: ScheduleId }, Empty];
   "schedules.run": [{ id: ScheduleId }, ScheduleRun];
+  /** Hand a schedule, with its run history, to the machine that should keep it; the result is its copy there. */
+  "schedules.move": [{ id: ScheduleId; machine_id: string; draft?: ScheduleDraft | null }, Schedule];
   "schedules.preview": [{ timing: ScheduleTiming; time_zone?: string; count?: number | null }, SchedulesPreviewResult];
   "tasks.items.list": [TaskItemsListParams, { tasks: TaskItem[]; federation?: Federation | null }];
   "tasks.items.get": [{ id?: TaskItemId | null; key?: string | null }, { task?: TaskItem | null }];

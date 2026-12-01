@@ -175,6 +175,9 @@ const SLOW: &[&str] = &[
     "threads.move_to_machine",
     "threads.move_abandon",
     "schedules.run",
+    "schedules.create",
+    "schedules.update",
+    "schedules.move",
 ];
 
 /// Prefixes where every method is slow: `gh` and git subprocesses, other machines, sign-in, installs.

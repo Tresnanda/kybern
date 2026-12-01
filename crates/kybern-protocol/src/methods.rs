@@ -5550,6 +5550,9 @@ method!(SchedulesPreview, "schedules.preview", Some(Scope::OrchestrationRead), S
 method!(PeerSchedulesStart, "peer.schedules.start", Some(Scope::MachineDelegate), PeerSchedulesStartParams, ScheduleLaunchResult);
 // The machine that ran a run reports how its turn ended, through its outbox (`schedule_report`).
 method!(PeerSchedulesReport, "peer.schedules.report", Some(Scope::MachineDelegate), PeerSchedulesReportParams, Empty);
+// Hand a schedule to the machine it runs on (`schedules.home.v1`), with its run history.
+method!(SchedulesMove, "schedules.move", Some(Scope::OrchestrationOperate), SchedulesMoveParams, Schedule);
+method!(PeerSchedulesAdopt, "peer.schedules.adopt", Some(Scope::MachineDelegate), PeerSchedulesAdoptParams, Schedule);
 
 // ---- user tasks ----
 
@@ -6491,6 +6494,8 @@ registry!(
     SchedulesPreview,
     PeerSchedulesStart,
     PeerSchedulesReport,
+    SchedulesMove,
+    PeerSchedulesAdopt,
     ThreadsForkNote,
     ThreadsForkToMachine,
     PeerFork,

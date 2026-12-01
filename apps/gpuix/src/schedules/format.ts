@@ -122,7 +122,9 @@ export function timingShort(timing: ScheduleTiming): string {
  * this computer ("Weekdays at 9:00 AM · acme-web · fedora"). Past `max` characters the project name is cut at a word so the
  * machine stays; when not even its first word fits beside the machine, the machine goes and the line is cut instead.
  */
-export function listLine(schedule: Schedule, names: { machine?: string; project?: string } = {}, max = Infinity): { text: string; tone: 'normal' | 'muted' | 'danger' } {
+export function listLine(schedule: Schedule, names: { machine?: string; project?: string; away?: string } = {}, max = Infinity): { text: string; tone: 'normal' | 'muted' | 'danger' } {
+  // Kept on a machine that is away: its last known copy, which can't be changed or run now.
+  if (names.away) return { text: fitWords(`Unavailable while ${names.away} is offline`, max), tone: 'muted' }
   if (schedule.last_run?.outcome === 'failed') return { text: schedule.last_run.thread_id ? 'Last run failed' : 'Last run didn’t start', tone: 'danger' }
   if (!schedule.enabled) return { text: 'Paused', tone: 'muted' }
   if (schedule.timing.kind === 'once' && !schedule.next_run_at) return { text: 'Done', tone: 'muted' }
@@ -152,6 +154,9 @@ export interface SummaryInput {
   draft: Pick<ScheduleDraft, 'timing' | 'machine' | 'missed' | 'enabled'>
   /** The name to say for the machine ("this computer", "fedora"). */
   machine: string
+  /** The machine that keeps the timer, when it isn't the one that runs it: `null` for this computer, else its name. Absent when
+   * they are the same machine. */
+  keeper?: string | null
   projectName?: string
   /** The next run, when known. */
   next?: string | null
@@ -201,16 +206,20 @@ const list = (items: string[]) => days.format(items)
  * The summary card's two lines: the next run as the headline ("First run tomorrow at 9:00 AM"), and how often, where and what
  * happens when the computer can't run it as the detail. Paused and finished schedules say so in the headline.
  */
-export function summaryParts({ draft, machine, projectName, next, creating, now = new Date() }: SummaryInput): { headline: string; detail: string; next: string | null } {
+export function summaryParts({ draft, machine, keeper, projectName, next, creating, now = new Date() }: SummaryInput): { headline: string; detail: string; next: string | null } {
   const timing = timingPhrase(draft.timing)
   const place = draft.machine.kind === 'any' ? 'on any computer that’s online' : `on ${machine}`
   const how = `${timing.charAt(0).toUpperCase()}${timing.slice(1)} ${place}.`
   if (!draft.enabled) return { headline: 'Paused', detail: `Once resumed, it runs ${timing} ${place}.`, next: null }
-  const missed = draft.machine.kind === 'home'
-    ? draft.missed === 'skip' ? 'If this computer is off or asleep then, that run is skipped.' : 'If this computer is off or asleep then, it runs once when it’s back.'
+  const at = draft.timing.kind === 'daily' || draft.timing.kind === 'weekly' ? `at ${clockLabel(draft.timing.time)}` : 'then'
+  // The machine that keeps the timer has to be awake when a run is due; it is named whenever it isn't the one that runs it.
+  const timer = keeper === undefined ? '' : keeper === null ? `Runs from this computer: it must be awake ${at}. ` : `Runs from ${keeper}: it must be online ${at}. `
+  const asleep = (name: string) => draft.missed === 'skip' ? `If ${name} is off or asleep then, that run is skipped.` : `If ${name} is off or asleep then, it runs once when it’s back.`
+  const missed = timer + (draft.machine.kind === 'home'
+    ? asleep('this computer')
     : draft.machine.kind === 'fixed'
-      ? `If ${machine} is offline then, that run is skipped.`
-      : `This computer goes first, else another online computer that has ${projectName ?? 'the project'}.`
+      ? keeper === undefined ? `${machine} keeps the timer, so this computer can sleep. ${asleep(machine)}` : `If ${machine} is offline then, that run is skipped.`
+      : `${keeper ? `${keeper} goes first` : 'This computer goes first'}, else another online computer that has ${projectName ?? 'the project'}.`)
   if (!next) return { headline: draft.timing.kind === 'once' && !creating ? 'It has run' : 'No run coming up', detail: how, next: null }
   const headline = `${creating ? 'First run' : 'Next run'} ${whenPhrase(next, now)}`
   // The headline already says the time of day; the detail says only how often and where.

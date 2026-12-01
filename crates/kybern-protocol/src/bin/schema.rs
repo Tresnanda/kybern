@@ -388,6 +388,8 @@ fn main() {
     method::<SchedulesPreview>(&mut methods);
     method::<PeerSchedulesStart>(&mut methods);
     method::<PeerSchedulesReport>(&mut methods);
+    method::<SchedulesMove>(&mut methods);
+    method::<PeerSchedulesAdopt>(&mut methods);
     method::<ThreadsForkNote>(&mut methods);
     method::<ThreadsForkToMachine>(&mut methods);
     method::<PeerFork>(&mut methods);

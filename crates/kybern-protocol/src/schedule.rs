@@ -1,7 +1,10 @@
 //! Schedules (#297): a prompt the daemon runs on a chosen harness, model and machine at set times.
 //!
-//! A schedule lives on the daemon of the machine where it was made (its home), which computes the next
-//! run, fires it once per due time and records every run. The methods are in `methods.rs`.
+//! A schedule lives on the daemon of its home machine, which computes the next run, fires it once per due time
+//! and records every run. A schedule whose Runs on names a fixed machine has that machine as its home when the
+//! machine lists `schedules.home.v1` (created there, moved there when Runs on changes, `peer.schedules.adopt`);
+//! otherwise, and for "this computer" and "any machine", its home is the machine where it was made. The
+//! methods are in `methods.rs`.
 
 use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
@@ -140,6 +143,10 @@ pub struct Schedule {
     pub last_run: Option<ScheduleRun>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// The machine that keeps this schedule (stores it and fires its timer), as that machine's daemon says.
+    /// Empty from a daemon outside a network or from before `schedules.home.v1`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub home_machine_id: String,
 }
 
 impl Schedule {
@@ -265,6 +272,20 @@ pub struct SchedulesSetEnabledParams {
     pub enabled: bool,
 }
 
+/// `schedules.move`: hand a schedule to another machine of the network, which keeps and fires it from then on
+/// (`schedules.home.v1`). Its settings (with `draft`'s changes) and run history go along; the copy here is
+/// deleted once that machine has it. The result is the schedule as the new home stores it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SchedulesMoveParams {
+    pub id: ScheduleId,
+    /// The new home.
+    pub machine_id: String,
+    /// Changes saved with the move, as `schedules.update` takes them (`project_id` is this machine's). Absent: the
+    /// settings as they are, running on the new home.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<ScheduleDraft>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SchedulesPreviewParams {
     pub timing: ScheduleTiming,
@@ -346,6 +367,22 @@ pub struct PeerSchedulesReportParams {
     /// Why the turn failed or was stopped; `None` when it completed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<String>,
+}
+
+/// `peer.schedules.adopt`: another machine hands this one a schedule to keep and fire (`schedules.home.v1`), new
+/// or moved with its run history. This machine finds its own checkout of the project, as `peer.schedules.start`
+/// does, and stores the schedule under the same id; a repeated request replaces the copy it stored. Machine ids in
+/// the schedule and its runs are the sender's view: empty means the sender.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PeerSchedulesAdoptParams {
+    pub repo: RepoIdentity,
+    /// The project's name on the sending machine, to choose between several checkouts.
+    #[serde(default)]
+    pub project_name: String,
+    pub schedule: Schedule,
+    /// Its runs, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<ScheduleRun>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

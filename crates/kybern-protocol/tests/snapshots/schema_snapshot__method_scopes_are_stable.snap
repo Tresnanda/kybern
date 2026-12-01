@@ -582,6 +582,10 @@ expression: scopes
   - "machine:delegate"
 - - peer.schedules.report
   - "machine:delegate"
+- - schedules.move
+  - "orchestration:operate"
+- - peer.schedules.adopt
+  - "machine:delegate"
 - - threads.fork_note
   - "orchestration:read"
 - - threads.fork_to_machine

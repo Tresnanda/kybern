@@ -154,6 +154,8 @@ fn schedules_wire_shape_is_stable() {
     insta::assert_json_snapshot!("schedule_run_schema", schema_for!(ScheduleRun));
     insta::assert_json_snapshot!("peer_schedules_start_params", schema_for!(PeerSchedulesStartParams));
     insta::assert_json_snapshot!("peer_schedules_report_params", schema_for!(PeerSchedulesReportParams));
+    insta::assert_json_snapshot!("peer_schedules_adopt_params", schema_for!(PeerSchedulesAdoptParams));
+    insta::assert_json_snapshot!("schedules_move_params", schema_for!(SchedulesMoveParams));
     let timing: ScheduleTiming = serde_json::from_value(serde_json::json!({"kind": "weekly", "days": [1, 3], "time": "09:30"})).unwrap();
     assert_eq!(timing, ScheduleTiming::Weekly { days: vec![1, 3], time: "09:30".into() });
     // A draft from an older client gets the defaults: enabled, a new thread each run, run once after a miss.

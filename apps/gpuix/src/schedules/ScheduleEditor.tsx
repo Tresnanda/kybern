@@ -23,7 +23,7 @@ import { ProjectPickChip } from '../composer/Tray.tsx'
 import { CheckMark, PickerItem, PickerMenu } from '../composer/Menu.tsx'
 import { PickerChip } from '../kit/PickerChip.tsx'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
-import { glyphOfMachine, useMachines } from '../machines/index.ts'
+import { glyphOfMachine, machineHub, useMachines } from '../machines/index.ts'
 import { Button } from '../kit/Button.tsx'
 import { Switch } from '../kit/Switch.tsx'
 import { TextField } from '../kit/Field.tsx'
@@ -44,7 +44,9 @@ import { useControls } from '../kit/controls.ts'
 import { withAlpha } from '../kit/Switch.tsx'
 import { settingsCardStyle, useGlass } from '../platform/glass.ts'
 import { clockLabel, countdown, daysCaption, fullWhen, outcomeLabel, presetOf, summaryParts, type Preset } from './format.ts'
-import { createSchedule, loadRuns, runScheduleNow, saveSchedule, scheduleState, useSchedules } from './store.ts'
+import { createSchedule, loadRuns, machinesNow, moveSchedule, projectCopies, runScheduleNow, saveSchedule, scheduleState, useSchedules, type ListedSchedule } from './store.ts'
+import { draftFor, homeFor, holderMachine, listedProject, moveOffer, projectOn, viewMachine } from './homes.ts'
+import { useAlwaysOn } from './alwaysOn.ts'
 
 type Kind = ScheduleTiming['kind']
 const DAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
@@ -103,16 +105,18 @@ function firstLine(text: string) {
   return text.split('\n').map((line) => line.trim()).find(Boolean)?.slice(0, 120) ?? ''
 }
 
-function draftOf(schedule: Schedule): ScheduleDraft {
+/** The schedule as this window edits it: the project as listed here, Runs on as this computer says it (`homes.ts`). */
+function draftOf(schedule: ListedSchedule): ScheduleDraft {
+  const names = (id: string) => machineHub().set.displayName(id)
   return {
     name: schedule.name,
     prompt: schedule.prompt,
-    project_id: schedule.project_id,
+    project_id: listedProject(schedule.project_id, schedule.holder, projectCopies()),
     provider: schedule.provider,
     model: schedule.model ?? null,
     effort: schedule.effort ?? null,
     permission_mode: schedule.permission_mode ?? null,
-    machine: schedule.machine,
+    machine: viewMachine(schedule.machine, schedule.holder, machinesNow(), names),
     timing: schedule.timing,
     time_zone: schedule.time_zone,
     thread_policy: schedule.thread_policy,
@@ -121,7 +125,22 @@ function draftOf(schedule: Schedule): ScheduleDraft {
   }
 }
 
-export function ScheduleEditor({ schedule }: { schedule: Schedule | null }) {
+/**
+ * Save the edited draft where the schedule lives, or move it to the machine that should keep it now. The draft goes out in the
+ * terms of the machine it is sent to; Runs on that reads the same as before stays as stored ("home" on fedora is fedora).
+ */
+async function saveTo(schedule: ListedSchedule, draft: ScheduleDraft) {
+  const m = machinesNow()
+  const project = projectOn(draft.project_id, schedule.holder, m, projectCopies())
+  if (!project) throw new Error(`${machineHub().set.displayName(schedule.holder)} doesn’t have this project. Add it there, or choose another project.`)
+  const sameMachine = JSON.stringify(draft.machine) === JSON.stringify(draftOf(schedule).machine)
+  const body = draftFor({ ...draft, machine: sameMachine ? schedule.machine : draft.machine }, project)
+  const home = homeFor(draft.machine, schedule.holder, m)
+  if (home === schedule.holder) return saveSchedule(schedule, body)
+  return moveSchedule(schedule, holderMachine(home, m), body)
+}
+
+export function ScheduleEditor({ schedule }: { schedule: ListedSchedule | null }) {
   const t = useTheme()
   const g = useGlass()
   const creating = useSchedules((s) => s.creating)
@@ -226,7 +245,7 @@ export function ScheduleEditor({ schedule }: { schedule: Schedule | null }) {
     setError('')
     try {
       const body = { ...draft, permission_mode: permission }
-      if (schedule) await saveSchedule(schedule.id, body)
+      if (schedule) await saveTo(schedule, body)
       else await createSchedule(body)
     } catch (e) {
       setError(problemLine(e, { action: schedule ? 'save the schedule' : 'create the schedule' }))
@@ -241,7 +260,30 @@ export function ScheduleEditor({ schedule }: { schedule: Schedule | null }) {
   const machineName = draft.machine.kind === 'fixed' ? (fixed?.name ?? draft.machine.name) : 'this computer'
   const projectName = projects.find((p) => p.id === draft.project_id)?.name
   const next = dirty || !schedule ? (preview?.times[0] ?? null) : (schedule.next_run_at ?? null)
-  const parts = timingError ? null : summaryParts({ draft, machine: machineName, projectName, next, creating: !schedule })
+  // The machine that will keep the timer once saved, named when it isn't the one that runs it.
+  const here = machinesNow()
+  const home = homeFor(draft.machine, schedule?.holder, here)
+  const runsOn = draft.machine.kind === 'home' ? '' : draft.machine.kind === 'fixed' ? (draft.machine.machine_id === here.localId ? '' : draft.machine.machine_id) : null
+  const keeper = runsOn === home ? undefined : home ? (machines.find((row) => row.machineId === home)?.name ?? home) : null
+  const parts = timingError ? null : summaryParts({ draft, machine: machineName, keeper, projectName, next, creating: !schedule })
+  // A schedule kept where the machine that runs it can't take over its timer: offer a move to the machine that runs it, or for
+  // "any computer" to one that stays on.
+  const alwaysOn = useAlwaysOn(keeper !== undefined && !dirty && !!schedule && !schedule.unavailable && draft.machine.kind === 'any')
+  const offer = schedule && !dirty ? moveOffer(schedule, here, (id) => !!machines.find((row) => row.machineId === id && !row.offline)) ?? (alwaysOn.includes(holderMachine(schedule.holder, here)) ? null : alwaysOn[0] ?? null) : null
+  const offerName = offer ? machines.find((row) => row.machineId === offer)?.name ?? offer : ''
+  const [moving, setMoving] = useState(false)
+  const move = async () => {
+    if (!schedule || !offer || moving) return
+    setMoving(true)
+    try {
+      await moveSchedule(schedule, offer)
+    } catch (e) {
+      setError(problemLine(e, { action: 'move the schedule' }))
+    } finally {
+      setMoving(false)
+    }
+  }
+  const holderName = schedule?.holder ? machines.find((row) => row.machineId === schedule.holder)?.name ?? 'its computer' : ''
   const lastFailed = schedule?.last_run?.outcome === 'failed' ? schedule.last_run : null
   const card = { ...settingsCardStyle(t, g), borderRadius: 13 }
 
@@ -259,6 +301,23 @@ export function ScheduleEditor({ schedule }: { schedule: Schedule | null }) {
         style={{ width: '100%', padding: 0, fontSize: 28, lineHeight: 34, fontWeight: 650, color: t.text, backgroundColor: 'transparent' }}
       />
       {schedule && parts && <div style={{ paddingTop: 16 }}><Summary parts={parts} prominent tone={!draft.enabled ? 'paused' : lastFailed ? 'failed' : 'on'} /></div>}
+      {schedule?.unavailable && (
+        <div style={{ paddingTop: 10 }}>
+          <ProblemRow testId="schedule-unavailable" tone="neutral" icon="offline" title={`${holderName} is offline`} body={`This schedule is kept on ${holderName}. You can change it when ${holderName} is back.`} />
+        </div>
+      )}
+      {offer && (
+        <div style={{ paddingTop: 10 }}>
+          <ProblemRow
+            testId="schedule-move-offer"
+            tone="info"
+            icon={N.laptop}
+            title={draft.machine.kind === 'any' ? `${offerName} stays on` : `Runs from ${schedule?.holder ? holderName : 'this computer'}`}
+            body={draft.machine.kind === 'any' ? `Move this schedule to ${offerName} so it runs while this computer sleeps.` : `Move it to ${offerName} so it runs even while ${schedule?.holder ? holderName : 'this computer'} sleeps.`}
+            primary={{ label: `Move to ${offerName}`, busy: moving, testId: 'schedule-move', onClick: () => void move() }}
+          />
+        </div>
+      )}
       {lastFailed && (
         <div style={{ paddingTop: 10 }}>
           {lastFailed.thread_id ? (
@@ -267,7 +326,7 @@ export function ScheduleEditor({ schedule }: { schedule: Schedule | null }) {
               tone="danger"
               title="The last run failed"
               body={lastFailed.reason ?? 'Open its thread to see why.'}
-              primary={{ label: 'Open thread', onClick: () => openThread(lastFailed.thread_id!, lastFailed.machine_id || undefined) }}
+              primary={{ label: 'Open thread', onClick: () => openThread(lastFailed.thread_id!, lastFailed.machine_id || schedule!.holder || undefined) }}
               secondary={{ label: 'Try again', onClick: () => void runScheduleNow(schedule!) }}
             />
           ) : (
@@ -381,7 +440,7 @@ export function ScheduleEditor({ schedule }: { schedule: Schedule | null }) {
       {(!schedule || dirty) && (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: schedule ? 'flex-start' : 'flex-end', gap: 10, paddingTop: 14 }}>
           {schedule && <Button testId="schedule-revert" variant="ghost" onClick={() => { setError(''); setDraft(draftOf(schedule)); setPreset(presetOf(schedule.timing)) }}>Discard changes</Button>}
-          <Button testId="schedule-save" variant="primary" size="lg" icon={schedule ? undefined : N.clock} busy={saving} disabled={!dirty || !!timingError} onClick={() => void save()}>
+          <Button testId="schedule-save" variant="primary" size="lg" icon={schedule ? undefined : N.clock} busy={saving} disabled={!dirty || !!timingError || !!schedule?.unavailable} onClick={() => void save()}>
             {schedule ? 'Save changes' : 'Create schedule'}
           </Button>
         </div>
@@ -798,14 +857,14 @@ function RunStrip({ runs }: { runs: ScheduleRun[] }) {
   )
 }
 
-function PastRuns({ schedule }: { schedule: Schedule }) {
+function PastRuns({ schedule }: { schedule: ListedSchedule }) {
   const t = useTheme()
   const [runs, setRuns] = useState<ScheduleRun[] | null>(null)
   const [error, setError] = useState('')
   // Every change to the schedule (a run started or finished) reads the runs again.
   useEffect(() => {
     let live = true
-    loadRuns(schedule.id)
+    loadRuns(schedule)
       .then((next) => { if (live) { setRuns(next); setError('') } })
       .catch((e) => { if (live) setError(problemLine(e, { action: 'load the past runs' })) })
     return () => { live = false }
@@ -830,7 +889,7 @@ function PastRuns({ schedule }: { schedule: Schedule }) {
               </Label>
             </div>
             {run.thread_id && (run.outcome === 'started' || run.outcome === 'failed') && (
-              <Button testId={`schedule-run-open-${run.id}`} variant="ghost" size="sm" onClick={() => openThread(run.thread_id!, run.machine_id || undefined)}>Open thread</Button>
+              <Button testId={`schedule-run-open-${run.id}`} variant="ghost" size="sm" onClick={() => openThread(run.thread_id!, run.machine_id || schedule.holder || undefined)}>Open thread</Button>
             )}
           </div>
         )

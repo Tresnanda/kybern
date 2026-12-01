@@ -292,6 +292,8 @@ expression: names
 - schedules.preview
 - peer.schedules.start
 - peer.schedules.report
+- schedules.move
+- peer.schedules.adopt
 - threads.fork_note
 - threads.fork_to_machine
 - peer.fork

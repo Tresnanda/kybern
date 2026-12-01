@@ -17,11 +17,13 @@ import type { ScheduleTiming } from '../../../../packages/kybern-client/src/type
 import { N } from '../nav/glyphs.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { ScheduleEditor } from './ScheduleEditor.tsx'
+import { listKey, listedProject } from './homes.ts'
 import {
   deleteSchedule,
   duplicateSchedule,
   newSchedule,
   openSchedule,
+  projectCopies,
   refreshSchedules,
   runScheduleNow,
   setScheduleEnabled,
@@ -64,8 +66,8 @@ export function SchedulesPage({ width }: { width?: number }) {
   return (
     <>
       <virtual-list testId="schedule-page" style={{ flexGrow: 1, minWidth: 0, minHeight: 0 }}>
-        <div key={schedule ? schedule.id : `new-${creating?.nonce}`} style={{ paddingLeft: gutter, paddingRight: gutter, paddingTop: 48, paddingBottom: 96 }}>
-          <ScheduleEditor key={schedule ? schedule.id : `new-${creating?.nonce}`} schedule={schedule} />
+        <div key={schedule ? listKey(schedule.holder, schedule.id) : `new-${creating?.nonce}`} style={{ paddingLeft: gutter, paddingRight: gutter, paddingTop: 48, paddingBottom: 96 }}>
+          <ScheduleEditor key={schedule ? listKey(schedule.holder, schedule.id) : `new-${creating?.nonce}`} schedule={schedule} />
         </div>
       </virtual-list>
       <DeleteSchedule />
@@ -121,7 +123,7 @@ export function SchedulesBar() {
       <Label color={t.text} size={13} lineHeight={19.5} weight={500} truncate>{creating ? 'New schedule' : schedule?.name ?? 'Schedules'}</Label>
       <div style={{ flexGrow: 1 }} />
       {creating && <Button testId="schedule-cancel" variant="ghost" onClick={() => setSchedules({ creating: null })}>Cancel</Button>}
-      {schedule && (
+      {schedule && !schedule.unavailable && (
         <>
           <Button testId="schedule-toggle" variant="ghost" onClick={() => void setScheduleEnabled(schedule, !schedule.enabled)}>{schedule.enabled ? 'Pause' : 'Resume'}</Button>
           <Button testId="schedule-run-now" busy={running} onClick={() => { setRunning(true); void runScheduleNow(schedule).finally(() => setRunning(false)) }}>Run now</Button>
@@ -132,9 +134,9 @@ export function SchedulesBar() {
               <Tip label="More" side="bottom"><div style={{ display: 'flex' }}><IconButton testId="schedule-more-button" icon={ICONS.ellipsis} label="More" glyph={16} onClick={() => {}} /></div></Tip>
             )}
           >
-            <MenuItem id="duplicate" testId="schedule-duplicate" icon={ICONS.copy} label="Duplicate" onSelect={() => void duplicateSchedule(schedule)} />
+            <MenuItem id="duplicate" testId="schedule-duplicate" icon={ICONS.copy} label="Duplicate" onSelect={() => void duplicateSchedule(schedule, listedProject(schedule.project_id, schedule.holder, projectCopies()))} />
             <MenuSeparator />
-            <MenuItem id="delete" testId="schedule-delete" icon={N.trash} label="Delete…" destructive onSelect={() => setSchedules({ deleting: schedule.id })} />
+            <MenuItem id="delete" testId="schedule-delete" icon={N.trash} label="Delete…" destructive onSelect={() => setSchedules({ deleting: listKey(schedule.holder, schedule.id) })} />
           </Menu>
         </>
       )}
@@ -158,7 +160,7 @@ function DeleteSchedule() {
       </AlertDialogHeader>
       <AlertDialogFooter>
         <AlertDialogClose variant="outline" testId="delete-schedule-cancel">Cancel</AlertDialogClose>
-        <AlertDialogClose variant="destructive" testId="delete-schedule-confirm" onClick={() => { void deleteSchedule(schedule.id); openSchedule(null) }}>Delete schedule</AlertDialogClose>
+        <AlertDialogClose variant="destructive" testId="delete-schedule-confirm" onClick={() => { void deleteSchedule(listKey(schedule.holder, schedule.id)); openSchedule(null) }}>Delete schedule</AlertDialogClose>
       </AlertDialogFooter>
     </AlertDialog>
   )
