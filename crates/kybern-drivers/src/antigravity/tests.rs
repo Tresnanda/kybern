@@ -1040,6 +1040,44 @@ printf '%s\n\n' '{"event":"result","result":{"conversation_id":"conv-1","status"
     }
 
     #[tokio::test]
+    async fn each_account_lists_its_own_models() {
+        let root = tempfile::tempdir().unwrap();
+        let binary = root.path().join("agy");
+        kybern_protocol::process::write_executable(
+            &binary,
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 1.4.12; exit 0; fi\necho 'Fetching available models...'\n\
+             if [ -e \"$HOME/fewer\" ]; then printf 'gemini-4-hydrogen-high\\tGemini 4 Hydrogen (High)\\ngemini-4-hydrogen-low\\tGemini 4 Hydrogen (Low)\\n'; \
+             else printf 'gemini-4-neon-high\\tGemini 4 Neon (High)\\ngemini-4-neon-low\\tGemini 4 Neon (Low)\\ngemini-4-hydrogen-high\\tGemini 4 Hydrogen (High)\\ngemini-4-hydrogen-low\\tGemini 4 Hydrogen (Low)\\n'; fi\n",
+        )
+        .unwrap();
+        let (machine, named) = (root.path().join("machine"), root.path().join("named"));
+        std::fs::create_dir_all(&machine).unwrap();
+        std::fs::create_dir_all(&named).unwrap();
+        std::fs::write(named.join("fewer"), "").unwrap();
+        let context = |env: (&str, &Path)| ProbeContext {
+            binary: Some(binary.clone()),
+            env: BTreeMap::from([(env.0.to_string(), env.1.display().to_string())]),
+            ..Default::default()
+        };
+        let (own, account) = (context(("HOME", &machine)), context((account::HOME_ENV, &named)));
+        let names = |status: ProviderStatus| status.models.into_iter().map(|model| model.display_name).collect::<Vec<_>>();
+        let catalog = root.path().join("models.json");
+        let driver = AntigravityDriver::with_catalog_file(catalog.clone());
+        // Read one after the other, within the cache's lifetime, neither list leaks into the other.
+        assert_eq!(names(driver.probe_with_context(&own).await), ["Gemini 4 Neon", "Gemini 4 Hydrogen"]);
+        assert_eq!(names(driver.probe_with_context(&account).await), ["Gemini 4 Hydrogen"]);
+        assert_eq!(names(driver.probe_with_context(&own).await), ["Gemini 4 Neon", "Gemini 4 Hydrogen"]);
+        // Only the machine's own login is saved for a restart.
+        let saved: Vec<ProviderModel> = serde_json::from_slice(&std::fs::read(&catalog).unwrap()).unwrap();
+        assert_eq!(saved.len(), 2);
+        // A failing read keeps that account's own last list.
+        kybern_protocol::process::write_executable(&binary, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 1.4.12; exit 0; fi\nexit 1\n")
+            .unwrap();
+        assert_eq!(names(driver.probe_fresh_with_context(&account).await), ["Gemini 4 Hydrogen"]);
+        assert_eq!(names(driver.probe_fresh_with_context(&own).await), ["Gemini 4 Neon", "Gemini 4 Hydrogen"]);
+    }
+
+    #[tokio::test]
     async fn one_shot_answers_from_the_result_in_plan_mode() {
         let root = tempfile::tempdir().unwrap();
         let reply = REPLY.replace("\"hi\"", "\"A short title\"");

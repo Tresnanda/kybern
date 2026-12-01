@@ -34,7 +34,7 @@ pub use usage::{
     parse_quota_summary, plan_name, read_account_usage, to_limits,
 };
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
@@ -131,7 +131,11 @@ fn account_needs_acp_problem(state: Acp) -> Problem {
 
 #[derive(Default)]
 pub struct AntigravityDriver {
-    models: std::sync::Mutex<Option<CachedModels>>,
+    /// The last good `agy models` of each login. Each account has its own list: Google can offer
+    /// one account fewer models than another, and a list shared between them made both pickers
+    /// switch between the two lists.
+    models: std::sync::Mutex<HashMap<ModelsKey, CachedModels>>,
+    /// The machine's own login's list, kept across restarts. Named accounts aren't saved here.
     catalog_file: Option<PathBuf>,
     /// Whether the installed `agy` takes ACP, as last checked.
     acp_check: std::sync::Mutex<Option<AcpCheck>>,
@@ -190,8 +194,21 @@ fn forced_print(value: Option<&String>) -> bool {
     value.is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
 }
 
-struct CachedModels {
+/// Whose model list: the `agy` that read it and the named account's home (`None` for the
+/// machine's own login).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ModelsKey {
     binary: PathBuf,
+    account: Option<PathBuf>,
+}
+
+impl ModelsKey {
+    fn new(binary: &Path, env: &BTreeMap<String, String>) -> Self {
+        Self { binary: binary.to_path_buf(), account: account::account_home(env) }
+    }
+}
+
+struct CachedModels {
     at: Instant,
     models: Vec<ProviderModel>,
 }
@@ -242,26 +259,29 @@ impl AntigravityDriver {
         self.record(Acp::Failed);
     }
 
-    fn cached(&self, binary: &Path, max_age: Duration) -> Option<Vec<ProviderModel>> {
-        let guard = self.models.lock().unwrap_or_else(|error| error.into_inner());
-        guard.as_ref().filter(|cache| cache.binary == binary && cache.at.elapsed() < max_age).map(|cache| cache.models.clone())
+    fn lock_models(&self) -> std::sync::MutexGuard<'_, HashMap<ModelsKey, CachedModels>> {
+        self.models.lock().unwrap_or_else(|error| error.into_inner())
     }
 
-    fn last_good(&self, binary: &Path) -> Vec<ProviderModel> {
-        let remembered = self.models.lock().unwrap_or_else(|error| error.into_inner());
-        if let Some(cache) = remembered.as_ref().filter(|cache| cache.binary == binary) {
+    fn cached(&self, key: &ModelsKey, max_age: Duration) -> Option<Vec<ProviderModel>> {
+        self.lock_models().get(key).filter(|cache| cache.at.elapsed() < max_age).map(|cache| cache.models.clone())
+    }
+
+    fn last_good(&self, key: &ModelsKey) -> Vec<ProviderModel> {
+        if let Some(cache) = self.lock_models().get(key) {
             return cache.models.clone();
         }
-        drop(remembered);
         self.catalog_file
             .as_ref()
+            .filter(|_| key.account.is_none())
             .and_then(|file| std::fs::read(file).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default()
     }
 
     async fn models(&self, binary: &Path, context: &ProbeContext, fresh: bool) -> Vec<ProviderModel> {
-        if !fresh && let Some(models) = self.cached(binary, MODELS_TTL) {
+        let key = ModelsKey::new(binary, &context.env);
+        if !fresh && let Some(models) = self.cached(&key, MODELS_TTL) {
             return models;
         }
         let mut command = Command::new(binary).no_window();
@@ -274,19 +294,18 @@ impl AntigravityDriver {
         let output = match tokio::time::timeout(MODELS_TIMEOUT, crate::process_tree::output(&mut command)).await {
             Ok(Ok(output)) if output.status.success() => output,
             // Signed out, offline or slow: keep whatever the last good read had.
-            _ => return self.last_good(binary),
+            _ => return self.last_good(&key),
         };
         let models = parse_models(&String::from_utf8_lossy(&output.stdout));
         if models.is_empty() {
-            return self.last_good(binary);
+            return self.last_good(&key);
         }
-        if let Some(file) = &self.catalog_file
+        if let Some(file) = self.catalog_file.as_ref().filter(|_| key.account.is_none())
             && let Ok(bytes) = serde_json::to_vec(&models)
         {
             let _ = std::fs::write(file, bytes);
         }
-        *self.models.lock().unwrap_or_else(|error| error.into_inner()) =
-            Some(CachedModels { binary: binary.to_path_buf(), at: Instant::now(), models: models.clone() });
+        self.lock_models().insert(key, CachedModels { at: Instant::now(), models: models.clone() });
         models
     }
 
@@ -631,9 +650,10 @@ impl AntigravityDriver {
         let model = config.model.filter(|model| valid_model(model));
         let effort = config.effort.filter(|effort| EFFORTS.contains(&effort.as_str()));
         let state = State { conversation: config.resume_session_id, model, effort, guide, turn: None, closed: false, next_turn: 0 };
+        let families = tier_families(&self.last_good(&ModelsKey::new(&binary, &env)));
         let session = Session {
             state: Arc::new(Mutex::new(state)),
-            run: Arc::new(Run { families: tier_families(&self.last_good(&binary)), binary, cwd: config.cwd, env, home, scratch, tx }),
+            run: Arc::new(Run { families, binary, cwd: config.cwd, env, home, scratch, tx }),
         };
         Ok(SpawnedSession { session: Box::new(session), events })
     }
