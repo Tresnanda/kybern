@@ -4399,7 +4399,7 @@ export interface GroupMemberWork {
   commit?: string | null;
 }
 /** What a group project's thread carries to another machine: the receiver needs a group of exactly `repos`. */
-export interface GroupWork { repos: GroupRepo[]; members: GroupMemberWork[] }
+export interface GroupWork { repos: GroupRepo[]; members: GroupMemberWork[]; lineage?: string | null }
 
 /** What `projects.repo_identity` stores: a single project has `repo`; a group also has `repos`. */
 export interface ProjectRepoIdentity {

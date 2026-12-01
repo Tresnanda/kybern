@@ -1937,3 +1937,8 @@ Lamport ordering (the preference files' shape, with a digest round so equal sets
   the group folder's own repository (`.`) is never added.
 - Groups that already differed before both machines ran this version are different lineages; one Add to
   machine (provisioning) brings them together.
+- **The lineage is the group's identity across machines.** A request for a group on another machine
+  (`peer.delegate`, `peer.fork`, `peer.move.prepare` in `GroupWork.lineage`; `peer.schedules.start` in
+  `group`, `schedules.group.v1`) carries the sender's lineage, and the target takes its group in that
+  lineage even while their repositories differ for a moment; without one, the group of exactly the same
+  repositories.

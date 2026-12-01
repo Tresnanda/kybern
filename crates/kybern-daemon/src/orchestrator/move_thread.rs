@@ -943,7 +943,9 @@ impl Orchestrator {
                 let (candidate, matched) = self.group_target(work, params.project.as_deref(), &hub_name).await?;
                 (candidate.project, Some(matched))
             }
-            None => (self.match_project(&params.repo, params.project.as_deref(), &hub_name).await?, None),
+            None => {
+                (self.match_project(&params.repo, params.project.as_deref(), &hub_name, super::group_transfer::MatchFor::Work).await?, None)
+            }
         };
         if let Some(slot) = self.move_slot_live(operation)
             && slot.state == PeerMoveState::Committed

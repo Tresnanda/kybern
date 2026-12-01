@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{PermissionMode, ProjectId, ProviderInstance, ThreadId};
-use crate::network::RepoIdentity;
+use crate::network::{GroupMatch, RepoIdentity};
 
 pub type ScheduleId = uuid::Uuid;
 pub type ScheduleRunId = uuid::Uuid;
@@ -304,6 +304,10 @@ pub struct PeerSchedulesStartParams {
     #[serde(default)]
     pub project_name: String,
     pub launch: ScheduleLaunch,
+    /// Set for a group project (to targets listing `schedules.group.v1`): the run starts in the target's copy of
+    /// this group rather than in a checkout of `repo`, which is then the group's primary member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<GroupMatch>,
 }
 
 /// One run as the machine that starts it needs it.
