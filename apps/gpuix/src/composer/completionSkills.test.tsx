@@ -97,9 +97,9 @@ const skill = (name: string, description = ''): SkillInfo => ({ name, descriptio
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0)) }
 let api: { text: string; setText: (text: string) => void; onKey: (key: string, shift: boolean) => boolean } | null = null
 
-function Probe({ initial, machine, instance = 'default', commands = [] }: { initial: string; machine?: { id: string; projectId?: string }; instance?: string; commands?: any[] }) {
+function Probe({ initial, machine, instance = 'default', commands = [], projectId = 'row-1' }: { initial: string; machine?: { id: string; projectId?: string }; instance?: string; commands?: any[]; projectId?: string | null }) {
   const [text, setText] = useState(initial)
-  const completion = useCompletion({ draftKey: `skills:${initial}:${machine?.id}`, text, setText, attachments: [], commands, projectId: 'row-1', ...(machine ? { machine } : {}), provider: { kind: 'claude-code', instance } })
+  const completion = useCompletion({ draftKey: `skills:${initial}:${machine?.id}:${projectId}`, text, setText, attachments: [], commands, ...(projectId ? { projectId } : {}), ...(machine ? { machine } : {}), provider: { kind: 'claude-code', instance } })
   api = { text, setText, onKey: completion.onKey }
   return <div testId="probe">{completion.menu(600)}</div>
 }
@@ -121,6 +121,27 @@ test('a new chat whose machine chip names another machine lists that machine\'s 
   h.render(<Probe initial="/gri" machine={{ id: 'mac' }} />)
   expect(listed.at(-1)).toEqual({ machine: undefined, project_id: 'row-1', instance: 'default' })
   expect(h.rows()[0]).toContain('Hairline Create')
+  h.root.unmount()
+})
+
+// A free chat has no project; its machine lists the agent's own and plugin skills under the free-chat id.
+test('a new free chat lists its machine\'s skills under the free-chat project id, on the machine the chip names', async () => {
+  const FREE = '00000000-0000-0000-0000-000000000001'
+  catalogs.set(`local:${FREE}`, [skill('interfaces:better-ui', 'Polish surfaces')])
+  catalogs.set(`fedora:${FREE}`, [skill('interfaces:better-layout', 'Group and align')])
+  const h = harness()
+  // The chip on the machine the user is at.
+  h.render(<Probe initial="/inter" machine={{ id: 'mac' }} projectId={null} />)
+  await settle()
+  h.render(<Probe initial="/inter" machine={{ id: 'mac' }} projectId={null} />)
+  expect(listed.at(-1)).toEqual({ machine: undefined, project_id: FREE, instance: 'default' })
+  expect(h.rows()[0]).toContain('Interfaces: Better Ui')
+  // The chip on another machine: its own client is asked.
+  h.render(<Probe initial="/inter" machine={{ id: 'fedora' }} projectId={null} />)
+  await settle()
+  h.render(<Probe initial="/inter" machine={{ id: 'fedora' }} projectId={null} />)
+  expect(listed.at(-1)).toEqual({ machine: 'fedora', project_id: FREE, instance: 'default' })
+  expect(h.rows()[0]).toContain('Interfaces: Better Layout')
   h.root.unmount()
 })
 

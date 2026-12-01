@@ -261,6 +261,17 @@ async fn skills_list_adds_other_agents_homes_only_when_asked() {
     let all = list(true).await;
     let tagged: Vec<_> = all.iter().filter(|skill| skill.home.is_some()).map(|skill| (skill.name.as_str(), skill.home.unwrap())).collect();
     assert_eq!(tagged, [("from-claude", kybern_protocol::SkillHome::Claude), ("shared", kybern_protocol::SkillHome::Agents)]);
+    // A new free chat on a machine that has never had one: its project is made on first use, and the same skills list.
+    let free = client
+        .call::<SkillsList>(SkillsListParams {
+            project_id: FREE_CHAT_PROJECT_ID,
+            provider: ProviderKind::Pi,
+            instance: None,
+            include_other_agents: true,
+        })
+        .await
+        .unwrap();
+    assert!(free.skills.iter().any(|skill| skill.name == "from-claude"));
 }
 
 // Successful cleanup requires the lsof or /proc process-ownership backend.
