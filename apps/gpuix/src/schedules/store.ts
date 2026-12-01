@@ -2,6 +2,9 @@
 // machine that keeps it (`homes.ts`): this computer's, or another machine's in the network. The list is every reachable
 // machine's schedules together, each machine's last list kept for when it is away.
 import { useEffect, useSyncExternalStore } from 'react'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { configDir } from '../environments/registry.ts'
 import type {
   KybernClient,
 } from '../../../../packages/kybern-client/src/client.ts'
@@ -67,8 +70,28 @@ export function useSchedules<T>(selector: (s: State) => T) {
   )
 }
 
-/** Each machine's last list: `''` is this computer. Kept while the app runs, so a machine that went away still shows its rows. */
+/** Each machine's last list: `''` is this computer. The other machines' lists are saved, so a machine that is away when the app
+ * starts still shows its rows, marked unavailable. */
 const lists: Record<Holder, MachineList> = {}
+const cacheFile = () => path.join(configDir(), 'schedules-cache.json')
+let cacheLoaded = false
+function loadCache() {
+  if (cacheLoaded) return
+  cacheLoaded = true
+  try {
+    const saved = JSON.parse(readFileSync(cacheFile(), 'utf8')) as Record<string, Schedule[]>
+    for (const [holder, schedules] of Object.entries(saved)) if (holder && Array.isArray(schedules) && !lists[holder]) lists[holder] = { schedules, offline: true }
+  } catch {}
+}
+function saveCache() {
+  try {
+    const out = Object.fromEntries(Object.entries(lists).filter(([holder]) => holder).map(([holder, list]) => [holder, list.schedules]))
+    mkdirSync(configDir(), { recursive: true })
+    const file = cacheFile()
+    writeFileSync(`${file}.tmp`, JSON.stringify(out))
+    renameSync(`${file}.tmp`, file)
+  } catch {}
+}
 function publish(patch: Partial<State> = {}) {
   setSchedules({ schedules: mergeLists(lists), ...patch })
 }
@@ -141,7 +164,10 @@ async function readList(holder: Holder, token: number): Promise<void> {
     if (token !== generation) return
     lists[holder] = { schedules: result.schedules, offline: false }
     if (!holder) publish({ timeZone: result.time_zone, loaded: true, error: null })
-    else publish()
+    else {
+      saveCache()
+      publish()
+    }
   } catch (error) {
     if (token !== generation) return
     if (!holder) return publish({ loaded: true, error: failure('load the schedules', error) })
@@ -171,10 +197,9 @@ export function useSchedulesFeed() {
           const gone = listKey(holder, event.deleted_id)
           publish({ openId: state.openId === gone ? null : state.openId })
         }
-        if (event.schedule) {
-          putIn(holder, event.schedule)
-          publish()
-        }
+        if (event.schedule) putIn(holder, event.schedule)
+        if (holder) saveCache()
+        publish()
       }))
     const local = getClient()
     if (local) listen('', local)
@@ -184,8 +209,13 @@ export function useSchedulesFeed() {
       } catch {}
     }
     // A machine that left the network takes its rows with it.
+    loadCache()
     const members = new Set(remoteHolders())
-    for (const holder of Object.keys(lists)) if (holder && !members.has(holder)) delete lists[holder]
+    // Only once the machines are known: at startup the list of members may not have loaded yet.
+    if (machineHub().localMachineId) {
+      for (const holder of Object.keys(lists)) if (holder && !members.has(holder)) delete lists[holder]
+      saveCache()
+    }
     for (const holder of members) if (!machines.find((m) => m.machineId === holder && !m.offline) && lists[holder]) lists[holder] = { ...lists[holder]!, offline: true }
     void refreshSchedules()
     return () => {
@@ -214,24 +244,30 @@ export async function createSchedule(draft: ScheduleDraft): Promise<ListedSchedu
 
 /** Save changes where the schedule lives. */
 export async function saveSchedule(listed: ListedSchedule, draft: ScheduleDraft): Promise<ListedSchedule> {
+  const open = state.openId === listKey(listed.holder, listed.id)
   const schedule = await holderClient(listed.holder).call('schedules.update', { id: listed.id, draft })
-  return settle(listed, schedule)
+  return settle(listed, schedule, open)
 }
 
 /** Move to `machineId` (this computer's id for here), with `draft`'s changes. */
 export async function moveSchedule(listed: ListedSchedule, machineId: string, draft?: ScheduleDraft): Promise<ListedSchedule> {
+  const open = state.openId === listKey(listed.holder, listed.id)
   const schedule = await holderClient(listed.holder).call('schedules.move', { id: listed.id, machine_id: machineId, ...(draft ? { draft } : {}) })
-  return settle(listed, schedule)
+  return settle(listed, schedule, open)
 }
 
-/** Record where a saved schedule lives now: the same machine, or another one it moved to. */
-function settle(before: ListedSchedule, schedule: Schedule): ListedSchedule {
+/**
+ * Record where a saved schedule lives now: the same machine, or another one it moved to. `open`: it was open when the save
+ * started, so it stays open on its new machine (the old copy's delete notice may have closed it meanwhile).
+ */
+function settle(before: ListedSchedule, schedule: Schedule, open: boolean): ListedSchedule {
   const fromHolder = before.holder
   const holder = schedule.home_machine_id ? holderOf(schedule) : fromHolder
   if (holder !== fromHolder) dropFrom(fromHolder, before.id)
   putIn(holder, schedule)
   const key = listKey(holder, schedule.id)
-  publish(state.openId === listKey(fromHolder, before.id) ? { openId: key } : {})
+  const still = state.openId === null || state.openId === listKey(fromHolder, before.id)
+  publish(open && still && !state.creating ? { openId: key } : {})
   return { ...schedule, holder }
 }
 

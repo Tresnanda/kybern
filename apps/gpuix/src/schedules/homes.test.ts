@@ -21,7 +21,7 @@ describe('the list', () => {
     expect(merged.here).toMatchObject({ holder: '' })
     expect(merged.here!.unavailable).toBeUndefined()
     expect(merged['fedora/review']).toMatchObject({ holder: 'fedora', unavailable: true })
-    expect(listLine(merged['fedora/review']!, { away: 'fedora' })).toEqual({ text: 'Unavailable while fedora is offline', tone: 'muted' })
+    expect(listLine(merged['fedora/review']!, { away: 'fedora' })).toEqual({ text: 'fedora is offline', tone: 'muted' })
   })
   test('the same id on two machines (a move that got no answer) is two rows', () => {
     expect(Object.keys(mergeLists({ '': { schedules: [schedule('s')], offline: false }, fedora: { schedules: [schedule('s')], offline: false } }))).toHaveLength(2)

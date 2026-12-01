@@ -135,7 +135,8 @@ async function saveTo(schedule: ListedSchedule, draft: ScheduleDraft) {
   if (!project) throw new Error(`${machineHub().set.displayName(schedule.holder)} doesn’t have this project. Add it there, or choose another project.`)
   const sameMachine = JSON.stringify(draft.machine) === JSON.stringify(draftOf(schedule).machine)
   const body = draftFor({ ...draft, machine: sameMachine ? schedule.machine : draft.machine }, project)
-  const home = homeFor(draft.machine, schedule.holder, m)
+  // Only a change of Runs on moves it; a schedule made before moves with its Move button, never silently on another edit.
+  const home = sameMachine ? schedule.holder : homeFor(draft.machine, schedule.holder, m)
   if (home === schedule.holder) return saveSchedule(schedule, body)
   return moveSchedule(schedule, holderMachine(home, m), body)
 }
@@ -262,7 +263,8 @@ export function ScheduleEditor({ schedule }: { schedule: ListedSchedule | null }
   const next = dirty || !schedule ? (preview?.times[0] ?? null) : (schedule.next_run_at ?? null)
   // The machine that will keep the timer once saved, named when it isn't the one that runs it.
   const here = machinesNow()
-  const home = homeFor(draft.machine, schedule?.holder, here)
+  const machineChanged = !schedule || JSON.stringify(draft.machine) !== JSON.stringify(draftOf(schedule).machine)
+  const home = schedule && !machineChanged ? schedule.holder : homeFor(draft.machine, schedule?.holder, here)
   const runsOn = draft.machine.kind === 'home' ? '' : draft.machine.kind === 'fixed' ? (draft.machine.machine_id === here.localId ? '' : draft.machine.machine_id) : null
   const keeper = runsOn === home ? undefined : home ? (machines.find((row) => row.machineId === home)?.name ?? home) : null
   const parts = timingError ? null : summaryParts({ draft, machine: machineName, keeper, projectName, next, creating: !schedule })
@@ -312,8 +314,8 @@ export function ScheduleEditor({ schedule }: { schedule: ListedSchedule | null }
             testId="schedule-move-offer"
             tone="info"
             icon={N.laptop}
-            title={draft.machine.kind === 'any' ? `${offerName} stays on` : `Runs from ${schedule?.holder ? holderName : 'this computer'}`}
-            body={draft.machine.kind === 'any' ? `Move this schedule to ${offerName} so it runs while this computer sleeps.` : `Move it to ${offerName} so it runs even while ${schedule?.holder ? holderName : 'this computer'} sleeps.`}
+            title={draft.machine.kind === 'any' ? `${offerName} stays on` : `Let ${offerName} keep the timer`}
+            body={`Then it runs even while ${schedule?.holder ? holderName : 'this computer'} sleeps.`}
             primary={{ label: `Move to ${offerName}`, busy: moving, testId: 'schedule-move', onClick: () => void move() }}
           />
         </div>

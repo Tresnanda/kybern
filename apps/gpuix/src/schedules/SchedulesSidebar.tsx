@@ -54,7 +54,9 @@ export function SchedulesSidebar() {
           const key = listKey(listed.holder, listed.id)
           const holder = listed.holder ? machines.find((row) => row.machineId === listed.holder) : undefined
           // Runs on as this window says it: a schedule fedora keeps for itself runs on fedora.
-          const schedule = listed.holder ? { ...listed, machine: viewMachine(listed.machine, listed.holder, here, (id) => machines.find((row) => row.machineId === id)?.name) } : listed
+          // The badge already names the machine that keeps it, so a schedule that runs there doesn't say it again.
+          const view = listed.holder ? viewMachine(listed.machine, listed.holder, here, (id) => machines.find((row) => row.machineId === id)?.name) : listed.machine
+          const schedule = { ...listed, machine: view.kind === 'fixed' && view.machine_id === listed.holder ? { kind: 'home' as const } : view }
           const projectId = listedProject(listed.project_id, listed.holder, copies)
           const project = projectId === NO_PROJECT ? undefined : projects.find((p) => p.id === projectId)
           const selected = key === openId && !creating
