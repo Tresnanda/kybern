@@ -2211,7 +2211,11 @@ fn isolate_child_frame(
             }
             match message {
                 FrameMessage::Navigation(url) => event("navigation", json!({"url": url})),
-                FrameMessage::Escape => release_focus(doc),
+                FrameMessage::Escape => {
+                    release_focus(doc);
+                    // The owner may close its own overlay with it (the video viewer); fullscreen's own Escape never gets here.
+                    event("escape", json!({}));
+                }
                 FrameMessage::Body(body) => event("frameMessage", json!({"data": body})),
             }
         });

@@ -23,6 +23,7 @@ static void emit(NSDictionary *event) {
   if (wake && signalJS) signalJS();
 }
 static BOOL releaseFocus(NSWindow *window);
+static void escapeFromWeb(NSWindow *window);
 @interface KybernWebClip : NSView
 @property NSArray<NSBezierPath *> *blocked;
 @end
@@ -40,7 +41,7 @@ static BOOL releaseFocus(NSWindow *window);
 // no default action (a field, a modal dialog or fullscreen closing). An unhandled Escape arrives as cancelOperation:
 // and gives the keyboard to GPUI. It ends here, so GPUI never sees it (it would close a menu or cancel a turn awaiting
 // approval). Other plain keys end here silently, as in Safari, instead of NSBeep; ⌘ keys continue up the chain.
-- (void)cancelOperation:(id)sender { releaseFocus(self.window); }
+- (void)cancelOperation:(id)sender { escapeFromWeb(self.window); }
 - (void)keyDown:(NSEvent *)event {
   if (event.modifierFlags & NSEventModifierFlagCommand) [super keyDown:event];
 }
@@ -255,6 +256,13 @@ static WKWebView *focusedWeb(NSWindow *window) {
   for (KybernWebHost *host in hosts.allValues) if (host.web && [(NSView *)responder isDescendantOf:host.web]) return host.web;
   return nil;
 }
+// An Escape the page left alone: the keyboard goes back to GPUI and the owner hears of it, so the video viewer closes on
+// this one press. Fullscreen's own Escape never arrives here: WebKit leaves fullscreen first.
+static void escapeFromWeb(NSWindow *window) {
+  WKWebView *web = focusedWeb(window);
+  if (!releaseFocus(window)) return;
+  for (KybernWebHost *host in hosts.allValues) if (host.web == web) emit(@{@"id":host.identifier,@"generation":host.generation,@"type":@"escape"});
+}
 // ---- The wheel over a visual ----
 // A visual's frame fits its page, which never scrolls itself, so the wheel over it scrolls the chat: GPUI's view gets
 // the event itself (phases and momentum intact, no relay). Only a gesture that starts over one of the page's own scroll
@@ -389,6 +397,8 @@ void kybern_web_command(const char *json) {
       WKWebViewConfiguration *config = [WKWebViewConfiguration new]; config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
       [config setURLSchemeHandler:host forURLScheme:@"tauri"];
       config.preferences.javaScriptCanOpenWindowsAutomatically = NO;
+      // Element fullscreen (a video's full-screen button, a Preview page's own): off by default in WKWebView (macOS 12.3+).
+      if (@available(macOS 12.3, *)) config.preferences.elementFullscreenEnabled = YES;
       [config.userContentController addScriptMessageHandler:host name:@"kybern"];
       WKContentWorld *world = [WKContentWorld worldWithName:@"KybernPreview"];
       [config.userContentController addScriptMessageHandler:host contentWorld:world name:@"kybernFrame"];

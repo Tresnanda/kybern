@@ -161,6 +161,8 @@ export function VideoViewer({ threadId, path, label, onClose, finalFocus }: { th
   focus.current = finalFocus
   useLayoutEffect(() => () => { queueMicrotask(() => { try { focus.current?.() } catch { /* Window closed. */ } }) }, [])
   const place = useRef<() => void>(() => {})
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
 
   // The ticket, the page and the web view live exactly as long as the viewer.
   useEffect(() => {
@@ -180,6 +182,8 @@ export function VideoViewer({ threadId, path, label, onClose, finalFocus }: { th
         if (event.id !== id || (event.generation !== undefined && event.generation !== generation)) return
         if (event.type === 'created') webDocumentEnter(id, webHost.present)
         if (event.type === 'created' || event.type === 'loaded') place.current()
+        // An Escape the page left alone (not fullscreen's own) while it held the keyboard: one press closes the viewer.
+        if (event.type === 'escape' && !kitOverlayOpen()) closeRef.current()
         if (event.type === 'message' && event.data?.kind === 'loaded') webHost.post(id, playerScript(player))
         if (event.type === 'failed' || event.type === 'terminated') setError('The video stopped. Close it and open it again.')
       })
