@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.28.4
+
+<!-- kybern-release-title: Videos play in threads, and lists stop jumping -->
+<!-- kybern-release-summary: Videos an agent attaches play inside Kybern, pinch zooms photos, lists stay where you click, and the composer never opens a link hidden under it. -->
+
+- **Videos play in threads.** When an agent attaches an MP4, WebM or MOV video, the thread shows a video card. On a Mac or Windows PC it plays inside Kybern with sound, can go full screen, and one Escape closes it; on Linux it opens in your video player. The phone app shows it as a file link.
+- **Pinch to zoom photos.** Pinch on a trackpad to zoom a photo from a thread; Ctrl or ⌘ with the scroll wheel works as before. AVIF photos zoom too.
+- **Lists stay where you click.** Clicking a pull request, an issue, a setting or a menu no longer scrolls the page. A row already on screen stays put, and the arrow keys scroll only as far as the next row.
+- **The composer keeps its clicks.** Clicking the message box no longer opens a link in the thread underneath it.
+- **Show in Kybern Explorer works for more files.** It opens folders the Explorer normally hides, like `dist`, ignores capitalisation on Windows and macOS, and in a thread that works in a worktree, the Explorer shows that worktree.
+- **Show in Explorer opens a window on Windows.** The folder window used to open hidden.
+- **Adding a folder on Windows no longer shows "Uncaught runtime errors".** An unexpected error now shows a notice with Report a problem, and the window keeps working.
+- **Settings → Agent providers opens again** when an Antigravity account has no saved key.
+- Preview pages can go full screen, like in a browser.
+
 ## 0.28.3
 
 <!-- kybern-release-title: Antigravity lists the right models for each account -->
