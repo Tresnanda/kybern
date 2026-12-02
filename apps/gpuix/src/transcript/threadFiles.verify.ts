@@ -14,7 +14,7 @@ mock.module('../shell/environment.ts', () => ({ activeEnvironment: () => ({ loca
 mock.module('../platform/os.ts', () => ({ downloadsDir: () => root, openTarget: async (target: string) => { actions.push(target) }, revealPath: async (target: string) => { actions.push(target) } }))
 mock.module('../shell/toasts.tsx', () => ({ toast: Object.assign((text: string) => notices.push(text), { dismiss: () => {} }) }))
 mock.module('../problems/toast.ts', () => ({ toastProblem: (error: unknown) => failures.push(error) }))
-mock.module('../dock/explorerSelection.ts', () => ({ showFileInExplorer: () => {} }))
+mock.module('../dock/explorerSelection.ts', () => ({ showFileInExplorer: () => {}, canShowFileInExplorer: () => true }))
 const { actOnThreadFile, threadFilesAreLocal } = await import('./threadFiles.ts')
 try {
   assert.equal(threadFilesAreLocal('local'), true)

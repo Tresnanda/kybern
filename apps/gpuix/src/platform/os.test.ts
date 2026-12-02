@@ -86,14 +86,14 @@ test('open and reveal pick the platform tool', () => {
   // Windows never goes through cmd.exe, so `&` stays part of the address.
   expect(openCommands('https://a.dev/?x=1&y=2', win)).toEqual([{ command: 'rundll32.exe', args: ['url.dll,FileProtocolHandler', 'https://a.dev/?x=1&y=2'] }])
   // A file opens through Explorer, not the URL handler.
-  expect(openCommands('C:/Users/ada/notes.md', win)).toEqual([{ command: 'explorer.exe', args: ['C:\\Users\\ada\\notes.md'] }])
+  expect(openCommands('C:/Users/ada/notes.md', win)).toEqual([{ command: 'explorer.exe', args: ['C:\\Users\\ada\\notes.md'], window: true }])
   expect(openCommands('/tmp/a b.md', linux).map(c => c.command)).toEqual(['xdg-open', 'gio'])
   expect(openManyCommands(['/a', '/b'], mac)).toEqual([[{ command: 'open', args: ['/a', '/b'] }]])
   expect(openManyCommands(['/a', '/b'], linux)).toHaveLength(2)
   expect(revealCommands('/Users/ada/a b.txt', mac)).toEqual([{ command: 'open', args: ['-R', '/Users/ada/a b.txt'] }])
-  expect(revealCommands('C:/Users/ada/a b.txt', win)).toEqual([{ command: 'explorer.exe', args: ['/select,"C:\\Users\\ada\\a b.txt"'], verbatim: true }])
+  expect(revealCommands('C:/Users/ada/a b.txt', win)).toEqual([{ command: 'explorer.exe', args: ['/select,"C:\\Users\\ada\\a b.txt"'], verbatim: true, window: true }])
   // S7: a comma ends Explorer's `/select,` argument unless the path is quoted, and the quotes must reach it as written.
-  expect(revealCommands('C:\\Users\\ada\\a, b\\c,d.txt', win)).toEqual([{ command: 'explorer.exe', args: ['/select,"C:\\Users\\ada\\a, b\\c,d.txt"'], verbatim: true }])
+  expect(revealCommands('C:\\Users\\ada\\a, b\\c,d.txt', win)).toEqual([{ command: 'explorer.exe', args: ['/select,"C:\\Users\\ada\\a, b\\c,d.txt"'], verbatim: true, window: true }])
   const reveal = revealCommands('/home/ada/My Files/#1.txt', linux)
   expect(reveal.map(c => c.command)).toEqual(['dbus-send', 'xdg-open', 'gio'])
   expect(reveal[0]!.args).toContain('array:string:file:///home/ada/My%20Files/%231.txt')
@@ -286,6 +286,15 @@ test.skipIf(!posix)('S2: every candidate failing is an error, none installed is 
   await expect(launchFirst([{ command: path.join(scratch, 'nope'), args: [] }], { missing: 'Install it.', settleMs: 500 })).rejects.toThrow(MissingToolError)
   const explorer = fakeTool('fake-explorer', 'exit 1')
   await launchFirst([explorer], { missing: 'none', ignoreExit: true, settleMs: 500 })
+})
+test.skipIf(!posix)('ignoreExit forgives an exit code, not a program that cannot start', async () => {
+  const notExecutable = path.join(scratch, 'not-executable')
+  writeFileSync(notExecutable, 'x', { mode: 0o644 })
+  await expect(launchFirst([{ command: notExecutable, args: [] }], { missing: 'none', ignoreExit: true, settleMs: 500 })).rejects.toThrow()
+})
+test('Explorer launches show their window: a hidden /select window is never seen', () => {
+  expect(revealCommands('C:\\Users\\ada\\a.pdf', win)[0]).toMatchObject({ command: 'explorer.exe', window: true })
+  expect(openCommands('C:\\Users\\ada\\docs', win)[0]).toMatchObject({ command: 'explorer.exe', window: true })
 })
 
 // ---- S6: Windows open must not run files or leak credentials ----

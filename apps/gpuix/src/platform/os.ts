@@ -187,6 +187,8 @@ export interface Cmd {
   env?: Record<string, string>
   /** Windows: hand `args` to the program unquoted (Explorer's `/select,"path"` carries its own quotes). */
   verbatim?: boolean
+  /** Launched programs only: the program opens its own window, so it must not start hidden (Explorer's /select window stays invisible under `windowsHide`). */
+  window?: boolean
 }
 /**
  * Run a PowerShell script without quoting trouble (`-EncodedCommand` is the script as base64 UTF-16LE). The script is fixed
@@ -248,7 +250,7 @@ export function openCommands(target: string, ctx: OsContext = osContext()): Cmd[
       // Explorer, which opens them with their default app without parsing the name as a link.
       if (plan.kind === 'link') return [{ command: 'rundll32.exe', args: ['url.dll,FileProtocolHandler', plan.target] }]
       if (plan.kind === 'reveal') return revealCommands(plan.file, ctx)
-      return [{ command: 'explorer.exe', args: [plan.file] }]
+      return [{ command: 'explorer.exe', args: [plan.file], window: true }]
     }
     case 'linux': return [{ command: 'xdg-open', args: [target] }, { command: 'gio', args: ['open', target] }]
   }
@@ -265,7 +267,7 @@ export function revealCommands(file: string, ctx: OsContext = osContext()): Cmd[
       const plan = windowsTarget(file, ctx)
       if (plan.kind === 'link') throw new UnsafeTargetError('Showing a file needs a path on this computer.')
       // `/select,` ends at the first comma unless the path is quoted; a Windows path never holds a quote of its own.
-      return [{ command: 'explorer.exe', args: [`/select,"${plan.file}"`], verbatim: true }]
+      return [{ command: 'explorer.exe', args: [`/select,"${plan.file}"`], verbatim: true, window: true }]
     }
     case 'linux': {
       const dir = path.posix.dirname(file)
@@ -407,7 +409,7 @@ const LAUNCH_SETTLE_MS = 1000
 type Launch = 'missing' | 'running' | RunResult
 function launchCmd(cmd: Cmd, settleMs: number): Promise<Launch> {
   let child
-  try { child = spawn(cmd.command, cmd.args, { stdio: 'ignore', detached: true, windowsHide: true, windowsVerbatimArguments: cmd.verbatim, env: childEnv(cmd) }) } catch { return Promise.resolve('missing') }
+  try { child = spawn(cmd.command, cmd.args, { stdio: 'ignore', detached: true, windowsHide: !cmd.window, windowsVerbatimArguments: cmd.verbatim, env: childEnv(cmd) }) } catch { return Promise.resolve('missing') }
   return observeLaunch(child, settleMs)
 }
 /** Only a successfully spawned child can be considered running; spawn errors may be delivered later. */
@@ -432,7 +434,8 @@ export async function launchFirst(cmds: Cmd[], options: { missing: string; ignor
   for (const cmd of cmds) {
     const result = await launchCmd(cmd, options.settleMs ?? LAUNCH_SETTLE_MS)
     if (result === 'missing') continue
-    if (result === 'running' || result.status === 0 || options.ignoreExit) return
+    // `ignoreExit` forgives an exit code (Explorer's 1), never a program that failed to start (status null with its error text).
+    if (result === 'running' || result.status === 0 || (options.ignoreExit && result.status !== null)) return
     last = failed(cmd.command, result)
   }
   if (last) throw last
@@ -514,12 +517,13 @@ export async function openTargets(targets: string[], ctx: OsContext = osContext(
 /** Show a file selected in Finder, Explorer or the Linux file manager. */
 export async function revealPath(file: string, ctx: OsContext = osContext()): Promise<void> {
   const commands = revealCommands(file, ctx)
-  const h = native(ctx)
+  // Windows uses its own visible Explorer launch, which reports a program that fails to start; the addon's call reports nothing.
+  const h = osName(ctx.platform) === 'windows' ? null : native(ctx)
   if (h?.revealPath) return void h.revealPath(file)
   await runCommands(commands, ctx, { missing: osName(ctx.platform) === 'linux' ? 'Showing a file needs a file manager that supports FileManager1 or xdg-open. Install xdg-utils, then try again.' : 'Unable to show the file.' })
 }
 function runCommands(cmds: Cmd[], ctx: OsContext, options: { missing: string }) {
-  // Explorer exits 1 even when it opened the file or selected it, so on Windows only "not started" is a failure.
+  // Explorer exits 1 even when it opened the file or selected it, so on Windows only "did not start" is a failure.
   if (launches(ctx)) return launchFirst(cmds, { ...options, ignoreExit: osName(ctx.platform) === 'windows' })
   return runFirst(cmds, { ...options, timeout: 10000 }).then(() => {})
 }
