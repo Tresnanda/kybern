@@ -1,6 +1,6 @@
 //! In-memory capability tickets for previews (spec 6.1). A ticket is an
-//! unguessable UUIDv4 that grants access to one folder (`Files`) or one
-//! loopback port (`Proxy`). It slides forward on use, has a hard lifetime cap,
+//! unguessable UUIDv4 that grants access to one folder (`Files`), one
+//! loopback port (`Proxy`) or one video file (`Video`). It slides forward on use, has a hard lifetime cap,
 //! and the store holds at most [`MAX_TICKETS`] (oldest evicted first).
 
 use std::collections::HashMap;
@@ -21,6 +21,8 @@ pub enum TicketKind {
     Files { root: PathBuf },
     /// Forward to `127.0.0.1:{port}` / `[::1]:{port}` on the daemon host.
     Proxy { port: u16 },
+    /// Play this one video file (canonical path) in a reply's video viewer (`thread_video.rs`).
+    Video { path: PathBuf, mime: &'static str },
 }
 
 #[derive(Debug, Clone)]
@@ -119,7 +121,7 @@ impl PreviewTickets {
             .filter(|entry| self.live(entry, now))
             .filter_map(|entry| match entry.info.kind {
                 TicketKind::Proxy { port } => Some(port),
-                TicketKind::Files { .. } => None,
+                TicketKind::Files { .. } | TicketKind::Video { .. } => None,
             })
             .collect()
     }

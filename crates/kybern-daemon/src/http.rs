@@ -29,6 +29,8 @@ pub fn routes() -> Router<AppState> {
         .route("/preview-proxy/{ticket}", any(crate::previews::proxy::serve))
         .route("/preview-proxy/{ticket}/", any(crate::previews::proxy::serve))
         .route("/preview-proxy/{ticket}/{*path}", any(crate::previews::proxy::serve))
+        .route("/video/{ticket}", get(crate::thread_video::serve_player))
+        .route("/video/{ticket}/media", get(crate::thread_video::serve_media))
         .route("/pair", post(pair).options(asset_preflight))
         .route("/session", post(session).options(asset_preflight))
         .route("/assets", post(upload_asset).options(asset_preflight))

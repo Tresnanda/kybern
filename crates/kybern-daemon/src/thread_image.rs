@@ -183,7 +183,7 @@ fn network_file_system(kind: &str) -> bool {
 /// Open the file `expected` describes, for reading. On Unix the open does not block (a FIFO swapped in since `expected`
 /// was read cannot hold the thread), and the open file must be a regular file with `expected`'s device and inode.
 #[cfg(unix)]
-fn open_regular(path: &Path, expected: &Metadata) -> std::io::Result<File> {
+pub(crate) fn open_regular(path: &Path, expected: &Metadata) -> std::io::Result<File> {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(path)?;
@@ -202,7 +202,7 @@ fn open_regular(path: &Path, expected: &Metadata) -> std::io::Result<File> {
 }
 
 #[cfg(not(unix))]
-fn open_regular(path: &Path, _expected: &Metadata) -> std::io::Result<File> {
+pub(crate) fn open_regular(path: &Path, _expected: &Metadata) -> std::io::Result<File> {
     let file = File::open(path)?;
     if !file.metadata()?.is_file() {
         return Err(std::io::Error::other("not a regular file"));

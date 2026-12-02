@@ -737,6 +737,13 @@ enum Cmd {
         #[arg(required = true)]
         paths: Vec<String>,
     },
+    /// A video a conversation's reply shows: its name, size and type, and with `--play` the player page's address.
+    ThreadVideo {
+        thread: String,
+        path: String,
+        #[arg(long)]
+        play: bool,
+    },
     /// Whether a file outside a conversation's workspace opens read-only, and allow it (this computer's desktop client only).
     ThreadOutside {
         thread: String,
@@ -3040,6 +3047,13 @@ pub async fn run() -> Result<()> {
                 client.call::<ThreadFilesResolve>(ThreadFilesResolveParams { thread_id: thread.parse()?, paths: paths.clone() }).await?;
             for (path, resolved) in paths.iter().zip(r.paths) {
                 println!("{path}\t{}", resolved.as_deref().unwrap_or("(no file)"));
+            }
+        }
+        Cmd::ThreadVideo { thread, path, play } => {
+            let r = client.call::<ThreadVideo>(ThreadVideoParams { thread_id: thread.parse()?, path, play }).await?;
+            println!("{}", serde_json::to_string_pretty(&r)?);
+            if let Some(ticket) = &r.ticket {
+                eprintln!("player: /video/{ticket}");
             }
         }
         Cmd::ThreadOutside { thread, path, allow } => {

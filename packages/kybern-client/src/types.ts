@@ -4226,6 +4226,22 @@ export interface ThreadFileOutsideResult {
   reason?: string;
 }
 
+/** A video a reply shows (`![demo](out/demo.mp4)`), named as an image reference is. */
+export interface ThreadVideoParams {
+  thread_id: ThreadId;
+  path: string;
+  /** Also mint a ticket for the player page `GET /video/{ticket}`. */
+  play?: boolean;
+}
+export interface ThreadVideoResult {
+  name: string;
+  size: number;
+  /** `video/mp4`, `video/webm` or `video/quicktime`. */
+  mime: string;
+  /** With `play`: `/video/{ticket}` is the player, `/video/{ticket}/media` the file by range. */
+  ticket?: string;
+}
+
 export interface FilesReadResult {
   content: string;
   truncated: boolean;
@@ -5514,6 +5530,7 @@ export interface Methods {
   "threads.files.write": [ThreadFileWriteParams, FilesWriteResult];
   "threads.files.resolve": [ThreadFilesResolveParams, ThreadFilesResolveResult];
   "threads.files.outside": [ThreadFileOutsideParams, ThreadFileOutsideResult];
+  "threads.videos.get": [ThreadVideoParams, ThreadVideoResult];
   "skills.list": [SkillsListParams, SkillsListResult];
   "threads.visuals.publish": [{ thread_id: ThreadId; html: string; title: string; height: number; await_answer?: boolean | null; answer_schema?: JsonValue | null; timeout_seconds?: number | null }, { visual: HtmlVisual }];
   "threads.visuals.snapshot": [{ thread_id: ThreadId; visual_id: Uuid; width: number; theme: JsonValue; lock?: JsonValue | null }, HtmlSnapshotResult];

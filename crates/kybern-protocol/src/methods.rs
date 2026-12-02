@@ -4528,6 +4528,29 @@ pub struct ThreadFileOutsideResult {
 }
 method!(ThreadFileOutside, "threads.files.outside", Some(Scope::OrchestrationRead), ThreadFileOutsideParams, ThreadFileOutsideResult);
 
+/// A video an agent's reply shows (`![demo](out/demo.mp4)`): an MP4, WebM or QuickTime file on this machine, named the
+/// way an image reference is (relative to the thread's folder, absolute, `~/…` or `file://…`).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadVideoParams {
+    pub thread_id: ThreadId,
+    pub path: String,
+    /// Also mint a ticket for `GET /video/{ticket}`, the player page a web view loads.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub play: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadVideoResult {
+    /// The file's name.
+    pub name: String,
+    pub size: u64,
+    /// `video/mp4`, `video/webm` or `video/quicktime`.
+    pub mime: String,
+    /// With `play`: the ticket for `/video/{ticket}` (the player) and `/video/{ticket}/media` (the bytes, by range).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<String>,
+}
+method!(ThreadVideo, "threads.videos.get", Some(Scope::OrchestrationRead), ThreadVideoParams, ThreadVideoResult);
+
 // ---- skills ----
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -6408,6 +6431,7 @@ registry!(
     ThreadFileWrite,
     ThreadFilesResolve,
     ThreadFileOutside,
+    ThreadVideo,
     SkillsList,
     IntegrationsList,
     HtmlPublish,

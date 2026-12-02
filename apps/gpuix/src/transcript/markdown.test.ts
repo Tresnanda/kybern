@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { lineChunks, markdownParts, splitImages, textChunks } from './markdown.tsx'
+import { videoReference } from '../../../../packages/kybern-client/src/responseImages.ts'
 
 describe('bounded transcript Markdown', () => {
   test('expanded code chunks preserve the entire source and bound each native node', () => {
@@ -141,6 +142,18 @@ describe('bounded transcript Markdown', () => {
     expect(splitImages(inline)).toEqual([{ kind: 'text', text: inline }])
     const fenced = '- item\n\n  ```md\n![shot](a.png)\n  ```'
     expect(splitImages(fenced)).toEqual([{ kind: 'text', text: fenced }])
+  })
+
+  // A video uses the image syntax on a line of its own; the row is an image part that `ThreadImage` hands to the video card.
+  test('a video line is split out like an image and named a video', () => {
+    const parts = markdownParts('Recorded the flow:\n\n![demo](out/demo.mp4)\n\nSee ![inline](x.mp4) too.')
+    expect(parts.map(p => [p.kind, p.text, p.alt])).toEqual([
+      ['prose', 'Recorded the flow:\n', undefined],
+      ['image', 'out/demo.mp4', 'demo'],
+      ['prose', '\nSee ![inline](x.mp4) too.', undefined],
+    ])
+    expect(videoReference(parts[1]!.text)).toEqual({ kind: 'local', value: 'out/demo.mp4' })
+    expect(videoReference('.screenshots/shot.png')).toBeNull()
   })
 
   test('a bare image path with spaces still counts as an image line', () => {

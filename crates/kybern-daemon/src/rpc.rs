@@ -1093,6 +1093,11 @@ async fn dispatch_part_12(state: &AppState, ctx: &ConnectionCtx, method: &str, s
             let local = crate::auth::is_bootstrap(state, &ctx.principal);
             ok(crate::files_outside::outside(state, local, &thread, &p).await.map_err(bad)?)
         }
+        ThreadVideo::NAME => {
+            let p: ThreadVideoParams = parse(params)?;
+            let thread = state.store.thread_get(p.thread_id).map_err(internal)?.ok_or_else(|| RpcError::not_found("thread"))?;
+            ok(crate::thread_video::get(state, Some(ctx.principal.token_id), &thread, p).await?)
+        }
         ThreadFileWrite::NAME => {
             let p: ThreadFileWriteParams = parse(params)?;
             let thread = state.store.thread_get(p.thread_id).map_err(internal)?.ok_or_else(|| RpcError::not_found("thread"))?;
