@@ -10,7 +10,7 @@ function Lab() {
     <div testId="viewport" style={{ position: 'relative', width: 320, height: 300, borderWidth: 1, borderColor: '#888888' }}>
       <virtual-list testId="list" estimatedItemHeight={40} style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}>
         {Array.from({ length: 60 }, (_, i) => <div key={i} testId={`row-${i}`} tabIndex={0}
-          style={{ height: 40, paddingLeft: 12, justifyContent: 'center', backgroundColor: i % 2 ? (light ? '#eeeeee' : '#2a2a2a') : 'transparent', focus: { backgroundColor: '#3a6ea5' } }}>
+          style={{ height: 40, paddingLeft: 12, justifyContent: 'center', backgroundColor: i % 2 ? (light ? '#eeeeee' : '#2a2a2a') : 'transparent' }}>
           <text style={{ color: fg }}>{`Row ${i}`}</text>
         </div>)}
       </virtual-list>
