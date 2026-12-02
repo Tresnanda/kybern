@@ -1,6 +1,8 @@
 // Pure Markdown helpers: images in a reply and table geometry. Kept free of React Native so the
 // node tests can import them.
 
+import { videoReference } from "../../../../packages/kybern-client/src/responseImages.ts";
+
 export type MarkdownImage = { alt: string; target: string };
 export type ParagraphPart = { text: string } | { image: MarkdownImage };
 
@@ -30,6 +32,15 @@ export function localImagePath(target: string): string | null {
   return path;
 }
 
+/** A video line as a Markdown link, so it opens like any other file link (a web address opens in the browser). */
+function videoLink(alt: string, video: { kind: "local" | "remote"; value: string }): string {
+  const name = video.value.split(/[\\/]/).at(-1)?.split(/[?#]/)[0] ?? "";
+  const label = (alt || name || "Video").replace(/[\[\]]/g, "");
+  // Link destinations end at `)`, and a file link's path is percent-decoded, so keep both literal.
+  const href = video.kind === "local" ? video.value.replace(/%/g, "%25").replace(/\(/g, "%28").replace(/\)/g, "%29") : video.value.replace(/\(/g, "%28").replace(/\)/g, "%29");
+  return `[${label}](${href})`;
+}
+
 /** Splits a paragraph into text and images, in order. Text parts are trimmed and never empty. */
 export function splitImages(para: string): ParagraphPart[] {
   const parts: ParagraphPart[] = [];
@@ -39,7 +50,10 @@ export function splitImages(para: string): ParagraphPart[] {
     if (!target) continue;
     const before = para.slice(last, match.index).trim();
     if (before) parts.push({ text: before });
-    parts.push({ image: { alt: match[1]!.trim(), target } });
+    const video = videoReference(target);
+    // The phone does not play video: `![x](clip.mp4)` becomes the same file link as `[x](clip.mp4)`.
+    if (video) parts.push({ text: videoLink(match[1]!.trim(), video) });
+    else parts.push({ image: { alt: match[1]!.trim(), target } });
     last = match.index + match[0].length;
   }
   if (!parts.length) return [];

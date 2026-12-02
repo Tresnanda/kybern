@@ -36,6 +36,13 @@ test("several images on their own lines stay separate and in order", () => {
   assert.deepEqual(parts.map((p) => ("image" in p ? p.image.target : p.text)), ["1.png", "2.png"]);
 });
 
+test("a video line becomes a file link and an image stays an image", () => {
+  assert.deepEqual(splitImages("![Demo](out/demo.mp4)"), [{ text: "[Demo](out/demo.mp4)" }]);
+  assert.deepEqual(splitImages("![](<My clips/a (1).MOV>)"), [{ text: "[a (1).MOV](My clips/a %281%29.MOV)" }]);
+  assert.deepEqual(splitImages("![](https://x.test/v/clip.webm?t=1)"), [{ text: "[clip.webm](https://x.test/v/clip.webm?t=1)" }]);
+  assert.deepEqual(splitImages("![x](shots/a.png)"), [{ image: { alt: "x", target: "shots/a.png" } }]);
+});
+
 test("remote and local targets are told apart; other schemes are refused", () => {
   assert.equal(isRemoteImage("HTTPS://x.test/a.png"), true);
   assert.equal(isRemoteImage("a.png"), false);
