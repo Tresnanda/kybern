@@ -38,6 +38,7 @@ import { MotionFileTreeRows, type TreeRow } from './MotionFileTree.tsx'
 import { TREE_ROW_HEIGHT, TREE_WINDOW_THRESHOLD, treeWindowRange } from './fileTreeMotion.ts'
 import { osLabels, revealQuietly } from '../platform/os.ts'
 import { isOtherCommand, isPrimary } from '../platform/keys.ts'
+import { listScrollTop } from '../native/listScroll.ts'
 
 type Listing = FileEntry[] | 'loading' | 'error'
 // Reuse the native row geometry/input path used by the PR viewports. Paint,
@@ -381,7 +382,7 @@ export function FileCode({ content, path, line, wrap = false }: { content: strin
     let tries = 0
     const timer = setInterval(() => {
       native.scrollToItem?.(id, item, offset)
-      if (native.getListScrollTop?.(id)?.[0] === item || ++tries >= 20) clearInterval(timer)
+      if (listScrollTop(renderer, id)?.[0] === item || ++tries >= 20) clearInterval(timer)
     }, 50)
     native.scrollToItem?.(id, item, offset)
     return () => clearInterval(timer)

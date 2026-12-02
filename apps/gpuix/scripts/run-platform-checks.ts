@@ -99,7 +99,7 @@ const CHECKS: Record<string, Check> = {
     runs: () => [{ name: 'text', args: [native('text-check.ts')], minutes: 5 }],
   },
   smoke: {
-    description: 'The app on a seeded daemon (sidebar, Markdown + code transcript, composer) and the clip lab, rounded clip on and off',
+    description: 'The app on a seeded daemon (sidebar, Markdown + code transcript, composer; a key and a sidebar scroll across a 4.5 s UI-thread stall) and the clip lab, rounded clip on and off',
     // Without captures the clip switch cannot be told apart, so one run is enough.
     runs: ({ kybernd, out, scratch, capture }) => (capture === 'none' ? [1] : [1, 0]).map(clip => ({
       name: `smoke-clip-${clip}`,

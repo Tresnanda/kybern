@@ -121,3 +121,28 @@ index 7f3b5ffc651a36bd6438fc68bc8921dceaab5aeb..f981de397adc84f6ae936b4faa21417a
      const { windowKeyEventId, windowSelectionEventId } = gpuixContainer;
      try {
          renderer.setWindowKeyEvents?.(
+diff --git a/dist/reconciler/renderer.js b/dist/reconciler/renderer.js
+index fac35fd43cf4f32bef779ee4a851896b79b555ab..b04aa9c56610aef5b93a02c10e882e7e1460b206 100644
+--- a/dist/reconciler/renderer.js
++++ b/dist/reconciler/renderer.js
+@@ -235,6 +235,20 @@ function scheduleRuntimeError(error, componentStack) {
+     const slot = Reflect.get(globalThis, RENDER_HOST_KEY);
+     if (!slot?.root)
+         return;
++    // Kybern: a throw from native event dispatch or the frame loop (no component stack) leaves the React tree intact.
++    // The app may handle it (log and toast) instead of replacing the whole window; render errors still show the screen.
++    if (componentStack === undefined) {
++        const handler = Reflect.get(globalThis, "__gpuixNativeErrorHandler");
++        if (typeof handler === "function") {
++            try {
++                if (handler(thrownToError(error)) === true)
++                    return;
++            }
++            catch (handlerError) {
++                console.error("[gpuix] native error handler failed:", handlerError);
++            }
++        }
++    }
+     const failedRoot = slot.root;
+     queueMicrotask(() => {
+         const current = Reflect.get(globalThis, RENDER_HOST_KEY);

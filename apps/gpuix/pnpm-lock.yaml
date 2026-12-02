@@ -6,7 +6,7 @@ settings:
 
 patchedDependencies:
   '@gpuix/native@0.11.0': 7067604d068cf200b99e918c9cf57a73204574fb5133611291d2e3efc2bcfdb3
-  '@gpuix/react@0.11.0': 6d456664bdc7f85dd44ae1894fd236169b94570ab29345435174273b167e6773
+  '@gpuix/react@0.11.0': 454dd6f0ec6638ac0e5051687514162965c163f21697299841e824687486db46
 
 importers:
 
@@ -17,7 +17,7 @@ importers:
         version: 0.11.0(patch_hash=7067604d068cf200b99e918c9cf57a73204574fb5133611291d2e3efc2bcfdb3)
       '@gpuix/react':
         specifier: 0.11.0
-        version: 0.11.0(patch_hash=6d456664bdc7f85dd44ae1894fd236169b94570ab29345435174273b167e6773)(react@19.2.8)
+        version: 0.11.0(patch_hash=454dd6f0ec6638ac0e5051687514162965c163f21697299841e824687486db46)(react@19.2.8)
       '@hugeicons/core-free-icons':
         specifier: 4.3.3
         version: 4.3.3
@@ -1109,7 +1109,7 @@ snapshots:
       '@gpuix/native-win32-arm64-msvc': 0.11.0
       '@gpuix/native-win32-x64-msvc': 0.11.0
 
-  '@gpuix/react@0.11.0(patch_hash=6d456664bdc7f85dd44ae1894fd236169b94570ab29345435174273b167e6773)(react@19.2.8)':
+  '@gpuix/react@0.11.0(patch_hash=454dd6f0ec6638ac0e5051687514162965c163f21697299841e824687486db46)(react@19.2.8)':
     dependencies:
       '@gpuix/native': 0.11.0(patch_hash=7067604d068cf200b99e918c9cf57a73204574fb5133611291d2e3efc2bcfdb3)
       react: 19.2.8

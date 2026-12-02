@@ -2,6 +2,7 @@ import { useCallback, useRef } from 'react'
 import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
 import { observeElementBounds } from '../native/layout.ts'
 import { readView, saveView } from './viewState.ts'
+import { listScrollTop } from '../native/listScroll.ts'
 
 type Anchor = [number, number]
 
@@ -18,7 +19,7 @@ export function useReadingPosition(viewKey: string | undefined, slot: string, re
     stop.current = null
     if (!node) {
       if (viewKey && ready && mounted.current) {
-        const top = native.getListScrollTop?.(mounted.current.id)
+        const top = listScrollTop(renderer, mounted.current.id)
         const position: Anchor | null = top ? [top[0]!, top[1]!] : anchor.current
         if (position) {
           const scroll = { ...readView(viewKey).scroll }
@@ -45,7 +46,7 @@ export function useReadingPosition(viewKey: string | undefined, slot: string, re
       let restored = !saved
       unsubscribe = observeElementBounds(renderer, node.id, event => {
         if (!event.rect) return
-        const top = event.scrollTop ?? native.getListScrollTop?.(node.id)
+        const top = event.scrollTop ?? listScrollTop(renderer, node.id)
         if (!top) return
         if (!restored) {
           restored = true

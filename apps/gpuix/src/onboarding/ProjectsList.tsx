@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '../kit/Button.tsx'
 import { Chevron } from '../motion/Chevron.tsx'
 import { observeElementBounds } from '../native/layout.ts'
+import { listScrollTop, OBSERVED_SCROLL } from '../native/listScroll.ts'
 import { EDGE_FADE } from '../native/local-build.ts'
 import { pixelWindowRange } from '../sidebar/windowRange.ts'
 import { Label, useTheme } from '../ui.tsx'
@@ -86,11 +87,15 @@ export function ProjectsList({ rowWidth }: { rowWidth: number }) {
   const [anchor, setAnchor] = useState(0)
   const latest = useRef({ list, count: entries.length })
   latest.current = { list, count: entries.length }
-  const sync = useCallback(() => {
+  const observedTop = useRef<readonly number[] | null>(null)
+  // Off macOS the list's own observation carries the anchor; a waited read can time out behind the folder picker.
+  const sync = useCallback((observed?: readonly number[] | null) => {
     const node = latest.current.list
     if (!node) return
-    const top = renderer.getListScrollTop?.(node.id)
-    const index = Math.max(0, Math.min(latest.current.count - 1, top?.[0] ?? 0))
+    if (observed) observedTop.current = observed
+    const top = OBSERVED_SCROLL ? (observed ?? observedTop.current) : listScrollTop(renderer, node.id)
+    if (!top) return
+    const index = Math.max(0, Math.min(latest.current.count - 1, top[0] ?? 0))
     setAnchor((old) => (old === index ? old : index))
   }, [renderer])
   useEffect(() => {
@@ -100,7 +105,7 @@ export function ProjectsList({ rowWidth }: { rowWidth: number }) {
   useEffect(() => {
     if (!list) return
     // A scroll jump can paint only slots; the list's own bounds report it once per frame.
-    return observeElementBounds(renderer, list.id, () => sync())
+    return observeElementBounds(renderer, list.id, ({ scrollTop }) => sync(scrollTop))
   }, [renderer, list, sync])
   useEffect(() => { sync() }, [sync, entries.length])
   const first = useRef(topGen)
@@ -109,7 +114,7 @@ export function ProjectsList({ rowWidth }: { rowWidth: number }) {
     first.current = topGen
     if (!list) return
     // Only when it is not already at the top: on macOS `scrollToItem` refreshes the whole window, which re-renders every island.
-    const top = renderer.getListScrollTop?.(list.id)
+    const top = OBSERVED_SCROLL ? observedTop.current : listScrollTop(renderer, list.id)
     if (top && top[0] === 0 && Math.abs(top[1] ?? 0) < 0.5) return
     renderer.scrollToItem?.(list.id, 0)
   }, [topGen, list, renderer])

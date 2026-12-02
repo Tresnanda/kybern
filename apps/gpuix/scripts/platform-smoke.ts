@@ -89,6 +89,14 @@ const threads: string[] = []
 for (const title of ['Render the transcript on ' + os, 'Rounded clipping in WGSL and HLSL', 'Bun main thread or the UI thread']) {
   threads.push((await call('threads.create', { project_id: project.id, title, provider, model: 'claude-haiku-5-5' })).id)
 }
+// More projects, so the sidebar list overflows and can scroll (the stall-list probe). A project folds its own threads past a
+// few rows, so the overflow has to come from projects, named to sort below the seeded one.
+for (let i = 1; i <= 14; i++) {
+  const folder = path.join(data, `extra-${i}`)
+  mkdirSync(folder, { recursive: true })
+  const extra = await call('projects.add', { path: folder, name: `Zz extra project ${i}` })
+  for (let t = 1; t <= 2; t++) await call('threads.create', { project_id: extra.id, title: `Extra ${i}.${t}`, provider, model: 'claude-haiku-5-5' })
+}
 client.close()
 
 const answer = `## It draws on ${os}
@@ -352,6 +360,22 @@ async function typing(port: string) {
     await step('typing: a key answered while the UI thread is busy past 2 s lands without an error', () => {
       assert.deepEqual(stalled.uncaught, [], 'errors reached the process')
       assert.deepEqual(stalled.missed, [], 'the key never painted')
+    })
+  }
+  if (platform !== 'macos') {
+    // 0.28.x Windows: the folder picker's modal loop starved GPUI's UI thread while the sidebar's visibleRange still fired; its
+    // waited getListScrollTop timed out after 2 s and the throw replaced the whole app with "Uncaught runtime errors".
+    const stalledList = await post({ action: 'stall-list', stallMs: 4500 }) as Typed & { handled: string[]; overlay: boolean; listReads: number; scrolled: boolean }
+    report.stalledList = stalledList
+    console.log(`[smoke] sidebar scrolled across a 4.5 s UI stall: ${JSON.stringify({ ...stalledList, before: undefined, after: undefined })}`)
+    await step('stall: the sidebar scrolls across a UI-thread stall without an error screen, and the app keeps working', () => {
+      assert.ok(stalledList.scrolled, 'the sidebar list did not move before the stall')
+      // Whether a waited read lands inside the stall is timing; the sidebar making none at all is the guarantee.
+      assert.equal(stalledList.listReads, 0, 'the sidebar made a waited getListScrollTop call while scrolling')
+      assert.deepEqual(stalledList.uncaught, [], 'errors reached the process')
+      assert.deepEqual(stalledList.handled, [], 'an error from a native event handler (the safety net caught it)')
+      assert.equal(stalledList.overlay, false, 'GPUIX replaced the app with its runtime error screen')
+      assert.deepEqual(stalledList.missed, [], 'the composer did not take keys after the stall')
     })
   }
   writeFileSync(path.join(out, 'typing.json'), JSON.stringify(report, null, 2))
