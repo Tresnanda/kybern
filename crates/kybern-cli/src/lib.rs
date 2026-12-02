@@ -705,6 +705,9 @@ enum Cmd {
         project: String,
         #[arg(default_value = "")]
         path: String,
+        /// List this thread's workspace (its worktree) instead of the project root.
+        #[arg(long)]
+        thread: Option<String>,
     },
     /// Print a project file
     Cat { project: String, path: String },
@@ -2868,7 +2871,8 @@ pub async fn run() -> Result<()> {
         Cmd::Files { cmd: Some(cmd), .. } => utilities::run_files(&client, cmd, json).await?,
         Cmd::Files { cmd: None, project, query } => {
             let project = project.ok_or_else(|| anyhow!("Name a project: kybern files <project> [query], or kybern files send --help"))?;
-            let r = client.call::<FilesSearch>(FilesSearchParams { project_id: project.parse()?, query, limit: 30 }).await?;
+            let r =
+                client.call::<FilesSearch>(FilesSearchParams { project_id: project.parse()?, query, limit: 30, thread_id: None }).await?;
             for f in &r.files {
                 println!("{f}");
             }
@@ -3020,8 +3024,9 @@ pub async fn run() -> Result<()> {
                 }
             }
         }
-        Cmd::Ls { project, path } => {
-            let r = client.call::<FilesList>(FilesListParams { project_id: project.parse()?, path }).await?;
+        Cmd::Ls { project, path, thread } => {
+            let thread_id = thread.map(|t| t.parse()).transpose()?;
+            let r = client.call::<FilesList>(FilesListParams { project_id: project.parse()?, path, thread_id }).await?;
             for e in &r.entries {
                 match e.kind {
                     FileEntryKind::Directory => println!("{}/", e.name),

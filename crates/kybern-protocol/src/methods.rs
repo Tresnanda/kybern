@@ -4323,6 +4323,10 @@ pub struct FilesSearchParams {
     pub query: String,
     #[serde(default = "default_files_limit")]
     pub limit: u32,
+    /// Search a thread's workspace (its worktree) instead of the project root. The thread must belong to the project.
+    /// Daemons listing [`crate::network::features::FILES_THREAD_ROOT_V1`] read it; older ones search the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<ThreadId>,
 }
 fn default_files_limit() -> u32 {
     30
@@ -4359,9 +4363,13 @@ pub enum FileEntryKind {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct FilesListParams {
     pub project_id: ProjectId,
-    /// Directory relative to the project root; empty for the root.
+    /// Directory relative to the project root (or the thread's workspace); empty for the root.
     #[serde(default)]
     pub path: String,
+    /// List a thread's workspace (its worktree) instead of the project root. The thread must belong to the project.
+    /// Daemons listing [`crate::network::features::FILES_THREAD_ROOT_V1`] read it; older ones list the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<ThreadId>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct FilesListResult {

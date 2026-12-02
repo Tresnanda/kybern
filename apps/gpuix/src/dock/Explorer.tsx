@@ -32,7 +32,7 @@ import { FONT_MONO } from '../theme.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { Rise } from '../motion/kit.tsx'
 import { LoadingLines } from './loading.tsx'
-import { foldsCase, takeExplorerSelection, useExplorerSelection } from './explorerSelection.ts'
+import { foldsCase, takeExplorerSelection, useExplorerSelection, type ExplorerRootKind } from './explorerSelection.ts'
 import { openTab } from '../tabs/open.ts'
 import { DockEmpty, ErrorLine } from './parts.tsx'
 import { MotionFileTreeRows, type TreeRow } from './MotionFileTree.tsx'
@@ -45,7 +45,9 @@ type Listing = FileEntry[] | 'loading' | 'error'
 // Reuse the native row geometry/input path used by the PR viewports. Paint,
 // hit testing and selection are rebuilt at the current scroll offset.
 const EXPLORER_SCROLL_LAYOUT = { cacheLayout: true, cache: 'fill' as const }
-export function Explorer({ projectId, thread, width }: { projectId: string; thread: { id: string; project_id: string; ownProjectId?: string }; width: number }) {
+/** `rootKind` `thread`: a worktree thread's Explorer lists that thread's folder (`files.list` with `thread_id`) and opens its files as
+ * `root: 'thread'` tabs, so it shows the files its agent is changing. The Dock remounts the Explorer when the root changes. */
+export function Explorer({ projectId, thread, rootKind = 'project', width }: { projectId: string; thread: { id: string; project_id: string; ownProjectId?: string }; rootKind?: ExplorerRootKind; width: number }) {
   const t = useTheme()
   const { renderer } = useGpuix()
   const tree = useRef<PublicInstance | null>(null)
@@ -70,14 +72,14 @@ export function Explorer({ projectId, thread, width }: { projectId: string; thre
   const [pinned, setPinned] = useState<Record<string, 'directory' | 'file'>>({})
   const fetchDir = useCallback((dir: string): Promise<FileEntry[]> => {
     setListings((previous) => ({ ...previous, [dir]: 'loading' }))
-    return threadClient(thread.id)!.call('files.list', { project_id: ownProjectId(thread), path: dir }).then((result) => {
+    return threadClient(thread.id)!.call('files.list', { project_id: ownProjectId(thread), path: dir, ...(rootKind === 'thread' ? { thread_id: thread.id } : {}) }).then((result) => {
       if (live.current) setListings((previous) => ({ ...previous, [dir]: result.entries }))
       return result.entries
     }, (e) => {
       if (live.current) { setError(asError(e)); setListings((previous) => ({ ...previous, [dir]: 'error' })) }
       throw e
     })
-  }, [thread.id, ownProjectId(thread)])
+  }, [thread.id, ownProjectId(thread), rootKind])
   const load = useCallback((dir: string, retry = false) => {
     if (!retry && requested.current.has(dir)) return
     requested.current.add(dir)
@@ -92,7 +94,7 @@ export function Explorer({ projectId, thread, width }: { projectId: string; thre
     void (async () => {
       // Walk the path folder by folder: each name takes the case the listing has (Windows and macOS ignore case), and a name the
       // listing omits is pinned so the row exists.
-      const folds = foldsCase(request.projectRoot), same = (a: string, b: string) => a === b || (folds && a.toLowerCase() === b.toLowerCase())
+      const folds = foldsCase(request.root), same = (a: string, b: string) => a === b || (folds && a.toLowerCase() === b.toLowerCase())
       const parts = request.path.split('/'), real: string[] = [], pins: Record<string, 'directory' | 'file'> = {}
       try {
         for (const [index, part] of parts.entries()) {
@@ -101,7 +103,7 @@ export function Explorer({ projectId, thread, width }: { projectId: string; thre
           const entries = await fetchDir(dir)
           const entry = entries.find(e => e.name === part) ?? entries.find(e => same(e.name, part))
           // A listing hides dot-names and some folders, never an ordinary file: that one is gone.
-          if (!entry && last && !part.startsWith('.')) { toast(`Couldn’t find ${part} in the project. It may have been moved or deleted.`); return }
+          if (!entry && last && !part.startsWith('.')) { toast(`Couldn’t find ${part} in the ${rootKind === 'thread' ? 'worktree' : 'project'}. It may have been moved or deleted.`); return }
           real.push(entry?.name ?? part)
           if (!entry) pins[real.join('/')] = last ? 'file' : 'directory'
         }
@@ -120,10 +122,10 @@ export function Explorer({ projectId, thread, width }: { projectId: string; thre
     let current = true
     if (!query.trim()) { setResults(null); return }
     const timer = setTimeout(() => {
-      void threadClient(thread.id)!.call('files.search', { project_id: ownProjectId(thread), query: query.trim(), limit: 80 }).then((result) => { if (current) setResults(result.files) }, (e) => { if (current) setError(asError(e)) })
+      void threadClient(thread.id)!.call('files.search', { project_id: ownProjectId(thread), query: query.trim(), limit: 80, ...(rootKind === 'thread' ? { thread_id: thread.id } : {}) }).then((result) => { if (current) setResults(result.files) }, (e) => { if (current) setError(asError(e)) })
     }, 200)
     return () => { current = false; clearTimeout(timer) }
-  }, [query, thread.id, ownProjectId(thread)])
+  }, [query, thread.id, ownProjectId(thread), rootKind])
   const rows = useMemo(() => {
     if (results) return results.map((path, index): TreeRow => ({ key: path, path, name: path, kind: 'file', depth: 0, position: index + 1, setSize: results.length }))
     const out: TreeRow[] = []
@@ -175,9 +177,9 @@ export function Explorer({ projectId, thread, width }: { projectId: string; thre
     } else if (row.kind === 'error') { setError(null); load(row.path, true) }
     else if (row.kind !== 'loading' && row.kind !== 'empty') {
       setSelected(row.path)
-      if (threadId) openTab(threadId, { kind: 'file', path: row.path, root: 'project' }, { preview: !keep, focus: false })
+      if (threadId) openTab(threadId, { kind: 'file', path: row.path, root: rootKind }, { preview: !keep, focus: false })
     }
-  }, [load, threadId])
+  }, [load, threadId, rootKind])
   // How the last file was chosen: Enter/Space opens it without the pane entrance (keyboard actions are instant); a click plays it.
   const byKey = useRef(false)
   const activateRow = useCallback((row: TreeRow, index: number, clicks = 1) => {
@@ -223,7 +225,8 @@ export function Explorer({ projectId, thread, width }: { projectId: string; thre
       </TreeHost>
       </div>
       {menu && <ContextMenu at={menu.at} onClose={() => setMenu(null)} testId="dock-file-menu">
-        <SendToMenu thread={thread} path={menu.row.path} />
+        {/* `files.send` reads the project's checkout, so a worktree's row would send the main checkout's file of that name. */}
+        <SendToMenu thread={rootKind === 'project' ? thread : undefined} path={menu.row.path} />
         <MenuItem id="relative" label="Copy relative path" onSelect={() => copyText(menu.row.path)} />
       </ContextMenu>}
     </div>

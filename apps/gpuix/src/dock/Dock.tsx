@@ -28,6 +28,7 @@ import { Activity, isActiveTask, useRuntimeTasks } from './Activity.tsx'
 import { Agents } from './Agents.tsx'
 import { DiffPane } from './Diff.tsx'
 import { Explorer } from './Explorer.tsx'
+import { explorerRoot } from './explorerSelection.ts'
 import { ProjectPane } from './Project.tsx'
 import { MapPane } from './Map.tsx'
 import { ArtifactsPane } from './Artifacts.tsx'
@@ -187,12 +188,18 @@ function ThreadDock({ thread, width }: { thread: Thread; width: number }) {
         : tab === 'tasks' ? <TasksPane thread={thread} />
         : tab === 'activity' ? <Activity {...tasks} />
         : tab === 'changes' ? <DiffPane thread={thread} onStats={onStats} />
-        : tab === 'explorer' ? <Explorer key={thread.project_id} projectId={thread.project_id} thread={thread} width={width} />
+        : tab === 'explorer' ? <ExplorerPane thread={thread} width={width} />
         : tab === 'project' && thread.coordinator_project_id ? <ProjectPane thread={thread} />
         : tab === 'map' && thread.coordinator_project_id ? <MapPane thread={thread} /> : null}
       </PaneEnter>}
     </div>
   </>
+}
+
+/** The Explorer lists the project, or a worktree thread's own folder; a new root is a new tree. */
+function ExplorerPane({ thread, width }: { thread: Thread; width: number }) {
+  const { explorer, root } = explorerRoot(thread.id, thread.project_id)
+  return <Explorer key={`${thread.project_id}:${explorer}:${root}`} projectId={thread.project_id} thread={thread} rootKind={explorer} width={width} />
 }
 
 /**

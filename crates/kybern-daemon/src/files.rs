@@ -277,6 +277,22 @@ fn generated_folder<'a>(parts: impl IntoIterator<Item = &'a str>) -> Option<&'a 
 
 const HIDDEN_ALLOWED: &[&str] = &[".github", ".claude", ".env.example", ".gitignore", ".editorconfig", ".npmrc", ".nvmrc"];
 
+/// The folder `files.list` / `files.search` work in: the project root, or the workspace (usually a worktree) of a thread
+/// of that project, so Kybern Explorer shows the files that thread's agent is changing.
+pub(crate) fn listing_root(
+    project_id: kybern_protocol::ProjectId,
+    project_path: &str,
+    thread: Option<(kybern_protocol::ProjectId, &str)>,
+) -> Result<PathBuf> {
+    match thread {
+        None => Ok(PathBuf::from(project_path)),
+        Some((thread_project, _)) if thread_project != project_id => {
+            anyhow::bail!("This conversation belongs to another project. Open the project's own conversation and try again.")
+        }
+        Some((_, cwd)) => Ok(PathBuf::from(cwd)),
+    }
+}
+
 /// One level of a project directory: directories first, then files, by name.
 pub async fn list_dir(root: &Path, rel: &str) -> Result<Vec<kybern_protocol::methods::FileEntry>> {
     use kybern_protocol::methods::{FileEntry, FileEntryKind};
@@ -709,8 +725,8 @@ mod tests {
     use crate::files_outside::OutsideAccess;
 
     use super::{
-        CachedIndex, FileIndexCache, MAX_INDEX_SLOTS, WriteConflict, list_dir, rank, read_file, read_thread_file, resolve_thread_files,
-        split_location, write_file, write_thread_file,
+        CachedIndex, FileIndexCache, MAX_INDEX_SLOTS, WriteConflict, list_dir, listing_root, rank, read_file, read_thread_file,
+        resolve_thread_files, split_location, write_file, write_thread_file,
     };
 
     #[tokio::test]
@@ -955,6 +971,34 @@ mod tests {
             ["ade-74", "escape.html"].map(String::from).into_iter().filter(|name| cfg!(unix) || name != "escape.html").collect::<Vec<_>>()
         );
         refused(&list_dir(dir, ".git").await.unwrap_err().to_string(), "inside .git");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_thread_lists_its_own_worktree_and_cannot_leave_it() {
+        let base = std::env::temp_dir().join(format!("kybern-list-root-test-{}", uuid::Uuid::new_v4()));
+        let (project, worktree) = (base.join("repo"), base.join("worktrees/abc"));
+        for (root, file) in [(&project, "main-only.txt"), (&worktree, "dist/out.pdf"), (&worktree, "src/branch.rs")] {
+            std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+            std::fs::write(root.join(file), "x").unwrap();
+        }
+        let (id, other) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let (project_path, worktree_path) = (project.to_string_lossy().into_owned(), worktree.to_string_lossy().into_owned());
+        let names = |entries: Vec<kybern_protocol::methods::FileEntry>| entries.into_iter().map(|entry| entry.path).collect::<Vec<_>>();
+
+        assert_eq!(listing_root(id, &project_path, None).unwrap(), project);
+        let root = listing_root(id, &project_path, Some((id, &worktree_path))).unwrap();
+        assert_eq!(names(list_dir(&root, "").await.unwrap()), ["src"], "dist is skipped in the tree, as in the project");
+        assert_eq!(names(list_dir(&root, "dist").await.unwrap()), ["dist/out.pdf"], "but lists when asked by name");
+        // Paths stay inside the thread's workspace: no `..`, and no link out of it.
+        assert!(list_dir(&root, "../../repo").await.is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&project, worktree.join("src/main")).unwrap();
+            assert!(list_dir(&root, "src/main").await.unwrap_err().to_string().contains("outside the project"));
+        }
+        // A thread of another project never roots a listing.
+        assert!(listing_root(other, &project_path, Some((id, &worktree_path))).is_err());
         std::fs::remove_dir_all(&base).unwrap();
     }
 

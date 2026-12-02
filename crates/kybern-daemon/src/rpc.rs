@@ -86,6 +86,7 @@ async fn dispatch_part_1(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
                     features.push(kybern_protocol::features::SESSION_CLEAR_V1.to_string());
                     features.push(kybern_protocol::features::ACCOUNT_WAIT_CONTINUE_V1.to_string());
                     features.push(kybern_protocol::features::ACP_AGENTS_V1.to_string());
+                    features.push(kybern_protocol::features::FILES_THREAD_ROOT_V1.to_string());
                     features
                 },
             };
@@ -1035,8 +1036,7 @@ async fn dispatch_part_11(state: &AppState, ctx: &ConnectionCtx, method: &str, s
         }
         FilesSearch::NAME => {
             let p: FilesSearchParams = parse(params)?;
-            let project = state.store.project_get(p.project_id).map_err(internal)?.ok_or_else(|| RpcError::not_found("project"))?;
-            let root = std::path::PathBuf::from(&project.path);
+            let root = files_root(state, p.project_id, p.thread_id)?;
             let files = state.file_indexes.list(&root).await.map_err(internal)?;
             let total = files.len() as u32;
             let files = crate::files::rank(&files, &p.query, p.limit as usize);
@@ -1044,8 +1044,8 @@ async fn dispatch_part_11(state: &AppState, ctx: &ConnectionCtx, method: &str, s
         }
         FilesList::NAME => {
             let p: FilesListParams = parse(params)?;
-            let project = state.store.project_get(p.project_id).map_err(internal)?.ok_or_else(|| RpcError::not_found("project"))?;
-            let entries = crate::files::list_dir(std::path::Path::new(&project.path), &p.path).await.map_err(bad)?;
+            let root = files_root(state, p.project_id, p.thread_id)?;
+            let entries = crate::files::list_dir(&root, &p.path).await.map_err(bad)?;
             ok(FilesListResult { entries })
         }
         FilesRead::NAME => {
@@ -1067,6 +1067,16 @@ async fn dispatch_part_11(state: &AppState, ctx: &ConnectionCtx, method: &str, s
             Err(RpcError::method_not_found(method))
         }
     }
+}
+
+/// Where `files.list` / `files.search` look: the project root, or the workspace of one of its threads.
+fn files_root(state: &AppState, project_id: ProjectId, thread_id: Option<ThreadId>) -> Result<std::path::PathBuf, RpcError> {
+    let project = state.store.project_get(project_id).map_err(internal)?.ok_or_else(|| RpcError::not_found("project"))?;
+    let thread = match thread_id {
+        Some(id) => Some(state.store.thread_get(id).map_err(internal)?.ok_or_else(|| RpcError::not_found("thread"))?),
+        None => None,
+    };
+    crate::files::listing_root(project.id, &project.path, thread.as_ref().map(|t| (t.project_id, t.cwd.as_str()))).map_err(bad)
 }
 
 async fn dispatch_part_12(state: &AppState, ctx: &ConnectionCtx, method: &str, slot: &mut Option<Value>) -> Result<Value, RpcError> {

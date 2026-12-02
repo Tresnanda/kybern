@@ -3486,6 +3486,8 @@ export const ACCOUNTS_WRITE_FEATURE = "accounts.write.v1";
 export const ACCOUNT_WAIT_CONTINUE_FEATURE = "account_wait.continue.v1";
 /** ACP agents: the `acp` harness and the `acp.*` methods (`daemon.info` features). */
 export const ACP_AGENTS_FEATURE = "acp.agents.v1";
+/** `files.list` and `files.search` take `thread_id` and work in that thread's workspace (a worktree). Older daemons list the project. */
+export const FILES_THREAD_ROOT_FEATURE = "files.thread_root.v1";
 
 // ---- ACP agents ----
 
@@ -4131,6 +4133,8 @@ export interface FilesSearchParams {
   project_id: ProjectId;
   query?: string;
   limit?: number;
+  /** Search this thread's workspace (its worktree) instead of the project root; needs `FILES_THREAD_ROOT_FEATURE`. */
+  thread_id?: ThreadId;
 }
 
 export interface FilesSearchResult {
@@ -4151,8 +4155,10 @@ export interface FileEntry {
 
 export interface FilesListParams {
   project_id: ProjectId;
-  /** Directory relative to the project root; empty for the root. */
+  /** Directory relative to the project root (or the thread's workspace); empty for the root. */
   path?: string;
+  /** List this thread's workspace (its worktree) instead of the project root; needs `FILES_THREAD_ROOT_FEATURE`. */
+  thread_id?: ThreadId;
 }
 
 export interface FilesListResult {
