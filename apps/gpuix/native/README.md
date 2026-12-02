@@ -2602,3 +2602,25 @@ document draws, splitting it only when a top-level diff fence is present. A stre
 
 `native/tasks-load-failure-check.ts` (lab `tasks-load-failure-lab.tsx`, #299) captures the All tasks first-load failure
 (busy and unreachable words, and the button busy after a click) in both appearances.
+
+## Focus reveal, links behind a card, trackpad pinch (dec-fixes)
+
+- **Focus reveal.** `focusElement` used to scroll the focused element's virtual-list row to the top of its list every
+  time, even when it was on screen: a click on a visible PR row (focus comes on mouse-down) jumped the list before the
+  mouse-up, and a Select or menu giving focus back to its trigger moved Settings. `reveal_virtual_list_ancestor` now works
+  like `scrollIntoView({ block: "nearest" })` (`focus_reveal.rs`, unit tested by `update.sh`): a fully visible row leaves
+  the list in place; a row above or below comes only to the nearest edge (a negative `offset_in_item` bottom-aligns it);
+  a row taller than the list that already fills part of it stays put; an unmeasured row still goes to the top. This
+  retired the Settings `steadyLists.ts` wrapper. `Transcript.tsx`'s `restoreFocus` stays: it also keeps the list's end
+  sentinel while a following tail would otherwise stop at a partly hidden image. `focus-reveal-check.ts`.
+- **Links behind a painted card.** Markdown hit-tests its links itself (`text/paint.rs`, `markdown_inline.rs`), so a
+  click on the floating composer opened the link underneath (mouse-down focused the composer, mouse-up opened the
+  link). Linked text now inserts a `Normal` hitbox (an inline flow one for all its pieces) and takes a click, a context
+  menu and the hover underline only while `Hitbox::is_under_pointer` (zed: the hit test alone, without `is_hovered`'s
+  pointer capture and keyboard modality, so a press an ancestor captured still opens a link). The card's
+  `BlockNonAncestorMouse` hitbox takes the link out of the hit test; the wheel still passes through to the list
+  (#324/#325). `occluded-link-check.ts`.
+- **Trackpad pinch.** GPUI already turns macOS magnify, Wayland pointer-gesture and XInput 2.4 pinches into
+  `PinchEvent`; the `pinch` event (`onPinch`) carries `scale` (this event's magnification, 0.1 is 10 % larger), `x`/`y`
+  and `touchPhase`. `simulatePinch(x, y, delta, phase)` dispatches one for the checks. Windows precision touchpads send
+  Ctrl+wheel, which the image viewer already zooms with. `pinch-check.ts` (`pinch-lab.tsx`).

@@ -2,7 +2,7 @@ import { AccountsHeaderAction } from './Accounts.tsx'
 import { ProblemLine } from '../problems/Line.tsx'
 import { useEnvironment } from '../shell/environment.ts'
 import { useGpuix } from '@gpuix/react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PublicInstance } from '@gpuix/react'
 import { setSettingsTitle } from './Breadcrumb.tsx'
 import { Icon } from '../icons.tsx'
@@ -18,7 +18,6 @@ import { SearchField } from '../kit/SearchField.tsx'
 import { Button } from '../kit/Button.tsx'
 import { refreshSettings, useSettings, useSettingsConnection } from './store.ts'
 import { aimAt, SettingsList, type SettingsSectionId } from './anchor.ts'
-import { holdListInPlace } from '../native/steadyLists.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { General, Agents } from './primary.tsx'
 import { Accounts, Integrations, Computer, Background } from './secondary.tsx'
@@ -89,10 +88,7 @@ export function SettingsScreen() {
   // A failed save goes back to the saved value and says so in a toast: a line above the list would push the page down.
   const saveError = error?.action === 'read the settings' ? null : error
   useEffect(() => { if (saveError && saveError !== toasted) { toasted = saveError; toastProblem(saveError.error, { action: saveError.action, id: 'settings-save' }) } }, [saveError])
-  // Focus returning to a control (a Select's trigger, a dialog's opener) must not scroll the page (`native/steadyLists.ts`).
-  const release = useRef<(() => void) | null>(null)
   const listNode = useRef<PublicInstance | null>(null)
-  const holdList = useCallback((node: PublicInstance | null) => { listNode.current = node; release.current?.(); release.current = node ? holdListInPlace(node.id) : null }, [])
   useEffect(() => {
     return () => { if (previousFocus != null) queueMicrotask(() => renderer?.focusElement?.(previousFocus)) }
   }, [renderer, previousFocus])
@@ -126,7 +122,7 @@ export function SettingsScreen() {
     </div>
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0, minHeight: 0 }}>
       {error && !saveError && <div style={{ padding: 16 }}><ProblemLine error={error.error} action={error.action} retry={() => void refreshSettings()} testId="settings-problem" /></div>}
-      <SettingsList.Provider value={listNode}><SectionEnter.Provider value={sectionEnter}><virtual-list key={tab} ref={holdList} testId="settings-content" style={{ flexGrow: 1, minHeight: 0 }}>
+      <SettingsList.Provider value={listNode}><SectionEnter.Provider value={sectionEnter}><virtual-list key={tab} ref={listNode} testId="settings-content" style={{ flexGrow: 1, minHeight: 0 }}>
         <div key="heading" paintTransform={pointerSwitch ? enterTransform('section') : undefined} style={{ display: 'flex', justifyContent: 'center', width: '100%', paddingTop: 26, paddingBottom: 34, paddingLeft: 40, paddingRight: 40 }}><div style={{ display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 680, gap: 9, position: 'relative' }}><div style={{display:'flex',alignItems:'flex-start',justifyContent:'space-between',gap:16}}><Label color={t.text} size={28} lineHeight={33.6} weight={600}>{current[1]}</Label>{tab === 'accounts' && <AccountsHeaderAction/>}</div>{current[2] && <Label color={t.textSecondary} size={14} lineHeight={22.4}>{current[2]}</Label>}</div></div>
         {!settings && <div key="loading" style={{ padding: 40 }}><Label color={t.textSecondary}>Reading settings…</Label></div>}
         {settings && content}

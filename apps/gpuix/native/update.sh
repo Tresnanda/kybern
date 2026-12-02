@@ -167,6 +167,8 @@ fi
     rustc --edition 2021 --test "$app_src/zed/crates/gpui_apple/src/drawable_acquisition.rs" -o native/build/drawable-acquisition-tests$exe
     native/build/drawable-acquisition-tests$exe
   fi
+  rustc --edition 2021 --test "$native_src/focus_reveal.rs" -o native/build/focus-reveal-tests$exe
+  native/build/focus-reveal-tests$exe
   rustc --test "$native_src/spring.rs" -o native/build/spring-tests$exe
   native/build/spring-tests$exe
   rustc --test "$native_src/physical_spring.rs" -o native/build/physical-spring-tests$exe

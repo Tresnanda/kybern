@@ -2,9 +2,10 @@
 //
 // One image node is laid out once, at fit, and everything after that is a `paintTransform` on it (scale + translate about its
 // top-left): a wheel event or a drag re-renders only this surface and the HUD, never lays anything out, and never touches the
-// rest of the window. Input is `onScroll` (two-finger scroll pans, ⌘-scroll zooms about the pointer), a primary-button drag
-// (pans), a double click (fit ↔ 100% at that point) and ⌘+ ⌘− ⌘0 (`ZoomController.key`, wired by the owner of the focus).
-// GPUIX 0.11 reports no pinch or magnify gesture to JS, so a trackpad pinch does nothing; ⌘-scroll and the keys stand in.
+// rest of the window. Input is `onScroll` (two-finger scroll pans, ⌘-scroll zooms about the pointer), `onPinch` (a trackpad
+// pinch zooms about its centre: macOS magnify and Linux pinch gestures; Windows precision touchpads send Ctrl+scroll), a
+// primary-button drag (pans), a double click (fit ↔ 100% at that point) and ⌘+ ⌘− ⌘0 (`ZoomController.key`, wired by the
+// owner of the focus). A plain mouse wheel never zooms.
 // The source is always the full image (the preview never swaps in a downscaled copy), so zooming shows its own pixels.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
@@ -32,7 +33,7 @@ export function useZoomSnapshot(controller: ZoomController): ZoomSnapshot {
   return useSyncExternalStore(controller.subscribe, controller.snapshot)
 }
 
-interface PointerEvent { x?: number; y?: number; button?: number; clickCount?: number; pressedButton?: number; deltaX?: number; deltaY?: number; precise?: boolean; modifiers?: { cmd?: boolean; ctrl?: boolean } }
+interface PointerEvent { x?: number; y?: number; scale?: number; button?: number; clickCount?: number; pressedButton?: number; deltaX?: number; deltaY?: number; precise?: boolean; modifiers?: { cmd?: boolean; ctrl?: boolean } }
 
 /**
  * The viewport: fills its parent (which gives it its size and clips it) and holds the stage. `onBackdrop` runs for a click on
@@ -55,6 +56,7 @@ export function ZoomSurface({ controller, src, label, radius, outline, onBackdro
     : undefined
   return <div testId={testId}
     onScroll={(e: PointerEvent) => { if (e.x !== undefined && e.y !== undefined) controller.wheel({ x: e.x, y: e.y, deltaX: e.deltaX ?? 0, deltaY: e.deltaY ?? 0, precise: e.precise !== false, modifiers: e.modifiers }) }}
+    onPinch={(e: PointerEvent) => { if (e.x !== undefined && e.y !== undefined && e.scale !== undefined) controller.pinch(e.scale, e.x, e.y) }}
     onMouseDown={(e: PointerEvent) => { if (e.button === 0 && e.x !== undefined && e.y !== undefined) controller.pointerDown(e.x, e.y) }}
     onMouseMove={(e: PointerEvent) => { if (e.x !== undefined && e.y !== undefined) controller.pointerMove(e.x, e.y, e.pressedButton === 0) }}
     onMouseUp={() => controller.pointerUp()}

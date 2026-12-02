@@ -160,6 +160,15 @@ export class ZoomController {
     this.set(panBy(now.view, input.deltaX * k, input.deltaY * k, this.cfg.image!, this.cfg.viewport, now.lim), false)
   }
 
+  /** A trackpad pinch: `scale` is how much this event magnifies (0.1 is 10 % larger), about the pinch's centre (window point). */
+  pinch(scale: number, x: number, y: number) {
+    const now = this.current()
+    if (!now || !Number.isFinite(scale) || scale === 0) return
+    const at = this.local(x, y)
+    this.pointer = at
+    this.zoomTo(now.view.z * Math.max(0.5, Math.min(2, 1 + scale)), at, false)
+  }
+
   hover(x: number, y: number) { this.pointer = this.local(x, y) }
 
   pointerDown(x: number, y: number) {

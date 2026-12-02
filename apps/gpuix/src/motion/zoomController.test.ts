@@ -221,3 +221,20 @@ test('a window resize while zoomed keeps the zoom and clamps the picture to the 
   expect(view.x + 3240 * z).toBeGreaterThanOrEqual(1400 - 1e-6)
   expect(view.y + 2594 * z).toBeGreaterThanOrEqual(900 - 1e-6)
 })
+
+test('a pinch zooms about its centre in direct steps, within the range', () => {
+  const c = make()
+  const before = c.snapshot()
+  // The pinch centre is at window (600, 300) = viewport (500, 250). The image point under it stays under it.
+  const point = { x: (500 - before.view.x) / before.view.z, y: (250 - before.view.y) / before.view.z }
+  c.pinch(0.25, 600, 300)
+  const one = c.snapshot()
+  expect(one.view.z).toBeCloseTo(before.view.z * 1.25)
+  expect(one.duration).toBe(0)
+  expect((500 - one.view.x) / one.view.z).toBeCloseTo(point.x)
+  expect((250 - one.view.y) / one.view.z).toBeCloseTo(point.y)
+  for (let i = 0; i < 60; i++) c.pinch(0.5, 600, 300)
+  expect(c.snapshot().view.z).toBe(c.snapshot().limits!.max)
+  for (let i = 0; i < 60; i++) c.pinch(-0.5, 600, 300)
+  expect(c.snapshot().fitted).toBe(true)
+})

@@ -48,6 +48,18 @@ const CHECKS: Record<string, Check> = {
     description: 'Tab and Shift+Tab move focus one stop; a consumed Tab stays; the image preview traps Tab (no pixels)',
     runs: () => [{ name: 'focus', args: [native('focus-check.ts')], minutes: 10 }],
   },
+  'occluded-link': {
+    description: 'Markdown links under a painted card (the composer over the transcript): a click on the card never opens a link beneath it (single-run text and inline flow), a link outside opens, the wheel over the card scrolls the list',
+    runs: () => [{ name: 'occluded-link', args: [native('occluded-link-check.ts')], minutes: 10 }],
+  },
+  'focus-reveal': {
+    description: 'Focus in a virtual list moves it like scrollIntoView nearest: a fully visible row stays put, a row above or below comes to the nearest edge',
+    runs: () => [{ name: 'focus-reveal', args: [native('focus-reveal-check.ts')], minutes: 10 }],
+  },
+  pinch: {
+    description: 'A trackpad pinch (GPUI PinchEvent through simulatePinch) zooms the image viewer about its centre and back to fit; a plain wheel does not zoom',
+    runs: () => [{ name: 'pinch', args: [native('pinch-check.ts')], minutes: 10 }],
+  },
   picker: {
     description: 'The model picker (#218) on a 600-model catalog: 30 clicks anywhere in its search field each leave it focused (a key filters the list), arrows/Enter/Escape, 150 results in one native virtual list that the wheel scrolls',
     runs: ({ capture }) => capture === 'none' ? [] : [{ name: 'picker', args: [script('model-picker-check.ts')], minutes: 10 }],

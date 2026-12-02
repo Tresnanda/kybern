@@ -19,7 +19,8 @@ import { memberName, type Row } from './model.ts'
  */
 export const PrListRow = memo(function PrListRow({ item: { pr, project }, selected, focused, onOpen, onFocus, onKey, onOpenInTab }: { onOpenInTab?: () => void; item: Row; selected: boolean; focused: boolean; onOpen: () => void; onFocus: () => void; onKey: (key: string) => void }) {
   const t = useTheme(); const { renderer } = useGpuix(); const ref = useRef<PublicInstance | null>(null)
-  useEffect(() => { if (focused && ref.current) renderer?.focusElement?.(ref.current.id) }, [focused, renderer])
+  // A click focuses the row itself: asking again would only move focus (and the list) once more.
+  useEffect(() => { const node = ref.current; if (focused && node && renderer?.getFocusedElementId?.() !== node.id) renderer?.focusElement?.(node.id) }, [focused, renderer])
   const [hovered, setHovered] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
