@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNod
 import { dropIndex, moveProject, orderProjects } from '@/state/sidebarOrganize'
 import { isFreeChatProject } from '../../../../packages/kybern-client/src/types.ts'
 import { isWindowVisible } from '../native/visibility.ts'
+import { listScrollTop } from '../native/listScroll.ts'
 import { Icon } from '../icons.tsx'
 import { N } from '../nav/glyphs.ts'
 import { addWindowKeyHandler } from '../nav/keys.ts'
@@ -165,7 +166,9 @@ function activate(start: Pending, x: number, y: number) {
   const from = blocks.findIndex((b) => b.id === start.id)
   // A project alone in its space can still be dragged onto another space's tile.
   if (from < 0 || (blocks.length < 2 && spaceTargetCount() === 0)) return
-  const anchor = start.renderer.getListScrollTop?.(list.id)
+  const anchor = listScrollTop(start.renderer, list.id)
+  // Unknown (the UI thread did not answer): a drag from an assumed top would drift, so it does not start.
+  if (!anchor && start.renderer.getListScrollTop) return
   scrollPx = heights.slice(0, anchor?.[0] ?? 0).reduce((a, b) => a + b, 0) + (anchor?.[1] ?? 0)
   renderer = start.renderer
   renderer.clearSelection?.()

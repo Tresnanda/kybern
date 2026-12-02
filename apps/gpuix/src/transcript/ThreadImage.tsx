@@ -5,7 +5,8 @@ import { actOnThreadFile } from './threadFiles.ts'
 // threads included), or an absolute or `~/` path in any folder (ADE-122). It works the same for remote environments. A source that cannot load shows a card with the caption, the reason and what to do, never a bare
 // link; one written moments before the reply finished is retried once. Fresh images resolve from a blur (`ResponseImage`).
 import { useEffect, useState } from 'react'
-import { imageSource } from '../../../../packages/kybern-client/src/responseImages.ts'
+import { imageSource, videoReference } from '../../../../packages/kybern-client/src/responseImages.ts'
+import { ThreadVideo } from './ThreadVideo.tsx'
 import { threadClient } from '../state.ts'
 import { useEnvironment } from '../shell/environment.ts'
 import { Label, useTheme } from '../ui.tsx'
@@ -92,6 +93,8 @@ export function useThreadImage(threadId: string | null, source: string) {
 }
 
 export function ThreadImage({ threadId, source, alt, at }: { threadId: string | null; source: string; alt: string; at?: string }) {
+  // The same syntax names a video (`![Demo](out/demo.mp4)`): its own card.
+  if (videoReference(source)) return <ThreadVideo threadId={threadId} source={source} alt={alt} />
   const target = imageSource(reference(source))
   const label = alt || 'Agent image'
   if (!target) return <ImageCard label={label} reason="This image source cannot be shown." />

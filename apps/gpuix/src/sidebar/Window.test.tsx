@@ -46,7 +46,7 @@ test('sidebar bounds follow jumps with bounded bodies, sparse slots and overlay/
     anchor = [index, 12, 700]
     const callback = [...observers.values()][0]!
     expect(callback).toBeDefined()
-    flushSync(() => callback(null, { elementId: 1, rect: null, frame }))
+    flushSync(() => callback(null, { elementId: 1, rect: null, frame, scrollTop: [anchor[0], anchor[1]] }))
     await settle()
   }
   try {

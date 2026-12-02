@@ -410,6 +410,8 @@ expression: scopes
   - "orchestration:read"
 - - threads.files.outside
   - "orchestration:read"
+- - threads.videos.get
+  - "orchestration:read"
 - - skills.list
   - "orchestration:read"
 - - integrations.list

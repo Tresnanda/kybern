@@ -3486,6 +3486,8 @@ export const ACCOUNTS_WRITE_FEATURE = "accounts.write.v1";
 export const ACCOUNT_WAIT_CONTINUE_FEATURE = "account_wait.continue.v1";
 /** ACP agents: the `acp` harness and the `acp.*` methods (`daemon.info` features). */
 export const ACP_AGENTS_FEATURE = "acp.agents.v1";
+/** `files.list` and `files.search` take `thread_id` and work in that thread's workspace (a worktree). Older daemons list the project. */
+export const FILES_THREAD_ROOT_FEATURE = "files.thread_root.v1";
 
 // ---- ACP agents ----
 
@@ -4131,6 +4133,8 @@ export interface FilesSearchParams {
   project_id: ProjectId;
   query?: string;
   limit?: number;
+  /** Search this thread's workspace (its worktree) instead of the project root; needs `FILES_THREAD_ROOT_FEATURE`. */
+  thread_id?: ThreadId;
 }
 
 export interface FilesSearchResult {
@@ -4151,8 +4155,10 @@ export interface FileEntry {
 
 export interface FilesListParams {
   project_id: ProjectId;
-  /** Directory relative to the project root; empty for the root. */
+  /** Directory relative to the project root (or the thread's workspace); empty for the root. */
   path?: string;
+  /** List this thread's workspace (its worktree) instead of the project root; needs `FILES_THREAD_ROOT_FEATURE`. */
+  thread_id?: ThreadId;
 }
 
 export interface FilesListResult {
@@ -4224,6 +4230,22 @@ export interface ThreadFileOutsideResult {
   scratch?: boolean;
   /** Why the file cannot open from this client. */
   reason?: string;
+}
+
+/** A video a reply shows (`![demo](out/demo.mp4)`), named as an image reference is. */
+export interface ThreadVideoParams {
+  thread_id: ThreadId;
+  path: string;
+  /** Also mint a ticket for the player page `GET /video/{ticket}`. */
+  play?: boolean;
+}
+export interface ThreadVideoResult {
+  name: string;
+  size: number;
+  /** `video/mp4`, `video/webm` or `video/quicktime`. */
+  mime: string;
+  /** With `play`: `/video/{ticket}` is the player, `/video/{ticket}/media` the file by range. */
+  ticket?: string;
 }
 
 export interface FilesReadResult {
@@ -5514,6 +5536,7 @@ export interface Methods {
   "threads.files.write": [ThreadFileWriteParams, FilesWriteResult];
   "threads.files.resolve": [ThreadFilesResolveParams, ThreadFilesResolveResult];
   "threads.files.outside": [ThreadFileOutsideParams, ThreadFileOutsideResult];
+  "threads.videos.get": [ThreadVideoParams, ThreadVideoResult];
   "skills.list": [SkillsListParams, SkillsListResult];
   "threads.visuals.publish": [{ thread_id: ThreadId; html: string; title: string; height: number; await_answer?: boolean | null; answer_schema?: JsonValue | null; timeout_seconds?: number | null }, { visual: HtmlVisual }];
   "threads.visuals.snapshot": [{ thread_id: ThreadId; visual_id: Uuid; width: number; theme: JsonValue; lock?: JsonValue | null }, HtmlSnapshotResult];

@@ -1,7 +1,7 @@
 import { N } from '../nav/glyphs.ts'
-import { DOCK_ICONS } from '../dock/icons.ts'
 import { useLinkIcons } from './linkIcons.ts'
-import { actOnThreadFile, showThreadFile } from './threadFiles.ts'
+import { actOnThreadFile } from './threadFiles.ts'
+import { ShowInExplorerItem } from './ShowInExplorerItem.tsx'
 import { osLabels } from '../platform/os.ts'
 import { ContextMenu, MenuItem } from '../nav/overlay.tsx'
 import { knownPullTarget } from '../pulls/OpenPullRequest.tsx'
@@ -341,7 +341,7 @@ export const Prose = memo(function Prose({ text }: { text: string }) {
     {fileMenu && threadId && <ContextMenu testId="reply-file-menu" at={fileMenu.at} onClose={() => setFileMenu(null)}>
       <MenuItem id="reveal" label={osLabels().reveal} icon={N.folder} onSelect={() => void actOnThreadFile(threadId, fileMenu.path, 'reveal')} />
       <MenuItem id="open" label="Open" icon={N.external} onSelect={() => void actOnThreadFile(threadId, fileMenu.path, 'open')} />
-      <MenuItem id="explorer" label="Show in Kybern Explorer" icon={DOCK_ICONS.explorer} onSelect={() => showThreadFile(threadId, fileMenu.path)} />
+      <ShowInExplorerItem threadId={threadId} file={fileMenu.path} />
     </ContextMenu>}
     {image && threadId && <ThreadImagePreview threadId={threadId} source={image} onClose={() => setImage(null)} />}
     {preview && shown && <Dialog width={720} onClose={() => setPreview(null)} testId="chat-link-preview">

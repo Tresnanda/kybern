@@ -6,6 +6,7 @@ import type { PublicInstance } from '@gpuix/react'
 import { createContext, useEffect, useState, useSyncExternalStore, type RefObject } from 'react'
 import { REDUCED_MOTION } from '../platform/reducedMotion.ts'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
+import { listScrollTop } from '../native/listScroll.ts'
 
 /** Sections a link may open. Add an id here and on its `<Section>`. */
 export type SettingsSectionId = 'compaction' | 'acp-agents'
@@ -45,7 +46,7 @@ export function revealHeader(renderer: object, list: RefObject<PublicInstance | 
     const node = header.current
     const listId = list?.current?.id
     if (!node) return
-    const top = listId != null ? native.getListScrollTop?.(listId) : null
+    const top = listId != null ? listScrollTop(renderer, listId) : null
     if (top && (top[0] !== 0 || top[1] !== 0)) return
     if (top || !native.getListScrollTop) node.scrollIntoView?.()
     if (++tries < 30) setTimeout(attempt, 16)

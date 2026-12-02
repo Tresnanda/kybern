@@ -1,6 +1,7 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
 import { observeElementBounds } from '../native/layout.ts'
+import { listScrollTop, OBSERVED_SCROLL } from '../native/listScroll.ts'
 import { startupMark } from '../perf/startup.ts'
 import { SparseRetention, sparseIndices, useSparseList } from '../kit/sparseList.tsx'
 import { pixelWindowRange } from './windowRange.ts'
@@ -38,11 +39,14 @@ export function SidebarWindow({ entries, list, box, setList, onVisible }: {
   const [anchor, setAnchor] = useState({ key: '', index: 0, offset: 0 })
   const range = useRef({ start: 0, end: 0 })
   const frameSeen = useRef(-1)
-  const sync = useCallback((frame?: number) => {
+  const observedTop = useRef<readonly number[] | null>(null)
+  // Off macOS the list's own observation carries the anchor it painted (a waited read can time out behind a modal OS dialog).
+  const sync = useCallback((frame?: number, observed?: readonly number[] | null) => {
     const { list, entries, viewport } = live.current
     if (!list || (frame !== undefined && frame <= frameSeen.current)) return
     if (frame !== undefined) frameSeen.current = frame
-    const top = renderer.getListScrollTop?.(list.id)
+    if (observed) observedTop.current = observed
+    const top = OBSERVED_SCROLL ? (observed ?? observedTop.current) : listScrollTop(renderer, list.id)
     if (!top) return
     // Include the preceding row: List can normalize a partial boundary after paint.
     const index = Math.max(0, (top[0] ?? 0) - 1), offset = top[1] ?? 0
@@ -62,7 +66,7 @@ export function SidebarWindow({ entries, list, box, setList, onVisible }: {
   useEffect(() => {
     if (!list) return
     // A jump can paint only slots, so keep one observation on the list itself.
-    return observeElementBounds(renderer, list.id, ({ frame }) => sync(frame))
+    return observeElementBounds(renderer, list.id, ({ frame, scrollTop }) => sync(frame, scrollTop))
   }, [renderer, list, sync])
   const keys = useMemo(() => entries.map(entry => entry.key), [entries])
   const estimates = useMemo(() => entries.map(entry => entry.height ?? 30), [entries])

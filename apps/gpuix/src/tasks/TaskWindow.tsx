@@ -5,6 +5,7 @@ import { getNav } from '../nav/store.ts'
 import { revealTask, slotRef, taskVisible, taskScrollRef, useHeldTask } from './drag.tsx'
 import { useTasks } from './store.ts'
 import { observeElementBounds } from '../native/layout.ts'
+import { listScrollTop, OBSERVED_SCROLL } from '../native/listScroll.ts'
 import { taskWindowRange } from './windowRange.ts'
 
 export interface TaskWindowEntry {
@@ -31,10 +32,12 @@ export function TaskWindow({ entries, card = false, testId, underlay }: { entrie
   const held = useHeldTask()
   const overscan = card ? 2 : 4
   const [anchor, setAnchor] = useState({ key: '', index: 0 })
+  const observedScroll = useRef<readonly number[] | null>(null)
   const syncAnchor = useCallback((frame?: number) => {
     if (!list.current || (frame !== undefined && anchorFrame.current === frame)) return
     if (frame !== undefined) anchorFrame.current = frame
-    const scroll = renderer.getListScrollTop?.(list.current.id)
+    // Off macOS the list's own observation carries the anchor (below); a waited read can time out behind a modal OS dialog.
+    const scroll = OBSERVED_SCROLL ? observedScroll.current : listScrollTop(renderer, list.current.id)
     if (!scroll) return
     const index = scroll[0] ?? 0, key = liveEntries.current[index]?.key ?? ''
     setAnchor(old => old.key === key && old.index === index ? old : {key, index})
@@ -62,6 +65,20 @@ export function TaskWindow({ entries, card = false, testId, underlay }: { entrie
       width = rect.width
     })
   }, [renderer, viewport])
+  // The list's own observation is the anchor off macOS. The list host can be replaced, so follow its id.
+  const listObserver = useRef<{ id: number; stop: () => void } | null>(null)
+  useEffect(() => {
+    const id = OBSERVED_SCROLL ? list.current?.id : undefined
+    if (listObserver.current?.id === id) return
+    listObserver.current?.stop()
+    listObserver.current = id === undefined ? null : { id, stop: observeElementBounds(renderer, id, ({ scrollTop }) => {
+      if (!scrollTop) return
+      const old = observedScroll.current
+      observedScroll.current = scrollTop
+      if (!old || old[0] !== scrollTop[0] || old[1] !== scrollTop[1]) syncAnchor()
+    }) }
+  })
+  useEffect(() => () => listObserver.current?.stop(), [])
   useEffect(() => {
     if (!focused || !getNav().keyboardNav || !list.current) return
     const index = entries.findIndex((entry) => entry.key === focused)
@@ -79,8 +96,7 @@ export function TaskWindow({ entries, card = false, testId, underlay }: { entrie
       estimatedItemHeight={card ? 122 : 40}
       overdraw={card ? 128 : 120}
       onVisibleRange={(event) => {
-        if (process.env.KYBERN_DEBUG_DRAG === '1') console.error('[task-range]', JSON.stringify({list:list.current?.id, start:event.startIndex, end:event.endIndex, count:entries.length, anchor: list.current && renderer.getListScrollTop?.(list.current.id)}))
-        const index = (list.current && renderer.getListScrollTop?.(list.current.id)?.[0]) ?? event.startIndex ?? 0
+        const index = (OBSERVED_SCROLL ? observedScroll.current?.[0] : list.current && listScrollTop(renderer, list.current.id)?.[0]) ?? event.startIndex ?? 0
         const key = entries[index]?.key ?? ''
         setAnchor(old => old.key === key && old.index === index ? old : {key, index})
       }}

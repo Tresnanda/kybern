@@ -10,7 +10,7 @@ import { activeEnvironment } from '../shell/environment.ts'
 import { downloadsDir, openTarget, revealPath } from '../platform/os.ts'
 import { toast } from '../shell/toasts.tsx'
 import { toastProblem } from '../problems/toast.ts'
-import { showFileInExplorer } from '../dock/explorerSelection.ts'
+import { canShowFileInExplorer, showFileInExplorer } from '../dock/explorerSelection.ts'
 
 const referencePath = (file: string) => file.startsWith('file://') ? (imageSource(file)?.value ?? file).replace(/^\/([a-z]:[\\/])/i, '$1') : file
 const fileThread = (id: string) => getState().threads.find(th => th.id === id) ?? (getState().open.thread?.id === id ? getState().open.thread : undefined) ?? getNav().children[id]
@@ -29,10 +29,16 @@ export function absoluteThreadFile(id: string, file: string, root: 'thread' | 'p
   const p = /^[a-z]:[\\/]/i.test(cwd ?? file) ? path.win32 : path.posix
   return p.isAbsolute(file) ? file : cwd ? p.resolve(cwd, file) : null
 }
+/** Whether Kybern Explorer can show this file: it is one of the project's own files. Menus disable the item otherwise. */
+export function canShowThreadFile(id: string, file: string) {
+  const thread = fileThread(id), absolute = absoluteThreadFile(id, file)
+  return !!thread && !!absolute && canShowFileInExplorer(id, thread.project_id, absolute)
+}
 export function showThreadFile(id: string, file: string) {
   const thread = fileThread(id)
   const absolute = absoluteThreadFile(id, file)
   if (thread && absolute) showFileInExplorer(id, thread.project_id, absolute)
+  else toast('Open the conversation again, then try Show in Kybern Explorer.')
 }
 const pending = new Map<string, Promise<string>>()
 async function downloadFile(id: string, file: string): Promise<string> {
@@ -88,5 +94,5 @@ export async function actOnThreadFile(id: string, file: string, action: 'open' |
       }
       await revealPath(target)
     }
-  } catch (error) { toastProblem(error, { action: `${action} the file` }) }
+  } catch (error) { toastProblem(error, { action: action === 'open' ? 'open the file' : 'show the file' }) }
 }

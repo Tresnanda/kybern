@@ -3,6 +3,7 @@ import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
 import { observeElementBounds } from '../native/layout.ts'
 import { SparseRetention } from '../kit/sparseList.tsx'
 import { transcriptWindowRange, transcriptWindowRangeBy } from './windowRange.ts'
+import { listScrollTop } from '../native/listScroll.ts'
 
 /** Off macOS, take the list anchor from the observation (WP1: no UI-thread round trip per scrolled frame). */
 const OBSERVED_ANCHOR = process.platform !== 'darwin'
@@ -62,7 +63,7 @@ export function useTranscriptWindow(keys: readonly string[], list: React.RefObje
     if (frame !== undefined) lastFrame.current = frame
     // Off macOS getListScrollTop waits on GPUI's UI thread. The list's observations carry the anchor they painted;
     // row observations and range changes reuse the latest one (at most a frame old: the list re-syncs below).
-    const scroll = (OBSERVED_ANCHOR && (observed ?? observedAnchor.current)) || renderer.getListScrollTop?.(list.current.id)
+    const scroll = (OBSERVED_ANCHOR && (observed ?? observedAnchor.current)) || listScrollTop(renderer, list.current.id)
     if (!scroll) return
     const index = Math.max(0, (scroll[0] ?? 0) - 1), key = live.current.keys[index] ?? '', offset = scroll[1] ?? 0
     // The native range callback may stay unchanged across programmatic jumps

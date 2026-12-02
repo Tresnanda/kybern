@@ -174,7 +174,7 @@ fn text(status: StatusCode, message: &str, policy: Option<String>) -> Response<B
 
 /// `host[:port]` for the CSP, from the request's own Host header when it is a
 /// plain authority, else the daemon's loopback address.
-fn host_for_csp(headers: &HeaderMap, daemon_port: u16) -> String {
+pub(crate) fn host_for_csp(headers: &HeaderMap, daemon_port: u16) -> String {
     headers
         .get(header::HOST)
         .and_then(|value| value.to_str().ok())
@@ -229,14 +229,14 @@ pub async fn locate(root: &Path, path: &str) -> Option<PathBuf> {
     clean.then_some(canonical)
 }
 
-enum RangeOutcome {
+pub(crate) enum RangeOutcome {
     None,
     Unsatisfiable,
     Range(u64, u64),
 }
 
 /// A single `bytes=` range. Multiple ranges are ignored (full response).
-fn parse_range(value: &str, len: u64) -> RangeOutcome {
+pub(crate) fn parse_range(value: &str, len: u64) -> RangeOutcome {
     let Some(spec) = value.trim().strip_prefix("bytes=") else { return RangeOutcome::None };
     if spec.contains(',') {
         return RangeOutcome::None;

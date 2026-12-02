@@ -20,9 +20,11 @@ import {
   type ThreadEvent,
   type ThreadsGetResult,
   type Problem,
+  type Settings,
 } from "./types.ts";
 import { httpBase } from "./address.ts";
 import { problemOf } from "./problem.ts";
+import { normalizeSettings } from "./settingsShape.ts";
 import {
   BUSY_RETRY_ATTEMPTS,
   BUSY_RETRY_WINDOW_MS,
@@ -259,7 +261,9 @@ export class KybernClient {
     }
     // Configuration/installation changes must be visible on the next open.
     if (method === "settings.update" || method === "integrations.change") this.skills.clear();
-    return this.callRaw(method, params) as Promise<ResultOf<M>>;
+    const result = this.callRaw(method, params) as Promise<ResultOf<M>>;
+    if (method === "settings.get" || method === "settings.update") return result.then((settings) => normalizeSettings(settings as Settings) as ResultOf<M>);
+    return result;
   }
 
   /** Forget every cached `skills.list`: a skill was added on this machine (a copy from another one landed). */
@@ -701,6 +705,7 @@ export class KybernClient {
       } else if (frame.method === EVENTS_LAGGED_NOTIFICATION) {
         for (const sub of this.subscriptions) void this.issueSubscribe(sub);
       }
+      if (frame.method === "settings.changed") normalizeSettings((frame.params as { settings?: Settings } | null)?.settings);
       for (const handler of this.notifications.get(frame.method) ?? [])
         handler(frame.params);
     }

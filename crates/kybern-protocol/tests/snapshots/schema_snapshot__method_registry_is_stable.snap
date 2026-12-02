@@ -206,6 +206,7 @@ expression: names
 - threads.files.write
 - threads.files.resolve
 - threads.files.outside
+- threads.videos.get
 - skills.list
 - integrations.list
 - threads.visuals.publish

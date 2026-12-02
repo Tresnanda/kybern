@@ -18,6 +18,7 @@ import { findRowIndex, pageInTarget, type FindRowInfo } from './jump.ts'
 import { findMarkNode, findMarkOffset, onFindMark } from './mark.ts'
 import { closeFind as closeFindFor, useFind } from './store.ts'
 import type { FindTarget } from './model.ts'
+import { listScrollTop } from '../native/listScroll.ts'
 
 type Renderer = {
   scrollToItem?: (id: number, index: number, offset?: number) => void
@@ -79,7 +80,7 @@ export function useFindJump({ pane, threadId, rows, rowKeys, lead, count, list, 
   useEffect(() => {
     const node = list.current
     if (open && !wasOpen.current) {
-      const anchor = node ? renderer.getListScrollTop?.(node.id) : null
+      const anchor = node ? listScrollTop(renderer, node.id) : null
       const { rowKeys: keys, atTail: tail } = live.current
       saved.current = anchor ? { key: keys[Math.max(0, anchor[0]! - lead)] ?? '', offset: anchor[1]!, tail } : null
       moved.current = false

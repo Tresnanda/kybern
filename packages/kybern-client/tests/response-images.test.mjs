@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { imageSource, responseImages, imageSafeOutput, imageSafeValue, localImageLink, responseImageError } from "../src/responseImages.ts"
+import { imageSource, responseImages, imageSafeOutput, imageSafeValue, localImageLink, responseImageError, videoReference } from "../src/responseImages.ts"
 
 test("image URLs retain machine-local paths and reject active or unknown schemes", () => {
   assert.deepEqual(imageSource("screens/first%20pass.png"), { kind: "local", value: "screens/first pass.png" })
@@ -61,4 +61,12 @@ test('OpenCode image urls and image mime aliases', () => {
   assert.equal(imageSource('100% complete.gif').value, '100% complete.gif')
   assert.equal(responseImages({ type: 'file', mime: 'image/gif', url: 'artifacts/demo.gif' })[0].source, 'artifacts/demo.gif')
   assert.equal(responseImages({ type: 'file', mime: 'image/jpg', url: 'photo.jpg' })[0].source, 'photo.jpg')
+})
+
+test("a reply's image syntax names a video by its extension, local or on the web", () => {
+  assert.deepEqual(videoReference("out/demo.mp4"), { kind: "local", value: "out/demo.mp4" })
+  assert.deepEqual(videoReference("<out/two words.MOV>"), { kind: "local", value: "out/two words.MOV" })
+  assert.deepEqual(videoReference("file:///work/clip.webm"), { kind: "local", value: "/work/clip.webm" })
+  assert.deepEqual(videoReference("https://example.com/v/clip.mp4?x=1"), { kind: "remote", value: "https://example.com/v/clip.mp4?x=1" })
+  for (const src of ["shot.png", "demo.mkv", "demo.mp4.png", "javascript:x.mp4", "data:video/mp4;base64,AAAA"]) assert.equal(videoReference(src), null, src)
 })

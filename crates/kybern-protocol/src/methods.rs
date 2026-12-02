@@ -4323,6 +4323,10 @@ pub struct FilesSearchParams {
     pub query: String,
     #[serde(default = "default_files_limit")]
     pub limit: u32,
+    /// Search a thread's workspace (its worktree) instead of the project root. The thread must belong to the project.
+    /// Daemons listing [`crate::network::features::FILES_THREAD_ROOT_V1`] read it; older ones search the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<ThreadId>,
 }
 fn default_files_limit() -> u32 {
     30
@@ -4359,9 +4363,13 @@ pub enum FileEntryKind {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct FilesListParams {
     pub project_id: ProjectId,
-    /// Directory relative to the project root; empty for the root.
+    /// Directory relative to the project root (or the thread's workspace); empty for the root.
     #[serde(default)]
     pub path: String,
+    /// List a thread's workspace (its worktree) instead of the project root. The thread must belong to the project.
+    /// Daemons listing [`crate::network::features::FILES_THREAD_ROOT_V1`] read it; older ones list the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<ThreadId>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct FilesListResult {
@@ -4527,6 +4535,29 @@ pub struct ThreadFileOutsideResult {
     pub reason: Option<String>,
 }
 method!(ThreadFileOutside, "threads.files.outside", Some(Scope::OrchestrationRead), ThreadFileOutsideParams, ThreadFileOutsideResult);
+
+/// A video an agent's reply shows (`![demo](out/demo.mp4)`): an MP4, WebM or QuickTime file on this machine, named the
+/// way an image reference is (relative to the thread's folder, absolute, `~/…` or `file://…`).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadVideoParams {
+    pub thread_id: ThreadId,
+    pub path: String,
+    /// Also mint a ticket for `GET /video/{ticket}`, the player page a web view loads.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub play: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadVideoResult {
+    /// The file's name.
+    pub name: String,
+    pub size: u64,
+    /// `video/mp4`, `video/webm` or `video/quicktime`.
+    pub mime: String,
+    /// With `play`: the ticket for `/video/{ticket}` (the player) and `/video/{ticket}/media` (the bytes, by range).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<String>,
+}
+method!(ThreadVideo, "threads.videos.get", Some(Scope::OrchestrationRead), ThreadVideoParams, ThreadVideoResult);
 
 // ---- skills ----
 
@@ -6408,6 +6439,7 @@ registry!(
     ThreadFileWrite,
     ThreadFilesResolve,
     ThreadFileOutside,
+    ThreadVideo,
     SkillsList,
     IntegrationsList,
     HtmlPublish,

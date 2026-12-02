@@ -16,6 +16,7 @@ import type { FileEntry, FilesReadResult } from '../../../../packages/kybern-cli
 import { ISLAND } from '../MatrixLoader.tsx'
 import { asError } from '../../../../packages/kybern-client/src/problem.ts'
 import { toastProblem } from '../problems/toast.ts'
+import { toast } from '../shell/toasts.tsx'
 import { N } from '../nav/glyphs.ts'
 import { ContextMenu, Menu, MenuCheckboxItem, MenuItem, MenuLabel, MenuSeparator, MenuSub } from '../nav/overlay.tsx'
 import { sendTargets } from '../../../../packages/kybern-client/src/machineUtilities.ts'
@@ -31,19 +32,22 @@ import { FONT_MONO } from '../theme.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { Rise } from '../motion/kit.tsx'
 import { LoadingLines } from './loading.tsx'
-import { takeExplorerSelection, useExplorerSelection } from './explorerSelection.ts'
+import { foldsCase, takeExplorerSelection, useExplorerSelection, type ExplorerRootKind } from './explorerSelection.ts'
 import { openTab } from '../tabs/open.ts'
 import { DockEmpty, ErrorLine } from './parts.tsx'
 import { MotionFileTreeRows, type TreeRow } from './MotionFileTree.tsx'
 import { TREE_ROW_HEIGHT, TREE_WINDOW_THRESHOLD, treeWindowRange } from './fileTreeMotion.ts'
 import { osLabels, revealQuietly } from '../platform/os.ts'
 import { isOtherCommand, isPrimary } from '../platform/keys.ts'
+import { listScrollTop } from '../native/listScroll.ts'
 
 type Listing = FileEntry[] | 'loading' | 'error'
 // Reuse the native row geometry/input path used by the PR viewports. Paint,
 // hit testing and selection are rebuilt at the current scroll offset.
 const EXPLORER_SCROLL_LAYOUT = { cacheLayout: true, cache: 'fill' as const }
-export function Explorer({ projectId, thread, width }: { projectId: string; thread: { id: string; project_id: string; ownProjectId?: string }; width: number }) {
+/** `rootKind` `thread`: a worktree thread's Explorer lists that thread's folder (`files.list` with `thread_id`) and opens its files as
+ * `root: 'thread'` tabs, so it shows the files its agent is changing. The Dock remounts the Explorer when the root changes. */
+export function Explorer({ projectId, thread, rootKind = 'project', width }: { projectId: string; thread: { id: string; project_id: string; ownProjectId?: string }; rootKind?: ExplorerRootKind; width: number }) {
   const t = useTheme()
   const { renderer } = useGpuix()
   const tree = useRef<PublicInstance | null>(null)
@@ -63,41 +67,77 @@ export function Explorer({ projectId, thread, width }: { projectId: string; thre
   const requested = useRef(new Set<string>())
   const live = useRef(true)
   useEffect(() => { live.current = true; return () => { live.current = false } }, [])
+  // Folders and files "Show in Kybern Explorer" asked for that a listing leaves out (dist, build, target, dot-folders…): the daemon
+  // lists such a folder when asked by name, it only never offers it as a child, so the tree adds the row itself.
+  const [pinned, setPinned] = useState<Record<string, 'directory' | 'file'>>({})
+  const fetchDir = useCallback((dir: string): Promise<FileEntry[]> => {
+    setListings((previous) => ({ ...previous, [dir]: 'loading' }))
+    return threadClient(thread.id)!.call('files.list', { project_id: ownProjectId(thread), path: dir, ...(rootKind === 'thread' ? { thread_id: thread.id } : {}) }).then((result) => {
+      if (live.current) setListings((previous) => ({ ...previous, [dir]: result.entries }))
+      return result.entries
+    }, (e) => {
+      if (live.current) { setError(asError(e)); setListings((previous) => ({ ...previous, [dir]: 'error' })) }
+      throw e
+    })
+  }, [thread.id, ownProjectId(thread), rootKind])
   const load = useCallback((dir: string, retry = false) => {
     if (!retry && requested.current.has(dir)) return
     requested.current.add(dir)
-    setListings((previous) => ({ ...previous, [dir]: 'loading' }))
-    void threadClient(thread.id)!.call('files.list', { project_id: ownProjectId(thread), path: dir }).then((result) => {
-      if (live.current) setListings((previous) => ({ ...previous, [dir]: result.entries }))
-    }, (e) => {
-      if (live.current) { setError(asError(e)); setListings((previous) => ({ ...previous, [dir]: 'error' })) }
-    })
-  }, [thread.id, ownProjectId(thread)])
+    void fetchDir(dir).catch(() => {})
+  }, [fetchDir])
   useEffect(() => { load('') }, [load])
   useEffect(() => {
     if (!selectionRequest || !threadId) return
     const request = takeExplorerSelection(threadId, projectId)
     if (!request) return
-    setQuery(''); setSelected(request.path); reveal.current = request.path
-    setExpanded(previous => new Set([...previous, ...request.ancestors]))
-    request.ancestors.forEach(dir => load(dir))
-  }, [selectionRequest, threadId, projectId, load])
+    setQuery('')
+    void (async () => {
+      // Walk the path folder by folder: each name takes the case the listing has (Windows and macOS ignore case), and a name the
+      // listing omits is pinned so the row exists.
+      const folds = foldsCase(request.root), same = (a: string, b: string) => a === b || (folds && a.toLowerCase() === b.toLowerCase())
+      const parts = request.path.split('/'), real: string[] = [], pins: Record<string, 'directory' | 'file'> = {}
+      try {
+        for (const [index, part] of parts.entries()) {
+          const dir = real.join('/'), last = index === parts.length - 1
+          requested.current.add(dir)
+          const entries = await fetchDir(dir)
+          const entry = entries.find(e => e.name === part) ?? entries.find(e => same(e.name, part))
+          // A listing hides dot-names and some folders, never an ordinary file: that one is gone.
+          if (!entry && last && !part.startsWith('.')) { toast(`Couldn’t find ${part} in the ${rootKind === 'thread' ? 'worktree' : 'project'}. It may have been moved or deleted.`); return }
+          real.push(entry?.name ?? part)
+          if (!entry) pins[real.join('/')] = last ? 'file' : 'directory'
+        }
+      } catch (e) {
+        if (live.current) toastProblem(e, { action: 'show the file in Kybern Explorer' })
+        return
+      }
+      if (!live.current) return
+      const path = real.join('/'), ancestors = real.slice(0, -1).map((_, i) => real.slice(0, i + 1).join('/'))
+      setPinned(previous => ({ ...previous, ...pins }))
+      setSelected(path); reveal.current = path
+      setExpanded(previous => new Set([...previous, ...ancestors]))
+    })()
+  }, [selectionRequest, threadId, projectId, fetchDir])
   useEffect(() => {
     let current = true
     if (!query.trim()) { setResults(null); return }
     const timer = setTimeout(() => {
-      void threadClient(thread.id)!.call('files.search', { project_id: ownProjectId(thread), query: query.trim(), limit: 80 }).then((result) => { if (current) setResults(result.files) }, (e) => { if (current) setError(asError(e)) })
+      void threadClient(thread.id)!.call('files.search', { project_id: ownProjectId(thread), query: query.trim(), limit: 80, ...(rootKind === 'thread' ? { thread_id: thread.id } : {}) }).then((result) => { if (current) setResults(result.files) }, (e) => { if (current) setError(asError(e)) })
     }, 200)
     return () => { current = false; clearTimeout(timer) }
-  }, [query, thread.id, ownProjectId(thread)])
+  }, [query, thread.id, ownProjectId(thread), rootKind])
   const rows = useMemo(() => {
     if (results) return results.map((path, index): TreeRow => ({ key: path, path, name: path, kind: 'file', depth: 0, position: index + 1, setSize: results.length }))
     const out: TreeRow[] = []
     const append = (dir: string, depth: number) => {
       const listing = listings[dir]
       if (!Array.isArray(listing)) { out.push({ key: `${dir}:state`, path: dir, depth, kind: listing ?? 'loading', name: listing === 'error' ? 'Couldn’t read this folder · Retry' : 'Loading…', position: 1, setSize: 1 }); return }
-      if (!listing.length) out.push({ key: `${dir}:empty`, path: dir, depth, kind: 'empty', name: 'Empty folder', position: 1, setSize: 1 })
-      const sorted = [...listing].sort((a, b) => Number(b.kind === 'directory') - Number(a.kind === 'directory') || a.name.localeCompare(b.name))
+      const present = new Set(listing.map(e => e.path))
+      const extra = Object.entries(pinned).filter(([path]) => !present.has(path) && (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '') === dir)
+        .map(([path, kind]): FileEntry => ({ name: path.slice(path.lastIndexOf('/') + 1), path, kind, size: null }))
+      const entries = extra.length ? [...listing, ...extra] : listing
+      if (!entries.length) out.push({ key: `${dir}:empty`, path: dir, depth, kind: 'empty', name: 'Empty folder', position: 1, setSize: 1 })
+      const sorted = [...entries].sort((a, b) => Number(b.kind === 'directory') - Number(a.kind === 'directory') || a.name.localeCompare(b.name))
       for (const [index, file] of sorted.entries()) {
         out.push({ key: file.path, path: file.path, name: file.name, kind: file.kind, depth, position: index + 1, setSize: sorted.length })
         if (file.kind === 'directory' && expanded.has(file.path)) append(file.path, depth + 1)
@@ -105,7 +145,7 @@ export function Explorer({ projectId, thread, width }: { projectId: string; thre
     }
     append('', 0)
     return out
-  }, [listings, expanded, results])
+  }, [listings, expanded, results, pinned])
   // Folders whose listing is still being read show a spinner in their chevron slot (after 150 ms).
   const loadingDirs = useMemo(() => new Set(Object.entries(listings).filter(([, value]) => value === 'loading').map(([dir]) => dir)), [listings])
   const virtualTree = rows.length > TREE_WINDOW_THRESHOLD
@@ -137,9 +177,9 @@ export function Explorer({ projectId, thread, width }: { projectId: string; thre
     } else if (row.kind === 'error') { setError(null); load(row.path, true) }
     else if (row.kind !== 'loading' && row.kind !== 'empty') {
       setSelected(row.path)
-      if (threadId) openTab(threadId, { kind: 'file', path: row.path, root: 'project' }, { preview: !keep, focus: false })
+      if (threadId) openTab(threadId, { kind: 'file', path: row.path, root: rootKind }, { preview: !keep, focus: false })
     }
-  }, [load, threadId])
+  }, [load, threadId, rootKind])
   // How the last file was chosen: Enter/Space opens it without the pane entrance (keyboard actions are instant); a click plays it.
   const byKey = useRef(false)
   const activateRow = useCallback((row: TreeRow, index: number, clicks = 1) => {
@@ -185,7 +225,8 @@ export function Explorer({ projectId, thread, width }: { projectId: string; thre
       </TreeHost>
       </div>
       {menu && <ContextMenu at={menu.at} onClose={() => setMenu(null)} testId="dock-file-menu">
-        <SendToMenu thread={thread} path={menu.row.path} />
+        {/* `files.send` reads the project's checkout, so a worktree's row would send the main checkout's file of that name. */}
+        <SendToMenu thread={rootKind === 'project' ? thread : undefined} path={menu.row.path} />
         <MenuItem id="relative" label="Copy relative path" onSelect={() => copyText(menu.row.path)} />
       </ContextMenu>}
     </div>
@@ -381,7 +422,7 @@ export function FileCode({ content, path, line, wrap = false }: { content: strin
     let tries = 0
     const timer = setInterval(() => {
       native.scrollToItem?.(id, item, offset)
-      if (native.getListScrollTop?.(id)?.[0] === item || ++tries >= 20) clearInterval(timer)
+      if (listScrollTop(renderer, id)?.[0] === item || ++tries >= 20) clearInterval(timer)
     }, 50)
     native.scrollToItem?.(id, item, offset)
     return () => clearInterval(timer)

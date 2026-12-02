@@ -49,13 +49,13 @@ type Timing = { duration: number; ease: [number, number, number, number] }
 /** Open and close: one curve; the way back is a little quicker, as exits are. */
 export const MORPH_OPEN: Timing = { duration: ZOOM.open, ease: bezier(ZOOM.ease) }
 export const MORPH_CLOSE: Timing = { duration: ZOOM.close, ease: bezier(ZOOM.ease) }
-/** The toolbar card above the image and the gap under it. */
-const BAR = 48
-const GAP = 8
+/** The toolbar card above the image and the gap under it (the video viewer shares them, `transcript/ThreadVideo.tsx`). */
+export const BAR = 48
+export const GAP = 8
 /** The preview's corner radius. */
 export const PREVIEW_RADIUS = 12
 /** `Dialog`'s scrim (black at 60%). */
-const SCRIM = 'rgba(0, 0, 0, 0.6)'
+export const SCRIM = 'rgba(0, 0, 0, 0.6)'
 
 let clipSupport: boolean | undefined
 /** Whether the addon clips a `paintTransform` scope (`paintClip`); read once. */

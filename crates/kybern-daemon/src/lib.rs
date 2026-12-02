@@ -77,6 +77,7 @@ mod storage;
 mod terminal;
 mod thread_image;
 mod thread_projection;
+mod thread_video;
 mod thumbnail;
 mod usage;
 mod visuals;

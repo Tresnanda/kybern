@@ -70,7 +70,47 @@ function parseSize(b: Uint8Array): { width: number; height: number } | null {
       return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 }
     }
   }
-  return null
+  return avifSize(b)
+}
+
+/**
+ * AVIF (ISO BMFF): the `ispe` (image spatial extent) properties in `meta` → `iprp` → `ipco`. The largest is the picture (a
+ * thumbnail's or a grid tile's is smaller; an alpha plane's is the same), turned a quarter by `irot` when it says so.
+ */
+function avifSize(b: Uint8Array): { width: number; height: number } | null {
+  const u32 = (i: number) => ((b[i]! << 24) | (b[i + 1]! << 16) | (b[i + 2]! << 8) | b[i + 3]!) >>> 0
+  const type = (i: number) => String.fromCharCode(b[i]!, b[i + 1]!, b[i + 2]!, b[i + 3]!)
+  if (b.length < 16 || type(4) !== 'ftyp') return null
+  const ftypEnd = Math.min(u32(0), b.length)
+  let avif = false
+  for (let i = 8; i + 4 <= ftypEnd; i += i === 8 ? 8 : 4) if (type(i) === 'avif' || type(i) === 'avis') avif = true
+  if (!avif) return null
+  /** The boxes in [start, end): their type and body. A box cut off by the end of the header buffer keeps what was read. */
+  const boxes = (start: number, end: number) => {
+    const out: { type: string; body: number; end: number }[] = []
+    for (let i = start; i + 8 <= end;) {
+      let size = u32(i), header = 8
+      if (size === 1) { if (i + 16 > end || u32(i + 8) !== 0) break; size = u32(i + 12); header = 16 }
+      else if (size === 0) size = end - i
+      if (size < header) break
+      out.push({ type: type(i + 4), body: i + header, end: Math.min(i + size, end) })
+      i += size
+    }
+    return out
+  }
+  const child = (list: ReturnType<typeof boxes>, name: string) => list.find(box => box.type === name)
+  const meta = child(boxes(0, b.length), 'meta')
+  const iprp = meta && child(boxes(meta.body + 4, meta.end), 'iprp')
+  const ipco = iprp && child(boxes(iprp.body, iprp.end), 'ipco')
+  if (!ipco) return null
+  let size: { width: number; height: number } | null = null, quarter = false
+  for (const box of boxes(ipco.body, ipco.end)) {
+    if (box.type === 'ispe' && box.body + 12 <= box.end) {
+      const width = u32(box.body + 4), height = u32(box.body + 8)
+      if (!size || width * height > size.width * size.height) size = { width, height }
+    } else if (box.type === 'irot' && box.body < box.end && (b[box.body]! & 1) === 1) quarter = true
+  }
+  return size && quarter ? { width: size.height, height: size.width } : size
 }
 
 export function imageSize(source: string): { width: number; height: number } | null {

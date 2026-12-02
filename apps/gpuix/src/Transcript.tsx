@@ -45,6 +45,7 @@ import { findWash, useFindMark, useFindTarget, type FindHighlight } from './find
 import { matchesBefore, nthMatch } from './find/model.ts'
 import type { FindRowInfo } from './find/jump.ts'
 import { useFindJump } from './find/useFindJump.ts'
+import { listScrollTop } from './native/listScroll.ts'
 
 export { markdownTheme } from './transcript/kit.tsx'
 
@@ -94,10 +95,11 @@ export function Transcript() {
   const list = useRef<PublicInstance>(null)
   const restoreFocus = useCallback((elementId: number) => {
     const node = list.current
-    const anchor = node && renderer.getListScrollTop?.(node.id)
-    // GPUIX focusElement reveals a virtual ancestor at its row's top. Restore
-    // the existing logical offset in the same update, before native painting.
-    // This also preserves List's end sentinel while a real tail is following.
+    const anchor = node && listScrollTop(renderer, node.id)
+    // GPUIX focusElement scrolls a row that is not fully visible to the nearest
+    // edge. Restore the existing logical offset in the same update, before native
+    // painting, so a partly hidden row (a tall image) never moves the reading
+    // position and List's end sentinel survives while a real tail is following.
     renderer.focusElement?.(elementId)
     if (node && anchor) renderer.scrollToItem?.(node.id, anchor[0]!, anchor[1]!)
   }, [renderer])
@@ -319,7 +321,7 @@ export function Transcript() {
   useEffect(() => subscribe(() => {
     const old = snapshot.current
     if (!old.threadId || pane.get().selectedId === old.threadId || !list.current) return
-    const anchor = renderer.getListScrollTop?.(list.current.id)
+    const anchor = listScrollTop(renderer, list.current.id)
     if (!anchor || !old.rowKeys.length) return
     scrollAnchors.delete(`${pane.id}:${old.threadId}`)
     scrollAnchors.set(`${pane.id}:${old.threadId}`, { key: old.rowKeys[Math.max(0, anchor[0]! - 1)] ?? old.rowKeys[0]!, offset: anchor[1]!, tail: old.atTail, code: old.codeState })
@@ -331,7 +333,7 @@ export function Transcript() {
     return () => {
       const current = snapshot.current
       if (pane.frozen || !node || !current.threadId || !current.rowKeys.length) return
-      const anchor = renderer.getListScrollTop?.(node.id)
+      const anchor = listScrollTop(renderer, node.id)
       if (anchor) scrollAnchors.set(`${pane.id}:${current.threadId}`, { key: current.rowKeys[Math.max(0, anchor[0]! - 1)] ?? current.rowKeys[0]!, offset: anchor[1]!, tail: current.atTail, code: current.codeState })
     }
   }, [renderer, pane, loaded])
@@ -356,7 +358,7 @@ export function Transcript() {
   const pendingAnchor = useRef<{ index: number; offset: number } | null>(null)
   if (previous.current?.threadId === threadId && previous.current.firstKey && previous.current.firstKey !== firstKey && list.current) {
     const shift = rowKeys.indexOf(previous.current!.firstKey)
-    const anchor = renderer.getListScrollTop?.(list.current.id)
+    const anchor = listScrollTop(renderer, list.current.id)
     if (shift > 0 && anchor) pendingAnchor.current = { index: anchor[0]! - previous.current.lead + lead + shift, offset: anchor[1]! }
   }
   previous.current = { threadId, firstKey, keys: rowKeys, lead }

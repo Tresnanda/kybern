@@ -103,6 +103,16 @@ export function imageSafeOutput(value: unknown): unknown {
   }))
 }
 
+/** A reply's `![…](…)` that names a video (MP4, WebM or MOV) instead of an image: a file the thread's machine plays
+ *  (`threads.videos.get`), or a web address. Null for anything else. */
+export function videoReference(source: string): { kind: "local" | "remote"; value: string } | null {
+  const target = imageSource(source.replace(/^<(.*)>$/, "$1"))
+  if (target?.kind === "local") return VIDEO_FILE.test(target.value) ? { kind: "local", value: target.value } : null
+  if (target?.kind !== "remote") return null
+  try { return VIDEO_FILE.test(new URL(target.value).pathname) ? { kind: "remote", value: target.value } : null } catch { return null }
+}
+const VIDEO_FILE = /\.(?:mp4|webm|mov)$/i
+
 /** Only supported raster-image file links enter the image preview route. */
 export function localImageLink(source: string): boolean {
   const target = imageSource(source)

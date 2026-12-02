@@ -96,6 +96,7 @@ edit('dist/automation/protocol.d.ts', '    readonly scrollWheel: {', '    readon
 run_hook("scroll_js.py")
 run_hook("render9_js.py")
 run_hook("motion_native_js.py")
+run_hook("pinch_js.py")
 
 for name, text in pending.items():
     if not hook_check.CHECK or not hook_check.problems:

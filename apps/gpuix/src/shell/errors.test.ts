@@ -52,3 +52,29 @@ test('a call on a machine that is not connected is logged, not shown as somethin
     Reflect.deleteProperty(globalThis, '__gpuixRuntimeErrorHandlers')
   }
 })
+
+test('an error from native event dispatch is logged and handled, not left to GPUIX\'s window-wide screen', () => {
+  const key = '__gpuixNativeErrorHandler'
+  const logged: string[] = []
+  const error = console.error
+  console.error = (...args: unknown[]) => { logged.push(String(args[1])) }
+  try {
+    installRuntimeSafetyNet(notify, () => {})
+    expect(typeof Reflect.get(globalThis, key)).toBe('function')
+    // What the patched @gpuix/react does for a throw with no component stack (native dispatch, the frame loop).
+    expect((Reflect.get(globalThis, key) as (e: unknown) => boolean)(new Error('Timed out after 2 seconds waiting for the GPUI list scroll query'))).toBe(true)
+    expect(logged[0]).toContain('Timed out after 2 seconds waiting for the GPUI list scroll query')
+  } finally {
+    console.error = error
+    const handlers = Reflect.get(globalThis, '__gpuixRuntimeErrorHandlers') as { uncaughtException(e: unknown): void; unhandledRejection(e: unknown): void }
+    process.off('uncaughtException', handlers.uncaughtException)
+    process.off('unhandledRejection', handlers.unhandledRejection)
+    Reflect.deleteProperty(globalThis, '__gpuixRuntimeErrorHandlers')
+    Reflect.deleteProperty(globalThis, key)
+  }
+})
+
+test('the installed @gpuix/react offers native errors to that handler before showing its screen', async () => {
+  const source = await Bun.file(new URL('../../node_modules/@gpuix/react/dist/reconciler/renderer.js', import.meta.url)).text()
+  expect(source).toContain('__gpuixNativeErrorHandler')
+})

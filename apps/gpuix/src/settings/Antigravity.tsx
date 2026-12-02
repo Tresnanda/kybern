@@ -24,7 +24,7 @@ export function AntigravitySetup() {
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState(false)
   if (!available) return null
-  const hasKey = !!settings?.providers.antigravity?.env[GEMINI_API_KEY_ENV]
+  const hasKey = !!settings?.providers.antigravity?.env?.[GEMINI_API_KEY_ENV]
   const own = accounts.find((a) => a.provider.instance === 'default' && a.status === 'signed_in')
   const email = own?.identity?.email
   const signedIn = !!own

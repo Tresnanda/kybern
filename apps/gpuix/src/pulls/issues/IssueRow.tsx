@@ -20,7 +20,8 @@ const LABELS_SHOWN = 2
 
 export const IssueRow = memo(function IssueRow({ issue, repoName, projectId, selected, focused, onOpen, onFocus, onKey }: { issue: Issue; repoName: string; projectId: string; selected: boolean; focused: boolean; onOpen: () => void; onFocus: () => void; onKey: (key: string) => void }) {
   const t = useTheme(); const { renderer } = useGpuix(); const ref = useRef<PublicInstance | null>(null)
-  useEffect(() => { if (focused && ref.current) renderer?.focusElement?.(ref.current.id) }, [focused, renderer])
+  // A click focuses the row itself: asking again would only move focus (and the list) once more.
+  useEffect(() => { const node = ref.current; if (focused && node && renderer?.getFocusedElementId?.() !== node.id) renderer?.focusElement?.(node.id) }, [focused, renderer])
   const labels = issue.labels ?? []
   const linked = issue.linked_pull_requests ?? []
   return <div style={{ display: 'flex', alignItems: 'center', paddingLeft: 8, paddingRight: 8 }}>

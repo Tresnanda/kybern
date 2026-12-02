@@ -105,6 +105,9 @@ pub mod features {
     /// feature in `daemon.info`, not a network one: only daemons that list it are sent anything
     /// naming `acp`, and clients install agents only on machines that list it.
     pub const ACP_AGENTS_V1: &str = "acp.agents.v1";
+    /// `files.list` and `files.search` take `thread_id` and work in that thread's workspace (a worktree) rather than the
+    /// project root. A daemon feature in `daemon.info`, not a network one, so it is not part of [`ALL`].
+    pub const FILES_THREAD_ROOT_V1: &str = "files.thread_root.v1";
     /// The peer side of accounts across machines: `peer.accounts.sync`.
     pub const ACCOUNTS_SYNC_V1: &str = "accounts.sync.v1";
     /// Understands the `accounts:write` scope: a device token minted for this machine may carry it.

@@ -705,6 +705,9 @@ enum Cmd {
         project: String,
         #[arg(default_value = "")]
         path: String,
+        /// List this thread's workspace (its worktree) instead of the project root.
+        #[arg(long)]
+        thread: Option<String>,
     },
     /// Print a project file
     Cat { project: String, path: String },
@@ -736,6 +739,13 @@ enum Cmd {
         thread: String,
         #[arg(required = true)]
         paths: Vec<String>,
+    },
+    /// A video a conversation's reply shows: its name, size and type, and with `--play` the player page's address.
+    ThreadVideo {
+        thread: String,
+        path: String,
+        #[arg(long)]
+        play: bool,
     },
     /// Whether a file outside a conversation's workspace opens read-only, and allow it (this computer's desktop client only).
     ThreadOutside {
@@ -2861,7 +2871,8 @@ pub async fn run() -> Result<()> {
         Cmd::Files { cmd: Some(cmd), .. } => utilities::run_files(&client, cmd, json).await?,
         Cmd::Files { cmd: None, project, query } => {
             let project = project.ok_or_else(|| anyhow!("Name a project: kybern files <project> [query], or kybern files send --help"))?;
-            let r = client.call::<FilesSearch>(FilesSearchParams { project_id: project.parse()?, query, limit: 30 }).await?;
+            let r =
+                client.call::<FilesSearch>(FilesSearchParams { project_id: project.parse()?, query, limit: 30, thread_id: None }).await?;
             for f in &r.files {
                 println!("{f}");
             }
@@ -3013,8 +3024,9 @@ pub async fn run() -> Result<()> {
                 }
             }
         }
-        Cmd::Ls { project, path } => {
-            let r = client.call::<FilesList>(FilesListParams { project_id: project.parse()?, path }).await?;
+        Cmd::Ls { project, path, thread } => {
+            let thread_id = thread.map(|t| t.parse()).transpose()?;
+            let r = client.call::<FilesList>(FilesListParams { project_id: project.parse()?, path, thread_id }).await?;
             for e in &r.entries {
                 match e.kind {
                     FileEntryKind::Directory => println!("{}/", e.name),
@@ -3040,6 +3052,13 @@ pub async fn run() -> Result<()> {
                 client.call::<ThreadFilesResolve>(ThreadFilesResolveParams { thread_id: thread.parse()?, paths: paths.clone() }).await?;
             for (path, resolved) in paths.iter().zip(r.paths) {
                 println!("{path}\t{}", resolved.as_deref().unwrap_or("(no file)"));
+            }
+        }
+        Cmd::ThreadVideo { thread, path, play } => {
+            let r = client.call::<ThreadVideo>(ThreadVideoParams { thread_id: thread.parse()?, path, play }).await?;
+            println!("{}", serde_json::to_string_pretty(&r)?);
+            if let Some(ticket) = &r.ticket {
+                eprintln!("player: /video/{ticket}");
             }
         }
         Cmd::ThreadOutside { thread, path, allow } => {

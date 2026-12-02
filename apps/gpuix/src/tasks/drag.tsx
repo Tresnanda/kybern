@@ -1,4 +1,5 @@
 import { isWindowVisible } from '../native/visibility.ts'
+import { listScrollTop } from '../native/listScroll.ts'
 import { useEffect, useSyncExternalStore } from 'react'
 import { type ElementBounds, type EventPayload, type NativeRenderer, type PublicInstance } from '@gpuix/react'
 import { dropAction } from '@/state/tasksModel'
@@ -352,7 +353,7 @@ function sourceIds(drag: Drag) {
 function homePosition(drag: Drag) {
   for (const list of scrollLists.values()) {
     const index = list.keys.indexOf(drag.id)
-    const anchor = dragRenderer?.getListScrollTop?.(list.node.id)
+    const anchor = dragRenderer ? listScrollTop(dragRenderer, list.node.id) : null
     const box = list.viewport && dragRenderer?.getElementBounds?.(list.viewport.id)
     if (index < 0 || !anchor || !box) continue
     const top = list.heights.slice(0, index).reduce((a,b) => a+b, 0)
@@ -453,7 +454,7 @@ function scrollEdge(dt: number) {
     if (!box || drag.x < box.x || drag.x > box.x + box.width) continue
     const speed = edgeSpeed(drag.y, box.y, box.y + box.height)
     if (!speed) { scrollPx = null; return }
-    const anchor = dragRenderer.getListScrollTop?.(node.id)
+    const anchor = listScrollTop(dragRenderer, node.id)
     if (!anchor) return
     const total = heights.reduce((a, b) => a + b, 0)
     if (scrollPx === null || scrollingList !== node.id) scrollPx = heights.slice(0, anchor[0] ?? 0).reduce((a, b) => a + b, 0) + (anchor[1] ?? 0)

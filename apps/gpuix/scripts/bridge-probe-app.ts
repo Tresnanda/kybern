@@ -103,6 +103,7 @@ const server = Bun.serve({
     const renderer = root?.containerInfo?.nativeRenderer
     if (!renderer) return Response.json({ error: 'the app has not committed yet' }, { status: 503 })
     if (body.action === 'type' || body.action === 'stall-key') return Response.json(await typeKeys(renderer, body as TypeRequest))
+    if (body.action === 'stall-list') return Response.json(await stallList(renderer, body as { stallMs?: number }))
     if (body.action !== 'scroll') return Response.json({ error: `unknown action ${body.action}` }, { status: 400 })
     const id = find(renderer, body.target ?? 'transcript')
     const bounds = id == null ? null : renderer.getElementBounds(id)
@@ -139,6 +140,38 @@ const server = Bun.serve({
     return Response.json({ seconds: (performance.now() - started) / 1000, inputCalls, before, after, offsets, calls })
   },
 })
+/**
+ * The sidebar scrolls, then the UI thread is held busy past the bridge's 2 s timeout while the list's range events still
+ * reach JS (the Windows folder picker's modal loop starved the UI thread the same way). The sidebar must make no
+ * waited list read, nothing may reach the native-error handler or the process, no error screen may appear, and the composer must take keys afterwards.
+ */
+async function stallList(renderer: Renderer, body: { stallMs?: number }) {
+  const id = find(renderer, 'thread-list')
+  const bounds = id == null ? null : renderer.getElementBounds(id)
+  if (id == null || !bounds) return { error: 'no painted thread-list' }
+  const uncaughtBefore = uncaught.length
+  const handled: string[] = []
+  const key = '__gpuixNativeErrorHandler'
+  const original = Reflect.get(globalThis, key) as ((error: unknown) => boolean) | undefined
+  Reflect.set(globalThis, key, (error: unknown) => { handled.push(error instanceof Error ? error.message : String(error)); return original?.(error) ?? false })
+  let listReads = 0
+  const proto = Object.getPrototypeOf(renderer) as Record<string, unknown>
+  const read = proto.getListScrollTop as (this: unknown, id: number) => number[] | null
+  const start = renderer.getListScrollTop(id)
+  proto.getListScrollTop = function (this: unknown, target: number) { if (target === id) listReads++; return read.call(this, target) }
+  const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2
+  try {
+    for (let i = 0; i < 8; i++) { renderer.simulateScrollWheel(x, y, 0, -60); await Bun.sleep(16) }
+    // Wheel steps in flight and a stall queued behind them: the range events they produce land while the UI thread is not answering.
+    renderer.stallUiThread?.(body.stallMs ?? 4500)
+    await Bun.sleep((body.stallMs ?? 4500) + 2500)
+  } finally { proto.getListScrollTop = read }
+  const scrolled = JSON.stringify(start?.slice(0, 2)) !== JSON.stringify(renderer.getListScrollTop(id)?.slice(0, 2))
+  const overlay = renderer.getPaintedText().some(line => line.includes('Uncaught runtime errors'))
+  Reflect.set(globalThis, key, original)
+  const typed = await typeKeys(renderer, { action: 'type', text: 'still here', intervalMs: 60 })
+  return { ...typed, handled, overlay, listReads, scrolled, uncaught: uncaught.slice(uncaughtBefore) }
+}
 type TypeRequest = { action: 'type' | 'stall-key'; text?: string; intervalMs?: number; stream?: boolean; streamMs?: number; key?: string; stallMs?: number; target?: string }
 async function typeKeys(renderer: Renderer, body: TypeRequest) {
   const id = find(renderer, body.target ?? 'composer')
