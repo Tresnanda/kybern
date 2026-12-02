@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.28.5
+
+<!-- kybern-release-title: Kybern 0.28.4 for Windows -->
+<!-- kybern-release-summary: The Windows app gets everything in 0.28.4: videos in threads, pinch zoom, lists that stay put, and the Windows Explorer fixes. -->
+
+- Kybern 0.28.4 for Windows: that build was left out of 0.28.4 because Microsoft replaced its WebView2 installer. Mac and Linux users get the same app again.
+
 ## 0.28.4
 
 <!-- kybern-release-title: Videos play in threads, and lists stop jumping -->
