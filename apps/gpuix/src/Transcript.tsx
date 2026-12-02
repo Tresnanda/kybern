@@ -95,10 +95,11 @@ export function Transcript() {
   const list = useRef<PublicInstance>(null)
   const restoreFocus = useCallback((elementId: number) => {
     const node = list.current
-    const anchor = node && renderer.getListScrollTop?.(node.id)
-    // GPUIX focusElement reveals a virtual ancestor at its row's top. Restore
-    // the existing logical offset in the same update, before native painting.
-    // This also preserves List's end sentinel while a real tail is following.
+    const anchor = node && listScrollTop(renderer, node.id)
+    // GPUIX focusElement scrolls a row that is not fully visible to the nearest
+    // edge. Restore the existing logical offset in the same update, before native
+    // painting, so a partly hidden row (a tall image) never moves the reading
+    // position and List's end sentinel survives while a real tail is following.
     renderer.focusElement?.(elementId)
     if (node && anchor) renderer.scrollToItem?.(node.id, anchor[0]!, anchor[1]!)
   }, [renderer])
