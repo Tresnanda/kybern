@@ -110,3 +110,27 @@ test("no glass surface fades in from transparent", () => {
   }
   assert.deepEqual(offenders, [], "use glassEntering/glassExiting from src/ui/glass around glass surfaces");
 });
+
+const luminance = (hex) => {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a, b) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+test("a gauge track on glass holds 3:1 and stays apart from the ink arc", () => {
+  // Typical glass behind the composer: a dark card on #181818, a light one on white.
+  for (const [dark, glassFill, ink] of [
+    [true, "#2A2A2A", "#FFFFFF"],
+    [false, "#FFFFFF", "#1A1C1F"],
+  ]) {
+    const track = glassTokens(dark).track;
+    assert.ok(contrast(track, glassFill) >= 3, `${track} on ${glassFill}`);
+    assert.ok(contrast(track, ink) >= 3, `${track} against ${ink}`);
+  }
+});

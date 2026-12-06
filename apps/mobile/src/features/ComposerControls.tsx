@@ -30,7 +30,7 @@ import {
   Field,
 } from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
-import { GlassPill } from "../ui/glass";
+import { GlassPill, useGlass } from "../ui/glass";
 import { useLayout } from "../state/layout";
 import { useTheme } from "../ui/theme";
 import type { ThreadState } from "../state/transcript";
@@ -90,6 +90,7 @@ export function ComposerControls({
   const draft = useDraft();
   const usage = useThreadValue(thread?.id ?? "", selectUsage);
   const { colors } = useTheme();
+  const glass = useGlass();
   const kind = thread?.provider.kind ?? draft.provider;
   const providers = useComposerProviders(thread);
   const provider = providers.find((p) => p.kind === kind);
@@ -174,7 +175,7 @@ export function ComposerControls({
               cx={10}
               cy={10}
               r={7.5}
-              stroke={colors.line}
+              stroke={glass.tokens.track}
               strokeWidth={2.5}
               fill="none"
             />

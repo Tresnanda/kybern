@@ -37,6 +37,8 @@ export function glassTokens(dark: boolean) {
     tint: dark ? "#2020209E" : "#FFFFFFA8",
     /** A control's well inside a glass card (the "+" circle, the model pill). */
     well: dark ? "#FFFFFF17" : "#0000000A",
+    /** The unfilled track of a small gauge on glass (the context ring): at least 3:1 on the glass. */
+    track: dark ? "#767676" : "#949494",
     /** Soft lift under a floating surface. */
     shadow: dark ? "0 6px 24px #00000059" : "0 6px 24px #0000001A",
     /** A smaller lift for 36–44 pt circles and pills. */
