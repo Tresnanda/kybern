@@ -73,7 +73,7 @@ each machine's last lists for "Offline · last seen".
 
 - Storage: records in SecureStore `kybern.ink.machines`, one token per machine in
   `kybern.ink.token.<id>`, the machine the phone is at in `kybern.ink.active`, and the
-  bounded list cache in `kybern-machine-cache.json`; notes and tasks in `kybern-list-cache.json`
+  bounded list cache in `kybern-machine-cache.json`; notes, tasks and each machine's agents and models in `kybern-list-cache.json`
   and opened transcripts in `kybern-transcripts.db`. The first start after the update
   migrates `kybern.ink.environments` (tokens move out of the JSON, the old item is deleted).
 - Lists: with two or more machines Home, Threads and the iPad sidebar read the merged
@@ -100,6 +100,10 @@ each machine's last lists for "Offline · last seen".
   tasks (`state/listCache.ts`) show before the first refresh; the thread list loads by cursor;
   the top rows of a list prefetch their first page. Removing a machine deletes its copies;
   removing the last one deletes all of them. See `perf/instant-load-2026-11.md`.
+  Every screen paints from these copies on its first frame (`perf/first-paint-2026-12.md`): a saved transcript is
+  read synchronously before the thread screen's first render, lists are read beside the event subscription, threads
+  waiting on you, running and last opened are caught up at launch and on return, a row starts its thread when a finger
+  touches it, and pin and archive show before the machine answers.
 - Screen: Settings → Machines (`app/machines.tsx`): status, Pause, Remove (forget on this
   phone, remove from the network, lost or stolen), Found on your tailnet · Add, Add by code.
 

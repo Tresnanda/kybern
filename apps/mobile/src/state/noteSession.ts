@@ -22,6 +22,19 @@ export interface NoteDraft {
 }
 /** Unsaved drafts survive leaving and reopening a note while the app is open. */
 export const noteDrafts = new Map<string, NoteDraft>();
+/** Notes opened while the app is open, at most this many. */
+export const SAVED_NOTES = 40;
+/**
+ * The last saved copy of each note opened while the app is open, newest last: reopening one shows it at once, then
+ * reads it again. Typing before that read lands is safe: the draft keeps the revision it was written against, so a
+ * newer copy on the machine is a conflict, as for any edit made elsewhere.
+ */
+export const savedNotes = new Map<string, Note>();
+function rememberNote(key: string, note: Note) {
+  savedNotes.delete(key);
+  savedNotes.set(key, note);
+  while (savedNotes.size > SAVED_NOTES) savedNotes.delete(savedNotes.keys().next().value!);
+}
 
 export interface NoteSessionDeps {
   call: (method: string, params: Record<string, unknown>) => Promise<any>;
@@ -76,6 +89,12 @@ export class NoteSession {
     this.target = target;
     this.key = draftKey(deps.scope, target);
     if (target.kind === "new") this.loaded = true;
+    const saved = this.key ? savedNotes.get(this.key) : undefined;
+    if (saved && !noteDrafts.has(this.key)) {
+      this.base = saved;
+      this.expected = saved.revision;
+      this.loaded = true;
+    }
     this.snap = this.build();
   }
 
@@ -88,6 +107,7 @@ export class NoteSession {
   getSnapshot = () => this.snap;
 
   private emit() {
+    if (this.base && this.key) rememberNote(this.key, this.base);
     this.snap = this.build();
     this.listeners.forEach((fn) => fn());
   }

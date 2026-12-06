@@ -21,7 +21,7 @@ import { attentionSignals, dismissAttention, markRead, markUnread, useListState 
 import { count } from "../state/format";
 import { providerDisplayName, type Thread, type ThreadActivitySummary } from "../state/protocol";
 import type { ThreadMachine } from "../state/machineLists";
-import { errorText, isThreadCached, mutate, refresh, threadHasActivity, useAppActivity } from "../state/runtime";
+import { errorText, isThreadCached, mutateThread, refresh, threadHasActivity, useAppActivity, warmThread } from "../state/runtime";
 import { sameThreadRow } from "./threadRowMemo";
 import { markThreadTap } from "../state/devTiming";
 import { relativeTime, type ThreadRow } from "../state/threadList";
@@ -183,10 +183,11 @@ type RowViewProps = {
   menu: readonly MenuItem[];
   swipe?: { leading?: SwipeAction[]; trailing?: SwipeAction[] };
   onPress: () => void;
+  onPressIn?: () => void;
 };
 
 /** The row itself. `compact` is the iPad sidebar's narrower column: label-sized title, 10 pt sides. */
-function InboxRow({ thread, title, project, machine, detail, state, child, slim, compact, selected, dimmed, label, menu, swipe, onPress }: RowViewProps) {
+function InboxRow({ thread, title, project, machine, detail, state, child, slim, compact, selected, dimmed, label, menu, swipe, onPress, onPressIn }: RowViewProps) {
   const { colors } = useTheme();
   const body = (onLongPress?: LongPress, active = false) => (
     <Lift active={active}>
@@ -195,6 +196,7 @@ function InboxRow({ thread, title, project, machine, detail, state, child, slim,
         selected={selected}
         feedback="highlight"
         onPress={onPress}
+        onPressIn={onPressIn}
         onLongPress={onLongPress}
         style={{
           flexDirection: "row",
@@ -414,7 +416,7 @@ function ThreadListRowView({ row, ctx, slim = false }: RowProps) {
             tone: "accent",
             full: true,
             onPress: () => {
-              void mutate("threads.update", { thread_id: thread.id, pinned: !thread.pinned }).catch(fail);
+              void mutateThread("threads.update", { thread_id: thread.id, pinned: !thread.pinned }, { pinned: !thread.pinned }).catch(fail);
             },
           },
         ],
@@ -450,6 +452,7 @@ function ThreadListRowView({ row, ctx, slim = false }: RowProps) {
         menu={menu}
         swipe={swipe}
         onPress={() => open(thread, ctx.variant)}
+        onPressIn={() => warmThread(thread.id)}
       />
       {childCount > 0 ? (
         <Disclosure

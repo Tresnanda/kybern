@@ -102,21 +102,35 @@ export function usePrLink(link: PullRequestLink, threadId: string, { fresh = fal
   return { entry, refresh };
 }
 
-/** The first page of changed files, read only while the sheet is open. Null until it answers or when it fails. */
+type FilesPage = { key: string; files: PrFile[]; more: boolean };
+/** The file pages of pull requests shown this launch (keyed by head commit, so a push reads again), newest last. */
+const filePages = new Map<string, FilesPage>();
+const FILE_PAGES = 20;
+
+/**
+ * The first page of changed files, read while the sheet is open. A sheet opened again shows the page it read
+ * last time for the same head at once, then reads it again. Null until it answers or when it fails.
+ */
 export function usePrFiles(target: PrTarget | null | undefined, number: number, head: string | undefined) {
   const status = useApp().status;
-  const [files, setFiles] = useState<{ key: string; files: PrFile[]; more: boolean } | null>(null);
   const key = `${target?.projectId ?? ""}:${number}:${head ?? ""}`;
+  const [files, setFiles] = useState<FilesPage | null>(() => filePages.get(key) ?? null);
   useEffect(() => {
     if (!target || !head || status !== "open") return;
     let live = true;
     void rpc("github.pr.page", { project_id: target.projectId, number, kind: "files", page: 1 }).then(
-      (page) => live && setFiles({ key, files: page.files, more: page.has_more }),
+      (page) => {
+        const next = { key, files: page.files, more: page.has_more };
+        filePages.delete(key);
+        filePages.set(key, next);
+        while (filePages.size > FILE_PAGES) filePages.delete(filePages.keys().next().value!);
+        if (live) setFiles(next);
+      },
       () => {},
     );
     return () => {
       live = false;
     };
   }, [key, status]); // eslint-disable-line react-hooks/exhaustive-deps
-  return files?.key === key ? files : null;
+  return files?.key === key ? files : (filePages.get(key) ?? null);
 }

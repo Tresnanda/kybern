@@ -6,7 +6,7 @@ import { machineParity } from "../state/machineActions";
 import { machineHub, useMachineView } from "../state/runtime";
 import { offersMachineMoves, threadMachineModel } from "../state/threadMachineModel";
 import type { Thread } from "../state/protocol";
-import { errorText, mutate, rpc } from "../state/runtime";
+import { errorText, mutateThread } from "../state/runtime";
 import { failedToast } from "../ui/failedToast";
 import type { MenuItem } from "../ui/menuModel";
 import { showToast } from "../ui/Toast";
@@ -18,7 +18,7 @@ import { places, type Place } from "./restoredPlaces";
  * it back in its place.
  */
 export async function archiveThread(threadId: string, updatedAt?: string) {
-  await mutate("threads.archive", { thread_id: threadId });
+  await mutateThread("threads.archive", { thread_id: threadId }, { status: "archived" });
   showArchivedToast(threadId, updatedAt);
 }
 
@@ -55,7 +55,7 @@ export function showArchivedToast(threadId: string, updatedAt?: string) {
 /** Bring an archived thread back as idle. A failure is a toast with Try again; resolves false then. */
 export async function unarchiveThread(threadId: string, { announce = false }: { announce?: boolean } = {}): Promise<boolean> {
   try {
-    await mutate("threads.unarchive", { thread_id: threadId });
+    await mutateThread("threads.unarchive", { thread_id: threadId }, { status: "idle" });
     if (announce) showToast("Thread unarchived");
     return true;
   } catch (e) {
@@ -76,7 +76,9 @@ export function threadMenuItems(
 ): MenuItem[] {
   const fail = (e: unknown) => options.onError?.(errorText(e, "change the thread"));
   const update = (patch: { pinned?: boolean; keep_out_of_older?: boolean; move_out_of_older?: boolean }) => {
-    void rpc("threads.update", { thread_id: thread.id, ...patch })
+    // Pinning shows at once; the machine's answer reconciles the row.
+    const shown = patch.pinned !== undefined ? { pinned: patch.pinned } : {};
+    void mutateThread("threads.update", { thread_id: thread.id, ...patch }, shown)
       .then(options.refresh)
       .catch(fail);
   };

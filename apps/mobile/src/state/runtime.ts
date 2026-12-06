@@ -2,8 +2,8 @@ import { receiveUpdateStatus, initializeUpdateStorage } from "../machines/update
 import { EARLIER_HISTORY_ENTRIES, FIRST_PAGE_BUDGET } from "../../../../packages/kybern-client/src/historyPaging";
 import { applyThreadList, hasListCursor, moreParams, refreshParams, type ThreadListState } from "../../../../packages/kybern-client/src/threadListCursor";
 import { createLinger, createPrefetchQueue, PREFETCH_TOP_ROWS } from "../../../../packages/kybern-client/src/threadWarmth";
-import type { TranscriptCache, TranscriptCacheStore } from "../../../../packages/kybern-client/src/transcriptCache";
-import { createTranscriptDisk, defaultTranscriptStore, savedThread, type CachedThread } from "./transcriptDisk";
+import type { TranscriptCache } from "../../../../packages/kybern-client/src/transcriptCache";
+import { createTranscriptDisk, defaultTranscriptStore, readSavedSync, savedThread, type CachedThread, type PhoneTranscriptStore } from "./transcriptDisk";
 import { listCache, setListCacheStorage } from "./listCache";
 import { setNetworkRouting } from "./federated";
 import { fileStorage } from "./listCacheFile";
@@ -44,6 +44,7 @@ import { markListShown } from "./devTiming";
 import { applyIndexEvent } from "./indexProjection";
 import { ThreadCache } from "./threadCache";
 import { attachNotes, loadNotes, resetNotes } from "./notes";
+import { savedNotes } from "./noteSession";
 import { attachTasks, loadTasks, resetTasks } from "./tasks";
 import { attachRequestProgress, setRequestRouter } from "./requestProgress";
 import { attachPreviews } from "./previewRequests";
@@ -142,7 +143,7 @@ const CACHED_BYTES = 16 * 1024 * 1024;
 
 // ---- the disk copy of opened transcripts (`transcriptDisk.ts`, #248) ----
 
-let diskStore: TranscriptCacheStore | undefined | null = null;
+let diskStore: PhoneTranscriptStore | undefined | null = null;
 let disk: TranscriptCache<CachedThread> | undefined;
 /** The disk cache, made on first use; none where the platform has no SQLite. */
 function transcriptDisk(): TranscriptCache<CachedThread> | undefined {
@@ -151,9 +152,10 @@ function transcriptDisk(): TranscriptCache<CachedThread> | undefined {
   return disk;
 }
 /** Tests: use this store for the disk cache (a fresh cache over it). */
-export function setTranscriptStore(store: TranscriptCacheStore | undefined) {
+export function setTranscriptStore(store: PhoneTranscriptStore | undefined) {
   diskStore = store;
   disk = undefined;
+  syncMisses.clear();
 }
 /** The `lastSeq` each thread was saved or restored at in this session, so prefetch can skip it. */
 const diskSeqs = new Map<string, number>();
@@ -176,6 +178,7 @@ function scheduleSave(id: string) {
     const current = snapshots.get(id);
     if (!current?.loaded || !current.thread || snapshots.isStale(id) || hydrating.has(id) || restored.has(id) || newChats.uncreated(id)) return undefined;
     diskSeqs.set(cacheKey(machineId, id), current.lastSeq);
+    syncMisses.delete(cacheKey(machineId, id));
     return { lastSeq: current.lastSeq, data: savedThread(current) };
   });
 }
@@ -195,17 +198,42 @@ function restoreThread(id: string): Promise<void> {
     .load(machineId, id)
     .then((cached) => {
       if (!cached || epoch !== generation || snapshots.get(id)?.loaded) return;
-      diskSeqs.set(cacheKey(machineId, id), cached.lastSeq);
-      restored.add(id);
-      publishThread(id, { ...emptyThreadState(), ...cached.data, lastSeq: cached.lastSeq, loaded: true, loadingEarlier: false });
-      // A rough size for the memory budget (rows of a page average about 1.5 KB); the catch-up replaces it.
-      snapshots.setSize(id, cached.data.blocks.length * 1536);
-      snapshots.invalidate(id);
+      adoptRestored(id, machineId, cached);
     })
     .catch(() => {})
     .finally(() => restores.delete(id));
   restores.set(id, request);
   return request;
+}
+
+/** Threads whose synchronous read found no copy this session; saving one clears it (`scheduleSave`). */
+const syncMisses = new Set<string>();
+/** Show a saved copy in memory; the restore paths share it. */
+function adoptRestored(id: string, machineId: MachineId, cached: { lastSeq: number; data: CachedThread }) {
+  diskSeqs.set(cacheKey(machineId, id), cached.lastSeq);
+  restored.add(id);
+  publishThread(id, { ...emptyThreadState(), ...cached.data, lastSeq: cached.lastSeq, loaded: true, loadingEarlier: false });
+  // A rough size for the memory budget (rows of a page average about 1.5 KB); the catch-up replaces it.
+  snapshots.setSize(id, cached.data.blocks.length * 1536);
+  snapshots.invalidate(id);
+}
+/**
+ * The disk copy read now, on the JavaScript thread: a thread screen's first render already has its rows instead
+ * of drawing empty and filling in a frame or more later. One read per thread and session at most when there is
+ * no copy. Listeners hear of it on the next batched notify, never during a render.
+ */
+function restoreThreadNow(id: string) {
+  if (!id || snapshots.get(id)?.loaded || newChats.uncreated(id)) return;
+  const machineId = cacheMachine(id);
+  if (!machineId || !transcriptDisk() || !diskStore?.readSync) return;
+  const key = cacheKey(machineId, id);
+  if (syncMisses.has(key)) return;
+  const cached = readSavedSync(diskStore, machineId, id);
+  if (!cached) {
+    syncMisses.add(key);
+    return;
+  }
+  adoptRestored(id, machineId, cached);
 }
 
 // ---- keeping threads warm (`threadWarmth.ts`, #248) ----
@@ -214,7 +242,8 @@ function restoreThread(id: string): Promise<void> {
 const linger = createLinger({ expire: () => trimSnapshots() });
 /** First pages of the threads at the top of a list, fetched ahead of a tap. */
 const prefetch = createPrefetchQueue({
-  run: (id) => loadThread(id, { prefetch: true }),
+  // A thread with a disk copy catches up from its cursor; one without reads its first page.
+  run: (id) => ensureThread(id, { prefetch: true }),
   skip: (id) => {
     if (threadListeners.has(id) || loads.has(id) || newChats.uncreated(id)) return true;
     if (!threadConnection(id).open) return true;
@@ -229,9 +258,61 @@ const prefetch = createPrefetchQueue({
 function listedThread(id: string): Thread | undefined {
   return state.threads.find((thread) => thread.id === id) ?? hub?.view().threads.all.find((entry) => entry.thread.id === id)?.thread;
 }
+/** The top rows of the list on screen, and the threads likely to be opened next (`warmLikelyThreads`). */
+let screenTop: string[] = [];
+let likelyThreads: string[] = [];
+function wantPrefetch() {
+  // The rows on screen first, then the likely ones; the queue keeps the first `PREFETCH_TOP_ROWS`.
+  prefetch.want([...new Set([...screenTop, ...likelyThreads])]);
+}
 /** The rows at the top of a thread list: their first pages load ahead of a tap (bounded, two at a time). */
 export function prefetchThreads(threads: readonly Pick<Thread, "id">[]) {
-  prefetch.want(threads.slice(0, PREFETCH_TOP_ROWS).map((thread) => thread.id));
+  screenTop = threads.slice(0, PREFETCH_TOP_ROWS).map((thread) => thread.id);
+  wantPrefetch();
+}
+/** Threads that waited on the person or ran, then the last opened, at most this many. */
+const LIKELY_THREADS = 4;
+/** Threads opened in this session, newest first. */
+const openedThreads: string[] = [];
+/**
+ * After a launch or a return to the app: the threads the person is likely to open next are caught up ahead of a tap,
+ * through the same bounded queue as the list's top rows (two at a time, skipping current ones and away machines).
+ * Needs-you first, then running, then the last opened (this session, else the disk copies' last use).
+ */
+export async function warmLikelyThreads(): Promise<void> {
+  const epoch = generation;
+  const all = hub && hub.view().machines.length > 1 ? hub.view().threads.all.map((entry) => entry.thread) : state.threads;
+  const waiting = new Set(state.approvals.map((approval) => approval.thread_id));
+  const byRecent = (a: Thread, b: Thread) => b.updated_at.localeCompare(a.updated_at);
+  const top = all.filter((thread) => thread.status !== "archived" && !thread.parent_thread_id);
+  const needsYou = top.filter((thread) => waiting.has(thread.id) || thread.status === "awaiting-approval").sort(byRecent);
+  const running = top.filter((thread) => thread.status === "running").sort(byRecent);
+  let recent = openedThreads.slice(0, 2);
+  if (!recent.length && diskStore) {
+    try {
+      const machineId = hub?.primaryMachineId;
+      const rows = await diskStore.index();
+      if (epoch !== generation) return;
+      recent = rows
+        .filter((row) => row.machineId === machineId)
+        .sort((a, b) => b.usedAt - a.usedAt)
+        .slice(0, 2)
+        .map((row) => row.threadId);
+    } catch {
+      // No disk copies: the others still warm.
+    }
+  }
+  likelyThreads = [...new Set([...needsYou, ...running].map((thread) => thread.id).concat(recent))].slice(0, LIKELY_THREADS);
+  wantPrefetch();
+}
+/**
+ * A finger is on a thread's row: its saved copy goes into memory and it starts catching up now, before the press
+ * ends and the screen mounts. Bounded by the prefetch queue, so a scroll that touches rows costs little.
+ */
+export function warmThread(id: string) {
+  if (!id) return;
+  void restoreThread(id);
+  prefetch.bump(id);
 }
 const KEY = "kybern.ink.environments";
 
@@ -370,6 +451,10 @@ export function useThreadValue<T>(
       const owner = id ? remoteOwner(id) : undefined;
       if (owner) ensureRemoteEvents(owner);
       if (id) {
+        const at = openedThreads.indexOf(id);
+        if (at >= 0) openedThreads.splice(at, 1);
+        openedThreads.unshift(id);
+        openedThreads.length = Math.min(openedThreads.length, 8);
         linger.hold(id);
         // The disk copy shows at once, the machine online or not (#248).
         void restoreThread(id);
@@ -386,6 +471,8 @@ export function useThreadValue<T>(
     },
     [id],
   );
+  // The saved copy is in memory before the first read below (#248, round 9).
+  restoreThreadNow(id);
   const getSnapshot = useCallback(
     () => select(snapshots.get(id) ?? empty),
     [id, select],
@@ -930,6 +1017,8 @@ export async function removeMachine(id: string) {
     listCache().clear();
   }
   for (const key of [...diskSeqs.keys()]) if (!environments.length || key.startsWith(`${id}\u0000`)) diskSeqs.delete(key);
+  // Notes kept in memory for a quick reopen (`noteSession.ts`) go with it.
+  savedNotes.clear();
   if (wasActive) {
     await saveActive(secureKv, next);
     connect(next);
@@ -945,6 +1034,7 @@ export function connect(id: string | null) {
   changedThreads.clear();
   indexEvents = null;
   refreshPromise = null;
+  earlyRefresh = false;
   providerRefreshPromise = null;
   hub?.releasePrimary();
   failover = { downSince: undefined, lastTry: 0, trying: false };
@@ -973,6 +1063,9 @@ export function connect(id: string | null) {
   else if (hub?.primaryMachineId) resumable.delete(hub.primaryMachineId);
   linger.expireAll();
   prefetch.invalidate();
+  likelyThreads = [];
+  screenTop = [];
+  if (state.activeId !== id) openedThreads.length = 0;
   threadListeners.forEach((set) => set.forEach((fn) => fn()));
   publish({
     activeId: id,
@@ -980,7 +1073,8 @@ export function connect(id: string | null) {
     error: null,
     projects: [],
     threads: [],
-    providers: [],
+    // The agents this computer listed last time, until it answers (a launch paints the composer's model at once).
+    providers: (id && listCache().get<ProviderStatus>(id, "providers")) || [],
     approvals: [],
     queue: [],
     activity: [],
@@ -991,6 +1085,7 @@ export function connect(id: string | null) {
   if (!env) return;
   const thisGeneration = generation;
   let appliedDefaults = false;
+  let earlyRead = false;
   const next = new KybernClient(env, {
     createSocket: Platform.OS === "web" ? undefined : createNativeSocket,
   });
@@ -1024,6 +1119,14 @@ export function connect(id: string | null) {
     publish({ status, error: status === "open" ? null : (detail ?? null) });
     if (status === "open") failover.downSince = undefined;
     else failover.downSince ??= Date.now();
+    // The first open of this connection: read the lists, notes and tasks beside the event subscription instead of
+    // after it. A reconnect waits for its replay instead, so old events never land on newer lists.
+    if (status === "open" && !subscriptionReady && !listCursor && !earlyRead) {
+      earlyRead = true;
+      void refreshPrimary(true).catch(() => {});
+      void loadNotes();
+      void loadTasks();
+    }
     watchNetworkClient();
     tryOtherAddresses(thisGeneration, env, next);
     // The daemon answered: the computer joins the machine set under its machine id.
@@ -1114,15 +1217,20 @@ export function connect(id: string | null) {
           })
           .catch(() => {});
       }
-      void refresh().catch((e) => {
-        if (generation === thisGeneration) publish({ error: errorText(e, "load your projects and threads") });
-      });
+      void refresh()
+        .then(() => {
+          if (generation === thisGeneration) void warmLikelyThreads();
+        })
+        .catch((e) => {
+          if (generation === thisGeneration) publish({ error: errorText(e, "load your projects and threads") });
+        });
       void loadNotes();
       void loadTasks();
       readyHooks.forEach((ready) => ready());
+      // A thread on screen with a saved copy catches up from its cursor; one held in memory reads its pages again.
       for (const id of threadListeners.keys())
         if (id)
-          void loadThread(id).catch((e) => {
+          void ensureThread(id).catch((e) => {
             if (generation === thisGeneration) publish({ error: errorText(e, "load your conversations") });
           });
     },
@@ -1130,9 +1238,13 @@ export function connect(id: string | null) {
       if (generation !== thisGeneration || !resumed) return;
       snapshots.finishReplay();
       subscriptionReady = true;
-      void refresh().catch((e) => {
-        if (generation === thisGeneration) publish({ error: errorText(e, "load your projects and threads") });
-      });
+      void refresh()
+        .then(() => {
+          if (generation === thisGeneration) void warmLikelyThreads();
+        })
+        .catch((e) => {
+          if (generation === thisGeneration) publish({ error: errorText(e, "load your projects and threads") });
+        });
       void loadNotes();
       void loadTasks();
       readyHooks.forEach((ready) => ready());
@@ -1202,13 +1314,33 @@ async function moveComputer(env: Environment, url: string) {
  */
 export async function refresh(machineId?: unknown) {
   if (typeof machineId === "string" && hub && machineId !== hub.primaryMachineId) return hub.refreshMachine(machineId);
-  if (!subscriptionReady) return;
-  if (refreshPromise) return refreshPromise;
+  return refreshPrimary(false);
+}
+/** The running refresh is the early one, read before the event subscription was ready. */
+let earlyRefresh = false;
+/**
+ * `early`: the socket just opened and the event subscription is still being set up. The lists are read beside it
+ * instead of after it (one round trip less before fresh rows); the refresh after `events.ready` then reads only
+ * what changed since (the list cursor), so nothing that happened in between is lost.
+ */
+async function refreshPrimary(early: boolean): Promise<void> {
+  if (!subscriptionReady && !early) return;
+  if (refreshPromise) {
+    // Ready while the early read is still out: read again once it lands.
+    if (earlyRefresh && !early) {
+      const again = () => refreshPrimary(false);
+      return refreshPromise.then(again, again);
+    }
+    return refreshPromise;
+  }
   const epoch = generation;
   // Provider probing can start external processes; never gate the workspace on it.
   if (!providerRefreshPromise) {
     providerRefreshPromise = rpc("providers.list", {}).then((result) => {
-      if (epoch === generation) publish({ providers: result.providers });
+      if (epoch !== generation) return;
+      publish({ providers: result.providers });
+      // Kept for the next launch: the composer's agent and model show before this machine answers again.
+      listCache().put(hub?.primaryMachineId, "providers", result.providers);
     }).catch((e) => {
       if (epoch === generation) publish({ error: errorText(e, "load your agents") });
     }).finally(() => {
@@ -1221,6 +1353,7 @@ export async function refresh(machineId?: unknown) {
   // The first read lists active and pinned threads plus the newest settled ones per project; later reads
   // ask only for rows changed since the cursor (#248). A daemon without cursors answers with the whole list.
   const listRequest = refreshParams(listCursor, { include_archived: true });
+  earlyRefresh = early;
   refreshPromise = (async () => {
     const [projects, threads, approvals, queue] = await Promise.all([
       rpc("projects.list", {}),
@@ -1251,6 +1384,7 @@ export async function refresh(machineId?: unknown) {
   })().finally(() => {
     if (epoch === generation) {
       refreshPromise = null;
+      earlyRefresh = false;
       indexEvents = null;
     }
   });
@@ -1503,7 +1637,7 @@ export async function loadThread(id: string, options: { prefetch?: boolean } = {
   loads.set(id, request);
   return request;
 }
-export async function ensureThread(id: string) {
+export async function ensureThread(id: string, options: { prefetch?: boolean } = {}) {
   // A new chat the daemon has not made yet: its seeded record stands until the create answers.
   if (newChats.uncreated(id)) return;
   snapshots.touch(id);
@@ -1518,7 +1652,7 @@ export async function ensureThread(id: string) {
       // The machine could not resume it: read the first page instead.
     }
   }
-  if (!snapshots.get(id)?.loaded || snapshots.isStale(id)) await loadThread(id);
+  if (!snapshots.get(id)?.loaded || snapshots.isStale(id)) await loadThread(id, options);
 }
 
 /** Another machine's thread: its queued prompts come from that machine (the computer lists only its own). */
@@ -1550,9 +1684,15 @@ function threadClientNow(id: string): KybernClient | null {
   if (owner) return hub?.liveClientFor(owner) ?? null;
   return subscriptionReady && client?.status === "open" ? client : null;
 }
+/** The first daemon release whose `threads.get` answers `as_of_seq` and resumes a thread from its cursor (#257). */
+const CURSOR_RESUME_MIN_VERSION = "0.22.0";
 function canResume(id: string) {
   const machineId = cacheMachine(id);
-  return !!machineId && resumable.has(machineId) && !!threadClientNow(id) && !loads.has(id);
+  const on = threadClientNow(id);
+  if (!machineId || !on || loads.has(id)) return false;
+  // A daemon that answered `as_of_seq` this session, or one new enough to (a cold start opens a saved thread
+  // from its cursor too, instead of reading its first page again).
+  return resumable.has(machineId) || versionAtLeast(on.info?.version, CURSOR_RESUME_MIN_VERSION);
 }
 const RESUME_TIMEOUT_MS = 15_000;
 const resumes = new Map<string, { close(): void }>();
@@ -1678,6 +1818,28 @@ export async function mutate<M extends MethodName>(
   // The machine that was written to reads its lists again, not only the computer the phone is at.
   await refresh(target);
   return result;
+}
+/** A thread's row as the lists show it, replaced now: the computer's own list, or its machine's in the set. */
+function showThread(owner: MachineId | undefined, thread: Thread) {
+  if (owner) hub?.set.patchThread(owner, thread);
+  else if (state.threads.some((t) => t.id === thread.id)) publish({ threads: state.threads.map((t) => (t.id === thread.id ? thread : t)) });
+}
+/**
+ * A write to one thread that the lists show at once (pin, archive, unarchive), before its machine answers. The
+ * machine's answer and the refresh after it then reconcile the row in place; a failed write puts the row back.
+ */
+export async function mutateThread<M extends MethodName>(method: M, params: ParamsOf<M> & { thread_id: string }, patch: Partial<Thread>) {
+  const id = params.thread_id;
+  const owner = remoteOwner(id);
+  const before = listedThread(id);
+  if (before) showThread(owner, { ...before, ...patch });
+  try {
+    return await mutate(method, params);
+  } catch (error) {
+    const now = listedThread(id) ?? before;
+    if (before && now) showThread(owner, { ...now, ...Object.fromEntries(Object.keys(patch).map((key) => [key, before[key as keyof Thread]])) });
+    throw error;
+  }
 }
 /** An attachment's address on the computer the phone is at; other machines go through `machineRequests.assetSource`. */
 export function assetUrl(id: string) {

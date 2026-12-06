@@ -10,6 +10,7 @@ import { providerMachine, standInMachine, threadProviderMachine, type ProviderMa
 import { machineHub, useApp, useMachineView, useThreadConnection } from "./runtime";
 import { useLists } from "./useLists";
 import { useSettingsChoice } from "./machineChoice";
+import { listCache } from "./listCache";
 
 const lists = new Map<MachineId, ProviderStatus[]>();
 const loading = new Map<MachineId, Promise<void>>();
@@ -20,6 +21,15 @@ function changed() {
   listeners.forEach((fn) => fn());
 }
 const NONE: ProviderStatus[] = [];
+/** A machine's list from this launch, else the one it answered last time (`listCache.ts`), until it answers again. */
+function known(machineId: MachineId): ProviderStatus[] | undefined {
+  let list = lists.get(machineId);
+  if (!list) {
+    list = listCache().get<ProviderStatus>(machineId, "providers");
+    if (list?.length) lists.set(machineId, list);
+  }
+  return list;
+}
 
 function load(machineId: MachineId, force = false): Promise<void> {
   const running = loading.get(machineId);
@@ -28,6 +38,7 @@ function load(machineId: MachineId, force = false): Promise<void> {
     try {
       const result = await machineHub().clientFor(machineId).call("providers.list", force ? { force_refresh: true } : {});
       lists.set(machineId, result.providers);
+      listCache().put(machineId, "providers", result.providers);
       changed();
     } catch {
       // An away machine keeps the list it last answered.
@@ -62,7 +73,7 @@ export function useProviders(machine: ProviderMachine | undefined): ProviderStat
   useEffect(() => {
     if (machine?.reachable) void load(machine.machineId);
   }, [machine?.machineId, machine?.reachable]);
-  const own = machine ? lists.get(machine.machineId) : app.providers.length ? app.providers : primaryId ? lists.get(primaryId) : undefined;
+  const own = machine ? known(machine.machineId) : app.providers.length ? app.providers : primaryId ? known(primaryId) : undefined;
   // An away machine with no known list: a live member's agents stand in until it answers.
   const stand = useMemo(
     () => (machine && !machine.reachable ? standInMachine(view.machines, machine.machineId, !!own?.length) : undefined),
@@ -72,7 +83,7 @@ export function useProviders(machine: ProviderMachine | undefined): ProviderStat
     if (stand && !lists.has(stand)) void load(stand);
   }, [stand]);
   if (own?.length) return own;
-  return (stand && lists.get(stand)) || own || NONE;
+  return (stand && known(stand)) || own || NONE;
 }
 
 /**
