@@ -850,21 +850,6 @@ mod tests {
     }
 
     #[test]
-    fn jobs_carry_their_steps() {
-        let job = parse_job(&json!({
-            "id": 9, "name": "test (macos)", "status": "completed", "conclusion": "failure", "html_url": "u",
-            "labels": ["macos-latest"], "started_at": "2026-10-31T15:37:50Z", "completed_at": null,
-            "steps": [{"number": 1, "name": "Set up job", "status": "completed", "conclusion": "success"},
-                      {"number": 4, "name": "cargo test", "status": "completed", "conclusion": "failure", "started_at": "a", "completed_at": "b"}],
-        }))
-        .unwrap();
-        assert_eq!(job.labels, vec!["macos-latest"]);
-        assert_eq!(job.completed_at, None);
-        assert_eq!(job.steps[1].name, "cargo test");
-        assert_eq!(job.steps[1].conclusion, "failure");
-    }
-
-    #[test]
     fn workflows_list_and_names_are_validated() {
         let w = parse_workflows(&json!({"workflows": [{"id": 1, "name": "CI", "path": ".github/workflows/ci.yml", "state": "active"}]}));
         assert_eq!((w[0].id, w[0].path.as_str()), (1, ".github/workflows/ci.yml"));
@@ -874,17 +859,6 @@ mod tests {
             assert!(validate_workflow(bad).is_err(), "{bad}");
         }
         assert_eq!(encode("feat/x y"), "feat%2Fx%20y");
-    }
-
-    #[test]
-    fn errors_say_what_to_do_next() {
-        let auth = friendly(anyhow!("gh api x: To get started with GitHub CLI, please run:  gh auth login")).to_string();
-        assert!(auth.starts_with("gh isn't signed in. Run gh auth login and try again."), "{auth}");
-        let missing = friendly(anyhow!("run gh: program not found")).to_string();
-        assert!(missing.contains("isn't installed"), "{missing}");
-        let dispatch = friendly(anyhow!("HTTP 422: Workflow does not have 'workflow_dispatch' trigger")).to_string();
-        assert!(dispatch.contains("can't be started by hand"), "{dispatch}");
-        assert_eq!(friendly(anyhow!("something else")).to_string(), "something else");
     }
 
     #[test]

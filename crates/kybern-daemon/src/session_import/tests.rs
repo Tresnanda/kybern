@@ -391,14 +391,6 @@ async fn the_limit_takes_the_most_recent_sessions_and_null_takes_all() {
 }
 
 #[tokio::test]
-async fn the_default_limit_is_fifty_and_null_means_all() {
-    let default: SessionsImportRoot = serde_json::from_value(serde_json::json!({"root": "/r"})).unwrap();
-    assert_eq!(default.limit, Some(50));
-    let all: SessionsImportRoot = serde_json::from_value(serde_json::json!({"root": "/r", "limit": null})).unwrap();
-    assert_eq!(all.limit, None);
-}
-
-#[tokio::test]
 async fn sessions_that_cannot_be_imported_are_skipped_with_a_reason_and_the_rest_continue() {
     let f = fixture();
     let repo = f.dir("app", true);

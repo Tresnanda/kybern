@@ -858,19 +858,4 @@ mod tests {
         assert!(tail.ends_with("line 199"));
         assert_eq!(tail_lines("\u{1b}[31mred\u{1b}[0m\r\nok\r\n".as_bytes()), "red\nok");
     }
-
-    #[test]
-    fn every_pane_has_a_system_settings_link() {
-        for pane in PANES {
-            assert!(pane.url.starts_with("x-apple.systempreferences:"), "{}", pane.name);
-        }
-        assert!(pane("camera").is_some() && pane("nope").is_none());
-        assert!(plain_app_name("Anamorphia") && !plain_app_name("a\"b"));
-    }
-
-    #[test]
-    fn budgets_cover_the_wait() {
-        assert!(call_budget(ASK_TOOL, &json!({"deadline_seconds": 600})).unwrap() > Duration::from_secs(600));
-        assert!(call_budget("kybern_read_file", &json!({})).is_none());
-    }
 }

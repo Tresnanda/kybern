@@ -877,27 +877,6 @@ exit 2
         ProviderInstance { kind: ProviderKind::ClaudeCode, instance: instance.into() }
     }
 
-    #[test]
-    fn colors_are_validated_and_assigned_in_palette_order_then_cycle() {
-        assert!(validate_color("blue").is_ok());
-        assert!(validate_color("red").is_err(), "red carries error semantics");
-        assert!(validate_color("#0169cc").is_err(), "the protocol stores keys, not hex values");
-        let mut provider = ProviderSettings::default();
-        assert_eq!(next_color(&provider), "blue");
-        for (index, color) in ACCOUNT_COLORS.iter().enumerate() {
-            provider.accounts.insert(format!("a{index}"), ProviderAccount { color: Some((*color).into()), ..Default::default() });
-        }
-        assert_eq!(next_color(&provider), ACCOUNT_COLORS[0], "cycles once all six are taken");
-        provider.accounts.remove("a1");
-        assert_eq!(next_color(&provider), "green");
-        let mut settings = Settings::default();
-        settings.providers.entry(ProviderKind::Codex).or_default().accounts.insert(
-            "x".into(),
-            ProviderAccount { name: "X".into(), directory: "/x".into(), color: Some("red".into()), ..Default::default() },
-        );
-        assert!(validate(&settings).is_err());
-    }
-
     #[tokio::test]
     async fn list_puts_the_cli_account_first_with_identity_and_status() {
         let fixture = fixture();

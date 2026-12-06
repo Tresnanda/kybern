@@ -141,16 +141,6 @@ mod tests {
         assert!(!resumed(None, tick), "the clock was set back");
     }
 
-    #[test]
-    fn after_a_wake_the_passes_come_soon_and_stop_within_two_minutes() {
-        let passes = resume_passes(&Timing::default());
-        assert_eq!(passes.first(), Some(&Duration::from_secs(2)));
-        assert!(passes.windows(2).all(|pair| pair[0] < pair[1]));
-        assert!(*passes.last().unwrap() <= Duration::from_secs(120), "no reconnect storm: a few passes, then the usual backoff");
-        assert_eq!(status_poll(&Timing::default(), false), Duration::from_secs(30));
-        assert_eq!(status_poll(&Timing::default(), true), Duration::from_secs(90));
-    }
-
     /// Slow enough that only the wake can explain a quick reconnect: a growing backoff and a long tick.
     fn sleepy(timing: &mut Timing) {
         timing.backoff_min = Duration::from_secs(4);

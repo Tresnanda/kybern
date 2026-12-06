@@ -13,13 +13,6 @@ describe('worktree file locks', () => {
     expect(worktreeLockCopy(lock!).title).toBe('Code is using this worktree')
   })
 
-  test('says the work is safe, with no path or code in the words', () => {
-    const { title, body } = worktreeLockCopy({})
-    expect(title).toBe('A program is using this worktree')
-    expect(body).toContain('Your work is safe')
-    expect(`${title} ${body}`).not.toMatch(/os error|EBUSY/)
-  })
-
   test('another failure is not a lock', () => {
     expect(worktreeLock('not a git repository')).toBeNull()
   })

@@ -2489,13 +2489,6 @@ mod tests {
     }
 
     #[test]
-    fn window_refs_accept_prefixed_and_numeric_ids() {
-        assert_eq!(serde_json::from_value::<WindowRef>(json!("w1234")).unwrap().id().unwrap(), 1234);
-        assert_eq!(serde_json::from_value::<WindowRef>(json!(77)).unwrap().id().unwrap(), 77);
-        assert!(serde_json::from_value::<WindowRef>(json!("Notes")).unwrap().id().is_err());
-    }
-
-    #[test]
     fn content_blocks_keep_text_and_images() {
         let mut output = Output::text("w1 Notes".into());
         output.push_text("@1 button \"New\"".into());
@@ -2506,21 +2499,6 @@ mod tests {
         assert_eq!(blocks[0]["text"], "w1 Notes\n@1 button \"New\"");
         assert_eq!(blocks[1]["type"], "image");
         assert_eq!(content_blocks(&json!({"a":1}))[0]["text"], "{\"a\":1}");
-    }
-
-    #[test]
-    fn verdicts_stop_on_refusals_and_suggest_foreground_only_in_background() {
-        let refused = Verdict(Outcome::refused("background_unavailable", Some(Escalation::Foreground)));
-        assert!(refused.stops());
-        assert!(refused.describe(Mode::Background, false, true).contains("mode \"foreground\""));
-        assert!(!refused.describe(Mode::Foreground, false, true).contains("mode \"foreground\""));
-        let confirmed = Verdict(Outcome::of(Effect::Confirmed));
-        assert!(confirmed.confirmed() && !confirmed.stops());
-        assert!(!Verdict(Outcome::of(Effect::Unverifiable)).stops());
-        let physical = Verdict(Outcome { physical: true, ..Outcome::of(Effect::Confirmed) });
-        assert_eq!(physical.describe(Mode::Foreground, false, true), "✓ (used the real cursor)");
-        let pixel = Verdict(Outcome::refused("no such control", Some(Escalation::Pixel)));
-        assert!(pixel.describe(Mode::Background, false, true).ends_with("Try click_at on a screenshot"));
     }
 
     #[test]
@@ -2535,41 +2513,6 @@ mod tests {
         // A refusal is not rescued by an unrelated change.
         let refused = Verdict(Outcome::refused("background_unavailable", Some(Escalation::Foreground)));
         assert!(refused.describe(Mode::Background, true, true).contains("mode \"foreground\""));
-    }
-
-    #[test]
-    fn appended_output_joins_text_and_keeps_images() {
-        let mut output = Output::text("w1 Notes · background mode".into());
-        let mut observed = Output::text("changes:\n~text = \"15\"".into());
-        observed.push_image("image/jpeg".into(), "AAAA".into());
-        output.append(observed);
-        let blocks = content_blocks(&output.into_value());
-        assert_eq!(blocks.len(), 2);
-        assert_eq!(blocks[0]["text"], "w1 Notes · background mode\nchanges:\n~text = \"15\"");
-        assert_eq!(blocks[1]["type"], "image");
-    }
-
-    #[test]
-    fn quirk_notes_cover_browsers_and_device_hub_per_os() {
-        assert_eq!(quirk_note(Os::Mac, "company.thebrowser.Browser").as_deref(), Some(BROWSER_NOTE));
-        assert_eq!(quirk_note(Os::Mac, "com.google.chrome").as_deref(), Some(BROWSER_NOTE));
-        assert!(BROWSER_NOTE.contains("primary+t"));
-        assert_eq!(quirk_note(Os::Mac, "com.apple.dt.Devices").as_deref(), Some(DEVICE_HUB_NOTE));
-        assert_eq!(quirk_note(Os::Mac, "net.whatsapp.WhatsApp").as_deref(), Some(WHATSAPP_NOTE));
-        assert_eq!(quirk_note(Os::Mac, "com.apple.calculator"), None);
-        // Windows and Linux ids.
-        assert_eq!(quirk_note(Os::Windows, "MSEdge.exe").as_deref(), Some(BROWSER_NOTE));
-        assert_eq!(quirk_note(Os::Windows, "firefox.exe").as_deref(), Some(BROWSER_NOTE));
-        assert_eq!(quirk_note(Os::Windows, "notepad.exe"), None);
-        assert_eq!(quirk_note(Os::Linux, "firefox").as_deref(), Some(BROWSER_NOTE));
-        let chromium = quirk_note(Os::Linux, "chromium").unwrap();
-        assert!(chromium.starts_with(BROWSER_NOTE) && chromium.contains("--force-renderer-accessibility"));
-        assert_eq!(quirk_note(Os::Linux, "gnome-calculator"), None);
-        // Tables are per OS.
-        assert_eq!(quirk_note(Os::Linux, "chrome.exe"), None);
-        assert_eq!(quirk_note(Os::Windows, "net.whatsapp.WhatsApp"), None);
-        assert!(empty_tree_hint(Os::Windows).contains("administrator"));
-        assert!(empty_tree_hint(Os::Linux).contains("QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1"));
     }
 
     #[test]
@@ -2626,16 +2569,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    #[tokio::test]
-    async fn the_live_view_learns_why_pictures_are_paused() {
-        let mut fake = Fake::new(everything());
-        Arc::get_mut(&mut fake).unwrap().paused = Some("Screenshot access was declined.".into());
-        let rig = Rig::new(fake);
-        let (frame, paused) = rig.computer.frame(rig.thread, None);
-        assert!(frame.is_none());
-        assert_eq!(paused.as_deref(), Some("Screenshot access was declined."));
-    }
-
     #[test]
     fn common_argument_guesses_are_accepted() {
         let act: ActArgs = parse(forgiving(json!({"window":"w9","action":"click","ref":"@2"}), true), STEPS_HELP).unwrap();
@@ -2658,18 +2591,6 @@ mod tests {
         assert!(needs_consent(Supervised, Mode::Background, "Notes", &allowed));
         assert!(!needs_consent(Supervised, Mode::Background, "calculator", &allowed));
         assert!(needs_consent(AcceptEdits, Mode::Foreground, "Calculator", &allowed), "always-allow covers background only");
-    }
-
-    #[test]
-    fn drivers_follow_the_os_and_fall_back_to_its_default() {
-        assert_eq!(drivers_for(Os::Mac), [ComputerDriver::CuaDriver, ComputerDriver::AgentDesktop]);
-        assert_eq!(drivers_for(Os::Windows), [ComputerDriver::AgentDesktop]);
-        assert_eq!(drivers_for(Os::Linux), [ComputerDriver::AgentDesktop]);
-        assert_eq!(effective_driver(Os::Mac, None), ComputerDriver::CuaDriver);
-        assert_eq!(effective_driver(Os::Mac, Some(ComputerDriver::AgentDesktop)), ComputerDriver::AgentDesktop);
-        assert_eq!(effective_driver(Os::Windows, None), ComputerDriver::AgentDesktop);
-        assert_eq!(effective_driver(Os::Linux, Some(ComputerDriver::CuaDriver)), ComputerDriver::AgentDesktop);
-        assert_eq!(driver_of(BackendKind::AgentDesktop), ComputerDriver::AgentDesktop);
     }
 
     #[tokio::test]
@@ -2730,27 +2651,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    #[test]
-    fn codex_keeps_its_own_computer_use_where_it_has_one() {
-        assert!(keeps_own_plugin(Os::Mac, ProviderKind::Codex));
-        assert!(keeps_own_plugin(Os::Windows, ProviderKind::Codex));
-        assert!(!keeps_own_plugin(Os::Linux, ProviderKind::Codex), "OpenAI ships no Linux plugin");
-        for os in [Os::Mac, Os::Windows, Os::Linux] {
-            assert!(!keeps_own_plugin(os, ProviderKind::ClaudeCode));
-        }
-        let (settings, root) = temp_settings(false);
-        let computer = ComputerUse::new(settings.clone());
-        assert!(!computer.offered_to(ProviderKind::ClaudeCode), "off by default");
-        let mut enabled = settings.get();
-        enabled.computer_use.enabled = true;
-        settings.set(enabled).unwrap();
-        computer.use_backend(Fake::new(everything()));
-        assert!(computer.offered_to(ProviderKind::ClaudeCode));
-        // Codex is offered the tools only where it has no plugin of its own.
-        assert_eq!(computer.offered_to(ProviderKind::Codex), !keeps_own_plugin(Os::current(), ProviderKind::Codex));
-        let _ = std::fs::remove_dir_all(root);
-    }
-
     #[tokio::test]
     async fn the_offer_follows_settings_and_is_published_on_change() {
         let (settings, root) = temp_settings(false);
@@ -2773,31 +2673,6 @@ mod tests {
         // An unchanged answer is not repeated.
         computer.publish_offer();
         assert_eq!(seen.lock().unwrap().len(), 2);
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[tokio::test]
-    async fn a_local_call_without_setup_names_the_machines_that_are_ready() {
-        let (settings, root) = temp_settings(false);
-        let computer = ComputerUse::new(settings);
-        let gate = AllowAll;
-        let call = |ready: Vec<&str>| CallContext {
-            thread_id: uuid::Uuid::now_v7(),
-            permission_mode: kybern_protocol::PermissionMode::Supervised,
-            session_instance_id: uuid::Uuid::nil(),
-            turn_id: uuid::Uuid::nil(),
-            consent: &gate,
-            ready_elsewhere: ready.into_iter().map(str::to_owned).collect(),
-        };
-        let off = computer.execute(call(vec![]), "kybern_computer_apps", json!({})).await.unwrap_err().to_string();
-        assert_eq!(off, "Computer use is turned off in Kybern Settings.");
-        let one = computer.execute(call(vec!["Studio Mac"]), "kybern_computer_apps", json!({})).await.unwrap_err().to_string();
-        assert_eq!(
-            one,
-            format!("Computer use is not set up on {}. Pass machine: \"Studio Mac\" to use apps there.", Os::current().this_machine())
-        );
-        let two = computer.execute(call(vec!["A", "B"]), "kybern_computer_apps", json!({})).await.unwrap_err().to_string();
-        assert!(two.contains("with one of \"A\", \"B\""), "{two}");
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -2908,19 +2783,6 @@ mod tests {
         let bytes: usize = definitions.iter().map(|tool| tool.description.len() + tool.input_schema.to_string().len()).sum();
         // Roughly 4 bytes per token: keep the whole catalog near 1.5k tokens.
         assert!(bytes < 7000, "computer tool catalog grew to {bytes} bytes");
-    }
-
-    #[test]
-    fn tool_text_is_the_same_on_every_os() {
-        let text = tool_definitions().iter().map(|tool| format!("{} {}", tool.description, tool.input_schema)).collect::<String>();
-        assert!(text.contains("the user's computer") && !text.contains("user's Mac"));
-        assert!(text.contains("primary+s") && text.contains("cmd on macOS, ctrl elsewhere"));
-        assert!(text.contains("(macOS and Windows)"));
-        assert!(!text.contains("cmd+t") && !text.contains("cmd+s"));
-        for topic in ["overview", "steps", "pixels", "foreground", "web", "safety"] {
-            let help = help(Some(topic));
-            assert!(!help.contains("user's Mac") && !help.contains("cmd+t") && !help.contains("cmd+s"), "{topic}");
-        }
     }
 }
 

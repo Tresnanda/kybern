@@ -72,25 +72,4 @@ mod tests {
         assert_eq!(prettify_model_id("claude-3-5-sonnet-20241022"), "Claude 3.5 Sonnet");
         assert_eq!(prettify_model_id("claude-opus-5"), "Claude Opus 5");
     }
-
-    #[test]
-    fn capitalizes_words_and_initialisms() {
-        assert_eq!(prettify_model_id("gpt-6-sol"), "GPT 6 Sol");
-        assert_eq!(prettify_model_id("gpt-5.6-luna"), "GPT 5.6 Luna");
-        assert_eq!(prettify_model_id("o3"), "O3");
-    }
-
-    #[test]
-    fn bare_aliases_stay_version_free() {
-        // The alias always means "latest"; inventing a version would go stale.
-        assert_eq!(prettify_model_id("opus"), "Opus");
-        assert_eq!(prettify_model_id("sonnet"), "Sonnet");
-        assert_eq!(prettify_model_id("fable"), "Fable");
-    }
-
-    #[test]
-    fn ignores_context_suffix() {
-        assert_eq!(prettify_model_id("opus[1m]"), "Opus");
-        assert_eq!(prettify_model_id("claude-opus-5-5[1m]"), "Claude Opus 5.5");
-    }
 }

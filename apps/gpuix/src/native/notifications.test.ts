@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { BODY_LIMIT, NOTIFICATION_APP_ID, NOTIFICATION_APP_NAME, QUIET_REPLACE_MS, chooseBackend, createHostBackend, hostPayload, hostReason, isNotificationHost, notificationIdentity, parseHostStatus, setEarlyAppIdentity, type NotificationHost } from './notifications.ts'
+import { BODY_LIMIT, NOTIFICATION_APP_ID, NOTIFICATION_APP_NAME, QUIET_REPLACE_MS, createHostBackend, hostPayload, parseHostStatus, type NotificationHost } from './notifications.ts'
 
 /** A host that records every call, with a settable status and a way to click. */
 const BASE = { id: NOTIFICATION_APP_ID, name: NOTIFICATION_APP_NAME }
@@ -17,20 +17,6 @@ function fakeHost(status: string | { status: string; markup?: boolean | null } =
   return { host, calls, click: (tag: string, action: string | null = null) => click?.(null, { tag, action }) }
 }
 
-test('each platform is served by one backend, and a missing addon method leaves Windows and Linux unsupported', () => {
-  expect(chooseBackend('darwin', false)).toBe('companion')
-  expect(chooseBackend('darwin', true)).toBe('companion')
-  expect(chooseBackend('win32', true)).toBe('host')
-  expect(chooseBackend('linux', true)).toBe('host')
-  expect(chooseBackend('win32', false)).toBe('none')
-  expect(chooseBackend('linux', false)).toBe('none')
-  expect(chooseBackend('aix', true)).toBe('none')
-  expect(isNotificationHost(fakeHost().host)).toBe(true)
-  expect(isNotificationHost({ ...fakeHost().host, showSystemNotification: undefined })).toBe(false)
-  expect(isNotificationHost(null)).toBe(false)
-  expect(isNotificationHost({})).toBe(false)
-})
-
 test('the payload is keyed by group, cleaned and clipped per platform', () => {
   expect(hostPayload({ id: 'agent:t1:9', title: 'Fix login', body: 'Finished working', group: 't1' }, 'win32')).toEqual({ tag: 't1', title: 'Fix login', body: 'Finished working' })
   // No group: the id is the tag.
@@ -45,13 +31,6 @@ test('the payload is keyed by group, cleaned and clipped per platform', () => {
   expect([...long]).toHaveLength(BODY_LIMIT)
   expect(long.endsWith('…')).toBe(true)
   expect(hostPayload({ id: 'a', title: 't', body: 'line one\nline two\ttab' }, 'win32').body).toBe('line one\nline two\ttab')
-})
-
-test('reasons say what to do per platform', () => {
-  expect(hostReason('win32', 'granted')).toBeUndefined()
-  expect(hostReason('win32', 'denied')).toMatch(/Windows settings/)
-  expect(hostReason('linux', 'unsupported')).toMatch(/org\.freedesktop\.Notifications/)
-  expect(hostReason('win32', 'unsupported')).toMatch(/Windows could not show/)
 })
 
 test('the first query sets the identity and the click callback, then posts replace per group', async () => {
@@ -182,27 +161,6 @@ test('a click on a post older than the remembered ones reports its tag', async (
   click('t0')
   click('t299')
   expect(clicks).toEqual(['t0', 'agent:t299:1'])
-})
-
-test('an installed Windows copy owns the app id; a loose one posts under its own', () => {
-  expect(notificationIdentity('win32', true)).toEqual({ id: 'dev.kybern.gpuix', name: 'Kybern' })
-  expect(notificationIdentity('win32', false)).toEqual({ id: 'dev.kybern.gpuix.dev', name: 'Kybern (dev)' })
-  // Linux names the desktop entry and the icon: the one id.
-  expect(notificationIdentity('linux', false)).toEqual({ id: 'dev.kybern.gpuix', name: 'Kybern' })
-  expect(notificationIdentity('darwin', false).id).toBe('dev.kybern.gpuix')
-})
-
-test('the early identity needs an addon that has it', () => {
-  const saved = process.env.NAPI_RS_NATIVE_LIBRARY_PATH
-  try {
-    delete process.env.NAPI_RS_NATIVE_LIBRARY_PATH
-    expect(setEarlyAppIdentity({ id: 'x', name: 'X' }, 'linux')).toBe(false)
-    process.env.NAPI_RS_NATIVE_LIBRARY_PATH = '/nonexistent/addon.node'
-    expect(setEarlyAppIdentity({ id: 'x', name: 'X' }, 'linux')).toBe(false)
-    expect(setEarlyAppIdentity({ id: 'x', name: 'X' }, 'darwin')).toBe(false)
-  } finally {
-    if (saved === undefined) delete process.env.NAPI_RS_NATIVE_LIBRARY_PATH; else process.env.NAPI_RS_NATIVE_LIBRARY_PATH = saved
-  }
 })
 
 test('concurrent first queries probe the service once', async () => {

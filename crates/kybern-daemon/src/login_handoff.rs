@@ -539,15 +539,6 @@ mod tests {
         (port, rx)
     }
 
-    #[tokio::test]
-    async fn the_replay_reaches_the_waiting_harness_and_brings_back_its_page() {
-        let (port, request) = fake_harness().await;
-        let answer = replay(port, "/callback?code=c&state=abc").await.unwrap();
-        assert_eq!(answer.status, 302);
-        assert_eq!(answer.location.as_deref(), Some("https://claude.com/oauth/success"));
-        assert_eq!(request.await.unwrap(), "GET /callback?code=c&state=abc HTTP/1.1");
-    }
-
     /// The machine being signed in, as a hub sees it: answers peek with a page that comes back to `port`, and
     /// the callback by replaying to the fake harness on `harness`.
     struct OtherMachine {

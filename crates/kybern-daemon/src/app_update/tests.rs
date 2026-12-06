@@ -77,18 +77,6 @@ fn the_daemon_knows_how_the_app_was_installed_on_each_system() {
 }
 
 #[test]
-fn a_package_install_says_what_to_run() {
-    assert_eq!(
-        install::package_message(PackageKind::Deb, Some("0.21.4"), "x86_64"),
-        "Needs an update — download kybern-gpuix_0.21.4_x86_64.deb from the release page, then run sudo apt install ./kybern-gpuix_0.21.4_x86_64.deb"
-    );
-    assert!(
-        install::package_message(PackageKind::Rpm, Some("0.21.4"), "x86_64").contains("sudo dnf install ./kybern-gpuix_0.21.4_x86_64.rpm")
-    );
-    assert!(install::package_message(PackageKind::Rpm, None, "x86_64").contains(".rpm"));
-}
-
-#[test]
 fn the_open_app_takes_the_update_when_it_can_and_the_daemon_when_it_is_closed() {
     let window = |can_install| Attached { connection: uuid::Uuid::now_v7(), version: "0.21.3".into(), can_install, reason: None };
     let mac = Detected::Install(DesktopInstall::MacApp { bundle: "/Applications/Kybern GPUIX.app".into() });

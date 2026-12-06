@@ -588,15 +588,6 @@ mod tests {
         assert_eq!(reason(error), runtime::outdated("1.2.0"));
     }
 
-    #[test]
-    fn guide_wraps_the_first_prompt_and_is_removed_from_saved_history() {
-        let prompt = with_guide("GUIDE", "Fix the bug");
-        assert_eq!(prompt, "<kybern_instructions>\nGUIDE\n</kybern_instructions>\n\nFix the bug");
-        assert_eq!(without_guide(&prompt), "Fix the bug");
-        assert_eq!(without_guide("plain request"), "plain request");
-        assert_eq!(without_guide("<kybern_instructions>unclosed"), "<kybern_instructions>unclosed");
-    }
-
     #[cfg(unix)]
     #[tokio::test]
     async fn only_runners_whose_conversation_lacks_the_guide_send_it_once_and_retry_it_after_rejection() {

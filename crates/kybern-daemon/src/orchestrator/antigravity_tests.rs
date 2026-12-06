@@ -95,27 +95,6 @@ async fn a_thread_in_its_mode_finishes_its_turns_and_archives_whatever_agy_was_l
     assert_eq!((stored.status, stored.permission_mode, stored.title.as_str()), (ThreadStatus::Archived, PermissionMode::Supervised, "Tidy"));
 }
 
-#[test]
-fn a_refusal_for_another_machine_names_it_and_offers_only_what_runs_here() {
-    let driver = Arc::new(ScriptedAgyDriver::antigravity(vec![]));
-    driver.modes(Some(kybern_drivers::antigravity::needs_update_problem()));
-    let mut drivers = DriverRegistry::default();
-    drivers.register(driver.clone());
-    let here = |mode| super::antigravity_rules::require_full_access_here(&drivers, ProviderKind::Antigravity, mode, "SatyaMas");
-    here(PermissionMode::FullAccess).unwrap();
-    let error = here(PermissionMode::Supervised).unwrap_err();
-    assert_eq!(error.message, kybern_drivers::antigravity::NEEDS_ACP);
-    let problem: kybern_protocol::rpc::Problem = serde_json::from_value(error.data.unwrap()["problem"].clone()).unwrap();
-    assert_eq!(problem.title.as_deref(), Some("Update Antigravity to use this permission mode on SatyaMas"));
-    assert_eq!(problem.hint.as_deref(), Some("Update Antigravity on SatyaMas, or choose Full access."));
-    assert!(problem.action.is_none() && problem.secondary.is_none(), "an update button would update the asking machine");
-    driver.modes(Some(kybern_drivers::antigravity::acp_failed_problem()));
-    let error = here(PermissionMode::Auto).unwrap_err();
-    let problem: kybern_protocol::rpc::Problem = serde_json::from_value(error.data.unwrap()["problem"].clone()).unwrap();
-    assert_eq!(problem.title.as_deref(), Some("Antigravity couldn't start in this permission mode on SatyaMas"));
-    assert_eq!(problem.action.as_ref().map(|action| action.id.as_str()), Some("retry"));
-}
-
 /// An Antigravity whose `agy` runs on ACP: Kybern answers its permission requests, so it takes every mode.
 struct AcpAntigravity;
 

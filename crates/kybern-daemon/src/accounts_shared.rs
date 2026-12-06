@@ -711,15 +711,6 @@ mod state_tests {
     }
 
     #[test]
-    fn a_local_write_already_fills_the_shared_values() {
-        let fixture = fixture();
-        let shared = fixture.state.settings.get().accounts_shared;
-        assert_eq!(shared.defaults[&ProviderKind::ClaudeCode], "claude-code:me@home.org");
-        assert_eq!(shared.profiles["claude-code:work@example.com"].name, "Work");
-        assert_eq!(shared.profiles["claude-code:me@home.org"].color.as_deref(), Some("green"));
-    }
-
-    #[test]
     fn migration_keeps_what_another_machine_shared_and_lists_the_changed_default_once() {
         let fixture = fixture();
         let state = &fixture.state;

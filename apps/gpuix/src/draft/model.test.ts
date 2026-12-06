@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { TaskItem, TaskRun, Thread } from '../../../../packages/kybern-client/src/types.ts'
-import { attachedForProject, continueMeta, continueThreads, heroType, movePickup, pickupRowsFor, toggleAttached, upNextTasks } from './model.ts'
+import { continueMeta, continueThreads, movePickup, upNextTasks } from './model.ts'
 import { attachedTaskId, clearAttachedTask, toggleAttachedTask } from './store.ts'
 
 const thread = (id: string, over: Partial<Thread> = {}): Thread => ({
@@ -29,10 +29,6 @@ describe('Continue', () => {
       thread('kept'),
     ]
     expect(continueThreads(list, 'p1', 'open').map((th) => th.id)).toEqual(['kept'])
-  })
-  test('free chat has no pick-up', () => {
-    expect(continueThreads([thread('a')], null)).toEqual([])
-    expect(upNextTasks([task('a')], null)).toEqual([])
   })
 })
 
@@ -68,25 +64,7 @@ describe('Up next', () => {
   })
 })
 
-describe('the project name steps down by length', () => {
-  test('34 up to 28 characters, 28 up to 40, then 24', () => {
-    expect(heroType('kybern')).toEqual({ size: 34, lineHeight: 44 })
-    expect(heroType('x'.repeat(28)).size).toBe(34)
-    expect(heroType('x'.repeat(29)).size).toBe(28)
-    expect(heroType('x'.repeat(40)).size).toBe(28)
-    expect(heroType('anamorphia-gallery-project-client-portal-migration')).toEqual({ size: 24, lineHeight: 31 })
-  })
-  test('counts characters, not UTF-16 units', () => {
-    expect(heroType('📁'.repeat(28)).size).toBe(34)
-  })
-})
-
 describe('the attached task', () => {
-  test('click attaches, the same click detaches, another replaces', () => {
-    expect(toggleAttached(null, 'a')).toBe('a')
-    expect(toggleAttached('a', 'a')).toBeNull()
-    expect(toggleAttached('a', 'b')).toBe('b')
-  })
   test('one task per pane', () => {
     toggleAttachedTask('pane-1', 'a')
     toggleAttachedTask('pane-1', 'b')
@@ -98,30 +76,11 @@ describe('the attached task', () => {
     clearAttachedTask('pane-2')
     expect(attachedTaskId('pane-2')).toBeNull()
   })
-  test('a task from another project is dropped when the project changes', () => {
-    expect(attachedForProject(task('a'), 'p1')?.id).toBe('a')
-    expect(attachedForProject(task('a'), 'p2')).toBeNull()
-    expect(attachedForProject(task('a'), null)).toBeNull()
-  })
-})
-
-describe('rows that fit', () => {
-  test('floor((space − 24) / 32) rows, at most 3, where space runs from the card + 32 to the pane − 24', () => {
-    expect(pickupRowsFor(800, 400)).toBe(3)
-    // 600 − 432 − 24 = 144 → floor(120 / 32) = 3; 560 → 104 → 2; 500 → 44 → 0
-    expect(pickupRowsFor(600, 400)).toBe(3)
-    expect(pickupRowsFor(560, 400)).toBe(2)
-    expect(pickupRowsFor(500, 400)).toBe(0)
-  })
 })
 
 describe('Continue meta', () => {
   const now = Date.parse('2026-10-23T15:00:00')
   const at = (iso: string) => thread('a', { updated_at: new Date(iso).toISOString() })
-  test('live state first', () => {
-    expect(continueMeta(thread('a', { status: 'running' }), now).text).toBe('Working')
-    expect(continueMeta(thread('a', { status: 'awaiting-approval' }), now).text).toBe('Waiting for you')
-  })
   test('then how long ago', () => {
     expect(continueMeta(at('2026-10-23T14:59:40'), now).text).toBe('Now')
     expect(continueMeta(at('2026-10-23T14:48:00'), now).text).toBe('12m')

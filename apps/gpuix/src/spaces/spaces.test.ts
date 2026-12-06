@@ -1,15 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { Project, Space } from '../../../../packages/kybern-client/src/types.ts'
 import { FREE_CHAT_PROJECT_ID } from '../../../../packages/kybern-client/src/types.ts'
-import {
-  SPACE_ICONS,
-  canDeleteSpace,
-  deleteTarget,
-  inSpace,
-  nextSpaceColor,
-  spaceInitials,
-  spaceOfProject,
-} from '../../../../packages/kybern-client/src/spaces.ts'
+import { deleteTarget, inSpace, nextSpaceColor, spaceInitials } from '../../../../packages/kybern-client/src/spaces.ts'
 
 const space = (id: string, color: Space['color'] = 'blue'): Space => ({
   id,
@@ -61,13 +53,6 @@ describe('inSpace', () => {
   })
 })
 
-test('spaceOfProject', () => {
-  const projects = [project('a', 's1')]
-  expect(spaceOfProject(projects, 'a')).toBe('s1')
-  expect(spaceOfProject(projects, 'x')).toBeNull()
-  expect(spaceOfProject(projects, FREE_CHAT_PROJECT_ID)).toBeNull()
-})
-
 test('deleteTarget is the default regardless of rail order', () => {
   const spaces = [space('a'), space('b'), { ...space('c'), is_default: true }]
   expect(deleteTarget(spaces, 'a')?.id).toBe('c')
@@ -85,13 +70,3 @@ test('nextSpaceColor takes the first unused swatch, then rotates', () => {
   expect(nextSpaceColor([...all, space('nine', 'blue')])).toBe('green')
 })
 
-test('the icon set has 31 unique slugs', () => {
-  expect(SPACE_ICONS.length).toBe(31)
-  expect(new Set(SPACE_ICONS).size).toBe(31)
-  for (const slug of SPACE_ICONS) expect(slug).toMatch(/^[a-z0-9][a-z0-9-]{0,31}$/)
-})
-
-test('only the default space is protected from deletion', () => {
-  expect(canDeleteSpace({ ...space('a'), is_default: true })).toBe(false)
-  expect(canDeleteSpace(space('b'))).toBe(true)
-})

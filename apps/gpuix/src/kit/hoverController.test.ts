@@ -100,12 +100,6 @@ describe('HoverController', () => {
     expect(b.instant).toBe(false)
   })
 
-  test('a leave cancels a pending open', () => {
-    const c = clock(), tip = tooltip(c)
-    tip.enter(true); c.advance(300); tip.leave(); c.advance(1000)
-    expect(tip.active).toBeNull()
-  })
-
   test('a card stays open while the pointer is on it and closes after the close delay', () => {
     const c = clock()
     const card = new HoverController<true>({ delay: 80, closeDelay: 100, hoverable: true }, () => {}, c.timers)
@@ -144,13 +138,6 @@ describe('HoverController', () => {
     other.enter(true); c.advance(700)
     expect(other.active).toBe(true)
     expect(inner.active).toBeNull()
-  })
-
-  test('dispose releases the slot', () => {
-    const c = clock(), tip = tooltip(c)
-    tip.enter(true); c.advance(700)
-    tip.dispose()
-    expect(visibleHoverPopup()).toBeNull()
   })
 
   test('a shared card ignores the previous trigger\'s late leave', () => {

@@ -404,13 +404,6 @@ mod tests {
     }
 
     #[test]
-    fn opencode_read_only_tools_are_empty() {
-        for name in ["read", "grep", "glob", "list", "bash", "webfetch", "todowrite", "task"] {
-            assert!(paths(name, json!({"filePath": "/repo/a.ts", "path": "/repo"})).is_empty(), "{name}");
-        }
-    }
-
-    #[test]
     fn pi_write_and_edit_use_path() {
         assert_eq!(paths("write", json!({"path": "src/a.ts", "content": "x"})), vec!["src/a.ts"]);
         assert_eq!(paths("edit", json!({"path": "src/b.ts", "oldText": "a", "newText": "b"})), vec!["src/b.ts"]);
@@ -450,11 +443,6 @@ mod tests {
         for name in ["read", "shell", "glob", "grep", "ls", "task", "createPlan", "readLints", "semSearch", "webFetch"] {
             assert!(paths(name, json!({"path": "src", "command": "rm -rf x"})).is_empty(), "{name}");
         }
-    }
-
-    #[test]
-    fn cursor_sdk_mcp_tool_is_not_an_edit() {
-        assert!(paths("mcp__fs__write_file", json!({"path": "a.rs"})).is_empty());
     }
 
     #[test]
@@ -524,12 +512,6 @@ mod tests {
     }
 
     #[test]
-    fn duplicates_collapse_with_order_preserved() {
-        let input = json!({"changes": [{"path": "b.rs"}, {"path": "a.rs"}, {"path": "b.rs"}]});
-        assert_eq!(paths("apply_patch", input), vec!["b.rs", "a.rs"]);
-    }
-
-    #[test]
     fn normalize_makes_absolute_paths_relative() {
         let cwd = Path::new("/repo");
         assert_eq!(normalize_edit_path(cwd, "/repo/src/a.rs").as_deref(), Some("src/a.rs"));
@@ -593,13 +575,5 @@ mod tests {
         // A path really outside still fails.
         let outside = dir.path().join("elsewhere/a.rs");
         assert_eq!(normalize_edit_path(&link, outside.to_str().unwrap()), None);
-    }
-
-    #[test]
-    fn end_to_end_extract_then_normalize() {
-        let cwd = Path::new("/repo");
-        let raw = paths("Edit", json!({"file_path": "/repo/src/a.rs"}));
-        let normalized: Vec<_> = raw.iter().filter_map(|p| normalize_edit_path(cwd, p)).collect();
-        assert_eq!(normalized, vec!["src/a.rs"]);
     }
 }

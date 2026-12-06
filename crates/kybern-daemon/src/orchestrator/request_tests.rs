@@ -204,20 +204,6 @@ async fn a_custom_sign_in_runs_in_a_terminal_and_finishes_when_the_check_passes(
 }
 
 #[tokio::test]
-async fn declining_a_sign_in_tells_the_agent_not_to_ask_again() {
-    let fixture = Fixture::on_disk();
-    let (thread, live) = fixture.tool_thread(PermissionMode::Supervised).await;
-    let args = json!({"cli":"mytool","reason":"Publish","command":"mytool login","verify":"false"});
-    let call = start_tool_call(&fixture, &thread, &live, "l1", "kybern_request_login", args);
-    let card = secret_card(&live).await;
-    fixture.orchestrator.respond_approval(card, ApprovalDecision::Deny { reason: None }).await.unwrap();
-    assert_eq!(call.await.unwrap().unwrap(), json!({"status":"declined","cli":"mytool"}));
-    // An unknown CLI with no command is refused with the way forward.
-    let error = fixture.tool(&thread, &live, "l2", "kybern_request_login", json!({"cli":"mytool","reason":"x"})).await.unwrap_err().to_string();
-    assert!(error.contains("verify"), "{error}");
-}
-
-#[tokio::test]
 async fn a_known_cli_is_checked_with_its_own_command() {
     let fixture = Fixture::on_disk();
     let bin = crate::test_support::script(

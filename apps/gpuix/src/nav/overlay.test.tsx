@@ -80,15 +80,3 @@ test('a layout hover-leave inside the parent does not close the clicked machine 
   } finally { h.close() }
 })
 
-test('entering the submenu keeps it open; leaving the whole tree closes it', async () => {
-  const h = menuHarness()
-  try {
-    h.fire(h.find('remote'), { eventType: 'click', ...point })
-    h.fire(h.find('root-menu'), { eventType: 'mouseLeave', x: 400, y: 100 })
-    await pause()
-    expect(h.find('remote-menu')).toBeDefined()
-    h.fire(h.find('remote-menu'), { eventType: 'mouseLeave', x: 600, y: 400 })
-    await pause()
-    expect(h.find('remote-menu')).toBeUndefined()
-  } finally { h.close() }
-})

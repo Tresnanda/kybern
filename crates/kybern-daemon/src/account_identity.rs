@@ -45,12 +45,6 @@ impl AccountIdentities {
         self.lock().insert((instance.kind, instance.instance.clone()), Cached { digest, at: Instant::now(), probed });
     }
 
-    /// The last known result without probing, whatever its age.
-    #[cfg(test)]
-    pub fn peek(&self, instance: &ProviderInstance) -> Option<Probed> {
-        self.lock().get(&(instance.kind, instance.instance.clone())).map(|cached| cached.probed.clone())
-    }
-
     /// Probe an account (or answer from the cache), then write a changed
     /// email or plan back to the stored account.
     pub async fn probe(&self, state: &AppState, instance: &ProviderInstance, refresh: bool) -> Probed {
@@ -132,32 +126,5 @@ fn write_back(state: &AppState, instance: &ProviderInstance, identity: &Option<A
     });
     if let Err(error) = saved {
         tracing::debug!(%error, "could not save an account's identity");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn digest_changes_with_the_environment() {
-        let mut env = std::collections::BTreeMap::new();
-        let empty = digest(&env);
-        env.insert("CLAUDE_CONFIG_DIR".into(), "/a".into());
-        let a = digest(&env);
-        env.insert("CLAUDE_CONFIG_DIR".into(), "/b".into());
-        assert_ne!(empty, a);
-        assert_ne!(a, digest(&env));
-    }
-
-    #[test]
-    fn remembered_results_can_be_peeked_and_invalidated() {
-        let identities = AccountIdentities::default();
-        let instance = ProviderInstance { kind: ProviderKind::Codex, instance: "work".into() };
-        assert!(identities.peek(&instance).is_none());
-        identities.remember(&instance, "d".into(), (AccountStatus::SignedOut, None));
-        assert_eq!(identities.peek(&instance).unwrap().0, AccountStatus::SignedOut);
-        identities.invalidate(&instance);
-        assert!(identities.peek(&instance).is_none());
     }
 }

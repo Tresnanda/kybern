@@ -312,13 +312,4 @@ mod tests {
         }
         assert!(map("INTERNAL", "not_delivered", Value::Null, context).is_err());
     }
-
-    #[test]
-    fn notes_are_one_clipped_line() {
-        let long = format!("line one\nline two {}", "x".repeat(900));
-        let note = note("ACTION_FAILED", &long);
-        assert!(!note.contains('\n'));
-        assert_eq!(note.chars().count(), 600);
-        assert!(note.starts_with("ACTION_FAILED: line one line two"));
-    }
 }

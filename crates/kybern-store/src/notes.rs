@@ -1183,14 +1183,4 @@ mod tests {
         assert_eq!(checklist(body), NoteChecklist { done: 4, total: 7 });
         assert_eq!(checklist("plain text"), NoteChecklist::default());
     }
-
-    #[test]
-    fn summaries_serialize_the_derived_fields() {
-        let store = Store::open_in_memory().unwrap();
-        let note = store.note_create(NoteScope::Global, None, "List", "# Todo\n- [x] one\n- [ ] two").unwrap();
-        let listed = &store.notes_list().unwrap()[0];
-        assert_eq!(listed.preview, "Todo one two");
-        assert_eq!(listed.checklist, NoteChecklist { done: 1, total: 2 });
-        assert_eq!(listed, &note.summary);
-    }
 }

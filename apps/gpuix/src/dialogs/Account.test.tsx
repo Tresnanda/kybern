@@ -59,73 +59,7 @@ describe('accountPickerOptions', () => {
   })
 })
 
-describe('sheets opened for Antigravity', () => {
-  test('without an account, or for the computer’s own login, they offer adding one and sign nothing in', () => {
-    setNav({ providers: ALL_PROVIDERS, providersLoaded: true })
-    for (const props of [{ provider: 'antigravity' as const }, { provider: 'antigravity' as const, instance: 'default' }]) {
-      const h = harness()
-      try {
-        h.render(<ThemeProvider><Account close={() => {}} {...props} /></ThemeProvider>)
-        expect(h.find('account-provider-antigravity')).toBeDefined()
-        expect(h.find('account-start')).toBeDefined()
-        expect(h.text()).toContain('Add an account')
-      } finally {
-        h.close()
-      }
-    }
-  })
-})
-
 describe('PickStep Antigravity tile', () => {
-  test('renders Antigravity enabled and hides Advanced', () => {
-    const h = harness()
-    try {
-      const picked: ProviderKind[] = []
-      const options = accountPickerOptions(ALL_PROVIDERS)
-      h.render(
-        <ThemeProvider>
-          <PickStep
-            providers={options}
-            kind={undefined}
-            onKind={(k) => picked.push(k)}
-            folder=""
-            onFolder={() => {}}
-            advancedOpen={false}
-            onAdvancedOpen={() => {}}
-            remote={false}
-          />
-        </ThemeProvider>,
-      )
-      const tile = h.find('account-provider-antigravity')!
-      expect(tile).toBeDefined()
-      expect(h.find('account-provider-grok-build')).toBeUndefined()
-      expect(h.style(tile).cursor).toBe('pointer')
-      expect(h.style(tile).opacity).toBe(1)
-      expect(h.listeners(tile).has('click')).toBe(true)
-      h.fire(tile, { eventType: 'click' })
-      expect(picked).toEqual(['antigravity'])
-
-      // Selecting Antigravity does not show the Advanced folder section.
-      h.render(
-        <ThemeProvider>
-          <PickStep
-            providers={options}
-            kind="antigravity"
-            onKind={(k) => picked.push(k)}
-            folder=""
-            onFolder={() => {}}
-            advancedOpen={false}
-            onAdvancedOpen={() => {}}
-            remote={false}
-          />
-        </ThemeProvider>,
-      )
-      expect(h.find('account-advanced')).toBeUndefined()
-    } finally {
-      h.close()
-    }
-  })
-
   test('adding Antigravity on a signed-out computer opens a new named account straight away, never its own login', () => {
     setNav({ providers: ALL_PROVIDERS, providersLoaded: true })
     const observed: { dialog: ReturnType<typeof useDialog> } = { dialog: null }

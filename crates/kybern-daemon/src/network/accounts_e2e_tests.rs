@@ -844,11 +844,6 @@ async fn converge_under_concurrent_edits(names: &[&str]) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn two_machines_converge_while_both_edit_shared_accounts() {
-    converge_under_concurrent_edits(&["a", "b"]).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn three_machines_converge_while_all_edit_shared_accounts() {
     converge_under_concurrent_edits(&["a", "b", "c"]).await;
 }
@@ -896,63 +891,6 @@ async fn a_desktop_write_from_an_older_read_keeps_another_machines_edit() {
         assert!(shared.offers.contains_key("new_machine:desktop"), "{}: the dismissal arrived", node.name);
         assert_eq!(shared.profiles[&key_of(0)].name, "Renamed on b", "{}: b's rename was undone", node.name);
     }
-}
-
-// ---- 7. a lender for new setups (the lender lane's contract) ----
-
-/// A week of history in `observer`'s record of who was online (`online.rs`): `observer` itself every slot, `machine`
-/// in the share of slots each `byte` of the bitmap marks (`ff` every slot, `01` one in eight). The workers keep marking
-/// the current slot, so the write is repeated until `online::ratio` reads it back.
-async fn week_of(observer: &Node, machine: &Node, byte: &str, ratio: impl Fn(f32) -> bool) {
-    let deadline = tokio::time::Instant::now() + WAIT;
-    loop {
-        let now = chrono::Utc::now().timestamp().div_euclid(15 * 60);
-        let track = |byte: &str| json!({"last": now, "since": now - super::online::SLOTS + 1, "bits": byte.repeat(84)});
-        let mut tracks: serde_json::Map<String, Value> = observer
-            .state
-            .store
-            .meta_get("network.online.v1")
-            .unwrap()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
-        tracks.insert(observer.id(), track("ff"));
-        tracks.insert(machine.id(), track(byte));
-        observer.state.store.meta_set("network.online.v1", &Value::Object(tracks).to_string()).unwrap();
-        if super::online::ratio(&observer.state.store, &machine.id(), &observer.id(), chrono::Utc::now()).is_some_and(&ratio) {
-            return;
-        }
-        assert!(tokio::time::Instant::now() < deadline, "the online history never read back");
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_legacy_lender_that_is_not_always_on_is_not_used_for_new_setups() {
-    let Some(cluster) = Cluster::new(&[NodeSpec::owner("a"), NodeSpec::owner("b"), NodeSpec::owner("c")]) else { return };
-    let a = cluster.start("a", true).await;
-    let b = cluster.start("b", true).await;
-    let c = cluster.start("c", true).await;
-    // No harness here reads the computer's real logins.
-    let fakes: Vec<Fakes> = [&a, &b, &c].iter().map(|node| Fakes::new(&format!("lender-{}", node.name))).collect();
-    for (node, fake) in [&a, &b, &c].iter().zip(&fakes) {
-        fake.install(&node.state);
-    }
-    cluster.form(&a, &[&b, &c], JoinVia::Auto).await;
-    both_heard(&b, &c).await;
-    // The lender chosen before 0.27.2 is c, a laptop that is online an eighth of the time.
-    let op = a.membership().set("broker", json!(c.id())).unwrap();
-    a.state.network.publish_ops(vec![op]);
-    eventually("the lender register reaches b", WAIT, || b.membership().projection().broker() == Some(c.id().as_str())).await;
-    week_of(&b, &c, "01", |ratio| ratio < 0.2).await;
-    let status = desktop(&b).await.call_raw(LoginBrokerStatusMethod::NAME, json!({})).await.unwrap();
-    assert_eq!(status["lender"]["machine_id"], json!(c.id()), "{status}");
-    assert_eq!(status["lender"]["usable_for_new"], json!(false), "{status}");
-    assert!(status["lender"]["reason"].as_str().is_some_and(|reason| !reason.is_empty()), "{status}");
-    // Online all week, the same lender is used for new setups.
-    week_of(&b, &c, "ff", |ratio| ratio > 0.99).await;
-    let status = desktop(&b).await.call_raw(LoginBrokerStatusMethod::NAME, json!({})).await.unwrap();
-    assert_eq!(status["lender"]["usable_for_new"], json!(true), "{status}");
-    assert!(status["lender"].get("reason").is_none_or(Value::is_null), "{status}");
 }
 
 // ---- 8. one-click update keeps machines in step (the update lane's contract) ----

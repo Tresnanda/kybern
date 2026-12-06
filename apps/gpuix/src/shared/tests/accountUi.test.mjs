@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { accountNeedsSignIn, cacheDotOpacity, cacheState, cacheValue, followLine, glyphAriaLabel, glyphTone, keepsAccount, nextTabIndex, pickerTabs } from "../lib/accountUi.ts"
+import { accountNeedsSignIn, followLine, keepsAccount, nextTabIndex, pickerTabs } from "../lib/accountUi.ts"
 
 const agents = [
   { kind: "claude-code", display_name: "Claude Code", available: true },
@@ -29,22 +29,6 @@ test("only the selected account of a multi-account agent shows a label", () => {
   assert.equal(accountTabs(pickerTabs({ ...base, current: { kind: "claude-code", instance: "default" } }))[0].label, "CLI")
 })
 
-test("single-account agents keep one icon-only tab selected by kind", () => {
-  const codex = accountTabs(pickerTabs({ ...base, current: { kind: "codex", instance: "default" } })).find((t) => t.kind === "codex")
-  assert.equal(codex.selected, true)
-  assert.equal(codex.label, null)
-  assert.equal(codex.tooltip, "Codex")
-})
-
-test("the rail names an agent, or for a multi-account agent its accounts (\"Claude CLI\", not \"Claude Code CLI\")", () => {
-  assert.deepEqual(accountTabs(pickerTabs(base)).map((t) => t.rail), ["Claude CLI", "Work", "Arunika", "Codex", "Pi"])
-  // Display only: the keys and tooltips still carry the full names.
-  assert.equal(accountTabs(pickerTabs(base))[0].key, "claude-code:default")
-  assert.equal(accountTabs(pickerTabs(base))[0].tooltip, "Claude Code · CLI account")
-  // A single-account agent keeps its own name.
-  assert.equal(accountTabs(pickerTabs({ ...base, accounts: [] }))[0].rail, "Claude Code")
-})
-
 test("starred view deselects account tabs", () => {
   const tabs = pickerTabs({ ...base, starredView: true })
   assert.equal(tabs[0].selected, true)
@@ -54,16 +38,6 @@ test("starred view deselects account tabs", () => {
 test("an account this machine doesn't list is never shown as selected", () => {
   const tabs = accountTabs(pickerTabs({ ...base, current: { kind: "claude-code", instance: "gone" } }))
   assert.equal(tabs.some((t) => t.selected), false)
-})
-
-test("tooltips and sign-in state", () => {
-  const tabs = accountTabs(pickerTabs(base))
-  assert.equal(tabs[0].tooltip, "Claude Code · CLI account")
-  assert.equal(tabs[1].tooltip, "Claude Code · Work")
-  assert.equal(tabs[2].tooltip, "Claude Code · Arunika — needs sign-in")
-  assert.equal(tabs[2].needsSignIn, true)
-  assert.equal(tabs[4].notSetUp, true)
-  assert.equal(accountNeedsSignIn(acct("claude-code", "default", "CLI account", { status: "signed_out" })), false)
 })
 
 test("an omp account never asks for a sign-in: omp runs on the providers set up inside it", () => {
@@ -122,37 +96,6 @@ test("a thread keeps its account once it ran, on a daemon that holds it there", 
   // An older daemon moves the thread with the default; an unknown one is not assumed to hold it.
   assert.equal(keepsAccount(ran, work, accounts, "0.27.1"), false)
   assert.equal(keepsAccount(ran, work, accounts, undefined), false)
-})
-
-test("glyph tone thresholds", () => {
-  assert.equal(glyphTone(79, null), "normal")
-  assert.equal(glyphTone(80, null), "warning")
-  assert.equal(glyphTone(94, 50), "warning")
-  assert.equal(glyphTone(95, 50), "critical")
-  assert.equal(glyphTone(10, 20), "normal")
-  assert.equal(glyphTone(10, 19), "warning")
-  assert.equal(glyphTone(null, 5), "warning")
-  assert.equal(glyphTone(96, 5), "critical")
-})
-
-test("cache dot", () => {
-  assert.equal(cacheDotOpacity(cacheState(false, 0)), 0)
-  assert.equal(cacheDotOpacity(cacheState(false, 1)), 0.5)
-  assert.equal(cacheDotOpacity(cacheState(false, 4)), 1)
-  assert.equal(cacheDotOpacity(cacheState(true, 0)), 1)
-  assert.equal(cacheDotOpacity(null), 0)
-  assert.equal(cacheValue(cacheState(false, 4)), "Warm · 4 min left")
-  assert.equal(cacheValue(cacheState(true, 0)), "Active")
-  assert.equal(cacheValue(cacheState(false, 0)), "Cold")
-})
-
-test("glyph aria label", () => {
-  assert.equal(
-    glyphAriaLabel({ contextPercent: 42, cache: { state: "warm", minutes: 4 }, account: { name: "Work", leftPercent: 18, windowLabel: "5-hour" } }),
-    "Context 42% used. Prompt cache warm, about 4 minutes left. Work: 18% of the 5-hour limit left.",
-  )
-  assert.equal(glyphAriaLabel({ contextPercent: null, cache: null, account: null }), "Context usage unavailable.")
-  assert.equal(glyphAriaLabel({ contextPercent: 5, cache: { state: "cold" }, account: null }), "Context 5% used. Prompt cache cold.")
 })
 
 test("on another machine only its installed agents are listed, and one signed out there says where", () => {

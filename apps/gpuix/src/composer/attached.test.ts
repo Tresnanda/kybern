@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { alreadyAttachedText, attachmentView, contentHash, fileKey, hasToken, newFiles, removalEdit, standingTokens, tokenRanges, withoutTrigger } from './attached.ts'
+import { alreadyAttachedText, attachmentView, fileKey, hasToken, newFiles, removalEdit, standingTokens, tokenRanges, withoutTrigger } from './attached.ts'
 
 const apply = (text: string, edit: { start: number; end: number; replacement: string } | null) => edit ? text.slice(0, edit.start) + edit.replacement + text.slice(edit.end) : text
 
@@ -40,12 +40,6 @@ test('files already attached are skipped by path, and a path repeated in one bat
   expect(newFiles(attached, ['/a/one.png', '/a/two.png', '/a/two.png', '/a/three.pdf'])).toEqual({ fresh: ['/a/two.png', '/a/three.pdf'], duplicates: ['/a/one.png', '/a/two.png'] })
   expect(alreadyAttachedText(['one.png'])).toBe('one.png is already attached.')
   expect(alreadyAttachedText(['a', 'b'])).toBe('2 files are already attached.')
-})
-
-test('the same pasted bytes hash the same, whatever buffer holds them', () => {
-  const bytes = new Uint8Array([1, 2, 3, 4])
-  expect(contentHash(bytes)).toBe(contentHash(bytes.buffer))
-  expect(contentHash(bytes)).not.toBe(contentHash(new Uint8Array([1, 2, 3, 5])))
 })
 
 // Review 2026-10-23: the marks came from a per-token scan that disagreed with the editor's chips, and a pick-again removal

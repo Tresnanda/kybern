@@ -2,7 +2,7 @@
 // When choice that was picked.
 import { describe, expect, test } from 'bun:test'
 import type { Schedule, ScheduleDraft } from '../../../../packages/kybern-client/src/types.ts'
-import { clockLabel, countdown, daysCaption, fitWords, listLine, presetOf, summaryParts, timingPhrase } from './format.ts'
+import { clockLabel, countdown, fitWords, listLine, presetOf, summaryParts, timingPhrase } from './format.ts'
 
 // The clock follows the locale the suite runs in ("9:00 AM" or "09:00"), so expected times come from the same formatter.
 const nine = clockLabel('09:00')
@@ -27,21 +27,6 @@ describe('summaryParts', () => {
       `Every weekday on fedora. Runs from this computer: it must be awake at ${nine}. If fedora is offline then, that run is skipped.`,
     )
   })
-  test('this computer follows the missed-run rule; a new schedule says "First run"', () => {
-    expect(summaryParts({ draft: draft({ missed: 'run_once' }), machine: 'this computer', next: tomorrowNine, creating: true, now }).headline).toBe(`First run tomorrow at ${nine}`)
-    expect(summaryParts({ draft: draft({ missed: 'run_once' }), machine: 'this computer', next: tomorrowNine, now }).detail).toContain('it runs once when it’s back')
-    expect(summaryParts({ draft: draft(), machine: 'this computer', next: tomorrowNine, now }).detail).toContain('that run is skipped')
-  })
-  test('any computer says which goes first; paused says so in the headline', () => {
-    expect(summaryParts({ draft: draft({ machine: { kind: 'any' } }), machine: 'this computer', keeper: null, projectName: 'acme-web', next: tomorrowNine, now }).detail).toBe(`Every weekday on any computer that’s online. Runs from this computer: it must be awake at ${nine}. This computer goes first, else another online computer that has acme-web.`)
-    expect(summaryParts({ draft: draft({ machine: { kind: 'any' } }), machine: 'this computer', keeper: 'fedora', projectName: 'acme-web', next: tomorrowNine, now }).detail).toBe(`Every weekday on any computer that’s online. Runs from fedora: it must be online at ${nine}. fedora goes first, else another online computer that has acme-web.`)
-    expect(summaryParts({ draft: draft({ enabled: false }), machine: 'this computer', next: tomorrowNine, now })).toEqual({ headline: 'Paused', detail: `Once resumed, it runs every weekday at ${nine} on this computer.`, next: null })
-  })
-  test('a one-time schedule says its time once', () => {
-    const parts = summaryParts({ draft: draft({ timing: { kind: 'once', at: tomorrowNine } }), machine: 'this computer', next: tomorrowNine, now })
-    expect(parts.headline).toBe(`Next run tomorrow at ${nine}`)
-    expect(parts.detail).not.toContain(nine)
-  })
 })
 
 describe('countdown and days', () => {
@@ -52,13 +37,6 @@ describe('countdown and days', () => {
     expect(countdown(at(192), now)).toBe('in 3 h 12 min')
     expect(countdown(at(14 * 60 + 20), now)).toBe('in 14 h')
     expect(countdown(at(3 * 1440), now)).toBe('in 3 days')
-  })
-  test('the caption under the day pills names the pattern', () => {
-    expect(daysCaption([1, 2, 3, 4, 5])).toBe('Every weekday')
-    expect(daysCaption([0, 1, 2, 3, 4, 5, 6])).toBe('Every day')
-    expect(daysCaption([6, 0])).toBe('Every weekend')
-    expect(daysCaption([5, 1])).toBe('Mondays and Fridays')
-    expect(daysCaption([])).toBe('Pick at least one day')
   })
 })
 

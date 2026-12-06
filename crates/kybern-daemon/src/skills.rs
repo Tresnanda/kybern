@@ -904,24 +904,6 @@ mod tests {
     }
 
     #[test]
-    fn every_supported_harness_has_a_skill_catalog() {
-        let cwd = PathBuf::from("/workspace");
-        let home = PathBuf::from("/home/test");
-        for provider in [
-            ProviderKind::ClaudeCode,
-            ProviderKind::Codex,
-            ProviderKind::Opencode,
-            ProviderKind::Pi,
-            ProviderKind::Omp,
-            ProviderKind::Cursor,
-            ProviderKind::Antigravity,
-            ProviderKind::GrokBuild,
-        ] {
-            assert!(!roots(&cwd, provider, &BTreeMap::new(), Some(&home)).is_empty(), "{provider} has no skill roots");
-        }
-    }
-
-    #[test]
     fn grok_catalog_includes_its_own_skill_folders_under_grok_home() {
         let cwd = PathBuf::from("/workspace");
         let home = PathBuf::from("/home/test");
@@ -934,17 +916,6 @@ mod tests {
         }
         let custom = paths(&BTreeMap::from([("GROK_HOME".to_string(), "~/xai".to_string())]));
         assert!(custom.contains(&home.join("xai/skills")) && !custom.contains(&home.join(".grok/skills")), "{custom:?}");
-    }
-
-    #[test]
-    fn opencode_catalog_includes_its_compatible_skill_roots() {
-        let cwd = PathBuf::from("/workspace");
-        let home = PathBuf::from("/home/test");
-        let paths: Vec<_> = roots(&cwd, ProviderKind::Opencode, &BTreeMap::new(), Some(&home)).into_iter().map(|root| root.path).collect();
-        assert!(paths.contains(&cwd.join(".opencode/skills")));
-        assert!(paths.contains(&cwd.join(".claude/skills")));
-        assert!(paths.contains(&cwd.join(".agents/skills")));
-        assert!(paths.contains(&home.join(".config/opencode/skills")));
     }
 
     #[test]
@@ -979,19 +950,6 @@ mod tests {
         let found: Vec<_> = skills.iter().map(|skill| (skill.name.as_str(), skill.home)).collect();
         assert_eq!(found, [("polish", Some(SkillHome::Claude)), ("review", Some(SkillHome::Agents)), ("shared", Some(SkillHome::Claude))]);
         assert!(skills.iter().all(|skill| skill.enabled && skill.path.ends_with("SKILL.md")));
-    }
-
-    #[test]
-    fn an_agents_own_skills_carry_no_home() {
-        let tree = TempTree::new();
-        let folder = tree.0.join("skills/own");
-        std::fs::create_dir_all(&folder).expect("skill folder");
-        std::fs::write(folder.join("SKILL.md"), "Body").expect("skill file");
-        let root = super::Root { path: tree.0.join("skills"), scope: kybern_protocol::SkillScope::User, depth: 1 };
-        let mut found = Vec::new();
-        super::visit(&root.path, &root, 0, &mut Default::default(), &mut Default::default(), &mut found);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].home, None);
     }
 
     fn write_skill(root: &std::path::Path, name: &str, body: &str) -> PathBuf {

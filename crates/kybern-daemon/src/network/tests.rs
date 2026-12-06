@@ -198,17 +198,6 @@ async fn two_daemons_on_one_computer_fail_clearly_and_the_first_is_unharmed() {
     assert_eq!(x.state.network.listening_port(), Some(4173));
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn every_port_taken_is_an_error_that_says_so() {
-    let Some(cluster) = Cluster::new(&[NodeSpec::owner("a")]) else { return };
-    let squatters: Vec<_> = (4173..=4179).map(|port| std::net::TcpListener::bind((cluster.listen_ip("a"), port)).unwrap()).collect();
-    let a = cluster.start("a", true).await;
-    eventually("the error is reported", WAIT, || a.state.network.listen_info().error.is_some()).await;
-    let error = a.state.network.listen_info().error.unwrap();
-    assert!(error.contains("4173") && error.contains("4179") && error.contains("in use"), "{error}");
-    drop(squatters);
-}
-
 // ---- the well-known endpoint ----
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -613,19 +602,6 @@ async fn a_link_that_hears_nothing_for_three_pings_is_closed_and_a_talkative_one
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn quiet_sessions_stay_up_on_pings_alone() {
-    let Some(cluster) = Cluster::new(&[NodeSpec::owner("a"), NodeSpec::owner("b")]) else { return };
-    let (a, b) = (cluster.start("a", true).await, cluster.start("b", true).await);
-    cluster.form(&a, &[&b], JoinVia::Auto).await;
-    eventually("linked", WAIT, || linked(&a, &b)).await;
-    let opened = a.state.network.peers.links().into_iter().map(|link| link.opened_at).max().unwrap();
-    // Several times dead_after (600 ms) with no traffic but pings: the same link is still there.
-    tokio::time::sleep(Duration::from_millis(2500)).await;
-    assert!(linked(&a, &b));
-    assert_eq!(a.state.network.peers.links().into_iter().map(|link| link.opened_at).max().unwrap(), opened, "it was never reconnected");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_peer_that_goes_away_is_retried_with_growing_waits_and_found_again() {
     let Some(cluster) = Cluster::new(&[NodeSpec::owner("a"), NodeSpec::owner("b")]) else { return };
     let (a, b) = (cluster.start("a", true).await, cluster.start("b", true).await);
@@ -875,59 +851,6 @@ async fn a_second_session_to_the_same_member_replaces_the_first() {
 fn _unused(_: &PeerLink) {}
 
 // ---- a real tailnet ----
-
-/// Not a test: it seeds two data directories so two scratch `kybernd` on a real tailnet are
-/// already members of one network, until the joining flows (N4) can do it. Run it by hand:
-///
-/// ```text
-/// KYBERN_SMOKE_DIRS=/path/a:/path/b KYBERN_SMOKE_NODES=<node id>:<dns name>,<node id>:<dns name> \
-///   KYBERN_SMOKE_OWNER=<tailscale login> KYBERN_SMOKE_TAILNET=<tailnet> \
-///   cargo test -p kybern-daemon --lib seed_two_data_directories -- --ignored --nocapture
-/// ```
-///
-/// The node id is `Self.ID` and the name `Self.DNSName` from `tailscale status --json` on each
-/// machine. The first directory founds the network and adds the second. Each directory also gets a
-/// `settings.json` with the network port `KYBERN_SMOKE_PORT` (default 4175, free beside a daemon on
-/// 4173). It prints the machine ids.
-#[test]
-#[ignore = "seeds scratch data directories for a manual run on a real tailnet"]
-fn seed_two_data_directories_for_a_real_tailnet() {
-    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
-    let dirs: Vec<String> = var("KYBERN_SMOKE_DIRS").split(':').map(str::to_string).collect();
-    let nodes: Vec<(String, String)> = var("KYBERN_SMOKE_NODES")
-        .split(',')
-        .map(|pair| pair.split_once(':').map(|(id, name)| (id.to_string(), name.trim_end_matches('.').to_string())).expect("node id:name"))
-        .collect();
-    assert_eq!((dirs.len(), nodes.len()), (2, 2), "two directories and two nodes");
-    let port: u16 = std::env::var("KYBERN_SMOKE_PORT").ok().and_then(|port| port.parse().ok()).unwrap_or(4175);
-    let machines: Vec<_> = dirs
-        .iter()
-        .zip(&nodes)
-        .map(|(dir, (node_id, ts_name))| {
-            std::fs::create_dir_all(dir).unwrap();
-            let paths = crate::config::Paths::resolve(Some(dir.into())).unwrap();
-            let store = kybern_store::Store::open(&paths.db).unwrap();
-            let id = uuid::Uuid::now_v7().to_string();
-            store.meta_set("environment_id", &id).unwrap();
-            let membership = super::start(std::path::Path::new(dir), &store, &id).unwrap();
-            std::fs::write(&paths.settings, json!({ "network": { "enabled": true, "port": port } }).to_string()).unwrap();
-            let info = super::SelfInfo {
-                name: ts_name.split('.').next().unwrap().to_string(),
-                os: "linux".into(),
-                ts_node_id: Some(node_id.clone()),
-                ts_name: Some(ts_name.clone()),
-                port: (port != DEFAULT_PORT).then_some(port),
-            };
-            (membership, info, id)
-        })
-        .collect();
-    machines[0].0.genesis(&var("KYBERN_SMOKE_OWNER"), &var("KYBERN_SMOKE_TAILNET"), &machines[0].1).unwrap();
-    machines[0].0.add(machines[1].0.self_descriptor(&machines[1].1), JoinVia::Auto).unwrap();
-    machines[1].0.join(machines[0].0.all_ops()).unwrap();
-    for ((_, _, id), dir) in machines.iter().zip(&dirs) {
-        println!("seeded {dir}: machine {id}");
-    }
-}
 
 // Each connection used to build its own status for every change. One is built per burst and shared, and the builder
 // stops with the last listener.

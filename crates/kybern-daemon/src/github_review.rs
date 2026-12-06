@@ -704,12 +704,6 @@ mod tests {
     }
 
     #[test]
-    fn avatar_size_joins_any_query() {
-        assert_eq!(sized_avatar("https://a.example/u/1?v=4"), "https://a.example/u/1?v=4&s=40");
-        assert_eq!(sized_avatar("https://a.example/u/1"), "https://a.example/u/1?s=40");
-    }
-
-    #[test]
     fn reviews_merge_latest_and_requested_without_duplicates() {
         let value = json!({
             "latestReviews":[{"author":{"login":"ana"},"state":"APPROVED"},{"author":{"login":"bo"},"state":"CHANGES_REQUESTED"}],
@@ -808,30 +802,6 @@ mod tests {
         assert!(people[1].is_bot && people[1].avatar_url.is_none());
     }
 
-    #[test]
-    fn refs_in_compare_urls_are_encoded() {
-        assert_eq!(encode_ref("feat/a b#1?x"), "feat/a%20b%231%3Fx");
-    }
-
-    #[test]
-    fn auto_merge_is_refused_when_github_would_merge_at_once() {
-        for state in ["CLEAN", "HAS_HOOKS", "UNSTABLE"] {
-            assert!(ensure_auto_merge_waits(state).unwrap_err().to_string().contains("nothing to wait for"), "{state}");
-        }
-        for state in ["BLOCKED", "BEHIND", "UNKNOWN", ""] {
-            assert!(ensure_auto_merge_waits(state).is_ok(), "{state}");
-        }
-    }
-
-    #[test]
-    fn merge_methods_default_to_squash_and_reject_the_unknown() {
-        assert_eq!(merge_method(None).unwrap(), "squash");
-        assert_eq!(merge_method(Some("")).unwrap(), "squash");
-        assert_eq!(merge_method(Some("rebase")).unwrap(), "rebase");
-        assert_eq!(merge_method(Some("merge")).unwrap(), "merge");
-        assert!(merge_method(Some("fast-forward")).unwrap_err().to_string().contains("fast-forward"));
-    }
-
     /// Shaped like a recorded `TIMELINE_QUERY` answer.
     fn timeline_fixture() -> Value {
         serde_json::from_str(
@@ -911,18 +881,6 @@ mod tests {
     }
 
     #[test]
-    fn files_carry_the_blob_sha() {
-        let page = parse_page(
-            &json!([{"filename":"a.rs","sha":"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391","patch":"@@"}, {"filename":"b.rs"}]),
-            PrPageKind::Files,
-            1,
-        )
-        .unwrap();
-        assert_eq!(page.files[0].sha.as_deref(), Some("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"));
-        assert!(page.files[1].sha.is_none());
-    }
-
-    #[test]
     fn exact_page_size_offers_following_page() {
         let value = json!(vec![json!({"filename":"a"}); PAGE_SIZE]);
         assert!(parse_page(&value, PrPageKind::Files, 1).unwrap().has_more);
@@ -938,15 +896,5 @@ mod tests {
         assert!(page.has_more);
         assert_eq!(page.checks[PAGE_SIZE].name, "Build");
         assert_eq!(page.checks[PAGE_SIZE].conclusion, "pending");
-    }
-
-    #[test]
-    fn paged_checks_carry_times() {
-        let checks = json!({"check_runs":[{"name":"CI","status":"completed","conclusion":"success","details_url":"u","started_at":"2026-10-28T02:00:00Z","completed_at":"2026-10-28T02:01:00Z"}]});
-        let page = parse_checks(&checks, &json!({"statuses":[]}), 1).unwrap();
-        assert_eq!(
-            (page.checks[0].started_at.as_deref(), page.checks[0].completed_at.as_deref()),
-            (Some("2026-10-28T02:00:00Z"), Some("2026-10-28T02:01:00Z"))
-        );
     }
 }

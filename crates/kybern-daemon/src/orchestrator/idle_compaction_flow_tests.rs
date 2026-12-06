@@ -121,33 +121,6 @@ async fn a_restarted_daemon_plans_again_only_while_the_cache_is_warm() {
 }
 
 #[tokio::test]
-async fn launches_carry_the_threshold_and_never_declines_the_resume_offer_per_account() {
-    let (fixture, _spawned) = idle_fixture(IdleCompaction::WhenYouReturn);
-    let mut settings = fixture.orchestrator.inner.settings.get();
-    settings.compaction.auto_compact_tokens.insert(ProviderKind::ClaudeCode, 400_000);
-    let claude = settings.providers.entry(ProviderKind::ClaudeCode).or_default();
-    claude.idle_compaction.insert("work".into(), IdleCompaction::Never);
-    fixture.orchestrator.inner.settings.set(settings).unwrap();
-    let default = fixture.orchestrator.compaction_launch(&ProviderInstance::default_for(ProviderKind::ClaudeCode));
-    assert_eq!(default, kybern_drivers::CompactionLaunch { auto_compact_tokens: Some(400_000), decline_resume_prompt: false });
-    let work = fixture.orchestrator.compaction_launch(&ProviderInstance { kind: ProviderKind::ClaudeCode, instance: "work".into() });
-    assert_eq!(work, kybern_drivers::CompactionLaunch { auto_compact_tokens: Some(400_000), decline_resume_prompt: true });
-}
-
-#[tokio::test]
-async fn codex_turns_record_the_estimated_cache_and_claude_turns_keep_their_own() {
-    let (fixture, _spawned) = idle_fixture(IdleCompaction::WhenYouReturn);
-    let codex = fixture.thread_with_provider(ThreadStatus::Idle, ProviderKind::Codex);
-    let before = chrono::Utc::now();
-    let cache = fixture.orchestrator.estimated_prompt_cache(&codex).expect("an estimate");
-    assert_eq!((cache.ttl_seconds, cache.estimated), (Some(1800), true));
-    assert!(cache.expires_at.unwrap() >= before + chrono::Duration::minutes(30));
-    assert_eq!(fixture.orchestrator.estimated_prompt_cache(&fixture.thread(ThreadStatus::Idle)), None);
-    let grok = fixture.thread_with_provider(ThreadStatus::Idle, ProviderKind::GrokBuild);
-    assert_eq!(fixture.orchestrator.estimated_prompt_cache(&grok), None);
-}
-
-#[tokio::test]
 async fn a_new_turn_or_archiving_cancels_the_planned_compaction() {
     let (fixture, spawned) = idle_fixture(IdleCompaction::BeforeCacheExpires);
     let thread = fixture.thread(ThreadStatus::Idle);

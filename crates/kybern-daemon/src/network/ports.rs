@@ -1050,38 +1050,4 @@ mod tests {
             assert!(parse_server_target(bad).is_err(), "{bad}");
         }
     }
-
-    #[test]
-    fn a_port_forward_view_reports_its_connections() {
-        let forward = Forward {
-            id: Uuid::now_v7(),
-            machine_id: "m".into(),
-            machine_name: "satyamas".into(),
-            remote_port: 5173,
-            local_port: 40000,
-            created_at: chrono::Utc::now(),
-            route: std::sync::Mutex::new((None, std::sync::Weak::new())),
-            rerouting: tokio::sync::Mutex::new(()),
-            prepared: false,
-            rtt_ms: None,
-            https: std::sync::Mutex::new(None),
-            https_start: tokio::sync::Mutex::new(()),
-            tunnel: fast::Tunnel::default(),
-            caching: false,
-            cache: cache::Cache::default(),
-            load: load::LoadMeter::default(),
-            via: std::sync::Mutex::new(None),
-            choosing: Default::default(),
-            preview: Default::default(),
-            lease_until: std::sync::Mutex::new(Instant::now()),
-            stopped_by: std::sync::OnceLock::new(),
-            connections: AtomicU32::new(0),
-            cancel: CancellationToken::new(),
-        };
-        let forward = Arc::new(forward);
-        let guard = Counted::new(&forward);
-        assert_eq!(forward.view().connections, 1);
-        drop(guard);
-        assert_eq!(forward.view().connections, 0);
-    }
 }

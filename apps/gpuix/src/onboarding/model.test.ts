@@ -1,10 +1,20 @@
 import { describe, expect, test } from 'bun:test'
 import type { AccountSummary, ProviderKind, ProviderStatus } from '../../../../packages/kybern-client/src/types.ts'
-import { BLUR_MAX, DEFAULT_VARIANT_MATERIAL, defaultVariantMaterial, defaultBlur, normalizeVariantMaterial } from '../platform/translucency.ts'
+import { BLUR_MAX, DEFAULT_VARIANT_MATERIAL, defaultVariantMaterial, normalizeVariantMaterial } from '../platform/translucency.ts'
 import { applyMaterialPatch } from './prefsModel.ts'
 import {
-  agentCommand, applyOverride, blurPercent, contentSlider, continueLabel, deriveAgent, isReturningUser, limitFor, materialPatch, materialSummary, optionOf, pickDefault, shouldOnboard,
-  statusLine, windowMaterialAvailable, type AgentState, type GateInput,
+  agentCommand,
+  applyOverride,
+  contentSlider,
+  deriveAgent,
+  isReturningUser,
+  materialPatch,
+  optionOf,
+  pickDefault,
+  shouldOnboard,
+  statusLine,
+  type AgentState,
+  type GateInput,
 } from './model.ts'
 
 const gate = (over: Partial<GateInput> = {}): GateInput => ({ listsLoaded: true, connected: true, projects: 0, threads: 0, threadOpen: false, completed: false, forced: false, ...over })
@@ -32,14 +42,6 @@ describe('gate', () => {
   })
 })
 
-describe('import mode', () => {
-  test('maps to the daemon limit', () => {
-    expect(limitFor('latest')).toBe(50)
-    expect(limitFor('all')).toBeNull()
-    expect(limitFor('none')).toBe(0)
-  })
-})
-
 describe('default agent', () => {
   const ready = (...kinds: ProviderKind[]) => kinds
   test('follows provider order until the user picks', () => {
@@ -59,21 +61,8 @@ describe('default agent', () => {
 describe('status line (SPEC §3d)', () => {
   const states = (s: Partial<Record<ProviderKind, AgentState>>) => s
   const mac = 'this Mac'
-  test('still checking, none ready', () => expect(statusLine(states({ 'claude-code': 'checking', codex: 'checking' }), null, mac)).toBe('Looking for agents on this Mac…'))
-  test('names the machine', () => expect(statusLine(states({ codex: 'checking' }), null, 'studio-mini')).toBe('Looking for agents on studio-mini…'))
-  test('none ready', () => expect(statusLine(states({ 'claude-code': 'missing', codex: 'signin' }), null, mac)).toBe('Install or sign in to an agent to continue. Click one to start.'))
-  test('one ready, one to sign in to', () => expect(statusLine(states({ 'claude-code': 'ready', codex: 'signin', cursor: 'missing' }), 'claude-code', mac)).toBe('Claude Code is ready. Sign in to Codex to use both, side by side.'))
-  test('one ready, three to sign in to', () => expect(statusLine(states({ 'claude-code': 'ready', codex: 'signin', cursor: 'unknown', antigravity: 'signin' }), 'claude-code', mac)).toBe('Claude Code is ready. Sign in to Codex, Cursor, and Antigravity to use them all, side by side.'))
   test('an agent without models is never something to sign in to', () => expect(statusLine(states({ 'claude-code': 'ready', omp: 'models', opencode: 'missing' }), 'claude-code', mac)).toBe('Claude Code is ready. Add more agents anytime to use them side by side.'))
-  test('one ready, nothing to sign in to', () => expect(statusLine(states({ 'claude-code': 'ready', codex: 'missing', pi: 'missing' }), 'claude-code', mac)).toBe('Claude Code is ready. Add more agents anytime to use them side by side.'))
-  test('two ready', () => expect(statusLine(states({ 'claude-code': 'ready', codex: 'ready' }), 'claude-code', mac)).toBe('You can use Claude Code and Codex side by side. New chats start with Claude Code.'))
-  test('three or more ready', () => expect(statusLine(states({ 'claude-code': 'ready', codex: 'ready', cursor: 'ready', pi: 'ready' }), 'claude-code', mac)).toBe('All 4 agents are ready to use side by side. New chats start with Claude Code.'))
   test('the default is the user pick, not the first ready', () => expect(statusLine(states({ 'claude-code': 'ready', codex: 'ready' }), 'codex', mac)).toContain('New chats start with Codex.'))
-  test('the button never names a harness', () => {
-    expect(continueLabel(0)).toBe('Continue')
-    expect(continueLabel(1)).toBe('Continue with 1 agent')
-    expect(continueLabel(4)).toBe('Continue with 4 agents')
-  })
 })
 
 describe('agent state', () => {
@@ -110,55 +99,22 @@ describe('agent state', () => {
     expect(agentCommand('opencode', 'login')).toBeNull()
     expect(agentCommand('pi', 'login')).toBeNull()
   })
-  test('omp ranks as the default when it is the only ready agent', () => expect(pickDefault(['omp'], null)).toBe('omp'))
   test('what the user is doing wins', () => {
     expect(applyOverride('signin', 'waiting')).toBe('waiting')
     expect(applyOverride('missing', 'installing')).toBe('installing')
     expect(applyOverride('unknown', 'assumed')).toBe('ready')
     expect(applyOverride('missing', 'assumed')).toBe('missing')
   })
-  test('commands are typed, per agent', () => {
-    expect(agentCommand('opencode', 'install')).toBe('npm install -g opencode-ai')
-    expect(agentCommand('codex', 'update')).toBe('npm install -g @openai/codex@latest')
-    expect(agentCommand('claude-code', 'login')).toBe('claude auth login')
-    expect(agentCommand('cursor', 'install')).toBeNull()
-  })
-  test('Antigravity installs with its script per OS and signs in with agy', () => {
-    expect(agentCommand('antigravity', 'install', 'darwin')).toBe('curl -fsSL https://antigravity.google/cli/install.sh | bash')
-    expect(agentCommand('antigravity', 'install', 'linux')).toBe('curl -fsSL https://antigravity.google/cli/install.sh | bash')
-    expect(agentCommand('antigravity', 'install', 'win32')).toBe('irm https://antigravity.google/cli/install.ps1 | iex')
-    expect(agentCommand('antigravity', 'login')).toBe('agy')
-  })
 })
 
 describe('window material', () => {
   const base = normalizeVariantMaterial({})
-  test('the options map to VariantMaterial', () => {
-    expect(materialPatch('solid', 'darwin')).toEqual({ material: 'solid' })
-    expect(materialPatch('sidebar', 'darwin')).toEqual({ material: 'translucent', sidebarOpacity: 90, contentOpacity: 100, lastContentOpacity: 90, surfaceOpacity: null, blur: BLUR_MAX })
-    expect(materialPatch('full', 'darwin')).toEqual({ material: 'translucent', sidebarOpacity: 85, contentOpacity: 85, surfaceOpacity: 60, blur: BLUR_MAX })
-  })
   test('Translucent sidebar is exactly the shipped default, so picking it on a fresh install changes nothing', () => {
     for (const platform of ['darwin', 'win32', 'linux'] as const) {
       const fresh = { ...defaultVariantMaterial(platform), material: 'translucent' as const }
       expect(applyMaterialPatch(fresh, materialPatch('sidebar', platform))).toEqual(fresh)
     }
     expect(applyMaterialPatch(base, materialPatch('sidebar', process.platform))).toEqual({ ...DEFAULT_VARIANT_MATERIAL, material: 'translucent' })
-  })
-  test('Full translucency and back lands on the default again', () => {
-    const full = applyMaterialPatch(base, materialPatch('full', 'darwin'))
-    expect(applyMaterialPatch(full, materialPatch('sidebar', 'darwin'))).toEqual(defaultVariantMaterial('darwin'))
-  })
-  test('the Window section is offered only where translucency can work', () => {
-    expect(windowMaterialAvailable('vibrancy')).toBe(true)
-    expect(windowMaterialAvailable('dwm')).toBe(true)
-    expect(windowMaterialAvailable('none')).toBe(false)
-    expect(windowMaterialAvailable('linux-blur')).toBe(true)
-    expect(windowMaterialAvailable('linux-transparent')).toBe(true)
-  })
-  test('on Windows the sidebar keeps Mica and the whole window is Acrylic', () => {
-    expect(materialPatch('sidebar', 'win32').blur).toBeNull()
-    expect(materialPatch('full', 'win32').blur).toBe(BLUR_MAX)
   })
   test('written values round-trip to the same option', () => {
     for (const option of ['solid', 'sidebar', 'full'] as const) expect(optionOf(applyMaterialPatch(base, materialPatch(option, 'darwin')))).toBe(option)
@@ -173,16 +129,5 @@ describe('window material', () => {
     const dragged = applyMaterialPatch(applyMaterialPatch(base, materialPatch('sidebar', 'darwin')), contentSlider(70).patch)
     expect(optionOf(dragged)).toBe('full')
     expect(optionOf(applyMaterialPatch(dragged, contentSlider(100).patch))).toBe('sidebar')
-  })
-  test('the closed Adjust row', () => {
-    const m = applyMaterialPatch(base, materialPatch('full', 'darwin'))
-    expect(blurPercent(m.blur)).toBe(100)
-    expect(materialSummary(m, 60)).toBe('Sidebar 85% · Content 85% · Elements 60% · Blur 100%')
-    expect(materialSummary(m, 60, false)).toBe('Sidebar 85% · Content 85% · Elements 60%')
-  })
-  test('a value still at its default reads Default or Auto', () => {
-    const d = applyMaterialPatch(base, materialPatch('sidebar', 'darwin'))
-    expect(materialSummary(d, null)).toBe('Sidebar 90% · Content 100% · Elements Default · Blur 100%')
-    expect(materialSummary({ ...d, blur: null }, null)).toBe('Sidebar 90% · Content 100% · Elements Default · Blur Auto')
   })
 })

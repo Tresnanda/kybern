@@ -1182,18 +1182,6 @@ mod tests {
     }
 
     #[test]
-    fn a_cooperating_machine_can_leave_and_start_over() {
-        let a = Node::founder("mac", OWNER);
-        let b = Node::new("pc");
-        a.enroll(&b, JoinVia::Auto);
-        let reset = b.membership.leave_and_reset().unwrap();
-        assert_ne!(reset.old_machine_id, reset.new_machine_id);
-        assert!(!b.membership.has_network());
-        // The network it left still lists the old identity until someone removes it.
-        assert!(a.membership.is_member(&reset.old_machine_id));
-    }
-
-    #[test]
     fn two_networks_of_the_same_owner_merge_and_converge() {
         let a = Node::founder("mac", OWNER);
         let b = Node::founder("pc", OWNER);

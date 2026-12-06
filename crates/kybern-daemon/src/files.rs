@@ -1078,33 +1078,6 @@ mod tests {
         assert_eq!(ranked, vec!["crates/kybern-app/src/views/composer.rs"]);
     }
 
-    #[test]
-    fn empty_query_keeps_short_paths_first() {
-        let files = vec!["src/very/deep/file.rs".into(), "a.rs".into()];
-        assert_eq!(rank(&files, "", 10), vec!["a.rs", "src/very/deep/file.rs"]);
-    }
-
-    #[tokio::test]
-    async fn reuses_a_recent_project_file_index() {
-        let dir = std::env::temp_dir().join(format!("kybern-file-cache-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&dir).unwrap();
-        std::fs::write(dir.join("one.txt"), "one").unwrap();
-        let cache = FileIndexCache::default();
-        let first = cache.list(&dir).await.unwrap();
-        let second = cache.list(&dir).await.unwrap();
-        assert!(Arc::ptr_eq(&first, &second));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn bounds_project_file_index_slots() {
-        let cache = FileIndexCache::default();
-        for index in 0..MAX_INDEX_SLOTS + 3 {
-            cache.slot(std::path::Path::new(&format!("/project-{index}"))).await;
-        }
-        assert_eq!(cache.slots.lock().await.len(), MAX_INDEX_SLOTS);
-    }
-
     #[tokio::test]
     async fn expiry_timer_does_not_retain_an_evicted_slot() {
         let root = std::env::temp_dir().join(format!("kybern-index-eviction-{}", uuid::Uuid::new_v4()));

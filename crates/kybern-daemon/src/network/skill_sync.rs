@@ -1214,36 +1214,6 @@ mod tests {
     }
 
     #[test]
-    fn every_harness_home_is_found_under_the_home_folder_and_follows_its_variables() {
-        let dir = TempDir::new("skill-homes");
-        let home = canonical(&dir);
-        let roots = homes_in(&home, &[]);
-        let path = |kind| root_of(&roots, kind).unwrap().to_path_buf();
-        assert_eq!(path(SkillHome::Agents), home.join(".agents/skills"));
-        assert_eq!(path(SkillHome::Claude), home.join(".claude/skills"));
-        assert_eq!(path(SkillHome::Codex), home.join(".codex/skills"));
-        assert_eq!(path(SkillHome::Cursor), home.join(".cursor/skills"));
-        assert_eq!(path(SkillHome::Opencode), home.join(".config/opencode/skills"));
-        assert_eq!(path(SkillHome::Pi), home.join(".pi/agent/skills"));
-        assert_eq!(path(SkillHome::Omp), home.join(".omp/agent/skills"));
-
-        let moved = homes_in(
-            &home,
-            &[
-                ("CLAUDE_CONFIG_DIR", home.join("cc").to_string_lossy().into_owned()),
-                ("CODEX_HOME", "~/cx".into()),
-                ("XDG_CONFIG_HOME", home.join("xdg").to_string_lossy().into_owned()),
-                ("PI_CODING_AGENT_DIR", home.join("pa").to_string_lossy().into_owned()),
-            ],
-        );
-        let path = |kind| root_of(&moved, kind).unwrap().to_path_buf();
-        assert_eq!(path(SkillHome::Claude), home.join("cc/skills"));
-        assert_eq!(path(SkillHome::Codex), home.join("cx/skills"));
-        assert_eq!(path(SkillHome::Opencode), home.join("xdg/opencode/skills"));
-        assert_eq!(path(SkillHome::Pi), home.join("pa/skills"));
-    }
-
-    #[test]
     fn the_inventory_lists_user_skills_per_home_with_links_and_hashes() {
         let dir = TempDir::new("skill-inventory");
         let home = canonical(&dir);

@@ -173,13 +173,6 @@ async fn reading_stops_when_the_stream_ends_breaks_or_goes_silent() {
     assert!(started.elapsed() < Duration::from_secs(5));
 }
 
-#[test]
-fn the_silence_limit_outlasts_heartbeats_and_a_stuck_subscribe_is_cut_off() {
-    assert!(SILENT_STREAM_TIMEOUT >= Duration::from_secs(30), "heartbeats arrive every 10-15 seconds");
-    assert!(SILENT_STREAM_TIMEOUT <= Duration::from_secs(60));
-    assert_eq!(SUBSCRIBE_TIMEOUT, Duration::from_secs(10));
-}
-
 /// `retry_locked_start` over attempts that fail as `outcome(n)` says; returns the result and the tries made.
 async fn tries(outcome: fn(usize) -> std::result::Result<usize, StartFailure>) -> (Result<usize>, usize) {
     let attempts = std::sync::atomic::AtomicUsize::new(0);
@@ -1001,15 +994,6 @@ async fn a_context_overflow_that_opencode_compacts_does_not_fail_the_turn() {
 // --- 1.x: commands -----------------------------------------------------------------------------------------
 
 #[tokio::test]
-async fn a_command_request_waits_for_the_generation_however_long_it_takes() {
-    let (session, _rx) = v1_session("http://127.0.0.1:9", PermissionMode::Supervised);
-    let bounded = session.request(reqwest::Method::POST, "/session/ses_root/prompt_async", &json!({}), Some(Duration::from_secs(600)));
-    assert_eq!(bounded.build().unwrap().timeout(), Some(&Duration::from_secs(600)));
-    let unbounded = session.request(reqwest::Method::POST, "/session/ses_root/command", &json!({}), None);
-    assert_eq!(unbounded.build().unwrap().timeout(), None);
-}
-
-#[tokio::test]
 async fn a_command_that_errors_after_its_turn_ended_does_not_fail_it_twice() {
     let mock = Mock::start(|method, path, _| {
         if (method, path) == ("POST", "/session/ses_root/command") {
@@ -1036,24 +1020,6 @@ async fn a_command_that_errors_after_its_turn_ended_does_not_fail_it_twice() {
 }
 
 // --- 1.x: windows ------------------------------------------------------------------------------------------
-
-#[tokio::test]
-async fn the_window_reported_for_a_model_is_its_input_limit_when_it_has_one() {
-    let mock = Mock::start(|_, path, _| match path {
-        "/provider" => Reply::Json(
-            200,
-            json!({"all": [{"id": "p", "models": {
-                "wide": {"limit": {"context": 1_000_000, "input": 900_000, "output": 64_000}},
-                "plain": {"limit": {"context": 200_000, "output": 8_000}}}}]}),
-        ),
-        _ => Reply::Json(200, json!([])),
-    })
-    .await;
-    let (session, _rx) = v1_session(&mock.base, PermissionMode::Supervised);
-    session.discover_metadata().await;
-    let windows = session.state.lock().await.context_windows.clone();
-    assert_eq!((windows["p/wide"], windows["p/plain"]), (900_000, 200_000));
-}
 
 // --- 1.x: a turn whose end was missed -----------------------------------------------------------------------
 

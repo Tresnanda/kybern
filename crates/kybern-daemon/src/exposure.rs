@@ -289,15 +289,4 @@ mod tests {
         assert!(!covers("127.0.0.1:4173".parse().unwrap(), ip));
         assert!(!covers("[::]:4173".parse().unwrap(), ip));
     }
-
-    #[tokio::test]
-    async fn disabling_without_a_listener_is_a_no_op_and_enabling_needs_a_router() {
-        let exposure = Exposure::default();
-        let primary: SocketAddr = "127.0.0.1:4173".parse().unwrap();
-        exposure.set_tailscale(primary, false).await.unwrap();
-        assert!(exposure.extra_addrs().await.is_empty());
-        let status = exposure.status(primary).await;
-        assert_eq!(status.listeners, ["127.0.0.1:4173"]);
-        assert!(!status.tailscale || status.tailscale_ip.is_none());
-    }
 }

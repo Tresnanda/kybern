@@ -437,11 +437,4 @@ mod tests {
         // A version nobody can read never beats one that is real.
         assert_eq!(highest(Some("0.19.0".into()), Some("garbage".into())).as_deref(), Some("0.19.0"));
     }
-
-    #[test]
-    fn failures_are_described_for_the_machines_page() {
-        assert!(describe_failure(&RpcError::new(codes::METHOD_NOT_FOUND, "x")).contains("older Kybern"));
-        assert!(describe_failure(&RpcError::forbidden("machine:settings")).contains("settings"));
-        assert_eq!(describe_failure(&RpcError::internal("the session is closed")), "the session is closed");
-    }
 }

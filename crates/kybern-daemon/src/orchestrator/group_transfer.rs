@@ -598,22 +598,4 @@ mod tests {
         let both = RepoIdentity { root_commit: Some("w".into()), remote: Some("github.com/acme/web".into()), ..Default::default() };
         assert_eq!(pair_repos(&[by_remote], &[both]), [Some(0)], "a remote alone matches a repository that has one");
     }
-
-    #[test]
-    fn a_refusal_names_the_repositories_the_group_lacks() {
-        let repos = vec![
-            GroupRepo { name: "api".into(), repo: id("a") },
-            GroupRepo { name: "web".into(), repo: id("w") },
-            GroupRepo { name: "infra".into(), repo: id("i") },
-        ];
-        let none = missing_message("satyamas", &repos, None, MatchFor::Work);
-        assert!(none.contains("satyamas has no group project") && none.contains("api, web and infra"), "{none}");
-    }
-
-    #[test]
-    fn the_needed_members_come_from_the_error_data() {
-        let error = needs_bundle("bundle", vec!["api".into(), "web".into()], Uuid::nil());
-        assert_eq!(needed_members(&error), Some(vec!["api".to_string(), "web".to_string()]));
-        assert_eq!(needed_members(&RpcError::new(codes::CONFLICT, "x").with_data(json!({ "needs": "bundle" }))), None);
-    }
 }

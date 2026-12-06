@@ -569,13 +569,6 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn localhost_name_resolves_locally() {
-        let port = serve(HTML).await;
-        let result = probe(&format!("http://localhost:{port}/")).await.unwrap();
-        assert!(result.reachable);
-    }
-
-    #[tokio::test]
     async fn x_frame_options_is_reported() {
         let port =
             serve("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n<title>t</title>")

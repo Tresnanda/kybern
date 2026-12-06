@@ -66,19 +66,6 @@ test('Linux probe: where upstream WebKit would drop the sandbox, pages open in t
   expect(refusal(linuxSandboxProbe(LIB, linuxSystem({ env: { KYBERN_WEBVIEW_ALLOW_UNSANDBOXED_FOR_TESTS: '1' }, working: [] }).system))).toMatch(/browser/)
 })
 
-test('the fallback copy says what to do for each reason', () => {
-  expect(webViewMissingText('runtime')).toMatch(/^Install the Microsoft Edge WebView2 Runtime .*then reopen Kybern/)
-  expect(webViewMissingText('missing')).toMatch(/Reinstall Kybern/)
-  expect(webViewMissingText('platform')).toBe("Kybern can't embed web pages on this platform yet.")
-  noteWebViewUnavailable('runtime')
-  expect(WEB_VIEW_MISSING).toBe(webViewMissingText('runtime'))
-  noteWebViewUnavailable('platform')
-})
-test('KYBERN_GPUIX_NO_WEBVIEW turns the capability off anywhere and other values do not', () => {
-  for (const value of ['1', 'true', 'YES', 'on']) expect(webViewSupport('darwin', { KYBERN_GPUIX_NO_WEBVIEW: value })).toEqual({ available: false, reason: 'disabled' })
-  for (const value of ['', '0', 'false', 'no']) expect(webViewSupport('darwin', { KYBERN_GPUIX_NO_WEBVIEW: value }).available).toBe(true)
-})
-
 // `webHost` reads the switch once at load, so it is checked in a child that starts with it set.
 test('with the web view off every webHost call is a safe no-op and nothing is loaded', async () => {
   const script = `

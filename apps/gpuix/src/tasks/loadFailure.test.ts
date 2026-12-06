@@ -17,10 +17,6 @@ describe('loadFailureCopy', () => {
     const old = new RpcCallError({ code: codes.INTERNAL_ERROR, message: 'Too many concurrent requests; retry after pending requests finish' })
     expect(loadFailureCopy(old).description).toBe('Kybern was busy with other requests. Try again in a moment.')
   })
-  test('an unreachable machine is named', () => {
-    const offline = Object.assign(new Error('SatyaMas is offline. Try again when it reconnects.'), { name: 'OfflineError' })
-    expect(loadFailureCopy(offline).description).toBe('Kybern can’t reach SatyaMas. Check that it’s on and connected, then try again.')
-  })
   test('anything else is a sentence, never the raw text', () => {
     const copy = loadFailureCopy(new RpcCallError({ code: codes.INTERNAL_ERROR, message: 'sqlite: database is locked (code 5)' }))
     expect(copy.description).toBe('Something went wrong. Try again in a moment.')

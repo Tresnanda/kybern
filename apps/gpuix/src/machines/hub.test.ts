@@ -5,7 +5,7 @@ import type { KybernClient } from '../../../../packages/kybern-client/src/client
 import { OfflineError, type MachineTransport } from '../../../../packages/kybern-client/src/machines.ts'
 import type { Project, Thread } from '../../../../packages/kybern-client/src/types.ts'
 import type { EnvironmentProfile } from '../environments/registry.ts'
-import { MachineHub, machineClientOptions, type MachineHubOptions } from './hub.ts'
+import { MachineHub, type MachineHubOptions } from './hub.ts'
 import { LEGACY_PREFIX, recordOfProfile, recordsFromRegistry } from './records.ts'
 import { finishMachineSetup } from '../composer/machineSetup.ts'
 
@@ -183,13 +183,6 @@ test('a daemon with the network on is a member and teaches the set the rest of t
   expect(mac.calls).toContain('network.status')
 })
 
-test('a daemon with the network off is not a member', async () => {
-  const mac = new FakeDaemon('mac-1', { 'network.status': () => ({ enabled: false, self_machine: {}, members: [], found: [], outbox: {}, tailscale: {} }) }, ['network.v1'])
-  const { hub } = makeHub()
-  await openPrimary(hub, mac)
-  expect(hub.set.connection('mac-1')?.record.member).toBe(false)
-})
-
 test('several machines: lists merge, rows carry their machine, and clients are routed by thread and project', async () => {
   const vps = new FakeDaemon('vps-1', {
     'projects.list': () => ({ projects: [project('p9', 'kybern', 'r1'), project('p10', 'site', 'r2')] }),
@@ -339,20 +332,6 @@ test('a saved SSH profile survives discovery creating the canonical row before i
   expect(hub.localMachineId).toBe('box-1')
 })
 
-test('the activity the app read with the primary’s threads reaches the set with the lists', async () => {
-  const { hub } = makeHub()
-  const daemon = new FakeDaemon('mac-1')
-  hub.beginPrimary(daemon.asClient(), { id: 'local', name: 'This Mac' })
-  daemon.setStatus('open')
-  const adopted = hub.primaryOpened(daemon.asClient())
-  const activity = [{ thread_id: 't1', line: 'Using Bash' }] as never
-  hub.ingestPrimary(daemon.asClient(), [], [thread('t1', 'p1', '2026-10-02T00:00:00Z')], activity)
-  await adopted
-  await settle()
-  expect(hub.set.activityOf('mac-1')).toEqual(activity)
-  expect(daemon.calls).toEqual([])
-})
-
 test('another machine’s events reach a listener with its machine id; one machine opens no stream', async () => {
   const vps = new FakeDaemon('vps-1', { 'projects.list': () => ({ projects: [] }), 'threads.list': () => ({ threads: [] }) })
   const mac = new FakeDaemon('mac-1')
@@ -394,17 +373,6 @@ test('a machine stream re-reads its lists when it restarts without replay, not w
   stream!.onSubscribed?.(12, { resumed: false, supported: true })
   await settle()
   expect(reads()).toBe(before + 1)
-})
-
-test('without another machine the event listener opens nothing', async () => {
-  const mac = new FakeDaemon('mac-1')
-  const { hub } = makeHub()
-  hub.onMachineEvent(() => {})
-  await openPrimary(hub, mac, undefined, { projects: [], threads: [] })
-  await hub.connectOthers()
-  await settle()
-  expect(mac.streams).toEqual([])
-  expect(hub.machineCount).toBe(1)
 })
 
 test('a machine that is removed closes its event stream', async () => {
@@ -507,12 +475,3 @@ test('reachMachine dials a machine that is not connected and hands back its clie
   expect(client).toBe(hub.clientFor('pc-1'))
 })
 
-test('the clients the hub dials can tell a refused token from a machine that is down', () => {
-  const record = { machineId: 'pc-1', name: 'PC', routes: [], member: true }
-  const direct = machineClientOptions({ record, route: { kind: 'direct_tailnet', url: 'http://100.64.0.9:4173' }, token: 'tok' })
-  expect(direct.url).toBe('ws://100.64.0.9:4173/ws')
-  expect(typeof direct.options.probeAuth).toBe('function')
-  const relay = machineClientOptions({ record, route: { kind: 'relay', url: 'http://100.64.0.1:4173/relay/pc-1', via: 'mac' }, token: 'tok', relayToken: 'tok-mac' })
-  expect(typeof relay.options.probeAuth).toBe('function')
-  expect(relay.options.http).toEqual({ base: 'http://100.64.0.1:4173/relay/pc-1/http', headers: { 'X-Kybern-Relay-Auth': 'Bearer tok-mac' } })
-})

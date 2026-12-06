@@ -11,6 +11,3 @@ test('a struck claim followed by its superseded date is found at its place', () 
   ] as never
   expect(supersededBlocks(blocks, [place(0), place(30), place(60), place(90)])).toEqual([{ index: 1, top: 30, height: 24, textTop: 32, lineHeight: 24, date: '2026-10-25' }])
 })
-test('a block with no place yet is skipped', () => {
-  expect(supersededBlocks([{ id: 1, type: 'bullet', content: [{ text: 'x', marks: ['strike'] }, { text: ' (superseded 2026-10-25)' }] }] as never, [])).toEqual([])
-})

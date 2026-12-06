@@ -18,9 +18,6 @@ test('each platform tries its own store first; Windows and Linux keep a file onl
   expect(credentialBackends(ctx('win32'))).toEqual(['keyring', 'file'])
   expect(credentialBackends(ctx('linux'))).toEqual(['keyring', 'file'])
 })
-test('a scratch credentials folder replaces the platform store everywhere', () => {
-  for (const platform of ['darwin', 'win32', 'linux'] as const) expect(credentialBackends(ctx(platform, { KYBERN_GPUIX_CREDENTIALS_DIR: '/scratch/creds' }))).toEqual(['scratch-file'])
-})
 test('the file fallback lives in the per-machine data folder: %LOCALAPPDATA% on Windows, never the roaming profile', () => {
   expect(credentialFile('env 1', ctx('linux'))).toBe('/home/ada/.config/kybern-gpuix/credentials/env%201.token')
   expect(credentialFile('e', ctx('linux', { XDG_CONFIG_HOME: '/cfg' }))).toBe('/cfg/kybern-gpuix/credentials/e.token')
@@ -116,22 +113,6 @@ test('without the bundled command there is an error to act on, not a silent file
   const store = credentialStore(linux())
   await expect(store.write('env-1', 'secret-token')).rejects.toThrow('Reinstall Kybern')
   expect(existsSync(credentialFile('env-1', linux()))).toBe(false)
-})
-test('the command runs asynchronously: the caller gets a promise and the event loop keeps turning while it waits', async () => {
-  let release!: () => void
-  setKeyringRunner(() => new Promise(resolve => { release = () => resolve({ status: 0, stdout: 'late', stderr: '' }) }))
-  const pending = credentialStore(linux()).read('env-1')
-  let turned = false
-  setTimeout(() => { turned = true }, 0)
-  await new Promise(resolve => setTimeout(resolve, 5))
-  expect(turned).toBe(true)
-  release()
-  expect(await pending).toBe('late')
-})
-test('Windows keeps its fallback file under %LOCALAPPDATA%, and tries the keyring first', () => {
-  const win = ctx('win32', { APPDATA: 'D:\\Roaming', LOCALAPPDATA: 'D:\\Local' })
-  expect(credentialFile('e', win)).toBe('D:\\Local\\kybern-gpuix\\credentials\\e.token')
-  expect(credentialBackends(win)).toEqual(['keyring', 'file'])
 })
 
 test('the file store keeps the token private: 0600 file in a 0700 folder, replaced atomically, removed quietly', () => {

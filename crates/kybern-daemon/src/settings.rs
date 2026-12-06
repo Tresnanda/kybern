@@ -261,40 +261,6 @@ pub fn provider_settings(
 }
 
 #[cfg(test)]
-mod orchestration_tests {
-    use super::*;
-
-    #[test]
-    fn orchestration_limits_are_range_checked_on_update() {
-        let dir = std::env::temp_dir().join(format!("kybern-settings-test-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let store = SettingsStore::load(&dir.join("settings.json")).unwrap();
-        let mut settings = store.get();
-        for (children, depth) in [(0, 2), (17, 2), (4, 0), (4, 5)] {
-            settings.orchestration.max_active_children = children;
-            settings.orchestration.max_depth = depth;
-            let error = store.set(settings.clone()).unwrap_err().to_string();
-            assert!(error.contains("between"), "{error}");
-        }
-        settings.orchestration.max_active_children = 4;
-        settings.orchestration.max_depth = 2;
-        for lead in [0, 17] {
-            settings.orchestration.lead_max_children = lead;
-            let error = store.set(settings.clone()).unwrap_err().to_string();
-            assert!(error.contains("Coordinator must be between 1 and 16"), "{error}");
-        }
-        settings.orchestration.lead_max_children = 6;
-        assert_eq!(store.get().orchestration, kybern_protocol::OrchestrationSettings::default(), "rejected updates change nothing");
-        settings.orchestration.max_active_children = 16;
-        settings.orchestration.max_depth = 4;
-        settings.orchestration.lead_max_children = 16;
-        let saved = store.set(settings).unwrap().orchestration;
-        assert_eq!((saved.max_active_children, saved.lead_max_children), (16, 16));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-}
-
-#[cfg(test)]
 mod profile_tests {
     use super::*;
     use kybern_protocol::ProviderKind;

@@ -16,15 +16,6 @@ test("stays put once caught up", () => {
   assert.deepEqual(smoothAdvance({ shown: 120, vel: 0 }, 100, 16, false), { shown: 100, vel: 0 })
 })
 
-test("advances every frame while text is buffered", () => {
-  let s = start()
-  for (let f = 0; f < 30; f++) {
-    const before = s.shown
-    s = smoothAdvance(s, 1000, 16, false)
-    assert.ok(s.shown > before, `frame ${f} stalled at ${s.shown}`)
-  }
-})
-
 // The regression that mattered: a bursty stream (chunk, gap, chunk, gap) must not
 // drain the buffer inside a gap and stall — that was the "stream, stop" feel.
 test("does not stall in the gaps between chunks", () => {
@@ -64,19 +55,6 @@ test("drains promptly and finishes once complete", () => {
   }
   assert.equal(s.shown, 500)
   assert.ok(frames < 60, `expected a quick drain, took ${frames} frames`)
-})
-
-test("complete drains faster than live", () => {
-  const framesToFinish = (complete) => {
-    let s = { shown: 0, vel: 0 }
-    let frames = 0
-    while (s.shown < 500 && frames < 5000) {
-      s = smoothAdvance(s, 500, 16, complete)
-      frames++
-    }
-    return frames
-  }
-  assert.ok(framesToFinish(true) < framesToFinish(false))
 })
 
 

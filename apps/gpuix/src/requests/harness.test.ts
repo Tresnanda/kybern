@@ -14,9 +14,6 @@ const real = path.join(home, '.kybern')
 mkdirSync(real)
 afterAll(() => { Object.assign(process.env, saved); for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; rmSync(home, { recursive: true, force: true }) })
 
-test('a scratch data dir passes', () => {
-  expect(() => assertScratchEnv({ KYBERN_DATA_DIR: path.join(home, 'scratch') })).not.toThrow()
-})
 test('no data dir, the real dir, a dir inside it or a link to it are refused', () => {
   expect(() => assertScratchEnv({})).toThrow(/without KYBERN_DATA_DIR/)
   expect(() => assertScratchEnv({ KYBERN_DATA_DIR: real + '/' })).toThrow(/real data directory/)

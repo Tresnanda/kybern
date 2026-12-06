@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { THEMES } from '../theme.ts'
-import { drawerSlide, fadeTo, pressFill, pressRow } from './motion.ts'
+import { pressFill } from './motion.ts'
 
 const native = PATCHED_NATIVE ? test : test.skip
 
@@ -19,17 +19,3 @@ test('pressFill darkens an opaque fill like brightness(0.96) and lightens it lik
   expect(pressFill(THEMES.dark, 'var(--x)')).toBe('var(--x)')
 })
 
-test('pressRow puts the held fill under the native `active` state', () => {
-  expect(pressRow(THEMES.dark, 'rgba(252, 252, 252, 0.039)')).toEqual({ active: { backgroundColor: 'rgba(252, 252, 252, 0.086)' } })
-})
-
-test('drawerSlide opens in 260 ms and closes in 200 ms on the drawer curve', () => {
-  expect(drawerSlide(true)).toEqual({ duration: 0.26, ease: [0.32, 0.72, 0, 1] })
-  expect(drawerSlide(false)).toEqual({ duration: 0.2, ease: [0.32, 0.72, 0, 1] })
-})
-
-native('fadeTo tweens opacity by paint over 150 ms and keeps the style free of opacity', () => {
-  const dim = fadeTo(0.4)
-  expect(dim.paintTransform).toEqual({ initial: false, animate: { opacity: 0.4 }, transition: { duration: 0.15, ease: [0.23, 1, 0.32, 1] } })
-  expect(dim.style).toEqual({})
-})

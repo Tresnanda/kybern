@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { codeKeyEdit, indentUnit, lineOf, type CodeEdit } from './codeEditing.ts'
+import { codeKeyEdit, indentUnit, type CodeEdit } from './codeEditing.ts'
 
 const apply = (text: string, edit: CodeEdit | null) => edit && text.slice(0, edit.start) + edit.text + text.slice(edit.end)
 const at = (text: string) => { const caret = text.indexOf('|'); return { text: text.replace('|', ''), selection: { start: caret, end: caret } } }
@@ -59,8 +59,3 @@ test('brackets and quotes pair, overtype and delete as a pair', () => {
   expect([wrapped.caret, wrapped.caretEnd]).toEqual([3, 4])
 })
 
-test('lines are 1-based', () => {
-  expect(lineOf('a\nb\nc', 0)).toBe(1)
-  expect(lineOf('a\nb\nc', 2)).toBe(2)
-  expect(lineOf('a\nb\nc', 5)).toBe(3)
-})

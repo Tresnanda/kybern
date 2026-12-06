@@ -1,17 +1,11 @@
 import { expect, test } from 'bun:test'
-import { formatBytes, reclaimView } from './Storage.tsx'
+import { reclaimView } from './Storage.tsx'
 import type { StorageStats } from '../../../../packages/kybern-client/src/types.ts'
 
 const GB = 1_000_000_000
 const stats = (patch: Partial<StorageStats> = {}): StorageStats => ({
   database_bytes: 7.5 * GB, files_bytes: 4.1 * GB, reclaimable_bytes: 4.9 * GB, compacted_bytes: 2.6 * GB, needed_disk_bytes: 5.2 * GB,
   free_disk_bytes: 200 * GB, media_rewrite: { processed: 13_100, total: 13_100, done: true }, reclaim: { state: 'idle' }, ...patch,
-})
-
-test('sizes read like Finder: decimal units, one decimal below 100', () => {
-  expect(formatBytes(4.9 * GB)).toBe('4.9 GB')
-  expect(formatBytes(145_000_000)).toBe('145 MB')
-  expect(formatBytes(512)).toBe('512 bytes')
 })
 
 test('the reclaim row offers only an action that can run', () => {

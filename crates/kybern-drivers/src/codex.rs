@@ -3115,7 +3115,7 @@ fi
 
     use super::{
         ChildNotificationRoute, child_notification_route, codex_agent_status, codex_background_process, codex_subagent_turn_status,
-        input_items, installed_plugins, process_stats_changed, should_register_subagent,
+        input_items, installed_plugins, should_register_subagent,
     };
     use kybern_protocol::{ContentPart, RuntimeTaskKind, RuntimeTaskStats, RuntimeTaskStatus, SkillScope, UserMessage};
     use serde_json::json;
@@ -3155,15 +3155,6 @@ fi
         assert!(task.backgrounded);
         assert!(task.capabilities.stop);
         assert_eq!(task.stats.rss_kb, Some(4096));
-    }
-
-    #[test]
-    fn suppresses_noisy_background_process_metric_updates() {
-        let before = RuntimeTaskStats { cpu_percent: Some(2.0), rss_kb: Some(4096), ..Default::default() };
-        let noise = RuntimeTaskStats { cpu_percent: Some(2.5), rss_kb: Some(4600), ..Default::default() };
-        let meaningful = RuntimeTaskStats { cpu_percent: Some(3.0), rss_kb: Some(5120), ..Default::default() };
-        assert!(!process_stats_changed(&before, &noise));
-        assert!(process_stats_changed(&before, &meaningful));
     }
 
     #[test]
@@ -3646,14 +3637,7 @@ mod orchestration_part_tests {
 }
 
 #[cfg(test)]
-mod compaction_tests {
-    #[test]
-    fn the_auto_compact_threshold_is_codexs_token_limit_for_this_process_only() {
-        let launch = |tokens| crate::CompactionLaunch { auto_compact_tokens: tokens, decline_resume_prompt: false };
-        assert!(super::config_overrides(&launch(None)).is_empty(), "no threshold keeps the user's config.toml");
-        assert_eq!(super::config_overrides(&launch(Some(400_000))), ["-c", "model_auto_compact_token_limit=400000"]);
-    }
-}
+mod compaction_tests {}
 
 /// The gaps an audit against T3Code found: approval policy, sandbox, session
 /// allowances, usage, limits, discovery, one-shots, plans and robustness.

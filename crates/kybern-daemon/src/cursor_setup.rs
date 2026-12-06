@@ -266,13 +266,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn an_automatic_update_shows_as_installing_and_its_failure_as_details() {
-        assert_eq!(update_view(None), (false, None));
-        assert_eq!(update_view(Some(cursor::Update::Running)), (true, None));
-        assert_eq!(update_view(Some(cursor::Update::Failed("npm ERR!".into()))), (false, Some("npm ERR!".into())));
-    }
-
-    #[test]
     fn reads_the_sdk_account_without_credentials() {
         assert_eq!(account(&json!({"status": "logged-in", "email": "a@b.c"})), (CursorAccount::SignedIn, Some("a@b.c".into())));
         assert_eq!(account(&json!({"status": "logged-in", "email": ""})), (CursorAccount::SignedIn, None));

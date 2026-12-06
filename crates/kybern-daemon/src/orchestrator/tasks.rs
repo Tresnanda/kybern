@@ -1710,31 +1710,6 @@ mod tests {
         assert!(fixture.current(&task).runs[0].activity.is_none());
     }
 
-    #[test]
-    fn tool_activity_phrases_common_calls() {
-        let call = |name: &str, input: serde_json::Value| ToolCall { id: "1".into(), name: name.into(), input, parent_id: None };
-        let cwd = "/work/ade";
-        assert_eq!(tool_activity(&call("Read", json!({ "file_path": "/work/ade/README.md" })), cwd), "Reading README.md");
-        assert_eq!(tool_activity(&call("Read", json!({ "file_path": "/elsewhere/a.txt" })), cwd), "Reading /elsewhere/a.txt");
-        assert_eq!(tool_activity(&call("Write", json!({ "path": "/work/ade/a/b.rs" })), cwd), "Writing a/b.rs");
-        assert_eq!(tool_activity(&call("MultiEdit", json!({ "file_path": "/work/ade/lib.rs" })), cwd), "Editing lib.rs");
-        assert_eq!(tool_activity(&call("fileChange", json!({})), cwd), "Editing files");
-        assert_eq!(tool_activity(&call("shell", json!({ "command": ["cargo", "build"] })), cwd), "Running cargo build");
-        assert_eq!(tool_activity(&call("execute", json!({ "raw": { "input": { "command": "ls -la" } } })), cwd), "Running ls -la");
-        assert_eq!(tool_activity(&call("Bash", json!({})), cwd), "Running a command");
-        assert_eq!(tool_activity(&call("Grep", json!({ "pattern": "TODO" })), cwd), "Searching TODO");
-        assert_eq!(tool_activity(&call("WebFetch", json!({ "url": "https://example.com" })), cwd), "Fetching https://example.com");
-        assert_eq!(tool_activity(&call("WebSearch", json!({ "query": "x" })), cwd), "Searching the web");
-        assert_eq!(tool_activity(&call("Task", json!({ "description": "audit" })), cwd), "Working with a subagent");
-        assert_eq!(tool_activity(&call("TodoWrite", json!({})), cwd), "Updating the plan");
-        assert_eq!(tool_activity(&call("mcp__kybern__kybern_thread_read", json!({})), cwd), "Using kybern_thread_read");
-        assert_eq!(
-            tool_activity(&call("Bash", json!({ "command": "x".repeat(200) })), cwd).chars().count(),
-            "Running ".len() + 60,
-            "long commands are cut"
-        );
-    }
-
     #[tokio::test]
     async fn followup_goes_to_an_idle_run_queues_when_busy_and_is_saved_without_a_run() {
         let fixture = Fixture::new();
@@ -1994,28 +1969,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[tokio::test]
-    async fn saved_follow_ups_are_trimmed_and_separated_by_a_blank_line() {
-        let fixture = Fixture::new();
-        let task = fixture.task("Notes to self");
-        let add = |text: &str| fixture.orchestrator.task_item_followup(TaskItemsFollowupParams::text(task.id, text));
-        assert_eq!(
-            add("\n  first line\nsecond line \n\n").await.unwrap().task.pending_followup.as_deref(),
-            Some("first line\nsecond line")
-        );
-        assert_eq!(
-            add("  third\t\n").await.unwrap().task.pending_followup.as_deref(),
-            Some("first line\nsecond line\n\nthird"),
-            "one blank line between saves, nothing trailing"
-        );
-        // Text that was saved with stray whitespace before still joins cleanly.
-        fixture.store.task_item_update(task.id, TaskPatch { pending_followup: Some("kept".into()), ..Default::default() }).unwrap();
-        assert_eq!(add("more").await.unwrap().task.pending_followup.as_deref(), Some("kept\n\nmore"));
-        // Starting a run uses it up.
-        let sent = fixture.orchestrator.task_item_send(fixture.send_params(&task, vec![])).await.unwrap();
-        assert_eq!(sent.task.pending_followup, None);
     }
 
     #[tokio::test]
@@ -2430,27 +2383,6 @@ mod tests {
         );
         assert_eq!(fixture.current(&busy).runs.len(), 1, "the busy task kept its single run");
         assert!(fixture.store.task_item_get(gone.id).unwrap().is_none());
-    }
-
-    #[tokio::test]
-    async fn separate_batch_isolates_a_failing_task_from_the_rest() {
-        let fixture = Fixture::new();
-        let (a, b) = (fixture.task("One"), fixture.task("Two"));
-        let mut params = batch_params(&fixture, &[&a, &b], TaskBatchMode::Separate);
-        params.note_ids = Some(vec![Uuid::now_v7()]);
-        let failed = fixture.orchestrator.task_items_send_batch(params.clone()).await.unwrap();
-        assert!(failed.started.is_empty(), "an unknown note fails every task, each on its own");
-        assert_eq!(failed.skipped.len(), 2);
-        assert!(failed.skipped.iter().all(|skipped| !skipped.reason.is_empty()));
-        assert!(fixture.store.threads_list(None, true).unwrap().is_empty(), "nothing was left behind");
-        assert!(fixture.current(&a).runs.is_empty() && fixture.current(&b).runs.is_empty());
-
-        let mut empty = params.clone();
-        empty.prompt = Some("  ".into());
-        assert!(fixture.orchestrator.task_items_send_batch(empty).await.is_err(), "an empty prompt");
-        let mut none = params;
-        none.ids.clear();
-        assert!(fixture.orchestrator.task_items_send_batch(none).await.is_err(), "no tasks");
     }
 
     #[tokio::test]

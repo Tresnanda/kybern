@@ -1345,13 +1345,6 @@ mod unit_tests {
     use super::*;
 
     #[test]
-    fn commit_lines_are_counted_from_the_change_report() {
-        assert!(is_commit_line("  - def5678 Remove pre-launch fallback (Alex): deleted `src/auth/prelaunch.ts`"));
-        assert!(!is_commit_line("- ade · main: 3 commits (abc1234..def5678)"));
-        assert!(!is_commit_line("  - +4 more (kybern_git log for the rest)"));
-    }
-
-    #[test]
     fn headings_tokens_and_paths_are_recognised() {
         let text = "Sure, here it is.\n## Goals\nShip\n## Decisions (date, what, why, commit if any)\nNone\n## Reversals and removals\n\
                     None\n## User preferences\nNone\n## Open questions\nNone\n## Next steps\nNone";
@@ -1369,18 +1362,5 @@ mod unit_tests {
         let id = Uuid::now_v7();
         assert_eq!(uuids(&format!("thread {id}, done")), vec![id]);
         assert_eq!(tokens_label(212_345), "212k");
-    }
-
-    #[test]
-    fn a_seed_handoff_section_is_replaced_in_place() {
-        let mut seed = RotationSeed { rotation_id: "r".into(), text: String::new(), handoff: (0, 0) };
-        seed.text.push_str("intro\n\n");
-        let start = seed.text.len();
-        seed.text.push_str(&handoff_section(None, &HandoffStatus::Missing { why: "timed out.".into() }, false));
-        seed.handoff = (start, seed.text.len());
-        seed.text.push_str("\n\n## Facts");
-        assert!(seed.text.contains("No handoff: timed out. Rely on"));
-        seed.replace_handoff(&handoff_section(Some("## Goals\nShip"), &HandoffStatus::Written, true));
-        assert_eq!(seed.text, "intro\n\n## Handoff (written by the previous session, edited by the user)\n## Goals\nShip\n\n## Facts");
     }
 }

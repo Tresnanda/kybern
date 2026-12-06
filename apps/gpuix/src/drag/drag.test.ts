@@ -1,7 +1,5 @@
 import { expect, test } from 'bun:test'
 import { edgeSpeed } from './edge.ts'
-import { summarize } from './pacing.ts'
-import { createVelocityTracker } from './velocity.ts'
 import { newTops } from '../sidebar/reorder.tsx'
 
 test('edge speed grows with depth and is zero in the middle', () => {
@@ -11,18 +9,6 @@ test('edge speed grows with depth and is zero in the middle', () => {
   expect(deep).toBeGreaterThan(shallow)
   expect(past).toBeGreaterThanOrEqual(deep)
   expect(edgeSpeed(10, 0, 600)).toBeLessThan(0)
-})
-test('a resting pointer releases with no velocity', async () => {
-  const tracker = createVelocityTracker()
-  tracker.reset(0, 0)
-  tracker.push(10, 10)
-  await Bun.sleep(80)
-  expect(tracker.velocity()).toEqual({ x: 0, y: 0 })
-})
-test('pacing summary reports intervals', () => {
-  const summary = summarize([0, 10, 20, 50])
-  expect(summary.frames).toBe(4)
-  expect(summary.max).toBe(30)
 })
 test('moving a project block lays the others out with 12px gaps', () => {
   const blocks = [{ id: 'a', keys: [], top: 0, height: 100 }, { id: 'b', keys: [], top: 112, height: 50 }, { id: 'c', keys: [], top: 174, height: 70 }]

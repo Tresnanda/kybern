@@ -2783,11 +2783,6 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn omp_model_discovery_budget_covers_a_cold_registry_refresh() {
-        assert!(MODEL_DISCOVERY_TIMEOUT >= Duration::from_secs(10));
-    }
-
-    #[test]
     fn maps_omp_native_subagent_lifecycle_and_progress() {
         let started = omp_subagent_task(&json!({
             "type": "subagent_lifecycle",

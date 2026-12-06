@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { assessPullRequest, groupChecks } from '../../../../../packages/kybern-client/src/pullRequests.ts'
 import type { PrCheck, PrDetailResult } from '../../../../../packages/kybern-client/src/types.ts'
 import { avatarSource } from '../../kit/avatarSource.ts'
-import { actionFailure, agentPrompt, barSegments, checksSummaryLine, foldChecks, foldedWords, groupSubtitle, needsConfirmation, requestForMenu, requestForPrimary, reviewerRows, wantsToMerge } from './model.ts'
+import { foldChecks, foldedWords, needsConfirmation, requestForMenu, requestForPrimary, reviewerRows } from './model.ts'
 
 const check = (name: string, status: string, conclusion: string, over: Partial<PrCheck> = {}): PrCheck => ({ name, status, conclusion, url: '', ...over })
 const NOW = Date.parse('2026-10-28T10:00:00Z')
@@ -44,10 +44,6 @@ describe('verdict actions', () => {
     const anyway = a.menu.find(m => m.kind === 'merge_admin')!
     expect(requestForMenu(anyway)).toEqual({ kind: 'merge', method: 'squash', admin: true })
   })
-  test('failures read as sentences', () => {
-    expect(actionFailure('Error: Head branch was modified')).toBe('Head branch was modified.')
-    expect(actionFailure('Nope.')).toBe('Nope.')
-  })
 })
 
 describe('checks', () => {
@@ -59,15 +55,6 @@ describe('checks', () => {
     expect(rows.folded.map(g => g.label)).toEqual(['Typecheck', 'Deploy preview'])
     expect(foldedWords(rows)).toEqual(['1 passed', '1 skipped'])
   })
-  test('a sharded required job says how far it is', () => {
-    expect(groupSubtitle(rows.open[0])).toBe('Required · shards 2/3 done · 1 failed')
-    expect(groupSubtitle(rows.folded[0])).toBe('')
-  })
-  test('the summary line and bar agree', () => {
-    const s = { total: 12, passed: 1, failed: 0, pending: 6, skipped: 5 }
-    expect(checksSummaryLine(s)).toBe('6 running · 1 passed · 5 skipped')
-    expect(barSegments(s)).toEqual([{ bucket: 'pending', flex: 6 }, { bucket: 'passed', flex: 1 }, { bucket: 'skipped', flex: 5 }])
-  })
 })
 
 describe('reviewers', () => {
@@ -78,24 +65,9 @@ describe('reviewers', () => {
 })
 
 describe('words and sources', () => {
-  test('the heading sentence follows the state', () => {
-    expect(wantsToMerge('OPEN', 3)).toBe('wants to merge 3 commits into')
-    expect(wantsToMerge('OPEN', 1)).toBe('wants to merge 1 commit into')
-    expect(wantsToMerge('OPEN', undefined)).toBe('wants to merge into')
-    expect(wantsToMerge('MERGED', 2)).toBe('merged 2 commits into')
-  })
   test('avatar sources are https only and sized for the slot', () => {
     expect(avatarSource('https://avatars.githubusercontent.com/u/1?v=4', 20)).toBe('https://avatars.githubusercontent.com/u/1?v=4&s=40')
     expect(avatarSource('http://avatars.githubusercontent.com/u/1', 20)).toBe('')
     expect(avatarSource('not a url', 20)).toBe('')
-  })
-  test('agent prompts name the pull request and never ask to push', () => {
-    const ctx = { number: 7, title: 'T', url: 'https://example.com/7', head: 'dev', base: 'staging', sha: '1234567890' }
-    for (const p of [agentPrompt('conflicts', ctx), agentPrompt('checks', ctx, ['Tests']), agentPrompt('feedback', ctx, ['kevin'])]) {
-      expect(p).toContain('#7')
-      expect(p).toContain('12345678')
-      expect(p).toMatch(/without asking/)
-    }
-    expect(agentPrompt('checks', ctx, ['Tests', 'Lint'])).toContain('"Tests", "Lint"')
   })
 })

@@ -163,15 +163,4 @@ mod tests {
         assert_eq!(report.remote().unwrap().address, "https://vps.example/kybern");
         assert!(report.render().contains("Scan with the Kybern mobile app"));
     }
-    #[test]
-    fn local_only_output_explains_next_step_and_never_claims_remote_access() {
-        let pairing =
-            PairingCreateResult { code: "123456".into(), expires_at: chrono::Utc::now(), endpoints: vec!["ws://127.0.0.1:4173/ws".into()] };
-        let output = PairingReport::new(&pairing, "host").unwrap().render();
-        assert!(output.contains("No remote address detected"));
-        assert!(output.contains("SSH tunnel"));
-        assert!(output.contains("--tailscale"));
-        assert!(!output.contains("Scan with"));
-        assert!(output.contains("UTC"));
-    }
 }

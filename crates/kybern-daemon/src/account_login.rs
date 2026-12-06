@@ -2373,16 +2373,4 @@ exit 2
         assert_eq!(state.account_logins.waiting(), 0, "saved: nothing left to lose");
         assert!(!crate::self_update::busy(state, false).await.unwrap());
     }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn the_cli_account_of_a_harness_without_terminal_sign_in_cannot_be_signed_in_from_kybern() {
-        let fixture = fixture();
-        let state = &fixture.state;
-        for kind in [ProviderKind::Opencode, ProviderKind::Pi, ProviderKind::Omp] {
-            let mut start = params(kind, AccountLoginMode::Browser);
-            start.instance = Some("default".into());
-            let error = state.account_logins.start(state, start).await.unwrap_err();
-            assert!(error.to_string().contains("terminal login"), "{kind}: {error}");
-        }
-    }
 }

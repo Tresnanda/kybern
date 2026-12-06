@@ -1430,17 +1430,6 @@ impl<F: AcpFlavor> Handle<F> {
         self.commands.send(command(tx)).await.map_err(|_| Self::closed_error())?;
         rx.await.map_err(|_| Self::closed_error())?
     }
-
-    /// A handle with no agent behind it, for tests of what a handle answers by itself.
-    #[cfg(test)]
-    pub(crate) fn detached(flavor: F) -> Self {
-        let (commands, _) = mpsc::channel(1);
-        let (events, _) = mpsc::channel(1);
-        let (_finished, closed) = tokio::sync::watch::channel(());
-        let shared = Arc::new(Shared::new(events, PermissionMode::Auto, PathBuf::new()));
-        let worker = crate::process_tree::SessionTask(tokio::spawn(async {}));
-        Self { flavor: Arc::new(flavor), commands, guide: Mutex::new(None), shared, steers: false, closed, worker }
-    }
 }
 
 #[async_trait]

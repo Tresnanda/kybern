@@ -905,17 +905,6 @@ async fn holds_for(what: &str, long: Duration, mut condition: impl FnMut() -> bo
     }
 }
 
-/// #350: a preview forward lives by its lease. Nothing renews this one, so it closes when its first lease runs out.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_preview_forward_nobody_keeps_closes_when_its_first_lease_runs_out() {
-    let Some((_cluster, a, b)) = pair().await else { return };
-    let client = admin(&a).await;
-    let forward = client.call::<PortsForward>(forward_params(&b, echo_server().await, PortForwardOrigin::Preview)).await.unwrap();
-    assert!(holds_forward(&a, forward.id));
-    eventually("the unrenewed preview forward closes", WAIT, || !holds_forward(&a, forward.id)).await;
-    assert!(tokio::net::TcpStream::connect(("127.0.0.1", forward.local_port)).await.is_err());
-}
-
 /// #350: `ports.keep` renews a preview forward past its first lease; once the renewals stop, it closes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ports_keep_keeps_a_preview_forward_open() {

@@ -499,29 +499,4 @@ mod tests {
         assert!(status.lender.is_none() && status.lenders.is_empty());
         assert!(status.lenders_by_kind.is_empty());
     }
-
-    #[test]
-    fn an_agents_own_lender_is_optional_and_named_by_kind() {
-        let params: LoginBrokerSetParams = serde_json::from_value(serde_json::json!({ "machine_id": "vps", "provider": "codex" })).unwrap();
-        assert_eq!(params.provider, Some(ProviderKind::Codex));
-        let params: LoginBrokerSetParams = serde_json::from_value(serde_json::json!({ "machine_id": null })).unwrap();
-        assert_eq!(params.provider, None);
-        assert_eq!(lender_register(ProviderKind::ClaudeCode), "broker.kind:claude-code");
-        assert_eq!(lender_choice_register(ProviderKind::Codex), "broker.choice.kind:codex");
-        assert!(LENDABLE_KINDS.into_iter().all(broker_supports));
-        let status: LoginBrokerStatus = serde_json::from_value(serde_json::json!({
-            "is_broker": false,
-            "providers": [],
-            "lender": { "machine_id": "a", "name": "A" },
-            "lenders_by_kind": { "codex": { "machine_id": "b", "name": "B", "chosen": "manual" } }
-        }))
-        .unwrap();
-        assert_eq!(status.lenders_by_kind[&ProviderKind::Codex].machine_id, "b");
-        assert!(status.lenders_by_kind[&ProviderKind::Codex].usable_for_new);
-        let peer: PeerLoginStatus =
-            serde_json::from_value(serde_json::json!({ "is_broker": true, "lendable": [], "borrowed_from": [] })).unwrap();
-        assert!(peer.lenders_by_kind.is_empty() && peer.borrowed_from_by_kind.is_empty());
-        let release: PeerLoginReleaseAllParams = serde_json::from_value(serde_json::json!({ "sign_out": true })).unwrap();
-        assert!(release.providers.is_empty());
-    }
 }

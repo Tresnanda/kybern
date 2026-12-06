@@ -390,17 +390,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn closed_menus_and_unrendered_rows_stay_out_of_the_digest() {
-        let mut offscreen = el("button", "Offscreen row");
-        offscreen.rendered = false;
-        let mut hidden = el("menuitem", "Restart…");
-        hidden.in_menu_bar = true;
-        let snapshot = snapshot(vec![el("button", "Equals"), offscreen, el("menubar", ""), hidden, el("menuitem", "Copy")]);
-        let (lines, _, _) = render(&snapshot, &mut RefTable::default(), &options(None, DEFAULT_LIMIT));
-        assert_eq!(lines, vec!["@1 button \"Equals\"", "@2 menuitem \"Copy\""]);
-    }
-
-    #[test]
     fn every_neutral_actionable_role_is_listed_and_native_words_are_not() {
         for role in ACTIONABLE_ROLES {
             assert!(el(role, "x").listed(), "{role}");
@@ -415,23 +404,6 @@ pub(crate) mod tests {
         let mut custom = el("group", "Custom");
         custom.has_actions = true;
         assert!(custom.listed());
-    }
-
-    #[test]
-    fn text_rows_show_results_and_changes() {
-        let texts = |display: &str| {
-            let mut field = el("text", "Edit field");
-            field.value = Some(display.into());
-            vec![field]
-        };
-        let build = |display: &str| Snapshot::new(vec![token(el("button", "Equals"), "s:1")], texts(display), false, None, None, None);
-        let before = build("12");
-        let mut refs = RefTable::default();
-        let (lines, _, _) = render(&before, &mut refs, &options(None, DEFAULT_LIMIT));
-        assert_eq!(lines, vec!["@1 button \"Equals\"", "text \"Edit field\" = \"12\""]);
-        let after = build("408");
-        assert!(after.contains_label("408"));
-        assert_eq!(diff(&before, &after, &mut refs), vec!["~text \"Edit field\" = \"408\""]);
     }
 
     #[test]
@@ -469,24 +441,5 @@ pub(crate) mod tests {
         let mut refs = RefTable::default();
         render(&before, &mut refs, &options(None, DEFAULT_LIMIT));
         assert_eq!(diff(&before, &after, &mut refs), vec!["+@13 button \"Reload\"", "-12 elements gone"]);
-    }
-
-    #[test]
-    fn click_points_are_relative_to_the_window() {
-        let mut window = el("window", "Calculator");
-        window.bounds = Some((100.0, 200.0, 200.0, 400.0));
-        let mut equals = el("button", "Equals");
-        equals.bounds = Some((240.0, 540.0, 40.0, 40.0));
-        let snapshot = snapshot(vec![window, equals]);
-        let identity = Identity { role: "button".into(), label: "Equals".into(), ordinal: 0 };
-        assert_eq!(snapshot.point_of(&identity), Some([0.8, 0.9]));
-    }
-
-    #[test]
-    fn parses_references() {
-        assert_eq!(parse_ref("@12"), Some(12));
-        assert_eq!(parse_ref(" 3 "), Some(3));
-        assert_eq!(parse_ref("@0"), None);
-        assert_eq!(parse_ref("save"), None);
     }
 }

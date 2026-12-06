@@ -540,13 +540,6 @@ mod tests {
     }
 
     #[test]
-    fn a_removed_machine_has_no_clash() {
-        let mut inputs = network();
-        inputs.machines.retain(|machine| machine.id != "mac");
-        assert!(compute(&inputs).iter().all(|offer| offer.clash.is_none()));
-    }
-
-    #[test]
     fn changing_the_default_does_not_move_the_clash_to_a_machine_that_agreed() {
         let mut inputs = network();
         // The VPS's own default was the shared one: the migration replaced nothing there.

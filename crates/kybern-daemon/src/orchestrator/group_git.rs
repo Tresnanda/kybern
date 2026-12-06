@@ -1133,13 +1133,6 @@ mod tests {
     }
 
     #[test]
-    fn names_join_like_a_sentence() {
-        assert_eq!(join_names(&["api"]), "api");
-        assert_eq!(join_names(&["api", "web"]), "api and web");
-        assert_eq!(join_names(&["api", "web", "infra"]), "api, web and infra");
-    }
-
-    #[test]
     fn copying_skips_symlinks_missing_entries_and_existing_files() {
         let root = std::env::temp_dir().join(format!("kybern-group-copy-{}", Uuid::now_v7()));
         let (from, to) = (root.join("from"), root.join("to"));

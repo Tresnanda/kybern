@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { handbackOnFocus, installFocusHandback } from './focusHandback.ts'
+import { installFocusHandback } from './focusHandback.ts'
 import { webHost } from './webview.ts'
 
 const release = webHost.releaseFocus
@@ -17,11 +17,3 @@ test('focus moves release a document before GPUI moves focus, once per renderer'
   expect(log).toEqual(['release', 'focus 7', 'release', 'next', 'flush'])
 })
 
-test('only focus events release from the root handler', () => {
-  let released = 0
-  webHost.releaseFocus = () => { released++ }
-  handbackOnFocus({ eventType: 'mouseDown' })
-  handbackOnFocus({ eventType: 'blur' })
-  handbackOnFocus({ eventType: 'focus' })
-  expect(released).toBe(1)
-})

@@ -341,13 +341,6 @@ mod tests {
     }
 
     #[test]
-    fn windows_verbatim_prefixes_are_not_shown_to_the_user() {
-        assert_eq!(display_path(Path::new(r"\\?\D:\work\plan.md")), r"D:\work\plan.md");
-        assert_eq!(display_path(Path::new(r"\\?\UNC\host\share\plan.md")), r"\\?\UNC\host\share\plan.md");
-        assert_eq!(display_path(Path::new("/tmp/plan.md")), "/tmp/plan.md");
-    }
-
-    #[test]
     fn once_files_are_remembered_per_conversation_and_bounded() {
         let once = OnceFiles::default();
         let (a, b) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());

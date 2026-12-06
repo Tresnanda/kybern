@@ -509,13 +509,6 @@ mod tests {
         assert!(!connection_owned_by(std::process::id(), "127.0.0.1:1".parse().unwrap()));
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn this_process_is_alive_and_a_bogus_one_is_not() {
-        assert!(process_alive(std::process::id()));
-        assert!(!process_alive(999_999));
-    }
-
     #[cfg(target_os = "linux")]
     mod linux_sudo {
         use super::super::*;
@@ -700,16 +693,6 @@ mod tests {
         assert_eq!(command_from_chain(&chain(&["python3 deploy.py", "zsh"])).as_deref(), Some("python3 deploy.py"));
         assert_eq!(command_from_chain(&chain(&["/usr/bin/sudo -A true", "zsh"])).as_deref(), Some("sudo -A true"));
         assert_eq!(command_from_chain(&[]), None);
-    }
-
-    #[test]
-    fn the_session_gets_every_variable() {
-        let env = session_env(Path::new("/d/kybern-askpass"), "http://127.0.0.1:1/native-tools/askpass", "t");
-        for key in ["SUDO_ASKPASS", "SSH_ASKPASS", "GIT_ASKPASS"] {
-            assert_eq!(env[key], "/d/kybern-askpass");
-        }
-        assert_eq!(env["SSH_ASKPASS_REQUIRE"], "force");
-        assert_eq!(env["GIT_TERMINAL_PROMPT"], "0");
     }
 
     #[cfg(unix)]

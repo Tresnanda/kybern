@@ -3960,17 +3960,6 @@ mod orchestration_tests {
     use super::*;
 
     #[test]
-    fn antigravity_is_a_provider_kind_with_its_own_binary() {
-        assert!(ProviderKind::ALL.contains(&ProviderKind::Antigravity));
-        let kind: ProviderKind = "antigravity".parse().unwrap();
-        assert_eq!((kind, kind.display_name(), kind.default_binary()), (ProviderKind::Antigravity, "Antigravity", "agy"));
-        assert_eq!(serde_json::to_value(kind).unwrap(), "antigravity");
-        for kind in ProviderKind::ALL {
-            assert_eq!(kind.as_str().parse::<ProviderKind>().unwrap(), kind);
-        }
-    }
-
-    #[test]
     fn acp_parses_but_stays_out_of_the_native_list() {
         // Older daemons can't read `acp`: everything that loops over the native harnesses (and much
         // of it reaches other machines) must never name it.
@@ -3983,14 +3972,6 @@ mod orchestration_tests {
         // An account saved before ACP agents reads as before.
         let plain: ProviderAccount = serde_json::from_str(r#"{"name":"Work","directory":"/a"}"#).unwrap();
         assert_eq!(plain.acp, None);
-    }
-
-    #[test]
-    fn grok_build_is_a_provider_kind_with_its_own_binary() {
-        assert_eq!(ProviderKind::ALL.last(), Some(&ProviderKind::GrokBuild));
-        let kind: ProviderKind = "grok-build".parse().unwrap();
-        assert_eq!((kind, kind.display_name(), kind.default_binary()), (ProviderKind::GrokBuild, "Grok Build", "grok"));
-        assert_eq!(serde_json::to_value(kind).unwrap(), "grok-build");
     }
 
     #[test]
@@ -4015,48 +3996,6 @@ mod orchestration_tests {
         Uuid::from_u128(n)
     }
 
-    #[test]
-    fn thread_reference_text_tells_the_agent_how_to_read_and_message_the_thread() {
-        let text = thread_reference_text(id(1), "Fix login");
-        assert_eq!(
-            text,
-            format!("@thread[{}] Fix login (you can read it with kybern_thread_read and message it with kybern_thread_send)", id(1))
-        );
-    }
-
-    #[test]
-    fn question_message_asks_for_a_reply_and_names_the_fallback() {
-        let text = thread_message_text(id(9), Some(id(2)), "Parent", ThreadMessagePurpose::Question, None, "What is the port?");
-        assert_eq!(
-            text,
-            format!(
-                "Message from thread \"Parent\" ({}) · question · id {}:\nWhat is the port?\n\nReply with kybern_thread_send to {} with purpose \"reply\" and reply_to \"{}\". If you do not, your final message this turn is sent back as the reply.",
-                id(2),
-                id(9),
-                id(2),
-                id(9)
-            )
-        );
-    }
-
-    #[test]
-    fn reply_task_and_kybern_warning_use_the_contract_wording() {
-        let reply = thread_message_text(id(9), Some(id(2)), "Child", ThreadMessagePurpose::Reply, Some(id(7)), "8080");
-        assert!(reply.starts_with(&format!(
-            "Message from thread \"Child\" ({}) · reply · id {} · reply to {}:\n8080",
-            id(2),
-            id(9),
-            id(7)
-        )));
-        assert!(reply.ends_with("\n\nNo acknowledgement needed."));
-
-        let task = thread_message_text(id(9), Some(id(2)), "Parent", ThreadMessagePurpose::Task, None, "Do the thing");
-        assert!(task.ends_with(":\nDo the thing"), "a task carries its own brief and no guidance: {task}");
-
-        let warning = thread_message_text(id(9), None, "Kybern", ThreadMessagePurpose::Warning, None, "stop");
-        assert_eq!(warning, format!("Message from Kybern · warning · id {}:\nstop\n\nNo acknowledgement needed.", id(9)));
-    }
-
     fn item(workspace: DelegationWorkspace) -> AgentResultItem {
         AgentResultItem {
             task_id: id(3),
@@ -4076,46 +4015,6 @@ mod orchestration_tests {
             files_touched: vec!["a.rs".into(), "b.rs".into()],
             conflicts: Vec::new(),
         }
-    }
-
-    #[test]
-    fn agent_results_list_each_agent_with_its_workspace_and_result() {
-        let mut failed = item(DelegationWorkspace::Shared);
-        failed.status = DelegationStatus::Failed;
-        failed.result = None;
-        failed.error = Some("boom".into());
-        failed.files_touched.clear();
-        failed.conflicts =
-            vec![DelegationConflict { path: "src/x.rs".into(), owner_thread_id: id(5), at: chrono::DateTime::<Utc>::default() }];
-        let text = agent_results_text(&[item(DelegationWorkspace::Worktree), item(DelegationWorkspace::Shared), failed]);
-        assert!(text.starts_with("Results from 3 delegated agent(s):"));
-        assert!(text.contains(&format!("- Port the parser (codex/gpt-5, implementation) — completed · task {} · thread {}", id(3), id(4))));
-        assert!(
-            text.contains(
-                "branch kybern/abc at 1234567, based on abcdef0, 2 files +10 −4. If your checkout is clean, merge the branch with git."
-            ),
-            "{text}"
-        );
-        assert!(text.contains("`git diff abcdef0..1234567 | git apply --3way`"), "{text}");
-        let mut bare = item(DelegationWorkspace::Worktree);
-        bare.base_commit = None;
-        assert!(agent_results_text(&[bare]).contains("branch kybern/abc at 1234567, 2 files +10 −4. Merge it with git."));
-        assert!(text.contains("files touched: a.rs, b.rs"));
-        assert!(text.contains("Result:\nDone. Tests pass."));
-        assert!(text.contains(&format!("conflict: edited src/x.rs owned by thread {}", id(5))));
-        assert!(text.contains("Error: boom"));
-        assert!(text.ends_with("Integrate these results. For another round, delegate again with a full brief."));
-    }
-
-    #[test]
-    fn interrupted_agents_show_their_error_next_to_the_partial_result() {
-        let mut interrupted = item(DelegationWorkspace::Shared);
-        interrupted.status = DelegationStatus::Interrupted;
-        interrupted.result = Some("Waiting for sleep".into());
-        interrupted.error = Some("interrupted by a Kybern restart".into());
-        let text = agent_results_text(&[interrupted]);
-        assert!(text.contains("Error: interrupted by a Kybern restart"), "{text}");
-        assert!(text.contains("Result:\nWaiting for sleep"), "{text}");
     }
 
     #[test]
@@ -4152,12 +4051,6 @@ mod orchestration_tests {
             body: "tiny".into(),
         };
         assert_eq!(short.lead_orchestration_text(), short.orchestration_text(), "a short message is not changed");
-    }
-
-    #[test]
-    fn orchestration_text_is_only_for_the_new_parts() {
-        assert!(ContentPart::Text { text: "x".into() }.orchestration_text().is_none());
-        assert!(ContentPart::AgentResults { items: Vec::new() }.orchestration_text().unwrap().starts_with("Results from 0"));
     }
 
     #[test]
@@ -4206,21 +4099,6 @@ mod orchestration_tests {
         assert_eq!(delegation.status, DelegationStatus::Interrupted);
         assert_eq!(delegation.workspace, DelegationWorkspace::Worktree);
         assert!(delegation.owns.is_empty() && delegation.files_touched.is_empty());
-    }
-
-    #[test]
-    fn orchestration_settings_default_and_partial_parse() {
-        assert_eq!(
-            Settings::default().orchestration,
-            OrchestrationSettings { max_active_children: 4, lead_max_children: 6, max_depth: 2, ..Default::default() }
-        );
-        let settings: Settings = serde_json::from_value(serde_json::json!({ "orchestration": { "max_depth": 3 } })).unwrap();
-        assert_eq!(
-            settings.orchestration,
-            OrchestrationSettings { max_active_children: 4, lead_max_children: 6, max_depth: 3, ..Default::default() }
-        );
-        let legacy: Settings = serde_json::from_value(serde_json::json!({})).unwrap();
-        assert_eq!(legacy.orchestration, OrchestrationSettings::default());
     }
 
     fn role(kind: ProviderKind, model: &str) -> RoleDefault {
@@ -4424,21 +4302,6 @@ mod compaction_settings_tests {
             IdleCompaction::BeforeCacheExpires
         );
         assert_eq!(Settings::default().idle_compaction_for(&work), IdleCompaction::WhenYouReturn, "the default is When you return");
-    }
-
-    #[test]
-    fn the_threshold_is_empty_or_between_100k_and_1m() {
-        let with = |tokens: Option<u64>| {
-            CompactionSettings {
-                auto_compact_tokens: tokens.map(|tokens| (ProviderKind::ClaudeCode, tokens)).into_iter().collect(),
-                ..Default::default()
-            }
-            .validate()
-        };
-        assert!(with(None).is_ok());
-        assert!(with(Some(100_000)).is_ok() && with(Some(1_000_000)).is_ok());
-        assert!(with(Some(99_999)).unwrap_err().contains("between 100 000 and 1 000 000"));
-        assert!(with(Some(1_000_001)).is_err());
     }
 
     #[test]

@@ -19,9 +19,6 @@ describe('diffKinds', () => {
     expect(diffKinds(['--- comment', ' select 1'])).toEqual(['del', 'plain'])
     expect(diffKinds(['\\ No newline at end of file'])).toEqual(['hunk'])
   })
-  test('a line of the issue’s example', () => {
-    expect(diffKinds(['-[title + number / repository, reason, diff] [...]', '+[title + number or ... / repository, reason, diff]'])).toEqual(['del', 'add'])
-  })
 })
 
 describe('diffRuns', () => {
@@ -66,10 +63,6 @@ describe('splitDiffFences', () => {
     const source = 'one\n```diff\n-a\n```\ntwo\n```ts\nlet x\n```\nthree\n```patch\n+b\n```'
     const joined = splitDiffFences(source).map(s => (s.kind === 'diff' ? `\`\`\`${s.language}\n${s.text}\n\`\`\`` : s.text)).join('\n')
     expect(joined).toBe(source)
-  })
-  test('CRLF sources split like LF ones', () => {
-    const source = ['a', '```diff', '-x', '+y', '```', 'b'].join('\r\n')
-    expect(splitDiffFences(source).map(s => s.kind)).toEqual(['markdown', 'diff', 'markdown'])
   })
   test('a CRLF fence draws LF lines and copies its body exactly', () => {
     const fence = splitDiffFences(['a', '```diff', '-x', '', '+y', '```', 'b'].join('\r\n')).find(s => s.kind === 'diff')

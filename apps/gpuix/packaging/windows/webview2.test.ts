@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { defaultCache, pinned, signerMatches, WEBVIEW2_BOOTSTRAPPER } from './webview2.ts'
+import { pinned, signerMatches, WEBVIEW2_BOOTSTRAPPER } from './webview2.ts'
 
 test('the bootstrapper is pinned by SHA-256 and size', () => {
   const bytes = new TextEncoder().encode('not the bootstrapper')
@@ -24,8 +24,3 @@ test("only a valid signature by Microsoft Corporation from a Microsoft Code Sign
   expect(signerMatches(`Valid|${subject}`)).toBe(false)
 })
 
-test('the cache lives in the user cache folder of each OS', () => {
-  expect(defaultCache('win32', { LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local' }, 'C:\\Users\\a')).toBe('C:\\Users\\a\\AppData\\Local\\kybern-gpuix-packaging')
-  expect(defaultCache('darwin', {}, '/Users/a')).toBe('/Users/a/Library/Caches/kybern-gpuix-packaging')
-  expect(defaultCache('linux', { XDG_CACHE_HOME: '/c' }, '/home/a')).toBe('/c/kybern-gpuix-packaging')
-})

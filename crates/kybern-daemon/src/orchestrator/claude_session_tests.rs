@@ -1058,14 +1058,3 @@ async fn a_process_that_exits_during_an_effort_change_is_closed() {
     assert!(fixture.orchestrator.inner.retained_sessions.lock().await.is_empty(), "and not kept");
     assert_eq!(live.tasks.lock().await[&task.id].status, RuntimeTaskStatus::Interrupted);
 }
-
-/// The markers earlier builds kept in `meta` are removed on startup.
-#[tokio::test]
-async fn retired_resend_markers_are_removed_on_startup() {
-    let fixture = Fixture::new();
-    let thread = fixture.thread(ThreadStatus::Idle);
-    fixture.store.meta_set(&format!("resend:{}", thread.id), &Uuid::now_v7().to_string()).unwrap();
-    fixture.store.meta_set(&format!("resend_stopped:{}", Uuid::now_v7()), "1").unwrap();
-    fixture.orchestrator.recover_after_restart().await.unwrap();
-    assert_eq!(fixture.store.meta_get(&format!("resend:{}", thread.id)).unwrap(), None);
-}

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { PrTimelineEvent } from '../../../../../packages/kybern-client/src/types.ts'
-import { collapseCommits, filterCounts, findingFor, reviewFindings, matchesFilter, mergeTimeline, reviewVerb, timelineItems, TIMELINE_LIMIT } from './model.ts'
+import { collapseCommits, filterCounts, findingFor, reviewFindings, matchesFilter, mergeTimeline, timelineItems, TIMELINE_LIMIT } from './model.ts'
 
 let n = 0
 const event = (over: Partial<PrTimelineEvent> & Pick<PrTimelineEvent, 'kind'>): PrTimelineEvent => ({ id: `e${++n}`, created_at: `2026-10-28T10:${String(n).padStart(2, '0')}:00Z`, author: 'ana', ...over })
@@ -22,13 +22,6 @@ describe('collapseCommits', () => {
     const before = collapseCommits([first])
     const after = collapseCommits([first, second])
     expect(after[0]!.id).toBe(before[0]!.id)
-  })
-  test('does not mutate its input and keeps other events as they are', () => {
-    const events = [event({ kind: 'merged' }), commit()]
-    const copy = structuredClone(events)
-    collapseCommits(events)
-    expect(events).toEqual(copy)
-    expect(collapseCommits(events)[0]).toMatchObject({ type: 'event' })
   })
 })
 
@@ -65,13 +58,6 @@ describe('mergeTimeline', () => {
     expect(held).toHaveLength(TIMELINE_LIMIT)
     expect(held[0]!.id).toBe(`${page[0]!.id}-0`)
   })
-})
-
-test('reviewVerb names every state', () => {
-  expect(reviewVerb('APPROVED')).toBe('approved these changes')
-  expect(reviewVerb('changes_requested')).toBe('requested changes')
-  expect(reviewVerb('COMMENTED')).toBe('reviewed')
-  expect(reviewVerb(undefined)).toBe('reviewed')
 })
 
 describe('findings', () => {

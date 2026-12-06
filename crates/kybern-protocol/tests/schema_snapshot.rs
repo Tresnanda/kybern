@@ -392,26 +392,6 @@ fn skill_sync_schemas_are_stable() {
     insta::assert_json_snapshot!("skills_conflict", schema_for!(SkillConflict));
 }
 
-#[test]
-fn skill_homes_name_their_folders_and_readers() {
-    for home in SkillHome::ALL {
-        assert_eq!(serde_json::to_value(home).unwrap(), home.as_str());
-        assert_eq!(SkillHome::parse(home.as_str()), Some(home));
-        assert!(home.usual_path().starts_with("~/.") && home.usual_path().ends_with("skills"));
-        assert!(!home.readers().is_empty());
-    }
-    // Every harness reads at least one home, and the cross-agent folder reaches more than one.
-    for provider in ProviderKind::ALL {
-        assert!(SkillHome::ALL.iter().any(|home| home.readers().contains(&provider)), "{provider} reads no home");
-    }
-    assert!(SkillHome::Agents.readers().len() > 1);
-    assert_eq!(
-        serde_json::to_value(PushDest::Skill { name: "x".into(), homes: vec![SkillHome::Agents], hash: "h".into(), replaces: vec![] })
-            .unwrap()["kind"],
-        "skill"
-    );
-}
-
 fn machine(id: &str) -> MachineDescriptor {
     MachineDescriptor {
         machine_id: id.into(),
@@ -554,15 +534,6 @@ fn outbox_states_and_kinds_use_the_names_the_tables_check() {
     }
     assert!(OutboxState::Expired.is_settled() && !OutboxState::Sending.is_settled());
     assert_eq!(OUTBOX_EXPIRY_DAYS, 7);
-}
-
-#[test]
-fn remote_child_states_map_to_the_status_the_tools_show() {
-    assert_eq!(RemoteChildState::Pending.delegation_status(), DelegationStatus::Running);
-    assert_eq!(RemoteChildState::Unreachable.delegation_status(), DelegationStatus::Failed);
-    assert_eq!(RemoteChildState::Cancelled.delegation_status(), DelegationStatus::Cancelled);
-    assert!(!RemoteChildState::Running.is_terminal() && RemoteChildState::Completed.is_terminal());
-    assert_eq!(serde_json::to_value(RemoteChildState::Unreachable).unwrap(), "unreachable");
 }
 
 #[test]

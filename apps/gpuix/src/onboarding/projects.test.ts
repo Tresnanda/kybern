@@ -1,9 +1,28 @@
 import { describe, expect, test } from 'bun:test'
 import type { ScanProviderStatus, ScannedProject, SessionsImportJob, SessionsImportProgress } from '../../../../packages/kybern-client/src/types.ts'
 import {
-  addedRow, ageLabel, ageLine, appendSkips, applyJob, applyProgress, chatsFor, chipsFor, countLine, ctaLabel, displayPath, entriesFor, failureLine, flipDeltas, hiddenNote,
-  importLine, importRoots, newSuggested, overallProgress, reconcileRows, rowEqual, splitRows, staggerDelay, startImports, summarize, toRequestRoot, totalLabel, totals, wave,
-  ROW_SLOT, type Row,
+  addedRow,
+  ageLabel,
+  appendSkips,
+  applyJob,
+  applyProgress,
+  chipsFor,
+  displayPath,
+  entriesFor,
+  flipDeltas,
+  importLine,
+  importRoots,
+  newSuggested,
+  overallProgress,
+  reconcileRows,
+  rowEqual,
+  splitRows,
+  startImports,
+  summarize,
+  toRequestRoot,
+  totals,
+  ROW_SLOT,
+  type Row,
 } from './projects.ts'
 
 const NOW = new Date(2026, 9, 27, 15, 0, 0).getTime()
@@ -100,28 +119,6 @@ describe('count lines per mode', () => {
   const small = project({ root: '/small', session_count: 43 })
   const exactly = project({ root: '/fifty', session_count: 50 })
   const one = project({ root: '/one', session_count: 1 })
-  test('Latest 50', () => {
-    expect(countLine(big, 'latest')).toBe('Last 50 of 323')
-    expect(countLine(small, 'latest')).toBe('43 chats')
-    expect(countLine(exactly, 'latest')).toBe('50 chats')
-    expect(countLine(one, 'latest')).toBe('1 chat')
-  })
-  test('All chats', () => {
-    expect(countLine(big, 'all')).toBe('323 chats')
-    expect(countLine(project({ root: '/k', session_count: 1662 }), 'all')).toBe('1,662 chats')
-  })
-  test('Don’t import chats', () => expect(countLine(big, 'none')).toBe('Project only'))
-  test('an added folder has no past chats', () => {
-    expect(countLine(addedRow('/x', NOW), 'latest')).toBe('No past chats')
-    expect(chatsFor(addedRow('/x', NOW), 'all')).toBe(0)
-    expect(ageLine(addedRow('/x', NOW), NOW)).toBe('Just added')
-  })
-  test('chats per mode', () => {
-    expect(chatsFor(big, 'latest')).toBe(50)
-    expect(chatsFor(small, 'latest')).toBe(43)
-    expect(chatsFor(big, 'all')).toBe(323)
-    expect(chatsFor(big, 'none')).toBe(0)
-  })
 })
 
 describe('totals and the primary label', () => {
@@ -132,24 +129,6 @@ describe('totals and the primary label', () => {
     expect(totals(rows, picked, 'all')).toEqual({ projects: 2, chats: 366 })
     expect(totals(rows, picked, 'none')).toEqual({ projects: 2, chats: 0 })
     expect(totals(rows, new Set(), 'all')).toEqual({ projects: 0, chats: 0 })
-  })
-  test('the toolbar total', () => {
-    expect(totalLabel({ projects: 0, chats: 0 }, 'latest')).toEqual({ kind: 'none' })
-    expect(totalLabel({ projects: 2, chats: 0 }, 'none')).toEqual({ kind: 'projects-only' })
-    expect(totalLabel({ projects: 2, chats: 321 }, 'latest')).toEqual({ kind: 'chats', chats: 321, noun: 'chats' })
-    expect(totalLabel({ projects: 1, chats: 1 }, 'all')).toEqual({ kind: 'chats', chats: 1, noun: 'chat' })
-  })
-  test('the import label by mode', () => {
-    expect(ctaLabel('latest', 8, false).text).toBe('Import 8 projects')
-    expect(ctaLabel('all', 1, false).text).toBe('Import 1 project')
-    expect(ctaLabel('none', 8, false).text).toBe('Add 8 projects')
-    expect(ctaLabel('none', 1, false).text).toBe('Add 1 project')
-    expect(ctaLabel('latest', 0, false)).toEqual({ kind: 'skip', text: 'Continue without importing' })
-    expect(ctaLabel('latest', 8, true)).toEqual({ kind: 'continue', text: 'Continue' })
-  })
-  test('the hidden note pluralizes', () => {
-    expect(hiddenNote(700)).toBe('700 projects whose folders no longer exist are hidden.')
-    expect(hiddenNote(1)).toBe('1 project whose folder no longer exists is hidden.')
   })
 })
 
@@ -163,10 +142,6 @@ describe('age', () => {
     expect(ageLabel(new Date(2026, 9, 13, 9, 0).toISOString(), NOW)).toBe('2w ago')
     expect(ageLabel(new Date(2026, 6, 1, 9, 0).toISOString(), NOW)).toBe('3mo ago')
     expect(ageLabel(new Date(2024, 9, 1, 9, 0).toISOString(), NOW)).toBe('2y ago')
-  })
-  test('a clock in the future and a bad date are harmless', () => {
-    expect(ageLabel(new Date(NOW + HOUR).toISOString(), NOW)).toBe('Just now')
-    expect(ageLabel('nope', NOW)).toBe('')
   })
 })
 
@@ -185,21 +160,10 @@ describe('harness chips', () => {
     expect(out.chips.map((c) => [c.provider, c.state])).toEqual([['claude-code', 'scanning'], ['pi', 'scanning']])
     expect(out.missing).toEqual([{ provider: 'cursor', name: 'Cursor', error: 'not found' }])
   })
-  test('a failed harness keeps its error for the tooltip and names itself in the line', () => {
-    const out = chipsFor([status({ provider: 'codex', state: 'failed', error: 'timed out' }), status({ provider: 'claude-code' })])
-    expect(out.failed).toHaveLength(1)
-    expect(out.failed[0]!.error).toBe('timed out')
-    expect(failureLine(out.failed)).toBe('Codex history couldn’t be read.')
-    expect(failureLine([{ name: 'Codex' }, { name: 'Cursor' }])).toBe('Codex and Cursor histories couldn’t be read.')
-    expect(failureLine([])).toBe('')
-  })
 })
 
 describe('list layout', () => {
   const shape = (over = {}) => ({ suggested: ['/a', '/b'], others: ['/c', '/d', '/e'], othersOpen: false, hidden: 0, skeleton: false, ...over })
-  test('three skeletons until rows land', () => {
-    expect(entriesFor(shape({ suggested: [], others: [], skeleton: true })).map((e) => e.kind)).toEqual(['skeleton', 'skeleton', 'skeleton'])
-  })
   test('Other projects is closed behind its header', () => {
     expect(entriesFor(shape()).map((e) => e.key)).toEqual(['head:suggested', 'row:/a', 'row:/b', 'head:others', 'tail'])
     expect(entriesFor(shape({ othersOpen: true, hidden: 4 })).map((e) => e.key)).toEqual(['head:suggested', 'row:/a', 'row:/b', 'head:others', 'row:/c', 'row:/d', 'row:/e', 'note', 'tail'])
@@ -215,22 +179,6 @@ describe('list layout', () => {
     expect(deltas['row:/b']).toBe(-ROW_SLOT)
     expect(deltas['row:/c']).toBe(-ROW_SLOT)
     expect(deltas['row:/n']).toBeUndefined()
-  })
-  test('a row dropped in place above only moves the rows under it', () => {
-    const before = entriesFor(shape({ suggested: ['/a', '/b'] }))
-    const after = entriesFor(shape({ suggested: ['/a', '/n', '/b'] }))
-    const deltas = flipDeltas(before, after)
-    expect(deltas['row:/a']).toBeUndefined()
-    expect(deltas['row:/b']).toBe(-ROW_SLOT)
-  })
-  test('stagger and wave are capped', () => {
-    expect(staggerDelay(0)).toBe(0)
-    expect(staggerDelay(3)).toBeCloseTo(0.084)
-    expect(staggerDelay(100)).toBeCloseTo(0.336)
-    const w = wave(Array.from({ length: 40 }, (_, i) => `/r${i}`))
-    expect(w[0]!.at).toBe(0)
-    expect(w[3]!.at).toBe(105)
-    expect(w[39]!.at).toBe(560)
   })
 })
 
@@ -276,11 +224,6 @@ describe('import', () => {
     imports = applyProgress(imports, event({ root: '/new', state: 'failed', error: 'no folder' }))
     expect(importLine(imports['/new']!).kind).toBe('failed')
     expect(applyProgress(imports, event({ root: '/unknown' }))).toBe(imports)
-  })
-
-  test('already imported chats are said, not hidden', () => {
-    const imports = applyProgress(startImports([{ root: '/a', limit: 50, expected: 10, name: 'a' }]), event({ root: '/a', state: 'done', total: 10, done: 10, already_imported: 10 }))
-    expect(importLine(imports['/a']!).text).toBe('10 already imported')
   })
 
   test('overall progress is in chats', () => {

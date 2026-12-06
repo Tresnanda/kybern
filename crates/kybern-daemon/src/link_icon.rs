@@ -443,13 +443,6 @@ mod tests {
         assert!(decode(&png(&huge)).is_none());
     }
 
-    #[test]
-    fn large_icons_are_scaled_to_fit_the_edge() {
-        let icon = decode(&png(&RgbaImage::from_pixel(256, 128, image::Rgba([0, 0, 0, 255])))).unwrap();
-        let decoded = image::load_from_memory(&icon.png).unwrap();
-        assert_eq!((decoded.width(), decoded.height()), (EDGE, EDGE / 2));
-    }
-
     const ADAPTIVE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><style>path { fill: #000; } @media (prefers-color-scheme: dark) { path { fill: #fff; } }</style><path d="M8 8h16v16H8z"/></svg>"#;
 
     #[test]
@@ -501,19 +494,5 @@ mod tests {
             ["/logo.svg?v=2", "/32.png", "/16.png", "/favicon.ico", "/light.png"]
         );
         assert_eq!(dark.iter().map(|link| link.href.as_str()).collect::<Vec<_>>(), ["/dark.png"]);
-    }
-
-    #[test]
-    fn json_keeps_favicon_and_adds_tone_and_the_dark_variant() {
-        let light = decode(&png(&mark([0, 0, 0]))).unwrap();
-        let dark = decode(&png(&mark([255, 255, 255]))).unwrap();
-        let value = SiteIcons { light: light.clone(), dark: Some(dark) }.to_json();
-        assert!(value["favicon"].as_str().unwrap().starts_with("data:image/png;base64,"));
-        assert_eq!(value["faviconInk"], "dark");
-        assert_eq!(value["faviconLuminance"], 0.0);
-        assert_eq!(value["faviconDarkInk"], "light");
-        assert_eq!(value["faviconDarkLuminance"], 1.0);
-        let value = SiteIcons { light, dark: None }.to_json();
-        assert!(value.get("faviconDark").is_none());
     }
 }

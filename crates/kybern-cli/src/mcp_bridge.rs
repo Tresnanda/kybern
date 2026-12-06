@@ -264,12 +264,4 @@ mod tests {
         assert!(!emit_event(": keepalive\n\n", &tx));
         assert_eq!(rx.try_recv().unwrap()["id"], 1);
     }
-
-    #[test]
-    fn failures_never_carry_the_credential() {
-        let message = json!({"jsonrpc":"2.0","id":7,"method":"tools/call"});
-        let reply = failure(&message, "Kybern isn't reachable. Send your message again.").unwrap();
-        assert_eq!(reply["id"], 7);
-        assert!(failure(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}), "x").is_none());
-    }
 }

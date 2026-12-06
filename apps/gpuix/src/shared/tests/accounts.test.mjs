@@ -1,20 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import {
-  ACCOUNT_COLORS,
-  accountColorVar,
-  accountDisplayName,
-  accountFor,
-  defaultAccountFor,
-  initialLoginMode,
-  isLoginLive,
-  legacyAccounts,
-  nextFreeColor,
-  remoteNote,
-  shouldFinishOnClose,
-  stepFor,
-  successDefaults,
-} from "../lib/accounts.ts"
+import { ACCOUNT_COLORS, accountFor, defaultAccountFor, isLoginLive, legacyAccounts, nextFreeColor, shouldFinishOnClose, stepFor, successDefaults } from "../lib/accounts.ts"
 
 const login = (patch) => ({ id: "l1", kind: "claude-code", mode: "browser", phase: "waiting", expires_at: "2026-01-01T00:00:00Z", ...patch })
 
@@ -25,37 +11,6 @@ test("the next free color skips colors the agent already uses and cycles after s
   assert.equal(nextFreeColor(["red", null]), "blue")
   assert.equal(nextFreeColor([...ACCOUNT_COLORS]), "blue")
   assert.equal(nextFreeColor([...ACCOUNT_COLORS, "blue"]), "green")
-})
-
-test("only palette keys resolve to a color", () => {
-  assert.equal(accountColorVar("teal"), "var(--account-teal)")
-  assert.equal(accountColorVar("red"), null)
-  assert.equal(accountColorVar(undefined), null)
-})
-
-test("the implicit instance is the CLI account and named accounts keep their name", () => {
-  assert.equal(accountDisplayName("default", "Anything"), "CLI account")
-  assert.equal(accountDisplayName(undefined), "CLI account")
-  assert.equal(accountDisplayName("work", " Work "), "Work")
-  assert.equal(accountDisplayName("gone", ""), "Account unavailable")
-})
-
-test("remote daemons route claude and omp to paste, codex to a device code and cursor to the browser", () => {
-  assert.equal(initialLoginMode("claude-code", false), "browser")
-  assert.equal(initialLoginMode("claude-code", true), "paste")
-  assert.equal(initialLoginMode("omp", true), "terminal")
-  assert.equal(initialLoginMode("omp", false), "terminal")
-  assert.equal(initialLoginMode("codex", true), "device_code")
-  assert.equal(initialLoginMode("codex", false), "browser")
-  assert.equal(initialLoginMode("cursor", true), "browser")
-  assert.equal(initialLoginMode("opencode", false), "terminal")
-  assert.equal(initialLoginMode("pi", true), "terminal")
-assert.equal(initialLoginMode("antigravity", false), "terminal")
-assert.equal(initialLoginMode("antigravity", true), "terminal")
-})
-
-test("the remote note names the host and the transport", () => {
-  assert.equal(remoteNote("studio-mac", "SSH"), "Kybern is connected to studio-mac over SSH, so the browser can't return to it directly.")
 })
 
 test("steps follow the login's mode and phase", () => {

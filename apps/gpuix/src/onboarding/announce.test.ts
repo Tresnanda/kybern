@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { START_MARK, defaultAgentAnnouncement, importAnnouncements } from './announce.ts'
+import { START_MARK, importAnnouncements } from './announce.ts'
 import { EMPTY_SUMMARY, type RootImport } from './projects.ts'
 
 const imp = (root: string, over: Partial<RootImport> = {}): RootImport => ({ root, state: 'queued', project_id: null, total: 0, done: 0, imported: 0, already_imported: 0, skipped_count: 0, error: null, expected: 10, ...over })
@@ -21,12 +21,5 @@ describe('import announcements', () => {
     expect(step({ '/a': imp('/a', { state: 'done', imported: 12 }), '/b': imp('/b', { state: 'failed' }) }, 'done', { ...EMPTY_SUMMARY, phase: 'done', projects: 2, chats: 12, skipped: 1 }))
       .toEqual(['Import finished. 2 projects, 12 chats, 1 skipped.'])
     expect(step({ '/a': imp('/a', { state: 'done', imported: 12 }), '/b': imp('/b', { state: 'failed' }) }, 'done')).toEqual([])
-  })
-  test('a project with no chats is added, not imported', () => {
-    const out = importAnnouncements({ phase: 'running', settled: new Set() }, { phase: 'running', plan: [plan[0]!], imports: { '/a': imp('/a', { state: 'done' }) }, summary: EMPTY_SUMMARY })
-    expect(out.lines).toEqual(['alpha added.'])
-  })
-  test('the default agent change names the agent', () => {
-    expect(defaultAgentAnnouncement('codex')).toBe('Codex is now your default agent.')
   })
 })

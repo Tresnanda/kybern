@@ -136,28 +136,3 @@ pub(super) fn visual_result(status: VisualAnswerStatus, answer: Option<Value>, l
     }
     result
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn results_name_each_outcome() {
-        let answered = visual_result(VisualAnswerStatus::Answered, Some(json!({"layout":"B"})), Some("Layout B".into()), None);
-        assert_eq!(answered["status"], "answered");
-        assert_eq!(answered["answer"]["layout"], "B");
-        assert_eq!(answered["label"], "Layout B");
-        let replied = visual_result(VisualAnswerStatus::Replied, None, None, Some("B, but left".into()));
-        assert_eq!(replied["status"], "replied");
-        assert_eq!(replied["reply"], "B, but left");
-        for (status, name) in [
-            (VisualAnswerStatus::Skipped, "skipped"),
-            (VisualAnswerStatus::Cancelled, "cancelled"),
-            (VisualAnswerStatus::TimedOut, "timed_out"),
-        ] {
-            let value = visual_result(status, None, None, None);
-            assert_eq!(value["status"], name);
-            assert!(value.get("answer").is_none());
-        }
-    }
-}

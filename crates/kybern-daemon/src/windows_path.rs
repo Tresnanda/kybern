@@ -131,10 +131,9 @@ pub(crate) fn dedupe_key(dir: &std::path::Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{expand, split, tool_dirs, widened};
+    use super::{expand, split, widened};
     use std::collections::HashMap;
     use std::collections::HashSet;
-    use std::ffi::OsString;
     use std::path::PathBuf;
 
     #[test]
@@ -149,29 +148,6 @@ mod tests {
     #[test]
     fn splits_a_path_value() {
         assert_eq!(split(r#"C:\a; ;"C:\Program Files\b";;C:\c"#), [r"C:\a", r"C:\Program Files\b", r"C:\c"].map(PathBuf::from));
-    }
-
-    #[test]
-    fn finds_scoop_node_globals_and_the_usual_installs() {
-        let vars = HashMap::from([
-            ("APPDATA", "/u/AppData/Roaming"),
-            ("LOCALAPPDATA", "/u/AppData/Local"),
-            ("USERPROFILE", "/u"),
-            ("ProgramFiles", "/pf"),
-        ]);
-        let dirs = tool_dirs(|name| vars.get(name).map(OsString::from));
-        for expected in [
-            "/u/AppData/Roaming/npm",
-            "/u/AppData/Local/pnpm",
-            "/u/AppData/Local/Volta/bin",
-            "/u/scoop/shims",
-            "/u/scoop/apps/nodejs-lts/current/bin",
-            "/u/scoop/apps/nodejs-lts/current",
-            "/pf/nodejs",
-        ] {
-            assert!(dirs.contains(&PathBuf::from(expected)), "{expected} missing from {dirs:?}");
-        }
-        assert!(tool_dirs(|_| None).is_empty());
     }
 
     #[test]

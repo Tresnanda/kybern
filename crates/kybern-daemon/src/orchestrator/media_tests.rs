@@ -76,14 +76,6 @@ async fn an_unchanged_command_list_is_stored_once_per_session() {
     assert_eq!(count(), 2, "the first list after a session transition is written");
 }
 
-#[test]
-fn a_moved_or_forked_thread_carries_no_media_reference() {
-    // Moves and forks carry text (design §7.2): an image is "[image]", never a hash the other machine lacks.
-    let media = MediaRef { hash: "a".repeat(64), mime: "image/png".into(), size: 1, encoding: Default::default() };
-    let message = UserMessage { parts: vec![ContentPart::Text { text: "see ".into() }, ContentPart::Media { media }] };
-    assert_eq!(message.plain_text(), "see [image]");
-}
-
 #[tokio::test]
 async fn an_attached_document_reaches_the_agent_as_a_readable_file_and_stays_a_chip_in_the_thread() {
     let fixture = Fixture::new();

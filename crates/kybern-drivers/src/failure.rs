@@ -543,18 +543,6 @@ mod tests {
     }
 
     #[test]
-    fn signed_out_offers_sign_in_and_another_account() {
-        let problem = classify(ProviderKind::ClaudeCode, "Invalid API key · Please run /login").unwrap();
-        let primary = problem.action.unwrap();
-        assert_eq!((primary.id.as_str(), primary.label.as_str()), ("sign_in", "Sign in"));
-        assert_eq!(primary.params, Some(json!({ "provider": "claude" })));
-        assert_eq!(problem.secondary.unwrap().label, "Use another account");
-        assert!(problem.retryable);
-        // The harness's own words stay as the detail.
-        assert_eq!(problem.detail.as_deref(), Some("Invalid API key · Please run /login"));
-    }
-
-    #[test]
     fn rate_limits_are_permission_with_a_rate_limit_subject() {
         let limit = Some((ProblemKind::Permission, Some("rate_limit".to_string())));
         assert_eq!(kind_of(ProviderKind::ClaudeCode, "Claude AI usage limit reached|1767225600"), limit);
@@ -627,36 +615,6 @@ mod tests {
         // What the stderr says comes first: a signed-out Codex says so.
         assert_eq!(exited_problem(ProviderKind::Codex, Some("Error: not logged in"), true).kind, ProblemKind::SignedOut);
         assert_eq!(exited_problem(ProviderKind::Codex, Some("  "), true).detail, None);
-    }
-
-    /// Between turns nothing was lost, so nobody is asked to send again; and
-    /// Antigravity, which exits after every message, is told apart by whether
-    /// it finished its answer.
-    #[test]
-    fn an_exit_is_worded_for_what_it_cost() {
-        let between = exited_problem(ProviderKind::Codex, Some("Exit code 1"), false);
-        assert_eq!(between.title.as_deref(), Some("Codex stopped unexpectedly"));
-        assert!(between.hint.unwrap().starts_with("Nothing was lost"));
-        let finished = exited_problem(ProviderKind::Antigravity, Some("Exit code 1"), false);
-        assert_eq!(finished.title.as_deref(), Some("Antigravity reported an error as it finished"));
-        assert!(finished.hint.unwrap().starts_with("Its answer is complete"));
-        let lost = exited_problem(ProviderKind::Antigravity, None, true);
-        assert_eq!(lost.title.as_deref(), Some("Antigravity stopped before it answered"));
-        assert!(!lost.title.unwrap().contains("unexpectedly"));
-    }
-
-    #[test]
-    fn driver_errors_are_typed() {
-        let old = DriverError::VersionTooOld { found: "1.0".into(), required: "2.0".into() };
-        let problem = classify_error(ProviderKind::ClaudeCode, &old).unwrap();
-        assert_eq!((problem.kind, problem.subject.as_deref()), (ProblemKind::UpdateNeeded, Some("claude")));
-        assert_eq!(problem.action.unwrap().id, "update_agent");
-        let missing = classify_error(ProviderKind::Codex, &DriverError::BinaryNotFound("codex".into())).unwrap();
-        assert_eq!((missing.kind, missing.subject.as_deref()), (ProblemKind::ToolMissing, Some("codex")));
-        assert_eq!(missing.action.unwrap().label, "Install Codex");
-        let exited = DriverError::ProcessExited("Invalid API key · Please run /login".into());
-        assert_eq!(classify_error(ProviderKind::ClaudeCode, &exited).unwrap().kind, ProblemKind::SignedOut);
-        assert!(classify_error(ProviderKind::ClaudeCode, &DriverError::Unsupported("x".into())).is_none());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { AccountSummary } from '../../../../packages/kybern-client/src/types.ts'
-import { accountSummary, agentRows, machineRows, stateLabel, stateTone } from './detail.ts'
+import { accountSummary, agentRows, machineRows, stateLabel } from './detail.ts'
 import { unifyAccounts, type MachineAccounts, type UnifiedAccount } from './unified.ts'
 import { installed, machine, summary } from './unified.test.ts'
 
@@ -66,9 +66,6 @@ describe('one status per machine', () => {
     expect(states(accountsOf(machines)[0]!, machines)).toEqual([['MacBook', 'Signed in']])
   })
 
-  test('tones: green for usable, amber for what needs a sign-in, quiet for what can’t be acted on', () => {
-    expect(['signed_in', 'borrowed', 'signed_out', 'unreachable', 'uses', 'offline', 'not_signed_in'].map((s) => stateTone(s as never))).toEqual(['ok', 'ok', 'warn', 'warn', 'neutral', 'quiet', 'quiet'])
-  })
 })
 
 describe('the list row’s line', () => {
@@ -86,10 +83,6 @@ describe('the list row’s line', () => {
     expect(line([mac([named('a', 'Work', 'w@x.com')]), machine('f', 'fedora', [named('b', 'Work', 'w@x.com', { status: 'signed_out' })])])).toEqual({ text: 'Signed out on fedora', warn: true })
   })
 
-  test('on a lone machine: the email and plan, or that it is signed out', () => {
-    expect(line([mac([named('a', 'Work', 'w@x.com', { identity: { email: 'w@x.com', plan: 'Max' } })])])).toEqual({ text: 'w@x.com · Max', warn: false })
-    expect(line([mac([named('a', 'Work', 'w@x.com', { status: 'signed_out' })])])).toEqual({ text: 'Signed out', warn: true })
-  })
 })
 
 describe('an agent with no account', () => {

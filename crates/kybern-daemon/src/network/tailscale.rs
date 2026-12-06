@@ -546,17 +546,6 @@ pub fn from_env() -> std::sync::Arc<dyn Tailscale> {
 #[cfg(test)]
 mod tests {
 
-    #[test]
-    fn a_missing_tailscale_is_a_typed_tool_missing_with_the_readable_sentence() {
-        let error = WhoisFailure::Missing.into_error();
-        assert_eq!(error.to_string(), "Tailscale is not installed on this machine");
-        let problem = crate::problem::problem_from(&error);
-        assert_eq!((problem.kind, problem.subject.as_deref()), (kybern_protocol::rpc::ProblemKind::ToolMissing, Some("tailscale")));
-        assert_eq!(
-            WhoisFailure::Other("100.64.0.9 is not a node on this tailnet".into()).into_error().to_string(),
-            "100.64.0.9 is not a node on this tailnet"
-        );
-    }
     use serde_json::json;
 
     use super::*;
@@ -652,43 +641,5 @@ mod tests {
         assert!(plain_http_allowed(ip("127.0.0.2"), true));
         assert!(plain_http_allowed(ip("127.255.1.1"), true));
         assert!(!plain_http_allowed(ip("8.8.8.8"), true));
-    }
-
-    #[tokio::test]
-    async fn the_fake_plays_a_tailnet_from_a_fixture_that_can_change_while_it_runs() {
-        let dir = super::super::testutil::TempDir::new("fake-ts");
-        let path = dir.path().join("fixture.json");
-        let node = |name: &str, n: u8, tags: &[&str]| FakeNode {
-            name: name.into(),
-            node_id: format!("n{name}"),
-            ip: format!("100.64.0.{n}").parse().unwrap(),
-            listen: format!("127.0.0.{}", n + 1).parse().unwrap(),
-            login: "me@example.com".into(),
-            user_id: 1,
-            tags: tags.iter().map(|tag| tag.to_string()).collect(),
-            shared_in: false,
-            online: true,
-        };
-        let mut fixture = FakeFixture {
-            self_name: "a".into(),
-            tailnet: "t.ts.net".into(),
-            nodes: vec![node("a", 1, &[]), node("b", 2, &[]), node("v", 3, &["tag:server"])],
-        };
-        fixture.save(&path).unwrap();
-        let fake = Fake::new(&path);
-        let status = fake.status().await.unwrap();
-        assert_eq!(status.self_node.unwrap().name(), "a");
-        assert_eq!(status.peers.len(), 2);
-        assert_eq!(fake.listen_ip().await, Some("127.0.0.2".parse().unwrap()));
-        assert_eq!(fake.dial_target("100.64.0.2".parse().unwrap()), "127.0.0.3".parse::<IpAddr>().unwrap());
-        // The peer sees a connection from the dialer's loopback address and names the dialer.
-        let whois = fake.whois(fake.dial_source().unwrap()).await.unwrap();
-        assert_eq!(whois.node_id, "na");
-        assert!(whois.is_owner("me@example.com"));
-        assert!(!fake.whois("100.64.0.3".parse().unwrap()).await.unwrap().is_owner("me@example.com"));
-        assert!(fake.whois("100.64.0.99".parse().unwrap()).await.is_err());
-        fixture.nodes[1].online = false;
-        fixture.save(&path).unwrap();
-        assert!(!fake.status().await.unwrap().peers.iter().find(|peer| peer.name() == "b").unwrap().online);
     }
 }

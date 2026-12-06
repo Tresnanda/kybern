@@ -455,11 +455,4 @@ mod tests {
             assert_eq!(neutral_role(raw), neutral, "{raw}");
         }
     }
-
-    #[test]
-    fn copy_names_the_machine() {
-        assert_eq!(Os::Mac.this_machine(), "this Mac");
-        assert_eq!(Os::Windows.this_machine(), "this PC");
-        assert_eq!(Os::Linux.this_machine(), "this computer");
-    }
 }

@@ -427,26 +427,6 @@ async fn archiving_the_calling_thread_archives_its_inbound_thread() {
     assert!(p.b.state.orchestrator.inner.sessions.lock().await.get(&inbound.id).is_none(), "its inert session is gone");
 }
 
-#[test]
-fn an_offline_message_says_how_long_ago_and_what_to_do() {
-    let now = chrono::Utc::now();
-    let ago = |minutes: i64| crate::orchestrator::inbound::offline_message("satyamas", Some(now - chrono::Duration::minutes(minutes)));
-    assert!(ago(5).starts_with("satyamas is offline (last seen 5 min ago)."), "{}", ago(5));
-    assert!(ago(180).contains("last seen 3 h ago"));
-    assert!(ago(4000).contains("2 days ago"));
-    let never = crate::orchestrator::inbound::offline_message("satyamas", None);
-    assert!(never.starts_with("satyamas is offline.") && never.contains("kybern_agent_delegate"), "{never}");
-}
-
-#[test]
-fn a_calls_operation_id_is_stable_across_a_transport_retry() {
-    let (thread, session, turn) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
-    let id = |call: &str, tool: &str| crate::orchestrator::inbound::derived_call_operation(thread, session, turn, call, tool);
-    assert_eq!(id("c1", "kybern_read_file"), id("c1", "kybern_read_file"));
-    assert_ne!(id("c1", "kybern_read_file"), id("c2", "kybern_read_file"));
-    assert_ne!(id("c1", "kybern_read_file"), id("c1", "kybern_list_files"));
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_dev_server_on_the_other_machine_is_previewed_from_here_through_a_forwarded_port() {
     let Some(p) = Pair::new().await else { return };

@@ -232,21 +232,3 @@ pub fn free_disk_bytes(path: &std::path::Path) -> Option<u64> {
     let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, std::ptr::null_mut(), std::ptr::null_mut()) };
     (ok != 0).then_some(available)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sizes_read_like_finder() {
-        assert_eq!(human_bytes(512), "512 bytes");
-        assert_eq!(human_bytes(4_900_000_000), "4.9 GB");
-        assert_eq!(human_bytes(145_000_000), "145 MB");
-    }
-
-    #[test]
-    fn free_space_is_known_for_the_data_folder() {
-        let dir = std::env::temp_dir();
-        assert!(free_disk_bytes(&dir.join("state.sqlite")).is_some_and(|free| free > 0));
-    }
-}

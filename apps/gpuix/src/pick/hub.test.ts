@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { anchorLabel, cleanPayload } from './hub.ts'
+import { cleanPayload } from './hub.ts'
 import { PICKER_SOURCE } from './pickerScript.ts'
 import { anchorMentionPart, parseComposerChip, secretMentionPart } from '../../../../packages/kybern-client/src/userInput.ts'
 
@@ -18,12 +18,6 @@ describe('page payloads are untrusted data', () => {
     expect(cleanPayload('button')).toBeNull()
     expect(cleanPayload({ selector: 'a', box: { x: 0, y: 0, width: 0, height: 10 } })!.box).toBeUndefined()
     expect(cleanPayload({ selector: 'a', box: { x: NaN, y: 0, width: 5, height: 10 } })!.box).toBeUndefined()
-  })
-  test('anchor labels name the element', () => {
-    expect(anchorLabel({ selector: 'x', tag: 'button', text: 'Pay $48.00' })).toBe('button “Pay $48.00”')
-    expect(anchorLabel({ selector: 'x', tag: 'button', text: 'Pay', id: 'pay' })).toBe('pay')
-    expect(anchorLabel({ selector: 'main > div:nth-of-type(2)', tag: 'div' })).toBe('main > div:nth-of-type(2)')
-    expect(anchorLabel({ selector: 's', tag: 'p', text: 'a "quoted" very long sentence that goes on' })).toBe('p “a quoted very long sent…”')
   })
 })
 

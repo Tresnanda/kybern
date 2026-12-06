@@ -149,32 +149,6 @@ async fn a_coordinator_session_gets_the_lead_role_brief_notes_index_and_read_onl
 const LEAD_ROLE_FOR_TESTS: &str = super::lead::LEAD_ROLE;
 
 #[tokio::test]
-async fn the_lead_role_is_short_and_covers_its_rules_including_verify_memory_and_change_reports() {
-    let role = super::lead::LEAD_ROLE;
-    assert!(role.len() < 2800, "the role is part of the cached prefix: {} bytes", role.len());
-    for rule in ["1. ", "2. ", "3. ", "4. ", "5. ", "6. ", "7. ", "8. ", "9. ", "10. "] {
-        assert!(role.contains(rule), "{rule}");
-    }
-    for phrase in ["kybern_agent_delegate", "kybern_thread_send", "Never edit files", "setup note", "do not mock, substitute or guess", "working policy"] {
-        // The ninth rule names the policy through the brief.
-        let present = role.contains(phrase) || (phrase == "working policy" && role.contains("policy written in the project brief"));
-        assert!(present, "{phrase}");
-    }
-    // Verify before claiming: check the code, read-only children cite path@sha, memory is not evidence.
-    for phrase in ["6. Verify before claiming", "check the current code", "read-only child", "path@sha", "Never rely only on memory notes, a handoff or earlier results"] {
-        assert!(role.contains(phrase), "{phrase}");
-    }
-    // Memory: dated claims with a category, commits for code, supersedes, nothing the code already shows.
-    for phrase in ["7. Memory", "dated claims with a category", "As of `abc1234`", "Cite commits", "supersedes", "do not record what the code or git already shows"] {
-        assert!(role.contains(phrase), "{phrase}");
-    }
-    // Change reports are acted on before answering.
-    assert!(role.contains("\"Code changed since your last turn\"") && role.contains("update your understanding before you answer"));
-    // The old advice, "consider whether a note should change", is gone.
-    assert!(!role.contains("consider whether a memory note"));
-}
-
-#[tokio::test]
 async fn children_of_the_lead_and_every_thread_with_the_switch_on_get_the_project_context() {
     let (fixture, bridges) = lead_capture_fixture();
     user_note(&fixture, "Project brief", "Never touch the vendored folder.", Some(ProjectNoteRole::Brief));

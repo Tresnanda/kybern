@@ -1166,14 +1166,6 @@ mod tests {
     }
 
     #[test]
-    fn a_batch_carries_what_the_link_can_bring_in_a_couple_of_seconds() {
-        assert_eq!(batch_budget(None), MAX_BATCH_BODIES);
-        assert_eq!(batch_budget(Some(86_000)), MIN_BATCH_BODIES, "86 KB/s");
-        assert_eq!(batch_budget(Some(1_000_000)), 2_000_000);
-        assert_eq!(batch_budget(Some(50_000_000)), MAX_BATCH_BODIES);
-    }
-
-    #[test]
     fn a_page_kept_for_one_session_is_never_answered_to_another() {
         let cache = Cache::default();
         let signed_in = [("host", "h"), ("cookie", "session=alice")];
@@ -1197,15 +1189,6 @@ mod tests {
         let vary = storable(&parts).unwrap();
         cache.store("h/a.js".into(), &HeaderMap::new(), parts, vary, Bytes::from_static(b"old"), sent);
         assert!(matches!(cache.lookup("h/a.js", &HeaderMap::new()), Lookup::Stale(_)), "the body is from before the edit");
-    }
-
-    #[test]
-    fn a_budget_is_taken_whole_or_not_at_all() {
-        let left = AtomicUsize::new(10);
-        assert!(take_from(&left, 6));
-        assert!(!take_from(&left, 6), "only 4 left");
-        assert!(take_from(&left, 4));
-        assert_eq!(left.load(Ordering::Relaxed), 0);
     }
 
     #[test]

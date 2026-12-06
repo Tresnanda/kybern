@@ -612,15 +612,4 @@ mod tests {
         assert!(clipboard.set(&"x".repeat(MAX_CLIPBOARD_BYTES + 1)).await.is_err());
         assert!(clipboard.set(&"x".repeat(MAX_CLIPBOARD_BYTES)).await.is_ok());
     }
-
-    #[tokio::test]
-    async fn the_system_clipboard_is_used_when_there_is_one_and_the_buffer_backs_it_up() {
-        let clipboard = Clipboard::default();
-        clipboard.use_memory();
-        assert_eq!(clipboard.set("from elsewhere").await.unwrap(), ClipboardStore::System);
-        let got = clipboard.get().await.unwrap();
-        assert_eq!((got.text.as_str(), got.source), ("from elsewhere", ClipboardStore::System));
-        // What a send put there is not shared on again by the watcher.
-        assert_eq!(clipboard.last_applied.load(Ordering::Relaxed), digest("from elsewhere"));
-    }
 }

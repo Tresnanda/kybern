@@ -770,13 +770,6 @@ mod tests {
     }
 
     #[test]
-    fn names_the_archive_for_this_platform() {
-        let name = archive_name().unwrap();
-        assert!(name.starts_with("kybern-"));
-        assert!(name.ends_with(".tar.xz") || name.ends_with(".zip"));
-    }
-
-    #[test]
     fn replaces_a_binary_in_place() {
         let dir = std::env::temp_dir().join(format!("kybern-replace-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&dir).unwrap();

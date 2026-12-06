@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { imageFailure, loadable, onGithub, publicImageUrl, sniff } from './githubImage.ts'
+import { loadable, onGithub, publicImageUrl, sniff } from './githubImage.ts'
 
 const ATTACHMENT = 'https://github.com/user-attachments/assets/a519dc07-d427-4203-ab12-f5d66c026c71'
 
@@ -34,11 +34,4 @@ describe('githubImage', () => {
     expect(sniff(new TextEncoder().encode('<!DOCTYPE html>'))).toBeNull()
   })
 
-  test('every failure says what to do in plain words', () => {
-    for (const status of [0, -1, 401, 404, 413, 415, 500, 502]) {
-      const { reason } = imageFailure(status)
-      expect(reason.length).toBeGreaterThan(10)
-      expect(reason).not.toMatch(/HTTP|status|Error/)
-    }
-  })
 })

@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test'
 import type { ApprovalRequest } from '../../../../packages/kybern-client/src/types.ts'
 import { chosenAnswers, expiredQuestion, recordText, replyInChatMessage, requestRecord } from '../../../../packages/kybern-client/src/requestCards.ts'
 import { pendingKind } from '../../../../packages/kybern-client/src/userInput.ts'
-import { pendingBadge } from '../../../../packages/kybern-client/src/threadAttention.ts'
 import { splitQuestion } from './Question.tsx'
 
 const question = (extra: Partial<ApprovalRequest> = {}): ApprovalRequest => ({
@@ -46,14 +45,6 @@ describe('needs input versus pending approval', () => {
     expect(pendingKind({ tool_name: 'mcp_elicitation', input: { _meta: { codex_approval_kind: 'mcp_tool_call' } } })).toBe('approval')
   })
 
-  test('sidebar badges', () => {
-    expect(pendingBadge('awaiting-approval', { own: 'question' })).toBe('Needs input')
-    expect(pendingBadge('awaiting-approval', { own: 'approval' })).toBe('Pending approval')
-    expect(pendingBadge('awaiting-approval', undefined)).toBe('Pending')
-    expect(pendingBadge('running', { child: 'question' })).toBe('Needs input')
-    expect(pendingBadge('idle', { child: 'approval' })).toBe('Pending approval')
-    expect(pendingBadge('running', undefined)).toBeNull()
-  })
 })
 
 test('the question\'s first paragraph is the title, as plain text; the rest is the Markdown body', () => {

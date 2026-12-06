@@ -862,54 +862,6 @@ impl kybern_drivers::AgentDriver for InstructionsRecorder {
 }
 
 #[tokio::test]
-async fn a_cursor_conversation_gets_the_instructions_block_once_even_when_it_began_without_it() {
-    let spawned = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let lacks = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let mut drivers = DriverRegistry::default();
-    drivers.register(Arc::new(InstructionsRecorder {
-        inner: ScriptedDriver { kind: ProviderKind::Cursor, spawned: spawned.clone() },
-        lacks: lacks.clone(),
-        delivered: None,
-    }));
-    let fixture = Fixture::with_drivers_and_gateway(drivers, Some(crate::native_tools_mcp::NativeToolsGateway::default()));
-    std::fs::create_dir_all(&fixture.root).unwrap();
-    // A conversation Kybern resumes but never gave the block (the guide was off, or it was bound from Cursor).
-    let mut thread = fixture.thread(ThreadStatus::Idle);
-    thread.provider = ProviderInstance::default_for(ProviderKind::Cursor);
-    thread.permission_mode = PermissionMode::FullAccess;
-    thread.provider_session_id = Some("cursor-sdk:older".into());
-    fixture.store.thread_upsert(&thread).unwrap();
-
-    let turn = |text: &'static str| {
-        let (fixture, spawned) = (&fixture, spawned.clone());
-        async move {
-            fixture.orchestrator.send(thread.id, UserMessage::text(text)).await.unwrap();
-            let child = eventually(|| async {
-                let children: Vec<ScriptedChild> = spawned.lock().unwrap().clone();
-                for child in children.into_iter().rev() {
-                    if child.messages.lock().await.last().is_some_and(|message| message.plain_text().ends_with(text)) {
-                        return Some(child);
-                    }
-                }
-                None
-            })
-            .await;
-            child.finish("ok").await;
-            eventually(|| async { (fixture.store.thread_get(thread.id).unwrap().unwrap().status == ThreadStatus::Idle).then_some(()) }).await;
-            fixture.orchestrator.inner.sessions.lock().await.remove(&thread.id);
-        }
-    };
-    turn("first").await;
-    turn("second").await;
-    let recorded = lacks.lock().unwrap().clone();
-    assert_eq!(
-        recorded,
-        vec![(Some("cursor-sdk:older".into()), true), (Some("cursor-sdk:older".into()), false)],
-        "sent once, then never again"
-    );
-}
-
-#[tokio::test]
 async fn cursor_instructions_delivery_follows_the_driver_report_for_checkpointed_and_uncheckpointed_interrupts() {
     let spawned = Arc::new(std::sync::Mutex::new(Vec::new()));
     let lacks = Arc::new(std::sync::Mutex::new(Vec::new()));

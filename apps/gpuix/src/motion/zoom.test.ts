@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { clampAxis, EXTREME, fitView, isActual, isFit, limits, MAX_ACTUAL, panBy, percent, resolveView, stepZoom, toggleZoom, wheelFactor, zoomAt } from './zoom.ts'
+import { clampAxis, EXTREME, fitView, isActual, isFit, limits, MAX_ACTUAL, panBy, percent, resolveView, stepZoom, toggleZoom, zoomAt } from './zoom.ts'
 
 const viewport = { width: 1000, height: 700 }
 
@@ -74,14 +74,6 @@ test('a zoomed view stays inside the image edges, and an axis smaller than the v
   expect(clampAxis(-900, 1400, 1000)).toBe(-400)
 })
 
-test('zoom is clamped to the range', () => {
-  const image = { width: 3240, height: 2594 }
-  const lim = limits(image, viewport, 2)
-  const view = fitView(image, viewport, lim)
-  expect(zoomAt(view, 100, { x: 500, y: 350 }, image, viewport, lim).z).toBe(lim.max)
-  expect(zoomAt(view, 0.0001, { x: 500, y: 350 }, image, viewport, lim).z).toBe(lim.min)
-})
-
 test('steps land exactly on 100% and on fit when they would cross them', () => {
   const lim = limits({ width: 3240, height: 2594 }, viewport, 2)
   // fit is 0.27, actual 0.5: one step from fit is 0.3375, a second 0.42, a third crosses 0.5.
@@ -124,11 +116,3 @@ test('a fitted view follows a window resize; a free one keeps its zoom and re-cl
   expect(resolveView({ z: 0.5, x: -99999, y: -99999 }, image, small, limSmall)).toMatchObject({ x: 600 - 1620, y: 400 - 1297 })
 })
 
-test('wheel zoom: scrolling one way zooms in, the other out, in bounded steps', () => {
-  // GPUI's deltaY is positive toward the top (the wheel rolled up): that zooms in.
-  expect(wheelFactor(10, true)).toBeGreaterThan(1)
-  expect(wheelFactor(-10, true)).toBeLessThan(1)
-  expect(wheelFactor(10000, true)).toBe(2)
-  expect(wheelFactor(-10000, true)).toBe(0.5)
-  expect(wheelFactor(1, false)).toBeGreaterThan(wheelFactor(1, true))
-})

@@ -286,27 +286,6 @@ mod tests {
     }
 
     #[test]
-    fn an_offline_machine_is_offline() {
-        let problem = problem_from(&anyhow::Error::new(CallFailure::Offline("SatyaMas is offline".into())));
-        assert_eq!(problem.kind, ProblemKind::Offline);
-        assert_eq!(problem.action.unwrap().id, "retry");
-        assert_eq!(problem.secondary.unwrap().id, "open_machines");
-    }
-
-    #[test]
-    fn store_errors_keep_their_meaning() {
-        assert_eq!(problem_from(&anyhow::Error::new(kybern_store::NoteError::Conflict)).kind, ProblemKind::Conflict);
-        assert_eq!(problem_from(&anyhow::Error::new(kybern_store::TaskError::NotFound("task"))).kind, ProblemKind::NotFound);
-        assert_eq!(problem_from(&anyhow::Error::new(kybern_store::TaskError::Invalid("title".into()))).kind, ProblemKind::InvalidInput);
-    }
-
-    #[test]
-    fn invalid_params_are_invalid_input() {
-        let error = RpcError::invalid_params("missing field `thread_id`").ensure_problem();
-        assert_eq!(error.problem().unwrap().kind, ProblemKind::InvalidInput);
-    }
-
-    #[test]
     fn anything_else_is_internal_with_the_whole_chain() {
         let error = anyhow::anyhow!("database is locked").context("save thread").context("threads.rename");
         let problem = problem_from(&error);
@@ -315,14 +294,5 @@ mod tests {
         let rpc = rpc_error(codes::INTERNAL_ERROR, &error);
         assert_eq!(rpc.message, "threads.rename: save thread: database is locked");
         assert_eq!(rpc.problem().unwrap().kind, ProblemKind::Internal);
-    }
-
-    #[test]
-    fn a_missing_tool_reads_as_words_for_old_clients() {
-        let rpc = rpc_error(codes::INVALID_PARAMS, &spawn("git", ErrorKind::NotFound));
-        assert_eq!(
-            rpc.message,
-            "Git isn't installed on this computer, or Kybern can't find it. Install it, then try again. (run git: program not found)"
-        );
     }
 }

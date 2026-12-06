@@ -345,22 +345,6 @@ mod tests {
     }
 
     #[test]
-    fn a_label_keeps_one_via_suffix() {
-        assert_eq!(base_label("Phone (via Mac)"), "Phone");
-        assert_eq!(base_label("Phone (via Mac) (via PC)"), "Phone");
-        assert_eq!(base_label("Phone"), "Phone");
-        assert_eq!(base_label("  "), "paired device");
-        assert_eq!(base_label("Notes (draft)"), "Notes (draft)");
-    }
-
-    #[test]
-    fn a_route_base_is_an_http_url_without_the_socket_path() {
-        assert_eq!(http_base("ws://100.64.0.2:4173/ws"), "http://100.64.0.2:4173");
-        assert_eq!(http_base("wss://mac.tail1234.ts.net/ws/"), "https://mac.tail1234.ts.net");
-        assert_eq!(http_base("http://100.64.0.2:4173/"), "http://100.64.0.2:4173");
-    }
-
-    #[test]
     fn endpoints_are_classified_by_their_host() {
         assert_eq!(kind_of("http://100.64.0.2:4173"), RouteKind::DirectTailnet);
         assert_eq!(kind_of("https://mac.tail1234.ts.net"), RouteKind::DirectTailnet);

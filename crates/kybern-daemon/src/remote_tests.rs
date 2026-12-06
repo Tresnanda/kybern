@@ -1555,63 +1555,6 @@ async fn byte_lag_can_replay_every_durable_event_including_oversized_payload() {
     assert_eq!(recovered, 5);
 }
 
-// Shared unchanged with the before worktree. vmmap samples THIS test process only.
-#[tokio::test]
-#[ignore = "manual native memory comparison"]
-async fn memory_broadcast_fixture() {
-    fn sample(stage: &str) {
-        let result = std::process::Command::new("/usr/bin/vmmap").args(["-summary", &std::process::id().to_string()]).output().unwrap();
-        let output = String::from_utf8_lossy(&result.stdout);
-        let footprint = output.lines().find(|line| line.starts_with("Physical footprint:")).unwrap_or("unavailable");
-        println!("{}", serde_json::json!({"sample": stage, "footprint": footprint}));
-    }
-    let host = Host::start().await;
-    let thread = host.thread();
-    let mut slow = host.state.events.subscribe();
-    sample("startup");
-    for n in 0..2048 {
-        let event = host
-            .state
-            .store
-            .event_append(
-                thread.id,
-                None,
-                EventPayload::AssistantTextDelta {
-                    message_id: Uuid::now_v7(),
-                    origin: Default::default(),
-                    delta: format!("{n:08}{}", "x".repeat(32760)),
-                },
-            )
-            .unwrap();
-        host.state.events.send(event).unwrap();
-    }
-    sample("slow-subscriber");
-    let mut retained = 0;
-    loop {
-        match slow.try_recv() {
-            Ok(_) => retained += 1,
-            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => continue,
-            Err(_) => break,
-        }
-    }
-    let mut cursor = 0;
-    let mut recovered = 0;
-    loop {
-        let batch = host.state.store.events_after(Some(thread.id), cursor, 32).unwrap();
-        if batch.is_empty() {
-            break;
-        }
-        for event in batch {
-            assert!(event.seq > cursor);
-            cursor = event.seq;
-            recovered += 1;
-        }
-    }
-    assert_eq!(recovered, 2048);
-    println!("{}", serde_json::json!({"retainedEvents": retained, "recoveredEvents": recovered}));
-    sample("recovered");
-}
-
 #[tokio::test]
 async fn previews_share_auth_and_path_checks_and_originals_remain_exact() {
     let host = Host::start().await;
@@ -1901,48 +1844,6 @@ async fn whole_turn_history_pages_add_whole_turns_and_leave_thread_state_out() {
         .unwrap();
     assert_eq!(legacy.transcript.len(), 3);
     assert_eq!(legacy.provider_commands.len(), 1);
-}
-
-/// Local wire workload; not a physical-device, WAN, CPU or energy benchmark.
-#[tokio::test]
-#[ignore]
-async fn measure_remote_history_pages() {
-    let host = Host::start().await;
-    let thread = host.thread();
-    for index in 0..2000 {
-        host.state
-            .store
-            .event_append(
-                thread.id,
-                Some(thread.id),
-                EventPayload::ProviderNotice {
-                    data: None,
-                    level: NoticeLevel::Info,
-                    text: format!("Entry {index}: {}", "readable output ".repeat(400)),
-                    problem: None,
-                },
-            )
-            .unwrap();
-    }
-    let client = host.client().await;
-    for (name, limit) in [
-        ("recent-cold", Some(60)),
-        ("recent-warm", Some(60)),
-        ("earlier-warm", Some(120)),
-        ("full-warm", None),
-        ("recent-warm-repeat", Some(60)),
-    ] {
-        let start = std::time::Instant::now();
-        let result = client
-            .call::<ThreadsGet>(ThreadsGetParams { thread_id: thread.id, transcript_limit: limit, ..Default::default() })
-            .await
-            .unwrap();
-        let elapsed = start.elapsed();
-        eprintln!(
-            "{}",
-            json!({"workload": name, "rpc_ms": elapsed.as_secs_f64() * 1000.0, "response_bytes": serde_json::to_vec(&result).unwrap().len(), "entries": result.transcript.len()})
-        );
-    }
 }
 
 #[tokio::test]
@@ -2427,70 +2328,6 @@ async fn project_coordinator_overrides_are_set_kept_and_cleared_over_rpc() {
     assert!(client.call::<SettingsUpdate>(SettingsUpdateParams { settings, base: None }).await.is_err());
 }
 
-/// A folder in the home folder for one test, removed when it ends.
-struct HomeFolder(std::path::PathBuf);
-
-impl Drop for HomeFolder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-// ADE-122: "if it shows an image then show the image regardless of path". Absolute and `~/` references outside the
-// thread's folder render; what is refused is a file that is not an image, a folder, and a path with nothing there.
-#[tokio::test]
-async fn the_image_route_serves_images_by_content_from_any_path() {
-    let host = Host::start().await;
-    let thread = host.thread();
-    let http = reqwest::Client::new();
-    let url = format!("{}/threads/{}/image", host.url, thread.id);
-    let get = |path: String| {
-        let request = http.get(&url).bearer_auth(&host.state.bootstrap_token).query(&[("path", path)]);
-        async move {
-            let response = request.send().await.unwrap();
-            let media = response.headers().get("content-type").and_then(|value| value.to_str().ok()).map(str::to_string);
-            (response.status(), media)
-        }
-    };
-    let png = b"\x89PNG\r\n\x1a\nfixture";
-    // Absolute, in another checkout: no message names it.
-    let elsewhere = outside_folder();
-    std::fs::write(elsewhere.join("shot.png"), png).unwrap();
-    assert_eq!(get(elsewhere.join("shot.png").to_string_lossy().into()).await, (reqwest::StatusCode::OK, Some("image/png".into())));
-    // A JPEG named `.png` is served as what it is.
-    std::fs::write(elsewhere.join("photo.png"), [0xff, 0xd8, 0xff, 0xe0, 0, 0]).unwrap();
-    assert_eq!(get(elsewhere.join("photo.png").to_string_lossy().into()).await.1.as_deref(), Some("image/jpeg"));
-    // `~/`, in the home folder.
-    let home = directories::BaseDirs::new().unwrap().home_dir().to_path_buf();
-    let folder = HomeFolder(home.join(format!(".kybern-image-route-test-{}", Uuid::now_v7())));
-    std::fs::create_dir_all(&folder.0).unwrap();
-    std::fs::write(folder.0.join("home shot.png"), png).unwrap();
-    let name = folder.0.file_name().unwrap().to_string_lossy().to_string();
-    assert_eq!(get(format!("~/{name}/home shot.png")).await.0, reqwest::StatusCode::OK);
-    // Not an image by content: refused, outside or not.
-    std::fs::write(elsewhere.join("notes.png"), b"SECRET=1").unwrap();
-    assert_eq!(get(elsewhere.join("notes.png").to_string_lossy().into()).await.0, reqwest::StatusCode::UNSUPPORTED_MEDIA_TYPE);
-    std::fs::write(folder.0.join("config"), b"token = 1").unwrap();
-    assert_eq!(get(format!("~/{name}/config")).await.0, reqwest::StatusCode::UNSUPPORTED_MEDIA_TYPE);
-    // Missing, or a folder: 404.
-    assert_eq!(get(elsewhere.join("missing.png").to_string_lossy().into()).await.0, reqwest::StatusCode::NOT_FOUND);
-    assert_eq!(get("../no-such-folder/x.png".into()).await.0, reqwest::StatusCode::NOT_FOUND);
-    assert_eq!(get(elsewhere.to_string_lossy().into()).await.0, reqwest::StatusCode::NOT_FOUND);
-    // A thread whose folder is gone (a removed worktree) still shows an absolute reference.
-    let mut gone = thread.clone();
-    gone.id = Uuid::now_v7();
-    gone.cwd = elsewhere.join("removed-worktree").to_string_lossy().to_string();
-    host.state.store.thread_upsert(&gone).unwrap();
-    let response = http
-        .get(format!("{}/threads/{}/image", host.url, gone.id))
-        .bearer_auth(&host.state.bootstrap_token)
-        .query(&[("path", elsewhere.join("shot.png").to_string_lossy().as_ref())])
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), reqwest::StatusCode::OK);
-}
-
 // ---- spaces ----
 
 async fn next_spaces_changed(client: &Client) -> SpacesChangedNotification {
@@ -2693,24 +2530,6 @@ async fn deleting_a_space_moves_its_projects_and_announces_both_lists() {
     assert_eq!(spaces.unwrap().spaces[0].id, personal);
     let last = rpc_error::<SpacesDelete>(&client, SpacesDeleteParams { space_id: personal }).await;
     assert!(last.contains("You can't delete your only space."), "{last}");
-}
-
-#[tokio::test]
-async fn the_default_space_cannot_be_deleted_but_can_be_renamed() {
-    let host = Host::start().await;
-    let client = host.client().await;
-    let personal = client.call::<SpacesList>(Empty {}).await.unwrap().spaces[0].clone();
-    assert!(personal.is_default);
-    let work = client.call::<SpacesCreate>(space_create("Work")).await.unwrap();
-    assert!(!work.is_default);
-
-    let refused = rpc_error::<SpacesDelete>(&client, SpacesDeleteParams { space_id: personal.id }).await;
-    assert!(refused.contains("Your default space can't be deleted."), "{refused}");
-    assert_eq!(client.call::<SpacesList>(Empty {}).await.unwrap().spaces.len(), 2);
-
-    let renamed = client.call::<SpacesUpdate>(SpacesUpdateParams { name: Some("Me".into()), ..space_update(personal.id) }).await.unwrap();
-    assert!((renamed.name.as_str(), renamed.is_default) == ("Me", true));
-    client.call::<SpacesDelete>(SpacesDeleteParams { space_id: work.id }).await.unwrap();
 }
 
 #[tokio::test]

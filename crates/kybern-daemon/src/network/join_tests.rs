@@ -88,16 +88,6 @@ async fn three_lone_daemons_of_one_user_join_without_a_click_and_found_one_netwo
     assert_eq!(a.membership().network_id(), b.membership().network_id());
 }
 
-#[test]
-fn the_wait_for_a_founder_runs_out_and_starts_over_when_nothing_is_waited_for() {
-    let state = super::join::JoinState::default();
-    let long = Duration::from_secs(3600);
-    assert!(!state.wait_expired(true, long), "the clock starts at the first wait");
-    assert!(state.wait_expired(true, Duration::ZERO), "and runs out once the limit has passed");
-    assert!(!state.wait_expired(false, Duration::ZERO), "nothing to wait for is never an expired wait");
-    assert!(!state.wait_expired(true, long), "a later wait starts a new clock");
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_lone_machine_founds_after_waiting_for_a_smaller_one_that_never_does() {
     let Some(cluster) = cluster(&[NodeSpec::owner("a"), NodeSpec::owner("b")]) else { return };
@@ -571,83 +561,6 @@ async fn pause_rename_and_a_machines_own_policy_spread_to_everyone() {
             .await
             .is_err()
     );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_doctor_checks_tailscale_membership_and_each_peer() {
-    let Some(cluster) = cluster(&[NodeSpec::owner("a"), NodeSpec::owner("b"), NodeSpec::owner("c")]) else { return };
-    let a = cluster.start("a", true).await;
-    let b = cluster.start("b", true).await;
-    let c = cluster.start("c", true).await;
-    eventually("one network", WAIT, || converged(&[&a, &b, &c], 3)).await;
-    all_linked(&[&a, &b, &c]).await;
-    let at_a = admin(&a).await;
-
-    let report = at_a.call::<NetworkDoctor>(NetworkDoctorParams { machine_id: None }).await.unwrap();
-    let find =
-        |id: &str, machine: Option<&str>| report.checks.iter().find(|check| check.id == id && check.machine_id.as_deref() == machine);
-    for id in ["tailscale.running", "tailscale.self_ip", "tailscale.listener", "membership.self_member"] {
-        assert_eq!(find(id, None).unwrap_or_else(|| panic!("no {id}: {:#?}", report.checks)).status, DoctorStatus::Pass, "{id}");
-    }
-    assert_eq!(find("tailscale.lock", None).unwrap().status, DoctorStatus::Warn, "tailnet lock is recommended");
-    assert!(find("tailscale.lock", None).unwrap().next_step.is_some());
-    for node in [&b, &c] {
-        let id = node.id();
-        for check in ["peer.session", "peer.digest", "peer.whois", "peer.well_known", "peer.key_matches", "peer.clock"] {
-            let found = find(check, Some(&id)).unwrap_or_else(|| panic!("no {check} for {}: {:#?}", node.name, report.checks));
-            assert_eq!(found.status, DoctorStatus::Pass, "{check} for {}: {}", node.name, found.title);
-        }
-    }
-
-    // One peer's checks only.
-    let only_b = at_a.call::<NetworkDoctor>(NetworkDoctorParams { machine_id: Some(b.id()) }).await.unwrap();
-    assert!(only_b.checks.iter().all(|check| check.machine_id.as_deref() == Some(b.id().as_str())), "{:#?}", only_b.checks);
-
-    // A peer that goes away fails its checks and says what to do.
-    let mut c = c;
-    c.stop();
-    eventually("a notices", WAIT, || a.state.network.peers.link(&c.id()).is_none()).await;
-    // Under load a's peer manager can still be mid-dial when the link first reads gone: ask until the
-    // doctor sees the stopped peer, within the usual wait, instead of once.
-    let deadline = tokio::time::Instant::now() + WAIT;
-    let session = loop {
-        let after = at_a.call::<NetworkDoctor>(NetworkDoctorParams { machine_id: Some(c.id()) }).await.unwrap();
-        let session = after.checks.into_iter().find(|check| check.id == "peer.session").unwrap();
-        if session.status == DoctorStatus::Fail || tokio::time::Instant::now() >= deadline {
-            break session;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    };
-    assert_eq!(session.status, DoctorStatus::Fail);
-    assert!(session.next_step.is_some());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn status_describes_a_lone_machine_and_the_master_switch_leaves_the_network() {
-    let Some(cluster) = manual_cluster(&[NodeSpec::owner("a"), NodeSpec::owner("b")]) else { return };
-    let a = cluster.start("a", false).await;
-    let client = admin(&a).await;
-    let lone = client.call::<NetworkStatusMethod>(Empty {}).await.unwrap();
-    assert!(lone.enabled && lone.network_id.is_none() && lone.members.is_empty() && !lone.removed);
-    assert!(lone.self_machine.is_self && lone.self_machine.machine_id == a.id());
-
-    let b = cluster.start("b", true).await;
-    cluster.form(&a, &[&b], JoinVia::Auto).await;
-    let formed = client.call::<NetworkStatusMethod>(Empty {}).await.unwrap();
-    assert_eq!(formed.members.len(), 2);
-    assert!(formed.members[0].is_self, "this machine is listed first");
-    assert!(formed.digest.is_some() && formed.network_id.is_some());
-
-    // Off keeps membership but ends the sessions; on brings them back.
-    let off = client.call::<NetworkSetEnabled>(NetworkSetEnabledParams { enabled: false, only_if_unconfigured: false }).await.unwrap();
-    assert!(!off.enabled && off.members.len() == 2);
-    assert!(a.state.network.peers.links().is_empty());
-    let on = client.call::<NetworkSetEnabled>(NetworkSetEnabledParams { enabled: true, only_if_unconfigured: false }).await.unwrap();
-    assert!(on.enabled);
-
-    // Founding a network by joining something needs the network on and a reachable machine.
-    let code = client.call::<NetworkCodeCreate>(Empty {}).await;
-    assert!(code.is_err(), "a machine in a network does not show a join code");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

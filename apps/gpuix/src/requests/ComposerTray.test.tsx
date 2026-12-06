@@ -65,20 +65,6 @@ const working = { id: 'w1', title: 'Measure the tray', project_id: 'p', provider
   expect(h.transformAbove(stop).animate.opacity).toBe(0)
 })
 
-test('each kind of row gets its own section, labelled only when it has rows, in a fixed order', () => {
-  const h = harness()
-  const task = { id: 't1', thread_id: 'parent', origin_turn_id: 'turn', started_seq: 1, updated_seq: 1, kind: 'process', status: 'running', title: 'bun test', backgrounded: true, stats: {}, capabilities: { stop: true }, started_at: at, updated_at: at } as never
-  const queued = { id: 'q1', thread_id: 'parent', message: { parts: [{ type: 'text', text: 'Also check light mode' }] } } as never
-  h.render(<ThemeProvider><ComposerTray data={{ threadId: 'parent', subagents: [working], tasks: [task], helpers: [], queued: [queued] }} /></ThemeProvider>)
-  const labels = h.testIds().filter(id => id.startsWith('composer-tray-label-'))
-  expect(labels).toEqual(['composer-tray-label-subagents', 'composer-tray-label-tasks', 'composer-tray-label-queued'])
-  // Subagent rows come right after their label, tasks and queued rows after theirs.
-  const ids = h.testIds()
-  expect(ids.indexOf('subagent-open-w1')).toBeGreaterThan(ids.indexOf('composer-tray-label-subagents'))
-  expect(ids.indexOf('subagent-open-w1')).toBeLessThan(ids.indexOf('composer-tray-label-tasks'))
-  expect(ids.indexOf('queued-q1')).toBeGreaterThan(ids.indexOf('composer-tray-label-queued'))
-})
-
 test('a scrolling tray ends halfway down the row nearest seven and a half rows', () => {
   const label = (key: string, height: number) => ({ key: `label-${key}`, height })
   const rows = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ key: `r${from + i}`, height: 28 }))
@@ -89,14 +75,6 @@ test('a scrolling tray ends halfway down the row nearest seven and a half rows',
 })
 
 const task = (id: string, extra: Record<string, unknown> = {}) => ({ id, thread_id: 'parent', origin_turn_id: 'turn', started_seq: 1, updated_seq: 1, kind: 'process', status: 'running', title: 'sleep 600', backgrounded: true, stats: {}, capabilities: { stop: true }, started_at: at, updated_at: at, ...extra }) as never
-
-test('a background task the harness can stop gets a stop action named for it; one it cannot stop gets none', () => {
-  const h = harness()
-  h.render(<ThemeProvider><ComposerTray data={{ threadId: 'parent', subagents: [], tasks: [task('t1'), task('t2', { capabilities: { stop: false } })], helpers: [], queued: [] }} /></ThemeProvider>)
-  const ids = h.testIds()
-  expect(ids).toContain('runtime-task-stop-t1')
-  expect(ids).not.toContain('runtime-task-stop-t2')
-})
 
 ;(PATCHED_NATIVE ? test : test.skip)('a stopping task keeps its busy stop action showing without hover', () => {
   const h = harness()

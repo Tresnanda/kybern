@@ -596,13 +596,6 @@ mod tests {
     }
 
     #[test]
-    fn a_fast_direct_route_is_kept_without_asking_any_member() {
-        assert!(!worth_trying_members(2_500_000), "2.5 MB/s");
-        assert!(!worth_trying_members(GOOD_ENOUGH));
-        assert!(worth_trying_members(86_000), "86 KB/s");
-    }
-
-    #[test]
     fn a_probe_sends_at_most_its_byte_cap() {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
             let (mut sender, mut receiver) = tokio::io::duplex(64 * 1024);

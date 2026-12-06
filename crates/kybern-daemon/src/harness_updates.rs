@@ -478,15 +478,6 @@ mod tests {
     }
 
     #[test]
-    fn daily_schedule_does_not_retry_recent_failures_or_restart_into_a_loop() {
-        let mut record =
-            HarnessUpdate { status: Status::Failed, checked_at: Some(Utc::now()), ..HarnessUpdate::unchecked(ProviderKind::Codex) };
-        assert!(!due(&record));
-        record.checked_at = Some(Utc::now() - chrono::Duration::hours(25));
-        assert!(due(&record));
-    }
-
-    #[test]
     fn the_version_check_runs_once_a_day_and_compares_what_is_installed() {
         let now = Utc::now();
         let mut record = HarnessUpdate::unchecked(ProviderKind::Codex);

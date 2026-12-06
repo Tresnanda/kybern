@@ -21,13 +21,6 @@ test('picks the desktop material per OS, build and addon', () => {
   expect(windowsBuild('6.8.0-generic')).toBe(0)
 })
 
-test('maps the backing to the window background each OS takes', () => {
-  const opaque = { mode: 'opaque', radius: 0 } as const, auto = { mode: 'blurred', radius: 0 } as const, custom = { mode: 'transparent', radius: 30 } as const
-  expect([opaque, auto, custom].map(b => nativeBackground(b, 'vibrancy'))).toEqual(['opaque', 'blurred', 'transparent'])
-  expect([opaque, auto, custom].map(b => nativeBackground(b, 'dwm'))).toEqual(['opaque', 'mica', 'acrylic'])
-  expect([opaque, auto, custom].map(b => nativeBackground(b, 'none'))).toEqual(['opaque', 'opaque', 'opaque'])
-})
-
 test('an opaque window puts the frame coat on the Solid frame colour; the other regions keep their coats', () => {
   for (const variant of ['dark', 'light'] as const) for (const scope of ['sidebar', 'window'] as const) {
     const glass = materialFor(variant, scope, 90, scope === 'window' ? 90 : 100, null)
@@ -50,25 +43,3 @@ test('Linux selects blur from capabilities and refuses alpha without composition
   expect(nativeBackground(custom, 'linux-transparent')).toBe('transparent')
 })
 
-test('Linux defaults preserve readability on a sharp desktop', async () => {
-  const { defaultVariantMaterial, normalizeVariantMaterial } = await import('./translucency.ts')
-  for (const desktop of ['linux-transparent', 'none'] as const) {
-    const m = defaultVariantMaterial('linux', desktop)
-    expect(m.material).toBe('solid')
-    expect(m.sidebarOpacity).toBe(97)
-    expect(m.surfaceOpacity).toBe(95)
-  }
-  expect(defaultVariantMaterial('linux', 'linux-blur').material).toBe('translucent')
-  expect(normalizeVariantMaterial({ surfaceOpacity: null }).surfaceOpacity).toBeNull()
-})
-
-test('Linux hides blur strength for every compositor; macOS keeps it', async () => {
-  const { supportsBlurStrength, windowMaterialDescription } = await import('./desktopMaterial.ts')
-  for (const material of ['vibrancy', 'dwm', 'none', 'linux-blur', 'linux-transparent'] as const) expect(supportsBlurStrength('linux', material)).toBe(false)
-  expect(supportsBlurStrength('darwin', 'vibrancy')).toBe(true)
-  expect(supportsBlurStrength('win32', 'dwm')).toBe(false)
-  const gnome = desktopMaterialFor('linux', '', [], undefined, true, { translucent: true, blur: false })
-  expect(windowMaterialDescription(gnome, 'GNOME')).toBe("This desktop can't blur, so the background shows through sharply. You can try the Blur my Shell extension.")
-  expect(windowMaterialDescription(gnome, 'ubuntu:GNOME')).toContain('Blur my Shell')
-  expect(windowMaterialDescription(gnome, 'Hyprland')).not.toContain('Blur my Shell')
-})

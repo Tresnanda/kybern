@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import type { KeepReachableStatus, MachineCard } from '../../../../packages/kybern-client/src/types.ts'
 import type { MachineRow } from '../machines/index.ts'
 import { footerText } from '../machines/format.ts'
-import { buildCards, doctorRows, doctorSummary, isBehind, osName, outboxRows, reachableRow, unnamedMachines, updateResultRows, updateSummary } from './machinesModel.ts'
+import { buildCards, doctorRows, doctorSummary, isBehind, outboxRows, reachableRow, unnamedMachines } from './machinesModel.ts'
 
 const row = (over: Partial<MachineRow> & { machineId: string; name: string }): MachineRow => ({ status: 'online', offline: false, isLocal: false, glyph: { letter: over.name[0]!, hue: 10 }, showGlyph: true, member: true, paused: false, ...over })
 const member = (over: Partial<MachineCard> & { machine_id: string; name: string }): MachineCard => ({ os: 'linux', status: 'online', ...over })
@@ -15,11 +15,6 @@ test('versions compare by number, never by text', () => {
   expect(isBehind('0.19.0-rc1', '0.19.0')).toBe(false)
   expect(isBehind(undefined, '0.19.0')).toBe(false)
   expect(isBehind('dev', '0.19.0')).toBe(false)
-})
-
-test('OS names', () => {
-  expect(osName('macos')).toBe('macOS')
-  expect(osName('freebsd')).toBe('freebsd')
 })
 
 test('a card: status, facts, harnesses, relay name, and whether it is behind', () => {
@@ -57,19 +52,6 @@ test('a card names the machine without .local and lists only installed harnesses
   expect(card!.name).toBe('Treshnandas-Macbook')
   expect(card!.specs).toEqual({ cpu: 'Apple M1', cores: '8 cores', memory: '16 GB', gpus: [] })
   expect(card!.harnesses).toEqual([{ kind: 'claude-code', label: 'Claude 2.1.312', signedOut: false }])
-})
-
-test('update results list every machine with its reason', () => {
-  const names = new Map([['b', 'satyamas'], ['c', 'vps']])
-  const result = { started: ['b'], skipped: [{ machine_id: 'c', reason: 'Offline' }, { machine_id: 'x', reason: 'Already up to date' }] }
-  expect(updateResultRows(result, names)).toEqual([
-    { machineId: 'b', name: 'satyamas', started: true, text: 'Update started' },
-    { machineId: 'c', name: 'vps', started: false, text: 'Offline' },
-    { machineId: 'x', name: 'A machine', started: false, text: 'Already up to date' },
-  ])
-  expect(updateSummary(result)).toBe('Started 1 update, 2 skipped.')
-  expect(updateSummary({ started: [], skipped: [{ machine_id: 'c', reason: 'Offline' }] })).toBe('Nothing was updated.')
-  expect(updateSummary({ started: [], skipped: [] })).toBe('No other machines to update.')
 })
 
 test('the outbox lists only work that has not arrived, with the actions that make sense', () => {

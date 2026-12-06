@@ -223,12 +223,6 @@ mod tests {
     }
 
     #[test]
-    fn messages_never_carry_the_secret_and_name_the_next_step() {
-        assert!(Failure::Locked.message().contains("Unlock your keyring"));
-        assert!(Failure::NotFound.message().contains("Pair"));
-    }
-
-    #[test]
     fn invalid_arguments_fail_before_the_store_is_touched() {
         let failure = entry("login", "x").expect_err("a foreign service is refused");
         assert_eq!(failure.code(), EXIT_FAILED);

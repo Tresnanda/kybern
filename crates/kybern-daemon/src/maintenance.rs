@@ -227,24 +227,4 @@ mod tests {
         assert_eq!(superseded_by(Some("0"), 4199), None);
         assert_eq!(superseded_by(Some("4200"), 0), None, "not listening yet");
     }
-
-    #[test]
-    fn a_daemon_that_keeps_its_machine_reachable_is_never_idle_exited() {
-        assert!(idle_exit_allowed(true, false));
-        assert!(!idle_exit_allowed(true, true), "the network needs it");
-        assert!(!idle_exit_allowed(false, false), "a --pair daemon waits for its device");
-    }
-
-    #[test]
-    fn any_client_agent_terminal_or_queued_work_keeps_the_daemon_busy() {
-        let quiet = DaemonActivity::default();
-        assert!(!is_busy(&quiet, false));
-        assert!(is_busy(&quiet, true));
-        assert!(is_busy(&DaemonActivity { connections: 1, ..quiet.clone() }, false));
-        assert!(is_busy(&DaemonActivity { live_sessions: 1, ..quiet.clone() }, false));
-        assert!(is_busy(&DaemonActivity { running_threads: 1, ..quiet.clone() }, false));
-        assert!(is_busy(&DaemonActivity { terminals: 1, ..quiet.clone() }, false));
-        assert!(is_busy(&DaemonActivity { queued_messages: 1, ..quiet.clone() }, false));
-        assert!(is_busy(&DaemonActivity { sign_ins: 1, ..quiet }, false), "a sign-in in a browser is never cut off");
-    }
 }

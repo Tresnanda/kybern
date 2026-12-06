@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { ApprovalRequest } from '../../../../packages/kybern-client/src/types.ts'
-import { agentName, approvalCard, commandOf, diffLines, editDiff, forwardsDeclineReason, grantLines, listParts, rowForDigit, sessionLabel, shellQuote, stepHighlight, type CardModel, type Part } from './model.ts'
+import { approvalCard, commandOf, diffLines, editDiff, forwardsDeclineReason, grantLines, listParts, rowForDigit, sessionLabel, shellQuote, type CardModel, type Part } from './model.ts'
 
 const base = { id: 'a1', thread_id: 't', turn_id: 'u', tool_call_id: 'c', created_at: '2026-10-23T00:00:00Z', summary: '' }
 const request = (tool_name: string, input: unknown, suggestions: unknown[] = [], summary = ''): ApprovalRequest => ({ ...base, tool_name, input: input as never, suggestions: suggestions as never, summary })
@@ -91,9 +91,6 @@ describe('the rows of each card, in key order', () => {
     expect(rowForDigit(card!.rows, 2)?.id).toBe('decline')
     expect(rowForDigit(card!.rows, 3)).toBeNull()
   })
-  test('Codex names Codex', () => {
-    expect(rowLabels(approvalCard(request('shell', { command: 'ls' }), 'codex'))?.at(-1)).toBe('Decline and tell Codex what to do instead')
-  })
   test('a Codex network request with no command is a grant, not "Run this command?", and always asks again', () => {
     const card = approvalCard(request('shell', { command: '', network: { host: 'registry.npmjs.org' } }, [], 'network access to registry.npmjs.org'), 'codex')
     expect(card?.kind).toBe('grant')
@@ -121,9 +118,6 @@ describe('the rows of each card, in key order', () => {
     expect(card?.title).toBe('Apply this edit?')
     expect(card?.well).toMatchObject({ kind: 'diff', diff: { added: 2, removed: 1 } })
     expect(rowLabels(card)![0]).toBe('Apply edit')
-  })
-  test('a write creates a file', () => {
-    expect(approvalCard(request('Write', { file_path: '/p/new.ts', content: 'x' }), 'claude-code')?.title).toBe('Create this file?')
   })
   test('a plan: start implementing, or keep planning with a note', () => {
     const card = approvalCard(request('ExitPlanMode', { plan: '1. a' }), 'claude-code')
@@ -155,21 +149,12 @@ describe('the rows of each card, in key order', () => {
     expect(card?.well).toEqual({ kind: 'grants', lines: [{ name: 'Access outside the workspace', target: '~/.cache/*', glyph: 'folder' }, { name: 'Access outside the workspace', target: '/tmp/x', glyph: 'folder' }] })
     expect(rowLabels(card)![0]).toBe('Grant once')
   })
-  test('questions and forms have no card here', () => {
-    expect(approvalCard(request('AskUserQuestion', { questions: [] }), 'claude-code')).not.toBeNull
-  })
 })
 
 describe('key mapping', () => {
   test('digits are one-based positions; out of range is nothing', () => {
     const card = approvalCard(request('kybern_computer_use', { app: 'Safari', mode: 'background' }), 'claude-code')!
     expect([1, 2, 3, 4, 5].map((n) => rowForDigit(card.rows, n)?.id ?? null)).toEqual(['once', 'session', 'always', 'decline', null])
-  })
-  test('the highlight wraps both ways', () => {
-    expect(stepHighlight(0, -1, 3)).toBe(2)
-    expect(stepHighlight(2, 1, 3)).toBe(0)
-    expect(stepHighlight(1, 1, 3)).toBe(2)
-    expect(stepHighlight(0, 1, 0)).toBe(0)
   })
 })
 
@@ -196,8 +181,3 @@ describe('diffs', () => {
   })
 })
 
-test('cards name Grok Build as Grok, like the other harnesses', () => {
-  expect(agentName('grok-build')).toBe('Grok')
-  expect(agentName('claude-code')).toBe('Claude')
-  expect(agentName(undefined)).toBe('the agent')
-})

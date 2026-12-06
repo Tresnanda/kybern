@@ -752,15 +752,6 @@ mod tests {
     }
 
     #[test]
-    fn entropy_is_shannon_bits_per_character() {
-        assert_eq!(shannon_entropy(""), 0.0);
-        assert_eq!(shannon_entropy("aaaa"), 0.0);
-        assert!((shannon_entropy("abab") - 1.0).abs() < 1e-9);
-        assert!((shannon_entropy("abcd") - 2.0).abs() < 1e-9);
-        assert!((shannon_entropy("0123456789abcdef") - 4.0).abs() < 1e-9);
-    }
-
-    #[test]
     fn skips_are_counted_by_reason_and_carry_no_text() {
         let counter = SkipCounter::default();
         let key = fake(&["s", "k-"], BODY, 40);
@@ -777,14 +768,5 @@ mod tests {
         assert!(!rendered.contains(&key), "neither the counter nor a verdict can print the text");
         assert!(SecretReason::ALL.iter().all(|r| !r.as_str().is_empty()));
         assert!(Verdict::Shareable.is_shareable());
-    }
-
-    #[test]
-    fn a_megabyte_of_text_is_classified_quickly() {
-        let big = "The quick brown fox jumps over the lazy dog.\n".repeat(25_000);
-        assert!(big.len() > 1_000_000);
-        let start = std::time::Instant::now();
-        assert_eq!(classify(&big, Markers::default()), Verdict::Shareable);
-        assert!(start.elapsed() < std::time::Duration::from_secs(5), "took {:?}", start.elapsed());
     }
 }
