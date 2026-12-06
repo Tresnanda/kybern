@@ -14,7 +14,7 @@ import {
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { KeyboardAvoidingView, KeyboardController, KeyboardEvents } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ApprovalPanel, AsyncQuestions } from "../../src/features/Approvals";
 import { Composer, ComposerBottomSpace, useKeyboardSettle } from "../../src/features/Composer";
@@ -79,6 +79,7 @@ import { Working } from "../../src/ui/Working";
 import { useSendTransition } from "../../src/components/liquid/SendTransition";
 import { TRANSCRIPT_INSET } from "../../src/components/liquid/sendGeometry";
 import { createOutgoingProjection, type OutgoingSend } from "../../src/state/sendTransition";
+import { listFollows, SEND_HOLD_LIMIT_MS, sendHoldDone, startSendHold, stepSendHold, type SendHold } from "../../src/state/sendFollow";
 
 const followOptions = { animated: false };
 const anchorOptions = { data: true, size: true };
@@ -391,9 +392,44 @@ export default function ThreadScreen() {
     setAway(false);
     list.current?.scrollToEnd({ animated: false });
   }, []);
+  // A send settles before the list follows again (`state/sendFollow.ts`): no jump to an
+  // estimated end, then one animated scroll once the row is measured and the keyboard is down.
+  // `holding` is derived in render so the very render that adds the row already stops following.
+  const [releasedSend, setReleasedSend] = useState<number | null>(null);
+  const holding = !!outgoing && releasedSend !== outgoing.id;
+  const sendHold = useRef<SendHold | null>(null);
+  const releaseSend = useCallback((id: number) => {
+    if (sendHold.current?.id !== id) return;
+    sendHold.current = null;
+    setReleasedSend(id);
+    setFollowing(true);
+    userScrolled.current = false;
+    setAway(false);
+    requestAnimationFrame(() => list.current?.scrollToEnd({ animated: true }));
+  }, []);
+  const stepSend = useCallback(
+    (event: Parameters<typeof stepSendHold>[1]) => {
+      const hold = sendHold.current;
+      if (!hold) return;
+      sendHold.current = stepSendHold(hold, event);
+      if (sendHoldDone(sendHold.current)) releaseSend(hold.id);
+    },
+    [releaseSend],
+  );
   useEffect(() => {
-    if (outgoing) jump();
-  }, [outgoing?.id, jump]);
+    if (!outgoing) return;
+    const { id: sendId, key } = outgoing;
+    // Android's scroll view clamps its offset as the keyboard frees room, which is what settles
+    // the list onto the bubble; iOS keeps the offset, so there the list follows the keyboard itself.
+    sendHold.current = startSendHold(sendId, key, Platform.OS === "android" && KeyboardController.isVisible());
+    const hidden = KeyboardEvents.addListener("keyboardDidHide", () => stepSend({ type: "keyboard-hidden" }));
+    const limit = setTimeout(() => releaseSend(sendId), SEND_HOLD_LIMIT_MS);
+    return () => {
+      hidden.remove();
+      clearTimeout(limit);
+    };
+  }, [outgoing?.id]);
+  const onItemSizeChanged = useCallback(({ itemKey }: { itemKey: string }) => stepSend({ type: "sized", key: itemKey }), [stepSend]);
   // When a turn ends, completed work folds into a single row and the iOS list can
   // strand its native scroll anchor at the top. If the reader was following the
   // output, re-pin them to the end so they land on the final answer, not row one.
@@ -408,11 +444,11 @@ export default function ThreadScreen() {
   // end); keep a following reader on them instead of leaving them under the pills.
   const lastRow = rows.length ? rowKey(rows[rows.length - 1]!) : "";
   useEffect(() => {
-    if (lastRow && following && !wasRunning.current) jump();
+    if (lastRow && following && !holding && !wasRunning.current) jump();
   }, [lastRow]);
   // A held message arrived (or left) at the end: a following reader keeps seeing the end.
   useEffect(() => {
-    if (following) requestAnimationFrame(() => list.current?.scrollToEnd({ animated: true }));
+    if (following && !holding) requestAnimationFrame(() => list.current?.scrollToEnd({ animated: true }));
   }, [held.length]);
   const steeringAttempt = useRef<{ signature: string; id: string } | null>(
     null,
@@ -514,7 +550,9 @@ export default function ThreadScreen() {
   // The bottom bar grew or shrank (a status strip, queued prompts): a following
   // reader stays on the last line instead of having it slide under the bar.
   useEffect(() => {
-    if (following) requestAnimationFrame(() => list.current?.scrollToEnd({ animated: false }));
+    // A send that clears the composer is the hold's to finish: the shrinking footer and
+    // the closing keyboard settle the list onto the new bubble by themselves.
+    if (following && !holding) requestAnimationFrame(() => list.current?.scrollToEnd({ animated: false }));
   }, [footerHeight]);
   const running = thread?.status === "running" || thread?.status === "awaiting-approval";
   return (
@@ -551,7 +589,8 @@ export default function ThreadScreen() {
               estimatedItemSize={170}
               drawDistance={400}
               recycleItems={false}
-              maintainScrollAtEnd={following ? followOptions : false}
+              maintainScrollAtEnd={listFollows(following, holding) ? followOptions : false}
+              onItemSizeChanged={onItemSizeChanged}
               maintainScrollAtEndThreshold={0.05}
               // iOS keeps a native anchor across mounting transactions. Toggling
               // it during a drag changes native child retention and can reuse a
