@@ -1,8 +1,7 @@
 import * as Haptics from "expo-haptics";
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import {
-  FlatList,
   Platform,
   RefreshControl,
   ScrollView,
@@ -12,6 +11,9 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScopeBar } from "../src/features/ScopeBar";
+import { ChromeInset, ChromeList, PageChrome } from "../src/features/PageChrome";
+import { ChromeBar } from "../src/ui/ChromeBar";
+import type { MenuItem } from "../src/ui/menuModel";
 import { TaskRow, useMinuteClock } from "../src/features/TaskRow";
 import { TaskToast } from "../src/features/TaskToast";
 import { count } from "../src/state/format";
@@ -264,21 +266,8 @@ function SelectionBar({
   connected: boolean;
   onSend: () => void;
 }) {
-  const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
   return (
-    <View
-      style={{
-        position: "absolute",
-        start: 0,
-        end: 0,
-        bottom: 0,
-        paddingHorizontal: 20,
-        paddingTop: 12,
-        paddingBottom: insets.bottom + 12,
-        backgroundColor: colors.background,
-      }}
-    >
+    <ChromeBar edge="bottom" style={{ paddingHorizontal: 20, paddingTop: 12 }}>
       <View
         style={{
           width: "100%",
@@ -287,6 +276,7 @@ function SelectionBar({
           flexDirection: "row",
           alignItems: "center",
           gap: 12,
+          paddingBottom: 12,
         }}
       >
         <T variant="caption" tone="secondary" style={{ flex: 1 }}>
@@ -300,7 +290,7 @@ function SelectionBar({
           Send to agent
         </Button>
       </View>
-    </View>
+    </ChromeBar>
   );
 }
 
@@ -409,27 +399,25 @@ export default function Tasks() {
     const task = allTasks.find((t) => t.id === id);
     return task && isOpenStatus(task.status) && task.status !== "running";
   });
-  const options = () =>
-    Alert.alert("Tasks", undefined, [
-      {
-        text: view === "list" ? "Show as board" : "Show as list",
-        onPress: () => setView(view === "list" ? "board" : "list"),
-      },
-      ...(connected && visible.length
-        ? [{ text: "Select tasks", onPress: () => setSelecting(true) }]
-        : []),
-      ...(Platform.OS === "android"
-        ? [{ text: "Refresh", onPress: () => void reload() }]
-        : []),
-      { text: "Cancel", style: "cancel" as const },
-    ]);
+  const options: MenuItem[] = [
+    {
+      title: view === "list" ? "Show as board" : "Show as list",
+      icon: view === "list" ? "rectangle.split.3x1" : "list.bullet",
+      onPress: () => setView(view === "list" ? "board" : "list"),
+    },
+    ...(connected && visible.length
+      ? [{ title: "Select tasks", icon: "checkmark.circle" as const, onPress: () => setSelecting(true) }]
+      : []),
+    ...(Platform.OS === "android"
+      ? [{ title: "Refresh", icon: "arrow.clockwise" as const, onPress: () => void reload() }]
+      : []),
+  ];
 
   const header = (
     <View>
       {loaded && !unsupported && (
-        // The bar pads itself; pull it back to the page's 20 pt edge.
-        <View style={{ marginHorizontal: view === "board" && visible.length ? 0 : -20, marginTop: 4 }}>
-          <ScopeBar scope={scope} onChange={setScope} />
+        <View style={view === "board" && visible.length ? { paddingHorizontal: 20 } : undefined}>
+          <ScopeBar inset={false} scope={scope} onChange={setScope} />
         </View>
       )}
       {(loaded || connected) && !unsupported && !selecting && (
@@ -446,29 +434,18 @@ export default function Tasks() {
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <Stack.Screen
-        options={{
-          title: selecting
-            ? selected.size
-              ? `${selected.size} selected`
-              : "Select tasks"
-            : "Tasks",
-          // The board pages sideways under a plain bar; the list keeps the large title.
-          headerLargeTitleEnabled: !selecting && view === "list",
-          headerRight: selecting
-            ? () => (
-                <Tap label="Done selecting" onPress={stopSelecting} hitSlop={8} style={{ paddingHorizontal: 8 }}>
-                  <T variant="label">Done</T>
-                </Tap>
-              )
-            : () => (
-                <IconButton name="ellipsis" label="Task list options" onPress={options} />
-              ),
-        }}
-      />
+    <PageChrome
+      title={selecting ? (selected.size ? `${selected.size} selected` : "Select tasks") : "Tasks"}
+      // The board pages sideways under a small title; the list keeps the large one.
+      variant={!selecting && view === "list" ? "large" : "inline"}
+      actions={[
+        selecting
+          ? { text: "Done", label: "Done selecting", prominent: true, onPress: stopSelecting }
+          : { menu: options, label: "Task list options", title: "Tasks" },
+      ]}
+    >
       {view === "board" && visible.length ? (
-        <View style={{ flex: 1 }}>
+        <ChromeInset>
           {header}
           <Board
             tasks={visible}
@@ -479,14 +456,13 @@ export default function Tasks() {
             selected={selected}
             onToggleSelect={toggleSelect}
           />
-        </View>
+        </ChromeInset>
       ) : (
-      <FlatList
+      <ChromeList
         data={rows}
         keyExtractor={(row) => row.key}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{
           paddingHorizontal: 20,
           paddingBottom: insets.bottom + 96 + (selecting ? 72 : 0) + (toast ? 72 : 0),
@@ -569,6 +545,6 @@ export default function Tasks() {
         />
       )}
       <TaskToast bottom={selecting ? 72 : 0} />
-    </View>
+    </PageChrome>
   );
 }

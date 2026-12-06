@@ -1,8 +1,8 @@
 // Pull requests across the computer's GitHub projects, or one project's, drawn like the
 // September Tasks list: large title, a search line, filter chips, one section per project.
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { FlatList, RefreshControl, View } from "react-native";
+import { RefreshControl, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   PR_FILTERS,
@@ -15,9 +15,10 @@ import { FilterChips, PrRow, PrSection, SearchLine, isSetupProblem } from "../sr
 import type { ProblemModel } from "../src/state/problems";
 import type { Project, PullRequest } from "../src/state/protocol";
 import { problemFor, rpc, useApp } from "../src/state/runtime";
-import { Alert } from "../src/ui/Alert";
+import { ChromeList, PageChrome } from "../src/features/PageChrome";
+import type { MenuItem } from "../src/ui/menuModel";
 import { ProblemState } from "../src/ui/Problem";
-import { Button, Empty, ErrorBanner, IconButton } from "../src/ui/primitives";
+import { Button, Empty, ErrorBanner } from "../src/ui/primitives";
 import { useTheme } from "../src/ui/theme";
 import { Working } from "../src/ui/Working";
 import { useLists } from "../src/state/useLists";
@@ -116,7 +117,7 @@ export default function PullRequestsScreen() {
   const project = targets.length === 1 && projectId ? targets[0] : undefined;
 
   const header = (
-    <View style={{ gap: 12, marginTop: 16, marginBottom: 4 }}>
+    <View style={{ gap: 12, marginBottom: 4 }}>
       <SearchLine value={query} onChangeText={setQuery} placeholder="Title, branch or number" />
       <FilterChips label="Show pull requests" options={PR_FILTERS} value={filter} onChange={setFilter} />
       {otherErrors.slice(0, 3).map((problem, index) => (
@@ -124,35 +125,37 @@ export default function PullRequestsScreen() {
       ))}
     </View>
   );
-  const chooseProject = () =>
-    Alert.alert("Show pull requests from", undefined, [
-      { text: projectId ? "All projects" : "All projects ✓", onPress: () => setProjectId(null) },
-      ...githubProjects.map((p) => ({
-        text: projectId === p.id ? `${p.name} ✓` : p.name,
+  const projectMenu: MenuItem[] = [
+    {
+      title: "All",
+      inline: true,
+      children: [{ title: "All projects", icon: "square.grid.2x2", checked: !projectId, onPress: () => setProjectId(null) }],
+    },
+    {
+      title: "Projects",
+      inline: true,
+      children: githubProjects.map<MenuItem>((p) => ({
+        title: p.name,
+        icon: "folder",
+        checked: projectId === p.id,
         onPress: () => setProjectId(p.id),
       })),
-      { text: "Cancel", style: "cancel" as const },
-    ]);
+    },
+  ];
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <Stack.Screen
-        options={{
-          title: project?.name ?? "Pull requests",
-          headerLargeTitleEnabled: true,
-          headerRight:
-            githubProjects.length > 1
-              ? () => (
-                  <IconButton
-                    name="folder"
-                    label={project ? `Showing ${project.name}. Change project` : "Showing all projects. Change project"}
-                    onPress={chooseProject}
-                  />
-                )
-              : undefined,
-        }}
-      />
-      <FlatList
-        contentInsetAdjustmentBehavior="automatic"
+    <PageChrome
+      title={project?.name ?? "Pull requests"}
+      variant="large"
+      actions={[
+        githubProjects.length > 1 && {
+          menu: projectMenu,
+          icon: "folder",
+          title: "Show pull requests from",
+          label: project ? `Showing ${project.name}. Change project` : "Showing all projects. Change project",
+        },
+      ]}
+    >
+      <ChromeList
         style={{ flex: 1, backgroundColor: colors.background }}
         contentContainerStyle={{
           flexGrow: 1,
@@ -233,6 +236,6 @@ export default function PullRequestsScreen() {
           )
         }
       />
-    </View>
+    </PageChrome>
   );
 }

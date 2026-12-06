@@ -13,8 +13,9 @@ import { currentSpaceId, SPACE_COPY, useSpaceProjects, useSpaces } from "../src/
 import { moveInOrder, orderProjects } from "../src/state/threadList";
 import { ContextMenu } from "../src/ui/ActionMenu";
 import type { MenuItem } from "../src/ui/menuModel";
-import { Button, Empty, ErrorBanner, Icon, Page, T, Tap } from "../src/ui/primitives";
+import { Button, Empty, ErrorBanner, Icon, T, Tap } from "../src/ui/primitives";
 import { useTheme } from "../src/ui/theme";
+import { ChromePage, PageChrome } from "../src/features/PageChrome";
 
 /** A project row: tap opens the project, touch and hold offers reorder, move, rename and remove. */
 function ProjectRow({ project, detail, menu }: { project: Project; detail: string; menu: readonly MenuItem[] }) {
@@ -75,47 +76,49 @@ export default function Projects() {
   const manySpaces = !!activeSpace && spaces.spaces.length > 1;
 
   return (
-    <Page>
-      {manySpaces ? (
-        <View style={{ alignSelf: "flex-start", marginBottom: 12 }}>
-          <SpaceSwitcher />
-        </View>
-      ) : null}
-      <ErrorBanner error={error} />
-      {ordered.length ? (
-        <T tone="secondary" style={{ marginBottom: 24 }}>
-          {manySpaces
-            ? `Projects in ${activeSpace.name}. Touch and hold one to reorder it or move it to another space.`
-            : "Projects on your computer. Touch and hold one to reorder, rename or remove it."}
-        </T>
-      ) : null}
-      {ordered.map((project, index) => (
-        <ProjectRow
-          key={project.id}
-          project={project}
-          detail={shortPath(project.path, home)}
-          menu={projectMenuItems(project, {
-            spaces,
-            order: {
-              up: index > 0 ? () => move(project.id, -1) : undefined,
-              down: index < ordered.length - 1 ? () => move(project.id, 1) : undefined,
-            },
-            onError: setError,
-          })}
-        />
-      ))}
-      {!ordered.length && (
-        <Empty
-          icon="folder"
-          title={manySpaces ? `No projects in ${activeSpace.name}` : SPACE_COPY.emptyTitle}
-          detail="Choose a folder on your computer to start working with an agent."
-        />
-      )}
-      <View style={{ marginTop: 24 }}>
-        <Button icon="plus" disabled={app.status !== "open"} onPress={() => router.push("/add-project")}>
-          Add project
-        </Button>
-      </View>
-    </Page>
+    <PageChrome title="Projects" variant="large">
+        <ChromePage>
+          {manySpaces ? (
+            <View style={{ alignSelf: "flex-start", marginBottom: 12 }}>
+              <SpaceSwitcher />
+            </View>
+          ) : null}
+          <ErrorBanner error={error} />
+          {ordered.length ? (
+            <T tone="secondary" style={{ marginBottom: 24 }}>
+              {manySpaces
+                ? `Projects in ${activeSpace.name}. Touch and hold one to reorder it or move it to another space.`
+                : "Projects on your computer. Touch and hold one to reorder, rename or remove it."}
+            </T>
+          ) : null}
+          {ordered.map((project, index) => (
+            <ProjectRow
+              key={project.id}
+              project={project}
+              detail={shortPath(project.path, home)}
+              menu={projectMenuItems(project, {
+                spaces,
+                order: {
+                  up: index > 0 ? () => move(project.id, -1) : undefined,
+                  down: index < ordered.length - 1 ? () => move(project.id, 1) : undefined,
+                },
+                onError: setError,
+              })}
+            />
+          ))}
+          {!ordered.length && (
+            <Empty
+              icon="folder"
+              title={manySpaces ? `No projects in ${activeSpace.name}` : SPACE_COPY.emptyTitle}
+              detail="Choose a folder on your computer to start working with an agent."
+            />
+          )}
+          <View style={{ marginTop: 24 }}>
+            <Button icon="plus" disabled={app.status !== "open"} onPress={() => router.push("/add-project")}>
+              Add project
+            </Button>
+          </View>
+        </ChromePage>
+    </PageChrome>
   );
 }

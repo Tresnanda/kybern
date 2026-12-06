@@ -1,11 +1,12 @@
 import * as Haptics from "expo-haptics";
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Platform, RefreshControl, TextInput, View } from "react-native";
-import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
+import { Platform, RefreshControl, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { noteMenu, attempt } from "../src/features/noteActions";
 import { ScopeBar } from "../src/features/ScopeBar";
+import { ChromeList, PageChrome } from "../src/features/PageChrome";
+import { Toast } from "../src/ui/Toast";
 import { confirm } from "../src/ui/Alert";
 import {
   deleteNote,
@@ -276,49 +277,20 @@ function Header({ row }: { row: Extract<Row, { kind: "header" }> }) {
   );
 }
 
+/** "Note deleted · Undo" on the kit's floating glass toast. */
 function UndoBar() {
   const { undo } = useNotes();
-  const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
   if (!undo) return null;
   return (
-    <Animated.View
+    <Toast
       key={undo.ids.join(",")}
-      entering={FadeIn.duration(160)}
-      exiting={FadeOut.duration(120)}
-      accessibilityLiveRegion="polite"
-      style={{
-        position: "absolute",
-        start: 16,
-        end: 16,
-        bottom: insets.bottom + 12,
-        alignSelf: "center",
-        width: "100%",
-        maxWidth: 520,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 12,
-        paddingStart: 18,
-        paddingEnd: 6,
-        borderRadius: 18,
-        backgroundColor: colors.ink,
+      text={undo.ids.length > 1 ? `${count(undo.ids.length, "note")} deleted` : "Note deleted"}
+      action={{
+        title: "Undo",
+        icon: "arrow.uturn.backward",
+        onPress: () => attempt(() => restoreNotes(undo.ids), dismissUndo),
       }}
-    >
-      <T variant="label" tone="inverse" numberOfLines={1} style={{ flex: 1 }}>
-        {undo.ids.length > 1 ? `${count(undo.ids.length, "note")} deleted` : "Note deleted"}
-      </T>
-      <Tap
-        label="Undo delete"
-        onPress={() => attempt(() => restoreNotes(undo.ids), dismissUndo)}
-        style={[styles.line, { gap: 6, paddingHorizontal: 12 }]}
-      >
-        <Icon name="arrow.uturn.backward" size={15} color={colors.inverse} />
-        <T variant="label" tone="inverse">
-          Undo
-        </T>
-      </Tap>
-    </Animated.View>
+    />
   );
 }
 
@@ -497,37 +469,29 @@ export default function Notes() {
   const noMatch = searching && !rows.some((r) => r.kind === "note");
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <Stack.Screen
-        options={{
-          title: "Notes",
-          headerLargeTitleEnabled: true,
-          headerRight: () => (
-            <View style={styles.line}>
-              {Platform.OS === "android" && (
-                <IconButton
-                  name="arrow.clockwise"
-                  label="Refresh notes"
-                  disabled={refreshing || !connected}
-                  onPress={() => void reload()}
-                />
-              )}
-              <IconButton
-                name="square.and.pencil"
-                label="New note"
-                disabled={!connected || unsupported}
-                onPress={() => newNote(scopeProject)}
-              />
-            </View>
-          ),
-        }}
-      />
-      <FlatList
+    <PageChrome
+      title="Notes"
+      variant="large"
+      actions={[
+        Platform.OS === "android" && {
+          icon: "arrow.clockwise",
+          label: "Refresh notes",
+          disabled: refreshing || !connected,
+          onPress: () => void reload(),
+        },
+        {
+          icon: "square.and.pencil",
+          label: "New note",
+          disabled: !connected || unsupported,
+          onPress: () => newNote(scopeProject),
+        },
+      ]}
+    >
+      <ChromeList
         data={rows}
         keyExtractor={(row) => row.key}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{
           paddingHorizontal: 24,
           paddingBottom: insets.bottom + 96,
@@ -552,7 +516,7 @@ export default function Notes() {
               backgroundColor: colors.raised,
               borderRadius: 15,
               paddingHorizontal: 13,
-              marginVertical: 16,
+              marginBottom: 16,
             }}
           >
             <Icon name="magnifyingglass" size={18} color={colors.secondary} />
@@ -571,9 +535,8 @@ export default function Notes() {
             />
           </View>
           {loaded && !unsupported && (
-            // The bar pads itself; pull it back to the page's 24 pt edge.
-            <View style={{ marginHorizontal: -space.lg, marginTop: -space.sm, marginBottom: space.sm }}>
-              <ScopeBar scope={scope} onChange={setScope} />
+            <View style={{ marginBottom: space.sm }}>
+              <ScopeBar inset={false} scope={scope} onChange={setScope} />
             </View>
           )}
           </View>
@@ -686,6 +649,6 @@ export default function Notes() {
         }
       />
       <UndoBar />
-    </View>
+    </PageChrome>
   );
 }

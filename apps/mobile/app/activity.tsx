@@ -4,7 +4,8 @@ import { ApprovalPanel } from "../src/features/Approvals";
 import { count } from "../src/state/format";
 import { useApp } from "../src/state/runtime";
 import { useLists } from "../src/state/useLists";
-import { Empty, Group, Page, Row, T } from "../src/ui/primitives";
+import { Empty, Group, Row, T } from "../src/ui/primitives";
+import { ChromePage, PageChrome } from "../src/features/PageChrome";
 export default function Activity() {
   const app = useApp();
   // Every machine's projects: the computer the phone is at may be away (#245).
@@ -20,67 +21,69 @@ export default function Activity() {
       ),
   );
   return (
-    <Page>
-      <T tone="secondary" style={{ marginBottom: 28 }}>
-        Review approvals and follow running agents and background tasks.
-      </T>
-      <Group title="Needs your attention">
-        {app.approvals.length ? (
-          app.approvals.map((a) => (
-            <View key={a.id} style={{ gap: 10, marginBottom: 20 }}>
-              <Row
-                title={
-                  app.threads.find((t) => t.id === a.thread_id)?.title ||
-                  "Open thread"
-                }
-                icon="text.bubble"
-                onPress={() =>
-                  router.push({
-                    pathname: "/thread/[id]",
-                    params: { id: a.thread_id },
-                  })
-                }
-              />
-              <ApprovalPanel approval={a} />
-            </View>
-          ))
-        ) : (
-          <T variant="label" tone="secondary">
-            You’re all caught up.
+    <PageChrome title="Activity" variant="large">
+        <ChromePage>
+          <T tone="secondary" style={{ marginBottom: 28 }}>
+            Review approvals and follow running agents and background tasks.
           </T>
-        )}
-      </Group>
-      <Group title="Working now">
-        {running.length ? (
-          running.map((t) => (
-            <Row
-              key={t.id}
-              title={t.title || "Untitled thread"}
-              detail={(() => {
-                const a = app.activity.find((a) => a.thread_id === t.id);
-                return [
-                  lists.projects.find((p) => p.id === t.project_id)?.name,
-                  a?.active_agents ? count(a.active_agents, "agent") : "",
-                  a?.active_processes ? count(a.active_processes, "process", "processes") : "",
-                  a?.active_monitors ? count(a.active_monitors, "monitor") : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ");
-              })()}
-              icon="circle.dotted"
-              onPress={() =>
-                router.push({ pathname: "/thread/[id]", params: { id: t.id } })
-              }
-            />
-          ))
-        ) : (
-          <Empty
-            icon="checkmark"
-            title="No pending activity"
-            detail="Active threads and approval requests will appear here."
-          />
-        )}
-      </Group>
-    </Page>
+          <Group title="Needs your attention">
+            {app.approvals.length ? (
+              app.approvals.map((a) => (
+                <View key={a.id} style={{ gap: 10, marginBottom: 20 }}>
+                  <Row
+                    title={
+                      app.threads.find((t) => t.id === a.thread_id)?.title ||
+                      "Open thread"
+                    }
+                    icon="text.bubble"
+                    onPress={() =>
+                      router.push({
+                        pathname: "/thread/[id]",
+                        params: { id: a.thread_id },
+                      })
+                    }
+                  />
+                  <ApprovalPanel approval={a} />
+                </View>
+              ))
+            ) : (
+              <T variant="label" tone="secondary">
+                You’re all caught up.
+              </T>
+            )}
+          </Group>
+          <Group title="Working now">
+            {running.length ? (
+              running.map((t) => (
+                <Row
+                  key={t.id}
+                  title={t.title || "Untitled thread"}
+                  detail={(() => {
+                    const a = app.activity.find((a) => a.thread_id === t.id);
+                    return [
+                      lists.projects.find((p) => p.id === t.project_id)?.name,
+                      a?.active_agents ? count(a.active_agents, "agent") : "",
+                      a?.active_processes ? count(a.active_processes, "process", "processes") : "",
+                      a?.active_monitors ? count(a.active_monitors, "monitor") : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+                  })()}
+                  icon="circle.dotted"
+                  onPress={() =>
+                    router.push({ pathname: "/thread/[id]", params: { id: t.id } })
+                  }
+                />
+              ))
+            ) : (
+              <Empty
+                icon="checkmark"
+                title="No pending activity"
+                detail="Active threads and approval requests will appear here."
+              />
+            )}
+          </Group>
+        </ChromePage>
+    </PageChrome>
   );
 }

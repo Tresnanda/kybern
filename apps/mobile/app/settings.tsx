@@ -17,7 +17,9 @@ import { useLayout } from "../src/state/layout";
 import { currentClient } from "../src/state/runtime";
 import { choiceMenu, pickSettingsMachine, settingsClient, useSettingsChoice } from "../src/state/machineChoice";
 import { InsetGroup, ListRow } from "../src/ui/List";
-import { Group, Icon, Page, Row, T, Tap } from "../src/ui/primitives";
+import { Group, Icon, Row, T, Tap } from "../src/ui/primitives";
+import { ChromePage, PageChrome, useChromeScroll } from "../src/features/PageChrome";
+import Animated from "react-native-reanimated";
 import { useTheme } from "../src/ui/theme";
 
 function versionLine() {
@@ -94,6 +96,46 @@ function SettingsRail({
   );
 }
 
+/** iPad: the categories as a rail beside the selected page, both under the chrome. */
+function SettingsSplit({ selected, onSelect }: { selected: CategoryId; onSelect: (category: CategoryId) => void }) {
+  const { colors } = useTheme();
+  const { phone, computer, computerName } = useCategories();
+  const chrome = useChromeScroll();
+  return (
+    <View style={{ flex: 1, flexDirection: "row" }}>
+      <View style={{ width: 300, borderRightWidth: 0.5, borderColor: colors.line }}>
+        <ScrollView
+          contentInsetAdjustmentBehavior="never"
+          scrollIndicatorInsets={{ top: chrome.top }}
+          contentContainerStyle={{ padding: 14, paddingTop: chrome.contentTop }}
+          showsVerticalScrollIndicator={false}
+        >
+          <SettingsRail label="On this phone" items={phone} selected={selected} onSelect={onSelect} />
+          <SettingsRail label={`On ${computerName}`} items={computer} selected={selected} onSelect={onSelect}>
+            <MachineChoice />
+          </SettingsRail>
+        </ScrollView>
+      </View>
+      <Animated.ScrollView
+        key={selected}
+        {...chrome.scrollProps}
+        style={{ flex: 1 }}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
+        contentContainerStyle={{ padding: 24, paddingTop: chrome.contentTop, width: "100%", maxWidth: 760, alignSelf: "center" }}
+      >
+        <T variant="title" accessibilityRole="header" style={{ marginBottom: 18 }}>
+          {TITLES[selected]}
+        </T>
+        <SettingsBody category={selected} />
+        <T variant="caption" tone="muted" style={{ marginTop: 24 }}>
+          {versionLine()}
+        </T>
+      </Animated.ScrollView>
+    </View>
+  );
+}
+
 export default function SettingsScreen() {
   const { colors } = useTheme();
   const { regular } = useLayout();
@@ -101,40 +143,12 @@ export default function SettingsScreen() {
   const [selected, setSelected] = useState<CategoryId>("appearance");
   const computerLabel = `On ${computerName}`;
 
-  if (regular) {
+  if (regular)
     return (
-      <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.background }}>
-        <View style={{ width: 300, borderRightWidth: 0.5, borderColor: colors.line }}>
-          <ScrollView
-            contentInsetAdjustmentBehavior="automatic"
-            contentContainerStyle={{ padding: 14, paddingTop: 20 }}
-            showsVerticalScrollIndicator={false}
-          >
-            <SettingsRail label="On this phone" items={phone} selected={selected} onSelect={setSelected} />
-            <SettingsRail label={computerLabel} items={computer} selected={selected} onSelect={setSelected}>
-              <MachineChoice />
-            </SettingsRail>
-          </ScrollView>
-        </View>
-        <ScrollView
-          key={selected}
-          style={{ flex: 1 }}
-          contentInsetAdjustmentBehavior="automatic"
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="interactive"
-          contentContainerStyle={{ padding: 24, width: "100%", maxWidth: 760, alignSelf: "center" }}
-        >
-          <T variant="title" accessibilityRole="header" style={{ marginBottom: 18 }}>
-            {TITLES[selected]}
-          </T>
-          <SettingsBody category={selected} />
-          <T variant="caption" tone="muted" style={{ marginTop: 24 }}>
-            {versionLine()}
-          </T>
-        </ScrollView>
-      </View>
+      <PageChrome title="Settings">
+        <SettingsSplit selected={selected} onSelect={setSelected} />
+      </PageChrome>
     );
-  }
 
   const card = { backgroundColor: colors.raised, borderRadius: 24, paddingHorizontal: 18 };
   const row = (item: Category) => (
@@ -148,19 +162,21 @@ export default function SettingsScreen() {
     />
   );
   return (
-    <Page>
-      <Group title="On this phone">
-        <View style={card}>{phone.map(row)}</View>
-      </Group>
-      <Group title={computerLabel}>
-        <View style={card}>
-          <MachineChoice />
-          {computer.map(row)}
-        </View>
-      </Group>
-      <T variant="caption" tone="muted">
-        {versionLine()}
-      </T>
-    </Page>
+    <PageChrome title="Settings" variant="large">
+      <ChromePage>
+        <Group title="On this phone">
+          <View style={card}>{phone.map(row)}</View>
+        </Group>
+        <Group title={computerLabel}>
+          <View style={card}>
+            <MachineChoice />
+            {computer.map(row)}
+          </View>
+        </Group>
+        <T variant="caption" tone="muted">
+          {versionLine()}
+        </T>
+      </ChromePage>
+    </PageChrome>
   );
 }

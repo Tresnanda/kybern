@@ -1,9 +1,4 @@
 import { attentionItems } from "../../../packages/kybern-client/src/threadAttention";
-import Animated, {
-  useSharedValue,
-  useAnimatedScrollHandler,
-} from "react-native-reanimated";
-import { PullRefresh } from "../src/ui/PullRefresh";
 import {
   DEFAULT_FILTER,
   emptyText,
@@ -21,7 +16,7 @@ import {
   type ThreadRow,
 } from "../src/state/threadList";
 import { useLayout } from "../src/state/layout";
-import { router, Stack } from "expo-router";
+import { router } from "expo-router";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, RefreshControl, TextInput, View } from "react-native";
 import { providerDisplayName, type Thread } from "../src/state/protocol";
@@ -34,7 +29,7 @@ import { activitySummary } from "../src/state/tasksModel";
 import { useMachineMenuItems } from "../src/features/MachineFilter";
 import { useSpaceMenuItems } from "../src/features/Spaces";
 import { OlderDisclosure, ThreadListRow, type ThreadRowContext } from "../src/features/ThreadRows";
-import { MenuButton } from "../src/ui/ActionMenu";
+import { ChromeList, PageChrome, type PageAction } from "../src/features/PageChrome";
 import { SectionHeader } from "../src/ui/List";
 import type { MenuItem } from "../src/ui/menuModel";
 import { haptics } from "../src/ui/haptics";
@@ -43,7 +38,6 @@ import {
   Empty,
   ErrorBanner,
   Icon,
-  IconButton,
   Row,
   styles,
   T,
@@ -74,17 +68,13 @@ const ShowMore = memo(function ShowMore({ remaining, onPress }: { remaining: num
   );
 });
 
-/** The header's buttons: refresh (Android), the filter menu and New thread. A separate piece so its chrome can change alone. */
-function LibraryHeaderButtons({ menu, refreshing, onRefresh }: { menu: readonly MenuItem[]; refreshing: boolean; onRefresh: () => void }) {
-  return (
-    <View style={styles.line}>
-      {Platform.OS === "android" && (
-        <IconButton name="arrow.clockwise" label="Refresh threads" disabled={refreshing} onPress={onRefresh} />
-      )}
-      <MenuButton items={menu} title="Threads" label="Thread filters" />
-      <IconButton name="square.and.pencil" label="Start a thread" onPress={() => router.dismissTo("/")} />
-    </View>
-  );
+/** The header's glass controls: refresh (Android), the filter menu and New thread. */
+function libraryActions(menu: readonly MenuItem[], refreshing: boolean, onRefresh: () => void): (PageAction | false)[] {
+  return [
+    Platform.OS === "android" && { icon: "arrow.clockwise", label: "Refresh threads", disabled: refreshing, onPress: onRefresh },
+    { menu, title: "Threads", label: "Thread filters" },
+    { icon: "square.and.pencil", label: "Start a thread", onPress: () => router.dismissTo("/") },
+  ];
 }
 
 export default function Library() {
@@ -196,12 +186,6 @@ export default function Library() {
     [lists],
   );
 
-  const offset = useSharedValue(0);
-  const onScroll = useAnimatedScrollHandler({
-    onScroll: (event) => {
-      offset.set(event.contentOffset.y);
-    },
-  });
   const refreshingRef = useRef(false);
   const reload = useCallback(async () => {
     if (refreshingRef.current) return;
@@ -257,21 +241,13 @@ export default function Library() {
   const clear = () => setFilter((f) => ({ ...DEFAULT_FILTER, query: f.query }));
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <Stack.Screen
-        options={{
-          headerRight: () => <LibraryHeaderButtons menu={menu} refreshing={refreshing} onRefresh={() => void reload()} />,
-        }}
-      />
-      <PullRefresh offset={offset} refreshing={refreshing} onRefresh={reload} label="Refreshing threads">
-        <Animated.FlatList
-          onScroll={onScroll}
-          scrollEventThrottle={16}
+    <PageChrome title="Threads" variant="large" actions={libraryActions(menu, refreshing, () => void reload())}>
+        <ChromeList
+          pull={{ refreshing, onRefresh: reload, label: "Refreshing threads" }}
           data={items}
           keyExtractor={(item) => item.key}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
-          contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={{
             paddingHorizontal: 24,
             paddingBottom: 40,
@@ -295,7 +271,7 @@ export default function Library() {
                   backgroundColor: colors.raised,
                   borderRadius: 15,
                   paddingHorizontal: 13,
-                  marginVertical: 16,
+                  marginBottom: 16,
                 }}
               >
                 <Icon name="magnifyingglass" size={18} color={colors.secondary} />
@@ -419,7 +395,6 @@ export default function Library() {
             </View>
           }
         />
-      </PullRefresh>
-    </View>
+    </PageChrome>
   );
 }
