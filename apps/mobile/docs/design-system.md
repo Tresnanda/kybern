@@ -96,7 +96,9 @@ Status hues for glyphs come from `taskColors()` in `TaskGlyphs.tsx`.
   no fade), `"highlight"` (rows: `raised` background, 80 ms in / 200 ms out),
   `"none"`. Column layouts are centered; `flexDirection: "row"` keeps its own
   alignment. Minimum target 44 pt; grow small visuals with `hitSlop`.
-  `onPress`/`onLongPress` receive the press event.
+  `onPress`/`onLongPress` receive the press event. `pressScale` changes the
+  shrink (0.97 for a card); `actions` adds screen-reader actions for controls a
+  reader can't reach inside it (a card's ↗, its long-press items).
 
 ### `Button`
 
@@ -231,6 +233,15 @@ the grabber and Done pill instead of being cut by a line. `SheetTitle` starts
 without a `SheetTitle` needs at least 16 pt of top padding. A sheet on a grouped page sets `headerStyle: { backgroundColor:
 colors.grouped }`; the Android sheet reads it as its surface colour. Lists of
 more than ~6 actions, or grouped actions, are sheets, not menus.
+
+A short sheet (permissions, usage, a rename, the network check) fits its
+content: `sheetOptions({ detents: "fitToContents" })` and `<FitSheet title
+doneLabel>` from `PageChrome`. The title sits in the header beside Done (17 pt
+semibold, centred), not as a large heading. iOS: the form sheet's
+`fitToContents` detent with no native header; `FitSheet` draws the title row.
+Android: `AndroidSheet` sizes the surface to the content height `FitSheet`
+reports (`useSheetFit`), capped at the full height (the content scrolls past
+that), with no larger detent to grow to.
 
 ### Toast (`Toast.tsx`)
 
@@ -393,6 +404,44 @@ waits. The transcript has no list of child threads of its own.
 The Agents list opens with a “Waiting for you” group of the same messages
 (`HeldSection`).
 
+The Agents list (`AgentsList`, `agentsListModel.ts`; the sheet, `/tasks` and the
+iPad inspector) lists **running processes only**: a finished process, failed
+ones included, leaves every list and count (the desktop's composer tray lists
+`isActiveTask` tasks only; a failed command stays in its turn's work tree). A
+process that ends while the list is open fades out in 150 ms and the rows close
+the gap (220 ms, no bounce). The Agents (person.2) | Processes (terminal)
+`Segmented` shows only while a process runs. Agents: "Needs you" (hand) and
+"Running" (working glyph) groups open at the top; finished agents fold under a
+"✓ Finished 18 ›" header, closed by default, its chevron turning 0→90° in
+180 ms, the choice kept while the app runs. Rows use the inbox anatomy: the
+harness logo (a terminal for a process), the title with its age trailing, and a
+12 pt status glyph with the status line under it. Segment, headers and logos all
+start on the page's 24 pt edge; the row highlight bleeds 12 pt past it.
+
+### Pull request card and sheet (`PrLinkCard.tsx`, `app/pr-sheet.tsx`, `prSheetModel.ts`)
+
+A pull request a turn linked reads as the desktop card: state tile, title and
+number, one line of facts (state, checks bar, review, +/−) and `⑂ head → base`.
+Glass on iOS, the opaque `surface` on Android; it presses to 0.97. A tap opens the
+pull request sheet, its own 44 pt ↗ opens GitHub, a long-press offers Copy link
+and Open on GitHub. Card and sheet share one read (`prLinkStore.ts`: the project
+that owns the repository on any machine, reused for a minute, read again when the
+sheet opens; files only in the sheet).
+
+The sheet opens at half height and grows to full. Header: a 44 pt state tile,
+the `title` (2 lines) and `#123 · owner/repo`; then `head → base` as two `well`
+capsules that copy; one `card` block for state · mergeability, review, size;
+Checks (bar, failing and running groups open, the rest under "N passed ›", the
+chevron turning 0→90° in 180 ms); the description clamped to six lines; the first
+five files and See all changes (the `/pull` page). A floating bar over a bottom
+`ProgressiveEdge`: a `GlassPill` primary only when `sheetPrimary` (the shared
+assessment, as the desktop card) allows Merge with its method, or a draft's Ready
+for review; then a `GlassButtonGroup` of Open on GitHub · Copy link · Open in
+Kybern. Merge asks first with the desktop dialog's words, shows progress in the
+pill, then a success haptic, the sheet's own toast, and the tile's one flourish:
+the merged state grows in from 0.86 on `SELECT` as it cross-fades (a fade under
+Reduce Motion). Sections never stagger in.
+
 ### Work tree (`src/features/WorkTree.tsx`, `workTreeModel.ts`)
 
 A turn's folded work reads like the desktop's: a `hammer` row "Worked for 2m 4s"
@@ -468,32 +517,36 @@ header; VoiceOver closes it with the escape gesture or a Done it finds first.
   (`projectedStep`) and springs there on `RECOIL` with that velocity; a tap uses
   `SELECT`. The thumb grows 8 % while held; on Android it also stretches with speed.
 
-Permissions and usage are their own half-height sheets (`composer-permissions`,
-`composer-usage`) from the composer's shield and context ring. `OptionRow`,
+Permissions and usage are their own short sheets (`composer-permissions`,
+`composer-usage`) from the composer's shield and context ring, sized to their
+content (`FitSheet`). `OptionRow`,
 `OptionTile`, `SlimSearch` and `SelectionCheck` (`ModelPicker.tsx`) remain for
 option lists. The rules are pure in `modelPickerModel.ts`, `effortSliderModel.ts`
 and `favoriteModelsModel.ts`.
 
 ### Composer context line (`src/features/ComposerContext.tsx`)
 
-Home's composer says where a new thread runs in one `footnote` line inside the
-card, above the input: "📁 demo · 💻 SatyaMas ⌄ · ⑂ New worktree · feature ⌄".
-Three parts, each its own picker (`composerContextModel.ts`): the project (ink
-500, the project picker sheet), the machine (always named; `MachineChip
-always` is its menu, a lone computer is named without one) and, for a git
-project, the workspace (a menu: This checkout / New worktree, and a worktree's
-Base branch submenu). The rest `secondary`, 12 pt icons, middle dots. Long names
-truncate in the middle at 168 pt. The line never wraps: when the parts overflow
-it scrolls sideways and its ends dissolve through a mask (works on glass). Targets
-overhang the 24 pt line to 44 pt. Agent activity ("3 working") sits at its end.
-Never chips above the composer. The model pill below names the model
+Home's composer says where a new thread runs as a row of small capsules at the
+top of the card, above the input: "(📁 demo ⌄) (💻 SatyaMas ⌄) (⑂ New worktree ·
+feature ⌄)". Three parts, each its own picker (`composerContextModel.ts`): the
+project (ink 600, folder icon, the project picker sheet), the machine (laptop
+icon, `MachineChip layout="inline"`; only with two or more machines, since one
+machine needs no choice) and, for a git project, the workspace (branch icon; a
+menu: This checkout / New worktree, and a worktree's Base branch submenu).
+`ContextCapsule`: 28 pt, radius full, 10 pt sides, the `well` fill of the model
+pill, a 14 pt icon, a `caption` label (500, the project 600), a 9 pt ⌄; 6 pt
+apart; 44 pt targets through `CAPSULE_SLOP`. Long names truncate in the middle
+at 168 pt. The row never wraps: when the capsules overflow it scrolls sideways
+and its ends dissolve through a mask (works on glass). Agent activity ("3
+working") sits at its end. The model pill below names the model
 (`pillModelName`: "Opus 5.5", the agent's default model, or "Default"), never
 the agent.
 
 ### Scope bar (`src/features/ScopeBar.tsx`)
 
 Notes and Tasks open with one compact row under the search: the space chip
-(`SpaceSwitcher always`, so Manage spaces stays reachable with one space) and a
+(`SpaceSwitcher always`, so Manage spaces stays reachable with one space; it
+reads "All spaces" by default) and a
 project filter capsule (“All projects ⌄”, “Global ⌄”, “kybern ⌄” with the
 project's dot) opening a menu of All projects, then Global and the space's
 projects. Both are `ValueCapsule`s and open the same menus as the inbox's
@@ -512,21 +565,39 @@ design, after T3 Code's thread list. Every linked machine's threads, merged:
 no machine filter in lists (the composer picks the machine for a new thread).
 
 - Header: back, the **space picker** as the centre title (`SpaceTitle`: a glass
-  pill with the space's tile, name and ⌄; the menu lists the spaces with their
-  tiles and project counts, the active one checked, then New space and Manage
-  spaces). With one space the title is plain text and New space sits in "…".
-  Then search and "…" (Start a thread, Agent, Archived threads, Mark all as
-  read). Below: "All projects ⌄", the project filter.
-- Shelves (`inboxItems`): Pinned, the active list (newest first), a folding
-  Working shelf, and Older as slim rows (10, then "Show 25 more", then the
-  computers' unlisted threads). A thread that needs the reader never folds
-  away. Search and the archive are one flat list.
+  pill with the space's tile, name and ⌄; the menu lists **All spaces** (the
+  default, a grid mark), then the spaces with their tiles and project counts,
+  the active one checked, then New space and Manage spaces). With one space the
+  title is plain text and New space sits in "…". Then search and "…" (Start a
+  thread; Projects, Pull requests, Activity, Resume a session; Agent, Archived
+  threads, Mark all as read). Below: "All projects ⌄", the project filter. No
+  link list at the bottom: Home's capsule has Tasks, Notes and Settings.
+- Shelves (`inboxItems`), in this order, each with a caption-style
+  `SectionHeader` (12 pt glyph, name, count). None of them fold:
+  1. 📌 **Pinned**, only when something is pinned.
+  2. ⚡ **Running**: agents at work, newest first. (T3 folds its Working
+     shelf; the owner asked for running first and open.)
+  3. ✋ **Needs you**: approval, input, failed, finished-not-yet-seen, in that
+     order, then newest.
+  4. 🕘 **Recent**: everything else, newest first. 8 full rows, then slim rows
+     (also from the first daemon-Older thread on), 20 rows, then "Show 25
+     more", then the computers' unlisted threads. With no other shelf it has
+     no heading.
+  No segmented control: a segment would hide threads that need the reader.
+  Search and the archive are one flat list. Home's "Pick up a thread" shows the
+  first two in this order (`inboxOrder`).
 - Row: the agent's mark, the title in one line (`label` weight, 17 pt on the
   phone), then 📁 project and 💻 machine (two or more machines) in `footnote`.
-  Trailing: accent dot (needs you, unread), red dot (failed), a breathing
-  accent dot (working), else the time. 60 pt, 12 pt inside the list's 12 pt
-  edge, no hairlines. Long-press lifts the row as a card and opens the thread
-  menu; the phone keeps Pin and Archive swipes.
+  Trailing: the status as a dot and a `caption` label (`STATUS_LABEL`:
+  Approval, Needs input, Working, Failed, Done; accent for requests, red for
+  failed, a breathing dot while working), else the time. The iPad sidebar's
+  narrow column keeps the dot on the right and puts the label under the title.
+  60 pt, 12 pt inside the list's 12 pt edge, no hairlines. Long-press lifts the
+  row as a card and opens the thread menu; the phone keeps Pin and Archive
+  swipes.
+- iPad sidebar header: the space picker, New thread · Hide sidebar, and "…"
+  (the thread options plus Tasks, Notes, Projects, Pull requests, Activity,
+  Resume a session and Settings).
 - Switching space or project swaps the list without motion.
 
 ### Copy helpers

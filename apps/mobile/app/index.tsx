@@ -18,6 +18,9 @@ import { shortMachineName } from "../../../packages/kybern-client/src/forkMachin
 import { ComposerContextLine } from "../src/features/ComposerContext";
 import { composerContextParts } from "../src/features/composerContextModel";
 import { ThreadListRow, type ThreadRowContext } from "../src/features/ThreadRows";
+import { inboxOrder } from "../src/features/inboxModel";
+import { attentionSignals, useListState } from "../src/state/listState";
+import type { AttentionSignals } from "../../../packages/kybern-client/src/threadAttention";
 import { SpaceTitle } from "../src/features/Spaces";
 import { setDraft, useDraft } from "../src/state/draft";
 import { plural } from "../src/state/format";
@@ -44,10 +47,13 @@ import { TRANSCRIPT_INSET } from "../src/components/liquid/sendGeometry";
 import { DRAFT_SEND_THREAD, outgoingBlock } from "../src/state/sendTransition";
 import { UserMessageBubble } from "../src/features/UserMessageBubble";
 
-/** The threads Home offers to pick up: the newest top-level ones of the active space (no subagents, delegated children or archived). */
-function recentThreads(threads: readonly Thread[], projects: readonly Project[]) {
+/**
+ * The threads Home offers to pick up: the first two top-level threads of the active space in the inbox's order
+ * (pinned, running, needs you, recent; `inboxOrder`), without subagents, delegated children or archived ones.
+ */
+function recentThreads(threads: readonly Thread[], projects: readonly Project[], signals: AttentionSignals, isWorking: (t: Thread) => boolean) {
   const ids = new Set(projects.map((p) => p.id));
-  return threads
+  const live = threads
     .filter(
       (t) =>
         ids.has(t.project_id) &&
@@ -56,8 +62,8 @@ function recentThreads(threads: readonly Thread[], projects: readonly Project[])
         !t.delegation &&
         t.status !== "archived",
     )
-    .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
-    .slice(0, 2);
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  return inboxOrder(live, signals, isWorking).slice(0, 2);
 }
 
 /** Home's title with a single space: the mark and the wordmark, as in September. */
@@ -176,7 +182,11 @@ export default function Home() {
   const chosenMachine = target.remote || !target.reachable ? target.chosen : undefined;
   // The agents follow the machine: another machine's come from that machine.
   const providers = useProviders(chosenMachine ? { machineId: chosenMachine.machineId, reachable: target.reachable } : undefined);
-  const recent = useMemo(() => recentThreads(keepRestoredPlaces(lists.threads), spaceProjects), [lists.threads, spaceProjects]);
+  const listState = useListState();
+  const recent = useMemo(
+    () => recentThreads(keepRestoredPlaces(lists.threads), spaceProjects, attentionSignals(listState), (t) => threadHasActivity(t, lists.activity)),
+    [lists.threads, lists.activity, spaceProjects, listState],
+  );
   // The threads Home offers to pick up load ahead of a tap (#248).
   useEffect(() => {
     if (focused) prefetchThreads(recent);
@@ -214,8 +224,9 @@ export default function Home() {
   const contextParts = composerContextParts({
     project: project?.name,
     reachable,
-    // The machine is always named: a menu with a choice of machines, the lone computer otherwise.
+    // The machine is named only when there is a choice: one machine needs no capsule.
     machine: shortMachineName(target.chosen?.name ?? view.machines[0]?.name) || null,
+    machines: view.machines.length,
     canWorktree,
     worktree: draft.worktree,
     branch: canWorktree ? draft.baseBranch : "",

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { count } from "../src/state/format";
 import { errorText } from "../src/state/runtime";
 import {
+  ALL_SPACES,
   canDeleteSpace,
   currentSpaceId,
   deleteSpace,
@@ -17,11 +18,13 @@ import type { MenuItem } from "../src/ui/menuModel";
 import { Empty, ErrorBanner } from "../src/ui/primitives";
 import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 import { SpaceTile } from "../src/ui/SpaceTile";
+import { ALL_SPACES_TITLE, AllSpacesMark } from "../src/features/Spaces";
+import { isFreeChatProject } from "../src/state/protocol";
 import { showToast } from "../src/ui/Toast";
 import { deleteTarget } from "../../../packages/kybern-client/src/spaces";
 import { useLists } from "../src/state/useLists";
 
-// Spaces group projects. Tap a space to show it; long-press to edit, reorder or delete it.
+// Spaces group projects. Tap a space (or All spaces, the default) to show it; long-press to edit, reorder or delete it.
 export default function SpacesScreen() {
   // Every machine's projects: the computer the phone is at may be away (#245).
   const lists = useLists(null);
@@ -70,6 +73,19 @@ export default function SpacesScreen() {
           <>
             <SectionHeader title="Spaces" first />
             <InsetGroup>
+              {s.spaces.length > 1 ? (
+                <ListRow
+                  leading={<AllSpacesMark size={28} />}
+                  title={ALL_SPACES_TITLE}
+                  subtitle={count(lists.projects.filter((p) => !isFreeChatProject(p.id)).length, "project")}
+                  subtitleLines={1}
+                  checked={active === null}
+                  onPress={() => {
+                    setCurrentSpace(ALL_SPACES);
+                    router.back();
+                  }}
+                />
+              ) : null}
               {s.spaces.map((space, index) => {
                 const projects = projectsIn(space.id);
                 const menu: MenuItem[] = [

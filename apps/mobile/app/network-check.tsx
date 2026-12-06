@@ -1,6 +1,6 @@
 // "Check the network": what `network.doctor` found, failures first, each with what to do next.
 import { useEffect, useMemo, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
 import { doctorSummary } from "../../../packages/kybern-client/src/networkSettings";
 import type { DoctorReport } from "../../../packages/kybern-client/src/types";
 import { checkRows, MACHINES_COPY } from "../src/machines/settingsModel";
@@ -10,7 +10,7 @@ import { Busy } from "../src/ui/Busy";
 import { InsetGroup, ListRow } from "../src/ui/List";
 import { Button, Icon, T } from "../src/ui/primitives";
 import { useTheme } from "../src/ui/theme";
-import { SheetChrome, SheetTitle } from "../src/ui/glass/PageChrome";
+import { FitSheet } from "../src/ui/glass/PageChrome";
 
 const ICON = { good: "checkmark.circle", warn: "exclamationmark.triangle", bad: "xmark.circle" } as const;
 
@@ -33,10 +33,8 @@ export default function NetworkCheck() {
   const rows = report ? checkRows(report, names) : [];
   const tone = { good: colors.positive, warn: colors.warning, bad: colors.negative } as const;
   return (
-    <>
-      <SheetChrome title={MACHINES_COPY.check} doneLabel="Close network check" />
-      <ScrollView style={{ flex: 1, backgroundColor: colors.background }} contentContainerStyle={{ padding: 24, gap: 16 }}>
-        <SheetTitle title={MACHINES_COPY.check} style={{ marginBottom: 0 }} />
+    <FitSheet title={MACHINES_COPY.check} doneLabel="Close network check">
+      <View style={{ gap: 16 }}>
         {failed ? (
           <View style={{ gap: 16, alignItems: "flex-start" }}>
             <T tone="secondary">
@@ -68,7 +66,7 @@ export default function NetworkCheck() {
             </InsetGroup>
           </>
         )}
-      </ScrollView>
-    </>
+      </View>
+    </FitSheet>
   );
 }

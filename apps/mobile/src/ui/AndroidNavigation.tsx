@@ -167,6 +167,16 @@ export function useSheetExpand() {
 }
 
 /**
+ * A sheet that fits its content (`sheetAllowedDetents: "fitToContents"`): the
+ * content reports its natural height here and the sheet sizes to it, capped at
+ * the full height. Outside a fitting Android sheet it does nothing.
+ */
+const SheetFit = createContext<((height: number) => void) | null>(null);
+export function useSheetFit() {
+  return useContext(SheetFit);
+}
+
+/**
  * A settle without energy behind it: critically damped, so a sheet let go at
  * rest (or a cancelled drag) lands without recoil.
  */
@@ -204,18 +214,35 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
     expandedNow.current = expanded;
   }, [expanded]);
   // A flick up catches the full height with a light tick (once, not again when already full).
+  // A fitting sheet: as tall as its content, never taller than the screen, and no larger detent to grow to.
+  const fitting = props.options.sheetAllowedDetents === "fitToContents";
   const expand = useCallback(() => {
+    if (fitting) return;
     if (!expandedNow.current) haptics.threshold();
     setExpanded(true);
-  }, []);
-  const expandToFull = useCallback(() => setExpanded(true), []);
+  }, [fitting]);
+  const expandToFull = useCallback(() => {
+    if (!fitting) setExpanded(true);
+  }, [fitting]);
   const dismiss = useCallback(
     () => props.navigation.goBack(),
     [props.navigation],
   );
+  const hasHeader = !(props.options.title === "" && !props.options.headerRight);
+  // The grabber (16) and the header row (52) until they measure themselves.
+  const [chromeHeight, setChromeHeight] = useState(hasHeader ? 68 : 16);
   const detents = props.options.sheetAllowedDetents;
-  const compactHeight =
-    Array.isArray(detents) && typeof detents[0] === "number" ? detents[0] : 0.9;
+  const [available, setAvailable] = useState(0);
+  const [contentHeight, setContentHeight] = useState(0);
+  const fitFraction =
+    available && contentHeight
+      ? Math.min(1, (Math.max(0, chromeHeight - SHEET_EDGE) + contentHeight) / available)
+      : 0.5;
+  const compactHeight = fitting
+    ? fitFraction
+    : Array.isArray(detents) && typeof detents[0] === "number"
+      ? detents[0]
+      : 0.9;
   // Where a released sheet would come to rest decides (inertia): past about a
   // third of its height it closes, so a short fast flick commits and a slow
   // drag of the same distance comes back.
@@ -271,9 +298,6 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
   const background = (
     StyleSheet.flatten(props.options.headerStyle as StyleProp<ViewStyle>) as ViewStyle | undefined
   )?.backgroundColor as string | undefined;
-  const hasHeader = !(props.options.title === "" && !props.options.headerRight);
-  // The grabber (16) and the header row (52) until they measure themselves.
-  const [chromeHeight, setChromeHeight] = useState(hasHeader ? 68 : 16);
   return (
     // A closing sheet takes no more touches, so a second tap can't fire a row
     // (or Done) again while it slides away. The route itself still covers the
@@ -293,6 +317,7 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
         <MorphingBackdrop open={open} onPress={dismiss} label="Dismiss sheet" tone="scrim" />
         <View
           pointerEvents="box-none"
+          onLayout={fitting ? (event) => setAvailable(Math.round(event.nativeEvent.layout.height)) : undefined}
           style={[
             {
               height: "100%",
@@ -317,7 +342,9 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
             {/* The content runs under the header and starts below it at rest; scrolled, it dissolves into the
                 sheet's colour under the Done pill instead of being cut by the header's edge. */}
             <View style={{ flex: 1, paddingTop: Math.max(0, chromeHeight - (hasHeader ? SHEET_EDGE : 0)) }}>
-              <SheetExpand.Provider value={expandToFull}>{children}</SheetExpand.Provider>
+              <SheetFit.Provider value={fitting ? setContentHeight : null}>
+                <SheetExpand.Provider value={expandToFull}>{children}</SheetExpand.Provider>
+              </SheetFit.Provider>
             </View>
             {hasHeader && (
               <ProgressiveEdge
@@ -336,7 +363,7 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
               >
                 <SheetHandle
                   expanded={expanded}
-                  onToggle={compactHeight < 1 ? () => setExpanded((value) => !value) : undefined}
+                  onToggle={!fitting && compactHeight < 1 ? () => setExpanded((value) => !value) : undefined}
                 />
                 {/* A sheet with an empty title and no trailing control draws no header: the grabber alone (the model sheet). */}
                 {hasHeader ? <AndroidHeader {...props} sheet /> : null}

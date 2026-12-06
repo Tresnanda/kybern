@@ -50,7 +50,7 @@ import {
   View,
   type FlatListProps,
   type RefreshControlProps,
-  type ScrollView,
+  ScrollView,
   type StyleProp,
   type TextStyle,
   type ViewStyle,
@@ -74,6 +74,7 @@ import { GlassCircleButton } from "./GlassCircleButton";
 import { DonePill } from "./GlassPill";
 import { GLASS_HIDDEN } from "./mode";
 import { SHEET_EDGE } from "./ProgressiveEdge";
+import { useSheetFit } from "../AndroidNavigation";
 
 /** Space between the chrome and the first content (the large title or the page). */
 const GAP = { large: 4, inline: 16 } as const;
@@ -473,6 +474,60 @@ export function SheetChrome({
         headerRight: () => <DonePill label={doneLabel} title={done} onPress={onDone} />,
       }}
     />
+  );
+}
+
+/**
+ * A short sheet sized to its content (`sheetOptions({ detents: "fitToContents" })`):
+ * the title sits in the header beside Done instead of as a large heading, and the
+ * content doesn't scroll. Android's sheet draws that header and measures the
+ * content (`useSheetFit`); iOS's form sheet has no header, so the row is drawn here.
+ */
+export function FitSheet({
+  title,
+  doneLabel,
+  done = "Done",
+  children,
+}: PropsWithChildren<{ title: string; doneLabel: string; done?: string }>) {
+  const report = useSheetFit();
+  const { colors } = useTheme();
+  const android = Platform.OS === "android";
+  return (
+    <>
+      {android ? (
+        <Stack.Screen
+          options={{ title, headerShadowVisible: false, headerRight: () => <DonePill label={doneLabel} title={done} onPress={goBack} /> }}
+        />
+      ) : null}
+      {/* Sized by its content; it scrolls only if that is taller than the screen. */}
+      <ScrollView
+        style={{ flexGrow: 0, backgroundColor: android ? undefined : colors.background }}
+        keyboardShouldPersistTaps="handled"
+        onContentSizeChange={report ? (_, height) => report(Math.ceil(height)) : undefined}
+        contentContainerStyle={{
+          paddingTop: android ? SHEET_EDGE : 12,
+          paddingHorizontal: 24,
+          paddingBottom: 16,
+          width: "100%",
+          maxWidth: CONTENT_MAX_WIDTH,
+          alignSelf: "center",
+        }}
+      >
+        {android ? null : (
+          <View style={{ flexDirection: "row", alignItems: "center", minHeight: 44, marginBottom: 4 }}>
+            {/* Centred like a sheet header's title; the pill's slot is mirrored so it stays centred. */}
+            <View style={{ width: 80 }} />
+            <T variant="label" accessibilityRole="header" numberOfLines={1} style={{ flex: 1, textAlign: "center", fontSize: 17, fontWeight: "600" }}>
+              {title}
+            </T>
+            <View style={{ width: 80, alignItems: "flex-end" }}>
+              <DonePill label={doneLabel} title={done} onPress={goBack} own />
+            </View>
+          </View>
+        )}
+        {children}
+      </ScrollView>
+    </>
   );
 }
 

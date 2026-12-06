@@ -16,6 +16,7 @@ import { machineParity } from "../state/machineActions";
 import { useMachineView } from "../state/runtime";
 import { machineMenuRows } from "../state/threadMachineModel";
 import { MachineGlyph } from "./MachineGlyph";
+import { CAPSULE_SLOP, ContextCapsule } from "./ComposerContext";
 
 export function MachineChip({
   target,
@@ -23,9 +24,9 @@ export function MachineChip({
   always = false,
 }: {
   target: MachineTarget;
-  /** Show the menu even when the project has one machine to choose (Home's context line names it always). */
+  /** Show the menu even when the project has one machine to choose. */
   always?: boolean;
-  /** `row`: a small chip (glyph, name, ⌃⌄ on a `raised` capsule). `inline`: a part of the composer's context line. */
+  /** `row`: a small chip (glyph, name, ⌃⌄ on a `raised` capsule). `inline`: a capsule in the composer's context row. */
   layout?: "chip" | "row" | "inline";
 }) {
   const { colors } = useTheme();
@@ -44,10 +45,10 @@ export function MachineChip({
     <MenuButton
       label={`Run on ${chosen.name}. Choose a machine`}
       radius={radius.full}
-      hitSlop={layout === "row" ? { top: 6, bottom: 6 } : undefined}
-      // The machine gives way before the project: its glyph still says which machine it is. Inline, the 44 pt target
-      // overhangs the 24 pt line instead of growing it.
-      style={layout === "row" ? undefined : layout === "inline" ? { flexShrink: 2, minWidth: 0, marginVertical: -10 } : { flexShrink: 4, minWidth: 0 }}
+      hitSlop={layout === "row" ? { top: 6, bottom: 6 } : layout === "inline" ? CAPSULE_SLOP : undefined}
+      // The machine gives way before the project: its glyph still says which machine it is. Inline, it is one of the
+      // composer's context capsules, its 44 pt target reached through hitSlop.
+      style={layout === "row" ? undefined : layout === "inline" ? { flexShrink: 2, minWidth: 0 } : { flexShrink: 4, minWidth: 0 }}
       items={rows.map((row) => ({
         title: row.title,
         subtitle: row.subtitle,
@@ -62,13 +63,7 @@ export function MachineChip({
       }))}
     >
       {layout === "inline" ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, minWidth: 0 }}>
-          <Icon name="laptopcomputer" size={12} color={colors.secondary} />
-          <T variant="footnote" tone="secondary" numberOfLines={1} ellipsizeMode="middle" style={{ flexShrink: 1, maxWidth: 168 }}>
-            {shortMachineName(chosen.name)}
-          </T>
-          <Icon name="chevron.down" size={9} color={colors.muted} />
-        </View>
+        <ContextCapsule icon="laptopcomputer" text={shortMachineName(chosen.name)} />
       ) : layout === "row" ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 32, borderRadius: 16, paddingHorizontal: 12, backgroundColor: colors.raised }}>
           <MachineGlyph glyph={machineGlyph({ machineId: chosen.machineId, name: chosen.name })} size={14} />
