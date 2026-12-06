@@ -58,7 +58,7 @@ export function pickMachine(key: string, machineId: MachineId) {
     try {
       const f = file();
       if (!f.exists) f.create();
-      f.write(JSON.stringify(picks));
+      f.writeSync(JSON.stringify(picks));
     } catch {
       // The pick is a convenience; the next change writes it again.
     }

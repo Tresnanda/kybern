@@ -70,8 +70,8 @@ menus opaque and avoid stock Android controls. iOS may use native Liquid Glass.
 development app. EAS `preview` creates an installable Android APK that runs
 without Metro. The EAS owner is the personal `treshnanda` account, never
 `beme-mobile`. Release-only native behavior, especially networking, must be
-checked independently of Expo Go. Keep the iOS scene and Android local-network
-config plugins until the corresponding platform requirements change.
+checked independently of Expo Go. Keep the Android local-network config plugin
+until the platform requirement changes.
 
 Mobile has its own app version and EAS build numbers. Daemon, CLI and GPUIX
 remain one versioned release unit. Pushing `main` does not publish either one;
