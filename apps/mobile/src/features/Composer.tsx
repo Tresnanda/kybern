@@ -281,10 +281,15 @@ export const Composer = memo(function Composer({
     afterAddClose.current = null;
     action?.();
   }, []);
-  function chooseAddAction(action: () => void) {
-    if (afterAddClose.current) return;
-    afterAddClose.current = action;
+  // Android runs the choice at once and lets the menu dissolve over it, so a
+  // picker or page never waits for the close. The camera grows out of the "+"
+  // button, so it waits for the menu to return there; iOS waits for every
+  // choice, because UIKit can't present while the menu's Modal is up.
+  function chooseAddAction(action: () => void, afterClose = false) {
+    if (afterAddClose.current || !adding) return;
     setAdding(false);
+    if (Platform.OS === "android" && !afterClose) action();
+    else afterAddClose.current = action;
   }
   const draft = useDraft();
   // Attachments are uploaded to the machine that will own the thread: the thread's own, or the one
@@ -830,7 +835,7 @@ export const Composer = memo(function Composer({
             <Tap
               key={item.label}
               label={item.label}
-              onPress={() => chooseAddAction(item.action)}
+              onPress={() => chooseAddAction(item.action, item.label === "Camera")}
               style={{
                 flexDirection: "row",
                 alignItems: "center",

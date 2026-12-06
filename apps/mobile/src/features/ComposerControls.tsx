@@ -8,6 +8,7 @@ import { accountLabel } from "../state/accountLabel";
 import { limitPace } from "../../../../packages/kybern-client/src/limitPace";
 import { onlyFullAccess, permissionLockNote } from "../../../../packages/kybern-client/src/permissionModes";
 import { showToast } from "../ui/Toast";
+import { failedToast } from "../ui/failedToast";
 import type { CoordinatorSwitchHarnessParams, PermissionMode, Thread } from "../state/protocol";
 import { coordinatorEditsEnforced } from "../../../../packages/kybern-client/src/coordinator";
 import { providerDisplayName } from "../state/protocol";
@@ -261,14 +262,16 @@ function useComposerTarget(thread?: Thread | null) {
       : coordinator
         ? "Finish or stop the current turn before changing the Coordinator’s harness."
         : "Finish or stop the current turn to switch agents or accounts.";
-  async function act(work: () => Promise<unknown>) {
+  /** `onFail` takes the failure instead of the sheet's banner (a sheet that closed before the save finished). */
+  async function act(work: () => Promise<unknown>, onFail?: (cause: unknown) => void) {
     setBusy(true);
     setError("");
     try {
       await work();
       return true;
     } catch (cause) {
-      setError(errorText(cause, "change that setting"));
+      if (onFail) onFail(cause);
+      else setError(errorText(cause, "change that setting"));
       return false;
     } finally {
       setBusy(false);
@@ -279,7 +282,10 @@ function useComposerTarget(thread?: Thread | null) {
     await rpc("coordinator.switch_harness", { project_id: thread.coordinator_project_id, ...request });
     await Promise.all([refresh(), loadThread(thread.id)]);
   }
-  async function update(patch: { model?: string; effort?: string; permission_mode?: PermissionMode }) {
+  async function update(
+    patch: { model?: string; effort?: string; permission_mode?: PermissionMode },
+    onFail?: (cause: unknown) => void,
+  ) {
     if (!thread) {
       setDraft({
         ...(patch.model !== undefined ? { model: patch.model } : {}),
@@ -302,7 +308,7 @@ function useComposerTarget(thread?: Thread | null) {
         await rpc("threads.update", { thread_id: thread.id, ...patch });
         await Promise.all([refresh(), loadThread(thread.id)]);
       }
-    });
+    }, onFail);
   }
   /**
    * Choosing a model commits it. On the same agent account it only changes the
@@ -394,9 +400,11 @@ export function ComposerPermissions({ thread }: { thread?: Thread | null }) {
             checked={t.mode === m.value}
             disabled={t.busy || t.locked}
             onPress={() => {
-              void t.update({ permission_mode: m.value }).then((saved) => {
-                if (saved) router.back();
-              });
+              // Close at once and save behind it: the choice is a tap, not a
+              // form, and the round trip to the computer shouldn't hold the sheet.
+              router.back();
+              if (t.mode !== m.value)
+                void t.update({ permission_mode: m.value }, (cause) => failedToast(cause, "change permissions"));
             }}
           />
         ))}

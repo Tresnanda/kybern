@@ -6,8 +6,10 @@
 //   MenuButton    tap a button or a value ("…", "Medium ⌄"): the trigger becomes the menu.
 //   HeaderActions the header's trailing icon buttons, text buttons and "…".
 //
-// Item actions run after the menu has finished closing, so they can navigate or
-// open a confirmation without fighting the menu's own dismissal.
+// Item actions run the moment an item is chosen on Android: the menu dissolves
+// over whatever the action opens, so a navigation never waits for the close.
+// iOS runs them once the menu has closed (about 200 ms), because UIKit can't
+// present a sheet or alert while the menu's Modal is still up.
 import { Stack } from "expo-router";
 import {
   Fragment,
@@ -18,6 +20,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  Platform,
   View,
   type GestureResponderEvent,
   type Insets,
@@ -210,20 +213,27 @@ export function useMenuSurface() {
   const [request, setRequest] = useState<SurfaceRequest | null>(null);
   const [open, setOpen] = useState(false);
   const pending = useRef<(() => void) | undefined>(undefined);
+  // Each request is its own menu: an action that opens another menu from this
+  // surface while the first is still closing must not be cleared by its close.
+  const generation = useRef(0);
   const show = useCallback((next: SurfaceRequest) => {
     pending.current = undefined;
+    generation.current += 1;
     setRequest(next);
     setOpen(true);
   }, []);
   const close = useCallback(() => setOpen(false), []);
-  const closed = useCallback(() => {
+  const closedFor = useCallback((closing: number) => {
+    if (closing !== generation.current) return;
     setRequest(null);
     const action = pending.current;
     pending.current = undefined;
     action?.();
   }, []);
+  const current = generation.current;
   const element = request ? (
     <MorphingMenu
+      key={current}
       origin={request.origin}
       point={request.point}
       placement="auto"
@@ -233,14 +243,15 @@ export function useMenuSurface() {
       dismissLabel="Close menu"
       open={open}
       onClose={close}
-      onClosed={closed}
+      onClosed={() => closedFor(current)}
     >
       <MenuPanel
         items={request.items}
         title={request.title}
         onSelect={(item) => {
-          pending.current = item.onPress;
           close();
+          if (Platform.OS === "android") item.onPress?.();
+          else pending.current = item.onPress;
         }}
       />
     </MorphingMenu>
