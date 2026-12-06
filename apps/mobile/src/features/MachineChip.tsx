@@ -22,8 +22,8 @@ export function MachineChip({
   layout = "chip",
 }: {
   target: MachineTarget;
-  /** `row`: a small chip in the row above Home's composer (glyph, name, ⌃⌄ on a `raised` capsule). */
-  layout?: "chip" | "row";
+  /** `row`: a small chip (glyph, name, ⌃⌄ on a `raised` capsule). `inline`: a part of the composer's context line. */
+  layout?: "chip" | "row" | "inline";
 }) {
   const { colors } = useTheme();
   const view = useMachineView();
@@ -42,8 +42,9 @@ export function MachineChip({
       label={`Run on ${chosen.name}. Choose a machine`}
       radius={radius.full}
       hitSlop={layout === "row" ? { top: 6, bottom: 6 } : undefined}
-      // The machine gives way before the project: its glyph still says which machine it is.
-      style={layout === "row" ? undefined : { flexShrink: 4, minWidth: 0 }}
+      // The machine gives way before the project: its glyph still says which machine it is. Inline, the 44 pt target
+      // overhangs the 24 pt line instead of growing it.
+      style={layout === "row" ? undefined : layout === "inline" ? { flexShrink: 2, minWidth: 0, marginVertical: -10 } : { flexShrink: 4, minWidth: 0 }}
       items={rows.map((row) => ({
         title: row.title,
         subtitle: row.subtitle,
@@ -57,7 +58,14 @@ export function MachineChip({
         },
       }))}
     >
-      {layout === "row" ? (
+      {layout === "inline" ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, minWidth: 0 }}>
+          <Icon name="laptopcomputer" size={12} color={colors.secondary} />
+          <T variant="footnote" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
+            {shortMachineName(chosen.name)}
+          </T>
+        </View>
+      ) : layout === "row" ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 32, borderRadius: 16, paddingHorizontal: 12, backgroundColor: colors.raised }}>
           <MachineGlyph glyph={machineGlyph({ machineId: chosen.machineId, name: chosen.name })} size={14} />
           <T variant="footnote" tone="secondary" numberOfLines={1} style={{ maxWidth: 160 }}>

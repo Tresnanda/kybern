@@ -11,7 +11,7 @@ import { ComposerCamera } from "./ComposerCamera";
 import { File } from "expo-file-system";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Image,
   Keyboard,
@@ -171,6 +171,7 @@ export const Composer = memo(function Composer({
   promptAttachments,
   onPromptConsumed,
   placeholder: placeholderOverride,
+  context,
 }: {
   thread?: Thread | null;
   onSend: (message: UserMessage) => Promise<SendReceipt | void>;
@@ -183,6 +184,8 @@ export const Composer = memo(function Composer({
   onPromptConsumed?: () => void;
   /** Replaces the context placeholder (a finished subagent says so). */
   placeholder?: string;
+  /** One quiet line above the input: where a new thread runs (Home's `ComposerContextLine`). */
+  context?: ReactNode;
 }) {
   const { colors } = useTheme();
   const type = useType();
@@ -934,6 +937,7 @@ export const Composer = memo(function Composer({
           `well` fill, never a second glass layer. */}
       <Animated.View ref={composerBounds} collapsable={false} style={composerMotion}>
       <GlassSurface radius={COMPOSER_RADIUS} clip style={{ padding: 6 }}>
+        {context}
         {attachments.length > 0 && (
           <View>
             <ScrollView

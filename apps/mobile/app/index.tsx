@@ -3,7 +3,7 @@ import { isThreadCached, prefetchThreads, threadHasActivity } from "../src/state
 import { markThreadTap } from "../src/state/devTiming";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
 import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
 import Animated, {
   FadeIn,
@@ -16,6 +16,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Composer, ComposerBottomSpace, useComposerKeyboardOffset } from "../src/features/Composer";
 import { MachineTitle } from "../src/features/MachineFilter";
 import { MachineChip } from "../src/features/MachineChip";
+import { ComposerContextLine } from "../src/features/ComposerContext";
+import { composerContextParts } from "../src/features/composerContextModel";
 import { MachineGlyph } from "../src/features/MachineGlyph";
 import { useSpaceMenuItems } from "../src/features/Spaces";
 import { setDraft, useDraft } from "../src/state/draft";
@@ -36,7 +38,7 @@ import { isSubagentThread } from "../../../packages/kybern-client/src/subagents"
 import { useLayout } from "../src/state/layout";
 import { MenuButton } from "../src/ui/ActionMenu";
 import { Brand } from "../src/ui/Brand";
-import { Button, Icon, T, Tap, styles, type IconName } from "../src/ui/primitives";
+import { Button, Icon, T, Tap, styles } from "../src/ui/primitives";
 import { FloatingHeader, GlassButtonGroup, GlassCircleButton, HEADER_ROW, ProgressiveEdge } from "../src/ui/glass";
 import { useTheme } from "../src/ui/theme";
 import { useSendTransition } from "../src/components/liquid/SendTransition";
@@ -119,25 +121,6 @@ function HomeHeader({ scrollY, onHeight }: { scrollY: SharedValue<number>; onHei
   );
 }
 
-/**
- * One small chip in the row above the composer (machine, project, workspace,
- * branch): glyph, value, ⌃⌄ on a `raised` capsule. 32 pt to the eye, a 44 pt
- * target; it opens the existing picker.
- */
-function ChoiceChip({ icon, label, value, onPress }: { icon: IconName; label: string; value: string; onPress: () => void }) {
-  const { colors } = useTheme();
-  return (
-    <Tap label={label} onPress={onPress} hitSlop={{ top: 6, bottom: 6 }} style={[styles.line, chipStyle, { backgroundColor: colors.raised }]}>
-      <Icon name={icon} size={14} color={colors.secondary} />
-      <T variant="footnote" tone="secondary" numberOfLines={1} style={{ maxWidth: 180 }}>
-        {value}
-      </T>
-      <Icon name="chevron.up.chevron.down" size={9} color={colors.muted} />
-    </Tap>
-  );
-}
-const chipStyle = { height: 32, borderRadius: 16, paddingHorizontal: 12, gap: 6 } as const;
-
 /** Where Home's scroll area dissolves into the dock. */
 const BOTTOM_EDGE = 32;
 
@@ -198,7 +181,6 @@ export default function Home() {
     spaceProjects.find((p) => p.id === draft.projectId) ??
     spaceProjects.find((p) => !isFreeChatProject(p.id)) ??
     spaceProjects[0];
-  const workspaceLabel = draft.worktree ? "Worktree" : "This checkout";
   // Where the thread runs (`state/machineTarget.ts`): the last machine used for the project, else the one the phone is at.
   const target = useMachineTarget(project);
   // Another machine, or the computer the phone is at while it is away: a send there goes through the network (and waits
@@ -240,6 +222,43 @@ export default function Home() {
       setDraft({ permission: selected.supported_permission_modes[0] ?? "supervised" });
     }
   }, [project?.id, providers, draft.projectId, draft.provider, draft.permission]);
+  const canWorktree = reachable && supportsWorktree(project) && !isGroupProject(project!);
+  const contextParts = composerContextParts({
+    project: project?.name,
+    reachable,
+    machine: target.show && target.chosen ? target.chosen.name : null,
+    canWorktree: reachable && supportsWorktree(project),
+    worktree: draft.worktree,
+    branch: canWorktree ? draft.baseBranch : "",
+  });
+  const busyCount = app.approvals.length;
+  const context = useMemo(
+    () => (
+      <ComposerContextLine
+        parts={contextParts}
+        machine={reachable ? <MachineChip target={target} layout="inline" /> : null}
+        onPart={(part) => {
+          if (part.kind === "project") router.push(reachable ? "/project-picker" : "/connect");
+          else router.push("/configure");
+        }}
+        onMore={reachable && project ? () => router.push("/configure") : undefined}
+        trailing={
+          active > 0 || busyCount > 0 ? (
+            <Tap label="View agent activity" hitSlop={{ top: 10, bottom: 10 }} style={{ minHeight: 24 }} onPress={() => router.push("/activity")}>
+              <T variant="footnote" tone="accent">
+                {busyCount
+                  ? plural(busyCount, { one: "{n} needs you", other: "{n} need you" })
+                  : `${active} working`}
+              </T>
+            </Tap>
+          ) : null
+        }
+      />
+    ),
+    // The parts are rebuilt each render; their text is what changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [contextParts.map((part) => `${part.kind}:${part.text}`).join("|"), reachable, !!project, target, active, busyCount],
+  );
   async function send(message: UserMessage) {
     if (!project) throw new Error("Add a project before starting a thread.");
     const provider = { kind: draft.provider, instance: draft.instance };
@@ -481,69 +500,12 @@ export default function Home() {
       <ProgressiveEdge edge="bottom" height={BOTTOM_EDGE} />
       </View>
       <HomeHeader scrollY={scrollY} onHeight={setHeaderHeight} />
-      {/* The dock: where the new thread runs, as one row of small chips
-          directly above the composer card (scrolling sideways when they don't
-          fit), riding the keyboard with the whole column. */}
+      {/* The dock: the composer card, with where the new thread runs as one
+          quiet line inside it, riding the keyboard with the whole column. */}
       <View style={{ paddingTop: 8 }}>
-      <View
-        style={{
-          width: "100%",
-          maxWidth: 760,
-          alignSelf: "center",
-          paddingEnd: active > 0 || app.approvals.length > 0 ? 20 : 0,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 4,
-        }}
-      >
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          style={{ flex: 1, flexGrow: 1 }}
-          contentContainerStyle={{ paddingHorizontal: 16, gap: 8, alignItems: "center", minHeight: 44 }}
-        >
-          {reachable ? <MachineChip target={target} layout="row" /> : null}
-          <ChoiceChip
-            icon="folder"
-            label={project ? `Change project, ${project.name}` : reachable ? "Choose a project" : "Connect your computer"}
-            value={project?.name ?? (reachable ? "Choose a project" : "No computer connected")}
-            onPress={() => router.push(reachable ? "/project-picker" : "/connect")}
-          />
-          {reachable && supportsWorktree(project) && (
-            <>
-              <ChoiceChip
-                icon={draft.worktree ? "doc.on.doc" : "laptopcomputer"}
-                label={`Thread setup, ${workspaceLabel}`}
-                value={workspaceLabel}
-                onPress={() => router.push("/configure")}
-              />
-              {!isGroupProject(project!) && (
-                <ChoiceChip
-                  icon="arrow.triangle.branch"
-                  label={`Base branch, ${draft.baseBranch || "current branch"}`}
-                  value={draft.baseBranch || "Current branch"}
-                  onPress={() => router.push("/configure")}
-                />
-              )}
-            </>
-          )}
-        </ScrollView>
-        {(active > 0 || app.approvals.length > 0) && (
-          <Tap
-            label="View agent activity"
-            onPress={() => router.push("/activity")}
-          >
-            <T variant="caption" tone="accent">
-              {app.approvals.length
-                ? plural(app.approvals.length, { one: "{n} needs you", other: "{n} need you" })
-                : `${active} working`}
-            </T>
-          </Tap>
-        )}
-      </View>
       <Composer
         onSend={send}
+        context={context}
         disabled={!reachable || !project}
         prompt={prompt}
         onPromptConsumed={() => setPrompt("")}
