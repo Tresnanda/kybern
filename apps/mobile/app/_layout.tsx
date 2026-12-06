@@ -253,10 +253,12 @@ function Navigation() {
           options={({ route }) => ({
             title: "",
             headerShown: false,
-            // The composer-to-message flight already supplies this transition.
+            // The composer-to-message flight already supplies this transition:
+            // the bubble lands where the thread draws it, so a short cross-fade
+            // swaps only the chrome around it instead of a hard cut.
             ...((route.params as { created?: string } | undefined)?.created ===
             "1"
-              ? { animation: "none" as const }
+              ? { animation: "fade" as const, animationDuration: 180 }
               : {}),
           })}
         />

@@ -39,6 +39,7 @@ import { Button, Icon, T, Tap, styles, type IconName } from "../src/ui/primitive
 import { FloatingHeader, GlassButtonGroup, GlassCircleButton, HEADER_ROW, ProgressiveEdge } from "../src/ui/glass";
 import { useTheme } from "../src/ui/theme";
 import { useSendTransition } from "../src/components/liquid/SendTransition";
+import { TRANSCRIPT_INSET } from "../src/components/liquid/sendGeometry";
 import { DRAFT_SEND_THREAD, outgoingBlock } from "../src/state/sendTransition";
 import { UserMessageBubble } from "../src/features/UserMessageBubble";
 
@@ -329,8 +330,11 @@ export default function Home() {
         scrollIndicatorInsets={{ top: headerHeight }}
         contentContainerStyle={{
           flexGrow: 1,
-          paddingHorizontal: 28,
-          paddingTop: headerHeight + 24,
+          // The outgoing bubble sits where the thread's transcript puts its
+          // first message, so the flight lands on the rect the thread screen
+          // then draws, with no step at the switch.
+          paddingHorizontal: outgoing ? TRANSCRIPT_INSET.horizontal : 28,
+          paddingTop: headerHeight + (outgoing ? TRANSCRIPT_INSET.top : 24),
           paddingBottom: 20,
           width: "100%",
           maxWidth: 760,

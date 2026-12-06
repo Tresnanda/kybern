@@ -36,7 +36,7 @@ import {
   DRAFT_SEND_THREAD,
 } from "../../state/sendTransition";
 import { useTheme } from "../../ui/theme";
-import { sendEndpointOffset, sendProgress, sendTravel } from "./sendGeometry";
+import { sendEndpointShift, sendProgress, sendSurfaceOpacity, sendTravel } from "./sendGeometry";
 
 /** How far the departing bubble rises above its path mid-flight (pt). */
 const SEND_LIFT = 6;
@@ -65,10 +65,13 @@ type Destination = {
   parts: Record<string, SendRect>;
   bubbleRef: AnimatedRef<View>;
 };
+/** The composer view the text left, measured at send and followed per frame as its dock moves. */
+export type SendAnchor = { ref: AnimatedRef<View>; rect: SendRect };
 type PendingFlight = SendFlight & {
   destination?: Destination;
   dismissKeyboard?: boolean;
   keyboardAtSend?: number;
+  anchor?: SendAnchor;
 };
 type MotionContext = {
   flight: PendingFlight | null;
@@ -78,6 +81,7 @@ type MotionContext = {
     afterSeq: number,
     message: UserMessage,
     sources: Record<string, SendSource>,
+    anchor?: SendAnchor,
   ) => number;
   confirm: (id: number, receipt: SendReceipt, message: UserMessage) => void;
   cancel: (id: number) => void;
@@ -117,6 +121,7 @@ export function SendTransitionProvider({ children }: PropsWithChildren) {
       afterSeq: number,
       message: UserMessage,
       sources: Record<string, SendSource>,
+      anchor?: SendAnchor,
     ) => {
       const id = ++serial.current;
       const key = `outgoing-${id}`;
@@ -143,6 +148,7 @@ export function SendTransitionProvider({ children }: PropsWithChildren) {
           sources,
           dismissKeyboard: true,
           keyboardAtSend: keyboard.height.get(),
+          anchor,
         });
       else Keyboard.dismiss();
       return id;
@@ -309,6 +315,7 @@ function Flight({
   const targetPosition = useSharedValue({ x: 0, y: 0 });
   const stableFrames = useSharedValue(0);
   const previousKeyboard = useSharedValue(0);
+  const sourceShift = useSharedValue(0);
   const keyboard = useReanimatedKeyboardAnimation();
   const { colors } = useTheme();
   const destination = flight.destination;
@@ -322,9 +329,18 @@ function Flight({
   );
   const bubbleRef = destination?.bubbleRef;
   const bubbleRect = destination?.bubble;
+  const anchorRef = flight.anchor?.ref;
+  const anchorRect = flight.anchor?.rect;
   // One geometry read per frame, only while a send is in flight. All parts
-  // share the bubble's displacement as the keyboard and list move underneath.
+  // share the bubble's displacement as the keyboard and list move underneath,
+  // and the source's as the composer's dock moves (its bottom edge: the card is
+  // anchored to the dock, so a card that changes height still reads right).
   useFrameCallback(() => {
+    if (anchorRef && anchorRect) {
+      const source = measure(anchorRef);
+      if (source)
+        sourceShift.set(source.pageY + source.height - (anchorRect.y + anchorRect.height));
+    }
     if (!bubbleRef || !bubbleRect) return;
     const target = measure(bubbleRef);
     if (!target) return;
@@ -355,10 +371,13 @@ function Flight({
   });
   const tracking = useAnimatedStyle(() => {
     const target = targetPosition.get();
-    const offset = sendEndpointOffset(
+    const offset = sendEndpointShift(
       progress.get(),
-      keyboardAtSend,
-      flight.dismissKeyboard ? keyboard.height.get() : keyboardAtSend,
+      anchorRect
+        ? sourceShift.get()
+        : flight.dismissKeyboard
+          ? Math.abs(keyboardAtSend) - Math.abs(keyboard.height.get())
+          : 0,
       target.x,
       target.y,
     );
@@ -389,17 +408,18 @@ function Flight({
     const travel = sendTravel(p);
     if (!to || !text) return { opacity: p };
     const from = {
-      x: text.x - 18,
-      y: text.y - 12,
-      width: text.width + 36,
-      height: text.height + 24,
+      x: text.x - 8,
+      y: text.y - 4,
+      width: text.width + 16,
+      height: text.height + 8,
     };
-    // The bubble lifts out of the glass card: its surface condenses around the
-    // typed text in the first frames (opaque by 15 % of the flight, so it reads
-    // as one object leaving the card, not a shape appearing at the end). The
-    // whole flight rises SEND_LIFT above its path mid-way (`tracking`).
+    // The bubble lifts out of the glass card: its surface is there from the
+    // first frame, hugging the typed text, and grows to its own padding as it
+    // travels (opaque by 20 % of the flight), so text and bubble read as one
+    // object leaving the card. The whole flight rises SEND_LIFT above its path
+    // mid-way (`tracking`).
     return {
-      opacity: interpolate(p, [0, 0.15, 1], [0, 0.85, 1], "clamp"),
+      opacity: sendSurfaceOpacity(p),
       width: from.width + (to.width - from.width) * p,
       height: from.height + (to.height - from.height) * p,
       transform: [
