@@ -332,6 +332,7 @@ function Navigation() {
         />
         <Stack.Screen name="composer-permissions" options={{ title: "Permissions", ...smallSheet }} />
         <Stack.Screen name="composer-usage" options={{ title: "Usage", ...smallSheet }} />
+        <Stack.Screen name="thread-details" options={{ title: "Thread details", ...smallSheet }} />
         <Stack.Screen name="settings-detail" options={{ title: "Settings" }} />
         <Stack.Screen name="settings" options={{ title: "Settings" }} />
         <Stack.Screen name="machines" options={{ title: "Machines" }} />

@@ -151,6 +151,13 @@ export function matchesSend(
             received.type === "image"
           )
             return sent.media_type === received.media_type;
+          // A large image is stored out of line (#298) and comes back as a `media` part.
+          if (
+            sent.type === "attachment" &&
+            sent.media_type.startsWith("image/") &&
+            received.type === "media"
+          )
+            return received.media.mime === sent.media_type;
           const record = received as unknown as Record<string, unknown>;
           return Object.entries(sent).every(
             ([key, value]) => record[key] === value,
