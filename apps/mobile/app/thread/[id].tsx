@@ -3,6 +3,9 @@ import { isCoordinatorThread } from "../../../../packages/kybern-client/src/coor
 import { canSteer } from "../../../../packages/kybern-client/src/steering";
 import { isChildThread, isSubagentThread, subagentThreadPhase } from "../../../../packages/kybern-client/src/subagents";
 import { ChatFileContext } from "../../src/state/chatFileContext";
+import { QueuedPrompts } from "../../src/features/QueuedPrompts";
+import { BlurTargetView } from "expo-blur";
+import { ProgressiveBlur } from "../../src/components/ui/progressive-blur";
 import { randomUUID } from "expo-crypto";
 import {
   LegendList,
@@ -10,9 +13,9 @@ import {
 } from "@legendapp/list/react-native";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, View, useWindowDimensions } from "react-native";
+import { Platform, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import Animated, { FadeIn, FadeOut, useSharedValue } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ApprovalPanel, AsyncQuestions } from "../../src/features/Approvals";
 import { Composer } from "../../src/features/Composer";
 import { ArchivedBar } from "../../src/features/ArchivedBar";
@@ -22,15 +25,14 @@ import { ThreadPanels } from "../../src/features/ThreadPanels";
 import { SubagentDivider, SubagentEndRow } from "../../src/features/SubagentDividers";
 import { onEditPending, sendWithPending, settlePending, usePendingSends, withPending } from "../../src/state/pendingSends";
 import { WorkspaceMenu } from "../../src/features/WorkspaceMenu";
-import { AgentsCapsule, openAgents, useAgents } from "../../src/features/AgentsSheet";
-import { agentsCapsuleLabel } from "../../src/state/agents";
-import { HeldBubbles, useHeldMessages, useSenderName } from "../../src/features/HeldMessages";
+import { openAgents, useAgents } from "../../src/features/AgentsSheet";
+import { HeldBubbles, WaitingBadge, useHeldMessages, useSenderName } from "../../src/features/HeldMessages";
+import { ChildThreads } from "../../src/features/ChildThreads";
 import { ChildThreadBar } from "../../src/features/ChildThreadBar";
 import { MachineGlyph } from "../../src/features/MachineGlyph";
 import { MoveBanner } from "../../src/features/MoveBanner";
 import { machineParity } from "../../src/state/machineActions";
 import { threadMachineLine } from "../../src/state/threadMachineModel";
-import { QueuedCapsule } from "../../src/features/QueuedPrompts";
 import { useLayout } from "../../src/state/layout";
 import {
   connect,
@@ -42,6 +44,7 @@ import {
   newChats,
   refresh,
   rpc,
+  taskActive,
   threadMachine,
   useApp,
   useMachineView,
@@ -50,21 +53,17 @@ import {
   useThreadConnection,
 } from "../../src/state/runtime";
 import type { ProblemModel } from "../../src/state/problems";
-import { ProblemState } from "../../src/ui/Problem";
 import { useLists } from "../../src/state/useLists";
 import { markThreadContent } from "../../src/state/devTiming";
 import { useSyncIndicator } from "../../src/state/useSyncIndicator";
-import { NEW_CHAT_FAILED, type NewChat } from "../../../../packages/kybern-client/src/newChat";
+import { NEW_CHAT_FAILED, PREPARING_WORKTREE, type NewChat } from "../../../../packages/kybern-client/src/newChat";
 import { partToken } from "../../../../packages/kybern-client/src/composerTokens";
+import { waitingLabel } from "../../../../packages/kybern-client/src/pendingSends";
+import { moveBanner } from "../../../../packages/kybern-client/src/continueOn";
 import { newThreadId } from "../../src/state/ids";
-import {
-  createTurnRows,
-  type TurnRow,
-} from "../../src/state/turnRows";
+import { createTurnRows, type TurnRow } from "../../src/state/turnRows";
 import type { ContentPart, Thread, UserMessage } from "../../src/state/protocol";
 import { isInlinePart } from "../../src/state/inlineMessage";
-import { DURATION } from "../../src/components/liquid/motion";
-import { ChromeBar, ChromeProvider, useChromeInsets } from "../../src/ui/ChromeBar";
 import {
   Empty,
   ErrorBanner,
@@ -72,13 +71,12 @@ import {
   IconButton,
   T,
   Tap,
+  styles,
 } from "../../src/ui/primitives";
-import { CONTENT_MAX_WIDTH, gutter, radius, space, useTheme } from "../../src/ui/theme";
-import { PREPARING_WORKTREE } from "../../../../packages/kybern-client/src/newChat";
-import { waitingLabel } from "../../../../packages/kybern-client/src/pendingSends";
+import { useTheme } from "../../src/ui/theme";
 import { Working } from "../../src/ui/Working";
 import { useSendTransition } from "../../src/components/liquid/SendTransition";
-import { createOutgoingProjection } from "../../src/state/sendTransition";
+import { createOutgoingProjection, type OutgoingSend } from "../../src/state/sendTransition";
 
 const followOptions = { animated: false };
 const anchorOptions = { data: true, size: true };
@@ -86,10 +84,39 @@ const viewabilityConfig = { id: "transcript", itemVisiblePercentThreshold: 1 };
 const rowKey = (row: TurnRow) => row.key;
 const rowType = (row: TurnRow) =>
   row.kind === "block" ? row.block.kind : row.kind;
+
 const messageText = (message: UserMessage) =>
   message.parts.filter((part) => part.type === "text" || isInlinePart(part)).map((part) => (part.type === "text" ? part.text : partToken(part) ?? "")).join("");
 /** A message's images and files, which go back to the composer's tray rather than its text. */
 const messageAttachments = (message: UserMessage) => message.parts.filter((part) => part.type !== "text" && !isInlinePart(part));
+/** What a sent message says, for matching it with the copy the daemon recorded. */
+const sentWords = (message: UserMessage) =>
+  `${message.parts.filter((part) => part.type === "text").map((part) => part.text).join("").trim()}|${message.parts.filter((part) => part.type !== "text").length}`;
+
+/**
+ * The message the composer just sent appears once: its local bubble settles in place
+ * when the daemon's copy arrives. The receipt names that copy by id; when it does not
+ * (a create on another machine, an older daemon) or the id never shows up, the first
+ * later user message with the same words is the one, so the local bubble cannot stay
+ * as a second copy under the real one.
+ */
+function useSettledOutgoing(rows: readonly TurnRow[], outgoing: OutgoingSend | null): OutgoingSend | null {
+  const userRows = useMemo(
+    () => rows.flatMap((row) => (row.kind === "block" && row.block.kind === "user" ? [row.block] : [])),
+    [rows],
+  );
+  const matchId = useMemo(() => {
+    if (!outgoing?.receipt) return undefined;
+    const named = outgoing.receipt.messageId;
+    if (named && userRows.some((block) => block.id === named)) return undefined;
+    const words = sentWords(outgoing.message);
+    return userRows.find((block) => block.seq > outgoing.afterSeq && block.id !== outgoing.key && sentWords(block.message) === words)?.id;
+  }, [userRows, outgoing]);
+  return useMemo(
+    () => (outgoing && matchId ? { ...outgoing, receipt: { ...outgoing.receipt!, messageId: matchId } } : outgoing),
+    [outgoing, matchId],
+  );
+}
 
 /** A new chat whose create failed: the message stays above, with Try again (same thread id) and Edit. */
 function NewChatFailed({ chat, onEdit }: { chat: NewChat; onEdit: () => void }) {
@@ -121,28 +148,60 @@ function mainConversation(thread: Thread, threads: readonly Thread[]): { id: str
   return found;
 }
 
+/** A way back from any thread another thread started (a delegated agent, a subagent) to the conversation that started it. */
+function BackToMain({ thread }: { thread?: Thread | null }) {
+  // Every machine's threads: the parent may live on a machine the phone is not at (#245).
+  const lists = useLists(null);
+  if (!thread?.parent_thread_id) return null;
+  const main = mainConversation(thread, lists.threads);
+  if (!main) return null;
+  return (
+    <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", paddingHorizontal: 20 }}>
+      <Tap
+        label={`Back to main conversation${main.title ? `, ${main.title}` : ""}`}
+        onPress={() => router.dismissTo({ pathname: "/thread/[id]", params: { id: main.id } })}
+        style={[styles.line, { minHeight: 48, gap: 8 }]}
+      >
+        <Icon name="arrow.turn.up.left" size={15} />
+        <T variant="caption" numberOfLines={1} style={{ flex: 1 }}>
+          Back to main conversation
+        </T>
+      </Tap>
+    </View>
+  );
+}
+
 /**
- * Title + subtitle (or, for a thread another thread started, a breadcrumb back to the
- * main conversation), with a chevron that says the title opens the thread's details.
+ * The thread's header: back (or the sidebar on a tablet), the title with its project,
+ * branch and machine, and the thread's controls. One component, so it can take its
+ * own surface treatment later.
  */
 function ThreadHeader({ thread, threadId }: { thread?: Thread | null; threadId: string }) {
-  // Every machine's projects and threads: the computer the phone is at may be away (#245).
+  // Every machine's projects: the computer the phone is at may be away (#245).
   const lists = useLists(null);
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const { regular, sidebarOpen, toggleSidebar, inspectorOpen, inspectorTab, toggleInspector } = useLayout();
   const project = lists.projects.find((p) => p.id === thread?.project_id);
-  const main = thread?.parent_thread_id ? mainConversation(thread, lists.threads) : null;
-  const subtitle = [project?.name ?? "Workspace", thread?.worktree?.branch].filter(Boolean).join(" · ");
-  // With two or more machines the subtitle also says where the thread runs, the machine the phone is at included (ADE-99 §2.2).
+  // With two or more machines the subtitle also says where the thread runs (ADE-99 §2.2).
   const view = useMachineView();
   const hostId = thread ? machineHub().machineOfThread(thread.id) : undefined;
   const host = hostId && machineParity(hostId) ? view.machines.find((m) => m.machineId === hostId) : undefined;
   const hostLine = threadMachineLine(view.machines.length, host);
-  const openDetails = () => router.push({ pathname: "/workspace", params: { threadId, tab: "More" } });
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.sm, paddingVertical: 6 }}>
+    <View
+      style={{
+        paddingTop: insets.top + 6,
+        paddingBottom: 8,
+        paddingHorizontal: 12,
+        ...styles.line,
+        gap: 4,
+      }}
+    >
       {regular ? (
-        !sidebarOpen ? <IconButton name="sidebar.left" label="Show sidebar" onPress={toggleSidebar} /> : null
+        !sidebarOpen ? (
+          <IconButton name="sidebar.left" label="Show sidebar" onPress={toggleSidebar} />
+        ) : null
       ) : (
         <IconButton
           name="chevron.left"
@@ -150,64 +209,66 @@ function ThreadHeader({ thread, threadId }: { thread?: Thread | null; threadId: 
           onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
         />
       )}
-      <View style={{ flex: 1, paddingHorizontal: space.xs }}>
-        <Tap
-          label={`${thread?.title || "New thread"}. Open thread details`}
-          feedback="none"
-          onPress={openDetails}
-          style={{ minHeight: main ? 24 : 44, alignItems: "flex-start" }}
-        >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, maxWidth: "100%" }}>
-            <T variant="headline" numberOfLines={1} style={{ flexShrink: 1 }}>
-              {thread?.title || "New thread"}
-            </T>
-            <Icon name="chevron.down" size={10} color={colors.muted} />
-          </View>
-          {!main && (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%" }}>
-              <T variant="footnote" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
-                {subtitle}
+      <Tap
+        label="Open thread settings"
+        onPress={() =>
+          router.push({
+            pathname: "/workspace",
+            params: { threadId, tab: "More" },
+          })
+        }
+        style={{ flex: 1, paddingHorizontal: 5 }}
+      >
+        <T variant="label" numberOfLines={1}>
+          {thread?.title || "New thread"}
+        </T>
+        <View style={[styles.line, { gap: 4 }]}>
+          <T variant="caption" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
+            {project?.name ?? "Workspace"}
+            {thread?.worktree ? ` · ${thread.worktree.branch}` : ""}
+            {hostLine && host ? " · " : ""}
+          </T>
+          {hostLine && host ? (
+            <View accessible accessibilityLabel={`Runs ${hostLine}`} style={[styles.line, { gap: 3, flexShrink: 2 }]}>
+              <MachineGlyph glyph={host.glyph} size={12} />
+              <T variant="caption" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
+                {hostLine}
               </T>
-              {hostLine && host ? (
-                <View accessible accessibilityLabel={`Runs ${hostLine}`} style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 2 }}>
-                  <MachineGlyph glyph={host.glyph} size={14} />
-                  <T variant="footnote" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
-                    {hostLine}
-                  </T>
-                </View>
-              ) : null}
             </View>
-          )}
-        </Tap>
-        {main && (
-          <Tap
-            label={`Back to main conversation${main.title ? `, ${main.title}` : ""}`}
-            feedback="none"
-            hitSlop={{ top: 4, bottom: 8 }}
-            onPress={() => router.dismissTo({ pathname: "/thread/[id]", params: { id: main.id } })}
-            style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: 20, alignSelf: "flex-start" }}
-          >
-            <Icon name="arrow.turn.up.left" size={12} color={colors.accent} />
-            <T variant="footnote" tone="accent" numberOfLines={1} style={{ flexShrink: 1 }}>
-              {main.title || "Main conversation"}
-            </T>
-          </Tap>
-        )}
-      </View>
+          ) : null}
+        </View>
+      </Tap>
       {isCoordinatorThread(thread) && thread && (
-        <IconButton
-          name="folder"
+        <Tap
           label="Project brief, setup and memory"
           onPress={() =>
-            router.push({ pathname: "/project-space", params: { projectId: thread.coordinator_project_id! } })
+            router.push({
+              pathname: "/project-space",
+              params: { projectId: thread.coordinator_project_id! },
+            })
           }
-        />
+          style={{ alignItems: "center" }}
+        >
+          <View
+            style={{
+              height: 32,
+              paddingHorizontal: 12,
+              borderRadius: 16,
+              justifyContent: "center",
+              backgroundColor: colors.raised,
+            }}
+          >
+            <T variant="caption" style={{ fontWeight: "500" }}>
+              Project
+            </T>
+          </View>
+        </Tap>
       )}
       {regular && (
         <IconButton
           name="sidebar.right"
           label={inspectorOpen ? "Hide inspector" : "Show inspector"}
-          color={inspectorOpen ? colors.accent : undefined}
+          filled={inspectorOpen}
           onPress={() => toggleInspector(inspectorTab)}
         />
       )}
@@ -216,59 +277,110 @@ function ThreadHeader({ thread, threadId }: { thread?: Thread | null; threadId: 
   );
 }
 
-/** The only floating control: back to the end of the conversation. */
-function JumpToLatest({ bottom, onPress }: { bottom: number; onPress: () => void }) {
+/**
+ * The floating pills above the composer: Files, Terminal and Agents on the phone
+ * (a tablet keeps them in the inspector), and Latest once you have scrolled away.
+ */
+function ThreadPills({
+  threadId,
+  activeTasks,
+  waiting,
+  onJumpToLatest,
+}: {
+  threadId: string;
+  activeTasks: number;
+  waiting: number;
+  onJumpToLatest?: () => void;
+}) {
   const { colors } = useTheme();
+  const { regular } = useLayout();
+  const pill = {
+    borderRadius: 24,
+    backgroundColor: colors.surface,
+    boxShadow: "0 3px 18px #00000018",
+    paddingHorizontal: 14,
+    gap: 7,
+  };
+  const held = waiting > 0 ? `, ${waiting === 1 ? "1 message waits" : `${waiting} messages wait`} for you` : "";
   return (
-    <Animated.View
-      entering={FadeIn.duration(DURATION.enter)}
-      exiting={FadeOut.duration(DURATION.exit)}
-      pointerEvents="box-none"
-      style={{ position: "absolute", start: 0, end: 0, bottom: bottom + space.md, alignItems: "center" }}
+    <View
+      style={{
+        width: "100%",
+        maxWidth: 760,
+        alignSelf: "center",
+        alignItems: "center",
+        flexDirection: "row",
+        paddingHorizontal: 20,
+        gap: 8,
+      }}
     >
-      <Tap
-        label="Jump to latest message"
-        onPress={onPress}
-        hitSlop={4}
-        style={{
-          width: 36,
-          height: 36,
-          minHeight: 36,
-          minWidth: 36,
-          alignItems: "center",
-          borderRadius: radius.full,
-          backgroundColor: colors.raised,
-          borderWidth: 0.5,
-          borderColor: colors.line,
-          boxShadow: "0 2px 10px #00000026",
-        }}
-      >
-        <Icon name="arrow.down" size={16} />
-      </Tap>
-    </Animated.View>
+      {!regular && (
+        <>
+          {(
+            [
+              ["Files", "folder"],
+              ["Terminal", "terminal"],
+            ] as const
+          ).map(([tab, icon]) => (
+            <Tap
+              key={tab}
+              label={`Open ${tab.toLowerCase()}`}
+              onPress={() =>
+                router.push({
+                  pathname: "/workspace",
+                  params: { threadId, tab },
+                })
+              }
+              style={[styles.line, pill]}
+            >
+              <Icon name={icon} size={16} />
+            </Tap>
+          ))}
+          <Tap
+            label={`Open agents and processes${activeTasks ? `, ${activeTasks} active` : ""}${held}`}
+            onPress={() => openAgents(threadId, waiting ? "agents" : undefined)}
+            style={[styles.line, pill]}
+          >
+            <Icon name="person.2" size={16} />
+            {activeTasks > 0 && (
+              <T variant="caption" tone="accent">
+                {activeTasks}
+              </T>
+            )}
+            <WaitingBadge count={waiting} />
+          </Tap>
+        </>
+      )}
+      <View style={{ flex: 1 }} />
+      {onJumpToLatest && (
+        <Tap
+          label="Jump to latest message"
+          onPress={onJumpToLatest}
+          style={[styles.line, pill]}
+        >
+          <Icon name="arrow.down" size={14} />
+          <T variant="caption" numberOfLines={1}>
+            Latest
+          </T>
+        </Tap>
+      )}
+    </View>
   );
 }
 
 export default function ThreadScreen() {
-  return (
-    <ChromeProvider>
-      <ThreadScreenBody />
-    </ChromeProvider>
-  );
-}
-
-function ThreadScreenBody() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const app = useApp();
   const snapshot = useThread(id);
   const sendMotion = useSendTransition();
-  const outgoing =
+  const sent =
     sendMotion.outgoing?.threadId === id ? sendMotion.outgoing : null;
-  const { colors } = useTheme();
-  const { regular, openInspector } = useLayout();
-  const { width } = useWindowDimensions();
-  const chrome = useChromeInsets();
-  const scrollY = useSharedValue(0);
+  const { colors, dark } = useTheme();
+  const insets = useSafeAreaInsets();
+  const blurTarget = useRef<View>(null);
+  const [footerHeight, setFooterHeight] = useState(230);
+  const [composerHeight, setComposerHeight] = useState(150);
+  const [headerHeight, setHeaderHeight] = useState(insets.top + 64);
   const [error, setError] = useState<ProblemModel | "">("");
   const [away, setAway] = useState(false);
   const [focused, setFocused] = useState(true);
@@ -292,6 +404,7 @@ function ThreadScreenBody() {
     () => projectRows(transcriptBlocks, expandedTurns),
     [projectRows, transcriptBlocks, expandedTurns],
   );
+  const outgoing = useSettledOutgoing(baseRows, sent);
   const projectOutgoing = useMemo(() => createOutgoingProjection(), [id]);
   const outgoingRows = useMemo(
     () => projectOutgoing(baseRows, outgoing),
@@ -342,12 +455,10 @@ function ThreadScreenBody() {
   }, [chat?.adoptedId]);
   const fileContext = useMemo(() => ({ threadId: id, projectId: thread?.project_id }), [id, thread?.project_id]);
   const queued = app.queue.filter((q) => q.thread_id === id);
+  // Messages another thread could not deliver by itself wait at the transcript's end.
   const agents = useAgents(thread, snapshot.tasks, { active: focused });
-  // Held messages read as incoming bubbles at the transcript's end; the Agents capsule
-  // badges the count (and reads "Waiting" when it has nothing else to say).
   const { held, resolved: heldResolved } = useHeldMessages(thread?.id, thread?.last_seq ?? 0);
   const senderName = useSenderName(agents.children);
-  const capsule = agentsCapsuleLabel(agents) ?? (held.length ? "Waiting" : null);
   const subagent = isSubagentThread(thread);
   const subagentWorking = !!thread && subagent && subagentThreadPhase(thread) === "working";
   useFocusEffect(
@@ -395,7 +506,7 @@ function ThreadScreenBody() {
     wasRunning.current = running;
   }, [thread?.status, following, jump]);
   // Rows can still arrive after that (the outside-change warning follows the turn's
-  // end); keep a following reader on them instead of leaving them under the bar.
+  // end); keep a following reader on them instead of leaving them under the pills.
   const lastRow = rows.length ? rowKey(rows[rows.length - 1]!) : "";
   useEffect(() => {
     if (lastRow && following && !wasRunning.current) jump();
@@ -404,11 +515,6 @@ function ThreadScreenBody() {
   useEffect(() => {
     if (following) requestAnimationFrame(() => list.current?.scrollToEnd({ animated: true }));
   }, [held.length]);
-  // The bottom bar grew or shrank (a status strip, the capsule row): a following
-  // reader stays on the last line instead of having it slide under the bar.
-  useEffect(() => {
-    if (following) requestAnimationFrame(() => list.current?.scrollToEnd({ animated: false }));
-  }, [chrome.bottom]);
   const steeringAttempt = useRef<{ signature: string; id: string } | null>(
     null,
   );
@@ -463,7 +569,7 @@ function ThreadScreenBody() {
         await rpc("queue.add", { thread_id: id, id: randomUUID(), message });
         await refresh(threadMachine(id));
       } else {
-        // A failed send stays in the transcript as a bubble with Retry and Edit.
+        // A failed send stays in the transcript as a bubble with Try again and Edit.
         const receipt = await sendWithPending(id, message);
         return receipt ? { threadId: id, messageId: receipt.message_id } : undefined;
       }
@@ -489,24 +595,28 @@ function ThreadScreenBody() {
     if (historyGate.claim(snapshot.nextBeforeSeq, geometry.distance, geometry.height,
       focused && userScrolled.current && !snapshot.loadingEarlier && !historyError && connection.open)) earlier();
   };
-  const side = gutter(width);
   // Stable identities so a re-render from a sidebar/inspector toggle does not
   // hand the list new style objects and reset its scroll offset.
   const listContentStyle = useMemo(
     () => ({
-      paddingHorizontal: side,
-      paddingBottom: chrome.bottom + space.lg,
-      paddingTop: chrome.top + space.lg,
+      paddingHorizontal: 24,
+      paddingBottom: footerHeight + 16,
+      paddingTop: headerHeight + 16,
       width: "100%" as const,
-      maxWidth: CONTENT_MAX_WIDTH,
+      maxWidth: 760,
       alignSelf: "center" as const,
     }),
-    [chrome.top, chrome.bottom, side],
+    [headerHeight, footerHeight],
   );
   const listIndicatorInsets = useMemo(
-    () => ({ top: chrome.top, bottom: chrome.bottom }),
-    [chrome.top, chrome.bottom],
+    () => ({ top: headerHeight, bottom: footerHeight }),
+    [headerHeight, footerHeight],
   );
+  // The bottom bar grew or shrank (a status strip, queued prompts): a following
+  // reader stays on the last line instead of having it slide under the bar.
+  useEffect(() => {
+    if (following) requestAnimationFrame(() => list.current?.scrollToEnd({ animated: false }));
+  }, [footerHeight]);
   const running = thread?.status === "running" || thread?.status === "awaiting-approval";
   return (
     <ChatFileContext value={fileContext}><KeyboardAvoidingView
@@ -514,157 +624,177 @@ function ThreadScreenBody() {
       style={{ flex: 1, flexDirection: "row", backgroundColor: colors.background }}
     >
       <View style={{ flex: 1 }}>
-        {!snapshot.loaded ? (
-          <View
-            style={{ paddingTop: chrome.top + 50, paddingHorizontal: side }}
-          >
-            {error ? (
-              <ProblemState
-                problem={error}
+        <BlurTargetView ref={blurTarget} style={{ flex: 1 }}>
+          {!snapshot.loaded ? (
+            <View
+              style={{ paddingTop: headerHeight + 50, paddingHorizontal: 24 }}
+            >
+              {syncing && !error && <Working label="Loading conversation" active={focused} />}
+              <ErrorBanner
+                error={error}
                 onRetry={() => {
                   setError("");
                   void loadThread(id).catch((e) => setError(problemFor(e, "load this conversation", { params: { thread_id: id } })));
                 }}
               />
-            ) : (
-              syncing && <Working label="Loading conversation" active={focused} />
-            )}
-          </View>
-        ) : (
-          <LegendList
-            key={id}
-            ref={list}
-            data={rows}
-            keyExtractor={rowKey}
-            getItemType={rowType}
-            renderItem={renderItem}
-            extraData={focused}
-            viewabilityConfig={viewabilityConfig}
-            initialScrollAtEnd
-            estimatedItemSize={170}
-            drawDistance={400}
-            recycleItems={false}
-            maintainScrollAtEnd={following ? followOptions : false}
-            maintainScrollAtEndThreshold={0.05}
-            // iOS keeps a native anchor across mounting transactions. Toggling
-            // it during a drag changes native child retention and can reuse a
-            // stale virtual-list anchor, sending the scroll offset to the top.
-            maintainVisibleContentPosition={
-              Platform.OS === "ios" || !following ? anchorOptions : false
-            }
-            contentInsetAdjustmentBehavior="never"
-            scrollIndicatorInsets={listIndicatorInsets}
-            keyboardDismissMode="interactive"
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={listContentStyle}
-            onScrollBeginDrag={() => {
-              userScrolled.current = true;
-              setFollowing(false);
-              prefetchEarlier();
-            }}
-            onScrollEndDrag={() => {
-              setFollowing(nearEnd.current);
-            }}
-            onMomentumScrollEnd={() => {
-              setFollowing(nearEnd.current);
-            }}
-            onScroll={(e) => {
-              const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
-              scrollY.set(contentOffset.y);
-              scrollGeometry.current = { distance: contentOffset.y, height: layoutMeasurement.height };
-              if (!userScrolled.current) return;
-              prefetchEarlier();
-              const near =
-                contentSize.height -
-                  contentOffset.y -
-                  layoutMeasurement.height <
-                24;
-              nearEnd.current = near;
-              if (!near) setFollowing(false);
-              setAway(!near);
-            }}
-            scrollEventThrottle={16}
-            onLayout={(event) => { scrollGeometry.current.height = event.nativeEvent.layout.height; }}
-            onStartReached={({ distanceFromStart }) => {
-              scrollGeometry.current.distance = distanceFromStart;
-              prefetchEarlier();
-            }}
-            onStartReachedThreshold={HISTORY_PREFETCH_SCREENS}
-            ListHeaderComponent={
-              snapshot.nextBeforeSeq !== null ? (
-                <View style={{ paddingVertical: 12, minHeight: 44 }}>
-                  {historyError ? <ErrorBanner error={historyError} onRetry={earlier} /> :
-                    snapshot.loadingEarlier ? (
-                      <T variant="footnote" tone="secondary" accessibilityLiveRegion="polite">
-                        Loading earlier messages…
-                      </T>
-                    ) : null}
-                </View>
-              ) : subagent && thread ? (
-                <SubagentDivider thread={thread} />
-              ) : null
-            }
-            ListEmptyComponent={
-              <Empty
-                title="A clean slate."
-                detail="Tell your agent what you want to work on."
-              />
-            }
-            ListFooterComponent={
-              <View style={{ gap: 16 }}>
-                {subagent && thread && <SubagentEndRow thread={thread} />}
-                {chat?.state === "failed" && (
-                  <NewChatFailed chat={chat} onEdit={() => { setEditPrompt(messageText(chat.message)); setEditAttachments(messageAttachments(chat.message)); }} />
-                )}
-                <ErrorBanner
-                  error={error}
-                  onRetry={() => {
-                    setError("");
-                    void loadThread(id).catch((e) => setError(problemFor(e, "load this conversation", { params: { thread_id: id } })));
-                  }}
-                />
-                {snapshot.pendingApprovals
-                  .filter(
-                    (a) =>
-                      !snapshot.blocks.some(
-                        (b) =>
-                          b.kind === "approval" && b.approval.id === a.id,
-                      ),
-                  )
-                  .map((a) => (
-                    <ApprovalPanel key={a.id} approval={a} />
-                  ))}
-                <ThreadPanels thread={thread} />
-                {snapshot.pendingQuestions?.map((q) => (
-                  <AsyncQuestions key={q.id} request={q} threadId={id} />
-                ))}
-                <HeldBubbles held={held} senderName={senderName} onResolved={heldResolved} />
-                {running && !subagent && (
-                  <View style={{ paddingVertical: 15 }}>
-                    <Working
-                      label={
-                        chat?.state === "waiting"
-                          ? waitingLabel(chat.machineName ?? "that machine")
-                          : chat?.worktree && chat.state === "creating"
-                          ? PREPARING_WORKTREE
-                          : snapshot.pendingApprovals.length || thread?.status === "awaiting-approval"
-                            ? "Waiting for your approval"
-                            : snapshot.pendingQuestions?.length
-                              ? "Waiting for your answer"
-                              : "Working on it"
-                      }
-                      active={focused}
-                    />
+            </View>
+          ) : (
+            <LegendList
+              key={id}
+              ref={list}
+              data={rows}
+              keyExtractor={rowKey}
+              getItemType={rowType}
+              renderItem={renderItem}
+              extraData={focused}
+              viewabilityConfig={viewabilityConfig}
+              initialScrollAtEnd
+              estimatedItemSize={170}
+              drawDistance={400}
+              recycleItems={false}
+              maintainScrollAtEnd={following ? followOptions : false}
+              maintainScrollAtEndThreshold={0.05}
+              // iOS keeps a native anchor across mounting transactions. Toggling
+              // it during a drag changes native child retention and can reuse a
+              // stale virtual-list anchor, sending the scroll offset to the top.
+              maintainVisibleContentPosition={
+                Platform.OS === "ios" || !following ? anchorOptions : false
+              }
+              contentInsetAdjustmentBehavior="never"
+              scrollIndicatorInsets={listIndicatorInsets}
+              keyboardDismissMode="interactive"
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={listContentStyle}
+              onScrollBeginDrag={() => {
+                userScrolled.current = true;
+                setFollowing(false);
+                prefetchEarlier();
+              }}
+              onScrollEndDrag={() => {
+                setFollowing(nearEnd.current);
+              }}
+              onMomentumScrollEnd={() => {
+                setFollowing(nearEnd.current);
+              }}
+              onScroll={(e) => {
+                const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+                scrollGeometry.current = { distance: contentOffset.y, height: layoutMeasurement.height };
+                if (!userScrolled.current) return;
+                prefetchEarlier();
+                const near =
+                  contentSize.height -
+                    contentOffset.y -
+                    layoutMeasurement.height <
+                  24;
+                nearEnd.current = near;
+                if (!near) setFollowing(false);
+                setAway(!near);
+              }}
+              scrollEventThrottle={16}
+              onLayout={(event) => { scrollGeometry.current.height = event.nativeEvent.layout.height; }}
+              onStartReached={({ distanceFromStart }) => {
+                scrollGeometry.current.distance = distanceFromStart;
+                prefetchEarlier();
+              }}
+              onStartReachedThreshold={HISTORY_PREFETCH_SCREENS}
+              ListHeaderComponent={
+                snapshot.nextBeforeSeq !== null ? (
+                  <View style={{ paddingVertical: 12, minHeight: 44 }}>
+                    {historyError ? <ErrorBanner error={historyError} onRetry={earlier} /> :
+                      <T variant="caption" tone="secondary" accessibilityLiveRegion="polite">
+                        {snapshot.loadingEarlier ? "Loading earlier messages…" : "Scroll up for earlier messages"}
+                      </T>}
                   </View>
-                )}
-              </View>
-            }
-          />
-        )}
-        <ChromeBar edge="top" scrollY={scrollY}>
+                ) : subagent && thread ? (
+                  <SubagentDivider thread={thread} />
+                ) : null
+              }
+              ListEmptyComponent={
+                <Empty
+                  title="A clean slate."
+                  detail="Tell your agent what you want to work on."
+                />
+              }
+              ListFooterComponent={
+                <View style={{ gap: 16 }}>
+                  {subagent && thread && <SubagentEndRow thread={thread} />}
+                  {chat?.state === "failed" && (
+                    <NewChatFailed chat={chat} onEdit={() => { setEditPrompt(messageText(chat.message)); setEditAttachments(messageAttachments(chat.message)); }} />
+                  )}
+                  <ErrorBanner
+                    error={error}
+                    onRetry={() => {
+                      setError("");
+                      void loadThread(id).catch((e) => setError(problemFor(e, "load this conversation", { params: { thread_id: id } })));
+                    }}
+                  />
+                  {snapshot.pendingApprovals
+                    .filter(
+                      (a) =>
+                        !snapshot.blocks.some(
+                          (b) =>
+                            b.kind === "approval" && b.approval.id === a.id,
+                        ),
+                    )
+                    .map((a) => (
+                      <ApprovalPanel key={a.id} approval={a} />
+                    ))}
+                  <ThreadPanels thread={thread} />
+                  {snapshot.pendingQuestions?.map((q) => (
+                    <AsyncQuestions key={q.id} request={q} threadId={id} />
+                  ))}
+                  <HeldBubbles held={held} senderName={senderName} onResolved={heldResolved} />
+                  {running && !subagent && (
+                    <View style={{ paddingVertical: 15 }}>
+                      <Working
+                        label={
+                          chat?.state === "waiting"
+                            ? waitingLabel(chat.machineName ?? "that machine")
+                            : chat?.worktree && chat.state === "creating"
+                              ? PREPARING_WORKTREE
+                              : snapshot.pendingApprovals.length || thread?.status === "awaiting-approval"
+                                ? "Waiting for your approval"
+                                : snapshot.pendingQuestions?.length
+                                  ? "Waiting for your answer"
+                                  : "Working on it"
+                        }
+                        active={focused}
+                      />
+                    </View>
+                  )}
+                </View>
+              }
+            />
+          )}
+        </BlurTargetView>
+        <ProgressiveBlur
+          key={`top-${snapshot.loaded}`}
+          edge="top"
+          height={headerHeight + 24}
+          fadeStart={Math.max(0, headerHeight - 24)}
+          layers={3}
+          intensity={90}
+          tint={dark ? "dark" : "light"}
+          blurTarget={blurTarget}
+          style={{ top: 0 }}
+        />
+        <ProgressiveBlur
+          key={`bottom-${snapshot.loaded}`}
+          edge="bottom"
+          height={Math.max(12, insets.bottom) + composerHeight * 0.25}
+          fadeStart={Math.max(0, insets.bottom - 12)}
+          tint={dark ? "dark" : "light"}
+          blurTarget={blurTarget}
+          style={{ bottom: 0 }}
+        />
+        <View
+          pointerEvents="box-none"
+          onLayout={(e) => setHeaderHeight(e.nativeEvent.layout.height)}
+          style={{ position: "absolute", top: 0, left: 0, right: 0 }}
+        >
           <ThreadHeader thread={thread} threadId={id} />
           {!connection.open && (
-            <View style={{ paddingHorizontal: side, paddingBottom: space.sm }}>
+            <View style={{ paddingHorizontal: 24 }}>
               {connection.status === "connecting" || connection.status === "reconnecting" ? (
                 <ErrorBanner error={`Reconnecting to ${connection.name}…`} />
               ) : (
@@ -678,35 +808,34 @@ function ThreadScreenBody() {
               )}
             </View>
           )}
-        </ChromeBar>
-        {away && <JumpToLatest bottom={chrome.bottom} onPress={jump} />}
-        <ChromeBar edge="bottom">
-          <View
-            style={{
-              width: "100%",
-              maxWidth: CONTENT_MAX_WIDTH,
-              alignSelf: "center",
-              paddingTop: space.sm,
-            }}
-          >
-            <View style={{ paddingHorizontal: side, gap: space.sm }}>
+        </View>
+        <View
+          pointerEvents="box-none"
+          onLayout={(e) => setFooterHeight(e.nativeEvent.layout.height)}
+          style={{ position: "absolute", bottom: 0, left: 0, right: 0 }}
+        >
+          <BackToMain thread={thread} />
+          {(thread?.subagent || thread?.delegation) && (
+            <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", paddingHorizontal: 20, paddingBottom: 4 }}>
               <ChildThreadBar thread={thread} />
-              <MoveBanner thread={thread} />
-              {(capsule || queued.length > 0) && (
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-                  {capsule && (
-                    <AgentsCapsule
-                      label={capsule}
-                      running={agents.runningAgents + agents.runningProcesses > 0}
-                      waiting={held.length}
-                      onPress={() => (regular ? openInspector("tasks") : openAgents(id, held.length ? "agents" : undefined))}
-                    />
-                  )}
-                  <View style={{ flex: 1 }} />
-                  {queued.length > 0 && <QueuedCapsule threadId={id} count={queued.length} />}
-                </View>
-              )}
             </View>
+          )}
+          <ChildThreads thread={thread} items={agents.children} />
+          <ThreadPills
+            threadId={id}
+            activeTasks={snapshot.tasks.filter(taskActive).length}
+            waiting={held.length}
+            onJumpToLatest={away ? jump : undefined}
+          />
+          {queued.length > 0 && <QueuedPrompts items={queued} />}
+          {moveBanner(thread) && (
+            <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", paddingHorizontal: 20, paddingTop: 8 }}>
+              <MoveBanner thread={thread} />
+            </View>
+          )}
+          <View
+            onLayout={(e) => setComposerHeight(e.nativeEvent.layout.height)}
+          >
             {thread?.status === "archived" && !isChildThread(thread) && !thread.moved ? (
               <ArchivedBar threadId={id} disabled={!connection.open} />
             ) : (
@@ -724,10 +853,10 @@ function ThreadScreenBody() {
                   thread?.moved
                     ? "This thread is moving or has moved to another machine"
                     : subagent
-                    ? subagentWorking
-                      ? "Message this subagent…"
-                      : "This subagent has finished"
-                    : undefined
+                      ? subagentWorking
+                        ? "Message this subagent…"
+                        : "This subagent has finished"
+                      : undefined
                 }
                 onStop={subagent ? undefined : stop}
                 onSend={send}
@@ -737,7 +866,8 @@ function ThreadScreenBody() {
               />
             )}
           </View>
-        </ChromeBar>
+          <View style={{ height: Math.max(12, insets.bottom) }} />
+        </View>
       </View>
       <InspectorColumn threadId={id} />
     </KeyboardAvoidingView></ChatFileContext>
