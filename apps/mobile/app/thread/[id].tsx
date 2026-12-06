@@ -24,9 +24,10 @@ import { TranscriptRow } from "../../src/features/Transcript";
 import { ThreadPanels } from "../../src/features/ThreadPanels";
 import { SubagentDivider, SubagentEndRow } from "../../src/features/SubagentDividers";
 import { onEditPending, sendWithPending, settlePending, usePendingSends, withPending } from "../../src/state/pendingSends";
-import { WorkspaceMenu } from "../../src/features/WorkspaceMenu";
-import { openAgents, useAgents } from "../../src/features/AgentsSheet";
-import { HeldBubbles, WaitingBadge, useHeldMessages, useSenderName } from "../../src/features/HeldMessages";
+import { WorkspaceMenu, WorkspacePill } from "../../src/features/WorkspaceMenu";
+import { BackToMain } from "../../src/features/BackToMain";
+import { useAgents } from "../../src/features/AgentsSheet";
+import { HeldBubbles, useHeldMessages, useSenderName } from "../../src/features/HeldMessages";
 import { ChildThreads } from "../../src/features/ChildThreads";
 import { ChildThreadBar } from "../../src/features/ChildThreadBar";
 import { MachineGlyph } from "../../src/features/MachineGlyph";
@@ -67,7 +68,6 @@ import { isInlinePart } from "../../src/state/inlineMessage";
 import {
   Empty,
   ErrorBanner,
-  Icon,
   IconButton,
   T,
   Tap,
@@ -128,44 +128,6 @@ function NewChatFailed({ chat, onEdit }: { chat: NewChat; onEdit: () => void }) 
       />
       <Tap label="Edit message" onPress={onEdit} style={{ alignSelf: "flex-start", paddingVertical: 8, paddingHorizontal: 16 }}>
         <T variant="label" tone="secondary">Edit message</T>
-      </Tap>
-    </View>
-  );
-}
-
-/** The topmost known ancestor. A broken chain ends at the last parent id the daemon reported. */
-function mainConversation(thread: Thread, threads: readonly Thread[]): { id: string; title?: string } | null {
-  const byId = new Map(threads.map((item) => [item.id, item]));
-  const seen = new Set<string>([thread.id]);
-  let id = thread.parent_thread_id ?? null;
-  let found: { id: string; title?: string } | null = null;
-  while (id && !seen.has(id)) {
-    seen.add(id);
-    const parent = byId.get(id);
-    found = { id, title: parent?.title };
-    id = parent?.parent_thread_id ?? null;
-  }
-  return found;
-}
-
-/** A way back from any thread another thread started (a delegated agent, a subagent) to the conversation that started it. */
-function BackToMain({ thread }: { thread?: Thread | null }) {
-  // Every machine's threads: the parent may live on a machine the phone is not at (#245).
-  const lists = useLists(null);
-  if (!thread?.parent_thread_id) return null;
-  const main = mainConversation(thread, lists.threads);
-  if (!main) return null;
-  return (
-    <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", paddingHorizontal: 20 }}>
-      <Tap
-        label={`Back to main conversation${main.title ? `, ${main.title}` : ""}`}
-        onPress={() => router.dismissTo({ pathname: "/thread/[id]", params: { id: main.id } })}
-        style={[styles.line, { minHeight: 48, gap: 8 }]}
-      >
-        <Icon name="arrow.turn.up.left" size={15} />
-        <T variant="caption" numberOfLines={1} style={{ flex: 1 }}>
-          Back to main conversation
-        </T>
       </Tap>
     </View>
   );
@@ -273,97 +235,6 @@ function ThreadHeader({ thread, threadId }: { thread?: Thread | null; threadId: 
         />
       )}
       <WorkspaceMenu thread={thread} />
-    </View>
-  );
-}
-
-/**
- * The floating pills above the composer: Files, Terminal and Agents on the phone
- * (a tablet keeps them in the inspector), and Latest once you have scrolled away.
- */
-function ThreadPills({
-  threadId,
-  activeTasks,
-  waiting,
-  onJumpToLatest,
-}: {
-  threadId: string;
-  activeTasks: number;
-  waiting: number;
-  onJumpToLatest?: () => void;
-}) {
-  const { colors } = useTheme();
-  const { regular } = useLayout();
-  const pill = {
-    borderRadius: 24,
-    backgroundColor: colors.surface,
-    boxShadow: "0 3px 18px #00000018",
-    paddingHorizontal: 14,
-    gap: 7,
-  };
-  const held = waiting > 0 ? `, ${waiting === 1 ? "1 message waits" : `${waiting} messages wait`} for you` : "";
-  return (
-    <View
-      style={{
-        width: "100%",
-        maxWidth: 760,
-        alignSelf: "center",
-        alignItems: "center",
-        flexDirection: "row",
-        paddingHorizontal: 20,
-        gap: 8,
-      }}
-    >
-      {!regular && (
-        <>
-          {(
-            [
-              ["Files", "folder"],
-              ["Terminal", "terminal"],
-            ] as const
-          ).map(([tab, icon]) => (
-            <Tap
-              key={tab}
-              label={`Open ${tab.toLowerCase()}`}
-              onPress={() =>
-                router.push({
-                  pathname: "/workspace",
-                  params: { threadId, tab },
-                })
-              }
-              style={[styles.line, pill]}
-            >
-              <Icon name={icon} size={16} />
-            </Tap>
-          ))}
-          <Tap
-            label={`Open agents and processes${activeTasks ? `, ${activeTasks} active` : ""}${held}`}
-            onPress={() => openAgents(threadId, waiting ? "agents" : undefined)}
-            style={[styles.line, pill]}
-          >
-            <Icon name="person.2" size={16} />
-            {activeTasks > 0 && (
-              <T variant="caption" tone="accent">
-                {activeTasks}
-              </T>
-            )}
-            <WaitingBadge count={waiting} />
-          </Tap>
-        </>
-      )}
-      <View style={{ flex: 1 }} />
-      {onJumpToLatest && (
-        <Tap
-          label="Jump to latest message"
-          onPress={onJumpToLatest}
-          style={[styles.line, pill]}
-        >
-          <Icon name="arrow.down" size={14} />
-          <T variant="caption" numberOfLines={1}>
-            Latest
-          </T>
-        </Tap>
-      )}
     </View>
   );
 }
@@ -821,10 +692,9 @@ export default function ThreadScreen() {
             </View>
           )}
           <ChildThreads thread={thread} items={agents.children} />
-          <ThreadPills
+          <WorkspacePill
             threadId={id}
             activeTasks={snapshot.tasks.filter(taskActive).length}
-            waiting={held.length}
             onJumpToLatest={away ? jump : undefined}
           />
           {queued.length > 0 && <QueuedPrompts items={queued} />}
