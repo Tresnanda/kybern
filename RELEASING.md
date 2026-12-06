@@ -1,12 +1,13 @@
 # Releasing
 
 A push to `main` updates the source and runs CI; it does not publish a new
-installed-app version. Relevant `main` changes also warm the build caches
-that release builds restore. Publishing is a separate action.
+installed-app version. Every `main` push also prebuilds the release's daemon
+and CLI archives (see "Prebuilt archives" below), so a tag publishes in about
+ten minutes without compiling. Publishing is a separate action.
 
 | Release unit | Version and delivery |
 | --- | --- |
-| Daemon, CLI, and desktop | Share the Rust workspace version, which GPUIX's packaging reads. `scripts/release.sh X.Y.Z` updates it and pushes `vX.Y.Z`. The release workflow builds `kybernd` and `kybern` once per target; the desktop bundles, which include the daemon and CLI, reuse those binaries, and the whole GitHub Release is published at once. The `gpuix` job of `desktop.yml` builds Kybern GPUIX (`apps/gpuix`) for Apple Silicon and Intel Macs from the same dist binaries and attaches `kybern-gpuix_<version>_<aarch64|x86_64>.app.tar.gz` plus their signatures; `latest.json` carries them as `darwin-aarch64-gpuix` and `darwin-x86_64-gpuix`. The separate `gpuix-windows` job (beta) builds the Windows x64 installer `kybern-gpuix_<version>_x64-setup.exe` (`scripts/bundle-gpuix-windows.sh`) and its signature, published as `windows-x86_64-gpuix`; a Windows failure only leaves that entry out (see "Beta bundles" below). The separate `gpuix-linux` job (beta) builds the Linux x86_64 packages on `ubuntu-22.04` from dist's static musl binaries: `kybern-gpuix_<version>_x86_64.AppImage` (signed; `latest.json` key `linux-x86_64-gpuix`), `.deb` and `.rpm`; like Windows, a Linux failure only leaves that entry out. |
+| Daemon, CLI, and desktop | Share the Rust workspace version, which GPUIX's packaging reads. `scripts/release.sh X.Y.Z` updates it, pushes the bump to `main`, waits for that commit's Dist prebuild and CI, then pushes `vX.Y.Z`. The release workflow publishes the `kybernd` and `kybern` archives main prebuilt for that commit (building a target itself only when there is none); the desktop bundles, which include the daemon and CLI, reuse those binaries, and the GitHub Release is published at once. The `gpuix` job of `desktop.yml` builds Kybern GPUIX (`apps/gpuix`) for Apple Silicon and Intel Macs from the same dist binaries and attaches `kybern-gpuix_<version>_<aarch64|x86_64>.app.tar.gz` plus their signatures; `latest.json` carries them as `darwin-aarch64-gpuix` and `darwin-x86_64-gpuix`. The `gpuix-windows` beta (`desktop-beta.yml`) builds the Windows x64 installer `kybern-gpuix_<version>_x64-setup.exe` (`scripts/bundle-gpuix-windows.sh`) and its signature, published as `windows-x86_64-gpuix`; the `gpuix-linux` beta builds the Linux x86_64 packages on `ubuntu-22.04` from dist's static musl binaries: `kybern-gpuix_<version>_x86_64.AppImage` (signed; `latest.json` key `linux-x86_64-gpuix`), `.deb` and `.rpm`. Both run beside the release and join it once it is published; a beta failure only leaves its entry out (see "Beta bundles" below). |
 | Android and iOS mobile app | Use `expo.version` in `apps/mobile/app.json`, independent of the desktop release number. EAS builds use the selected commit and profile. Android `versionCode` and iOS `buildNumber` identify individual binaries; EAS manages these remotely. Preview and production builds increment them automatically. |
 | Wire protocol | `PROTOCOL_VERSION` is a compatibility contract, not an app release number. Bump it for breaking wire changes and update both clients and the daemon together. Additive features may still require a newer daemon even when the protocol number is unchanged. |
 
@@ -78,13 +79,13 @@ failed once and passed on nextest's retry is quarantined (AGENTS.md, "Tests and
 checks"): its job succeeds, so it does not block a release, and its `flaky`
 issue tracks the fix. A test that fails both attempts still blocks. Publication
 also requires both macOS GPUIX bundles to succeed (the Linux and Windows
-bundles are betas whose failure only leaves their `latest.json` entry out; see
-"Beta bundles" below). Only the publishing `host` job
-waits for that gate; the daemon archives and desktop bundles build while CI
-finishes. Each bundle job starts right after dist's plan, sets up its
-toolchain and addon while the daemons build, and waits only for its own
-target's archive (`scripts/wait-artifact.mjs`); `host` still waits for every
-build. Renaming or adding a job in `ci.yml` means updating `requiredJobs`
+bundles are betas outside the release run; see "Beta bundles" below). Only the
+publishing `host` job waits for that gate; the archives and the Mac bundles
+are made while CI finishes. The Mac bundle jobs start once every target's
+archive exists (`custom-desktop` needs `custom-dist-archives`), so none holds
+one of the five free macOS runners while archives build; `host` waits for
+every archive, the bundles and the gate. `scripts/release.sh` waits for CI
+before it pushes the tag, so the gate normally passes at once. Renaming or adding a job in `ci.yml` means updating `requiredJobs`
 and its test in the same change.
 
 Pull requests and ordinary pushes to `main` run only the CI jobs their files
@@ -103,18 +104,21 @@ check a branch protection rule has to require.
 
 ### Beta bundles
 
-dist's generated `host` job publishes only when `custom-desktop`, the whole
-`desktop.yml` run, succeeded. Inside it, only the dist archives, the Keychain
-helper check, both macOS bundles and the `manifest` job can fail that run.
-`gpuix-linux` and `gpuix-windows` carry job-level `continue-on-error`, and the
-WPE WebKit build behind Linux gets it through `gpuix-wpe.yml`'s `optional`
-input. A failed beta shows red in the run, but the workflow still succeeds.
-`manifest` needs only the macOS bundles; it writes `latest.json` from whatever
-bundles exist, so that platform's entry is missing until the next release.
-The same failure in a dry run (`workflow_dispatch`) leaves the run green, so
-read the job list. `scripts/check-release-ci.test.mjs` keeps this wiring.
-Before 0.25.1, a failed beta failed the whole run: an Ubuntu mirror outage
-in v0.25.0's WPE job held back the release until a third attempt.
+The Linux and Windows bundles are betas, and they are not part of the release
+run: a release never waits for them. The same tag push starts
+`desktop-beta-release.yml` beside `release.yml`. Its bundle jobs
+(`desktop-beta.yml`) set up at once, wait for their target's archive in the
+tag's Release run (`scripts/wait-artifact.mjs --run`) and package those very
+binaries. Once the release is published, its `attach` job uploads every beta
+that succeeded and adds its entry to the published `latest.json`
+(`latest-dev.json` for a dev release, which it copies to `dev-feed` again)
+with `scripts/updater-manifest.mjs --merge`; the macOS entries, notes and date
+stay. A failed or late beta only leaves its entry out until it is attached:
+re-run that workflow's failed jobs to add it later. `release.yml`'s manifest
+job writes only the macOS entries and needs only the Mac bundles and the
+Keychain helper check. `scripts/check-release-ci.test.mjs` keeps this wiring.
+Before 0.25.1, a failed beta failed the whole release: an Ubuntu mirror outage
+in v0.25.0's WPE job held it back until a third attempt.
 
 Every `apt-get` in CI and the release goes through `scripts/ci-apt-install.sh`.
 It retries with short timeouts and caps each attempt. If the runner's Azure
@@ -122,16 +126,51 @@ mirror does not answer, it switches the sources to `archive.ubuntu.com` and
 `security.ubuntu.com` and tries once more. apt's own `mirror+file:` fallback
 kept dialling the dead mirror in that outage.
 
-Release builds restore caches that `main` saved and never save their own (a
-cache saved under a tag cannot be restored by the next tag, and the repository's
-cache storage is limited): `dist-cache.yml` builds the dist archives on a
-`main` push that changes their dependencies, `gpuix-addon.yml` builds the
-patched GPUIX native addon (both also run weekly, because GitHub deletes a
-cache after seven days without use). `gpuix-wpe.yml` keeps its
-cache warm the same way: on main pushes that change its inputs, and weekly.
-Its build-dependency install runs on a cache hit too, because `bundle-wpe.sh`
-copies libraries from those packages; a release that installs them is not
-building WebKit cold. Only "Build WPE WebKit" running means a cold build. Affected Rust and GPUIX checks on `main`
+### Prebuilt archives
+
+A release does not compile `kybernd` and `kybern`. `dist-cache.yml` (Dist
+prebuild) runs on every `main` push, weekly and on dispatch, and builds every
+dist target's archive with `dist-archives.yml`, the same job a release runs:
+the same `dist build --tag=v<version> --print=linkage` arguments, runners,
+toolchain, profile and environment (RUSTFLAGS included, so Windows keeps its
+`/STACK` from `crates/kybern/build.rs`). Each target's archive, `.sha256`, dist
+manifest and `prebuilt.json` (commit, target, tag, version, dist version,
+archive checksum) stay 14 days as the run's `prebuilt-<target>` artifact,
+enough for the days between merging a version bump and tagging it. Artifacts
+do not count against the 10 GB Actions cache.
+
+dist's own `build-local-artifacts` job is off (`build-local-artifacts = false`);
+the release's `custom-dist-archives` job runs `dist-archives.yml` per target
+(`scripts/dist-prebuilt.mjs restore`). It accepts only a `push`, `schedule` or
+`workflow_dispatch` run of this repository's `dist-cache.yml` for exactly the
+tagged commit on `main`, waits up to 30 minutes for one still running, checks
+`prebuilt.json` against the release's commit, target, tag, version and dist
+version, checks the archive against its checksum, and runs both binaries with
+`--version`, which must print the release's version. It then uploads the
+archive under dist's own name (`artifacts-build-local-<target>`), so
+`build-global-artifacts`, the Mac bundles, `host` (checksums, `sha256.sum`,
+installers, `dist-manifest.json`) and the betas consume it unchanged. On a miss
+or any mismatch the job logs why as a notice and builds that target exactly
+as the prebuild would (9 to 17 minutes; the release is slower but correct). A
+release never ships an archive built from another commit.
+
+Both paths restore a Cargo dependency cache per target
+(`dist-deps-v1-<target>-…`), keyed by `scripts/dist-prebuilt.mjs cache-key`: the
+lockfile, manifests, `[profile]`, toolchain, Cargo config and dist version,
+without the workspace version, so a version bump starts warm. Only the
+prebuild saves it (never a pull request), and only when the key is new; the
+workspace's own crates are dropped first. rust-cache, used before, keyed only
+the dependency sections of the manifests, so a `[profile.dist]` change kept
+restoring dependencies built with the old profile and cargo rebuilt all 344
+crates.
+
+The patched GPUIX addon and WPE WebKit caches still come from `main`
+(`gpuix-addon.yml`, `gpuix-wpe.yml`; both run weekly, because GitHub deletes
+a cache after seven days without use, and on changes to their inputs). A tag
+can restore caches saved by `main` but never another tag's, so release runs
+only restore them. The WPE build-dependency install runs on a cache hit too,
+because `bundle-wpe.sh` copies libraries from those packages; only "Build WPE
+WebKit" running means a cold build. Affected Rust and GPUIX checks on `main`
 continue saving their Rust and pnpm caches; PR runs only restore them.
 
 `latest.json` (and a dev release's `latest-dev.json`) lists only the `-gpuix` keys (`darwin-aarch64-gpuix`,
@@ -179,17 +218,21 @@ See the [mobile update commands](apps/mobile/README.md#eas). Do not introduce mo
 version tags without first narrowing the daemon workflow's broad tag trigger.
 
 `release.yml` is generated by `dist generate` from `dist-workspace.toml`, with
-one hand edit that `allow-dirty = ["ci"]` permits: `custom-desktop` does not
-list `custom-release-ci` in `needs` (see the comment in the file). To refresh the
+one hand edit that `allow-dirty = ["ci"]` permits: `custom-desktop` needs only
+`plan` and `custom-dist-archives`, not `custom-release-ci` (see the comment in
+the file). To refresh the
 file, remove `allow-dirty`, run `dist generate`, restore the setting, and make
 that edit again; `scripts/check-release-ci.test.mjs` fails if it is missing, and
 `scripts/check-release-workflow.mjs` (run by CI) fails if the file differs from
 `dist generate` anywhere else. It
 runs `desktop.yml` as a dist custom job once every target's daemon and CLI
-archive exists; that workflow bundles those binaries into the desktop
-installers, writes `latest.json`, and hands everything to dist's host job,
-which creates the release. Use `dist plan` to check the distribution config and
+archive exists; that workflow bundles those binaries into the Mac apps,
+writes `latest.json`, and hands everything to dist's host job, which creates
+the release. Use `dist plan` to check the distribution config and
 `dist generate` to refresh the generated workflow after changing it. Run
-`desktop.yml` by hand (`workflow_dispatch`) for a dry run that builds the
-archives and bundles without publishing; its `binaries_from` input reuses an
-existing release's archives instead.
+`desktop.yml` by hand (`workflow_dispatch`) for a dry run of the same path
+without publishing: it plans the commit's version, gets the archives exactly
+as a release does (dispatch `dist-cache.yml` on the same branch first to have
+a prebuild to restore; without one it builds), and bundles the Macs and the
+betas. Its `binaries_from` input reuses an existing release's archives
+instead.

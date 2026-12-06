@@ -95,8 +95,9 @@ test('the prebuild on main and the release run the same archive job, and only ma
   const prebuild = read('dist-cache.yml')
   assert.match(prebuild, /\n  push:\n    branches: \[main\]\n(?!    paths)/)
   assert.match(prebuild, /uses: \.\/\.github\/workflows\/dist-archives\.yml\n    with:\n      plan: .*\n      prebuild: true\n/)
-  // Every commit keeps its own prebuild: a later push never cancels one.
-  assert.match(prebuild, /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/)
+  // Every commit keeps its own prebuild: a later push never cancels one, and no pull request builds one.
+  assert.match(prebuild, /\n  group: dist-prebuild-\$\{\{ github\.sha \}\}\n(?!  cancel-in-progress)/)
+  assert.doesNotMatch(prebuild, /\n  pull_request:/)
   const archives = read('dist-archives.yml')
   assert.match(archives, /dist build --tag=\$\{\{ fromJson\(inputs\.plan\)\.announcement_tag \}\} --print=linkage --output-format=json \$\{\{ matrix\.dist_args \}\}/)
   assert.match(archives, /retention-days: 14\n/)

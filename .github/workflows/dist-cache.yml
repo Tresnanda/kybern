@@ -23,24 +23,18 @@ name: Dist prebuild
 on:
   push:
     branches: [main]
-  # Pull requests that edit the build run it to check it; their archives can
-  # never ship and they save no cache.
-  pull_request:
-    paths:
-      - '.github/workflows/dist-archives.yml'
-      - '.github/workflows/dist-cache.yml'
-      - 'scripts/dist-prebuilt.mjs'
-      - 'dist-workspace.toml'
   schedule:
     - cron: '37 4 * * 1'
-  # A branch's dispatched run prebuilds for that branch's dry runs (desktop.yml).
+  # A branch's dispatched run prebuilds for that branch's dry runs
+  # (desktop.yml), which is also how to check a change to this build: there is
+  # no pull_request trigger, which would compile every target on two macOS
+  # runners for archives that can never ship.
   workflow_dispatch:
 
 concurrency:
   # One run per commit: a later push must not cancel the prebuild of a version
   # bump that is about to be tagged.
-  group: dist-prebuild-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: dist-prebuild-${{ github.sha }}
 
 permissions:
   contents: read
