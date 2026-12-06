@@ -57,7 +57,6 @@ import {
   Icon,
   T,
   Tap,
-  styles,
 } from "../ui/primitives";
 import { radius, space, useTheme } from "../ui/theme";
 
@@ -466,7 +465,7 @@ function DecisionPanel({ approval }: { approval: ApprovalRequest }) {
             label={details ? "Hide input" : "Show input"}
             onPress={() => setDetails(!details)}
             expanded={details}
-            style={{ alignSelf: "flex-start", justifyContent: "center", minHeight: 36 }}
+            style={{ alignSelf: "flex-start", justifyContent: "center", minHeight: 44 }}
           >
             <T variant="footnote" tone="accent">
               {details ? "Hide input" : "Show input"}
