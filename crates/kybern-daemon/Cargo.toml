@@ -58,6 +58,8 @@ tokio-rustls = { version = "=0.26.5", default-features = false, features = ["aws
 rcgen = { version = "=0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
 time = { version = "=0.3.55", default-features = false, features = ["std"] }
 flate2 = "=1.1.10"
+# Buffers for permessage-deflate on the client socket (`ws_deflate.rs`); already in the tree through tokio and hyper.
+bytes = "=1.12.1"
 # Schedules (#297): IANA time zones and DST-aware wall-clock math, reading the system tz database (bundled on
 # Windows). Already in the lock through serde_with; the 5-field cron parser on top of it is in `schedules/cron.rs`.
 jiff = "=0.2.35"
