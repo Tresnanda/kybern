@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { useAccounts } from "../../state/accounts";
 import { count } from "../../state/format";
 import { machinesSummary } from "../../machines/labels";
-import { activeEnvironment, useApp, useMachineView } from "../../state/runtime";
+import { activeEnvironment, useApp, useMachineView, usePrimaryPhase } from "../../state/runtime";
 import { useSettings } from "../../state/settings";
 import type { IconName } from "../../ui/primitives";
 import { textScaleLabel } from "../../ui/textScale";
@@ -74,7 +74,8 @@ export function useCategories(): { phone: Category[]; computer: Category[]; comp
   const choice = useSettingsChoice();
   const live = useSettingsLive();
   const open = app.status === "open";
-  const connection = !environment ? "Not connected" : open ? "Connected" : app.status === "connecting" ? "Connecting" : "Offline";
+  const phase = usePrimaryPhase();
+  const connection = !environment ? "Not connected" : open ? "Connected" : phase === "offline" ? "Offline" : "Connecting";
   const phone: Category[] = [
     { id: "appearance", title: TITLES.appearance, icon: "circle.lefthalf.filled", subtitle: textScale === 1 ? APPEARANCE_LABELS[appearance] : `${APPEARANCE_LABELS[appearance]} · Text ${textScaleLabel(textScale)}` },
     {

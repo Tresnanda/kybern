@@ -21,7 +21,8 @@ import { attentionSignals, dismissAttention, markRead, markUnread, useListState 
 import { count } from "../state/format";
 import { providerDisplayName, type Thread, type ThreadActivitySummary } from "../state/protocol";
 import type { ThreadMachine } from "../state/machineLists";
-import { errorText, isThreadCached, mutate, refresh, threadHasActivity, useApp } from "../state/runtime";
+import { errorText, isThreadCached, mutate, refresh, threadHasActivity, useAppActivity } from "../state/runtime";
+import { sameThreadRow } from "./threadRowMemo";
 import { markThreadTap } from "../state/devTiming";
 import { relativeTime, type ThreadRow } from "../state/threadList";
 import { MASS } from "../components/liquid/motion";
@@ -335,24 +336,17 @@ export const ThreadListRow = memo(ThreadListRowView, sameRow);
 type RowProps = { row: ThreadRow; ctx: ThreadRowContext; slim?: boolean };
 
 /**
- * `threadRows()` makes fresh row objects on every recompute, so a plain memo never
- * hit and a fold or "Show more" re-rendered every visible row. Compare what the
- * row shows instead.
+ * `threadRows()` makes fresh row objects on every recompute and the screens make a fresh context on every list change,
+ * so a plain memo never hit. Compare what the row shows instead (`threadRowMemo.ts`).
  */
 function sameRow(a: RowProps, b: RowProps) {
-  return (
-    a.ctx === b.ctx &&
-    a.slim === b.slim &&
-    a.row.thread === b.row.thread &&
-    a.row.depth === b.row.depth &&
-    a.row.childCount === b.row.childCount &&
-    a.row.open === b.row.open &&
-    a.row.child === b.row.child
-  );
+  return sameThreadRow(a, b, threadHasActivity);
 }
 
 function ThreadListRowView({ row, ctx, slim = false }: RowProps) {
-  const app = useApp();
+  // Only the activity, not the whole app state: any other change (a status, an approval, the queue) used to re-render
+  // every mounted row.
+  const appActivity = useAppActivity();
   const list = useListState();
   // A computer that groups inactive threads (0.25) reports `older_after`.
   const older = useSettings().settings?.older_after !== undefined;
@@ -382,7 +376,7 @@ function ThreadListRowView({ row, ctx, slim = false }: RowProps) {
     label = `${untitled(thread)}, ${kind}, ${phase.word}`;
   } else {
     const attention = threadAttention(thread, attentionSignals(list));
-    const running = threadHasActivity(thread, ctx.activity ?? app.activity);
+    const running = threadHasActivity(thread, ctx.activity ?? appActivity);
     state = rowStatus(thread, attentionSignals(list), running);
     stateWord = state ? STATUS_SPOKEN[state] : "";
     project = ctx.projectName(thread.project_id);

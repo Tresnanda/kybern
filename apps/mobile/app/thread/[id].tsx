@@ -73,6 +73,7 @@ import {
   Tap,
   styles,
 } from "../../src/ui/primitives";
+import { ReconnectingLine } from "../../src/ui/Problem";
 import { radius, useTheme } from "../../src/ui/theme";
 import { Working } from "../../src/ui/Working";
 import { useSendTransition } from "../../src/components/liquid/SendTransition";
@@ -659,10 +660,11 @@ export default function ThreadScreen() {
           )}
         </View>
         <ThreadHeader thread={thread} threadId={id} onHeight={setHeaderHeight}>
-          {!connection.open && (
+          {/* A drop or a return to the app shows nothing at first, then a quiet line; offline only if it stays away. */}
+          {!connection.open && connection.phase !== "settling" && (
             <View style={{ paddingHorizontal: 24, paddingTop: 4 }}>
-              {connection.status === "connecting" || connection.status === "reconnecting" ? (
-                <ErrorBanner error={`Reconnecting to ${connection.name}…`} />
+              {connection.phase === "reconnecting" || connection.phase === "live" ? (
+                <ReconnectingLine name={connection.name} />
               ) : (
                 <ErrorBanner
                   error={connection.remote ? `${connection.name} is offline. This conversation is read-only until it is back.` : disconnected}

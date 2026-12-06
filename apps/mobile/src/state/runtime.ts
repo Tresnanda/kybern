@@ -79,6 +79,7 @@ import {
 
 import { versionAtLeast } from "./groups";
 import { shouldTryOtherAddresses } from "./addressFailover";
+import type { ReachPhase } from "./reconnectGrace";
 
 export type Environment = Endpoint & { id: string; name: string };
 interface State {
@@ -341,6 +342,11 @@ export function subscribeApp(fn: () => void) {
 export function useApp() {
   return useSyncExternalStore(subscribeApp, getState, getState);
 }
+/** The computer's live work per thread; re-renders only when it changes (thread rows read nothing else of the app). */
+export function useAppActivity() {
+  return useSyncExternalStore(subscribeApp, readActivity, readActivity);
+}
+const readActivity = () => state.activity;
 /** The environment's projects; re-renders only when the list itself changes. */
 export function useProjects() {
   const read = () => state.projects;
@@ -412,6 +418,8 @@ const randomId = () => {
 };
 /** This phone's id for `network.client_grant`, read at boot. */
 let phoneDeviceId = "kybern-mobile";
+/** Boot's read of the saved machines, handed to the hub's first load so the secure store is read once. */
+let savedRead: Promise<Awaited<ReturnType<typeof loadMachines>>> | undefined;
 let hub: MachineHub | undefined;
 let cacheFile: ReturnType<typeof machineCacheFile> | undefined;
 /**
@@ -421,13 +429,22 @@ let cacheFile: ReturnType<typeof machineCacheFile> | undefined;
 export function machineHub(): MachineHub {
   if (!hub) {
     cacheFile = machineCacheFile();
+    const store = machineStore(secureKv);
     hub = new MachineHub({
-      store: machineStore(secureKv),
+      // The first load shares boot's read of the saved machines.
+      store: {
+        ...store,
+        load: () => {
+          const read = savedRead;
+          savedRead = undefined;
+          return read ? read.then((saved) => saved.records) : store.load();
+        },
+      },
       credentials: machineCredentials(secureKv),
       cache: new MachineCache(cacheFile),
       itemCache: new ItemCache(itemStore("kybern-items.db")!),
       operationId: randomUUID,
-      deviceId: phoneDeviceId,
+      deviceId: () => phoneDeviceId,
       // Hermes has no Web Crypto: the identity check's nonce comes from expo-crypto (the app already ships it).
       randomFill: (bytes) => {
         getRandomValues(bytes);
@@ -502,6 +519,11 @@ export interface MachineConnectionState {
   status: ConnectionStatus;
   /** Requests reach it now. */
   open: boolean;
+  /**
+   * How to show it: `settling` right after a drop or a return to the app (show nothing), `reconnecting` (a quiet
+   * line), `offline` only when it did not come back (`reconnectGrace.ts`).
+   */
+  phase: ReachPhase;
   /** It is not the computer the phone is at. */
   remote: boolean;
 }
@@ -511,7 +533,7 @@ export function machineConnection(machineId?: MachineId): MachineConnectionState
   const primaryId = hub?.primaryMachineId;
   if (!machineId || !hub || machineId === primaryId) {
     const name = (primaryId && hub ? hub.set.displayName(primaryId) : undefined) || activeEnvironment()?.name || "your computer";
-    return { ...(primaryId ? { machineId: primaryId } : {}), name, status: state.status, open: state.status === "open", remote: false };
+    return { ...(primaryId ? { machineId: primaryId } : {}), name, status: state.status, open: state.status === "open", remote: false, phase: primaryPhase() };
   }
   const connection = hub.set.connection(machineId);
   const live = !!connection && LIVE_MACHINE.has(connection.status);
@@ -522,7 +544,19 @@ export function machineConnection(machineId?: MachineId): MachineConnectionState
       : connection?.connecting
         ? "reconnecting"
         : "closed";
-  return { machineId, name: hub.set.displayName(machineId), status, open: live, remote: true };
+  return { machineId, name: hub.set.displayName(machineId), status, open: live, remote: true, phase: hub.phase(machineId) };
+}
+
+/** How the connection to the computer the phone is at reads now (see `MachineConnectionState.phase`). */
+export function primaryPhase(): ReachPhase {
+  if (state.status === "open") return "live";
+  const id = hub?.primaryMachineId;
+  if (id && hub) return hub.phase(id);
+  return state.status === "failed" || state.status === "closed" || !state.activeId ? "offline" : "settling";
+}
+/** `primaryPhase`, live. */
+export function usePrimaryPhase(): ReachPhase {
+  return useSyncExternalStore(subscribeConnections, primaryPhase, primaryPhase);
 }
 
 /** The connection of the machine a thread lives on. */
@@ -540,7 +574,7 @@ function subscribeConnections(fn: () => void) {
 }
 const connectionMemo = new Map<string, MachineConnectionState>();
 function memoConnection(value: MachineConnectionState): MachineConnectionState {
-  const key = [value.machineId ?? "", value.name, value.status].join("\u0001");
+  const key = [value.machineId ?? "", value.name, value.status, value.phase].join("\u0001");
   const old = connectionMemo.get(key);
   if (old) return old;
   if (connectionMemo.size > 64) connectionMemo.clear();
@@ -720,14 +754,21 @@ export async function boot() {
   setListCacheStorage(fileStorage());
   initializeUpdateStorage(fileStorage("kybern-machine-updates.json"));
   try {
-    phoneDeviceId = await loadDeviceId(secureKv, randomId);
-    const saved = await loadMachines(secureKv);
+    // Every machine's cached lists go on screen first (#248): the cache file loads beside the secure store reads,
+    // which take tens of milliseconds each on Android, instead of after all of them.
+    const reading = loadMachines(secureKv);
+    savedRead = reading;
+    const hubLoad = machineHub().set.load().catch(() => {});
+    const [device, saved] = await Promise.all([loadDeviceId(secureKv, randomId), reading]);
+    phoneDeviceId = device;
     const credentials = machineCredentials(secureKv);
+    const tokens = await Promise.all(saved.records.map((record) => credentials.get(record.machineId)));
     const environments: Environment[] = [];
-    for (const record of saved.records) {
-      const computer = computerOfRecord(record, await credentials.get(record.machineId));
+    saved.records.forEach((record, index) => {
+      const computer = computerOfRecord(record, tokens[index]);
       if (computer) environments.push(computer);
-    }
+    });
+    await hubLoad;
     publish({ environments, activeId: environments.some((e) => e.id === saved.activeId) ? saved.activeId : null });
     publish({ ready: true });
     if (state.activeId) connect(state.activeId);
@@ -739,8 +780,10 @@ export async function boot() {
   }
   AppState.addEventListener("change", (next) => {
     if (next === "active") {
-      void client?.checkConnection();
+      // Sockets rarely survive a trip to the background. Reconnect at once and keep everything on screen; the
+      // grace (`reconnectGrace.ts`) keeps "offline" away unless the machine really does not come back.
       void hub?.foreground().catch(() => {});
+      void client?.checkConnection({ resume: true });
     } else {
       cacheFile?.flush();
       listCache().flush();
@@ -977,6 +1020,7 @@ export function connect(id: string | null) {
   });
   next.onStatus((status, detail) => {
     if (generation !== thisGeneration) return;
+    hub?.observePrimary();
     publish({ status, error: status === "open" ? null : (detail ?? null) });
     if (status === "open") failover.downSince = undefined;
     else failover.downSince ??= Date.now();

@@ -227,9 +227,12 @@ export default function Library() {
         refreshControl={
           Platform.OS === "ios" ? <RefreshControl refreshing={refreshing} onRefresh={() => void reload()} tintColor={colors.ink} /> : undefined
         }
+        // Five screens of rows stay rendered on each side (was three): a hard fling on a phone covers more than three
+        // before the list can mount new rows, which is the blank space. Rows skip renders they do not need
+        // (`threadRowMemo.ts`), so the larger window costs memory, not work per change.
         initialNumToRender={14}
         maxToRenderPerBatch={10}
-        windowSize={7}
+        windowSize={11}
         ListHeaderComponent={
           <View style={{ paddingHorizontal: 12 }}>
             {searching || filter.query ? (
