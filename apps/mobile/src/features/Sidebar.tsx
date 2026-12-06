@@ -3,93 +3,43 @@ import { attentionItems } from "../../../../packages/kybern-client/src/threadAtt
 import { BlurView } from "expo-blur";
 import { router, useGlobalSearchParams } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
-import MaskedView from "@react-native-masked-view/masked-view";
-import { LinearGradient } from "expo-linear-gradient";
-import { I18nManager, Platform, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { Platform, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Brand } from "../ui/Brand";
 import { useLayout } from "../state/layout";
-import { attentionSignals, dismissAttention, setOlderOpen, useListState } from "../state/listState";
-import { providerDisplayName, type Thread } from "../state/protocol";
-import { threadHasActivity, useApp } from "../state/runtime";
+import { attentionSignals, dismissAttention, useListState } from "../state/listState";
+import { isFreeChatProject, providerDisplayName, type Thread } from "../state/protocol";
+import { errorText, loadMoreThreads, omittedThreads, threadHasActivity, useApp } from "../state/runtime";
 import { useLists } from "../state/useLists";
 import { currentSpaceId, useSpaces } from "../state/spaces";
-import {
-  DEFAULT_FILTER,
-  emptyText,
-  filterThreads,
-  groupByProject,
-  isFiltering,
-  projectSection,
-  threadAgents,
-  threadRows,
-  THREAD_SCOPES,
-  type ThreadFilter,
-  type ThreadRow,
-} from "../state/threadList";
+import { inSpace } from "../../../../packages/kybern-client/src/spaces";
+import { DEFAULT_FILTER, emptyText, filterThreads, orderProjects, threadAgents, type ThreadFilter } from "../state/threadList";
 import { MenuButton } from "../ui/ActionMenu";
 import { useReduceTransparency, useWindowControlsInset } from "../ui/ChromeBar";
 import type { MenuItem } from "../ui/menuModel";
-import { Empty, Icon, Row, styles, T, Tap } from "../ui/primitives";
+import { Button, Empty, ErrorBanner, Icon, Row, styles, T, Tap } from "../ui/primitives";
 import { GlassButtonGroup } from "../ui/glass";
-import { haptics } from "../ui/haptics";
-import { type, useTheme } from "../ui/theme";
+import { radius, type, useTheme } from "../ui/theme";
 import { useTasks } from "../state/tasks";
 import { activitySummary } from "../state/tasksModel";
-import { useMachineMenuItems } from "./MachineFilter";
-import { useSpaceMenuItems } from "./Spaces";
-import { OlderDisclosure, ThreadListRow, type ThreadRowContext } from "./ThreadRows";
+import { SpaceTitle, useNewSpaceItems } from "./Spaces";
+import { inboxItems, type InboxItem } from "./inboxModel";
+import { ShelfHeader, ShowMoreRow, ThreadListRow, type ThreadRowContext } from "./ThreadRows";
+import { ValueCapsule } from "./Spaces";
 
-const MAX_PROJECT_THREADS = 8;
-
-/** The first `MAX_PROJECT_THREADS` top-level rows with their children, unless `all`; `hidden` counts the top-level rest. */
-function capRows(rows: readonly ThreadRow[], all: boolean): { shown: readonly ThreadRow[]; hidden: number } {
-  if (all) return { shown: rows, hidden: 0 };
-  let counted = 0;
-  const shown = rows.filter((row) => (row.depth === 0 ? ++counted <= MAX_PROJECT_THREADS : counted <= MAX_PROJECT_THREADS));
-  return { shown, hidden: rows.filter((row) => row.depth === 0).length - shown.filter((row) => row.depth === 0).length };
-}
-
-function ShowMore({ hidden, onPress }: { hidden: number; onPress: () => void }) {
-  return (
-    <Tap label={`Show ${hidden} more threads`} onPress={onPress} style={{ paddingStart: 12, paddingVertical: 7 }}>
-      <T variant="caption" tone="accent">
-        Show {hidden} more
-      </T>
-    </Tap>
-  );
-}
-
-/**
- * The sidebar's title: the mark and the wordmark (the active space's name when there are two or more). With more than
- * one machine or any spaces it opens a menu that filters by machine and switches spaces.
- */
+/** The sidebar's title: the space picker with two or more spaces, else the mark and the wordmark. */
 function SidebarTitle() {
-  const { colors } = useTheme();
-  const s = useSpaces();
-  const computers = useMachineMenuItems();
-  const spaces = useSpaceMenuItems();
-  const items = [...computers, ...spaces];
-  const active = s.spaces.find((x) => x.id === currentSpaceId(s));
-  const name = active && s.spaces.length > 1 ? active.name : "kybern";
-  const content = (
-    <View style={[styles.line, { gap: 9, minHeight: 44 }]}>
-      <Brand size={20} />
-      <T variant="heading" numberOfLines={1} style={{ fontSize: 18, flexShrink: 1 }}>
-        {name}
-      </T>
-      {items.length ? <Icon name="chevron.down" size={10} color={colors.muted} /> : null}
-    </View>
-  );
-  if (!items.length) return content;
   return (
-    <MenuButton
-      items={items}
-      label={active ? `Space: ${active.name}. Filter by machine or switch space` : "Filter by machine or switch space"}
-      style={{ flexShrink: 1 }}
-    >
-      {content}
-    </MenuButton>
+    <SpaceTitle
+      fallback={
+        <View accessibilityRole="header" accessibilityLabel="Kybern" style={[styles.line, { gap: 9, minHeight: 44, flexShrink: 1 }]}>
+          <Brand size={20} />
+          <T variant="heading" numberOfLines={1} style={{ fontSize: 18, flexShrink: 1 }}>
+            kybern
+          </T>
+        </View>
+      }
+    />
   );
 }
 
@@ -97,9 +47,6 @@ function SidebarTitle() {
  * What the sidebar sits on: the system chrome material on iOS (opaque with Reduce Transparency), the plain page
  * elsewhere. Its own layer, so a later glass treatment changes this and nothing in the rows.
  */
-/** Where the chip row's trailing fade starts (fraction of its width). */
-const CHIP_FADE_FROM = 0.88;
-
 function SidebarMaterial() {
   const { colors } = useTheme();
   const reduced = useReduceTransparency();
@@ -135,99 +82,80 @@ function SidebarHeader() {
   );
 }
 
-// Threads grouped under a collapsible project header, mirroring the desktop
-// sidebar. The project heading is the group; its threads sit indented beneath.
-function ProjectGroup({
-  projectId,
-  name,
-  threads,
-  activeId,
-  filtering,
-  archived,
-  ctx,
-}: {
-  projectId: string;
-  name: string;
-  threads: Thread[];
-  activeId?: string;
-  filtering: boolean;
-  archived: boolean;
-  ctx: ThreadRowContext & { expanded: Record<string, boolean> };
-}) {
-  const { colors } = useTheme();
-  const list = useListState();
-  const [collapsed, setCollapsed] = useState(false);
-  const [showAll, setShowAll] = useState(false);
-  const [showAllOlder, setShowAllOlder] = useState(false);
-  const open = filtering || !collapsed || threads.some((t) => t.id === activeId);
-  const children = useMemo(() => (archived ? [] : Object.values(list.children)), [archived, list.children]);
-  // Inactive threads wait in a folded Older group at the bottom; a filter lists them with the rest.
-  const { recent, older } = projectSection(threads, filtering, attentionSignals(list));
-  const { shown, hidden } = capRows(threadRows(recent, children, ctx.expanded, { now: Date.now(), activeId }), showAll || filtering);
-  const olderOpen = older.length > 0 && (!!list.olderOpen[projectId] || older.some((t) => t.id === activeId));
-  const olderRows = olderOpen ? capRows(threadRows(older, children, ctx.expanded, { now: Date.now(), activeId }), showAllOlder) : null;
-  return (
-    <View style={{ marginBottom: 6 }}>
-      <Tap
-        label={`${name}, ${threads.length} threads`}
-        expanded={open}
-        static
-        disabled={filtering}
-        onPress={() => setCollapsed(open)}
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          paddingStart: 8,
-          paddingEnd: 8,
-          paddingVertical: 7,
-          borderRadius: 9,
-        }}
-      >
-        <Icon name={open ? "folder.fill" : "folder"} size={14} color={colors.secondary} />
-        <T variant="caption" tone="secondary" numberOfLines={1} style={{ flex: 1 }} accessibilityRole="header">
-          {name}
-        </T>
-        {!filtering && <Icon name={open ? "chevron.down" : "chevron.right"} size={10} color={colors.muted} />}
-      </Tap>
-      {open && (
-        <View>
-          {shown.map((row) => (
-            <ThreadListRow key={row.thread.id} row={row} ctx={ctx} />
-          ))}
-          {hidden > 0 && <ShowMore hidden={hidden} onPress={() => setShowAll(true)} />}
-          {older.length > 0 && <OlderDisclosure variant="sidebar" open={olderOpen} onToggle={() => setOlderOpen(projectId, !olderOpen)} />}
-          {olderRows?.shown.map((row) => (
-            <ThreadListRow key={row.thread.id} row={row} ctx={ctx} />
-          ))}
-          {olderRows && olderRows.hidden > 0 && <ShowMore hidden={olderRows.hidden} onPress={() => setShowAllOlder(true)} />}
-        </View>
-      )}
-    </View>
-  );
-}
+/** What the reader chose, kept while the app runs: the project filter and which shelves are open. */
+const kept = { project: "all" as string, working: false, older: true };
 
-// The persistent threads rail shown beside the detail on wide layouts. The shell
-// owns the collapse/resize animation; this always fills its column.
+// The persistent inbox shown beside the detail on wide layouts: the phone's
+// Threads inbox in a column (same shelves, rows and filters), with the search
+// field always open. The shell owns the collapse/resize animation; this always
+// fills its column.
 export function Sidebar() {
   const app = useApp();
   const lists = useLists();
   const list = useListState();
   const spaces = useSpaces();
   const spaceId = currentSpaceId(spaces);
+  const newSpace = useNewSpaceItems();
   const taskActivity = activitySummary(useTasks().tasks);
   const { colors } = useTheme();
   const activeId = useGlobalSearchParams<{ id?: string }>().id;
   const [filter, setFilter] = useState<ThreadFilter>(DEFAULT_FILTER);
+  const [projectChoice, setProjectChoice] = useState(kept.project);
+  const [shelves, setShelves] = useState({ working: kept.working, older: kept.older });
+  const [pages, setPages] = useState({ older: 0, flat: 0 });
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [error, setError] = useState("");
+
+  const projects = useMemo(
+    () => orderProjects(lists.projects.filter((p) => !isFreeChatProject(p.id) && inSpace(p.id, lists.projects, spaceId)), list.projectOrder),
+    [lists.projects, spaceId, list.projectOrder],
+  );
+  const project = projects.find((p) => p.id === projectChoice);
+  const chooseProject = (id: string) => {
+    kept.project = id;
+    setProjectChoice(id);
+    setPages({ older: 0, flat: 0 });
+  };
+  const toggleShelf = (shelf: "working" | "older") =>
+    setShelves((old) => {
+      const next = { ...old, [shelf]: !old[shelf] };
+      kept[shelf] = next[shelf];
+      return next;
+    });
 
   const isWorking = useCallback((t: Thread) => threadHasActivity(t, lists.activity), [lists.activity]);
+  const inProject = useCallback((t: Thread) => !project || t.project_id === project.id, [project]);
   const rows = useMemo(
-    () => filterThreads({ threads: keepRestoredPlaces(lists.threads), projects: lists.projects, spaceId, filter, isWorking }),
-    [lists.threads, lists.projects, spaceId, filter, isWorking],
+    () => filterThreads({ threads: keepRestoredPlaces(lists.threads), projects: lists.projects, spaceId, filter, isWorking }).filter(inProject),
+    [lists.threads, lists.projects, spaceId, filter, isWorking, inProject],
   );
-  // One group per project, in the user's project order (as the desktop does).
-  const groups = useMemo(() => groupByProject(rows, lists.projects, list.projectOrder), [rows, lists.projects, list.projectOrder]);
+  const flat = filter.archived || filter.query.trim() !== "";
+  const omittedIds = (project ? [project] : projects).map((p) => p.id).filter((id) => omittedThreads(id) > 0);
+  const omitted = flat ? 0 : omittedIds.reduce((sum, id) => sum + omittedThreads(id), 0);
+  const items = useMemo(
+    () =>
+      inboxItems({
+        threads: rows,
+        children: Object.values(list.children),
+        expanded,
+        signals: attentionSignals(list),
+        isWorking,
+        flat,
+        open: shelves,
+        pages,
+        omitted,
+        now: Date.now(),
+        activeId,
+      }),
+    [rows, list, expanded, isWorking, flat, shelves, pages, omitted, activeId],
+  );
+  const showMore = (item: Extract<InboxItem, { kind: "more" }>) => {
+    setPages((old) => (flat ? { ...old, flat: old.flat + 1 } : { ...old, older: old.older + 1 }));
+    if (!item.load) return;
+    void omittedIds
+      .reduce((chain, id) => chain.then(() => loadMoreThreads(id)), Promise.resolve())
+      .catch((e) => setError(errorText(e, "load more threads")));
+  };
   const live = useMemo(
     () => filterThreads({ threads: keepRestoredPlaces(lists.threads), projects: lists.projects, spaceId, filter: DEFAULT_FILTER, isWorking }),
     [lists.threads, lists.projects, spaceId, isWorking],
@@ -235,22 +163,20 @@ export function Sidebar() {
   const attention = useMemo(() => attentionItems(live, attentionSignals(list)), [live, list]);
   const agents = useMemo(() => threadAgents(live, filter.agent), [live, filter.agent]);
   const agentName = filter.agent ? (providerDisplayName(filter.agent) ?? filter.agent) : undefined;
-  const filtering = isFiltering(filter);
 
-  const ctx = useMemo(
+  const ctx = useMemo<ThreadRowContext>(
     () => ({
-      variant: "sidebar" as const,
+      variant: "sidebar",
       activeId,
-      expanded,
       projectName: (id: string) => lists.projects.find((p) => p.id === id)?.name ?? "Free chat",
       machine: lists.machineOfThread,
       activity: lists.activity,
       onToggleChildren: (id: string, open: boolean) => setExpanded((value) => ({ ...value, [id]: open })),
+      onError: setError,
     }),
-    [activeId, lists, expanded],
+    [activeId, lists],
   );
 
-  // What the chips don't cover: the agent filter and marking everything read.
   const menu: MenuItem[] = [
     {
       title: "Agent",
@@ -265,23 +191,17 @@ export function Sidebar() {
         })),
       ],
     },
+    filter.archived
+      ? { title: "Back to threads", icon: "tray.and.arrow.up", onPress: () => setFilter((f) => ({ ...f, archived: false })) }
+      : { title: "Archived threads", icon: "archivebox", onPress: () => setFilter((f) => ({ ...f, archived: true })) },
     ...(attention.length
       ? [{ title: "Mark all as read", icon: "checkmark.circle" as const, onPress: () => dismissAttention(attention.map((i) => i.thread)) }]
       : []),
+    ...(newSpace.length ? [{ title: "Spaces", inline: true, children: newSpace }] : []),
   ];
-  const chips = [
-    ...THREAD_SCOPES.map((option) => ({
-      key: option.value,
-      title: option.label,
-      selected: !filter.archived && filter.scope === option.value,
-      onPress: () => setFilter((f) => ({ ...f, archived: false, scope: option.value })),
-    })),
-    {
-      key: "archived",
-      title: "Archived",
-      selected: filter.archived,
-      onPress: () => setFilter((f) => ({ ...f, archived: !f.archived, scope: "all" })),
-    },
+  const projectItems: MenuItem[] = [
+    { title: "All", inline: true, children: [{ title: "All projects", icon: "square.grid.2x2", checked: !project, onPress: () => chooseProject("all") }] },
+    { title: "Projects", inline: true, children: projects.map<MenuItem>((p) => ({ title: p.name, icon: "folder", checked: project?.id === p.id, onPress: () => chooseProject(p.id) })) },
   ];
   const empty = emptyText(filter, agentName);
 
@@ -293,17 +213,18 @@ export function Sidebar() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingHorizontal: 10, paddingBottom: 16 }}
+        contentContainerStyle={{ paddingHorizontal: 8, paddingBottom: 16 }}
       >
         <View
           style={{
             ...styles.line,
             gap: 8,
             backgroundColor: colors.raised,
-            borderRadius: 13,
+            borderRadius: radius.sm,
             paddingHorizontal: 11,
+            marginHorizontal: 2,
             marginTop: 6,
-            marginBottom: 12,
+            marginBottom: 4,
           }}
         >
           <Icon name="magnifyingglass" size={16} color={colors.secondary} />
@@ -312,104 +233,76 @@ export function Sidebar() {
             accessibilityLabel="Search threads"
             placeholder="Search threads"
             value={filter.query}
-            onChangeText={(query) => setFilter((f) => ({ ...f, query }))}
+            onChangeText={(query) => {
+              setFilter((f) => ({ ...f, query }));
+              setPages((old) => ({ ...old, flat: 0 }));
+            }}
             placeholderTextColor={colors.muted}
             selectionColor={colors.accent}
             autoCapitalize="none"
             autoCorrect={false}
             returnKeyType="search"
-            style={[type.caption, { color: colors.ink, flex: 1, minHeight: 42 }]}
+            style={[type.subhead, { color: colors.ink, flex: 1, minHeight: 40, letterSpacing: 0 }]}
           />
           {filter.query ? (
-            <Tap label="Clear search" static onPress={() => setFilter((f) => ({ ...f, query: "" }))} style={{ alignItems: "center", minHeight: 42 }}>
+            <Tap label="Clear search" feedback="none" onPress={() => setFilter((f) => ({ ...f, query: "" }))} style={{ alignItems: "center", minHeight: 40 }}>
               <Icon name="xmark.circle" size={15} color={colors.muted} />
             </Tap>
           ) : null}
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginBottom: 14 }}>
-        {/* The chips dissolve before the "…" menu instead of being cut under it. */}
-        <MaskedView
-          style={{ flex: 1 }}
-          maskElement={
-            <LinearGradient
-              colors={["#000", "#000", "#0000"]}
-              locations={[0, CHIP_FADE_FROM, 1]}
-              start={{ x: I18nManager.isRTL ? 1 : 0, y: 0 }}
-              end={{ x: I18nManager.isRTL ? 0 : 1, y: 0 }}
-              style={StyleSheet.absoluteFill}
-            />
-          }
-        >
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          accessibilityRole="tablist"
-          accessibilityLabel="Show threads"
-          style={{ flex: 1 }}
-          contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: 6, paddingEnd: 20 }}
-        >
-          {chips.map((chip) => (
-            <Tap
-              key={chip.key}
-              label={chip.title}
-              selected={chip.selected}
-              onPress={() => {
-                chip.onPress();
-                haptics.select();
-              }}
-              style={{
-                backgroundColor: chip.selected ? colors.ink : colors.raised,
-                paddingHorizontal: 12,
-                borderRadius: 20,
-              }}
-            >
-              <T variant="caption" tone={chip.selected ? "inverse" : "secondary"}>
-                {chip.title}
-              </T>
-            </Tap>
-          ))}
-        </ScrollView>
-        </MaskedView>
-          <MenuButton items={menu} title="Threads" label="More thread filters" />
+        <View style={[styles.spread, { paddingStart: 6 }]}>
+          <MenuButton items={projectItems} title="Show" label={`Showing ${project?.name ?? "all projects"}. Change project`} radius={radius.full} style={{ flexShrink: 1 }}>
+            <ValueCapsule label={project?.name ?? "All projects"} />
+          </MenuButton>
+          <View style={[styles.line, { gap: 2 }]}>
+            {filter.archived ? (
+              <Button role="plain" size="small" onPress={() => setFilter((f) => ({ ...f, archived: false }))}>
+                Done
+              </Button>
+            ) : agentName ? (
+              <Tap label={`${agentName} only. Show every agent`} feedback="none" onPress={() => setFilter((f) => ({ ...f, agent: null }))} style={[styles.line, { gap: 6 }]}>
+                <T variant="caption" tone="secondary" numberOfLines={1}>
+                  {agentName} only
+                </T>
+                <Icon name="xmark.circle" size={14} color={colors.muted} />
+              </Tap>
+            ) : null}
+            <MenuButton items={menu} title="Threads" label="Thread options" />
+          </View>
         </View>
-        {agentName && !filter.archived ? (
-          <View style={[styles.spread, { paddingHorizontal: 8, marginBottom: 8 }]}>
-            <T variant="caption" tone="secondary">
-              {agentName} only
+        {filter.archived ? (
+          <View style={{ paddingHorizontal: 10 }}>
+            <T variant="sectionHeader" tone="secondary" accessibilityRole="header" style={{ paddingTop: 8, paddingBottom: 4 }}>
+              Archived
             </T>
-            <Tap label="Show every agent" static onPress={() => setFilter((f) => ({ ...f, agent: null }))}>
-              <T variant="caption" tone="accent">
-                Show all
-              </T>
-            </Tap>
           </View>
         ) : null}
-        {groups.map((g) => (
-          <ProjectGroup
-            key={g.projectId}
-            projectId={g.projectId}
-            name={g.name}
-            threads={g.threads}
-            activeId={activeId}
-            filtering={filtering}
-            archived={filter.archived}
-            ctx={ctx}
-          />
-        ))}
-        {groups.length === 0 && (
+        <ErrorBanner error={error} />
+        {items.map((item) =>
+          item.kind === "more" ? (
+            <ShowMoreRow key={item.key} compact next={item.next} onPress={() => showMore(item)} />
+          ) : item.kind === "header" ? (
+            <ShelfHeader
+              key={item.key}
+              compact
+              title={item.title}
+              count={item.count}
+              open={item.open}
+              onToggle={item.shelf === "working" || item.shelf === "older" ? () => toggleShelf(item.shelf as "working" | "older") : undefined}
+            />
+          ) : (
+            <ThreadListRow key={item.key} row={item.row} ctx={ctx} slim={item.slim} />
+          ),
+        )}
+        {items.length === 0 && (
           <View style={{ paddingHorizontal: 4 }}>
-            <Empty title={empty.title} detail={empty.detail} />
+            <Empty
+              title={project && !filter.query ? `No threads in ${project.name}` : empty.title}
+              detail={project && !filter.query ? "Choose another project or show all projects." : empty.detail}
+            />
           </View>
         )}
-        <View
-          style={{
-            marginTop: 14,
-            paddingTop: 8,
-            paddingHorizontal: 4,
-            borderTopWidth: 0.5,
-            borderColor: colors.line,
-          }}
-        >
+        <View style={{ marginTop: 20, paddingHorizontal: 4 }}>
           <Row title="Tasks" icon="checklist" detail={taskActivity || undefined} onPress={() => router.navigate("/todo")} />
           <Row title="Notes" icon="doc.text" onPress={() => router.navigate("/notes")} />
           <Row title="Projects" icon="folder" onPress={() => router.navigate("/projects")} />

@@ -1,6 +1,5 @@
 import { keepRestoredPlaces } from "../src/features/restoredPlaces";
-import { isThreadCached, prefetchThreads, threadHasActivity } from "../src/state/runtime";
-import { markThreadTap } from "../src/state/devTiming";
+import { prefetchThreads, threadHasActivity } from "../src/state/runtime";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
@@ -14,12 +13,11 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Composer, ComposerBottomSpace, useComposerKeyboardOffset } from "../src/features/Composer";
-import { MachineTitle } from "../src/features/MachineFilter";
 import { MachineChip } from "../src/features/MachineChip";
 import { ComposerContextLine } from "../src/features/ComposerContext";
 import { composerContextParts } from "../src/features/composerContextModel";
-import { MachineGlyph } from "../src/features/MachineGlyph";
-import { useSpaceMenuItems } from "../src/features/Spaces";
+import { ThreadListRow, type ThreadRowContext } from "../src/features/ThreadRows";
+import { SpaceTitle } from "../src/features/Spaces";
 import { setDraft, useDraft } from "../src/state/draft";
 import { plural } from "../src/state/format";
 import { isFreeChatProject, type Project, type Thread, type UserMessage } from "../src/state/protocol";
@@ -31,12 +29,11 @@ import { useProviders } from "../src/state/machineProviders";
 import { queueNewChat } from "../src/state/outbox";
 import { newThreadId } from "../src/state/ids";
 import { groupCreateFields, supportsWorktree } from "../src/state/groups";
-import { currentSpaceId, loadSpacesThroughNetwork, useSpaceProjects, useSpaces } from "../src/state/spaces";
+import { loadSpacesThroughNetwork, useSpaceProjects } from "../src/state/spaces";
 import { isGroupProject } from "../../../packages/kybern-client/src/groups";
 import { optimisticThread } from "../../../packages/kybern-client/src/newChat";
 import { isSubagentThread } from "../../../packages/kybern-client/src/subagents";
 import { useLayout } from "../src/state/layout";
-import { MenuButton } from "../src/ui/ActionMenu";
 import { Brand } from "../src/ui/Brand";
 import { Button, Icon, T, Tap, styles } from "../src/ui/primitives";
 import { FloatingHeader, GlassButtonGroup, GlassCircleButton, HEADER_ROW, ProgressiveEdge } from "../src/ui/glass";
@@ -62,31 +59,21 @@ function recentThreads(threads: readonly Thread[], projects: readonly Project[])
     .slice(0, 2);
 }
 
-/** The active space, as a quiet line under the greeting that opens the space menu. Only with two or more spaces. */
-function SpaceLine() {
-  const { colors } = useTheme();
-  const s = useSpaces();
-  const items = useSpaceMenuItems();
-  const active = s.spaces.find((x) => x.id === currentSpaceId(s));
-  if (!active || s.spaces.length < 2 || !items.length) return null;
+/** Home's title with a single space: the mark and the wordmark, as in September. */
+function Wordmark() {
   return (
-    <View style={{ marginTop: 14, alignSelf: "flex-start" }}>
-      <MenuButton items={items} title="Space" label={`Space: ${active.name}. Switch space`}>
-        <View style={[styles.line, { gap: 7, minHeight: 44 }]}>
-          <Icon name="square.stack.3d.up" size={15} color={colors.secondary} />
-          <T variant="caption" tone="secondary" numberOfLines={1}>
-            {active.name}
-          </T>
-          <Icon name="chevron.down" size={9} color={colors.muted} />
-        </View>
-      </MenuButton>
+    <View accessibilityRole="header" accessibilityLabel="Kybern" style={[styles.line, { gap: 9, minHeight: 44 }]}>
+      <Brand size={21} />
+      <T variant="heading" numberOfLines={1} style={{ fontSize: 19, flexShrink: 1 }}>
+        kybern
+      </T>
     </View>
   );
 }
 
 /**
- * Home's header, floating glass chrome. Phone: a Threads circle, the wordmark
- * (the machine filter with two or more machines), and Tasks · Notes · Settings
+ * Home's header, floating glass chrome. Phone: a Threads circle, the title
+ * (the space picker with two or more spaces, else the wordmark), and Tasks · Notes · Settings
  * on one glass capsule. Wide layout: the sidebar carries all that, so only a
  * way back to it when it is collapsed.
  */
@@ -107,7 +94,7 @@ function HomeHeader({ scrollY, onHeight }: { scrollY: SharedValue<number>; onHei
       scrollY={scrollY}
       onHeight={onHeight}
       left={<GlassCircleButton name="sidebar.left" label="Open threads" onPress={() => router.push("/library")} />}
-      center={<MachineTitle />}
+      center={<SpaceTitle fallback={<Wordmark />} />}
       right={
         <GlassButtonGroup
           items={[
@@ -326,10 +313,16 @@ export default function Home() {
     );
     return { threadId, messageId };
   }
-  const open = (thread: Thread) => {
-    markThreadTap(thread.id, isThreadCached(thread.id));
-    router.push({ pathname: "/thread/[id]", params: { id: thread.id } });
-  };
+  const rowContext = useMemo<ThreadRowContext>(
+    () => ({
+      variant: "home",
+      projectName: (id) => lists.projects.find((p) => p.id === id)?.name ?? "Free chat",
+      machine: lists.machineOfThread,
+      activity: lists.activity,
+      onToggleChildren: () => {},
+    }),
+    [lists],
+  );
   return (
     <KeyboardAvoidingView
       behavior="padding"
@@ -384,7 +377,6 @@ export default function Home() {
                     ? `${activeEnvironment()?.name ?? "Your computer"} is offline. Your threads are safe; Kybern reconnects when it's back.`
                     : "Work with your coding agents from anywhere."}
               </T>
-              {reachable && <SpaceLine />}
               {!reachable ? (
                 <View style={{ marginTop: 30, alignSelf: "flex-start" }}>
                   <Button
@@ -403,7 +395,7 @@ export default function Home() {
                 // always arrives with its rows above the dock at rest.
                 <View style={{ marginTop: 28, gap: 4 }}>
                   <View style={styles.spread}>
-                    <T variant="caption" tone="muted">
+                    <T variant="sectionHeader" tone="secondary" accessibilityRole="header">
                       Pick up a thread
                     </T>
                     <Tap
@@ -415,42 +407,12 @@ export default function Home() {
                       </T>
                     </Tap>
                   </View>
-                  {recent.map((t) => {
-                    const working = threadHasActivity(t, lists.activity);
-                    const waiting = t.status === "awaiting-approval";
-                    const home = lists.machineOfThread(t.id);
-                    return (
-                      <Tap
-                        key={t.id}
-                        label={[
-                          t.title || "Untitled thread",
-                          waiting ? "Needs you" : working ? "Working" : "",
-                          home?.showGlyph ? `On ${home.name}` : "",
-                          home?.offline ? "Offline" : "",
-                        ]
-                          .filter(Boolean)
-                          .join(", ")}
-                        onPress={() => open(t)}
-                        style={[styles.spread, { paddingVertical: 4 }, home?.offline ? { opacity: 0.55 } : null]}
-                      >
-                        <T variant="label" numberOfLines={1} style={{ flex: 1 }}>
-                          {t.title || "Untitled thread"}
-                        </T>
-                        {home?.showGlyph ? <MachineGlyph glyph={home.glyph} size={14} /> : null}
-                        <Icon
-                          name={
-                            waiting
-                              ? "exclamationmark.circle"
-                              : working
-                                ? "circle.dotted"
-                                : "arrow.up.right"
-                          }
-                          size={14}
-                          color={waiting ? colors.accent : colors.secondary}
-                        />
-                      </Tap>
-                    );
-                  })}
+                  {/* The inbox's rows, their mark on the greeting's edge. */}
+                  <View style={{ marginHorizontal: -12 }}>
+                    {recent.map((t) => (
+                      <ThreadListRow key={t.id} row={{ thread: t, depth: 0, childCount: 0, open: false, child: false }} ctx={rowContext} />
+                    ))}
+                  </View>
                 </View>
               ) : (
                 <View style={{ marginTop: 28, alignItems: "flex-start", gap: 2 }}>
