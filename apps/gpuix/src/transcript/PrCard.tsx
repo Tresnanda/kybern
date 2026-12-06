@@ -28,8 +28,9 @@ import { knownPullTarget } from '../pulls/OpenPullRequest.tsx'
 import { openPullTab } from '../pulls/openTab.ts'
 import { openUrl } from '../pulls/PrStates.tsx'
 import type { PrTarget } from '../pulls/tabTargets.ts'
-import { useApp } from '../state.ts'
+import { usePaneAccess, useApp } from '../state.ts'
 import { FONT_MONO, over, type Theme } from '../theme.ts'
+import { openTabFromPane } from '../tabs/open.ts'
 import { ink, Label, useTheme } from '../ui.tsx'
 import { alpha, fg, muted, TEXT } from './kit.tsx'
 
@@ -153,6 +154,7 @@ function Branches({ head, base }: { head: string; base: string }) {
 export const PrCard = memo(function PrCard({ link }: { link: PullRequestLink }) {
   const t = useTheme()
   const g = useGlass()
+  const pane = usePaneAccess()
   const { entry, refresh } = usePull(link)
   const [confirming, setConfirming] = useState(false)
   const detail = entry?.detail
@@ -188,7 +190,7 @@ export const PrCard = memo(function PrCard({ link }: { link: PullRequestLink }) 
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
           {canMerge && <Button testId="pr-card-merge" size="sm" variant="primary" onClick={() => setConfirming(true)}>{assessment!.primary.label}</Button>}
-          {target && <Button testId="pr-card-open" size="sm" onClick={() => openPullTab(target)}>Open</Button>}
+          {target && <Button testId="pr-card-open" size="sm" onClick={() => { if (!openTabFromPane(pane.id, { kind: 'pr', ...target })) openPullTab(target) }}>Open</Button>}
           <IconButton testId="pr-card-github" label="Open on GitHub" icon={EXTERNAL} size="sm" onClick={() => openUrl(link.url)} />
         </div>
       </div>
