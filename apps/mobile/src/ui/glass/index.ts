@@ -1,0 +1,14 @@
+// The glass kit: floating chrome for every screen. Read each file's header.
+//   GlassSurface / GlassGroup / GlassFill   the material, merging, the bare fill
+//   GlassCircleButton / GlassButtonGroup    44 pt icon circles and a capsule of them
+//   GlassPill / DonePill                    title pill, chips, a sheet's Done
+//   FloatingHeader                          left / centre / right over content
+//   ProgressiveEdge                         blur + fade where content meets chrome
+//   useGlass                                mode (liquid, blur, solid), edge, tokens
+export { GlassSurface, GlassGroup, GlassFill, type GlassLift } from "./GlassSurface";
+export { GlassCircleButton, GlassButtonGroup, type GlassCircleVariant } from "./GlassCircleButton";
+export { GlassPill, DonePill } from "./GlassPill";
+export { FloatingHeader, HEADER_EDGE_SPILL, HEADER_ROW } from "./FloatingHeader";
+export { ProgressiveEdge } from "./ProgressiveEdge";
+export { useGlass, useReduceTransparency, useIncreaseContrast, type Glass } from "./useGlass";
+export { resolveGlassMode, glassNeedsEdge, glassTokens, type GlassMode } from "./mode";

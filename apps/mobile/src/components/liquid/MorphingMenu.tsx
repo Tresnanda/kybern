@@ -2,7 +2,6 @@
 // a roundness envelope, and content painted separately from the silhouette.
 // https://github.com/Jakubantalik/Libraries.dev/tree/main/packages/liquid-gooey
 import MaskedView from "@react-native-masked-view/masked-view";
-import { BlurView } from "expo-blur";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Modal,
@@ -29,6 +28,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { GlassFill } from "../../ui/glass/GlassSurface";
 import { Icon } from "../../ui/primitives";
 import type { IconName } from "../../ui/icons";
 import { useTheme } from "../../ui/theme";
@@ -404,30 +404,13 @@ export function MorphingMenu({
         pointerEvents="none"
         style={[StyleSheet.absoluteFill, materialStyle]}
       >
-        {Platform.OS === "ios" && (
-          <BlurView
-            intensity={70}
-            tint={
-              dark ? "systemChromeMaterialDark" : "systemChromeMaterialLight"
-            }
-            style={blurRegion}
-          />
-        )}
-        <View
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              // Android menus use our solid themed surface. Translucent tint
-              // without a sampled backdrop lets transcript text bleed through.
-              backgroundColor:
-                Platform.OS === "ios"
-                  ? dark
-                    ? "#202020B8"
-                    : "#FFFFFFB8"
-                  : colors.surface,
-            },
-          ]}
-        />
+        {/* The kit's glass material (blur + tint on iOS; opaque `surface` on
+            Android and with Reduce Transparency / Increase Contrast, so
+            transcript text never bleeds through). A native GlassView cannot be
+            drawn through the morphing mask, so the menu uses the fill. */}
+        <View style={blurRegion}>
+          <GlassFill intensity={70} />
+        </View>
       </Animated.View>
       {sourceIcon && <Animated.View
         pointerEvents="none"

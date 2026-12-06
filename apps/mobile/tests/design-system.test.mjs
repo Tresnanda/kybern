@@ -56,3 +56,25 @@ test("one status vocabulary across runtime tasks, children and tasks", () => {
   assert.equal(taskStatus("needs_review").tone, "warning");
   assert.equal(taskStatus("done").active, false);
 });
+
+import { glassNeedsEdge, glassTokens, resolveGlassMode } from "../src/ui/glass/mode.ts";
+
+test("glass falls back by platform and accessibility setting", () => {
+  const ios = { platform: "ios", liquidAvailable: true, reduceTransparency: false, increaseContrast: false };
+  assert.equal(resolveGlassMode(ios), "liquid");
+  assert.equal(resolveGlassMode({ ...ios, liquidAvailable: false }), "blur");
+  // Reduce Transparency and Increase Contrast always get a solid surface with an edge.
+  assert.equal(resolveGlassMode({ ...ios, reduceTransparency: true }), "solid");
+  assert.equal(resolveGlassMode({ ...ios, increaseContrast: true }), "solid");
+  assert.equal(glassNeedsEdge({ ...ios, increaseContrast: true }), true);
+  assert.equal(glassNeedsEdge(ios), false);
+  // Android never draws real-time blur: an opaque surface with a soft shadow.
+  const android = { ...ios, platform: "android" };
+  assert.equal(resolveGlassMode(android), "solid");
+  assert.equal(glassNeedsEdge(android), false);
+});
+
+test("glass tokens differ per appearance", () => {
+  assert.notEqual(glassTokens(true).well, glassTokens(false).well);
+  assert.match(glassTokens(false).shadow, /^0 \d+px \d+px #[0-9A-F]{8}$/);
+});

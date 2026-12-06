@@ -122,6 +122,7 @@ export function Tap({
   expanded,
   feedback,
   hitSlop,
+  dimWhenDisabled = true,
   static: isStatic = false,
 }: PropsWithChildren<{
   onPress?: (event: GestureResponderEvent) => void;
@@ -135,6 +136,8 @@ export function Tap({
   feedback?: "scale" | "highlight" | "none";
   /** Grow the target past a small visual (keep the visual small, the target 44). */
   hitSlop?: number | { top?: number; bottom?: number; left?: number; right?: number };
+  /** Off for glass: a translucent material must stay opaque, so the caller dims its content instead. */
+  dimWhenDisabled?: boolean;
   /** @deprecated Use `feedback="highlight"`. */
   static?: boolean;
 }>) {
@@ -175,7 +178,7 @@ export function Tap({
           style,
           {
             opacity: disabled
-              ? 0.38
+              ? dimWhenDisabled ? 0.38 : 1
               : mode !== "none" && pressed
                 ? 0.72
                 : mode !== "none" && hovered

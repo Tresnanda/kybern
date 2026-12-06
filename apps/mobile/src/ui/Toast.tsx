@@ -1,19 +1,23 @@
 // Toast: a short notice above the home indicator, with at most one action
-// ("Note deleted · Undo", "ADE-14 started · Open"), drawn as September's
-// UndoBar/TaskToast: an ink capsule with inverse text that fades in and out.
+// ("Note deleted · Undo", "ADE-14 started · Open"): a floating glass capsule
+// (`ui/glass` GlassSurface: Liquid Glass on iOS 26, blur on older iOS, an
+// opaque surface on Android and with Reduce Transparency) with ink text and the
+// action as a well pill. It fades in and out; it is shown too often for travel.
 // Use `showToast()` from anywhere; screens with their own toast state render
-// `<Toast>` directly. The surface lives in `toastSurface`, one place to restyle.
+// `<Toast>` directly. The capsule's layout lives in `toastSurface`.
 import { useEffect, useSyncExternalStore } from "react";
 import { View, type ViewStyle } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { GlassSurface } from "./glass/GlassSurface";
+import { useGlass } from "./glass/useGlass";
 import { Icon, T, Tap, type IconName } from "./primitives";
-import { useTheme, type Colors } from "./theme";
+import { useTheme } from "./theme";
 
 export type ToastAction = { title: string; icon?: IconName; onPress: () => void };
 
-/** The toast's capsule. */
-const toastSurface = (colors: Colors, action: boolean): ViewStyle => ({
+/** The toast capsule's layout; the material is the kit's GlassSurface. */
+const toastSurface = (action: boolean): ViewStyle => ({
   width: "100%",
   maxWidth: 520,
   minHeight: 52,
@@ -21,10 +25,8 @@ const toastSurface = (colors: Colors, action: boolean): ViewStyle => ({
   alignItems: "center",
   justifyContent: "space-between",
   gap: 12,
-  paddingStart: 18,
-  paddingEnd: action ? 6 : 18,
-  borderRadius: 18,
-  backgroundColor: colors.ink,
+  paddingStart: 20,
+  paddingEnd: action ? 6 : 20,
 });
 
 /** The toast surface. It leaves on its own, or when its action runs. */
@@ -41,6 +43,7 @@ export function Toast({
   bottom?: number;
 }) {
   const { colors } = useTheme();
+  const glass = useGlass();
   const insets = useSafeAreaInsets();
   return (
     <Animated.View
@@ -55,14 +58,13 @@ export function Toast({
         alignItems: "center",
       }}
     >
-      <View
+      <GlassSurface
         accessibilityLiveRegion="polite"
         accessibilityRole="alert"
-        style={toastSurface(colors, !!action)}
+        style={toastSurface(!!action)}
       >
         <T
           variant="label"
-          tone="inverse"
           numberOfLines={2}
           style={{ flex: 1, fontVariant: ["tabular-nums"] }}
         >
@@ -72,15 +74,22 @@ export function Toast({
           <Tap
             label={action.title}
             onPress={action.onPress}
-            style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12 }}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              minHeight: 40,
+              paddingHorizontal: 14,
+              borderRadius: 20,
+              backgroundColor: glass.tokens.well,
+            }}
+            hitSlop={{ top: 2, bottom: 2 }}
           >
-            {action.icon && <Icon name={action.icon} size={15} color={colors.inverse} />}
-            <T variant="label" tone="inverse">
-              {action.title}
-            </T>
+            {action.icon && <Icon name={action.icon} size={15} color={colors.ink} />}
+            <T variant="label">{action.title}</T>
           </Tap>
         )}
-      </View>
+      </GlassSurface>
     </Animated.View>
   );
 }
