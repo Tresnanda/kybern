@@ -181,9 +181,18 @@ export function fileIssues(flaky, client, context, limit = MAX_ISSUES) {
 
 const firstLine = error => String(error.stderr || error.message || error).trim().split('\n')[0]
 
+/** One report for several nextest runs of a job; null when none of them wrote one. */
+export function mergeReports(reports) {
+  const found = reports.filter(Boolean)
+  if (!found.length) return null
+  return found.reduce((all, report) => ({
+    tests: all.tests + report.tests, failures: all.failures + report.failures, flaky: [...all.flaky, ...report.flaky],
+  }))
+}
+
 function main() {
-  const path = process.argv[2] ?? 'target/nextest/ci/junit.xml'
-  const report = existsSync(path) ? parseJUnit(readFileSync(path, 'utf8')) : null
+  const paths = process.argv.length > 2 ? process.argv.slice(2) : ['target/nextest/ci/junit.xml']
+  const report = mergeReports(paths.map(path => existsSync(path) ? parseJUnit(readFileSync(path, 'utf8')) : null))
   let results = []
   const filing = filesIssues(process.env)
   if (report?.flaky.length) {

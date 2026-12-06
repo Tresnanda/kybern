@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { MAX_ISSUES, commentBody, fileIssues, filesIssues, ghClient, issueBody, issueTitle, parseJUnit, runContext, summary } from './report-flaky-tests.mjs'
+import { MAX_ISSUES, commentBody, fileIssues, filesIssues, ghClient, issueBody, issueTitle, mergeReports, parseJUnit, runContext, summary } from './report-flaky-tests.mjs'
 
 // The shape cargo-nextest writes (https://nexte.st/docs/machine-readable/junit).
 const junit = `<?xml version="1.0" encoding="UTF-8"?>
@@ -172,4 +172,12 @@ test('gh calls: paginated label listing without pull requests, JSON bodies on st
   const forbidden = ghClient('o/r', () => { throw Object.assign(new Error('failed'), { stderr: 'HTTP 403' }) })
   assert.throws(() => forbidden.ensureLabel())
   assert.throws(() => ghClient('not a repo'))
+})
+
+test('a job that runs nextest twice reports the flaky tests of both runs', () => {
+  const report = parseJUnit(junit)
+  const merged = mergeReports([report, null, report])
+  assert.equal(merged.tests, report.tests * 2)
+  assert.equal(merged.flaky.length, report.flaky.length * 2)
+  assert.equal(mergeReports([null, null]), null)
 })

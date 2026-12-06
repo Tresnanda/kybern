@@ -3,11 +3,13 @@ import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 
 // Every job of ci.yml that a release candidate must pass. Ordinary main pushes
-// are filtered; version bumps and manual full runs execute all jobs. A skipped
-// job cannot qualify a commit for release. The `changes` and `CI`
-// bookkeeping jobs are not listed; the run's own conclusion already covers them.
+// are filtered and skip the macOS tests; stable version bumps, manual and
+// nightly runs execute all jobs. A skipped job cannot qualify a commit for
+// release. The `changes` and `CI` bookkeeping jobs are not listed; the run's
+// own conclusion already covers them.
 export const requiredJobs = [
-  'rustfmt', 'clippy (ubuntu-24.04)', 'clippy (macos-15)', 'test (ubuntu-24.04)', 'test (macos-15)',
+  'rustfmt', 'clippy (ubuntu-24.04)', 'clippy (macos-15)',
+  ...['ubuntu-24.04', 'macos-15'].flatMap(os => ['daemon', 'processes', 'workspace'].map(part => `test (${os}, ${part})`)),
   'cargo check (windows-latest)', 'release checks', 'gpuix (typecheck + test)',
 ]
 
@@ -20,8 +22,8 @@ export const isDevTag = (tag) => /^v\d+\.\d+\.\d+-dev\.\d+$/.test(tag ?? '')
 export const qualifies = (tag, jobs) => isDevTag(tag) || verifyJobs(jobs)
 
 export function assessCI(runs, sha) {
-  // PR checks may test a merge ref. Require this exact commit from main.
-  const run = runs.filter(run => run.head_sha === sha && ['push', 'workflow_dispatch'].includes(run.event) && run.head_branch === 'main')
+  // PR checks may test a merge ref. Require this exact commit from main (a push, a manual run, or the nightly run).
+  const run = runs.filter(run => run.head_sha === sha && ['push', 'workflow_dispatch', 'schedule'].includes(run.event) && run.head_branch === 'main')
     .sort((a, b) => b.run_number - a.run_number || b.run_attempt - a.run_attempt)[0]
   if (!run) return { state: 'waiting', reason: 'No main CI run exists for the release commit yet.' }
   if (run.status !== 'completed') return { state: 'waiting', reason: `CI is ${run.status}.`, run }

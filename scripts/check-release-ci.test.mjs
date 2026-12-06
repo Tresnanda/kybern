@@ -3,10 +3,11 @@ import assert from 'node:assert/strict'
 import { assessCI, isDevTag, qualifies, requiredJobs, verifyJobs } from './check-release-ci.mjs'
 const sha = 'a'.repeat(40)
 const run = { id: 1, head_sha: sha, head_branch: 'main', event: 'push', run_number: 1, run_attempt: 1, status: 'completed', conclusion: 'success' }
-test('only an exact main push or manual run qualifies', () => {
-  for (const change of [{ head_sha: 'b'.repeat(40) }, { event: 'pull_request' }, { event: 'schedule' }, { head_branch: 'feature' }, { event: 'workflow_dispatch', head_branch: 'feature' }]) assert.equal(assessCI([{ ...run, ...change }], sha).state, 'waiting')
+test('only an exact main push, manual or nightly run qualifies', () => {
+  for (const change of [{ head_sha: 'b'.repeat(40) }, { event: 'pull_request' }, { head_branch: 'feature' }, { event: 'workflow_dispatch', head_branch: 'feature' }]) assert.equal(assessCI([{ ...run, ...change }], sha).state, 'waiting')
   assert.equal(assessCI([run], sha).state, 'success')
   assert.equal(assessCI([{ ...run, event: 'workflow_dispatch' }], sha).state, 'success')
+  assert.equal(assessCI([{ ...run, event: 'schedule' }], sha).state, 'success')
 })
 test('pending or unsuccessful CI cannot publish', () => {
   assert.equal(assessCI([{ ...run, status: 'in_progress' }], sha).state, 'waiting')
@@ -63,29 +64,38 @@ test('generated release host blocks a failed or cancelled gate', async () => {
   for (const result of ['failure', 'cancelled']) assert.equal(allowed('custom-release-ci', result), false)
 })
 
-test('desktop bundles start with the daemon archives, and host waits for them and for the gate', async () => {
+test('desktop bundles start with the plan and wait for their own archive, and host waits for every build, them and the gate', async () => {
   const { workflow, host, allowed } = await releaseJobs()
   const desktop = workflow.split('\n  custom-desktop:\n')[1].split('\n  # Determines if we should publish')[0]
   const needs = desktop.match(/    needs:\n((?:      - [\w-]+\n)+)/)[1].split('\n').map(line => line.replace('      - ', '')).filter(Boolean)
-  // The bundles are the longest phase and need only the archives; the gate waits for CI.
-  assert.deepEqual(needs, ['plan', 'build-local-artifacts'])
+  // Each bundle sets up during the builds and waits for its own archive; the gate waits for CI.
+  assert.deepEqual(needs, ['plan'])
+  // …and runs exactly when the archives are built, so a pull request's plan-only run starts no bundle.
+  const buildIf = workflow.split('\n  build-local-artifacts:\n')[1].match(/^    if: (.*)$/m)[1]
+  assert.equal(desktop.match(/^    if: (.*)$/m)?.[1], buildIf)
   assert.match(desktop, /uses: \.\/\.github\/workflows\/desktop\.yml/)
-  assert.match(host, /needs:[\s\S]*- custom-release-ci[\s\S]*- custom-desktop/)
+  assert.match(desktop, /"actions": "read"/)
+  assert.match(host, /needs:[\s\S]*- build-local-artifacts[\s\S]*- custom-release-ci[\s\S]*- custom-desktop/)
+  for (const result of ['failure', 'cancelled']) assert.equal(allowed('build-local-artifacts', result), false)
+  const bundles = (await import('node:fs')).readFileSync(new URL('../.github/workflows/desktop.yml', import.meta.url), 'utf8')
+  assert.equal(bundles.match(/run: node scripts\/wait-artifact\.mjs --target /g).length, 3)
   for (const result of ['failure', 'cancelled']) assert.equal(allowed('custom-desktop', result), false)
 })
 
 test('every required job is a job of ci.yml, with manual full runs and tested path selection', async () => {
   const { readFileSync } = await import('node:fs')
   const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8')
+  const fullTestOs = JSON.parse(workflow.match(/test-os: \$\{\{ steps\.paths\.outputs\.full == 'true' && '(\[.*?\])'/)[1])
   const jobs = workflow.split('\njobs:\n')[1].split(/\n  (?=[\w-]+:\n)/)
   const names = jobs.flatMap(job => {
     const template = job.match(/^    name: (.*)$/m)?.[1]
     if (!template) return []
-    // Expand `${{ matrix.key }}` over the `key: [a, b]` lists of the job's matrix.
+    // Expand `${{ matrix.key }}` over the `key: [a, b]` lists of the job's matrix, and the test
+    // runners over the most `changes` can list (a full run's).
     const lists = Object.fromEntries([...job.matchAll(/^        (\w+): \[(.*)\]$/gm)].map(([, key, values]) => [key, values.split(',').map(value => value.trim())]))
-    const keys = Object.keys(lists)
-    if (!keys.length) return [template]
-    return keys.flatMap(key => lists[key].map(value => template.replace(`\${{ matrix.${key} }}`, value)))
+    if (/^        os: \$\{\{ fromJSON\(needs\.changes\.outputs\.test-os\) \}\}$/m.test(job)) lists.os = fullTestOs
+    return Object.entries(lists).reduce((names, [key, values]) =>
+      names.flatMap(name => values.map(value => name.replace(`\${{ matrix.${key} }}`, value))), [template])
   })
   for (const name of requiredJobs) assert.ok(names.includes(name), `ci.yml has no job named "${name}"`)
   assert.match(workflow, /\n  workflow_dispatch:/)
@@ -97,7 +107,13 @@ test('every required job is a job of ci.yml, with manual full runs and tested pa
   // The test jobs quarantine flaky tests: nextest's ci profile retries once and the reporter
   // lists them in the job summary (no issues), while a test that fails both attempts still fails the job.
   const testJob = jobs.find(job => job.trimStart().startsWith('test:'))
-  assert.match(testJob, /run: cargo nextest run --workspace --profile ci\n/)
+  assert.match(testJob, /run: set -f && cargo nextest run \$PACKAGES --profile ci\n/)
+  // The legs together cover the whole workspace: the daemon's unit tests, every integration test and binary of the
+  // daemon and the shipped package, and every other crate.
+  assert.match(testJob, /'--package kybern-daemon --lib'/)
+  assert.match(testJob, /'--package kybern --package kybern-daemon --test \* --bins'/)
+  assert.match(testJob, /'--workspace --exclude kybern-daemon --exclude kybern'/)
+  assert.match(workflow, /\n  schedule:\n/)
   assert.match(testJob, /tool: cargo-nextest@\d+\.\d+\.\d+\n/)
   assert.match(testJob, /uses: taiki-e\/install-action@[0-9a-f]{40} /)
   assert.match(testJob, /if: \$\{\{ !cancelled\(\) \}\}[\s\S]*run: node scripts\/report-flaky-tests\.mjs target\/nextest\/ci\/junit\.xml/)

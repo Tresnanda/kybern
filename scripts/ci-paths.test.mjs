@@ -6,8 +6,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { affectedJobs, selectJobs, withoutWorkspaceVersion, workspaceVersion } from './ci-paths.mjs'
 
-const all = { rust: true, release: true, gpuix: true }
-const none = { rust: false, release: false, gpuix: false }
+const all = { rust: true, release: true, gpuix: true, full: false }
+// `full` adds the macOS test legs on top of every job.
+const everything = { ...all, full: true }
+const none = { rust: false, release: false, gpuix: false, full: false }
 const manifest = version => `[workspace]\nmembers = []\n[workspace.package]\nversion = "${version}"\nedition = "2024"\n[workspace.dependencies]\n`
 
 test('ordinary changes run only affected jobs, including cache inputs', () => {
@@ -23,7 +25,7 @@ test('ordinary changes run only affected jobs, including cache inputs', () => {
   assert.deepEqual(affectedJobs(['scripts/release.sh']), { ...none, release: true })
   assert.deepEqual(affectedJobs(['crates/kybern-daemon/src/visuals/test.ts']), { ...none, rust: true, gpuix: true })
   for (const file of ['.github/workflows/ci.yml', '.github/actions/setup-pnpm-apps/action.yml', 'scripts/ci-paths.mjs', 'scripts/ci-paths.test.mjs']) {
-    assert.deepEqual(affectedJobs([file]), all, file)
+    assert.deepEqual(affectedJobs([file]), everything, file)
   }
 })
 
@@ -84,13 +86,14 @@ test('a pull request that only bumps the version runs no test jobs; main runs th
   assert.deepEqual(selectJobs('pull_request', { number: 9 }, 'owner/repo', () => JSON.stringify([[{ filename: 'Cargo.toml' }]])), { ...none, rust: true, release: true })
 })
 
-test('unknown or incomplete comparisons fall back to full checks', () => {
+test('unknown or incomplete comparisons fall back to every job, and only manual and nightly runs add the macOS tests', () => {
   const fail = () => { throw new Error('unavailable') }
   assert.deepEqual(selectJobs('pull_request', { number: 7 }, 'owner/repo', fail), all)
   assert.deepEqual(selectJobs('pull_request', { number: 7 }, 'owner/repo', () => JSON.stringify([Array.from({ length: 3000 }, () => ({ filename: 'README.md' }))])), all)
   assert.deepEqual(selectJobs('push', { ref: 'refs/heads/main', before: '0'.repeat(40), after: 'a'.repeat(40) }, '', fail), all)
   assert.deepEqual(selectJobs('push', { ref: 'refs/heads/main', before: 'b'.repeat(40), after: 'a'.repeat(40) }, '', fail), all)
-  assert.deepEqual(selectJobs('workflow_dispatch', {}, '', fail), all)
+  assert.deepEqual(selectJobs('workflow_dispatch', {}, '', fail), everything)
+  assert.deepEqual(selectJobs('schedule', {}, '', fail), everything)
 })
 
 test('main compares the entire push, fetches a shallow base, and runs full checks for a release version', t => {
@@ -140,5 +143,5 @@ test('main compares the entire push, fetches a shallow base, and runs full check
   assert.deepEqual(jobs(renamed, dev), { ...none, rust: true, release: true })
   write('Cargo.toml', manifest('1.0.1'))
   const release = commit('release')
-  assert.deepEqual(jobs(dev, release), all)
+  assert.deepEqual(jobs(dev, release), everything)
 })

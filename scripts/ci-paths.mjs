@@ -3,7 +3,11 @@ import { appendFileSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const all = { rust: true, release: true, gpuix: true }
+// `full` adds the macOS test legs, which pull requests and ordinary main pushes skip (macOS still runs
+// clippy there): the nightly schedule, manual runs, stable version bumps (the release gate,
+// scripts/check-release-ci.mjs, requires them) and changes to CI itself run them.
+const all = { rust: true, release: true, gpuix: true, full: false }
+const everything = { ...all, full: true }
 const self = /^(\.github\/(workflows\/ci\.yml|actions\/setup-pnpm-apps\/)|scripts\/ci-paths\.(mjs|test\.mjs)$)/
 const paths = {
   rust: /^(crates\/|fixtures\/|Cargo\.(toml|lock)$|rust(-toolchain|fmt)\.toml$|\.cargo\/|\.config\/nextest\.toml$|scripts\/report-flaky-tests\.mjs$)/,
@@ -12,8 +16,8 @@ const paths = {
 }
 
 export function affectedJobs(files) {
-  if (files.some(file => self.test(file))) return { ...all }
-  return Object.fromEntries(Object.entries(paths).map(([job, pattern]) => [job, files.some(file => pattern.test(file))]))
+  if (files.some(file => self.test(file))) return { ...everything }
+  return { ...Object.fromEntries(Object.entries(paths).map(([job, pattern]) => [job, files.some(file => pattern.test(file))])), full: false }
 }
 
 // Root Cargo.toml with its `[workspace.package]` version blanked, and Cargo.lock without the
@@ -58,7 +62,7 @@ function versionOnly(file, event, repository, run) {
 }
 
 export function selectJobs(eventName, event, repository, run = command) {
-  if (eventName === 'workflow_dispatch') return { ...all }
+  if (eventName === 'workflow_dispatch' || eventName === 'schedule') return { ...everything }
   try {
     if (eventName === 'pull_request') {
       if (!/^[\w.-]+\/[\w.-]+$/.test(repository) || !Number.isSafeInteger(event.number) || event.number < 1) {
@@ -86,7 +90,7 @@ export function selectJobs(eventName, event, repository, run = command) {
     const newVersion = workspaceVersion(run('git', ['show', `${after}:Cargo.toml`]))
     // A stable version needs the full suite on its commit (`scripts/check-release-ci.mjs`); a dev release
     // (`X.Y.Z-dev.N`) only needs main's CI on its commit to pass, so its bump runs the jobs its files affect.
-    if (oldVersion !== newVersion && !/^\d+\.\d+\.\d+-dev\.\d+$/.test(newVersion)) return { ...all }
+    if (oldVersion !== newVersion && !/^\d+\.\d+\.\d+-dev\.\d+$/.test(newVersion)) return { ...everything }
     // Include both names of a rename as deletion + addition. NUL separators
     // preserve filenames with whitespace; compare the whole push, not HEAD^.
     return affectedJobs(run('git', ['diff', '--name-only', '--no-renames', '-z', before, after, '--']).split('\0').filter(Boolean))

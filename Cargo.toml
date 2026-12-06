@@ -66,9 +66,14 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
-# dist (cargo-dist) builds release artifacts with this profile.
+# dist (cargo-dist) builds release artifacts with this profile. Without LTO and
+# with 16 codegen units the daemon compiles in parallel and links in seconds:
+# thin LTO with one codegen unit cost a macOS release build about 13 minutes
+# of single-threaded kybern-daemon codegen and a 5.6-minute link.
 [profile.dist]
 inherits = "release"
+lto = false
+codegen-units = 16
 
 # Proc-macro dylibs are loaded by later Cargo invocations that reuse a release
 # target directory. Stripping them on macOS makes those cached dylibs

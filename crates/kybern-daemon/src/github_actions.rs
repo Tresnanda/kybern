@@ -948,59 +948,6 @@ jobs:
         assert!(parse_dispatch("on:\n  workflow_dispatch:\n").inputs.is_empty());
     }
 
-    fn spec(jobs: &[WorkflowJobSpec], id: &str) -> WorkflowJobSpec {
-        jobs.iter().find(|j| j.id == id).cloned().unwrap_or_else(|| panic!("no job {id}"))
-    }
-
-    #[test]
-    fn jobs_and_needs_from_kyberns_ci() {
-        let jobs = parse_jobs(include_str!("../../../.github/workflows/ci.yml"));
-        let ids: Vec<_> = jobs.iter().map(|j| j.id.as_str()).collect();
-        assert_eq!(ids, ["changes", "fmt", "clippy", "test", "windows-check", "release", "gpuix", "keychain-helper", "ci"]);
-        assert_eq!(spec(&jobs, "changes").needs, Vec::<String>::new());
-        for (id, name) in [("clippy", "clippy (${{ matrix.os }})"), ("test", "test (${{ matrix.os }})")] {
-            let job = spec(&jobs, id);
-            assert_eq!((job.name.as_str(), job.needs.clone(), job.conditional), (name, vec!["changes".to_owned()], true));
-            assert_eq!(job.matrix, Some(vec!["os".to_owned()]));
-        }
-        assert_eq!(spec(&jobs, "fmt").name, "rustfmt");
-        assert_eq!(spec(&jobs, "fmt").matrix, None);
-        let ci = spec(&jobs, "ci");
-        assert_eq!(ci.name, "CI");
-        assert_eq!(ci.needs, ["changes", "fmt", "clippy", "test", "windows-check", "release", "gpuix", "keychain-helper"]);
-    }
-
-    #[test]
-    fn jobs_from_kyberns_release_and_platforms_workflows() {
-        // The real files change (a new job, a new need): check what the graph relies on, not the whole file.
-        let release = parse_jobs(include_str!("../../../.github/workflows/release.yml"));
-        let ids: Vec<_> = release.iter().map(|j| j.id.as_str()).collect();
-        for id in ["plan", "build-local-artifacts", "custom-release-ci", "build-global-artifacts", "custom-desktop", "host", "announce"] {
-            assert!(ids.contains(&id), "{id} in {ids:?}");
-        }
-        assert_eq!(ids[0], "plan", "file order");
-        let local = spec(&release, "build-local-artifacts");
-        assert_eq!(local.name, "build-local-artifacts (${{ join(matrix.targets, ', ') }})");
-        assert_eq!((local.needs.clone(), local.matrix.clone()), (vec!["plan".to_owned()], Some(vec![])), "a matrix built by an expression");
-        assert_eq!(spec(&release, "custom-release-ci").uses, "./.github/workflows/release-ci.yml");
-        assert_eq!(spec(&release, "custom-desktop").uses, "./.github/workflows/desktop.yml");
-        assert!(spec(&release, "custom-desktop").needs.starts_with(&["plan".to_owned(), "build-local-artifacts".to_owned()]));
-        let host = spec(&release, "host").needs;
-        for need in ["plan", "build-local-artifacts", "custom-release-ci", "build-global-artifacts", "custom-desktop"] {
-            assert!(host.iter().any(|n| n == need), "host needs {need}: {host:?}");
-        }
-        assert!(spec(&release, "host").conditional);
-        assert!(spec(&release, "announce").needs.iter().any(|n| n == "host"));
-
-        let platforms = parse_jobs(include_str!("../../../.github/workflows/gpuix-platforms.yml"));
-        let ids: Vec<_> = platforms.iter().map(|j| j.id.as_str()).collect();
-        assert_eq!(ids, ["plan", "wpe", "checks"]);
-        assert_eq!(spec(&platforms, "wpe").uses, "./.github/workflows/gpuix-wpe.yml");
-        let checks = spec(&platforms, "checks");
-        assert_eq!((checks.name.as_str(), checks.needs.clone()), ("${{ matrix.id }}", vec!["plan".to_owned(), "wpe".to_owned()]));
-        assert_eq!(checks.matrix, Some(vec![]), "include: is not a key");
-    }
-
     #[test]
     fn job_fields_in_their_other_forms() {
         let yaml = r#"

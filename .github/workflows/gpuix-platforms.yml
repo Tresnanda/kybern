@@ -2,9 +2,16 @@
 # apps/gpuix/PORTING-PLATFORMS.md, apps/gpuix/native/README.md "Running the
 # checks on Linux and Windows").
 #
-# Manual only. Each job builds `kybernd` and the patched addon for its platform
-# (the addon through .github/actions/gpuix-addon, whose cargo cache is keyed on
-# apps/gpuix/native/FORK), then runs apps/gpuix/scripts/run-platform-checks.ts:
+# Manual only. A `kybernd` job per OS builds the scratch daemon once (cargo
+# cache via rust-cache) and the `wpe` job restores WPE WebKit, while the check
+# jobs install their packages; each check job waits for what it needs
+# (scripts/wait-artifact.mjs), builds the patched addon
+# (.github/actions/gpuix-addon, whose cargo cache is keyed on
+# apps/gpuix/native/FORK) and runs its share of
+# apps/gpuix/scripts/run-platform-checks.ts (`--shard k/n`, balanced by run
+# time: five shares on Linux X11, four on Windows, each `settings` appearance
+# alone), so a full run with a warm addon cache stays near ten minutes. The
+# runner executes
 # the same `native/*-check.ts` files, platform smoke and no-web-view app check a
 # developer runs on a Mac, through the addon's automation client, plus WP1's
 # `scripts/frame-wake-check.tsx` (no JS polling or per-frame JS wakes, onFrame
@@ -76,15 +83,19 @@ jobs:
         env:
           WAYLAND: ${{ inputs.wayland }}
         run: |
-          matrix='[
-            {"id":"linux","os":"linux","runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","display":"xvfb","experimental":false},
-            {"id":"windows","os":"windows","runner":"windows-2022","target":"x86_64-pc-windows-msvc","display":"desktop","experimental":false},
-            {"id":"linux-noble","os":"linux","runner":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu","display":"xvfb-noble","experimental":false}
-          ]'
+          # Linux X11 runs its checks in five shares and Windows in four (`shard`); `report`
+          # is the job whose facts scripts/assert-platform-reports.ts checks, `extras`
+          # the share that also runs the stale-Wayland and window-manager steps, and
+          # `upload` the one that uploads the addon.
+          shards() { jq -c -n --arg id "$1" --arg os "$2" --arg runner "$3" --arg target "$4" --arg display "$5" --argjson n "$6" \
+            '[range(1;$n+1) | {id: "\($id)-\(.)", report: $id, os: $os, runner: $runner, target: $target, display: $display,
+              shard: "\(.)/\($n)", extras: (. == $n), upload: (. == 1), experimental: false}]'; }
+          matrix=$(jq -c -n --argjson linux "$(shards linux linux ubuntu-22.04 x86_64-unknown-linux-gnu xvfb 5)" \
+            --argjson windows "$(shards windows windows windows-2022 x86_64-pc-windows-msvc desktop 4)" \
+            '$linux + $windows + [{id: "linux-noble", report: "linux-noble", os: "linux", runner: "ubuntu-24.04", target: "x86_64-unknown-linux-gnu",
+              display: "xvfb-noble", shard: "1/1", extras: false, upload: false, experimental: false}]')
           if [ "$WAYLAND" = true ]; then
-            matrix=$(echo "$matrix" | jq -c '. + [{"id":"linux-wayland","os":"linux","runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","display":"wayland","experimental":false}]')
-          else
-            matrix=$(echo "$matrix" | jq -c .)
+            matrix=$(echo "$matrix" | jq -c '. + [{"id":"linux-wayland","report":"linux-wayland","os":"linux","runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","display":"wayland","shard":"1/1","extras":false,"upload":false,"experimental":false}]')
           fi
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
@@ -93,11 +104,58 @@ jobs:
     uses: ./.github/workflows/gpuix-wpe.yml
     secrets: inherit
 
+  kybernd:
+    # The scratch daemon every check job of this OS runs, built once. kybernd
+    # from ubuntu-22.04 also runs on the 24.04 job (newer glibc).
+    name: kybernd (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-22.04
+          - os: windows
+            runner: windows-2022
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - name: Allow long paths
+        if: matrix.os == 'windows'
+        run: git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
+        with:
+          toolchain: "1.99.1"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: gpuix-platforms-kybernd
+          # A dispatched run may save: the cache is scoped to the branch that ran it.
+          save-if: 'true'
+      - name: Linux credential-store dependencies
+        if: matrix.os == 'linux'
+        run: scripts/ci-apt-install.sh libdbus-1-dev
+      - name: Build the scratch daemon
+        run: cargo build -p kybern
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: kybernd-${{ matrix.os }}
+          path: |
+            target/debug/kybernd${{ matrix.os == 'windows' && '.exe' || '' }}
+            target/debug/kybern${{ matrix.os == 'windows' && '.exe' || '' }}
+          if-no-files-found: error
+          retention-days: 1
+
   checks:
     name: ${{ matrix.id }}
-    needs: [plan, wpe]
-    # A failed WPE build still runs every check (the web view ones then fail).
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    # Not `kybernd` or `wpe`: each job installs its packages while those run,
+    # then waits for them (scripts/wait-artifact.mjs). A failed WPE build
+    # still runs every check (the web view ones then fail).
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
@@ -105,6 +163,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     continue-on-error: ${{ matrix.experimental }}
     timeout-minutes: 150
+    permissions:
+      contents: read
+      # scripts/wait-artifact.mjs reads this run's jobs and artifacts.
+      actions: read
     defaults:
       run:
         shell: bash
@@ -114,6 +176,7 @@ jobs:
       PYTHON: ${{ matrix.os == 'windows' && 'python' || 'python3' }}
       PYTHONUTF8: '1'
       CARGO_INCREMENTAL: '0'
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Allow long paths (zed's tree) and keep LF line endings
         if: matrix.os == 'windows'
@@ -149,11 +212,14 @@ jobs:
         with:
           python-version: '3.12'
       - uses: ./.github/actions/setup-pnpm-apps
-      - name: Build the scratch daemon
-        run: cargo build -p kybern
       # Before the addon: update.sh builds the web view companion against it.
+      - name: Wait for the WPE WebKit build
+        id: wpe
+        if: matrix.os == 'linux'
+        continue-on-error: true
+        run: node scripts/wait-artifact.mjs --job "wpe / WPE WebKit (ubuntu-22.04)"
       - name: Unpack the WPE WebKit build (WP10)
-        if: matrix.os == 'linux' && needs.wpe.result == 'success'
+        if: matrix.os == 'linux' && steps.wpe.outcome == 'success'
         uses: ./.github/actions/gpuix-wpe
         with:
           apparmor: ${{ matrix.runner == 'ubuntu-24.04' }}
@@ -168,6 +234,16 @@ jobs:
       - name: Harness unit tests
         working-directory: apps/gpuix
         run: bun test native/check-harness.test.ts
+      - name: Wait for the scratch daemon
+        run: node scripts/wait-artifact.mjs --artifact "kybernd-${{ matrix.os }}" --job "kybernd (${{ matrix.os }})"
+      # Where `cargo build -p kybern` puts it, which the checks and the app's development lookup use.
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: kybernd-${{ matrix.os }}
+          path: target/debug
+      - name: Make the scratch daemon executable
+        if: matrix.os != 'windows'
+        run: chmod +x target/debug/kybernd target/debug/kybern
       - name: Describe the Vulkan device (Linux)
         if: matrix.os == 'linux'
         run: vulkaninfo --summary 2>/dev/null | grep -E 'deviceName|driverName|apiVersion' || true
@@ -180,12 +256,13 @@ jobs:
         env:
           CHECKS: ${{ inputs.checks }}
           STRICT: ${{ inputs.strict && '--strict' || '' }}
+          SHARD: ${{ matrix.shard }}
         run: |
           xvfb-run -a -s '-screen 0 1440x900x24 -extension Composite' \
             bun scripts/run-platform-checks.ts --kybernd "$GITHUB_WORKSPACE/target/debug/kybernd" \
-            --out gpuix-checks --checks "$CHECKS" $STRICT
+            --out gpuix-checks --checks "$CHECKS" --shard "$SHARD" $STRICT
       - name: Frame wake with a stale WAYLAND_DISPLAY (Linux, Xvfb; GPUI must fall back to X11)
-        if: ${{ !cancelled() && steps.addon.outcome == 'success' && matrix.display == 'xvfb' }}
+        if: ${{ !cancelled() && steps.addon.outcome == 'success' && matrix.display == 'xvfb' && matrix.extras }}
         working-directory: apps/gpuix
         run: |
           # No compositor answers on this socket; with DISPLAY set GPUI logs it and uses X11 (WP1).
@@ -197,7 +274,7 @@ jobs:
       # window manager's frame otherwise), so this run keeps Xvfb's Composite extension and starts xfwm4 with its
       # compositor; xdotool gives the check real X input (the drawn buttons, the drag, the resize edge).
       - name: Window chrome under a compositing window manager (Linux, Xvfb + xfwm4)
-        if: ${{ !cancelled() && steps.addon.outcome == 'success' && matrix.display == 'xvfb' }}
+        if: ${{ !cancelled() && steps.addon.outcome == 'success' && matrix.display == 'xvfb' && matrix.extras }}
         working-directory: apps/gpuix
         run: |
           cat > "$RUNNER_TEMP/wm-checks.sh" <<'SCRIPT'
@@ -263,14 +340,15 @@ jobs:
         env:
           CHECKS: ${{ inputs.checks }}
           STRICT: ${{ inputs.strict && '--strict' || '' }}
+          SHARD: ${{ matrix.shard }}
         run: |
           bun scripts/run-platform-checks.ts --kybernd "$GITHUB_WORKSPACE/target/debug/kybernd.exe" \
-            --out gpuix-checks --checks "$CHECKS" $STRICT
+            --out gpuix-checks --checks "$CHECKS" --shard "$SHARD" $STRICT
       - name: Assert the WP1 platform reports
         if: ${{ !cancelled() && steps.addon.outcome == 'success' && matrix.id != 'linux-noble' }}
         working-directory: apps/gpuix
         env:
-          JOB: ${{ matrix.id }}
+          JOB: ${{ matrix.report }}
         run: bun scripts/assert-platform-reports.ts "$JOB"
       - name: Upload screenshots, logs and the summary
         if: always()
@@ -286,7 +364,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Upload the addon
-        if: success() && matrix.display != 'wayland' && matrix.display != 'xvfb-noble'
+        if: success() && matrix.upload
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: gpuix-native-${{ matrix.target }}

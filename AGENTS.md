@@ -154,8 +154,15 @@ native module" in `apps/gpuix/native/README.md` first.
 - `.github/workflows/gpuix-platforms.yml` runs the GPUIX on-screen checks on
   Windows (Direct3D 11 on WARP), Linux X11, Wayland and Ubuntu 24.04. Dispatch
   it on a pushed branch: `gh workflow run gpuix-platforms.yml --ref <branch>
-  -f checks=all` (or a comma list). A full run takes 35–40 minutes. The runners
-  have no GPU, and some checks are listed as known gaps.
+  -f checks=all` (or a comma list). Linux X11 and Windows spread their checks
+  over parallel jobs (`run-platform-checks.ts --shard k/n`: five on Linux X11,
+  four on Windows, balanced per run by its `SECONDS` table, each `settings`
+  appearance in a job of its own), and each OS builds its scratch `kybernd`
+  once while those jobs set up. A full run takes about ten minutes plus any
+  wait for runners once the addon cache is warm; a cold addon build adds about
+  ten minutes. Give a new slow check a `SECONDS` entry, or split it into runs
+  like `settings`. The runners have no GPU, and some checks are listed as known
+  gaps.
 - The Linux web view's WPE WebKit build (`gpuix-wpe.yml`) takes about two hours
   cold. It is cached by the hash of `native/wpe/wpe-version.sh`, `build-wpe.sh`
   and the patches. GitHub caches are branch-scoped: a tag can only reuse main's
@@ -260,10 +267,12 @@ first separating the workflows. Breaking protocol changes require a coordinated
 Release order:
 1. Bump versions and the CHANGELOG in the PR.
 2. Merge it.
-3. Wait for the full CI suite on that exact main commit; version bumps run it
-   automatically. Otherwise dispatch `gh workflow run ci.yml --ref main` while
-   main points at the candidate. The release gate (`scripts/check-release-ci.mjs`)
-   rejects filtered runs with skipped jobs and checks for a different commit.
+3. Wait for the full CI suite, macOS tests included, on that exact main commit;
+   stable version bumps run it automatically. Otherwise dispatch
+   `gh workflow run ci.yml --ref main` while main points at the candidate (the
+   nightly run of that commit also counts). The release gate
+   (`scripts/check-release-ci.mjs`) rejects filtered runs with skipped jobs and
+   checks for a different commit.
 4. Wait for main's WPE run if the recipe changed.
 5. Push an annotated `vX.Y.Z` tag.
 
@@ -290,13 +299,22 @@ pnpm exec expo export --platform all
 
 Protocol changes break `crates/kybern-protocol/tests/snapshots`. That is the
 point: review the diff, then `INSTA_UPDATE=always cargo test -p kybern-protocol`.
-CI runs fmt, clippy and the Rust tests on ubuntu and macos, checks every Rust
-target on Windows without running tests, and runs the GPUIX, shared-client and
-release checks on ubuntu (see Cross-platform checks for the GPUIX on-screen checks).
+CI runs fmt and clippy on ubuntu and macos and the Rust tests on ubuntu, checks
+every Rust target on Windows without running tests, and runs the GPUIX,
+shared-client and release checks on ubuntu (see Cross-platform checks for the
+GPUIX on-screen checks). The macOS tests run nightly, on manual runs, on stable
+version bumps (the release gate needs them) and when CI itself changes, so a
+macOS-only test failure can surface a day late; clippy still catches macOS
+compile errors on every change. The tests run in three legs per runner (the
+daemon's unit tests; the integration tests and binaries of the daemon and the
+shipped `kybern` package; every other crate), so no runner compiles the daemon
+twice at once, and sccache keeps the workspace's library crates between runs.
 The Rust tests run under cargo-nextest (`.config/nextest.toml`), each in its own
 process; the workspace has no doctests, which nextest skips, so the first one
-needs `cargo test --workspace --doc` added to `ci.yml`. The whole CI run must
-stay under 10 minutes; measure the jobs on a real run when you add slow tests.
+needs `cargo test --workspace --doc` added to `ci.yml`. Every workflow must
+finish within 10 minutes, apart from a cold WPE WebKit build
+(`gpuix-wpe.yml`); measure the jobs on a real run when you add slow tests or
+steps, and never add a sleep-based or wall-clock test.
 A test that fails at random on CI is quarantined, not rerun until green: the CI
 profile retries a failed test once, and one that then passes keeps the job
 green but is listed under "Flaky tests" in the job summary and as a run
