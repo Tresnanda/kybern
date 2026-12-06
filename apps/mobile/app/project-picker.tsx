@@ -8,7 +8,7 @@ import { isFreeChatProject } from "../src/state/protocol";
 import { currentClient } from "../src/state/runtime";
 import { useSpaceProjects } from "../src/state/spaces";
 import { Button, Empty, Field, Icon, Page, Row } from "../src/ui/primitives";
-import { SheetChrome, SheetTitle } from "../src/features/PageChrome";
+import { SheetChrome, SheetTitle } from "../src/ui/glass/PageChrome";
 
 // Choose the project a new thread starts in (the active space's projects).
 export default function ProjectPicker() {

@@ -6,7 +6,7 @@ import { ProjectSpace } from "../src/features/ProjectSpace";
 import { useLists } from "../src/state/useLists";
 import { Empty } from "../src/ui/primitives";
 import { useTheme } from "../src/ui/theme";
-import { SheetChrome, SheetTitle } from "../src/features/PageChrome";
+import { SheetChrome, SheetTitle } from "../src/ui/glass/PageChrome";
 
 /** The Coordinator's Project sheet: brief, setup, memory, Coordinator settings and the brief switch. */
 export default function ProjectSpaceScreen() {

@@ -2,7 +2,7 @@ import { useLocalSearchParams } from "expo-router";
 import { IntegrationsSettings } from "../src/features/settings/Integrations";
 import type { ProviderKind } from "../src/state/protocol";
 import { useApp, useThread } from "../src/state/runtime";
-import { ChromePage, PageChrome } from "../src/features/PageChrome";
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 
 export default function Integrations() {
   const params = useLocalSearchParams<{ threadId?: string; projectId?: string; provider?: string }>();

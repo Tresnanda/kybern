@@ -15,7 +15,7 @@ import {
   Tap,
 } from "../src/ui/primitives";
 import { useTheme } from "../src/ui/theme";
-import { SheetChrome, SheetTitle } from "../src/features/PageChrome";
+import { SheetChrome, SheetTitle } from "../src/ui/glass/PageChrome";
 export default function Capabilities() {
   const { threadId, category } = useLocalSearchParams<{
     threadId?: string;

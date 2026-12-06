@@ -2,7 +2,7 @@ import type { ErrorBoundaryProps } from "expo-router";
 import { MachinesSettings } from "../src/features/settings/Machines";
 import { problemFor } from "../src/state/runtime";
 import { ErrorBanner } from "../src/ui/primitives";
-import { ChromePage, PageChrome } from "../src/features/PageChrome";
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 
 export default function Machines() {
   return (

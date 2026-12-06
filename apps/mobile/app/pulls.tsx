@@ -15,7 +15,7 @@ import { FilterChips, PrRow, PrSection, SearchLine, isSetupProblem } from "../sr
 import type { ProblemModel } from "../src/state/problems";
 import type { Project, PullRequest } from "../src/state/protocol";
 import { problemFor, rpc, useApp } from "../src/state/runtime";
-import { ChromeList, PageChrome } from "../src/features/PageChrome";
+import { ChromeList, PageChrome } from "../src/ui/glass/PageChrome";
 import type { MenuItem } from "../src/ui/menuModel";
 import { ProblemState } from "../src/ui/Problem";
 import { Button, Empty, ErrorBanner } from "../src/ui/primitives";

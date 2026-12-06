@@ -29,7 +29,7 @@ import { activitySummary } from "../src/state/tasksModel";
 import { useMachineMenuItems } from "../src/features/MachineFilter";
 import { useSpaceMenuItems } from "../src/features/Spaces";
 import { OlderDisclosure, ThreadListRow, type ThreadRowContext } from "../src/features/ThreadRows";
-import { ChromeList, PageChrome, type PageAction } from "../src/features/PageChrome";
+import { ChromeList, PageChrome, type PageAction } from "../src/ui/glass/PageChrome";
 import { SectionHeader } from "../src/ui/List";
 import type { MenuItem } from "../src/ui/menuModel";
 import { haptics } from "../src/ui/haptics";

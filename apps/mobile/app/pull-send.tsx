@@ -15,7 +15,7 @@ import { Choice, ChoiceGroup, PrSection } from "../src/features/PullRequests";
 import { Button, ErrorBanner, T } from "../src/ui/primitives";
 import { showToast } from "../src/ui/Toast";
 import { haptics } from "../src/ui/haptics";
-import { SheetChrome, SheetTitle } from "../src/features/PageChrome";
+import { SheetChrome, SheetTitle } from "../src/ui/glass/PageChrome";
 
 export default function PullSendSheet() {
   const { projectId = "", number: raw = "0", mode = "repair", repo } = useLocalSearchParams<{

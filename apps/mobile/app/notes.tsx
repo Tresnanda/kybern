@@ -5,7 +5,7 @@ import { Platform, RefreshControl, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { noteMenu, attempt } from "../src/features/noteActions";
 import { ScopeBar } from "../src/features/ScopeBar";
-import { ChromeList, PageChrome } from "../src/features/PageChrome";
+import { ChromeList, PageChrome } from "../src/ui/glass/PageChrome";
 import { Toast } from "../src/ui/Toast";
 import { confirm } from "../src/ui/Alert";
 import {

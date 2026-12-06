@@ -24,7 +24,7 @@ import { Busy } from "../src/ui/Busy";
 import { Button, ErrorBanner, Field, Row, T } from "../src/ui/primitives";
 import { showToast } from "../src/ui/Toast";
 import { useTheme } from "../src/ui/theme";
-import { SheetChrome, SheetTitle } from "../src/features/PageChrome";
+import { SheetChrome, SheetTitle } from "../src/ui/glass/PageChrome";
 
 export default function SetupProject() {
   const { source = "", projectId = "", target = "" } = useLocalSearchParams<{ source: string; projectId: string; target: string }>();

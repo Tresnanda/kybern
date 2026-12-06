@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from "expo-router";
-import { ChromePage, PageChrome } from "../src/features/PageChrome";
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 import { useEffect, useRef, useState } from "react";
 import { TextInput, View } from "react-native";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";

@@ -15,7 +15,7 @@ import { confirm } from "../src/ui/Alert";
 import { InsetGroup, ListRow, SectionFooter, SectionHeader } from "../src/ui/List";
 import type { MenuItem } from "../src/ui/menuModel";
 import { Empty, ErrorBanner } from "../src/ui/primitives";
-import { ChromePage, PageChrome } from "../src/features/PageChrome";
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 import { SpaceTile } from "../src/ui/SpaceTile";
 import { showToast } from "../src/ui/Toast";
 import { deleteTarget } from "../../../packages/kybern-client/src/spaces";

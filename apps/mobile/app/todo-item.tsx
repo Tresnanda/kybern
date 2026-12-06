@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { TextInput, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ChromeInset, ChromePage, PageChrome } from "../src/features/PageChrome";
+import { ChromeInset, ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 import {
   attempt,
   changePriority,

@@ -15,7 +15,7 @@ import { ContextMenu } from "../src/ui/ActionMenu";
 import type { MenuItem } from "../src/ui/menuModel";
 import { Button, Empty, ErrorBanner, Icon, T, Tap } from "../src/ui/primitives";
 import { useTheme } from "../src/ui/theme";
-import { ChromePage, PageChrome } from "../src/features/PageChrome";
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 
 /** A project row: tap opens the project, touch and hold offers reorder, move, rename and remove. */
 function ProjectRow({ project, detail, menu }: { project: Project; detail: string; menu: readonly MenuItem[] }) {

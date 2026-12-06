@@ -30,7 +30,7 @@ import { ProjectDot, StatusGlyph } from "../src/ui/TaskGlyphs";
 import { useType, useTheme } from "../src/ui/theme";
 import { findModel } from "../../../packages/kybern-client/src/models";
 import { supportsWorktree } from "../src/state/groups";
-import { SheetChrome, SheetTitle } from "../src/features/PageChrome";
+import { SheetChrome, SheetTitle } from "../src/ui/glass/PageChrome";
 
 function Choice({
   label,

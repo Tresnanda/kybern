@@ -6,7 +6,7 @@ import { Alert } from "../src/ui/Alert";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { TaskRow } from "../src/features/Tasks";
 import { Changes } from "../src/features/Changes";
-import { ChromeInset, ChromePage, PageChrome } from "../src/features/PageChrome";
+import { ChromeInset, ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 import { Files } from "../src/features/Files";
 import { Terminal } from "../src/features/Terminal";
 import { Artifacts } from "../src/features/Artifacts";

@@ -6,6 +6,9 @@
 //   ProgressiveEdge                         blur + fade where content meets chrome
 //   useGlass                                mode (liquid, blur, solid), edge, tokens
 //   glassEntering / glassExiting            layout animations that keep glass drawing
+//   GLASS_HIDDEN                            how a trigger hides under its open menu
+// PageChrome (page and sheet headers, GlassMenuButton) is imported from
+// `./PageChrome` directly: it uses the menu kit, which uses this index.
 export { GlassSurface, GlassGroup, GlassFill, type GlassLift } from "./GlassSurface";
 export { GlassCircleButton, GlassButtonGroup, type GlassCircleVariant } from "./GlassCircleButton";
 export { GlassPill, DonePill } from "./GlassPill";

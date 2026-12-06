@@ -19,7 +19,7 @@ import { ProviderMark } from "../src/ui/ProviderMark";
 import { SearchField } from "../src/ui/Search";
 import { View } from "react-native";
 import { space } from "../src/ui/theme";
-import { SheetChrome, SheetTitle } from "../src/features/PageChrome";
+import { SheetChrome, SheetTitle } from "../src/ui/glass/PageChrome";
 
 export default function SettingsRoleScreen() {
   const { role } = useLocalSearchParams<{ role?: string }>();

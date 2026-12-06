@@ -1,6 +1,5 @@
 // PageChrome: the one header every page and sheet uses, built from the glass
-// kit. (It belongs in `src/ui/glass/` next to FloatingHeader; it lives here
-// until that folder's owner moves it.)
+// kit (GlassMenuButton, the header's menu circle, lives here too).
 //
 //   large    top-level pages (Threads, Notes, Tasks, Projects, Settings,
 //            Machines, Pull requests, Activity): a 40 pt September title at the
@@ -64,13 +63,16 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { measureTrigger } from "../ui/measure";
-import { useMenuSurface } from "../ui/ActionMenu";
-import type { MenuItem } from "../ui/menuModel";
-import { T, type IconName } from "../ui/primitives";
-import { CONTENT_MAX_WIDTH, useTheme } from "../ui/theme";
-import { PullRefresh } from "../ui/PullRefresh";
-import { DonePill, FloatingHeader, GLASS_HIDDEN, GlassCircleButton, HEADER_ROW } from "../ui/glass";
+import { measureTrigger } from "../measure";
+import { useMenuSurface } from "../ActionMenu";
+import type { MenuItem } from "../menuModel";
+import { T, type IconName } from "../primitives";
+import { CONTENT_MAX_WIDTH, useTheme } from "../theme";
+import { PullRefresh } from "../PullRefresh";
+import { FloatingHeader, HEADER_ROW } from "./FloatingHeader";
+import { GlassCircleButton } from "./GlassCircleButton";
+import { DonePill } from "./GlassPill";
+import { GLASS_HIDDEN } from "./mode";
 
 /** Space between the chrome and the first content (the large title or the page). */
 const GAP = { large: 4, inline: 16 } as const;

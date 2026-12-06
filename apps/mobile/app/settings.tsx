@@ -18,7 +18,7 @@ import { currentClient } from "../src/state/runtime";
 import { choiceMenu, pickSettingsMachine, settingsClient, useSettingsChoice } from "../src/state/machineChoice";
 import { InsetGroup, ListRow } from "../src/ui/List";
 import { Group, Icon, Row, T, Tap } from "../src/ui/primitives";
-import { ChromePage, PageChrome, useChromeScroll } from "../src/features/PageChrome";
+import { ChromePage, PageChrome, useChromeScroll } from "../src/ui/glass/PageChrome";
 import Animated from "react-native-reanimated";
 import { useTheme } from "../src/ui/theme";
 

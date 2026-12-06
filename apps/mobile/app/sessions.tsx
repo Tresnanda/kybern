@@ -23,7 +23,7 @@ import {
 import { ProviderMark } from "../src/ui/ProviderMark";
 import { useTheme } from "../src/ui/theme";
 import { Working } from "../src/ui/Working";
-import { ChromePage, PageChrome } from "../src/features/PageChrome";
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 export default function Sessions() {
   const { colors } = useTheme();
   // The machine whose saved sessions are listed: the computer the phone is at, or another live one while it is away.

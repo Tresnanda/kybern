@@ -16,7 +16,7 @@ import { Alert, confirm } from "../src/ui/Alert";
 import { Markdown } from "../src/ui/Markdown";
 import { SourceCode } from "../src/ui/SourceCode";
 import { showToast } from "../src/ui/Toast";
-import { ChromeInset, PageActions, PageChrome } from "../src/features/PageChrome";
+import { ChromeInset, PageActions, PageChrome } from "../src/ui/glass/PageChrome";
 import type { MenuItem } from "../src/ui/menuModel";
 import {
   Button,

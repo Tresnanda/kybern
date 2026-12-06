@@ -22,7 +22,7 @@ import {
 import { moveProjectToSpace, SPACE_COPY, useSpaces } from "../src/state/spaces";
 import { useLists } from "../src/state/useLists";
 import { MenuButton } from "../src/ui/ActionMenu";
-import { ChromePage, PageChrome } from "../src/features/PageChrome";
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 import { confirm } from "../src/ui/Alert";
 import type { MenuItem } from "../src/ui/menuModel";
 import { Button, Empty, ErrorBanner, Group, Icon, Row, T } from "../src/ui/primitives";

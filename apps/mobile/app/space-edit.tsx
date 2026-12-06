@@ -16,7 +16,7 @@ import { haptics } from "../src/ui/haptics";
 import { Button, ErrorBanner, Field, Group, Icon, Page, T, Tap } from "../src/ui/primitives";
 import { SpaceTile, SPACE_SWATCHES } from "../src/ui/SpaceTile";
 import { radius, useTheme } from "../src/ui/theme";
-import { SheetChrome, SheetTitle } from "../src/features/PageChrome";
+import { SheetChrome, SheetTitle } from "../src/ui/glass/PageChrome";
 
 const COLOR_NAME: Record<SpaceColor, string> = {
   blue: "Blue",

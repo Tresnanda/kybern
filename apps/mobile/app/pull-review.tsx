@@ -19,7 +19,7 @@ import type { IconName } from "../src/ui/icons";
 import { showToast } from "../src/ui/Toast";
 import { useTheme } from "../src/ui/theme";
 import { haptics } from "../src/ui/haptics";
-import { SheetChrome, SheetTitle } from "../src/features/PageChrome";
+import { SheetChrome, SheetTitle } from "../src/ui/glass/PageChrome";
 
 type Kind = Extract<PrActionKind, "comment" | "approve" | "request_changes">;
 const KINDS: readonly { value: Kind; label: string; detail: string; icon: IconName }[] = [

@@ -5,7 +5,7 @@ import { count } from "../src/state/format";
 import { useApp } from "../src/state/runtime";
 import { useLists } from "../src/state/useLists";
 import { Empty, Group, Row, T } from "../src/ui/primitives";
-import { ChromePage, PageChrome } from "../src/features/PageChrome";
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 export default function Activity() {
   const app = useApp();
   // Every machine's projects: the computer the phone is at may be away (#245).

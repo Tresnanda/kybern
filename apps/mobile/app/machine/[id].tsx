@@ -13,7 +13,7 @@ import { canManageNetwork, networkStatus, readMachineInfo } from "../../src/stat
 import { errorText, machineHub, useApp, useMachineView } from "../../src/state/runtime";
 import { ListRow, SectionFooter } from "../../src/ui/List";
 import { Empty, ErrorBanner, Group, T } from "../../src/ui/primitives";
-import { ChromePage, PageChrome } from "../../src/features/PageChrome";
+import { ChromePage, PageChrome } from "../../src/ui/glass/PageChrome";
 import { useTheme } from "../../src/ui/theme";
 
 // What each machine last said about itself, so an offline machine still shows its specs.

@@ -5,7 +5,7 @@ import Animated from "react-native-reanimated";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { NoteView } from "../src/features/NoteView";
-import { ChromeInset, PageChrome, useChromeScroll } from "../src/features/PageChrome";
+import { ChromeInset, PageChrome, useChromeScroll } from "../src/ui/glass/PageChrome";
 import { noteMenu } from "../src/features/noteActions";
 import { noteMarkdown } from "../src/state/notesModel";
 import type { NoteTarget } from "../src/state/noteSession";

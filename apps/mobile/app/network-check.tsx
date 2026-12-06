@@ -10,7 +10,7 @@ import { Busy } from "../src/ui/Busy";
 import { InsetGroup, ListRow } from "../src/ui/List";
 import { Button, Icon, T } from "../src/ui/primitives";
 import { useTheme } from "../src/ui/theme";
-import { SheetChrome, SheetTitle } from "../src/features/PageChrome";
+import { SheetChrome, SheetTitle } from "../src/ui/glass/PageChrome";
 
 const ICON = { good: "checkmark.circle", warn: "exclamationmark.triangle", bad: "xmark.circle" } as const;
 

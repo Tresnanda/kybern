@@ -7,7 +7,7 @@ import { isFreeChatProject } from "../src/state/protocol";
 import { activeEnvironment } from "../src/state/runtime";
 import { useLists } from "../src/state/useLists";
 import { Empty, Icon, Page, Row, T } from "../src/ui/primitives";
-import { SheetChrome } from "../src/features/PageChrome";
+import { SheetChrome } from "../src/ui/glass/PageChrome";
 
 /** Choose where a note lives: Global, or one of the computer's projects. */
 export default function MoveNote() {

@@ -7,7 +7,7 @@ import { renameMachine } from "../src/state/machineActions";
 import { haptics } from "../src/ui/haptics";
 import { Button, ErrorBanner, Field } from "../src/ui/primitives";
 import { useTheme } from "../src/ui/theme";
-import { SheetChrome, SheetTitle } from "../src/features/PageChrome";
+import { SheetChrome, SheetTitle } from "../src/ui/glass/PageChrome";
 
 export default function MachineRename() {
   const { id = "", name: current = "" } = useLocalSearchParams<{ id: string; name?: string }>();

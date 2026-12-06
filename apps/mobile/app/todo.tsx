@@ -11,7 +11,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScopeBar } from "../src/features/ScopeBar";
-import { ChromeInset, ChromeList, PageChrome } from "../src/features/PageChrome";
+import { ChromeInset, ChromeList, PageChrome } from "../src/ui/glass/PageChrome";
 import { ChromeBar } from "../src/ui/ChromeBar";
 import type { MenuItem } from "../src/ui/menuModel";
 import { TaskRow, useMinuteClock } from "../src/features/TaskRow";

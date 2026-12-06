@@ -16,7 +16,7 @@ import { ListRow, SectionFooter } from "../src/ui/List";
 import { Button, ErrorBanner, Field } from "../src/ui/primitives";
 import { showToast } from "../src/ui/Toast";
 import { space } from "../src/ui/theme";
-import { ChromePage, PageChrome } from "../src/features/PageChrome";
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 
 export default function SettingsAgentScreen() {
   const { kind } = useLocalSearchParams<{ kind: ProviderKind }>();

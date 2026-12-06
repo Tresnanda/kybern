@@ -27,7 +27,7 @@ import { relativeTime } from "../src/state/threadList";
 import { Alert, confirm } from "../src/ui/Alert";
 import { ChromeBar } from "../src/ui/ChromeBar";
 import type { MenuItem } from "../src/ui/menuModel";
-import { ChromePage, PageChrome } from "../src/features/PageChrome";
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 import { Check } from "../src/ui/CheckRow";
 import { Markdown } from "../src/ui/Markdown";
 import { Button, ErrorBanner, Icon, styles, T, Tap } from "../src/ui/primitives";

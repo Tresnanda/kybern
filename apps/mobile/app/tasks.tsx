@@ -10,7 +10,7 @@ import { TaskControls, TaskRow, taskTitle } from "../src/features/Tasks";
 import { TranscriptBlock } from "../src/features/Transcript";
 import { useApp, useThread, taskActive } from "../src/state/runtime";
 import { Empty, T, Tap } from "../src/ui/primitives";
-import { ChromePage, PageChrome } from "../src/features/PageChrome";
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 
 export default function Tasks() {
   const { threadId = "", taskId } = useLocalSearchParams<{
