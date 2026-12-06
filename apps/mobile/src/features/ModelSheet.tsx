@@ -15,11 +15,13 @@
 //
 // A light picker, not a page: it opens at a medium detent (58 %), a 20 pt
 // title, 40–44 pt rows on a 56 pt rail of 40 pt tiles, and grows to full height
-// when dragged or searched. Small visuals keep 44 pt targets through hitSlop.
+// when dragged or searched. On Android the title and search drag the sheet like
+// its grabber, and so does the list from its top (`SheetScrollArea`). Small visuals keep 44 pt targets through hitSlop.
 //
 // Favourites are pins, never stars (the owner banned star glyphs, 2026-12). The
-// rail lists every agent account (one tile per account when an agent has
-// several, with the account's initial), under a Pinned tile. Tapping a tile
+// rail lists the agent accounts of the machine the chat runs on, one tile per
+// real account (`modelSheetAccounts.ts`), under a Pinned tile; an agent with
+// several carries each account's initial in a badge. Tapping a tile
 // only switches the list; choosing a model commits the agent, account and model
 // together through the caller's switching code. The bar works on the committed
 // model and hides what the model doesn't offer.
@@ -27,6 +29,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Keyboard, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
 import Animated, {
+  useAnimatedRef,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useReducedMotion,
@@ -34,7 +37,7 @@ import Animated, {
   withSpring,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useSheetExpand } from "../ui/AndroidNavigation";
+import { SheetDragArea, SheetScrollArea, useSheetExpand } from "../ui/AndroidNavigation";
 import { ProgressiveEdge } from "../ui/glass";
 import {
   backendLabel,
@@ -50,7 +53,8 @@ import {
 } from "../../../../packages/kybern-client/src/models";
 import { RECOIL, SELECT } from "../components/liquid/motion";
 import { accountLabel } from "../state/accountLabel";
-import { loadAccounts, useAccounts } from "../state/accounts";
+import { useMachineAccounts } from "../state/machineAccounts";
+import type { ProviderMachine } from "../state/providerSource";
 import { providerDisplayName, type ProviderKind, type ProviderModel, type ProviderStatus } from "../state/protocol";
 import { MenuButton } from "../ui/ActionMenu";
 import { haptics } from "../ui/haptics";
@@ -65,6 +69,7 @@ import { toggleFavoriteModel, useFavoriteModels } from "./favoriteModels";
 import { favoriteModel, isStarred, type Favorite } from "./favoriteModelsModel";
 import { SlimSearch } from "./ModelPicker";
 import { effortLabel, modelPickerRows } from "./modelPickerModel";
+import { railAccounts } from "./modelSheetAccounts";
 
 export type SheetTarget = { kind: ProviderKind; instance: string };
 
@@ -73,6 +78,14 @@ export const MODEL_SHEET_DETENT = 0.58;
 
 const RAIL = 56;
 const TILE = 40;
+const TILE_RADIUS = radius.sm + 2;
+/** The selected ring: a 2 pt stroke inside the tile's own edge, so it shares the tile's corner and leaves the rail's edge clear. */
+const RING = 2;
+/** The account badge: a 16 pt disc cut out of the tile's corner by a 2 pt ring in the rail's colour. */
+const BADGE = 16;
+const BADGE_CUT = 2;
+/** The indicator bar on the rail's edge: 3 pt, then 5 pt of rail before the tile (8 pt: (RAIL - TILE) / 2). */
+const BAR = 3;
 const RAIL_TOP = 8;
 /** The short divider under Pinned: a hairline with 8 pt above and below. */
 const RAIL_DIVIDER = 17;
@@ -87,12 +100,13 @@ type RailTile = {
   key: string;
   target: SheetTarget;
   provider: ProviderStatus;
+  /** The account as a person reads it ("BeMe Claude", an email); null before the machine answers. */
+  account: string | null;
   /** The account's initial and colour, when the agent has several accounts. */
   badge?: { initial: string; color?: string };
 };
 
 const targetKey = (t: SheetTarget) => `${t.kind}:${t.instance}`;
-const defaultInstance = (p: ProviderStatus) => (p.instances.includes("default") ? "default" : (p.instances[0] ?? "default"));
 
 /**
  * The pin toggle at a row's end. Pinning gives a light haptic and the pin pops
@@ -184,27 +198,47 @@ function ModelRow({
   );
 }
 
-function AccountBadge({ initial, color }: { initial: string; color?: string }) {
+/**
+ * The account's initial on a 16 pt disc in the tile's bottom-end corner. Its 2 pt ring takes the rail's colour, so it
+ * cuts cleanly through the tile and the selected ring instead of sitting on them.
+ */
+function AccountBadge({ initial, color, cut }: { initial: string; color?: string; cut: string }) {
   const { colors } = useTheme();
   const swatch = color ? SPACE_SWATCHES[color as keyof typeof SPACE_SWATCHES] : undefined;
+  const outer = BADGE + BADGE_CUT * 2;
+  // The disc's centre sits on the selected ring's corner arc, 45° out from the corner's centre: it reads as part of the
+  // corner, and its outer edge stays 2 pt inside the rail (8 + 35.8 + 10 = 53.8 of 56).
+  const arc = TILE_RADIUS - RING / 2;
+  const centre = TILE - TILE_RADIUS + arc * Math.SQRT1_2;
   return (
     <View
       pointerEvents="none"
       style={{
         position: "absolute",
-        right: -5,
-        bottom: -5,
-        width: 18,
-        height: 18,
-        borderRadius: 9,
-        borderWidth: 2,
-        borderColor: colors.background,
+        start: centre - outer / 2,
+        top: centre - outer / 2,
+        width: outer,
+        height: outer,
+        borderRadius: outer / 2,
+        borderWidth: BADGE_CUT,
+        borderColor: cut,
         backgroundColor: swatch?.fill ?? colors.secondary,
         alignItems: "center",
         justifyContent: "center",
       }}
     >
-      <T variant="caption" style={{ color: swatch?.fg ?? colors.background, fontWeight: "700", fontSize: 10, lineHeight: 12 }} maxFontSizeMultiplier={1}>
+      <T
+        variant="caption"
+        maxFontSizeMultiplier={1}
+        style={{
+          color: swatch?.fg ?? colors.background,
+          fontWeight: "700",
+          fontSize: 10,
+          lineHeight: 12,
+          includeFontPadding: false,
+          textAlign: "center",
+        }}
+      >
         {initial}
       </T>
     </View>
@@ -217,12 +251,15 @@ function RailButton({
   dimmed,
   onPress,
   children,
+  badge,
 }: {
   label: string;
   selected: boolean;
   dimmed?: boolean;
   onPress: () => void;
   children: ReactNode;
+  /** Drawn above the selected ring. */
+  badge?: ReactNode;
 }) {
   const { colors } = useTheme();
   return (
@@ -231,7 +268,7 @@ function RailButton({
         style={{
           width: TILE,
           height: TILE,
-          borderRadius: radius.sm + 2,
+          borderRadius: TILE_RADIUS,
           backgroundColor: colors.raised,
           alignItems: "center",
           justifyContent: "center",
@@ -245,16 +282,17 @@ function RailButton({
           pointerEvents="none"
           style={{
             position: "absolute",
-            top: -3,
-            left: -3,
-            right: -3,
-            bottom: -3,
-            borderRadius: radius.sm + 5,
-            borderWidth: 2,
+            top: 0,
+            start: 0,
+            end: 0,
+            bottom: 0,
+            borderRadius: TILE_RADIUS,
+            borderWidth: RING,
             borderColor: colors.ink,
           }}
         />
       )}
+      {badge ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: dimmed ? 0.4 : 1 }]}>{badge}</View> : null}
     </Tap>
   );
 }
@@ -274,9 +312,12 @@ export function ModelSheet({
   busy = false,
   notice,
   embedded = false,
+  machine,
 }: {
   /** The agents of the machine the thread runs on. */
   providers: readonly ProviderStatus[];
+  /** Where `providers` came from (`useProviders`' argument): the rail lists that machine's accounts. */
+  machine?: ProviderMachine;
   /** The committed agent account, model and effort; null when nothing is chosen (a Coordinator role on its default). */
   current: (SheetTarget & { model?: string | null; effort?: string | null }) | null;
   /** Commit: this agent account with this model ("" for Agent default). */
@@ -294,7 +335,7 @@ export function ModelSheet({
   head?: ReactNode;
   /** One line under an agent's name (the Coordinator's edit rule). */
   detailFor?: (provider: ProviderStatus) => string | null;
-  /** The thread already ran: the agent's own login reads "CLI account". */
+  /** The thread already ran: an unnamed own login reads "CLI account". */
   ran?: boolean;
   busy?: boolean;
   /** An error or note above the list. */
@@ -307,30 +348,33 @@ export function ModelSheet({
   // The colour the sheet is drawn in: Android's sheet is `surface`, iOS's form sheet and Thread setup the page.
   const sheetTone = ANDROID && !embedded ? "surface" : "background";
   const favorites = useFavoriteModels();
-  const { accounts, loaded } = useAccounts();
-  useEffect(() => {
-    if (!loaded) void loadAccounts();
-  }, [loaded]);
+  const accounts = useMachineAccounts(machine);
   const keyboard = useKeyboardState((state) => state.isVisible);
 
+  const currentKind = current?.kind;
+  const currentInstance = current?.instance;
   const tiles = useMemo<RailTile[]>(
     () =>
       providers.flatMap((provider) => {
-        const several = provider.instances.length > 1;
-        const instances = several ? provider.instances : [defaultInstance(provider)];
-        return instances.map((instance) => {
-          const account = accounts.find((a) => a.provider.kind === provider.kind && a.provider.instance === instance);
-          const name = account?.name || accountLabel(instance, ran);
-          return {
-            key: targetKey({ kind: provider.kind, instance }),
-            target: { kind: provider.kind, instance },
-            provider,
-            ...(several ? { badge: { initial: name.charAt(0).toUpperCase(), color: account?.color } } : {}),
-          };
+        const own = railAccounts(provider, accounts, {
+          current: provider.kind === currentKind ? currentInstance : null,
+          ran,
         });
+        const several = own.length > 1;
+        return own.map((account) => ({
+          key: targetKey({ kind: provider.kind, instance: account.instance }),
+          target: { kind: provider.kind, instance: account.instance },
+          provider,
+          account: accounts ? account.name : null,
+          ...(several && account.initial ? { badge: { initial: account.initial, color: account.color } } : {}),
+        }));
       }),
-    [providers, accounts, ran],
+    [providers, accounts, ran, currentKind, currentInstance],
   );
+  /** The account's name for a login, wherever it is shown. */
+  const accountName = (kind: string, instance: string) =>
+    tiles.find((t) => t.target.kind === kind && t.target.instance === instance)?.account ?? null;
+  const severalAccounts = (kind: string) => tiles.filter((t) => t.target.kind === kind).length > 1;
   const currentKey = current ? targetKey(current) : null;
   const firstKey = (tiles.find((t) => t.provider.available) ?? tiles[0])?.key ?? "favorites";
   const [viewing, setViewing] = useState<string>(() =>
@@ -345,6 +389,7 @@ export function ModelSheet({
   useEffect(() => setQuery(""), [viewing]);
   const expandSheet = useSheetExpand();
   const listY = useSharedValue(0);
+  const listRef = useAnimatedRef<Animated.ScrollView>();
   const onListScroll = useAnimatedScrollHandler((event) => {
     listY.set(event.contentOffset.y);
   });
@@ -375,6 +420,7 @@ export function ModelSheet({
     bar.set(withSpring(barY, SELECT));
   }, [barY, bar]);
   const barStyle = useAnimatedStyle(() => ({ transform: [{ translateY: bar.get() + (TILE - 20) / 2 }] }));
+  const railTone = colors[sheetTone];
 
   const openTile = (t: RailTile) => {
     if (!t.provider.available) {
@@ -448,7 +494,7 @@ export function ModelSheet({
     viewing === "favorites"
       ? null
       : [
-          tile && tile.provider.instances.length > 1 ? accountLabel(tile.target.instance, ran && viewingCurrent) : null,
+          tile?.account ?? (tile && severalAccounts(tile.target.kind) ? accountLabel(tile.target.instance, ran && viewingCurrent) : null),
           tile && detailFor ? detailFor(tile.provider) : null,
         ]
           .filter(Boolean)
@@ -456,7 +502,10 @@ export function ModelSheet({
 
   const list = (
     <Animated.ScrollView
+      ref={listRef}
       onScroll={onListScroll}
+      // The sheet moves under a drag from the top, so the list doesn't stretch there.
+      overScrollMode={embedded ? "auto" : "never"}
       scrollEventThrottle={16}
       style={{ flex: 1 }}
       contentContainerStyle={{ paddingHorizontal: space.sm, paddingTop: LIST_EDGE, paddingBottom: space.lg, gap: 2 }}
@@ -476,7 +525,7 @@ export function ModelSheet({
           favoriteRows.map(({ favorite, provider, model }) => {
             const name = model?.display_name ?? favorite.id;
             const agent = provider?.display_name ?? providerDisplayName(favorite.kind as ProviderKind);
-            const account = provider && provider.instances.length > 1 ? accountLabel(favorite.instance, ran) : null;
+            const account = provider && severalAccounts(favorite.kind) ? (accountName(favorite.kind, favorite.instance) ?? accountLabel(favorite.instance, ran)) : null;
             const isCurrent = picked
               ? picked === `${favorite.kind}:${favorite.instance}:${model?.id ?? favorite.id}`
               : !!current &&
@@ -567,7 +616,7 @@ export function ModelSheet({
           >
             <Animated.View
               pointerEvents="none"
-              style={[{ position: "absolute", left: 0, top: 0, width: 3, height: 20, borderTopEndRadius: 2, borderBottomEndRadius: 2, backgroundColor: colors.ink }, barStyle]}
+              style={[{ position: "absolute", start: 0, top: 0, width: BAR, height: 20, borderTopEndRadius: BAR, borderBottomEndRadius: BAR, backgroundColor: colors.ink }, barStyle]}
             />
             <RailButton label="Pinned models" selected={viewing === "favorites"} onPress={() => setViewing("favorites")}>
               <Icon name="pin.fill" size={18} color={colors.accent} />
@@ -575,17 +624,17 @@ export function ModelSheet({
             <View style={{ width: 24, height: StyleSheet.hairlineWidth, backgroundColor: colors.line, marginVertical: (RAIL_DIVIDER - 1) / 2 }} />
             <View style={{ gap: RAIL_GAP }}>
               {tiles.map((t) => {
-                const account = t.badge ? accountLabel(t.target.instance, ran && t.key === currentKey) : null;
+                const account = t.badge ? (t.account ?? accountLabel(t.target.instance, ran && t.key === currentKey)) : null;
                 return (
                   <RailButton
                     key={t.key}
-                    label={`${t.provider.display_name}${account ? `, ${account} account` : ""}${t.provider.available ? "" : ", not set up"}`}
+                    label={`${t.provider.display_name}${account ? `, ${account}` : ""}${t.provider.available ? "" : ", not set up"}`}
                     selected={viewing === t.key}
                     dimmed={!t.provider.available || locked(t)}
                     onPress={() => openTile(t)}
+                    badge={t.badge ? <AccountBadge initial={t.badge.initial} color={t.badge.color} cut={railTone} /> : undefined}
                   >
                     <ProviderMark kind={t.target.kind} size={20} />
-                    {t.badge ? <AccountBadge initial={t.badge.initial} color={t.badge.color} /> : null}
                   </RailButton>
                 );
               })}
@@ -594,35 +643,37 @@ export function ModelSheet({
         </View>
         {/* The panel: the agent's name, the search and its models. */}
         <View style={{ flex: 1 }}>
-          <View style={{ paddingHorizontal: 14, paddingTop: embedded ? space.xs : space.sm, paddingBottom: space.xs, gap: 6 }}>
-            <View>
-              <T
-                variant="title"
-                accessibilityRole="header"
-                numberOfLines={1}
-                style={{ fontSize: 20, lineHeight: 25, letterSpacing: -0.3, fontWeight: "700" }}
-              >
-                {title}
-              </T>
-              {subtitle ? (
-                <T variant="caption" tone="secondary" numberOfLines={2} style={{ fontSize: 12, lineHeight: 16 }}>
-                  {subtitle}
+          <SheetDragArea>
+            <View style={{ paddingHorizontal: 14, paddingTop: embedded ? space.xs : space.sm, paddingBottom: space.xs, gap: 6 }}>
+              <View>
+                <T
+                  variant="title"
+                  accessibilityRole="header"
+                  numberOfLines={1}
+                  style={{ fontSize: 20, lineHeight: 25, letterSpacing: -0.3, fontWeight: "700" }}
+                >
+                  {title}
                 </T>
-              ) : null}
+                {subtitle ? (
+                  <T variant="caption" tone="secondary" numberOfLines={2} style={{ fontSize: 12, lineHeight: 16 }}>
+                    {subtitle}
+                  </T>
+                ) : null}
+              </View>
+              <SlimSearch
+                value={query}
+                onChangeText={setQuery}
+                onFocus={expandSheet}
+                placeholder="Search models"
+                height={34}
+                onSubmit={() => {
+                  if (picker?.customId && !picker.rows.length) applyCustom(picker.customId);
+                }}
+              />
             </View>
-            <SlimSearch
-              value={query}
-              onChangeText={setQuery}
-              onFocus={expandSheet}
-              placeholder="Search models"
-              height={34}
-              onSubmit={() => {
-                if (picker?.customId && !picker.rows.length) applyCustom(picker.customId);
-              }}
-            />
-          </View>
+          </SheetDragArea>
           <View style={{ flex: 1 }}>
-            {list}
+            {embedded ? list : <SheetScrollArea y={listY} scrollRef={listRef}>{list}</SheetScrollArea>}
             <ProgressiveEdge edge="top" height={LIST_EDGE} tone={sheetTone} blur={false} scrollY={listY} />
             {barShown && <ProgressiveEdge edge="bottom" height={LIST_EDGE * 2} tone={sheetTone} blur={false} />}
           </View>

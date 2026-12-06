@@ -99,7 +99,8 @@ export default function Configure() {
   // A new thread's agents are those of the machine it will run on (`state/machineTarget.ts`); an open thread keeps its own.
   const target = useMachineTarget(threadId ? undefined : project);
   const connection = useThreadConnection(threadId);
-  const providers = useProviders(threadId ? threadProviderMachine(connection) : providerMachine(target));
+  const providerSource = threadId ? threadProviderMachine(connection) : providerMachine(target);
+  const providers = useProviders(providerSource);
   const provider = providers.find((p) => p.kind === options.provider);
   const patch = (value: Partial<DraftOptions>) => {
     setOptions((p) => ({ ...p, ...value }));
@@ -300,6 +301,7 @@ export default function Configure() {
           <ModelSheet
             embedded
             providers={providers}
+            machine={providerSource}
             current={{ kind: options.provider, instance: options.instance, model: options.model, effort: options.effort }}
             lockedReason={threadId && !handoff ? "This thread keeps its agent. Hand it off to use another." : null}
             onChoose={(target, m) => chooseTarget(target, m)}

@@ -3,7 +3,7 @@ import { View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { router } from "expo-router";
 import { setDraft, useDraft } from "../state/draft";
-import { useComposerProviders } from "../state/machineProviders";
+import { useComposerMachine, useComposerProviders } from "../state/machineProviders";
 import { accountLabel } from "../state/accountLabel";
 import { limitPace } from "../../../../packages/kybern-client/src/limitPace";
 import { onlyFullAccess, permissionLockNote } from "../../../../packages/kybern-client/src/permissionModes";
@@ -355,9 +355,11 @@ function useComposerTarget(thread?: Thread | null) {
  */
 export function ComposerOptions({ thread }: { thread?: Thread | null }) {
   const t = useComposerTarget(thread);
+  const machine = useComposerMachine(thread);
   return (
     <ModelSheet
       providers={t.providers}
+      machine={machine}
       current={{ kind: t.kind, instance: t.instance, model: t.model, effort: t.effort }}
       ran={t.ran}
       busy={t.busy}
