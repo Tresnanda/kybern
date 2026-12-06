@@ -35,10 +35,18 @@ export type MenuItem = {
  * Empty sections are dropped.
  */
 export function menuSections(items: readonly MenuItem[]): MenuItem[][] {
-  const sections: MenuItem[][] = [];
+  return titledMenuSections(items).map((section) => section.items);
+}
+
+/** A menu section and the label drawn above it: an `inline` group's title. */
+export type MenuSection = { title?: string; items: MenuItem[] };
+
+/** `menuSections` with each inline group's title kept, so the menu can label its sections like the desktop. */
+export function titledMenuSections(items: readonly MenuItem[]): MenuSection[] {
+  const sections: MenuSection[] = [];
   let current: MenuItem[] = [];
-  const flush = () => {
-    if (current.length) sections.push(current);
+  const flush = (title?: string) => {
+    if (current.length) sections.push(title ? { title, items: current } : { items: current });
     current = [];
   };
   let tail = items.length;
@@ -48,7 +56,7 @@ export function menuSections(items: readonly MenuItem[]): MenuItem[][] {
     if (item.inline && item.children) {
       flush();
       current = [...item.children];
-      flush();
+      flush(item.title);
     } else current.push(item);
   });
   flush();

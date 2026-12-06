@@ -21,6 +21,7 @@ import {
 } from "react";
 import {
   Platform,
+  StyleSheet,
   View,
   type GestureResponderEvent,
   type Insets,
@@ -32,7 +33,7 @@ import { MorphingMenu, type MenuOrigin } from "../components/liquid/MorphingMenu
 import { DURATION } from "../components/liquid/motion";
 import { haptics } from "./haptics";
 import { measureTrigger } from "./measure";
-import { menuAt, menuSections, type MenuItem } from "./menuModel";
+import { menuAt, titledMenuSections, type MenuItem, type MenuSection } from "./menuModel";
 import {
   Icon,
   IconButton,
@@ -128,7 +129,7 @@ export function MenuPanel({
     setPath(next);
   };
   const level = menuAt(items, path) ?? [...items];
-  const sections = menuSections(level);
+  const sections = titledMenuSections(level);
   const leading = level.some(
     (item) => item.icon || item.leading || item.children?.some((child) => child.icon || child.leading),
   );
@@ -167,16 +168,28 @@ export function MenuPanel({
       {sections.map((section, index) => (
         <Fragment key={index}>
           {index > 0 || heading ? (
+            // Inset like the desktop menu: the rule never runs to the menu's edge.
             <View
               style={{
-                height: 0.5,
+                height: StyleSheet.hairlineWidth,
                 backgroundColor: colors.line,
                 marginVertical: space.xs,
-                marginHorizontal: -6,
+                marginHorizontal: 10,
               }}
             />
           ) : null}
-          {section.map((item, row) => (
+          {sectionLabel(section, heading) ? (
+            <T
+              variant="caption"
+              tone="muted"
+              numberOfLines={1}
+              accessibilityRole="header"
+              style={{ paddingHorizontal: 10, paddingTop: index > 0 || heading ? space.xs : space.sm, paddingBottom: 2 }}
+            >
+              {sectionLabel(section, heading)}
+            </T>
+          ) : null}
+          {section.items.map((item, row) => (
             <MenuRow
               // Titles can repeat (two computers with one name); the position keeps rows apart.
               key={`${row}:${item.title}`}
@@ -192,6 +205,17 @@ export function MenuPanel({
       ))}
     </Animated.View>
   );
+}
+
+/**
+ * The label over a menu section: its inline group's title, unless it only repeats
+ * the menu's heading or its one row ("All" over "All projects").
+ */
+function sectionLabel(section: MenuSection, heading: string | undefined): string | undefined {
+  const label = section.title;
+  if (!label || label === heading) return undefined;
+  if (section.items.length === 1 && section.items[0]!.title.toLowerCase().startsWith(label.toLowerCase())) return undefined;
+  return label;
 }
 
 type SurfaceRequest = {

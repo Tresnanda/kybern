@@ -7,6 +7,7 @@
 // plain native-stack screen with its own presentation. iOS keeps the native
 // push and never uses this file.
 import { Stack } from "expo-router";
+import { type ComponentProps, useCallback } from "react";
 import { View } from "react-native";
 import { withScreenTransitions } from "react-native-screen-transitions";
 import type {
@@ -19,14 +20,80 @@ import {
 } from "../ui/AndroidNavigation";
 import { useTheme } from "../ui/theme";
 import { FADE } from "../components/liquid/motion";
-import { pushFrame } from "./pushFrame";
+import { type PageMeta, type PageState, pagePose } from "./pushFrame";
 
-/** expo-router's native `Stack` with the adapter's layouts around it. */
-export const AndroidStack = withScreenTransitions({
+const TransitionStack = withScreenTransitions({
   Navigator: Stack,
   Screen: Stack.Screen,
   Group: Stack.Protected,
 }).Navigator as typeof Stack;
+
+type StackProps = ComponentProps<typeof Stack>;
+type ScreenOptionsArgs = {
+  route: { key: string };
+  navigation: { getState: () => { index: number; routes: { key: string }[] } | undefined };
+};
+
+/**
+ * One interpolator for every route in the stack, Home and the sheets included.
+ * It runs for the page itself and, while a push sits on top, for the page
+ * under it (`next` is that push). Every route needs its own: the library only
+ * styles a page without one through the page above it, and when that page
+ * leaves without a settled close (a system back, `dismissTo`, a replace) the
+ * page under it keeps the last covered pose, 30 % to the left.
+ */
+const pageMotion: ScreenStyleInterpolator = ({ current, next, layouts }) => {
+  "worklet";
+  return poseStyles(pagePose(layouts.screen.width, current as PageState, next as PageState | undefined, false));
+};
+
+/** The same for the route on top of the stack: nothing is pushed over it. */
+const topPageMotion: ScreenStyleInterpolator = ({ current, next, layouts }) => {
+  "worklet";
+  return poseStyles(pagePose(layouts.screen.width, current as PageState, next as PageState | undefined, true));
+};
+
+function poseStyles(frame: ReturnType<typeof pagePose>) {
+  "worklet";
+  return {
+    content: { style: { opacity: frame.opacity, transform: [{ translateX: frame.x }] } },
+    backdrop: { style: { backgroundColor: "#000", opacity: frame.dim } },
+  };
+}
+
+function isTopRoute({ route, navigation }: ScreenOptionsArgs) {
+  const state = navigation.getState();
+  return !!state && state.routes[state.index]?.key === route.key;
+}
+
+/**
+ * expo-router's native `Stack` with the adapter's layouts around it. Each
+ * route's interpolator follows focus: the top route gets `topPageMotion`, so
+ * whenever a page gains focus its interpolator changes, the library recomputes
+ * it, and the page is written back to rest even if the page that covered it
+ * vanished without a word.
+ */
+function AndroidStackNavigator({ screenOptions, ...props }: StackProps) {
+  const options = useCallback(
+    (args: ScreenOptionsArgs) => {
+      const base =
+        typeof screenOptions === "function"
+          ? (screenOptions as (a: ScreenOptionsArgs) => object)(args)
+          : screenOptions;
+      return {
+        ...base,
+        screenStyleInterpolator: isTopRoute(args) ? topPageMotion : pageMotion,
+      };
+    },
+    [screenOptions],
+  );
+  return <TransitionStack {...props} screenOptions={options as StackProps["screenOptions"]} />;
+}
+
+export const AndroidStack = Object.assign(AndroidStackNavigator, {
+  Screen: Stack.Screen,
+  Protected: Stack.Protected,
+}) as unknown as typeof Stack;
 
 /**
  * A push without a finger: critically damped, so the page lands without
@@ -38,48 +105,6 @@ export const AndroidStack = withScreenTransitions({
 const PAGE = { duration: 380, dampingRatio: 1 };
 /** A swipe from the left edge, starting outside the system back-gesture strip. */
 const EDGE = 64;
-
-type Meta = {
-  /** A push: the page under this one drifts left and dims while it moves. */
-  push?: boolean;
-  /** Shown in place on arrival (a `router.replace` between thread routes). */
-  instant?: boolean;
-  /** Fades in on arrival (the composer's message already flew there); back still slides. */
-  fadeIn?: boolean;
-  /** Reduce Motion / Remove animations: every move is a cross-fade. */
-  reduced?: boolean;
-};
-
-/**
- * One interpolator for every push page. It runs for the page itself and, while
- * a push sits on top, for the page under it (`next` is that push). A sheet on
- * top has no `push` meta, so the page under a sheet never moves.
- */
-const pageMotion: ScreenStyleInterpolator = ({ current, next, layouts }) => {
-  "worklet";
-  const own = current.meta as Meta | undefined;
-  const above = next?.meta as Meta | undefined;
-  const entering = current.entering === 1;
-  if (own?.reduced || (own?.fadeIn && entering)) {
-    const frame = pushFrame(0, current.progress, 0, true);
-    return {
-      content: { style: { opacity: frame.opacity, transform: [{ translateX: 0 }] } },
-      backdrop: { style: { backgroundColor: "#000", opacity: 0 } },
-    };
-  }
-  const progress = own?.instant && entering ? 1 : current.progress;
-  let covered = 0;
-  if (next && above?.push && !above.reduced) {
-    const arriving = next.entering === 1;
-    covered =
-      above.instant && arriving ? 1 : above.fadeIn && arriving ? 0 : next.progress;
-  }
-  const frame = pushFrame(layouts.screen.width, progress, covered, false);
-  return {
-    content: { style: { opacity: 1, transform: [{ translateX: frame.x }] } },
-    backdrop: { style: { backgroundColor: "#000", opacity: frame.dim } },
-  };
-};
 
 const PUSH_SPEC: TransitionSpec = { open: PAGE, close: PAGE, expand: PAGE };
 
@@ -98,7 +123,7 @@ export function pushOptions({
   fadeIn?: number;
   instant?: boolean;
 }) {
-  const meta: Meta = {
+  const meta: PageMeta = {
     push: true,
     instant,
     fadeIn: !instant && fadeIn != null,
@@ -115,7 +140,7 @@ export function pushOptions({
     enableTransitions: true,
     gestureEnabled: true,
     gestureDirection: [{ gesture: "horizontal" as const, area: EDGE }],
-    screenStyleInterpolator: pageMotion,
+    // The interpolator comes from `AndroidStack`'s screen options, by focus.
     transitionSpec,
     meta,
     // The page paints itself inside the moving layer (`androidPushLayout`); the
