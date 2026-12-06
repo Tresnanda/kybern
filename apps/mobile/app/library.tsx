@@ -42,7 +42,7 @@ import { destinationItems } from "../src/features/threadActions";
 import { radius, type, useTheme } from "../src/ui/theme";
 import { TextInput } from "../src/ui/Text";
 
-/** Home's status strip opens the inbox narrowed to a column (`?show=needs`); the chip under the title clears it. */
+/** Home's bento opens the inbox narrowed to a tile's threads (`?show=needs`); the chip under the title clears it. */
 const SHOWN: Record<HomeBucket, string> = { running: "Running", needs: "Needs you", review: "To review" };
 const isBucket = (value: string | undefined): value is HomeBucket => !!value && value in SHOWN;
 const EMPTY_SHOWN: Record<HomeBucket, string> = {

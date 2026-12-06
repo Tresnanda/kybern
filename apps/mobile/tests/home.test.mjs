@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { activityCount, greeting, homeCaption, homeCounts, projectState, stripSpoken } from "../src/features/homeModel.ts";
+import { greeting, homeBento, homeCaption, homeCounts, projectState } from "../src/features/homeModel.ts";
 
 const now = new Date(2026, 11, 6, 19, 30);
 const yesterday = new Date(2026, 11, 5, 12).toISOString();
@@ -18,7 +18,7 @@ const thread = (id, extra = {}) => ({
 });
 const working = (t) => t.status === "running";
 
-test("the strip counts threads by what they need: running, a request or failure, a finished turn not yet opened", () => {
+test("Home counts threads by what they need: running, a request or failure, a finished turn not yet opened", () => {
   const signals = { unread: { done: true, pinnedDone: true }, pending: { asks: { own: "approval" } } };
   const threads = [
     thread("runs", { status: "running" }),
@@ -31,16 +31,45 @@ test("the strip counts threads by what they need: running, a request or failure,
   assert.deepEqual(homeCounts(threads, signals, working), { running: 1, needs: 2, review: 2 });
 });
 
+test("the bento: the hero names who waits and the newest such thread; logos are distinct harnesses, newest first", () => {
+  const signals = { unread: { done: true }, pending: { asks: { own: "approval" } } };
+  const threads = [
+    thread("asks", { title: "Fix the login redirect", status: "awaiting-approval", provider: { kind: "codex", instance: "a" } }),
+    thread("broke", { status: "failed", provider: { kind: "claude-code", instance: "b" } }),
+    thread("broke-too", { status: "failed", provider: { kind: "codex", instance: "c" } }),
+    thread("runs", { status: "running", provider: { kind: "cursor", instance: "d" } }),
+    thread("done"),
+    thread("quiet"),
+  ];
+  const bento = homeBento(threads, signals, working, []);
+  assert.equal(bento.needs.count, 3);
+  assert.deepEqual(bento.needs.marks, ["codex", "claude-code"]);
+  assert.equal(bento.needs.top, "Fix the login redirect");
+  assert.equal(bento.needs.spoken, "3 threads need you, Codex and Claude Code. Newest: Fix the login redirect");
+  assert.equal(bento.running.count, 1);
+  assert.deepEqual(bento.running.marks, ["cursor"]);
+  assert.equal(bento.running.spoken, "1 thread running, Cursor");
+  assert.equal(bento.review.spoken, "1 thread to review");
+});
+
+test("the bento's quiet tiles say so, with nothing to name", () => {
+  const bento = homeBento([thread("quiet")], { unread: {}, pending: {} }, working, []);
+  assert.deepEqual(bento.needs, { count: 0, marks: [], top: null, spoken: "Nothing needs you" });
+  assert.equal(bento.running.spoken, "No threads running");
+  assert.equal(bento.review.spoken, "Nothing to review");
+  assert.deepEqual(bento.activity, { count: 0, line: null, spoken: "Activity, idle" });
+});
+
 test("Activity counts agents, processes and monitors in the space's threads only", () => {
   const activity = [
     { thread_id: "a", active_agents: 1, active_processes: 2, active_monitors: 0 },
-    { thread_id: "b", active_agents: 0, active_processes: 0, active_monitors: 1 },
+    { thread_id: "b", active_agents: 1, active_processes: 0, active_monitors: 1 },
     { thread_id: "elsewhere", active_agents: 5, active_processes: 0, active_monitors: 0 },
   ];
-  assert.equal(activityCount(activity, new Set(["a", "b"])), 4);
-  assert.equal(stripSpoken("activity", 1), "Activity, 1 agent or process at work");
-  assert.equal(stripSpoken("needs", 3), "3 threads need you");
-  assert.equal(stripSpoken("review", 0), "0 threads to review");
+  const bento = homeBento([thread("a"), thread("b")], { unread: {}, pending: {} }, working, activity);
+  assert.equal(bento.activity.count, 5);
+  assert.equal(bento.activity.line, "2 agents · 2 processes · 1 monitor");
+  assert.equal(bento.activity.spoken, "Activity, 2 agents, 2 processes and 1 monitor at work");
 });
 
 test("the greeting names the time of day; the caption the date and one real count", () => {

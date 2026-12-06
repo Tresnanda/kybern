@@ -1,25 +1,33 @@
 // Home's overview in Kybern's September voice: a light display greeting with
-// one caption line, a status strip of four numerals, then what to pick up and
-// the space's projects as cards. Every number is counted from what the phone
+// one caption line, a bento of status tiles, then what to pick up and the
+// space's projects as cards. Every number is counted from what the phone
 // really has (the threads list, the attention signals, activity, tasks); a stat
 // the data can't support is left out, never estimated. Pure, so it runs in
 // tests.
 //
 //   ◗ Good evening
 //     Sunday, 6 December · 2 threads need you
-//   ┌──────────┬──────────┬──────────┬──────────┐
-//   │ 2        │ 1        │ 3        │ 4        │  `homeCounts` + live activity
-//   │ • Needs… │ • Running│ • To rev…│ • Activ… │
-//   └──────────┴──────────┴──────────┴──────────┘
+//   ┌──────────────────┐ ┌──────────────┐
+//   │ 3          ◎◎    │ │ 1        ◎   │  Running: count + harness logos
+//   │                  │ │ • Running    │
+//   │ • Needs you      │ └──────────────┘
+//   │ Fix the login    │ ┌──────────────┐
+//   │ redirect         │ │ 2            │  To review
+//   └──────────────────┘ │ • To review  │
+//    hero: count, logos, └──────────────┘
+//    the newest thread
+//   ┌────────────────────────────────────┐
+//   │ • Activity      2 agents · 1 process│  live agents, processes, monitors
+//   └────────────────────────────────────┘
 //   [kybern · 2 running] [site · Idle] …          `projectState`
 //
 // Strings are whole sentences picked by plural rules (`plural`).
 import type { AttentionSignals } from "../../../../packages/kybern-client/src/threadAttention.ts";
-import type { TaskItem, Thread } from "../../../../packages/kybern-client/src/types.ts";
-import { plural } from "../state/format.ts";
+import { providerDisplayName, type ProviderKind, type TaskItem, type Thread } from "../../../../packages/kybern-client/src/types.ts";
+import { count, plural } from "../state/format.ts";
 import { rowStatus } from "./inboxModel.ts";
 
-/** Which status-strip column a top-level thread counts toward; null for none. */
+/** Which Home tile a top-level thread counts toward; null for none. */
 export type HomeBucket = "running" | "needs" | "review";
 
 /**
@@ -47,38 +55,100 @@ export function homeCounts(threads: readonly Thread[], signals: AttentionSignals
   return counts;
 }
 
-/** The status strip's columns, in reading order: who is waiting on you comes first. */
-export const HOME_STRIP = [
-  { key: "needs", title: "Needs you" },
-  { key: "running", title: "Running" },
-  { key: "review", title: "To review" },
-  { key: "activity", title: "Activity" },
-] as const;
+// ---- the bento ----
 
-export type StripKey = (typeof HOME_STRIP)[number]["key"];
+/** A Home tile: the three thread buckets and live activity. Each opens its list. */
+export type HomeTileKey = HomeBucket | "activity";
 
-/** What a screen reader says for a column: the count and what it counts. */
-export function stripSpoken(key: StripKey, count: number): string {
-  switch (key) {
-    case "needs":
-      return plural(count, { one: "{n} thread needs you", other: "{n} threads need you" });
-    case "running":
-      return plural(count, { one: "{n} thread running", other: "{n} threads running" });
-    case "review":
-      return plural(count, { one: "{n} thread to review", other: "{n} threads to review" });
-    case "activity":
-      return plural(count, { one: "Activity, {n} agent or process at work", other: "Activity, {n} agents and processes at work" });
-  }
+type Activity = { thread_id: string; active_agents: number; active_processes: number; active_monitors: number };
+
+/** Harness logos a tile shows, front first. */
+export const TILE_MARKS = 3;
+
+export type HomeBento = {
+  /** The hero: who is waiting on you, their harnesses and the newest such thread's title. */
+  needs: { count: number; marks: ProviderKind[]; top: string | null; spoken: string };
+  running: { count: number; marks: ProviderKind[]; spoken: string };
+  review: { count: number; spoken: string };
+  /** `line` is "2 agents · 1 process", or null when nothing is at work. */
+  activity: { count: number; line: string | null; spoken: string };
+};
+
+/** "a", "a and b", "a, b and c". */
+function andList(all: readonly string[]): string {
+  return all.length <= 1 ? (all[0] ?? "") : `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}`;
 }
+/** "Claude Code and Codex". */
+const names = (kinds: readonly ProviderKind[]) => andList(kinds.map(providerDisplayName));
 
-/** The Activity column: agents, processes and monitors at work in the given threads. */
-export function activityCount(
-  activity: readonly { thread_id: string; active_agents: number; active_processes: number; active_monitors: number }[],
-  threadIds: ReadonlySet<string>,
-): number {
-  let n = 0;
-  for (const a of activity) if (threadIds.has(a.thread_id)) n += a.active_agents + a.active_processes + a.active_monitors;
-  return n;
+/**
+ * Home's tiles from the space's live threads (newest first) and activity: the
+ * same buckets as `homeCounts`, plus the distinct harnesses in a bucket (newest
+ * first, up to three) and the newest waiting thread's title. Nothing else is
+ * inferred. `spoken` is each tile's whole accessible name.
+ */
+export function homeBento(
+  threads: readonly Thread[],
+  signals: AttentionSignals,
+  isWorking: (thread: Thread) => boolean,
+  activity: readonly Activity[],
+): HomeBento {
+  const counts: HomeCounts = { running: 0, needs: 0, review: 0 };
+  const marks: Record<"needs" | "running", ProviderKind[]> = { needs: [], running: [] };
+  let top: string | null = null;
+  for (const thread of threads) {
+    const bucket = homeBucket(thread, signals, isWorking(thread));
+    if (!bucket) continue;
+    counts[bucket]++;
+    if (bucket === "needs" && top === null) top = thread.title.trim() || "Untitled thread";
+    if (bucket === "review") continue;
+    const kind = thread.provider?.kind;
+    if (kind && !marks[bucket].includes(kind) && marks[bucket].length < TILE_MARKS) marks[bucket].push(kind);
+  }
+  const ids = new Set(threads.map((t) => t.id));
+  let agents = 0;
+  let processes = 0;
+  let monitors = 0;
+  for (const a of activity) {
+    if (!ids.has(a.thread_id)) continue;
+    agents += a.active_agents;
+    processes += a.active_processes;
+    monitors += a.active_monitors;
+  }
+  const parts = [
+    agents ? count(agents, "agent") : null,
+    processes ? count(processes, "process", "processes") : null,
+    monitors ? count(monitors, "monitor") : null,
+  ].filter((part): part is string => part !== null);
+  const line = parts.length ? parts.join(" · ") : null;
+  const withNames = (sentence: string, kinds: readonly ProviderKind[]) => (kinds.length ? `${sentence}, ${names(kinds)}` : sentence);
+  return {
+    needs: {
+      count: counts.needs,
+      marks: marks.needs,
+      top,
+      spoken: counts.needs
+        ? withNames(plural(counts.needs, { one: "{n} thread needs you", other: "{n} threads need you" }), marks.needs) +
+          (top ? `. Newest: ${top}` : "")
+        : "Nothing needs you",
+    },
+    running: {
+      count: counts.running,
+      marks: marks.running,
+      spoken: counts.running
+        ? withNames(plural(counts.running, { one: "{n} thread running", other: "{n} threads running" }), marks.running)
+        : "No threads running",
+    },
+    review: {
+      count: counts.review,
+      spoken: counts.review ? plural(counts.review, { one: "{n} thread to review", other: "{n} threads to review" }) : "Nothing to review",
+    },
+    activity: {
+      count: agents + processes + monitors,
+      line,
+      spoken: line ? `Activity, ${andList(parts)} at work` : "Activity, idle",
+    },
+  };
 }
 
 /**
