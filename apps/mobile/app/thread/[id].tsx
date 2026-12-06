@@ -178,7 +178,14 @@ function ThreadHeader({
           <GlassCircleButton
             name="chevron.left"
             label="Back"
-            onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
+            onPress={() =>
+              router.canGoBack()
+                ? router.back()
+                : thread?.parent_thread_id
+                  ? // Opened straight into a delegated agent (a link, a notification): back is its main conversation.
+                    router.replace({ pathname: "/thread/[id]", params: { id: thread.parent_thread_id } })
+                  : router.replace("/")
+            }
           />
         )
       }
@@ -326,6 +333,7 @@ export default function ThreadScreen() {
     });
   }, []);
   const lists = useLists(null);
+  const { regular: layoutRegular } = useLayout();
   const thread = app.threads.find((t) => t.id === id) ?? snapshot.thread ?? lists.ownerOf(id)?.thread;
   // The thread's own machine: its connection drives loading, paging, the banner and the composer (#245).
   const connection = useThreadConnection(id);
@@ -681,9 +689,10 @@ export default function ThreadScreen() {
           onLayout={(e) => setFooterHeight(e.nativeEvent.layout.height)}
           style={[{ position: "absolute", bottom: 0, left: 0, right: 0 }, keyboardSettle]}
         >
-          {(thread?.parent_thread_id || thread?.subagent || thread?.delegation) && (
+          {((layoutRegular && thread?.parent_thread_id) || thread?.subagent || thread?.delegation) && (
             <FooterCard>
-              <BackToMain thread={thread} />
+              {/* On a phone the header's back button is the way to the main conversation; iPad has no back button. */}
+              {layoutRegular ? <BackToMain thread={thread} /> : null}
               {(thread?.subagent || thread?.delegation) && (
                 <View style={{ paddingHorizontal: 20 }}>
                   <ChildThreadBar thread={thread} />
