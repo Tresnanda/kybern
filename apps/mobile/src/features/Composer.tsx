@@ -120,6 +120,16 @@ export function ComposerBottomSpace() {
 }
 
 /**
+ * For a screen whose whole column rides the keyboard (Home's
+ * KeyboardAvoidingView): the offset that ends the composer card 8 pt above the
+ * keyboard instead of a home indicator's height above it. One mechanism, so the
+ * content above the dock shrinks by exactly what the dock moves.
+ */
+export function useComposerKeyboardOffset() {
+  return -Math.max(0, useComposerBottomGap() - KEYBOARD_GAP);
+}
+
+/**
  * Keyboard settle for the composer's dock (the footer that holds the card): as
  * the keyboard rises, the dock slides down by the home-indicator gap, so the
  * card ends 8 pt above the keyboard instead of a home indicator's height above
