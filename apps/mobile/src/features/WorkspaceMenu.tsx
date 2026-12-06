@@ -459,9 +459,19 @@ export function WorkspacePill({
   activeTasks?: number;
   onJumpToLatest?: () => void;
 }) {
-  const { regular } = useLayout();
+  const { regular, inspectorOpen, openInspector } = useLayout();
   const reduced = useReducedMotion();
   const pill = { paddingHorizontal: 14, gap: 7 } as const;
+  // Phone: the pills open the workspace screens. iPad: the same panes live in
+  // the inspector column, so the pills open it on that pane, and step aside
+  // while it is open (its own tabs are then on screen).
+  const showPills = !regular || !inspectorOpen;
+  const openPane = (tab: "Files" | "Terminal") =>
+    regular
+      ? openInspector(tab === "Files" ? "files" : "terminal")
+      : router.push({ pathname: "/workspace", params: { threadId, tab } });
+  const openAgentsPane = () =>
+    regular ? openInspector("tasks") : router.push({ pathname: "/tasks", params: { threadId } });
   return (
     <GlassGroup
       spacing={12}
@@ -476,7 +486,7 @@ export function WorkspacePill({
         gap: 8,
       }}
     >
-      {!regular && (
+      {showPills && (
         <>
           {(
             [
@@ -488,12 +498,7 @@ export function WorkspacePill({
               key={tab}
               height={40}
               label={`Open ${tab.toLowerCase()}`}
-              onPress={() =>
-                router.push({
-                  pathname: "/workspace",
-                  params: { threadId, tab },
-                })
-              }
+              onPress={() => openPane(tab)}
               style={pill}
             >
               <Icon name={icon} size={16} />
@@ -502,7 +507,7 @@ export function WorkspacePill({
           <GlassPill
             height={40}
             label={`Open agents and processes${activeTasks ? `, ${activeTasks} active` : ""}`}
-            onPress={() => router.push({ pathname: "/tasks", params: { threadId } })}
+            onPress={openAgentsPane}
             style={pill}
           >
             <Icon name="person.2" size={16} />

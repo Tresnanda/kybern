@@ -112,7 +112,10 @@ export function ComposerControls({
     : "";
   const traits = triggerTraits(selectedModel, model);
   const traitLabel = [traits.fast ? "Fast" : null, ...traits.labels].filter(Boolean).join(" · ");
-  const compactModel = modelLabel.replace(/^GPT[- ]?/i, "");
+  // The provider's mark sits beside the name, so the pill drops the brand word
+  // ("Claude Haiku 5.5" → "Haiku 5.5", "GPT-5.5" → "5.5") and the name and
+  // effort fit while a turn runs and Stop takes room.
+  const compactModel = modelLabel.replace(/^(?:claude|gpt|gemini)(?:[- ](?=\S)|(?=\d))/i, "") || modelLabel;
   const permissionLabel =
     permissionChoices(kind, thread?.provider_session_id).find((item) => item.value === mode)?.label ?? mode;
   function openOptions(section: "model" | "permissions" | "usage") {
