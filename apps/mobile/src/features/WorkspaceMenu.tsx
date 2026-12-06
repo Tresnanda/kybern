@@ -21,10 +21,8 @@ import {
   styles,
   type IconName,
 } from "../ui/primitives";
-import { GlassCircleButton, GlassGroup, GlassPill } from "../ui/glass";
+import { GlassCircleButton, GlassGroup, GlassPill, glassEntering, glassExiting } from "../ui/glass";
 import Animated, {
-  FadeIn,
-  FadeOut,
   ReduceMotion,
   useReducedMotion,
   withSpring,
@@ -519,8 +517,8 @@ export function WorkspacePill({
       <View style={{ flex: 1 }} />
       {onJumpToLatest && (
         <Animated.View
-          entering={reduced ? FadeIn.duration(DURATION.enter) : pillIn}
-          exiting={reduced ? FadeOut.duration(DURATION.exit) : pillOut}
+          entering={reduced ? glassEntering({ reduced }) : pillIn}
+          exiting={reduced ? glassExiting({ reduced }) : pillOut}
         >
           <GlassPill height={40} label="Jump to latest message" onPress={onJumpToLatest} style={pill}>
             <Icon name="arrow.down" size={14} />

@@ -78,3 +78,35 @@ test("glass tokens differ per appearance", () => {
   assert.notEqual(glassTokens(true).well, glassTokens(false).well);
   assert.match(glassTokens(false).shadow, /^0 \d+px \d+px #[0-9A-F]{8}$/);
 });
+
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { GLASS_ENTER_FROM } from "../src/ui/glass/mode.ts";
+
+test("glass entrances start where Liquid Glass still draws", () => {
+  assert.ok(GLASS_ENTER_FROM.opacity >= 0.4);
+  assert.ok(GLASS_ENTER_FROM.scale >= 0.9 && GLASS_ENTER_FROM.scale < 1);
+});
+
+test("no glass surface fades in from transparent", () => {
+  const root = new URL("../", import.meta.url);
+  const files = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(new URL(dir, root))) {
+      const path = `${dir}/${name}`;
+      if (statSync(new URL(path, root)).isDirectory()) walk(path);
+      else if (path.endsWith(".tsx")) files.push(path);
+    }
+  };
+  walk("src");
+  walk("app");
+  const offenders = [];
+  for (const path of files) {
+    const lines = readFileSync(new URL(path, root), "utf8").split("\n");
+    lines.forEach((line, i) => {
+      if (!/(entering|exiting)=\{[^}]*Fade(In|Out)/.test(line)) return;
+      if (lines.slice(i, i + 16).some((next) => /<Glass(Surface|Pill|CircleButton|ButtonGroup)\b/.test(next)))
+        offenders.push(`${path}:${i + 1}`);
+    });
+  }
+  assert.deepEqual(offenders, [], "use glassEntering/glassExiting from src/ui/glass around glass surfaces");
+});

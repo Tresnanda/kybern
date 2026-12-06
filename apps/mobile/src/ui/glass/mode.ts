@@ -43,3 +43,15 @@ export function glassTokens(dark: boolean) {
     shadowSmall: dark ? "0 3px 14px #0000004D" : "0 3px 14px #00000014",
   } as const;
 }
+
+/**
+ * Where a glass surface starts when it appears (and ends when it leaves).
+ * Liquid Glass stops drawing below about 0.1 opacity, and a GlassView that
+ * mounts fully transparent may never draw at all, so a glass entrance starts
+ * at `opacity` 0.4 and carries the rest of the change on a small scale and a
+ * rise from its anchor. Reduce Motion keeps the opacity step and drops the
+ * travel. Pure, so tests guard the floor (tests/design-system.test.mjs).
+ */
+export const GLASS_ENTER_FROM = { opacity: 0.4, scale: 0.94, rise: 10 } as const;
+/** Where a leaving glass surface ends: it shrinks and sinks toward its anchor as it fades. */
+export const GLASS_EXIT_TO = { opacity: 0, scale: 0.96, rise: 6 } as const;
