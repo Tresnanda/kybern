@@ -70,7 +70,7 @@ import type { MenuItem } from "../ui/menuModel";
 import { T, type IconName } from "../ui/primitives";
 import { CONTENT_MAX_WIDTH, useTheme } from "../ui/theme";
 import { PullRefresh } from "../ui/PullRefresh";
-import { DonePill, FloatingHeader, GlassCircleButton, GlassPill, HEADER_ROW } from "../ui/glass";
+import { DonePill, FloatingHeader, GLASS_HIDDEN, GlassCircleButton, HEADER_ROW } from "../ui/glass";
 
 /** Space between the chrome and the first content (the large title or the page). */
 const GAP = { large: 4, inline: 16 } as const;
@@ -130,7 +130,7 @@ export function GlassMenuButton({
     <>
       {/* The menu redraws the glyph where the circle sits while it grows out of
           it, so the circle steps aside for that moment (no fade). */}
-      <View ref={anchor} collapsable={false} style={menu.active ? { opacity: 0 } : undefined}>
+      <View ref={anchor} collapsable={false} style={menu.active ? GLASS_HIDDEN : undefined}>
         <GlassCircleButton
           name={icon}
           label={label}
@@ -153,22 +153,15 @@ function Action({ action }: { action: PageAction }) {
     return <GlassMenuButton items={action.menu} title={action.title} label={action.label} icon={action.icon} />;
   if ("text" in action)
     return (
-      <GlassPill
+      <DonePill
+        own
+        height={44}
         label={action.label ?? action.text}
+        title={action.text}
         onPress={action.onPress}
         disabled={action.disabled}
-        height={44}
-        style={{ paddingHorizontal: 16 }}
-      >
-        <T
-          variant="label"
-          tone={action.disabled ? "muted" : "ink"}
-          numberOfLines={1}
-          style={action.prominent ? { fontWeight: "600" } : undefined}
-        >
-          {action.text}
-        </T>
-      </GlassPill>
+        prominent={action.prominent}
+      />
     );
   return (
     <GlassCircleButton

@@ -80,11 +80,15 @@ test("glass tokens differ per appearance", () => {
 });
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { GLASS_ENTER_FROM } from "../src/ui/glass/mode.ts";
+import { GLASS_ENTER_FROM, GLASS_HIDDEN } from "../src/ui/glass/mode.ts";
 
 test("glass entrances start where Liquid Glass still draws", () => {
   assert.ok(GLASS_ENTER_FROM.opacity >= 0.4);
   assert.ok(GLASS_ENTER_FROM.scale >= 0.9 && GLASS_ENTER_FROM.scale < 1);
+});
+
+test("a hidden menu trigger stays above the alpha UIKit treats as gone", () => {
+  assert.ok(GLASS_HIDDEN.opacity > 0.01 && GLASS_HIDDEN.opacity < 0.1);
 });
 
 test("no glass surface fades in from transparent", () => {

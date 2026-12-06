@@ -112,25 +112,52 @@ export function GlassPill({
 }
 
 /**
- * The glass "Done" pill a sheet closes with (its label names what closes). In a
- * native iOS 26 header the system already puts bar items on shared glass, so
- * there it draws only its text; elsewhere it brings its own pill.
+ * The glass "Done" pill a sheet closes with (its label names what closes), and
+ * the text actions of floating page chrome (Edit, Save, Cancel). In a native
+ * iOS 26 header the system already puts bar items on shared glass, so there it
+ * draws only its text; with `own` (floating chrome, no native header) or off
+ * Liquid Glass it brings its own pill.
  */
-export function DonePill({ label, onPress, title = "Done" }: { label: string; onPress: () => void; title?: string }) {
+export function DonePill({
+  label,
+  onPress,
+  title = "Done",
+  own = false,
+  height = 36,
+  disabled,
+  prominent,
+}: {
+  label: string;
+  onPress: () => void;
+  title?: string;
+  /** Draw its own glass pill even in liquid mode: there is no native header around it. */
+  own?: boolean;
+  /** Visual height of its own pill; the target stays 44. */
+  height?: number;
+  disabled?: boolean;
+  /** The commit of a page (Save): semibold. */
+  prominent?: boolean;
+}) {
   const glass = useGlass();
-  if (glass.mode === "liquid")
+  const text = (
+    <T
+      variant="label"
+      tone={disabled ? "muted" : "ink"}
+      numberOfLines={1}
+      style={prominent ? { fontWeight: "600" } : undefined}
+    >
+      {title}
+    </T>
+  );
+  if (glass.mode === "liquid" && !own)
     return (
-      <Tap label={label} onPress={onPress} style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: "center" }}>
-        <T variant="label" numberOfLines={1}>
-          {title}
-        </T>
+      <Tap label={label} onPress={onPress} disabled={disabled} style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: "center" }}>
+        {text}
       </Tap>
     );
   return (
-    <GlassPill label={label} onPress={onPress} height={36} style={{ paddingHorizontal: 14 }}>
-      <T variant="label" numberOfLines={1}>
-        {title}
-      </T>
+    <GlassPill label={label} onPress={onPress} disabled={disabled} height={height} style={{ paddingHorizontal: height >= 40 ? 16 : 14 }}>
+      {text}
     </GlassPill>
   );
 }

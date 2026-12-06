@@ -20,6 +20,7 @@ import {
 import {
   View,
   type GestureResponderEvent,
+  type Insets,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
@@ -37,6 +38,7 @@ import {
   type IconName,
 } from "./primitives";
 import { radius, space, useTheme } from "./theme";
+import { GLASS_HIDDEN } from "./glass/mode";
 
 export type { MenuItem } from "./menuModel";
 
@@ -311,6 +313,7 @@ export function MenuButton({
   style,
   disabled,
   radius: triggerRadius = radius.sm,
+  hitSlop,
 }: {
   items: readonly MenuItem[];
   title?: string;
@@ -322,6 +325,8 @@ export function MenuButton({
   children?: ReactNode;
   style?: StyleProp<ViewStyle>;
   disabled?: boolean;
+  /** Grows a small custom trigger (a 32 pt chip) to a 44 pt target. */
+  hitSlop?: Insets;
 }) {
   const anchor = useRef<View>(null);
   const menu = useMenuSurface();
@@ -343,9 +348,9 @@ export function MenuButton({
     );
   return (
     <>
-      <View ref={anchor} collapsable={false} style={[style, menu.active && { opacity: 0 }]}>
+      <View ref={anchor} collapsable={false} style={[style, menu.active && GLASS_HIDDEN]}>
         {children ? (
-          <Tap label={label} hint="Opens a menu" onPress={open} disabled={disabled} style={{ borderRadius: triggerRadius }}>
+          <Tap label={label} hint="Opens a menu" onPress={open} disabled={disabled} hitSlop={hitSlop} style={{ borderRadius: triggerRadius }}>
             {children}
           </Tap>
         ) : (

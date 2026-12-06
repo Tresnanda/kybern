@@ -12,5 +12,5 @@ export { GlassPill, DonePill } from "./GlassPill";
 export { FloatingHeader, HEADER_EDGE_SPILL, HEADER_ROW } from "./FloatingHeader";
 export { ProgressiveEdge } from "./ProgressiveEdge";
 export { useGlass, useReduceTransparency, useIncreaseContrast, type Glass } from "./useGlass";
-export { resolveGlassMode, glassNeedsEdge, glassTokens, GLASS_ENTER_FROM, GLASS_EXIT_TO, type GlassMode } from "./mode";
+export { resolveGlassMode, glassNeedsEdge, glassTokens, GLASS_ENTER_FROM, GLASS_EXIT_TO, GLASS_HIDDEN, type GlassMode } from "./mode";
 export { glassEntering, glassExiting, type GlassAnchor } from "./motion";

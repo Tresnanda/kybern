@@ -57,3 +57,12 @@ export function glassTokens(dark: boolean) {
 export const GLASS_ENTER_FROM = { opacity: 0.4, scale: 0.94, rise: 10 } as const;
 /** Where a leaving glass surface ends: it shrinks and sinks toward its anchor as it fades. */
 export const GLASS_EXIT_TO = { opacity: 0, scale: 0.96, rise: 6 } as const;
+
+/**
+ * How a glass trigger (a "…" circle, a menu button) hides while the menu that
+ * grew out of it is open. Not 0: UIKit treats alpha under 0.01 as hidden, and
+ * a Liquid Glass view snapped to 0 may not redraw its material when it comes
+ * back, leaving bare icons. Just above that floor the glass stops drawing (it
+ * reads as gone under the menu) and redraws the moment the menu closes.
+ */
+export const GLASS_HIDDEN = { opacity: 0.02 } as const;
