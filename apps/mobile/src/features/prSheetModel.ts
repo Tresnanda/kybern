@@ -100,3 +100,49 @@ export function repoOf(remote: string | null | undefined): string | null {
   const match = /github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/i.exec(remote?.trim() ?? "");
   return match ? match[1]!.toLowerCase() : null;
 }
+
+/** The merge capsule's menu: the methods the repository allows, in GitHub's order; the assessment's pick when GitHub said nothing. */
+export function mergeMethods(detail: Pick<PrDetailResult, "viewer"> | null | undefined, picked: MergeMethod): MergeMethod[] {
+  const allowed = (detail?.viewer?.merge_methods ?? []).filter((m): m is MergeMethod => m in METHOD_WORDS);
+  return allowed.length ? (["squash", "merge", "rebase"] as const).filter((m) => allowed.includes(m)) : [picked];
+}
+
+/** A menu row's words for each method. */
+export const METHOD_MENU: Record<MergeMethod, string> = { squash: "Squash and merge", merge: "Create a merge commit", rebase: "Rebase and merge" };
+
+export type FactTone = "positive" | "negative" | "warning" | "accent" | "secondary" | "ink";
+
+/** The Checks fact: "2 failing", "3 running", "23 successful"; null when none ran. */
+export function checksFact(summary: PrChecksSummary | null | undefined): { text: string; tone: FactTone; bucket: "failed" | "pending" | "passed" | "skipped" } | null {
+  if (!summary || !summary.total) return null;
+  if (summary.failed) return { text: `${summary.failed} failing`, tone: "negative", bucket: "failed" };
+  if (summary.pending) return { text: `${summary.pending} running`, tone: "warning", bucket: "pending" };
+  if (summary.passed) return { text: `${summary.passed} successful`, tone: "ink", bucket: "passed" };
+  return { text: `${summary.skipped} skipped`, tone: "secondary", bucket: "skipped" };
+}
+
+/** The Reviews fact from each reviewer's latest state: "2 approved", "Changes requested", "Review required", "No reviews". */
+export function reviewsFact(detail: Pick<PrDetailResult, "reviews" | "pull_request">): { text: string; tone: FactTone } {
+  const reviews = detail.reviews ?? [];
+  const approved = reviews.filter((r) => r.state.toUpperCase() === "APPROVED").length;
+  const changes = reviews.filter((r) => r.state.toUpperCase() === "CHANGES_REQUESTED").length;
+  if (changes) return { text: changes === 1 ? "Changes requested" : `${changes} requested changes`, tone: "negative" };
+  if (approved) return { text: `${approved} approved`, tone: "positive" };
+  if ((detail.pull_request.review_decision ?? "").toUpperCase() === "REVIEW_REQUIRED") return { text: "Review required", tone: "warning" };
+  const waiting = reviews.filter((r) => r.state.toUpperCase() === "REQUESTED").length;
+  if (waiting) return { text: waiting === 1 ? "1 requested" : `${waiting} requested`, tone: "secondary" };
+  return { text: reviews.length ? `${reviews.length} commented` : "No reviews", tone: "secondary" };
+}
+
+/** The Comments fact; null when the count query failed. */
+export function commentsFact(n: number | null | undefined): string | null {
+  if (n == null) return null;
+  return n === 0 ? "No comments" : n === 1 ? "1 comment" : `${n} comments`;
+}
+
+/** The Merge fact: the shared assessment's headline, coloured by its severity. */
+export function mergeFact(detail: AssessInput, now?: number): { text: string; tone: FactTone; severity: string } {
+  const a = assessPullRequest(detail, now);
+  const tone: Record<string, FactTone> = { success: "positive", danger: "negative", warning: "warning", info: "accent", neutral: "secondary" };
+  return { text: a.title, tone: tone[a.severity] ?? "secondary", severity: a.severity };
+}

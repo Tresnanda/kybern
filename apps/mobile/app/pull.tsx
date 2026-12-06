@@ -1,5 +1,6 @@
-// One pull request, laid out like the September task page: state, title and branches, then
-// Checks, Description and Conversation sections on the plain page. Review opens a sheet;
+// One pull request, in the pull request sheet's language (`PrFacts.tsx`): the state chip and title, the
+// facts block (Branch · Changes · Merge · Reviews · Comments · Checks), the Description fold, then the
+// Conversation section on the plain page. Review opens a sheet;
 // Check out and Send to agent pick a worktree conversation in a sheet; comments can be
 // selected and sent to an agent that repairs the branch.
 import * as Clipboard from "expo-clipboard";
@@ -7,17 +8,9 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
 import { Linking, RefreshControl, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import {
-  PR_STATE_WORDS,
-  checkBucket,
-  checksOutcome,
-  checksPhrase,
-  resolvePrStateKind,
-  reviewDecisionWord,
-  sortChecks,
-  summarizeChecks,
-} from "../../../packages/kybern-client/src/pullRequests";
-import { CHECK_PHASE, PrSection, PrStateGlyph, prStateColor } from "../src/features/PullRequests";
+import { resolvePrStateKind, reviewDecisionWord } from "../../../packages/kybern-client/src/pullRequests";
+import { PrDescription, PrFacts, PrHeading } from "../src/features/PrFacts";
+import { PrSection } from "../src/features/PullRequests";
 import { ProblemState } from "../src/ui/Problem";
 import { count } from "../src/state/format";
 import type { PrReviewEntry } from "../src/state/protocol";
@@ -30,15 +23,12 @@ import type { MenuItem } from "../src/ui/menuModel";
 import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 import { Check } from "../src/ui/CheckRow";
 import { Markdown } from "../src/ui/Markdown";
-import { Button, ErrorBanner, Icon, styles, T, Tap } from "../src/ui/primitives";
-import { StatusGlyph } from "../src/ui/TaskGlyphs";
+import { Button, ErrorBanner, styles, T, Tap } from "../src/ui/primitives";
 import { showToast } from "../src/ui/Toast";
 import { useTheme } from "../src/ui/theme";
 import { Working } from "../src/ui/Working";
 import { useLists } from "../src/state/useLists";
 
-const CHECKS_SHOWN = 5;
-const BUCKET_WORD = { passed: "Passed", failed: "Failing", pending: "Running", skipped: "Skipped" } as const;
 
 export default function PullRequestScreen() {
   const { projectId = "", number: raw = "0", repo } = useLocalSearchParams<{ projectId: string; number: string; repo?: string }>();
@@ -54,7 +44,6 @@ export default function PullRequestScreen() {
   const comments = usePrPage(projectId, number, "comments", pr.revision, head, repo);
   const reviews = usePrPage(projectId, number, "reviews", pr.revision, head, repo);
   const inline = usePrPage(projectId, number, "review_comments", pr.revision, head, repo);
-  const [allChecks, setAllChecks] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const entries = useMemo(() => {
@@ -70,9 +59,6 @@ export default function PullRequestScreen() {
   const p = detail?.pull_request;
   const kind = p ? resolvePrStateKind(p, detail?.merge_state_status) : "open";
   const open = p?.state.toUpperCase() === "OPEN";
-  const checks = useMemo(() => sortChecks(detail?.checks ?? []), [detail?.checks]);
-  const summary = summarizeChecks(checks);
-  const outcome = checksOutcome(summary);
   const selected = pr.draft.selected.length;
 
   function copyLink() {
@@ -118,7 +104,7 @@ export default function PullRequestScreen() {
 
   return (
     <PageChrome
-      title={`#${number}`}
+      title={`PR #${number}`}
       actions={[
         open && { text: "Review", label: "Review this pull request", disabled: !detail, onPress: () => openSheet("review") },
         { menu, title: p ? `#${number} ${p.title}` : `#${number}`, label: "Pull request actions" },
@@ -146,111 +132,20 @@ export default function PullRequestScreen() {
         ) : (
           <>
             <ErrorBanner error={pr.error} onRetry={pr.reload} />
-            <View style={{ gap: 8 }}>
-              <View style={[styles.line, { gap: 8, minHeight: 0 }]}>
-                <PrStateGlyph kind={kind} size={16} />
-                <T variant="label" style={{ color: prStateColor(kind, colors) }}>
-                  {PR_STATE_WORDS[kind]}
-                </T>
-                {!!reviewDecisionWord(p!.review_decision) && open && (
-                  <T variant="caption" tone="secondary">
-                    {reviewDecisionWord(p!.review_decision)}
-                  </T>
-                )}
-              </View>
-              <T variant="title" selectable>
-                {p!.title}
-              </T>
-              <T variant="caption" tone="secondary">
-                {`${p!.author} wants to merge `}
-                <T variant="code" tone="ink">
-                  {p!.head}
-                </T>
-                {" into "}
-                <T variant="code" tone="ink">
-                  {p!.base}
-                </T>
-              </T>
-              <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
-                {[
-                  project?.name,
-                  `Updated ${relativeTime(p!.updated_at) === "Now" ? "just now" : `${relativeTime(p!.updated_at)} ago`}`,
-                  count(detail.changed_files, "file"),
-                  p!.additions != null ? `+${p!.additions} −${p!.deletions ?? 0}` : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </T>
+            <PrHeading kind={kind} number={number} repo={repo ?? project?.name ?? ""} detail={detail} />
+            <View style={{ marginTop: 24 }}>
+              <PrFacts
+                detail={detail}
+                files={local || (!repo && project) ? { target: { projectId, projectName: project?.name ?? "" }, number } : null}
+                onCopyBranch={(name) => {
+                  void Clipboard.setStringAsync(name);
+                  showToast("Branch name copied");
+                }}
+              />
             </View>
-
-            <PrSection title="Checks" aside={checks.length ? String(checks.length) : undefined}>
-              <View style={[styles.line, { gap: 12, minHeight: 44 }]}>
-                {outcome ? (
-                  <StatusGlyph phase={CHECK_PHASE[outcome]} size={16} animated={outcome === "pending"} />
-                ) : (
-                  <Icon name="checkmark.seal" size={16} color={colors.secondary} />
-                )}
-                <T variant="label" style={{ flex: 1, fontWeight: "400" }}>
-                  {checksPhrase(summary)}
-                </T>
-              </View>
-              {(allChecks ? checks : checks.slice(0, CHECKS_SHOWN)).map((check, i) => {
-                const bucket = checkBucket(check);
-                const row = (
-                  <>
-                    <StatusGlyph phase={CHECK_PHASE[bucket]} size={14} animated={bucket === "pending"} />
-                    <View style={{ flex: 1 }}>
-                      <T variant="label" style={{ fontWeight: "400" }} numberOfLines={1}>
-                        {check.name}
-                      </T>
-                      <T variant="caption" tone="secondary">
-                        {BUCKET_WORD[bucket]}
-                      </T>
-                    </View>
-                    {check.url ? <Icon name="arrow.up.right" size={12} color={colors.muted} /> : null}
-                  </>
-                );
-                return check.url ? (
-                  <Tap
-                    key={`${check.name}:${i}`}
-                    label={`${check.name}, ${BUCKET_WORD[bucket]}. Open on GitHub`}
-                    static
-                    onPress={() => void Linking.openURL(check.url)}
-                    style={[styles.line, { gap: 12, paddingVertical: 6, paddingStart: 2 }]}
-                  >
-                    {row}
-                  </Tap>
-                ) : (
-                  <View key={`${check.name}:${i}`} style={[styles.line, { gap: 12, paddingVertical: 6, paddingStart: 2, minHeight: 44 }]}>
-                    {row}
-                  </View>
-                );
-              })}
-              {checks.length > CHECKS_SHOWN && (
-                <Tap
-                  label={allChecks ? "Show fewer checks" : `Show all ${checks.length} checks`}
-                  expanded={allChecks}
-                  static
-                  onPress={() => setAllChecks((v) => !v)}
-                  style={[styles.line, { gap: 8 }]}
-                >
-                  <Icon name={allChecks ? "chevron.up" : "chevron.down"} size={11} color={colors.muted} />
-                  <T variant="caption" tone="secondary">
-                    {allChecks ? "Show fewer" : `Show all ${checks.length}`}
-                  </T>
-                </Tap>
-              )}
-            </PrSection>
-
-            <PrSection title="Description">
-              {detail.body.trim() ? (
-                <Markdown text={detail.body} />
-              ) : (
-                <T variant="caption" tone="muted">
-                  No description provided.
-                </T>
-              )}
-            </PrSection>
+            <View style={{ marginTop: 24 }}>
+              <PrDescription body={detail.body} />
+            </View>
 
             <PrSection
               title="Conversation"
@@ -324,11 +219,10 @@ function Comment({
   selectable: boolean;
   onToggle: () => void;
 }) {
-  const { colors } = useTheme();
   const where = entry.path ? `${entry.path}${entry.line ? `:${entry.line}` : ""}` : "";
   const review = reviewDecisionWord(entry.state);
   return (
-    <View style={{ paddingVertical: 14, gap: 6, borderTopWidth: first ? 0 : 0.5, borderColor: colors.line }}>
+    <View style={{ paddingTop: first ? 4 : 18, paddingBottom: 4, gap: 6 }}>
       <View style={[styles.line, { gap: 8, minHeight: 0, alignItems: "flex-start" }]}>
         <View style={{ flex: 1, gap: 2 }}>
           <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
