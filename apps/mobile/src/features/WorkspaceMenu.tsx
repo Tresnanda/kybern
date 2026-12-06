@@ -147,7 +147,8 @@ export function WorkspaceMenu({ thread }: { thread?: Thread | null }) {
   if (thread.project_id && (group || git?.is_git !== false))
     pullItems.push({
       title: "Pull requests",
-      icon: "list.bullet",
+      // Git's own mark, beside the pull request glyph that "Open pull request #N" and "Create pull request" use.
+      icon: "arrow.triangle.branch",
       onPress: () => router.push({ pathname: "/pulls", params: { projectId: thread.project_id } }),
     });
 
