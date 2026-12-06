@@ -61,7 +61,7 @@ export default function SpacesScreen() {
       title="Spaces"
       actions={[{ icon: "plus", label: SPACE_COPY.newSpaceTooltip, onPress: () => router.push("/space-edit") }]}
     >
-      <ChromePage>
+      <ChromePage contentStyle={s.supported === false ? { flexGrow: 1 } : undefined}>
         <ErrorBanner error={error} />
         {s.supported === false ? (
           <Empty

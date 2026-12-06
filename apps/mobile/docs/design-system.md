@@ -281,12 +281,24 @@ present so it sits above them.
 
 ### Empty states
 
-`<Empty title detail action />` is the screen-level state: centred 34 pt icon,
-`headline`, one `subhead` line, at most one tinted button, placed at 38 % of the
-free height. `variant="inline"` is one `footnote muted` line for an empty group.
-Filtered empty: “No notes match “quarterly”.” + a plain “Clear search”.
-An inline `Empty` with an `action` puts one plain button at the row's end
-(“No notes in kybern yet.” + New note).
+`<Empty icon title detail action />` is the screen-level state, Apple's
+"content unavailable": centred in the free space (give the scroller or page
+`flexGrow: 1`, a list's footer `ListFooterComponentStyle={{ flexGrow: 1 }}`), a
+36 pt glyph in `secondary` with no tile behind it, a `headline` (20 pt
+semibold) title with no period, one `subhead` line in `secondary`, and at most
+one action, `{ title, onPress, icon?, label? }`, drawn as a small tinted pill.
+
+- One per screen. When every section is empty, show only this: no section
+  headers, no intro sentence (Activity idle: "Nothing needs you" / "Approvals
+  and running agents show up here.").
+- The title says what is missing ("No notes yet", "No tasks in kybern"); the
+  line says how it fills or what to do. Use the action only for the one next
+  step (New note, Add project, Clear filters).
+- Search with no results, everywhere: `magnifyingglass`, “No results for
+  “quarterly””, “Check the spelling or try another word.”, Clear search.
+- `variant="inline"` is one empty group inside a screen that has content: a
+  single `footnote muted` line, with an optional plain action at its end
+  (“No notes in kybern yet.” + New note).
 
 ### Failures (`Problem.tsx`, `state/problems.ts`)
 

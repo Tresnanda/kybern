@@ -563,9 +563,18 @@ export function Page({
   );
 }
 
+/** An empty state's one action: a small tinted pill. `label` is its spoken name when the title alone loses detail. */
+export type EmptyAction = { title: string; onPress: () => void; label?: string; icon?: IconName; disabled?: boolean };
+
 /**
- * Empty states. `screen` (default): an icon tile, a title, one line of help and
- * an action, left-aligned. `inline`: an empty group; one quiet caption line.
+ * Empty states, the Apple way (HIG "Content unavailable"). `screen` (default):
+ * centred in the free space (give the scroller `flexGrow: 1`), a calm 36 pt
+ * glyph in `secondary` with no tile behind it, a 20 pt semibold headline, one
+ * line of help in `secondary`, and at most one action as a small tinted pill.
+ * One per screen: when every section is empty, show this alone, with no
+ * section headers or intro above it. `inline`: one empty group inside a
+ * screen that has content; a single quiet caption line, with an optional
+ * plain action at its end.
  */
 export function Empty({
   icon = "tray",
@@ -577,7 +586,7 @@ export function Empty({
   icon?: IconName;
   title: string;
   detail?: string;
-  action?: ReactNode;
+  action?: EmptyAction | ReactNode;
   variant?: "screen" | "inline";
 }) {
   const { colors } = useTheme();
@@ -596,7 +605,13 @@ export function Empty({
         <T variant="footnote" tone="muted" style={{ flex: 1 }}>
           {title}
         </T>
-        {action}
+        {isEmptyAction(action) ? (
+          <Button role="plain" size="small" disabled={action.disabled} onPress={action.onPress} label={action.label}>
+            {action.title}
+          </Button>
+        ) : (
+          action
+        )}
       </View>
     ) : (
       <View style={{ paddingVertical: space.sm, paddingHorizontal: space.lg }}>
@@ -606,31 +621,48 @@ export function Empty({
       </View>
     );
   return (
-    <View style={{ paddingVertical: 42, gap: 16, alignItems: "flex-start" }}>
-      <View
-        style={{
-          width: 52,
-          height: 52,
-          borderRadius: 18,
-          backgroundColor: colors.raised,
-          justifyContent: "center",
-          alignItems: "center",
-          marginBottom: 8,
-        }}
+    <View
+      style={{
+        flexGrow: 1,
+        minHeight: 260,
+        justifyContent: "center",
+        alignItems: "center",
+        paddingHorizontal: space.lg,
+        // A little more room below than above: the group sits just over the optical centre, as iOS places it.
+        paddingTop: space["2xl"],
+        paddingBottom: space["2xl"] + space.xl,
+      }}
+    >
+      <Icon name={icon} size={36} color={colors.secondary} />
+      <T
+        variant="headline"
+        accessibilityRole="header"
+        style={{ textAlign: "center", marginTop: space.lg, maxWidth: 320 }}
       >
-        <Icon name={icon} size={25} />
-      </View>
-      <T variant="title" accessibilityRole="header">
         {title}
       </T>
       {detail ? (
-        <T tone="secondary" style={{ maxWidth: 340 }}>
+        <T variant="subhead" tone="secondary" style={{ textAlign: "center", marginTop: space.xs, maxWidth: 300 }}>
           {detail}
         </T>
       ) : null}
-      {action && <View style={{ marginTop: 10 }}>{action}</View>}
+      {action ? (
+        <View style={{ marginTop: space.lg }}>
+          {isEmptyAction(action) ? (
+            <Button role="tinted" size="small" icon={action.icon} disabled={action.disabled} onPress={action.onPress} label={action.label}>
+              {action.title}
+            </Button>
+          ) : (
+            action
+          )}
+        </View>
+      ) : null}
     </View>
   );
+}
+
+function isEmptyAction(action: unknown): action is EmptyAction {
+  return typeof action === "object" && action !== null && "onPress" in action && "title" in action;
 }
 
 // ErrorBanner lives with the other forms of a failure (ui/Problem.tsx); it is exported here so screens keep one import.

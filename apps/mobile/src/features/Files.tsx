@@ -113,10 +113,9 @@ export function Files({
           <Working label="Loading files" />
         ) : (
           <Empty
-            detail={
-              query ? "Try another filename." : "No files in this folder yet."
-            }
-            title={query ? "No matching files" : "This folder is empty"}
+            icon={query ? "magnifyingglass" : "folder"}
+            title={query ? `No results for “${query}”` : "This folder is empty"}
+            detail={query ? "Check the spelling or try another filename." : "Files added here show up in this list."}
           />
         )
       }

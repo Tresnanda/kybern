@@ -150,8 +150,8 @@ export default function Capabilities() {
           ))}
       {(tab === "Commands" ? !commands.length : !items.length && !loading) && (
         <Empty
-          icon={tab === "Commands" ? "command" : "book"}
-          title={query ? `No ${tab.toLowerCase()} match “${query}”` : `No ${tab.toLowerCase()} available`}
+          icon={query ? "magnifyingglass" : tab === "Commands" ? "command" : "book"}
+          title={query ? `No results for “${query}”` : `No ${tab.toLowerCase()} available`}
           detail={
             query
               ? "Try another name or description."

@@ -462,6 +462,7 @@ export default function Tasks() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         contentContainerStyle={{
+          flexGrow: 1,
           paddingHorizontal: 24,
           paddingBottom: insets.bottom + 96 + (selecting ? 72 : 0) + (toast ? 72 : 0),
           maxWidth: 760,
@@ -504,16 +505,16 @@ export default function Tasks() {
               icon="checklist"
               title="Connect your computer"
               detail="Tasks live on your computer and sync with this phone."
-              action={
-                <Button onPress={() => router.push(app.activeId ? "/settings" : "/connect")}>
-                  {app.activeId ? "Open connections" : "Connect your computer"}
-                </Button>
-              }
+              action={{
+                title: app.activeId ? "Open connections" : "Connect",
+                label: app.activeId ? "Open connections" : "Connect your computer",
+                onPress: () => router.push(app.activeId ? "/settings" : "/connect"),
+              }}
             />
           ) : unsupported ? (
             <Empty
               icon="checklist"
-              title="Update Kybern on your computer"
+              title="Update Kybern to use tasks"
               detail="This computer’s Kybern is too old for tasks. Update it, then open Tasks again."
             />
           ) : !loaded ? (
@@ -523,8 +524,8 @@ export default function Tasks() {
           ) : nothing ? (
             <Empty
               icon="checklist"
-              title={scope === "all" ? "Nothing to do yet" : `No tasks in ${where}`}
-              detail="Write down what needs doing, then send a task to an agent. It runs on your computer and comes back for review."
+              title={scope === "all" ? "No tasks yet" : `No tasks in ${where}`}
+              detail="Add one above, then send it to an agent when it’s ready."
             />
           ) : null
         }

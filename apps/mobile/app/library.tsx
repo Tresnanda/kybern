@@ -237,7 +237,7 @@ export default function Library() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         // The rows pad 12 inside, so their text sits on the 24 pt page edge and a lifted row has room around it.
-        contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 40, maxWidth: 760, width: "100%", alignSelf: "center" }}
+        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 12, paddingBottom: 40, maxWidth: 760, width: "100%", alignSelf: "center" }}
         refreshControl={
           Platform.OS === "ios" ? <RefreshControl refreshing={refreshing} onRefresh={() => void reload()} tintColor={colors.ink} /> : undefined
         }
@@ -331,26 +331,32 @@ export default function Library() {
           )
         }
         ListEmptyComponent={
-          <Empty
-            icon={filter.query ? "magnifyingglass" : filter.archived ? "archivebox" : "text.bubble"}
-            title={show && !filter.query ? EMPTY_SHOWN[show] : project && !filter.query ? `No threads in ${project.name}` : empty.title}
-            detail={show && !filter.query ? "Threads show up here when that changes." : project && !filter.query ? "Choose another project or show all projects." : empty.detail}
-            action={
-              filter.agent || project || show ? (
-                <Button
-                  role="plain"
-                  size="medium"
-                  onPress={() => {
-                    setFilter((f) => ({ ...f, agent: null }));
-                    setShow(null);
-                    chooseProject("all");
-                  }}
-                >
-                  Clear filters
-                </Button>
-              ) : undefined
-            }
-          />
+          filter.query.trim() ? (
+            <Empty
+              icon="magnifyingglass"
+              title={`No results for “${filter.query.trim()}”`}
+              detail="Check the spelling or try another word."
+              action={{ title: "Clear search", onPress: () => setFilter((f) => ({ ...f, query: "" })) }}
+            />
+          ) : (
+            <Empty
+              icon={filter.archived ? "archivebox" : "text.bubble"}
+              title={show ? EMPTY_SHOWN[show] : project ? `No threads in ${project.name}` : empty.title}
+              detail={show ? "Threads show up here when that changes." : project ? "Choose another project, or show all of them." : empty.detail}
+              action={
+                filter.agent || project || show
+                  ? {
+                      title: "Clear filters",
+                      onPress: () => {
+                        setFilter((f) => ({ ...f, agent: null }));
+                        setShow(null);
+                        chooseProject("all");
+                      },
+                    }
+                  : undefined
+              }
+            />
+          )
         }
       />
     </PageChrome>

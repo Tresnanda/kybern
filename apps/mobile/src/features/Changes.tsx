@@ -273,8 +273,8 @@ export function Changes({ threadId }: { threadId: string }) {
             diff && (
               <Empty
                 icon="checkmark.seal"
-                title="Nothing to review."
-                detail="Changes made in this workspace will appear here."
+                title="No changes yet"
+                detail="Edits in this workspace show up here for review."
               />
             )
           )}

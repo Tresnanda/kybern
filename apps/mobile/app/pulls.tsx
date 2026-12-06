@@ -189,25 +189,16 @@ export default function PullRequestsScreen() {
           ) : query.trim() ? (
             <Empty
               icon="magnifyingglass"
-              title={`No pull requests match “${query.trim()}”`}
-              action={
-                <Button role="tinted" onPress={() => setQuery("")}>
-                  Clear search
-                </Button>
-              }
+              title={`No results for “${query.trim()}”`}
+              detail="Check the spelling or try another word."
+              action={{ title: "Clear search", onPress: () => setQuery("") }}
             />
           ) : (
             <Empty
               icon="arrow.triangle.pull"
               title={emptyPrTitle(filter)}
               detail={`Pull requests from ${project?.name ?? "your GitHub projects"} appear here.`}
-              action={
-                filter !== "all" ? (
-                  <Button role="tinted" onPress={() => setFilter("all")}>
-                    Show all pull requests
-                  </Button>
-                ) : undefined
-              }
+              action={filter !== "all" ? { title: "Show all", label: "Show all pull requests", onPress: () => setFilter("all") } : undefined}
             />
           )
         }

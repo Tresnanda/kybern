@@ -337,7 +337,7 @@ export function Terminal({ threadId, initialTerminalId, connectorLogin = false, 
           <View style={{ width: "100%", maxWidth: 480, alignSelf: "center" }}>
             <Empty
               icon="terminal"
-              title="Your shell, on hand."
+              title="No terminals open"
               detail={
                 clis.length
                   ? "Run commands or an agent CLI in this thread’s workspace."

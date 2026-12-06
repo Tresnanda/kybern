@@ -440,7 +440,7 @@ export default function TaskScreen() {
               icon="checklist"
               title="This task is gone"
               detail="It was deleted, or it belongs to another computer."
-              action={<Button onPress={() => router.back()}>Go back</Button>}
+              action={{ title: "Go back", onPress: () => router.back() }}
             />
           ) : (
             <T variant="caption" tone="secondary" style={{ paddingVertical: 24 }}>
