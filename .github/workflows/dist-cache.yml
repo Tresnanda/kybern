@@ -6,7 +6,7 @@
 # 14 days as the artifact `prebuilt-<target>` of this run. A tag's release
 # finds this workflow's run for the tagged commit (on main only), checks that
 # the archive was built for that commit, tag, version and dist version, and
-# publishes it instead of compiling for 9 to 17 minutes per target. Without
+# publishes it instead of compiling for 5 to 12 minutes per target. Without
 # one (a commit this workflow did not finish, an expired artifact) the release
 # builds that target itself.
 #
