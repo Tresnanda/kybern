@@ -474,60 +474,6 @@ async fn run_direct_ports() {
     dev.abort();
 }
 
-/// Kept ignored because it holds scratch nodes open for the external browser benchmark.
-#[test]
-#[ignore = "run with KYBERN_PORT_BENCHMARK_ROOT and a scratch Vite server"]
-fn port_forward_benchmark_fixture() {
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(4)
-        .thread_stack_size(crate::RUNTIME_THREAD_STACK)
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(async {
-            let root = std::path::PathBuf::from(std::env::var_os("KYBERN_PORT_BENCHMARK_ROOT").expect("scratch benchmark folder"));
-            let remote_port = std::env::var("KYBERN_PORT_BENCHMARK_PORT").unwrap_or_else(|_| "58173".into()).parse().unwrap();
-            let (a, b) = direct_pair().await;
-            let (client, _) = a.client(&Scope::ALL).await;
-            let started = std::time::Instant::now();
-            let direct = client
-                .call::<PortsForward>(PortsForwardParams {
-                    machine: b.id(),
-                    remote_port,
-                    local_port: None,
-                    https: false,
-                    origin: Default::default(),
-                })
-                .await
-                .unwrap();
-            let open_ms = started.elapsed().as_secs_f64() * 1000.0;
-            let mut old = b.state.network.presence();
-            old.features.retain(|f| f != features::PORTS_DIRECT_V1);
-            a.state.network.peers.set_presence(&b.id(), old);
-            let tunnel = client
-                .call::<PortsForward>(PortsForwardParams {
-                    machine: b.id(),
-                    remote_port,
-                    local_port: Some(0),
-                    https: false,
-                    origin: Default::default(),
-                })
-                .await
-                .unwrap();
-            let info =
-                serde_json::json!({ "direct": remote_port, "tcp": direct.local_port, "tunnel": tunnel.local_port, "open_ms": open_ms });
-            std::fs::write(root.join("forwards.json"), serde_json::to_vec_pretty(&info).unwrap()).unwrap();
-            println!("{info}");
-            for _ in 0..1200 {
-                if root.join("done").exists() {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_millis(500)).await;
-            }
-            panic!("benchmark did not signal completion within 10 minutes");
-        });
-}
-
 #[test]
 fn fast_mode_multiplexes_a_page_over_http2_and_keeps_websockets_and_events_working() {
     tokio::runtime::Builder::new_multi_thread()

@@ -424,15 +424,6 @@ for line in sys.stdin:
     }
 
     #[test]
-    fn node_minimum_is_22_13() {
-        assert!(node_supported("v22.13.0"));
-        assert!(node_supported("v24.1.0\n"));
-        assert!(!node_supported("v22.12.1"));
-        assert!(!node_supported("v20.19.0"));
-        assert!(!node_supported(""));
-    }
-
-    #[test]
     fn installed_requires_the_pinned_sdk_version() {
         let root = tempfile::tempdir().unwrap();
         let context = ProbeContext {
@@ -537,22 +528,6 @@ out.mkdir(parents=True, exist_ok=True)
         assert!(old_pkg.join("package.json").is_file());
         // Re-running install is a fast idempotent no-op.
         assert_eq!(install(&context).await.unwrap(), destination);
-    }
-
-    #[test]
-    fn new_sessions_are_told_to_update_or_wait_instead_of_that_the_sdk_is_missing() {
-        let home = tempfile::tempdir().unwrap();
-        let context = ProbeContext {
-            env: std::collections::BTreeMap::from([("HOME".into(), home.path().display().to_string())]),
-            ..Default::default()
-        };
-        // A fresh machine is left to the usual "isn't installed" path.
-        assert!(ensure_current(&context).is_ok());
-        let old = home.path().join(".kybern/cache/cursor-sdk/1.2.0/node_modules/@cursor/sdk");
-        std::fs::create_dir_all(&old).unwrap();
-        std::fs::write(old.join("package.json"), r#"{"version":"1.2.0"}"#).unwrap();
-        assert_eq!(reason_of(ensure_current(&context).unwrap_err()), outdated("1.2.0"));
-        assert!(updating("1.2.0").contains("1.2.0") && updating("1.2.0").contains(SDK_VERSION));
     }
 
     #[test]

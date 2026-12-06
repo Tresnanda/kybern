@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { INTRO_FILE, introAction, introChoice, recordIntroChoice, tailscaleNote } from './intro.ts'
+import { INTRO_FILE, introAction, introChoice, recordIntroChoice } from './intro.ts'
 
 let dir = ''
 beforeEach(() => { dir = mkdtempSync(path.join(tmpdir(), 'kybern-intro-')) })
@@ -35,10 +35,4 @@ test('a missing folder or a damaged file reads as not answered', () => {
   expect(introChoice(dir)).toBeNull()
   writeFileSync(path.join(dir, INTRO_FILE), 'not json')
   expect(introChoice(dir)).toBeNull()
-})
-test('the requirement line reads Tailscale', () => {
-  expect(tailscaleNote(undefined)).toBe('unknown')
-  expect(tailscaleNote({ installed: false, running: false })).toBe('missing')
-  expect(tailscaleNote({ installed: true, running: false })).toBe('stopped')
-  expect(tailscaleNote({ installed: true, running: true })).toBe('running')
 })

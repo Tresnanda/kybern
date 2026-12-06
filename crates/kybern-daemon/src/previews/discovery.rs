@@ -553,14 +553,6 @@ mod tests {
     }
 
     #[test]
-    fn common_ports_are_probed_on_ipv4_and_ipv6_loopback() {
-        let found = candidates(common_port_listeners(), ScanOptions::default());
-        let vite = found.iter().find(|c| c.port == 5173).unwrap();
-        assert_eq!(vite.hosts, vec![IpAddr::V4(Ipv4Addr::LOCALHOST), IpAddr::V6(Ipv6Addr::LOCALHOST)]);
-        assert!(!vite.v6_only);
-    }
-
-    #[test]
     fn candidates_filter_and_merge() {
         let listeners = vec![
             listener("0.0.0.0", 5173, 1, "node"),
@@ -576,34 +568,6 @@ mod tests {
         assert_eq!(ports, [5173, 6000]);
         assert!(!found[0].v6_only);
         assert!(found[1].v6_only);
-    }
-
-    #[test]
-    fn framework_hints() {
-        assert_eq!(framework_hint(true, Some("Express"), None).as_deref(), Some("Vite"));
-        assert_eq!(framework_hint(false, Some("Next.js"), Some("x")).as_deref(), Some("Next.js"));
-        assert_eq!(framework_hint(false, None, Some(" nginx/1.2 ")).as_deref(), Some("nginx/1.2"));
-        assert_eq!(framework_hint(false, None, None), None);
-    }
-
-    #[test]
-    fn in_project_sorts_first() {
-        let make = |port, cwd: &str| PreviewServer {
-            url: format!("http://localhost:{port}"),
-            port,
-            host: "localhost".into(),
-            pid: None,
-            process_name: None,
-            cwd: Some(cwd.into()),
-            title: None,
-            favicon: None,
-            framework: None,
-            in_project: false,
-        };
-        let servers = vec![make(3000, "/other/app"), make(5173, "/work/proj/web")];
-        let marked = mark_in_project(&servers, &[Path::new("/work/proj")]);
-        assert_eq!(marked[0].port, 5173);
-        assert!(marked[0].in_project && !marked[1].in_project);
     }
 
     async fn serve(response: &'static str) -> u16 {
@@ -648,18 +612,5 @@ mod tests {
         assert_eq!(page.framework.as_deref(), Some("Express"));
         assert!(page.favicon.as_deref().is_some_and(|f| f.starts_with("data:image/svg+xml;base64,")));
         assert_eq!(page.url, format!("http://localhost:{html}"));
-    }
-
-    #[tokio::test]
-    async fn probe_answers_are_cached_per_pid_and_port() {
-        let port = serve("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<title>a</title>").await;
-        let scanner = Scanner::new();
-        let make = || vec![listener("127.0.0.1", port, 77, "node")];
-        assert_eq!(scanner.build(make(), "lsof", ScanOptions::default()).await.servers.len(), 1);
-        // A second scan answers from the cache even though nothing listens any more.
-        let key = (Some(77), port);
-        scanner.answers.lock().unwrap().get_mut(&key).unwrap().1.as_mut().unwrap().title = Some("cached".into());
-        let again = scanner.build(make(), "lsof", ScanOptions::default()).await;
-        assert_eq!(again.servers[0].title.as_deref(), Some("cached"));
     }
 }

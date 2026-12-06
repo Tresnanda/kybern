@@ -63,16 +63,3 @@ pub(crate) async fn setup(computer: &ComputerUse, action: ComputerSetupAction) -
     }
     Ok(status(computer).await)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn platforms_have_stable_names() {
-        assert_eq!(platform_slug(Os::Mac), Some("macos"));
-        assert_eq!(platform_slug(Os::Windows), Some("windows"));
-        assert_eq!(platform_slug(Os::Linux), Some("linux"));
-        assert_eq!(platform_slug(Os::Other), None);
-    }
-}

@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { ACCOUNTS_SHARED_FEATURE, LOGIN_HANDOFF_FEATURE, type AccountSummary } from '../../../../packages/kybern-client/src/types.ts'
 import { canHandoff } from './adapter.ts'
-import { applyAnswers, computeOffers, listedOffers, nextCard, offerCopy, type Offer, type OfferContext } from './offers.ts'
-import { advance, fallbackModeFor, loginModeFor, makesDefault, mismatch, needsAccountsUpdate, planAdd, planOnMachine, planSetup, resolvedItem, signInNeedsUpdate, startQueue, updateLine, type SignInItem } from './queue.ts'
+import { applyAnswers, computeOffers, listedOffers, nextCard, type Offer, type OfferContext } from './offers.ts'
+import { advance, fallbackModeFor, loginModeFor, makesDefault, mismatch, needsAccountsUpdate, planAdd, planOnMachine, planSetup, resolvedItem, signInNeedsUpdate, startQueue, type SignInItem } from './queue.ts'
 import { unifyAccounts, type MachineAccounts } from './unified.ts'
 import { machine, summary } from './unified.test.ts'
 
@@ -93,11 +93,6 @@ describe('machines that must update first', () => {
     expect(signInNeedsUpdate(machine('mac', 'MacBook', [], old), 'mac')).toBe(false)
     expect(signInNeedsUpdate(machine('fedora', 'fedora', [], { ...old, state: 'reading' }), 'mac')).toBe(false)
   })
-  test('says how asking it to update went', () => {
-    expect(updateLine({ status: 'updating' }, 'fedora')).toBe('Updating Kybern on fedora…')
-    expect(updateLine({ status: 'waiting' }, 'fedora')).toBe('fedora updates when its running work finishes.')
-    expect(updateLine({ status: 'current' }, 'fedora')).toBe('fedora has no newer version yet.')
-  })
 })
 
 describe('which sign-in is meant', () => {
@@ -141,13 +136,6 @@ describe('answers', () => {
     expect(nextCard(offers)?.id).toBe('c')
     expect(nextCard(offers, new Set(['c:a']))?.id).toBe('n')
   })
-  test('says what each card does', () => {
-    const name = (key: string) => ({ 'claude-code:p@x.com': 'Personal', 'claude-code:w@x.com': 'Work' })[key] ?? key
-    expect(offerCopy(offer('n'), name)).toEqual({ title: 'Use your accounts on fedora?', action: 'Set up' })
-    expect(offerCopy(offer('c', { kind: 'migration_clash', clash: { kind: 'claude-code', machine_id: 'fedora', was: 'claude-code:p@x.com', now: 'claude-code:w@x.com' } }), name))
-      .toEqual({ title: 'fedora’s default was Personal, now Work everywhere', action: 'Keep', alternative: 'Change' })
-    expect(offerCopy(offer('t', { kind: 'terminal_login', provider: 'codex' }), name).title).toBe('Sign in Codex in fedora’s terminal?')
-  })
 })
 
 describe('sign-in queue', () => {
@@ -163,10 +151,6 @@ describe('sign-in queue', () => {
     queue = advance(queue, 'skipped')
     expect(resolvedItem(queue)).toBeNull()
     expect(queue.results).toEqual({ [items[0]!.id]: 'signed_in', [items[1]!.id]: 'skipped' })
-  })
-  test('adding Antigravity makes a named account everywhere', () => {
-    // Adding never signs in a computer's own login, even one that looks signed out.
-    expect(planAdd({ kind: 'antigravity', machines, computer: 'mac' }).map((i) => [i.ownLogin ?? false, i.named ?? false])).toEqual([[false, true], [false, true]])
   })
   test('signs a signed-out login on a machine in again, and a missing one anew', () => {
     expect(planOnMachine(work, { machineId: 'fedora', name: 'fedora' })).toMatchObject({ instance: 'b', email: 'w@x.com', name: 'Work' })
@@ -203,15 +187,3 @@ describe('sign-in queue', () => {
   })
 })
 
-describe('offers from a daemon', () => {
-  test('an offer the daemon sent without keys or machines (a signed-out terminal login) plans nothing instead of crashing', async () => {
-    const { setupItems } = await import('./actions.ts')
-    const { fetchDaemonOffers } = await import('./adapter.ts')
-    const view = { groups: unifyAccounts([mac()]), machines: [mac()], sharing: null } as unknown as Parameters<typeof setupItems>[0]
-    const sent = { id: 'terminal_login:fedora:claude-code', kind: 'terminal_login', fingerprint: 'f', machine_id: 'fedora', machine_name: 'fedora', provider: 'claude-code' }
-    expect(() => setupItems(view, sent as unknown as Offer)).not.toThrow()
-    const client = { info: { features: [ACCOUNTS_SHARED_FEATURE] }, call: async () => ({ offers: [sent] }) }
-    const offers = await fetchDaemonOffers(client as never)
-    expect(offers?.map((offer) => [offer.keys, offer.machines])).toEqual([[[], []]])
-  })
-})

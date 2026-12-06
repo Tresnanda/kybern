@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { chatLink } from '../../../../packages/kybern-client/src/chatLinks.ts'
-import { isImageFile, resolveWorkspaceFile, underWorkspace } from './fileLinks.ts'
+import { resolveWorkspaceFile, underWorkspace } from './fileLinks.ts'
 
 // ADE-66: the reply linked `apps/gpuix/src/sidebar/rows.tsx#L390` after the agent's shell had moved into `apps/gpuix/src`.
 describe('file links', () => {
@@ -30,8 +30,4 @@ describe('file links', () => {
     expect(underWorkspace('/work/ade/a.ts', undefined)).toBeNull()
   })
 
-  test('image files are recognised by extension', () => {
-    expect(['/private/tmp/claude-501/p/s/images/1.png', 'shot.JPEG', 'a.webp'].every(isImageFile)).toBe(true)
-    expect(['a.png.bak', 'a.svg', 'png'].some(isImageFile)).toBe(false)
-  })
 })

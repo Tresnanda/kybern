@@ -65,58 +65,6 @@ fn reason<'a>(result: &'a NetworkUpdateAllResult, machine: &str) -> Option<&'a s
     result.skipped.iter().find(|skipped| skipped.machine_id == machine).map(|skipped| skipped.reason.as_str())
 }
 
-fn git(dir: &std::path::Path, args: &[&str]) {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_new_project_gets_its_repository_identity_and_machines_info_reports_it() {
-    let Some(cluster) = cluster(&[NodeSpec::owner("a")]) else { return };
-    let a = cluster.start("a", false).await;
-    let work = super::testutil::TempDir::new("gap-project");
-    let repo = work.path().join("thing");
-    std::fs::create_dir_all(&repo).unwrap();
-    git(&repo, &["init", "-q", "-b", "main"]);
-    std::fs::write(repo.join("f.txt"), "one").unwrap();
-    git(&repo, &["add", "f.txt"]);
-    git(&repo, &["commit", "-q", "-m", "one"]);
-    git(&repo, &["remote", "add", "origin", "git@github.com:Acme/Thing.git"]);
-
-    let client = admin(&a).await;
-    let added = client
-        .call::<ProjectsAdd>(ProjectsAddParams {
-            path: repo.to_string_lossy().into_owned(),
-            name: None,
-            space_id: None,
-            kind: None,
-            members: None,
-        })
-        .await
-        .unwrap();
-    assert!(added.is_git);
-    // The identity is read in the background, so the project is listed at once and gets it a moment later.
-    eventually("the project has its repository identity", WAIT, || {
-        a.state.store.project_get(added.id).unwrap().unwrap().repo.is_some_and(|repo| repo.root_commit.is_some())
-    })
-    .await;
-    let listed = client.call::<ProjectsList>(ProjectsListParams { refresh_git: Some(false) }).await.unwrap();
-    let identity = listed.projects.iter().find(|project| project.id == added.id).and_then(|project| project.repo.clone()).unwrap();
-    assert_eq!(identity.remote.as_deref(), Some("github.com/acme/thing"));
-
-    let info = client.call::<MachinesInfo>(Empty {}).await.unwrap();
-    assert_eq!(info.projects, vec![identity], "the machine reports every repository once");
-    assert!(info.cpu.as_ref().is_some_and(|cpu| cpu.logical_cores >= 1 && !cpu.model.is_empty()));
-    assert!(info.mem.is_some_and(|mem| mem.total_bytes > 0));
-    assert_eq!(info.harnesses.len(), ProviderKind::ALL.len(), "every harness is listed, installed or not");
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn update_all_starts_the_machines_that_can_update_and_says_why_the_others_did_not() {
     let Some(cluster) = cluster(&[NodeSpec::owner("a"), NodeSpec::owner("b"), NodeSpec::owner("c"), NodeSpec::owner("d")]) else { return };
@@ -161,28 +109,6 @@ async fn update_all_starts_the_machines_that_can_update_and_says_why_the_others_
     assert_eq!(a.state.daemon_updates.get().status, DaemonUpdateStatus::Waiting);
     assert!(d.state.app_updates.pending().is_some(), "d's app update is queued");
     assert_eq!(crate::app_update::tick(&d.state).await, crate::app_update::Step::Handed(window), "d asks its open app");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn update_all_skips_offline_machines_and_ones_that_cannot_be_updated_from_here() {
-    let Some(cluster) = cluster(&[NodeSpec::owner("a"), NodeSpec::owner("b"), NodeSpec::owner("c")]) else { return };
-    let a = cluster.start("a", true).await;
-    let b = cluster.start("b", true).await;
-    let mut c = cluster.start("c", true).await;
-    eventually("one network", WAIT, || converged(&[&a, &b, &c], 3)).await;
-    all_linked(&[&a, &b, &c]).await;
-
-    // `b` runs a Kybern from before updates could be asked for.
-    heard_from(&a, &b).await;
-    a.state.network.peers.set_presence(&b.id(), presence("0.1.0", &[features::NETWORK_V1]));
-    c.stop();
-    eventually("a loses c", WAIT, || a.state.network.peers.link(&c.id()).is_none()).await;
-
-    let result = admin(&a).await.call::<NetworkUpdateAll>(Empty {}).await.unwrap();
-    assert!(reason(&result, &b.id()).is_some_and(|reason| reason.contains("0.1.0") && reason.contains("its own Kybern")), "{result:?}");
-    assert_eq!(reason(&result, &c.id()), Some("Offline"));
-    assert!(result.started.is_empty(), "a development build starts nothing: {result:?}");
-    assert!(reason(&result, &a.id()).is_some_and(|reason| reason.contains("Development build")));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

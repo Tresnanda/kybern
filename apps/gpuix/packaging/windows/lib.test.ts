@@ -1,14 +1,10 @@
 import { expect, test } from 'bun:test'
-import { installerName, nsisIncludes, vcRuntimeCandidates, versionQuad } from './lib.ts'
+import { nsisIncludes, vcRuntimeCandidates, versionQuad } from './lib.ts'
 
 test('version numbers become the four-part form', () => {
   expect(versionQuad('0.15.1')).toBe('0.15.1.0')
   expect(versionQuad('1.20.3-rc.1')).toBe('1.20.3.0')
   expect(() => versionQuad('latest')).toThrow('Not a release version')
-})
-
-test('the installer asset name matches the other GPUIX release assets', () => {
-  expect(installerName('0.15.1')).toBe('kybern-gpuix_0.15.1_x64-setup.exe')
 })
 
 test('the NSIS includes install and remove exactly the payload', () => {

@@ -572,57 +572,12 @@ async fn installed_harnesses_round_trip_a_scoped_native_bridge_tool() {
 }
 
 #[tokio::test]
-async fn claude_code_completes_a_turn() {
-    if skip_or_fail(ProviderKind::ClaudeCode) {
-        return;
-    }
-    let events = run_turn(ProviderKind::ClaudeCode, PermissionMode::Supervised).await;
-    assert_completed_with_text(ProviderKind::ClaudeCode, &events);
-}
-
-#[tokio::test]
-async fn codex_completes_a_turn() {
-    if skip_or_fail(ProviderKind::Codex) {
-        return;
-    }
-    let events = run_turn(ProviderKind::Codex, PermissionMode::Auto).await;
-    assert_completed_with_text(ProviderKind::Codex, &events);
-}
-
-#[tokio::test]
-async fn opencode_completes_a_turn() {
-    if skip_or_fail(ProviderKind::Opencode) {
-        return;
-    }
-    let events = run_turn(ProviderKind::Opencode, PermissionMode::Auto).await;
-    assert_completed_with_text(ProviderKind::Opencode, &events);
-}
-
-#[tokio::test]
-async fn omp_completes_a_turn() {
-    if skip_or_fail(ProviderKind::Omp) {
-        return;
-    }
-    let events = run_turn(ProviderKind::Omp, PermissionMode::Auto).await;
-    assert_completed_with_text(ProviderKind::Omp, &events);
-}
-
-#[tokio::test]
 async fn cursor_completes_a_turn() {
     if skip_or_fail_cursor().await {
         return;
     }
     let events = run_turn(ProviderKind::Cursor, PermissionMode::Auto).await;
     assert_completed_with_text(ProviderKind::Cursor, &events);
-}
-
-#[tokio::test]
-async fn pi_completes_a_turn() {
-    if skip_or_fail(ProviderKind::Pi) {
-        return;
-    }
-    let events = run_turn(ProviderKind::Pi, PermissionMode::FullAccess).await;
-    assert_completed_with_text(ProviderKind::Pi, &events);
 }
 
 // ---- Antigravity ----

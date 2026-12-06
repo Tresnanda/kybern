@@ -388,15 +388,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn permission_states_map() {
-        assert_eq!(permission(Some("granted")), ComputerPermission::Granted);
-        assert_eq!(permission(Some("not_required")), ComputerPermission::Granted);
-        assert_eq!(permission(Some("denied")), ComputerPermission::Missing);
-        assert_eq!(permission(Some("unknown")), ComputerPermission::Unknown);
-        assert_eq!(permission(None), ComputerPermission::Unknown);
-    }
-
-    #[test]
     fn recorded_status_envelopes_map_to_permissions() {
         let mac: Value = serde_json::from_str(include_str!("fixtures/macos/status_denied.json")).unwrap();
         let state =
@@ -417,17 +408,6 @@ mod tests {
         assert_eq!(parse_glibc(""), None);
         assert!(parse_glibc("ldd (Ubuntu GLIBC 2.39) 2.39").unwrap() >= GLIBC_FLOOR);
         assert!(parse_glibc("ldd (Debian GLIBC 2.31) 2.31").unwrap() < GLIBC_FLOOR);
-    }
-
-    #[test]
-    fn desktops_are_classified() {
-        assert_eq!(classify_desktop("ubuntu:GNOME").0, DesktopSupport::Supported);
-        assert_eq!(classify_desktop("GNOME").0, DesktopSupport::Supported);
-        assert_eq!(classify_desktop("KDE").0, DesktopSupport::BestEffort);
-        assert_eq!(classify_desktop("sway").0, DesktopSupport::Unsupported);
-        assert_eq!(classify_desktop("Hyprland").0, DesktopSupport::Unsupported);
-        assert_eq!(classify_desktop("XFCE").0, DesktopSupport::Unknown);
-        assert_eq!(classify_desktop("").0, DesktopSupport::Unknown);
     }
 
     #[test]

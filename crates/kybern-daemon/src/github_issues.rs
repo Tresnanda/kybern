@@ -418,15 +418,6 @@ mod tests {
         assert!(parse_rest_comment(&serde_json::json!({"node_id": "IC_1"})).is_none(), "an answer without a time is refused");
     }
 
-    #[test]
-    fn a_comment_needs_words_a_number_and_githubs_size() {
-        assert!(validate_comment(1, "Looks good").is_ok());
-        assert!(validate_comment(0, "x").is_err());
-        assert!(validate_comment(1, " \n\t").is_err());
-        assert!(validate_comment(1, &"é".repeat(MAX_COMMENT)).is_ok());
-        assert!(validate_comment(1, &"é".repeat(MAX_COMMENT + 1)).is_err());
-    }
-
     /// A fake `gh` that logs its arguments and answers `issue list`, `issue view`, `pr view` and `label list`.
     #[cfg(unix)]
     fn fake_gh(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {

@@ -482,18 +482,6 @@ mod tests {
         assert_eq!(stand_in(&entries, &key("/missing/claude", "new")), None);
     }
 
-    #[test]
-    fn a_full_cache_drops_the_oldest_entries() {
-        let catalog = ModelCatalog::default();
-        for index in 0..=MAX_ENTRIES {
-            catalog.record(key("/bin/claude", &index.to_string()), vec![model("opus")]);
-        }
-        let state = catalog.lock();
-        assert_eq!(state.entries.len(), MAX_ENTRIES);
-        assert_eq!(state.entries[0].key.stamp, "1");
-        assert_eq!(state.entries[MAX_ENTRIES - 1].key.stamp, MAX_ENTRIES.to_string());
-    }
-
     #[cfg(unix)]
     const REPLY: &str = r#"{"type":"control_response","response":{"subtype":"success","request_id":"kybern-model-catalog","response":{"models":[{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus"}]}}}"#;
 

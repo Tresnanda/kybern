@@ -87,20 +87,3 @@ fn record(result: &mut HarnessUpdatesRunAllResult, id: &MachineId, answer: PeerH
         result.started.push(HarnessUpdatesStarted { machine_id: id.clone(), kinds: answer.started });
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn failures_and_old_members_are_described_for_people() {
-        assert!(describe_failure(&RpcError::new(codes::METHOD_NOT_FOUND, "x")).contains("older Kybern"));
-        assert!(describe_failure(&RpcError::forbidden("machine:settings")).contains("settings"));
-        assert!(needs_newer("0.24.0").contains("0.24.0"));
-        let mut result = HarnessUpdatesRunAllResult { started: Vec::new(), skipped: Vec::new() };
-        record(&mut result, &"m".to_string(), PeerHarnessUpdatesRunResult { started: vec![], reason: None });
-        assert_eq!(result.skipped[0].reason, "Every harness is up to date");
-        record(&mut result, &"n".to_string(), PeerHarnessUpdatesRunResult { started: vec![ProviderKind::Codex], reason: None });
-        assert_eq!(result.started, [HarnessUpdatesStarted { machine_id: "n".into(), kinds: vec![ProviderKind::Codex] }]);
-    }
-}

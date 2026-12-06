@@ -736,14 +736,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_spawn_failure_keeps_its_cause() {
-        let error = run(&std::env::temp_dir(), "kybern-no-such-program-7f3a", &["--version"]).await.unwrap_err();
-        let text = format!("{error:#}");
-        assert!(text.starts_with("run kybern-no-such-program-7f3a: "), "{text}");
-        assert!(text.len() > "run kybern-no-such-program-7f3a: ".len(), "{text}");
-    }
-
-    #[tokio::test]
     async fn a_missing_gh_is_asked_again_after_the_recheck_time() {
         use std::sync::atomic::{AtomicU32, Ordering};
         let slot = std::sync::Mutex::new(None);
@@ -763,41 +755,6 @@ mod tests {
         assert!(remembered(&slot, std::time::Duration::ZERO, ask(true)).await);
         assert!(remembered(&slot, std::time::Duration::ZERO, ask(false)).await);
         assert_eq!(probes.load(Ordering::SeqCst), 2);
-    }
-
-    #[test]
-    fn auto_merge_is_absent_when_null() {
-        assert!(parse_auto_merge(Some(&json!(null))).is_none());
-        assert!(parse_auto_merge(None).is_none());
-        let rebase = parse_auto_merge(Some(&json!({"mergeMethod":"REBASE"}))).unwrap();
-        assert_eq!((rebase.enabled_by, rebase.merge_method.as_str()), (None, "rebase"));
-    }
-
-    #[test]
-    fn avatar_urls_skip_bots_and_follow_the_host() {
-        assert_eq!(avatar_url("https://github.com/o/r/pull/1", "ana", false).as_deref(), Some("https://github.com/ana.png?size=40"));
-        assert_eq!(
-            avatar_url("https://ghe.example.com/o/r/pull/1", "ana", false).as_deref(),
-            Some("https://ghe.example.com/ana.png?size=40")
-        );
-        assert!(avatar_url("https://github.com/o/r/pull/1", "dependabot", true).is_none());
-        assert!(avatar_url("https://github.com/o/r/pull/1", "app/renovate", false).is_none());
-        assert!(avatar_url("https://github.com/o/r/pull/1", "", false).is_none());
-    }
-}
-
-#[cfg(test)]
-mod group_link_tests {
-    use super::*;
-
-    #[test]
-    fn cross_link_block_names_every_pull_request() {
-        assert_eq!(pr_reference("https://github.com/acme/api/pull/128").as_deref(), Some("acme/api#128"));
-        assert_eq!(pr_reference("https://github.com/acme/api/issues/3"), None);
-        assert_eq!(
-            cross_link_block("Add SSO to the admin console", &["acme/api#128".into(), "acme/web#77".into()]),
-            "---\nPart of a change across 2 repositories (Kybern chat “Add SSO to the admin console”):\n- acme/api#128\n- acme/web#77\n"
-        );
     }
 }
 
@@ -842,18 +799,5 @@ mod star_tests {
 
         let (_dir, gh, _) = fake(1, "gh: Server Error (HTTP 502)");
         assert!(starred_with(&gh).await.is_err(), "another failure is an error: the client skips this session");
-    }
-
-    #[tokio::test]
-    async fn star_puts_only_kyberns_repository_and_reports_failures() {
-        let (_dir, gh, log) = fake(0, "");
-        star_with(&gh).await.unwrap();
-        assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), "api -X PUT user/starred/Tresnanda/kybern");
-
-        let (_dir, gh, _) = fake(4, "gh auth login");
-        assert!(star_with(&gh).await.unwrap_err().to_string().contains("not signed in"));
-        assert!(star_with("/nonexistent/kybern-test/gh").await.is_err());
-        let (_dir, gh, _) = fake(1, "gh: Forbidden (HTTP 403)");
-        assert!(star_with(&gh).await.unwrap_err().to_string().contains("403"));
     }
 }

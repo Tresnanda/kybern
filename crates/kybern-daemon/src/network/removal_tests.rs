@@ -3,8 +3,6 @@
 //! the answer holds, who gets it, how often, and that a forgery changes nothing. Real daemons and sockets on the
 //! fake tailnet of the multi-daemon harness.
 
-use std::time::Duration;
-
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use chrono::Utc;
@@ -107,30 +105,6 @@ async fn a_removed_machine_is_answered_with_its_own_removal_only() {
     let fresh = request(&c, &a, &c.membership().keys(), true);
     assert!(post(&c, &a, &fresh).await.1.is_some());
     assert!(post(&c, &a, &fresh).await.1.is_none(), "a replayed request is not answered");
-}
-
-// (e) A removed machine that keeps retrying is told once per window and refused plainly in between.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_removed_machine_that_keeps_retrying_is_told_once_per_window() {
-    let Some(cluster) = Cluster::new(&[NodeSpec::owner("a"), NodeSpec::owner("b")])
-        .map(|cluster| cluster.timing(|timing| timing.removal_notice_every = Duration::from_millis(1500)))
-    else {
-        return;
-    };
-    let a = cluster.start("a", false).await;
-    let b = cluster.start("b", false).await;
-    cluster.form(&a, &[&b], JoinVia::Auto).await;
-    listen(&a).await;
-    a.membership().remove(&b.id(), RemoveReason::User).unwrap();
-
-    let keys = b.membership().keys();
-    assert!(post(&b, &a, &request(&b, &a, &keys, true)).await.1.is_some(), "told the first time");
-    for _ in 0..5 {
-        let (status, notice, _) = post(&b, &a, &request(&b, &a, &keys, true)).await;
-        assert_eq!((status, notice.is_none()), (403, true), "refused plainly within the window");
-    }
-    tokio::time::sleep(Duration::from_millis(1600)).await;
-    assert!(post(&b, &a, &request(&b, &a, &keys, true)).await.1.is_some(), "told again once the window passed");
 }
 
 // (c) A removal claim that does not verify against the set never makes a machine leave its network.

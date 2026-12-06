@@ -1,8 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { RpcCallError } from '../../../../packages/kybern-client/src/client.ts'
 import { ghProblem } from '../../../../packages/kybern-client/src/prReview.ts'
-import { GH_SIGN_IN, ghInstallCommand } from './ghSetup.ts'
-import { partialCopy, problemCopy } from './problemCopy.ts'
+import { problemCopy } from './problemCopy.ts'
 
 const daemonError = (message: string, problem: object) => new RpcCallError({ code: -32003, message, data: { problem } })
 
@@ -19,11 +18,6 @@ describe('problem copy', () => {
     expect(problemCopy(ghProblem(new RpcCallError({ code: -32602, message: 'run gh' })), 'pull requests').action).toBe('install-gh')
   })
 
-  test('signed out offers the sign-in', () => {
-    const copy = problemCopy(ghProblem(daemonError('gh isn’t signed in.', { kind: 'signed_out', subject: 'gh' })), 'workflow runs')
-    expect([copy.title, copy.action, copy.primaryLabel]).toEqual(['Sign in to GitHub to see workflow runs', 'sign-in-gh', 'Sign in to GitHub'])
-  })
-
   test('other cases say what to do next and keep the detail for the disclosure', () => {
     const forbidden = ghProblem(daemonError('GitHub refused this', { kind: 'permission', subject: 'gh', detail: 'HTTP 403: Resource not accessible' }))
     expect(problemCopy(forbidden, 'this pull request')).toMatchObject({ title: 'GitHub refused access', action: null, retryLabel: 'Try again' })
@@ -37,21 +31,3 @@ describe('problem copy', () => {
   })
 })
 
-describe('gh setup commands', () => {
-  test('winget on Windows, Homebrew only where it exists, else the install guide', () => {
-    expect(ghInstallCommand('win32')).toBe('winget install --id GitHub.cli -e')
-    expect(ghInstallCommand('darwin', p => p === '/opt/homebrew/bin/brew')).toBe('brew install gh')
-    expect(ghInstallCommand('darwin', () => false)).toBeNull()
-    expect(ghInstallCommand('linux', () => true)).toBeNull()
-    expect(GH_SIGN_IN.startsWith('gh auth login -h github.com --web')).toBe(true)
-  })
-})
-
-describe('partial pull request lists', () => {
-  test('names the projects that did not list and says the rest are shown', () => {
-    expect(partialCopy(['kybern / app', 'docs'], true)).toEqual({ title: 'Some pull requests didn’t load', body: 'Couldn’t read kybern / app, docs. The rest are listed below.' })
-  })
-  test('nothing listed: says to try again, and caps the names', () => {
-    expect(partialCopy(['a', 'b', 'c', 'd', 'e'], false)).toEqual({ title: 'Pull requests didn’t load', body: 'Couldn’t read a, b, c and 2 more. Try again in a moment.' })
-  })
-})

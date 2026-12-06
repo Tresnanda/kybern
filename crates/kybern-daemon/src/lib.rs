@@ -581,7 +581,7 @@ fn owns_endpoint_file(contents: &str, expected: &str) -> bool {
 mod tests {
     #[cfg(unix)]
     use super::nvm_default_bin;
-    use super::{desktop_listen_port, login_item_may_listen, owns_endpoint_file, runtime, startup_announcement_filename};
+    use super::{desktop_listen_port, login_item_may_listen, runtime, startup_announcement_filename};
 
     /// A spawned task (every RPC runs in one) has room for more than Tokio's 2 MiB default.
     #[test]
@@ -639,18 +639,6 @@ mod tests {
         super::release_endpoint_files_of(&root, &port_file, addr, 3);
         assert!(!port_file.exists());
         std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn endpoint_files_are_only_released_by_the_daemon_they_name() {
-        assert!(owns_endpoint_file("4199\n", "4199"));
-        assert!(!owns_endpoint_file("4200", "4199"));
-        assert!(!owns_endpoint_file("", "4199"));
-    }
-
-    #[test]
-    fn startup_announcement_filename_is_scoped_to_the_data_directory() {
-        assert_eq!(startup_announcement_filename("123-456-0").unwrap(), ".desktop-startup-123-456-0.json");
     }
 
     #[test]

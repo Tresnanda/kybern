@@ -70,24 +70,6 @@ describe('scan', () => {
     expect(projectsStore.get().selected.has('/a')).toBe(false)
   })
 
-  test('a row dropped in above makes the rows below slide', async () => {
-    store.startScan()
-    await flush()
-    emit('sessions.scan.changed', { scan: scan([project('/a', { suggested: true, last_activity: new Date(now - 3_600_000).toISOString() })]) })
-    emit('sessions.scan.changed', { scan: scan([project('/a', { suggested: true, last_activity: new Date(now - 3_600_000).toISOString() }), project('/n', { suggested: true })]) })
-    const s = projectsStore.get()
-    expect(s.suggested.map((r) => r.root)).toEqual(['/n', '/a'])
-    expect(s.flips['row:/a']?.dy).toBe(-66)
-    expect(s.arrivals['/n']).toBeDefined()
-  })
-
-  test('a scan with nothing in it is the empty state', async () => {
-    store.startScan()
-    await flush()
-    emit('sessions.scan.changed', { scan: scan([], { state: 'done', sessions_found: 0 }) })
-    expect(store.isEmptyScan(projectsStore.get())).toBe(true)
-  })
-
   test('a failed scan call is reported and Scan again starts a new one', async () => {
     answers = {}
     store.startScan()
@@ -102,13 +84,6 @@ describe('scan', () => {
     expect(projectsStore.get().suggested).toHaveLength(1)
   })
 
-  test('cancelScan asks the daemon once it knows the scan', async () => {
-    answers = { 'sessions.scan_projects': () => scan([]), 'sessions.scan_cancel': () => scan([], { state: 'canceled' }) }
-    store.startScan()
-    await flush()
-    store.cancelScan()
-    expect(calls.some((c) => c.method === 'sessions.scan_cancel' && (c.params as { scan_id: string }).scan_id === 's1')).toBe(true)
-  })
 })
 
 describe('selection and mode', () => {

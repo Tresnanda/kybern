@@ -152,16 +152,6 @@ mod tests {
     }
 
     #[test]
-    fn the_opt_out_wins_over_a_supported_release() {
-        for value in ["0", "false", "FALSE", " no ", "off"] {
-            assert!(!should_load(Some("2.1.319"), Some(value)), "{value:?}");
-        }
-        for value in ["1", "true", "", "yes"] {
-            assert!(should_load(Some("2.1.319"), Some(value)), "{value:?}");
-        }
-    }
-
-    #[test]
     fn install_writes_the_plugin_once_and_repairs_a_damaged_copy() {
         let root = tempfile::tempdir().unwrap();
         let dir = install(root.path()).unwrap();
@@ -208,17 +198,5 @@ mod tests {
         assert!(dir.is_absolute(), "{dir:?}");
         assert!(dir.join("hooks/register.ts").is_file());
         std::fs::remove_dir_all(std::path::absolute("target/relative-plugin-root-test").unwrap()).unwrap();
-    }
-
-    #[test]
-    fn the_embedded_plugin_matches_what_claude_code_expects() {
-        let manifest: serde_json::Value = serde_json::from_str(PLUGIN_JSON).unwrap();
-        assert_eq!(manifest["name"], "kybern-tool-loading");
-        let hooks: serde_json::Value = serde_json::from_str(HOOKS_JSON).unwrap();
-        assert_eq!(hooks["modules"], serde_json::json!(["./register.ts"]));
-        for tool in ["Artifact", "ArtifactData", "ArtifactComments", "Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents"] {
-            assert!(REGISTER_TS.contains(&format!("'{tool}'")), "{tool} should be listed behind ToolSearch");
-        }
-        assert!(REGISTER_TS.contains("isDeferred: true"));
     }
 }

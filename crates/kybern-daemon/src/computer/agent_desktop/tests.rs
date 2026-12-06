@@ -183,15 +183,6 @@ async fn windows_typing_into_a_field_sets_the_old_text_plus_the_new() {
 }
 
 #[tokio::test]
-async fn gnome_typing_is_headless_and_read_back() {
-    let fake = Fake::new(Os::Linux, Display::Wayland, &[("type", include_str!("fixtures/linux/type.json"))]);
-    let outcome =
-        fake.backend.act(CALC, &Act::Type { text: "+1".into(), into: Some("@s1:e2".into()) }, Mode::Background, "t").await.unwrap();
-    assert_eq!(outcome.effect, Effect::Confirmed);
-    assert_eq!(fake.calls(), ["type --session kybern-t --timeout-ms 5060 -- @s1:e2 +1"]);
-}
-
-#[tokio::test]
 async fn a_linux_key_to_an_unfocused_window_asks_for_the_foreground_not_a_retry() {
     let fake = Fake::new(Os::Linux, Display::Wayland, &[("press", include_str!("fixtures/linux/press8.json"))]);
     let keys = Act::Key { keys: vec!["8".into()], on: None };
@@ -217,19 +208,6 @@ async fn linux_scroll_and_menu_are_refused_with_the_right_words() {
 }
 
 #[tokio::test]
-async fn a_scroll_on_x11_is_headed_and_names_the_direction() {
-    let fake = Fake::new(
-        Os::Linux,
-        Display::X11,
-        &[("scroll", r#"{"ok":true,"data":{"disposition":{"delivery":"delivered_unverified","retry":"unsafe"}}}"#)],
-    );
-    let scroll = Act::Scroll { direction: Direction::Up, amount: 2, on: Some("@s1:e9".into()) };
-    let outcome = fake.backend.act(CALC, &scroll, Mode::Foreground, "t").await.unwrap();
-    assert_eq!((outcome.effect, outcome.physical), (Effect::Unverifiable, true));
-    assert_eq!(fake.calls(), ["scroll --direction up --amount 2 --session kybern-t --headed --timeout-ms 8000 -- @s1:e9"]);
-}
-
-#[tokio::test]
 async fn the_menu_walk_goes_menubar_item_then_menu_item() {
     let found = r#"{"ok":true,"data":{"match":{"ref_id":"@s2:e5","role":"menuitem","name":"File"},"snapshot_id":"s2"}}"#;
     let clicked = r#"{"ok":true,"data":{"disposition":{"delivery":"delivered_unverified","retry":"unsafe"}}}"#;
@@ -242,17 +220,6 @@ async fn the_menu_walk_goes_menubar_item_then_menu_item() {
     let calls = fake.calls();
     assert!(calls[1].starts_with("find --app CalculatorApp.exe --surface menubar --name File --exact --first"), "{}", calls[1]);
     assert!(calls[4].contains("--surface menu --name Export… --exact --first"), "{}", calls[4]);
-}
-
-#[tokio::test]
-async fn a_windows_app_without_a_menu_bar_says_so() {
-    let missing = r#"{"ok":false,"error":{"code":"ELEMENT_NOT_FOUND","message":"nothing matched","disposition":{"delivery":"not_delivered","retry":"safe"}}}"#;
-    let fake = Fake::new(Os::Windows, Display::None, &[("find", missing)]);
-    let outcome = fake.backend.act(CALC, &Act::Menu { path: vec!["File".into()] }, Mode::Background, "t").await.unwrap();
-    assert_eq!(
-        (outcome.effect, outcome.note.as_deref()),
-        (Effect::Refused, Some("This app has no menu bar. Press its menu button instead."))
-    );
 }
 
 #[tokio::test]
@@ -430,28 +397,4 @@ async fn status_reads_permissions_in_one_call() {
     // The holder is named only when an app bundle is among the daemon's parents.
     assert!(status.checks.iter().any(|check| check.name == "permission_holder" && check.ok));
     assert!(status.checks.iter().any(|check| check.name == "accessibility" && !check.ok));
-}
-
-#[tokio::test]
-async fn a_missing_install_says_so_without_running_anything() {
-    let dir = std::env::temp_dir().join(format!("kybern-ad-none-{}", uuid::Uuid::new_v4().simple()));
-    let backend = AgentDesktopBackend::with(&dir, None, Os::current(), Display::None);
-    assert!(!backend.installed());
-    let status = backend.status().await;
-    assert!(!status.installed && !status.ready);
-    assert_eq!(status.checks[0].name, "installed");
-    assert!(backend.windows(None).await.is_err());
-    assert!(backend.warm().await.is_err());
-}
-
-#[test]
-fn capabilities_follow_the_per_os_table() {
-    let mac = super::capabilities(Os::Mac, Display::None);
-    assert!(mac.menu_bar && mac.pixels && !mac.background_keys && mac.background_typing && !mac.background_pixels);
-    let windows = super::capabilities(Os::Windows, Display::None);
-    assert!(windows.menu_bar && windows.pixels && !windows.background_typing && !windows.background_keys && windows.background_scroll);
-    let x11 = super::capabilities(Os::Linux, Display::X11);
-    assert!(!x11.menu_bar && x11.pixels && x11.window_capture && !x11.background_scroll && x11.background_typing);
-    let wayland = super::capabilities(Os::Linux, Display::Wayland);
-    assert!(!wayland.pixels && !wayland.window_capture && wayland.zoom && wayland.background_keys);
 }

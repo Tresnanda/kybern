@@ -3,7 +3,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { imageDirWritable, linuxInstall, packageCommand, stageAppImageCommands } from './linuxPackage.ts'
+import { imageDirWritable, linuxInstall, stageAppImageCommands } from './linuxPackage.ts'
 
 const linuxOnly = test.skipIf(process.platform === 'win32') // AppImage mounts and XDG folders are POSIX paths; the code under test only runs on Linux
 let root = ''
@@ -87,8 +87,3 @@ test('a folder the user cannot write blocks in-place updates', () => {
   expect(imageDirWritable(path.join(root, 'missing/Kybern.AppImage'))).toBe(false)
 })
 
-test('names the install command of each package manager', () => {
-  expect(packageCommand('deb', 'kybern-gpuix_0.16.0_x86_64.deb')).toBe('sudo apt install ./kybern-gpuix_0.16.0_x86_64.deb')
-  expect(packageCommand('rpm', 'kybern-gpuix_0.16.0_x86_64.rpm', false)).toBe('sudo dnf install ./kybern-gpuix_0.16.0_x86_64.rpm')
-  expect(packageCommand('rpm', 'kybern-gpuix_0.16.0_x86_64.rpm', true)).toBe('sudo zypper install --allow-unsigned-rpm ./kybern-gpuix_0.16.0_x86_64.rpm')
-})

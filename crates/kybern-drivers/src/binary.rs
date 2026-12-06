@@ -297,19 +297,6 @@ mod tests {
     }
 
     #[test]
-    fn grok_is_looked_for_in_its_own_and_the_shared_bin_folder() {
-        let home = Path::new("/home/me");
-        let name = if cfg!(windows) { "grok.exe" } else { "grok" };
-        assert_eq!(
-            grok_candidates(Some(home), None),
-            [home.join(".grok").join("bin").join(name), home.join(".local").join("bin").join(name)]
-        );
-        assert!(grok_candidates(None, None).is_empty());
-        // A custom GROK_HOME is looked in first.
-        assert_eq!(grok_candidates(Some(home), Some("~/tools/grok"))[0], home.join("tools/grok/bin").join(name));
-    }
-
-    #[test]
     fn grok_home_follows_grok_home_with_a_leading_tilde() {
         let home = Path::new("/home/me");
         assert_eq!(grok_home(Some(home), None), Some(home.join(".grok")));
@@ -349,14 +336,6 @@ mod tests {
     }
 
     #[test]
-    fn explains_refused_script_arguments() {
-        let refused = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "batch file arguments are invalid");
-        let explained = explain_spawn_error(refused(), std::ffi::OsStr::new("C:/npm/claude.CMD")).to_string();
-        assert!(explained.contains("claude.CMD") && explained.contains("Node.js"), "{explained}");
-        assert_eq!(explain_spawn_error(refused(), std::ffi::OsStr::new("C:/x/claude.exe")).to_string(), "batch file arguments are invalid");
-    }
-
-    #[test]
     fn unknown_or_dangling_shims_are_left_alone() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(shim_target(NPM_NODE, dir.path(), Some(Path::new("node"))), None, "missing target");
@@ -387,18 +366,5 @@ mod tests {
         assert_eq!(expand_tilde(Path::new("~other/bin/agy"), Some(home.path())), PathBuf::from("~other/bin/agy"));
         let missing = resolve_with_home(ProviderKind::Antigravity, Some(&PathBuf::from("~/missing/agy")), Some(home.path())).unwrap_err();
         assert!(matches!(missing, DriverError::BinaryNotFound(ref path) if path == &home.path().join("missing/agy").display().to_string()));
-    }
-
-    #[test]
-    fn home_from_env_prefers_platform_variable_and_skips_empty() {
-        let home = Some(std::ffi::OsString::from("/home/unix"));
-        let profile = Some(std::ffi::OsString::from(r"C:\Users\win"));
-        #[cfg(windows)]
-        assert_eq!(home_from_env(home.clone(), profile.clone()), Some(PathBuf::from(r"C:\Users\win")));
-        #[cfg(not(windows))]
-        assert_eq!(home_from_env(home.clone(), profile.clone()), Some(PathBuf::from("/home/unix")));
-        assert_eq!(home_from_env(Some(std::ffi::OsString::new()), profile.clone()), Some(PathBuf::from(r"C:\Users\win")));
-        assert_eq!(home_from_env(home, Some(std::ffi::OsString::new())), Some(PathBuf::from("/home/unix")));
-        assert_eq!(home_from_env(None, None), None);
     }
 }

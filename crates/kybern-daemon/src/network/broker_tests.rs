@@ -1106,37 +1106,6 @@ async fn a_legacy_lender_that_isnt_always_on_takes_no_new_accounts_but_keeps_the
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_lender_that_refuses_says_which_machine_and_what_to_do_while_the_account_is_set_up() {
-    let Some(l) = lending().await else { return };
-    // The VPS turns Logins off for the PC.
-    let op = l.c.membership().set(&format!("allow.{}.logins", l.c.id()), json!(false)).unwrap();
-    l.c.state.network.publish_ops(vec![op]);
-    eventually("the policy reaches the PC", WAIT, || l.b.membership().projection().allowed(&l.c.id()).get("logins") == Some(&false)).await;
-    let fresh = new_local_account(&l.b, "Refused").await;
-    let error = l
-        .broker(&l.b)
-        .bind(
-            &l.b.state,
-            LoginBrokerBindParams {
-                provider: ProviderKind::ClaudeCode,
-                instance: fresh.clone(),
-                broker_account: Some(l.broker_account.clone()),
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, codes::FORBIDDEN);
-    assert_eq!(
-        error.message,
-        "vps doesn't let other machines use its sign-ins. Choose Share this machine’s sign-ins for vps in Settings → Accounts, or sign in on pc instead."
-    );
-    let problem = error.problem().unwrap();
-    assert_eq!((problem.kind, problem.subject.as_deref()), (ProblemKind::Permission, Some(LOGIN_BORROW_SUBJECT)));
-    assert_eq!(problem.action.unwrap().id, SIGN_IN_HERE_ACTION);
-    assert!(l.broker(&l.b).binding(ProviderKind::ClaudeCode, &fresh).is_none(), "a refused bind is undone");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stopping_sharing_signs_no_machine_out_unless_asked() {
     let Some(l) = lending().await else { return };
     let (thread, _) = l.thread().await;

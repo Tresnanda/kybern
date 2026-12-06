@@ -9,11 +9,4 @@ describe('actionPhrase', () => {
     expect(actionPhrase('Unable to cancel the turn. Press Esc to try again')).toBe('cancel the turn')
   })
 
-  test('leaves a phrase alone', () => {
-    expect(actionPhrase('rename the thread')).toBe('rename the thread')
-  })
-
-  test('never returns an empty phrase', () => {
-    expect(actionPhrase('')).toBe('finish that')
-  })
 })

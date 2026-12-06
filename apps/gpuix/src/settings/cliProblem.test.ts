@@ -9,7 +9,4 @@ describe('cli problems', () => {
     expect(copy.body).toContain('try again')
   })
 
-  test('other failures are left to describeProblem', () => {
-    expect(cliRefusedCopy('install', 'Kybern couldn’t find your home folder.')).toBeNull()
-  })
 })

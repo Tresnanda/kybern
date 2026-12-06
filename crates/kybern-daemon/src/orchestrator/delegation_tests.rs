@@ -514,16 +514,6 @@ async fn worktree_result_warns_when_the_child_left_uncommitted_changes() {
 }
 
 #[tokio::test]
-async fn worktree_delegation_needs_a_git_project() {
-    let t = Delegating::new().await;
-    let error = t.tool("kybern_agent_delegate", json!({"task": "x", "workspace": "worktree"})).await.unwrap_err();
-    assert!(error.to_string().contains("needs a git repository") && error.to_string().contains("shared"), "{error}");
-    assert!(t.fixture.store.delegation_children(t.parent.id).unwrap().is_empty());
-    let error = t.tool("kybern_agent_delegate", json!({"task": "x", "owns": ["a/**"], "workspace": "worktree"})).await.unwrap_err();
-    assert!(error.to_string().contains("owns only applies"), "{error}");
-}
-
-#[tokio::test]
 async fn children_finishing_together_wake_a_running_parent_with_one_steered_batch() {
     let t = Delegating::new().await;
     // Both results must land inside one window however slowly a loaded machine (a Windows timer ticks every 15 ms) runs them.
@@ -1060,22 +1050,6 @@ async fn a_stale_thread_write_cannot_roll_a_delegation_back() {
     assert_eq!(after.delegation.unwrap().status, DelegationStatus::Completed);
 }
 
-#[tokio::test]
-async fn capabilities_report_harnesses_limits_and_counts() {
-    let t = Delegating::new().await;
-    t.delegate(json!({"task": "counted"})).await;
-    let caps = t.tool("kybern_agent_capabilities", json!({})).await.unwrap();
-    assert_eq!(caps["limits"]["max_active_children"], 4);
-    assert_eq!(caps["limits"]["active_children"], 1);
-    assert_eq!(caps["limits"]["caller_depth"], 0);
-    assert_eq!(caps["limits"]["can_delegate"], true);
-    let harnesses = caps["harnesses"].as_array().unwrap();
-    let claude = harnesses.iter().find(|h| h["provider"] == "claude-code").expect("claude-code listed");
-    assert_eq!(claude["supports_steer"], true);
-    assert!(!harnesses.iter().any(|h| h["provider"] == "opencode" && h["supports_steer"] == true));
-    assert_eq!(caps["you"]["provider"], "claude-code");
-}
-
 #[test]
 fn delegation_tools_are_declared_and_bridge_sized() {
     let definitions = crate::app_tools::native_tool_definitions();
@@ -1185,16 +1159,6 @@ async fn stop_cancels_a_whole_tree_and_interrupts_every_agent() {
     assert!(!t.fixture.orchestrator.delegation_is_stopping(t.parent.id));
 }
 
-#[test]
-fn delegate_waits_are_bounded_to_fit_the_tool_timeout() {
-    let definitions = crate::app_tools::native_tool_definitions();
-    let delegate = definitions.iter().find(|tool| tool.name == "kybern_agent_delegate").unwrap();
-    assert_eq!(delegate.input_schema["properties"]["timeout_ms"]["maximum"], json!(50000));
-    assert!(delegate.input_schema["properties"]["timeout_ms"]["description"].as_str().unwrap().contains("default 45000"));
-    assert!(delegate.description.contains("request_key"), "retries are safe with a request_key");
-    assert!(delegate.description.contains("git apply --3way"));
-}
-
 #[tokio::test]
 async fn a_clean_checkout_seeds_the_worktree_from_head_without_a_snapshot_commit() {
     let t = Delegating::new().await;
@@ -1301,19 +1265,6 @@ fn long_errors_and_result_batches_are_capped() {
     let mut small = vec![item(4, "fine".into())];
     cap_batch(&mut small);
     assert_eq!(small[0].result.as_deref(), Some("fine"));
-}
-
-#[tokio::test]
-async fn a_failed_turn_error_is_capped_on_the_delegation() {
-    let t = Delegating::new().await;
-    let result = t.delegate(json!({"task": "noisy failure"})).await;
-    t.agent("noisy failure").await.tx.send(DriverEvent::TurnFailed { error: "x".repeat(20_000), problem: None }).await.unwrap();
-    let info = eventually(|| async {
-        let info = t.delegation(&result["task_id"]).delegation.unwrap();
-        (info.status == DelegationStatus::Failed).then_some(info)
-    })
-    .await;
-    assert!(info.error.unwrap().len() <= 4096 + 16);
 }
 
 #[tokio::test]

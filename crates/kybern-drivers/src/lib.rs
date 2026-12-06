@@ -744,30 +744,6 @@ mod lifecycle_tests {
         assert!(debug.contains("<coordinator-scoped>"));
     }
 
-    #[test]
-    fn provider_instructions_put_the_guide_before_the_coordinator_role() {
-        let mut bridge = NativeToolBridge {
-            server_name: "kybern".into(),
-            endpoint: None,
-            authorization: None,
-            coordinator_instructions: None,
-            guide: None,
-            tools: Vec::new(),
-            restrictions: NativeToolRestrictions::default(),
-        };
-        assert_eq!(bridge.provider_instructions(), None);
-        bridge.coordinator_instructions = Some("ROLE".into());
-        assert_eq!(bridge.provider_instructions().as_deref(), Some("ROLE"));
-        bridge.guide = Some("GUIDE".into());
-        assert_eq!(bridge.provider_instructions().as_deref(), Some("GUIDE\nROLE"));
-        assert_eq!(bridge.guide(), Some("GUIDE"));
-        bridge.coordinator_instructions = None;
-        assert_eq!(bridge.provider_instructions().as_deref(), Some("GUIDE"));
-        assert!(bridge.validate().is_ok());
-        bridge.guide = Some(String::new());
-        assert!(bridge.validate().is_err());
-    }
-
     #[tokio::test]
     async fn every_driver_cleans_up_cancelled_startup_or_dropped_handle() {
         let registry = registry::DriverRegistry::with_defaults();

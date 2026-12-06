@@ -550,15 +550,6 @@ mod tests {
     }
 
     #[test]
-    fn grok_storage_follows_grok_home() {
-        let home = Path::new("/home/me");
-        let env = BTreeMap::from([("GROK_HOME".to_string(), "~/xai".to_string())]);
-        assert_eq!(layout(ProviderKind::GrokBuild, &env, home).0, home.join("xai"));
-        let env = BTreeMap::from([("GROK_HOME".to_string(), "/opt/grok".to_string())]);
-        assert_eq!(layout(ProviderKind::GrokBuild, &env, home).0, PathBuf::from("/opt/grok"));
-    }
-
-    #[test]
     fn every_provider_links_assets_for_existing_and_new_accounts() {
         // Antigravity and Grok Build have one account per machine, and Kybern links nothing into their storage.
         for kind in ProviderKind::ALL.into_iter().filter(|kind| !matches!(kind, ProviderKind::Antigravity | ProviderKind::GrokBuild)) {

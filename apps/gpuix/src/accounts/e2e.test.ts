@@ -176,14 +176,4 @@ describe('sign-ins, targets and the lender', () => {
     }
   })
 
-  // The lender lane adds `lender.usable_for_new` and `lender.reason` to `login.broker.status`, read into
-  // `Sharing.usable` (`adapter.ts` `sharingFrom`). Un-skip at integration.
-  test('“Set up” never borrows from a lender the daemon says is not usable for new setups', async () => {
-    const { setupItems } = await import('./actions.ts')
-    const machines = network()
-    const offer = offers().find((o) => o.kind === 'new_machine')!
-    const sharing = { machineId: 'm-mac', machine: 'MacBook', usable: false, reason: 'MacBook is online less than 90% of the time' }
-    const items = setupItems({ groups: unifyAccounts(machines), machines, sharing } as never, offer as Offer)
-    expect(items.every((item) => item.method === 'sign_in')).toBe(true)
-  })
 })

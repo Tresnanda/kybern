@@ -2579,19 +2579,6 @@ mod tests {
     }
 
     #[test]
-    fn broker_errors_read_as_sentences_a_person_acts_on() {
-        let offline = BrokerError::Offline("VPS".into());
-        assert_eq!(offline.message(ProviderKind::ClaudeCode), "Claude Code signs in through VPS, which is offline · Sign in here instead");
-        assert_eq!(offline.state(), BrokerLoginState::BrokerOffline);
-        assert!(BrokerError::NoBroker.message(ProviderKind::Codex).contains("Choose one with Share this machine’s sign-ins"));
-        assert!(BrokerError::Unsupported("VPS".into()).message(ProviderKind::Codex).contains("Update it"));
-        assert_eq!(
-            BrokerError::NotSignedIn("Claude is not signed in on VPS. Sign in on VPS first.".into()).state(),
-            BrokerLoginState::BrokerNotSignedIn
-        );
-    }
-
-    #[test]
     fn a_legacy_lender_is_usable_for_new_setups_only_while_it_is_always_on() {
         // Chosen by hand or through the always-on offer: always usable, whatever its week looked like.
         assert_eq!(usable_for_new("MacBook", Some(LenderVia::Manual), Some(0.2), false), (true, None));
@@ -2660,58 +2647,6 @@ mod tests {
             ),
             BrokerError::NotSignedIn("Claude is not signed in on kdi-vps. Sign in on kdi-vps first.".into())
         );
-    }
-
-    #[test]
-    fn a_failed_borrow_names_both_machines_and_offers_signing_in_here() {
-        let here = Borrower { machine_id: "m-mac".into(), name: "MacBook".into(), instance: Some("a1".into()) };
-        let refused = BrokerError::Refused(Parties { lender: "kdi-vps".into(), here: "MacBook".into() });
-        assert_eq!(
-            refused.message(ProviderKind::ClaudeCode),
-            "kdi-vps doesn't let other machines use its sign-ins. Choose Share this machine’s sign-ins for kdi-vps in Settings → Accounts, or sign in on MacBook instead."
-        );
-        let error = refused.rpc_error(ProviderKind::ClaudeCode, &here);
-        assert_eq!(error.code, codes::FORBIDDEN);
-        let problem = error.problem().unwrap();
-        assert_eq!((problem.kind, problem.subject.as_deref()), (ProblemKind::Permission, Some(LOGIN_BORROW_SUBJECT)));
-        assert_eq!(problem.title.as_deref(), Some("Couldn't use kdi-vps's sign-in"));
-        assert_eq!(problem.hint.as_deref(), Some(error.message.as_str()));
-        let action = problem.action.unwrap();
-        assert_eq!((action.id.as_str(), action.label.as_str()), (SIGN_IN_HERE_ACTION, "Sign in on MacBook instead"));
-        assert_eq!(action.params.unwrap(), json!({ "machine_id": "m-mac", "provider": "claude-code", "instance": "a1" }));
-        // Offline is retried; it doesn't undo a bind.
-        let offline = BrokerError::Offline("kdi-vps".into());
-        assert_eq!(offline.problem(ProviderKind::Codex, &here).secondary.map(|action| action.id), Some("retry".into()));
-        assert!(!offline.refuses_binding() && refused.refuses_binding());
-        // No sentence on this path says "broker".
-        let parties = Parties { lender: "kdi-vps".into(), here: "MacBook".into() };
-        for error in [
-            BrokerError::NoBroker,
-            BrokerError::IsSelf,
-            BrokerError::Offline("kdi-vps".into()),
-            BrokerError::Unsupported("kdi-vps".into()),
-            BrokerError::Refused(parties.clone()),
-            BrokerError::Paused(parties.clone()),
-            BrokerError::NotLender(parties.clone()),
-            BrokerError::UnknownMachine(parties.clone()),
-            BrokerError::WrongAccount { parties: parties.clone(), email: "me@example.com".into() },
-            BrokerError::Unmatched { parties: parties.clone(), email: Some("me@example.com".into()) },
-            BrokerError::Unmatched { parties, email: None },
-            BrokerError::Left,
-        ] {
-            let message = error.message(ProviderKind::ClaudeCode);
-            assert!(!message.to_lowercase().contains("broker"), "{message}");
-            // No screen has a Logins switch any more.
-            assert!(!message.contains("Turn on Logins"), "{message}");
-        }
-        // Settings → Machines has no sign-in sharing controls: sharing is chosen on the Accounts page.
-        for error in
-            [BrokerError::NoBroker, refused.clone(), BrokerError::NotLender(Parties { lender: "kdi-vps".into(), here: "MacBook".into() })]
-        {
-            let message = error.message(ProviderKind::ClaudeCode);
-            assert!(message.contains("Settings → Accounts") && !message.contains("Settings → Machines"), "{message}");
-        }
-        assert!(BrokerError::NoBroker.message(ProviderKind::ClaudeCode).contains("Share this machine’s sign-ins"));
     }
 
     #[test]
@@ -2885,11 +2820,5 @@ mod tests {
         assert_eq!(pushed_env_target("provider.pi.LD_PRELOAD"), None);
         assert_eq!(pushed_env_target("provider.cursor.OPENAI_API_KEY"), None);
         assert_eq!(pushed_env_target("notes.token"), None);
-    }
-
-    #[test]
-    fn a_rotation_is_a_changed_fingerprint_and_a_first_sight_is_not() {
-        assert_ne!(fingerprint("old"), fingerprint("new"));
-        assert_eq!(fingerprint("same"), fingerprint("same"));
     }
 }

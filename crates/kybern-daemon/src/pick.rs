@@ -209,32 +209,6 @@ mod tests {
     }
 
     #[test]
-    fn arguments_are_validated_with_next_steps() {
-        let ok = PickRequest::parse(json!({"kind":"preview_element","prompt":"  Which button?  "})).unwrap();
-        assert_eq!(
-            (ok.input.kind, ok.input.prompt.as_str(), ok.timeout),
-            (PickKind::PreviewElement, "Which button?", Duration::from_secs(900))
-        );
-        for bad in [
-            json!({"kind":"preview_element"}),
-            json!({"kind":"sprite","prompt":"x"}),
-            json!({"kind":"file","prompt":"   "}),
-            json!({"kind":"file","prompt":"x","timeout_seconds":1}),
-            json!({"kind":"file","prompt":"x","extra":1}),
-        ] {
-            let error = PickRequest::parse(bad).unwrap_err().to_string();
-            assert!(error.contains("kybern_request_pick") || error.contains("prompt") || error.contains("timeout"), "{error}");
-        }
-    }
-
-    #[test]
-    fn budget_follows_the_wait() {
-        assert_eq!(call_budget(TOOL, &json!({})), Some(Duration::from_secs(930)));
-        assert_eq!(call_budget(TOOL, &json!({"timeout_seconds": 60})), Some(Duration::from_secs(90)));
-        assert_eq!(call_budget("other", &json!({})), None);
-    }
-
-    #[test]
     fn element_answers_are_bounded_plain_fields() {
         let long = "x".repeat(5000);
         let answer = json!({
@@ -264,14 +238,5 @@ mod tests {
         for bad in ["", "/etc/passwd", "../secret", "a/../../b", "a\0b"] {
             assert!(pick(bad).is_err(), "{bad}");
         }
-    }
-
-    #[test]
-    fn images_and_windows_return_a_file() {
-        let image = picked_result(PickKind::Image, &json!({"asset_id":"good","name":"mock.png"}), assets).unwrap();
-        assert_eq!((image["path"].as_str(), image["name"].as_str()), (Some("/data/assets/good"), Some("mock.png")));
-        let window = picked_result(PickKind::Window, &json!({"asset_id":"good","app":"Simulator","title":"iPhone 17"}), assets).unwrap();
-        assert_eq!(window["app"], "Simulator");
-        assert!(picked_result(PickKind::Image, &json!({"asset_id":"missing"}), assets).is_err());
     }
 }

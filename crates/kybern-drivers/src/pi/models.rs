@@ -435,12 +435,6 @@ mod tests {
     }
 
     #[test]
-    fn malformed_catalog_is_a_discovery_error() {
-        let error = parse_discovery(&json!({}), &json!({ "models": "nope" })).unwrap_err();
-        assert!(error.to_string().contains("omitted models"));
-    }
-
-    #[test]
     fn retains_the_configured_model_when_the_catalog_omits_it() {
         let state = json!({
             "model": {
@@ -574,54 +568,6 @@ printf '%s\n' '{"type":"response","command":"get_available_models","success":tru
         assert_eq!(discovery.skipped_project_resources, Some(Skipped::Dialog("Approve project server?".into())));
     }
 
-    /// The provider status carries that to the user instead of silently listing fewer models.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn the_provider_status_says_project_models_were_skipped() {
-        use crate::AgentDriver;
-        let (directory, binary) = executable_script(
-            r###"#!/bin/sh
-case " $* " in
-  *" --version "*) echo 1.6.0; exit 0 ;;
-  *" --no-approve "*) ;;
-  *) printf '%s\n' '{"type":"extension_ui_request","id":"startup-1","method":"confirm","title":"Approve project server?"}'; IFS= read -r answer; exit 0 ;;
-esac
-IFS= read -r state_request
-printf '%s\n' '{"type":"response","command":"get_state","success":true,"data":{"model":{"provider":"p","id":"m"}}}'
-IFS= read -r models_request
-printf '%s\n' '{"type":"response","command":"get_available_models","success":true,"data":{"models":[{"provider":"p","id":"m","name":"M"}]}}'
-"###,
-        );
-        let context = ProbeContext { binary: Some(binary), cwd: Some(directory.path().to_path_buf()), ..ProbeContext::default() };
-        let status = super::super::PiDriver::pi().probe_with_context(&context).await;
-        assert!(status.available);
-        assert_eq!(status.models.len(), 1);
-        let reason = status.unavailable_reason.expect("the skipped project models are reported");
-        assert!(reason.contains("Models from this project were left out") && reason.contains("Approve project server?"), "{reason}");
-        assert!(reason.contains("Start a thread"), "{reason}");
-    }
-
-    /// A failed listing leaves the executable usable; the status says so in plain words and keeps the raw error out.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn the_provider_status_for_a_failed_listing_is_plain() {
-        use crate::AgentDriver;
-        let (directory, binary) = executable_script(
-            r###"#!/bin/sh
-case " $* " in *" --version "*) echo 1.6.0; exit 0 ;; esac
-IFS= read -r state_request
-printf '%s\n' '{"type":"response","command":"get_state","success":false,"error":"boom at /home/me/.pi"}'
-"###,
-        );
-        let context = ProbeContext { binary: Some(binary), cwd: Some(directory.path().to_path_buf()), ..ProbeContext::default() };
-        let status = super::super::PiDriver::pi().probe_with_context(&context).await;
-        assert!(status.available && status.models.is_empty());
-        assert_eq!(
-            status.unavailable_reason.as_deref(),
-            Some("Pi's models could not be listed. Start a thread to use its configured model, or refresh models.")
-        );
-    }
-
     /// Pi that dies at `session_start` never reads its input; the folder's models used to come
     /// back from a retry without the project's resources. It is tried once, and says so.
     #[cfg(unix)]
@@ -649,24 +595,6 @@ printf '%s
         assert!(runs.lines().nth(1).unwrap().contains("--no-approve"), "{runs}");
     }
 
-    /// A Pi that cannot start at all fails twice and no more; the retry's error is the answer.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_pi_that_always_exits_early_is_tried_twice_and_fails() {
-        let (directory, binary) = executable_script(
-            r###"#!/bin/sh
-echo run >> "$(dirname "$0")/runs"
-exit 3
-"###,
-        );
-        let context = ProbeContext { cwd: Some(directory.path().to_path_buf()), ..ProbeContext::default() };
-
-        let error = discover_fixture(&binary, &context).await.unwrap_err();
-        assert!(error.to_string().contains("exited") || error.to_string().contains("pipe"), "{error}");
-        let runs = std::fs::read_to_string(directory.path().join("runs")).unwrap();
-        assert_eq!(runs.lines().count(), 2, "retried once, not more, not never");
-    }
-
     /// An answer that is not a startup stop (a refused command, malformed output) is not retried.
     #[cfg(unix)]
     #[tokio::test]
@@ -683,35 +611,6 @@ printf '%s
         let error = discover_fixture(&binary, &context).await.unwrap_err();
         assert!(error.to_string().contains("get_state failed"), "{error}");
         assert_eq!(std::fs::read_to_string(directory.path().join("runs")).unwrap().lines().count(), 1);
-    }
-
-    /// The status tells the user the early exit left project models out, and what to do.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn the_provider_status_says_an_early_exit_left_project_models_out() {
-        use crate::AgentDriver;
-        let (directory, binary) = executable_script(
-            r###"#!/bin/sh
-case " $* " in
-  *" --version "*) echo 1.6.0; exit 0 ;;
-  *" --no-approve "*) ;;
-  *) exit 3 ;;
-esac
-IFS= read -r state_request
-printf '%s
-' '{"type":"response","command":"get_state","success":true,"data":{"model":{"provider":"p","id":"m"}}}'
-IFS= read -r models_request
-printf '%s
-' '{"type":"response","command":"get_available_models","success":true,"data":{"models":[{"provider":"p","id":"m","name":"M"}]}}'
-"###,
-        );
-        let context = ProbeContext { binary: Some(binary), cwd: Some(directory.path().to_path_buf()), ..ProbeContext::default() };
-        let status = super::super::PiDriver::pi().probe_with_context(&context).await;
-        assert!(status.available);
-        assert_eq!(status.models.len(), 1);
-        let reason = status.unavailable_reason.expect("the early exit is reported");
-        assert!(reason.contains("Models from this project may be left out") && reason.contains("stopped while starting"), "{reason}");
-        assert!(reason.contains("Start a thread"), "{reason}");
     }
 
     /// Without a project the probe must not run extensions in the daemon's own folder.

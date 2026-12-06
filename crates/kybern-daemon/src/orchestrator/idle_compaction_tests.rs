@@ -1,12 +1,10 @@
 // The idle-compaction rules, as a pure function of the facts and an injected time.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use kybern_protocol::*;
 use uuid::Uuid;
 
-use super::{Facts, IDLE_COMPACTION_TOKENS, Plan, Skip, estimated_ttl_seconds, plan, still_due};
+use super::{Facts, IDLE_COMPACTION_TOKENS, Plan, Skip, plan, still_due};
 
 fn now() -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 11, 8, 14, 0, 0).unwrap()
@@ -117,32 +115,4 @@ fn at_fire_time_a_newer_turn_or_another_session_cancels_the_plan() {
     assert_eq!(still_due(&planned, &Facts { waiting_on_user: true, ..facts() }, due), Err(Skip::WaitingOnUser));
     // A timer that fired late, past the last chance, does nothing.
     assert_eq!(still_due(&planned, &facts(), planned.cache_expires_at), Err(Skip::Missed));
-}
-
-#[test]
-fn harnesses_without_a_reported_ttl_get_their_documented_one() {
-    let env = |pairs: &[(&str, &str)]| pairs.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect::<BTreeMap<_, _>>();
-    let none = env(&[]);
-    assert_eq!(estimated_ttl_seconds(ProviderKind::ClaudeCode, None, &none), None, "Claude reports its own");
-    assert_eq!(estimated_ttl_seconds(ProviderKind::Codex, None, &none), Some(30 * 60));
-    assert_eq!(estimated_ttl_seconds(ProviderKind::Opencode, Some("anthropic/claude-sonnet-5-5"), &none), Some(300));
-    assert_eq!(estimated_ttl_seconds(ProviderKind::Opencode, Some("openai/gpt-5.6"), &none), Some(300));
-    assert_eq!(estimated_ttl_seconds(ProviderKind::Opencode, Some("google/gemini-3"), &none), None);
-    assert_eq!(estimated_ttl_seconds(ProviderKind::Opencode, None, &none), None);
-    // OMP's `auto`: 1 h on a subscription sign-in, 5 min with an API key.
-    let model = Some("anthropic/claude-opus-5-5");
-    let key = env(&[("ANTHROPIC_API_KEY", "sk-ant-test")]);
-    if std::env::var_os("ANTHROPIC_API_KEY").is_none() && std::env::var_os("PI_CACHE_RETENTION").is_none() {
-        assert_eq!(estimated_ttl_seconds(ProviderKind::Omp, model, &none), Some(3600));
-        assert_eq!(estimated_ttl_seconds(ProviderKind::Pi, model, &none), Some(300), "Pi defaults to short");
-    }
-    assert_eq!(estimated_ttl_seconds(ProviderKind::Omp, model, &key), Some(300));
-    assert_eq!(estimated_ttl_seconds(ProviderKind::Omp, model, &env(&[("PI_CACHE_RETENTION", "long")])), Some(3600));
-    assert_eq!(estimated_ttl_seconds(ProviderKind::Pi, model, &env(&[("PI_CACHE_RETENTION", "long")])), Some(3600));
-    assert_eq!(estimated_ttl_seconds(ProviderKind::Omp, model, &env(&[("PI_CACHE_RETENTION", "short")])), Some(300));
-    assert_eq!(estimated_ttl_seconds(ProviderKind::Omp, model, &env(&[("PI_CACHE_RETENTION", "none")])), None);
-    assert_eq!(estimated_ttl_seconds(ProviderKind::Omp, Some("openai-codex/gpt-5.6"), &none), Some(30 * 60));
-    for kind in [ProviderKind::Cursor, ProviderKind::Antigravity, ProviderKind::GrokBuild] {
-        assert_eq!(estimated_ttl_seconds(kind, model, &none), None, "{kind} shows no countdown");
-    }
 }

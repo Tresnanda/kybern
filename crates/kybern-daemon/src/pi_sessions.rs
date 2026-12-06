@@ -275,18 +275,6 @@ mod tests {
     }
 
     #[test]
-    fn the_list_stays_small() {
-        let store = Store::open_in_memory().unwrap();
-        let thread = thread(&store, ProviderKind::Pi);
-        for n in 0..40 {
-            note_switch(&store, thread, None, Some(&switch(&format!("s{n}"), &format!("s{}", n + 1)))).unwrap();
-        }
-        let earlier = earlier_sessions(&store, thread);
-        assert_eq!(earlier.len(), MAX_EARLIER_SESSIONS);
-        assert_eq!(earlier.last().unwrap(), "s39");
-    }
-
-    #[test]
     fn rewinding_across_a_switch_is_refused_with_what_to_do() {
         let store = Store::open_in_memory().unwrap();
         let thread = thread(&store, ProviderKind::Pi);

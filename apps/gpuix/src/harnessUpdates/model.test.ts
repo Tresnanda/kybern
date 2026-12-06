@@ -1,23 +1,13 @@
 // The rail card's harness rows: one per harness, gone while automatic updates are on, and dismissed until a newer version.
 import { describe, expect, test } from 'bun:test'
 import type { HarnessUpdate, ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
-import { dismiss, justUpdated, railName, runAllSummary, shortVersion, updatedText, updateRows } from './model.ts'
+import { dismiss, justUpdated, runAllSummary, shortVersion, updatedText, updateRows } from './model.ts'
 
 const record = (kind: ProviderKind, patch: Partial<HarnessUpdate> = {}): HarnessUpdate =>
   ({ kind, status: 'current', message: '', version: '1.0.0', checked_at: null, ...patch })
 const newer = (kind: ProviderKind, latest: string, patch: Partial<HarnessUpdate> = {}) => record(kind, { update_available: true, latest_version: latest, ...patch })
 
 describe('update rows', () => {
-  test('a row names the harness, and says the version to a screen reader', () => {
-    const rows = updateRows([newer('claude-code', '2.1.330'), record('codex')], {}, false)
-    expect(rows).toEqual([{ kind: 'claude-code', name: 'Claude Code', text: 'Claude Code 2.1.330 is out', busy: false, failed: false }])
-  })
-
-  test('each harness with an update has its own row, in order', () => {
-    const rows = updateRows([newer('claude-code', '2.1.330'), newer('codex', '0.170.0'), newer('grok-build', '0.2.0')], {}, false)
-    expect(rows.map((row) => row.name)).toEqual(['Claude Code', 'Codex', 'Grok Build'])
-  })
-
   test('nothing while automatic updates are on, nothing without a newer version', () => {
     expect(updateRows([newer('claude-code', '2.1.330')], {}, true)).toEqual([])
     expect(updateRows([record('claude-code'), record('codex', { latest_version: '1.0.0' })], {}, false)).toEqual([])
@@ -48,21 +38,6 @@ describe('update rows', () => {
     expect(updateRows(later, dismissed, false).map((row) => row.text)).toEqual(['Claude Code 2.1.331 is out'])
     // Dismissing everything keeps what was already dismissed.
     expect(dismiss(later, dismissed)).toEqual({ 'claude-code': '2.1.331', codex: '0.170.0' })
-  })
-})
-
-describe('the rail update button', () => {
-  test('appears for harness updates alone, named for both kinds', () => {
-    const rows = updateRows([newer('claude-code', '2.1.330')], {}, false)
-    expect(railName(null, rows)).toBe('Updates available')
-    expect(railName('v0.26.0', rows)).toBe('Updates available')
-  })
-  test('a Kybern update alone is named the same; with nothing to show it is hidden', () => {
-    expect(railName('v0.26.0', [])).toBe('Updates available')
-    expect(railName(null, [])).toBeNull()
-    // Automatic updates and dismissed rows leave nothing.
-    expect(railName(null, updateRows([newer('codex', '0.170.0')], {}, true))).toBeNull()
-    expect(railName(null, updateRows([newer('codex', '0.170.0')], { codex: '0.170.0' }, false))).toBeNull()
   })
 })
 

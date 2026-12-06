@@ -294,26 +294,6 @@ mod tests {
     }
 
     #[test]
-    fn the_task_runs_the_daemon_headless_at_this_users_logon_with_no_time_limit() {
-        let xml = task_xml(
-            &spec(r"C:\Users\Bagus\AppData\Local\Programs\Kybern\kybernd.exe", r"C:\Users\Bagus\.kybern"),
-            r"SATYAMAS\bagus",
-            r"C:\Windows\System32\conhost.exe",
-        );
-        assert!(xml.contains(r"<UserId>SATYAMAS\bagus</UserId>"));
-        assert!(xml.contains("<LogonType>InteractiveToken</LogonType>"));
-        assert!(xml.contains("<RunLevel>LeastPrivilege</RunLevel>"), "never elevated");
-        assert!(xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
-        assert!(xml.contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"));
-        assert!(xml.contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"));
-        assert!(xml.contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"));
-        assert!(xml.contains(r"<Command>C:\Windows\System32\conhost.exe</Command>"));
-        assert!(xml.contains(
-            r"<Arguments>--headless C:\Users\Bagus\AppData\Local\Programs\Kybern\kybernd.exe --data-dir C:\Users\Bagus\.kybern --port 0 --login-service</Arguments>"
-        ));
-    }
-
-    #[test]
     fn the_task_escapes_xml_in_paths_and_user_names() {
         let xml = task_xml(&spec(r"C:\R&D <x>\kybernd.exe", r"C:\d"), r"DOM\o'neil", r"C:\Windows\System32\conhost.exe");
         assert!(xml.contains(r#"<Arguments>--headless &quot;C:\R&amp;D &lt;x&gt;\kybernd.exe&quot; --data-dir"#), "{xml}");

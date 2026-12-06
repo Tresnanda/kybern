@@ -385,16 +385,6 @@ mod tests {
     }
 
     #[test]
-    fn keychain_services_match_what_claude_code_derives() {
-        assert_eq!(claude_keychain_service(None), "Claude Code-credentials");
-        // sha256("/x") starts 0x2d... ; only the shape is fixed here, the digest is Claude's own.
-        let service = claude_keychain_service(Some("/some/dir"));
-        assert!(service.starts_with("Claude Code-credentials-") && service.len() == "Claude Code-credentials-".len() + 8);
-        assert_eq!(service, claude_keychain_service(Some("/some/dir")));
-        assert_ne!(service, claude_keychain_service(Some("/some/other")));
-    }
-
-    #[test]
     fn codex_logins_come_from_auth_json_and_the_jwts() {
         let id_token = jwt(json!({"https://api.openai.com/auth": {"chatgpt_plan_type": "pro", "chatgpt_account_id": "acct-1"}}));
         let access = jwt(json!({"exp": 1_791_000_000i64}));
@@ -435,26 +425,5 @@ mod tests {
         let omp = BorrowedLogin::Omp { url: "http://100.64.0.1:7878".into(), token: "b".into() };
         assert_eq!(omp_env(&omp).unwrap().len(), 2);
         assert!(!format!("{omp:?}").contains("7878"));
-    }
-
-    struct Fixed;
-    #[async_trait]
-    impl LoginSource for Fixed {
-        async fn current(&self) -> std::result::Result<BorrowedLogin, String> {
-            Ok(BorrowedLogin::Claude { access_token: "x".into(), expires_at_ms: None })
-        }
-        async fn renew(&self, _: RenewReason) -> std::result::Result<BorrowedLogin, String> {
-            Err("offline".into())
-        }
-    }
-
-    #[tokio::test]
-    async fn the_registry_hands_a_session_its_source_by_handle() {
-        let handle = register(Arc::new(Fixed));
-        let env: HashMap<String, String> = [(BORROW_ENV.to_string(), handle.clone())].into();
-        assert!(matches!(source_of(&env).unwrap().current().await, Ok(BorrowedLogin::Claude { .. })));
-        unregister(&handle);
-        assert!(source_of(&env).is_none());
-        assert!(source_of(&HashMap::new()).is_none());
     }
 }

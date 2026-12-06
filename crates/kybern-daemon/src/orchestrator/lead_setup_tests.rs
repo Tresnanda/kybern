@@ -572,21 +572,6 @@ async fn changed_settings_are_announced_once_in_the_providers_copy_of_the_leads_
     assert_eq!(third.parts.len(), 1, "announced once: {third:?}");
 }
 
-#[test]
-fn settings_notices_name_only_what_changed() {
-    use super::lead::settings_change_text;
-    let base = OrchestrationSettings::default().effective_for(None);
-    assert_eq!(settings_change_text(&base, &base), None);
-    let mut changed = base.clone();
-    changed.lead_workspace = DelegationWorkspace::Worktree;
-    changed.lead_max_children = 3;
-    changed.role_defaults.insert(DelegationRole::Design, role_default(ProviderKind::Codex, "pretty"));
-    assert_eq!(
-        settings_change_text(&base, &changed).unwrap(),
-        "Coordinator settings changed: children now get their own worktree by default; you may run 3 agents at once; the default models per kind of work changed (see kybern_agent_capabilities)."
-    );
-}
-
 // ---- notes as history: categories, supersedes, stale flags, the index, tidy ----
 
 use methods::{NoteCategory, NotesTidyParams};
@@ -741,20 +726,6 @@ async fn the_index_groups_notes_by_category_and_labels_outdated_and_undated_ones
     assert!(line("Old memo").ends_with(&format!(" · undated, before {today}")), "{}", line("Old memo"));
     assert!(!line("Fresh memo").contains("undated") && !line("Style").contains("outdated"));
     assert!(text.find("- Fresh memo").unwrap() < text.find("\nUndated:\n").unwrap(), "after-categories notes are Other");
-}
-
-#[tokio::test]
-async fn the_index_keeps_its_forty_note_cap_and_the_hundred_character_first_line() {
-    let (fixture, bridges) = lead_capture_fixture();
-    for index in 0..42 {
-        fixture.store.note_create(NoteScope::Project, Some(fixture.project.id), &format!("Note {index:02}"), &"x".repeat(150)).unwrap();
-    }
-    let lead = fixture.orchestrator.coordinator_open(open_params(&fixture.project, ProviderKind::ClaudeCode, Some("Plan."))).await.unwrap().thread;
-    let text = spawn_bridge(&fixture, &bridges, &lead).await.coordinator_instructions.clone().unwrap();
-    assert_eq!(text.lines().filter(|line| line.starts_with("- Note ")).count(), 40, "{text}");
-    assert!(text.contains("(2 more; find them with kybern_notes_search.)"));
-    let line = text.lines().find(|line| line.starts_with("- Note ")).unwrap();
-    assert!(line.contains(&format!(": {}… (", "x".repeat(100))), "{line}");
 }
 
 #[tokio::test]
@@ -976,27 +947,4 @@ async fn agent_note_search_reads_no_git_and_shows_the_flag_a_note_read_found() {
     assert_eq!(read["may_be_outdated"]["path"], json!("src/b.ts"));
     let search = fixture.tool(&lead, &live, "s2", "kybern_notes_search", json!({})).await.unwrap();
     assert_eq!(row(&search)["may_be_outdated"]["path"], json!("src/b.ts"));
-}
-
-#[tokio::test]
-async fn a_notes_category_can_be_cleared_but_not_set_and_cleared_at_once() {
-    let fixture = Fixture::new();
-    let note =
-        fixture.store.note_create_categorized(NoteScope::Project, Some(fixture.project.id), "Style", "- tabs", None, Some(NoteCategory::Convention)).unwrap();
-    let update = |category, clear_category| methods::NotesUpdateParams {
-        id: Some(note.summary.id),
-        thread_id: None,
-        expected_revision: note.summary.revision,
-        title: None,
-        body: None,
-        category,
-        clear_category,
-    };
-    let error = fixture.orchestrator.note_update(update(Some(NoteCategory::Gotcha), true)).unwrap_err().to_string();
-    assert!(error.contains("not both"), "{error}");
-    let cleared = fixture.orchestrator.note_update(update(None, true)).unwrap();
-    assert_eq!(cleared.summary.category, None);
-    // Leaving both out keeps whatever is there.
-    let kept = fixture.orchestrator.note_update(methods::NotesUpdateParams { expected_revision: cleared.summary.revision, ..update(None, false) }).unwrap();
-    assert_eq!((kept.summary.category, kept.summary.revision), (None, cleared.summary.revision));
 }

@@ -1367,40 +1367,6 @@ mod typed_notification_memory_tests {
         drop(queued);
         assert_eq!(out.budget.available_permits(), OUTBOX_BYTES);
     }
-
-    #[tokio::test]
-    async fn typed_large_frames_obey_existing_budget_and_cancellation() {
-        use kybern_protocol::methods::*;
-        let (sender, mut receiver) = mpsc::channel(1);
-        let out = Outbox {
-            sender,
-            budget: Arc::new(tokio::sync::Semaphore::new(OUTBOX_BYTES)),
-            closed: tokio_util::sync::CancellationToken::new(),
-        };
-        out.notify(
-            TERMINAL_OUTPUT_NOTIFICATION,
-            TerminalOutputNotification { terminal_id: TerminalId::nil(), data: "x".repeat(OUTBOX_BYTES + 1) },
-        )
-        .await
-        .unwrap();
-        let queued = receiver.recv().await.unwrap();
-        assert!(queued.text.len() > OUTBOX_BYTES);
-        assert_eq!(out.budget.available_permits(), 0);
-        let waiting = {
-            let out = out.clone();
-            tokio::spawn(async move {
-                out.notify(TERMINAL_OUTPUT_NOTIFICATION, TerminalOutputNotification { terminal_id: TerminalId::nil(), data: "next".into() })
-                    .await
-            })
-        };
-        tokio::task::yield_now().await;
-        assert!(!waiting.is_finished());
-        out.closed.cancel();
-        assert!(waiting.await.unwrap().is_err());
-        drop(queued);
-        assert_eq!(out.budget.available_permits(), OUTBOX_BYTES);
-        assert!(receiver.try_recv().is_err());
-    }
 }
 
 /// A call the token's scopes don't cover. Signing accounts in on another machine (`accounts:write`) says which

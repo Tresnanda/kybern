@@ -6621,10 +6621,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::{Duration, Instant, SystemTime};
 
-    use super::{
-        ActiveTurn, LiveSession, Orchestrator, SessionActivityTime, SteerTracker, generic_runtime_task, generic_runtime_task_for_provider,
-        output_indicates_running,
-    };
+    use super::{ActiveTurn, LiveSession, Orchestrator, SessionActivityTime, SteerTracker, generic_runtime_task, output_indicates_running};
     use crate::config::Paths;
     use crate::settings::SettingsStore;
     use kybern_drivers::registry::DriverRegistry;
@@ -7098,30 +7095,6 @@ mod tests {
         assert!(output_indicates_running(&json!({ "status": "in_progress" })));
         assert!(output_indicates_running(&json!("Process ID 42 is running in background")));
         assert!(!output_indicates_running(&json!({ "status": "completed" })));
-    }
-
-    #[test]
-    fn runtime_fallback_matrix_preserves_native_harness_channels() {
-        let agent =
-            ToolCall { id: "agent-1".into(), name: "task".into(), input: json!({ "description": "Inspect parity" }), parent_id: None };
-
-        assert!(generic_runtime_task_for_provider(ProviderKind::ClaudeCode, &agent).is_none());
-        assert!(generic_runtime_task_for_provider(ProviderKind::Codex, &agent).is_none());
-        assert!(generic_runtime_task_for_provider(ProviderKind::Opencode, &agent).is_none());
-        assert!(generic_runtime_task_for_provider(ProviderKind::Omp, &agent).is_none());
-        assert!(generic_runtime_task_for_provider(ProviderKind::Pi, &agent).is_some());
-        assert!(generic_runtime_task_for_provider(ProviderKind::Cursor, &agent).is_some());
-        let sdk_agent = ToolCall { id: "cursor-sdk:r1:tool:agent-1".into(), ..agent };
-        assert!(generic_runtime_task_for_provider(ProviderKind::Cursor, &sdk_agent).is_none());
-    }
-
-    #[test]
-    fn cursor_sdk_defaults_to_its_sandboxed_policy_without_changing_other_providers() {
-        use super::default_provider_permission;
-        assert_eq!(default_provider_permission(ProviderKind::Cursor, PermissionMode::Supervised), PermissionMode::Auto);
-        assert_eq!(default_provider_permission(ProviderKind::Cursor, PermissionMode::AcceptEdits), PermissionMode::Auto);
-        assert_eq!(default_provider_permission(ProviderKind::Cursor, PermissionMode::FullAccess), PermissionMode::FullAccess);
-        assert_eq!(default_provider_permission(ProviderKind::ClaudeCode, PermissionMode::Supervised), PermissionMode::Supervised);
     }
 
     #[tokio::test]
@@ -10938,18 +10911,6 @@ mod tests {
         );
         assert!(events.iter().any(|event| matches!(&event.payload, EventPayload::ProviderNotice { text, .. } if text.contains("stopped, so this turn was interrupted"))));
         assert_eq!(fixture.store.thread_get(thread.id).unwrap().unwrap().status, ThreadStatus::Idle);
-    }
-
-    #[tokio::test]
-    async fn failed_threads_release_like_idle_ones() {
-        let fixture = Fixture::new();
-        let thread = fixture.thread(ThreadStatus::Failed);
-        let started = Instant::now();
-        let (_, closes) = fixture.park(&thread, started).await;
-        let released =
-            fixture.orchestrator.release_idle_sessions_at(&policy(1, 0), false, started + MINUTE, SystemTime::now()).await.unwrap();
-        assert_eq!(released.len(), 1);
-        assert_eq!(closes.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

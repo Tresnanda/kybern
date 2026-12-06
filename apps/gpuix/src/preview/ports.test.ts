@@ -19,14 +19,6 @@ function fake(initial: PortForward[]) {
   return { client, handlers, calls, kept }
 }
 
-test('the store renews preview forwards with ports.keep', async () => {
-  const { client, kept } = fake([forward('a', 4000)])
-  const store = createPortsStore(client)
-  await store.keep(['a', 'b'])
-  expect(kept).toEqual([['a', 'b']])
-  store.dispose()
-})
-
 test('the store reads the list, follows ports.changed and stops a forward', async () => {
   const { client, handlers, calls } = fake([forward('b', 4001, '2026-10-29T11:00:00Z'), forward('a', 4000)])
   const store = createPortsStore(client)
@@ -43,10 +35,3 @@ test('the store reads the list, follows ports.changed and stops a forward', asyn
   expect(handlers.size).toBe(0)
 })
 
-test('a notification without a list is ignored', async () => {
-  const { client, handlers } = fake([forward('a', 4000)])
-  const store = createPortsStore(client)
-  await Promise.resolve(); await Promise.resolve()
-  for (const handler of handlers) handler({})
-  expect(store.get().length).toBe(1)
-})

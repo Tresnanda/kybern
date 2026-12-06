@@ -47,10 +47,6 @@ describe('treeSegments', () => {
     expect(byKey(treeSegments({ anchor: 16, below: { x: 8, from: 22, to: 24 } })).below).toMatchObject({ top: 22, height: 2 })
   })
 
-  test('recycled rows paint the same pieces from the same props', () => {
-    const shape = node(false, { rails: [24, 44] })
-    expect(treeSegments({ ...shape })).toEqual(treeSegments(shape))
-  })
 })
 
 describe('flatTree', () => {

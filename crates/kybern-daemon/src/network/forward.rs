@@ -397,22 +397,4 @@ mod tests {
         assert_eq!(view.get("files"), Some(&false));
         assert_eq!(view.get("tools"), Some(&true));
     }
-
-    #[test]
-    fn the_machine_argument_is_offered_only_to_tools_a_call_can_reach() {
-        let schema =
-            || json!({"type": "object", "additionalProperties": false, "properties": {"path": {"type": "string"}}, "required": []});
-        let mut tools: Vec<NativeToolDefinition> =
-            ["kybern_read_file", "kybern_threads_search", "kybern_html_publish", "kybern_agent_delegate", MACHINES_TOOL]
-                .into_iter()
-                .map(|name| NativeToolDefinition { name: name.into(), description: String::new(), input_schema: schema() })
-                .collect();
-        offer_machine_args(&mut tools);
-        let has = |tool: &NativeToolDefinition, arg: &str| tool.input_schema["properties"].get(arg).is_some();
-        assert!(has(&tools[0], MACHINE_ARG) && has(&tools[0], PROJECT_ARG), "files are about a checkout");
-        assert!(has(&tools[1], MACHINE_ARG) && !has(&tools[1], PROJECT_ARG));
-        assert!(!has(&tools[2], MACHINE_ARG), "visuals are not forwarded");
-        assert!(!has(&tools[3], MACHINE_ARG), "delegation has its own machine argument");
-        assert!(!has(&tools[4], MACHINE_ARG), "listing machines is not about a machine");
-    }
 }

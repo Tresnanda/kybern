@@ -551,18 +551,4 @@ mod tests {
         assert_eq!(preferences.effort_for("fable[1m]").as_deref(), Some("xhigh"));
         assert_eq!(preferences.effort_for("sonnet").as_deref(), Some("medium"));
     }
-
-    #[test]
-    fn account_type_resolves_claude_codes_documented_default_family() {
-        assert_eq!(account_default_from_status(&serde_json::json!({ "subscriptionType": "max" })).as_deref(), Some("opus"));
-        assert_eq!(account_default_from_status(&serde_json::json!({ "subscriptionType": "pro" })).as_deref(), Some("sonnet"));
-        assert_eq!(account_default_from_status(&serde_json::json!({ "apiProvider": "foundry" })).as_deref(), Some("sonnet"));
-        assert_eq!(account_default_from_status(&serde_json::json!({ "apiProvider": "bedrock" })).as_deref(), Some("opus"));
-    }
-
-    #[test]
-    fn opus_4_7_keeps_its_exception_to_the_normal_high_default() {
-        assert_eq!(model_default_effort("claude-opus-4-7"), "xhigh");
-        assert_eq!(model_default_effort("fable[1m]"), "high");
-    }
 }

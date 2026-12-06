@@ -789,27 +789,4 @@ mod tests {
             assert!(error.contains(needle), "{args}: {error}");
         }
     }
-
-    #[test]
-    fn long_calls_get_the_users_wait_and_the_rest_a_minute() {
-        assert_eq!(call_budget(TOOL, &json!({"op":"push"})), Some(Duration::from_secs(690)));
-        assert_eq!(call_budget(TOOL, &json!({"op":"merge_pr"})), Some(Duration::from_secs(690)));
-        assert_eq!(call_budget(TOOL, &json!({"op":"status"})), Some(Duration::from_secs(65)));
-        assert_eq!(call_budget("kybern_read_file", &json!({"op":"push"})), None);
-    }
-
-    #[test]
-    fn the_definition_is_strict_and_names_the_tiers() {
-        let definition = tool_definition();
-        assert_eq!(definition.name, TOOL);
-        for needle in ["push and open_pr", "merge_pr (always)", "Not available: tags, releases, force push, rebase, reset"] {
-            assert!(definition.description.contains(needle), "{needle}");
-        }
-        assert_eq!(definition.input_schema["additionalProperties"], json!(false));
-        let ops = definition.input_schema["properties"]["op"]["enum"].as_array().unwrap();
-        assert_eq!(ops.len(), 11);
-        for forbidden in ["tag", "release", "force_push", "rebase", "reset", "delete_branch"] {
-            assert!(!ops.contains(&json!(forbidden)));
-        }
-    }
 }

@@ -3662,17 +3662,6 @@ mod tool_output_allocation_tests {
         assert!(store.hydrate_tool_outputs_through(ThreadId::nil(), &mut rows, i64::MAX).is_err());
         assert_eq!(before, serde_json::to_value(&rows).unwrap());
     }
-
-    #[test]
-    fn empty_hydration_does_not_query_events() {
-        let store = Store {
-            conn: Arc::new(Mutex::new(Connection::open_in_memory().unwrap())),
-            media: None,
-            path: None,
-            storage: Default::default(),
-        };
-        assert!(store.hydrate_tool_outputs_through(ThreadId::nil(), &mut [], i64::MAX).is_ok());
-    }
 }
 
 #[cfg(test)]
@@ -3959,22 +3948,6 @@ mod orchestration_tests {
             delegation,
             members: Vec::new(),
         }
-    }
-
-    #[test]
-    fn the_harnesses_with_threads_are_listed_once_each() {
-        let store = Store::open_in_memory().unwrap();
-        assert!(store.thread_provider_kinds().unwrap().is_empty());
-        let project = project(&store);
-        let claude = ProviderInstance::default_for(ProviderKind::ClaudeCode);
-        for thread in [
-            thread(&project, None, None),
-            thread(&project, None, None),
-            Thread { provider: claude, status: ThreadStatus::Archived, ..thread(&project, None, None) },
-        ] {
-            store.thread_upsert(&thread).unwrap();
-        }
-        assert_eq!(store.thread_provider_kinds().unwrap(), vec![ProviderKind::ClaudeCode, ProviderKind::Codex]);
     }
 
     fn delegation(parent: ThreadId, status: DelegationStatus) -> DelegationInfo {

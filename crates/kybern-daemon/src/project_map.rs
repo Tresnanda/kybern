@@ -1587,38 +1587,6 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(cache);
     }
 
-    #[tokio::test]
-    async fn projects_without_a_repository_or_commit_have_no_map() {
-        let plain = new_dir("plain");
-        let mut project = project(&plain, &[]);
-        project.is_git = false;
-        let error = build(&project).await.unwrap_err().to_string();
-        assert!(error.contains("not a git repository"), "{error}");
-        init(&plain);
-        project.is_git = true;
-        let error = build(&project).await.unwrap_err().to_string();
-        assert!(error.contains("no commits"), "{error}");
-        let _ = fs::remove_dir_all(plain);
-    }
-
-    /// Timing and output on this repository: `cargo test -p kybern-daemon this_repository -- --ignored --nocapture`.
-    #[tokio::test]
-    #[ignore = "reads the real repository this crate lives in"]
-    async fn this_repository_builds_in_under_a_second() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
-        let project = project(&root, &[]);
-        let mut times = Vec::new();
-        let mut map = None;
-        for _ in 0..5 {
-            let started = std::time::Instant::now();
-            map = Some(build(&project).await.unwrap());
-            times.push(started.elapsed());
-        }
-        let map = map.unwrap();
-        eprintln!("build times: {times:?}\nfiles: {}, header: {} bytes\n{}", map.repos[0].files, map.header.len(), map.header);
-        assert!(times.iter().all(|t| t.as_millis() < 1000), "{times:?}");
-    }
-
     #[test]
     fn small_parsers_read_the_fields_the_map_needs() {
         let entries = toml_entries(

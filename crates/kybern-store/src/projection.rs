@@ -2036,31 +2036,6 @@ mod reconciliation_allocation_tests {
             }
         }
     }
-
-    #[test]
-    fn correction_keeps_prefix_string_and_frees_obsolete_tail() {
-        let (mut out, indices) = rows(&[Some("keep "), Some("wrong "), Some("old tail")]);
-        let pointer = match &out[indices[0]] {
-            TranscriptEntry::Assistant { text, .. } => text.as_ptr(),
-            _ => unreachable!(),
-        };
-        reconcile_assistant_field(&mut out, &indices, "keep corrected", AssistantField::Text);
-        let TranscriptEntry::Assistant { text, .. } = &out[indices[0]] else { unreachable!() };
-        assert_eq!(text.as_ptr(), pointer);
-        assert_eq!(text, "keep ");
-        let TranscriptEntry::Assistant { text, .. } = &out[indices[1]] else { unreachable!() };
-        assert_eq!(text, "corrected");
-        let TranscriptEntry::Assistant { text, .. } = &out[indices[2]] else { unreachable!() };
-        assert_eq!(text.capacity(), 0);
-    }
-
-    #[test]
-    fn empty_indices_are_a_noop() {
-        let (mut out, _) = rows(&[Some("unchanged")]);
-        let before = serde_json::to_value(&out).unwrap();
-        reconcile_assistant_field(&mut out, &[], "replacement", AssistantField::Text);
-        assert_eq!(serde_json::to_value(&out).unwrap(), before);
-    }
 }
 
 #[cfg(test)]

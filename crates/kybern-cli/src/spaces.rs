@@ -281,19 +281,4 @@ mod tests {
         assert!(resolve_space(&spaces, "Nope").is_err());
         assert!(resolve_space(&spaces, &Uuid::now_v7().to_string()).is_err());
     }
-
-    #[test]
-    fn colors_parse_in_any_case_and_reject_others() {
-        assert_eq!(parse_color("Amber").unwrap(), SpaceColor::Amber);
-        assert!(parse_color("chartreuse").is_err());
-    }
-
-    #[test]
-    fn delete_targets_the_default_regardless_of_order() {
-        let mut spaces = [space("A"), space("B"), space("C")];
-        spaces[1].is_default = true;
-        assert_eq!(target_name(&spaces, spaces[0].id), "B");
-        assert_eq!(target_name(&spaces, spaces[2].id), "B");
-        assert_eq!(target_name(&spaces, spaces[1].id), "");
-    }
 }

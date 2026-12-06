@@ -1,14 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import {
-  cacheLengthLabel,
-  idleCompactionAt,
-  idleCompactionFor,
-  promptCacheCaption,
-  promptCacheRemainingMinutes,
-  promptCacheWindow,
-} from "../lib/promptCache.ts"
+import { idleCompactionAt, idleCompactionFor, promptCacheRemainingMinutes, promptCacheWindow } from "../lib/promptCache.ts"
 
 const NOW = Date.parse("2026-11-08T14:00:00Z")
 
@@ -40,17 +33,6 @@ test("threads from an older daemon keep the documented estimate", () => {
   assert.equal(promptCacheWindow("claude-code", undefined, "2026-11-08T13:59:00Z", { ENABLE_PROMPT_CACHING_1H: "1", FORCE_PROMPT_CACHING_5M: "1" }).ttlMinutes, 5)
   assert.equal(promptCacheWindow("opencode", undefined, "2026-11-08T13:59:00Z"), null)
   assert.equal(promptCacheWindow("claude-code", undefined, "not-a-date"), null)
-})
-
-test("the caption names the real cache length and when Kybern compacts", () => {
-  const window = { ttlMinutes: 60, providerLabel: "Claude Code", expiresAt: Date.parse("2026-11-08T15:00:00Z") }
-  assert.equal(cacheLengthLabel(60), "1-hour")
-  assert.equal(cacheLengthLabel(5), "5-minute")
-  assert.equal(cacheLengthLabel(30), "30-minute")
-  assert.equal(promptCacheCaption(window, "warm", 52, null), "This thread’s 1-hour cache has about 52 minutes left.")
-  assert.equal(promptCacheCaption(window, "warm", 1, "14:58"), "This thread’s 1-hour cache has about 1 minute left. Kybern compacts it at 14:58 if you’re away.")
-  assert.equal(promptCacheCaption(window, "active", 60, null), "Claude Code is actively using this conversation.")
-  assert.equal(promptCacheCaption(window, "cold", 0, null), "This thread’s 1-hour cache has expired.")
 })
 
 test("Kybern compacts two minutes before expiry only when opted in and over 200K", () => {

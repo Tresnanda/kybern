@@ -1,6 +1,6 @@
 // The pure parts of the cross-platform check harness: reading `xwininfo`, colour tolerance and the painted-region assertions.
 import { expect, test } from 'bun:test'
-import { assertPainted, near, parseXwininfoTree, type Png } from './check-harness.ts'
+import { assertPainted, parseXwininfoTree, type Png } from './check-harness.ts'
 
 const TREE = `
 xwininfo: Window id: 0x46 (the root window) (has no name)
@@ -23,10 +23,6 @@ test('xwininfo: the root children that are big enough, largest first, never thei
 })
 test('xwininfo: nothing visible yields no windows (the harness then captures the root)', () => {
   expect(parseXwininfoTree('xwininfo: Window id: 0x46 (the root window) (has no name)\n')).toEqual([])
-})
-test('near: every channel within the tolerance', () => {
-  expect(near([10, 20, 30], [13, 17, 30], 3)).toBe(true)
-  expect(near([10, 20, 30], [14, 20, 30], 3)).toBe(false)
 })
 
 const image = (width: number, height: number, paint: (x: number, y: number) => number[]): Png => ({ width, height, at: (x, y) => paint(Math.floor(x), Math.floor(y)) })

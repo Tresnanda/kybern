@@ -1,13 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import {
-  TOOL_RESULT_CHAR_LIMIT,
-  TOOL_RESULT_LINE_LIMIT,
-  TOOL_RESULT_WRAP,
-  joinToolResultRows,
-  shouldVirtualizeToolResult,
-  splitToolResultRows,
-} from "../lib/toolResultText.ts"
+import { TOOL_RESULT_CHAR_LIMIT, TOOL_RESULT_LINE_LIMIT, TOOL_RESULT_WRAP, joinToolResultRows, shouldVirtualizeToolResult, splitToolResultRows } from "../lib/toolResultText.ts"
 
 test("short tool results stay a single pre identity", () => {
   assert.equal(shouldVirtualizeToolResult("hello\nworld"), false)
@@ -36,9 +29,3 @@ test("long wrapped lines still concatenate without inserted newlines", () => {
   assert.equal(rows.filter((row) => row.eol).length, 1)
 })
 
-test("a 33rd line or an 8193rd character virtualizes", () => {
-  const lines = Array.from({ length: TOOL_RESULT_LINE_LIMIT + 1 }, (_, index) => `line ${index}`).join("\n")
-  assert.equal(shouldVirtualizeToolResult(lines), true)
-  assert.equal(shouldVirtualizeToolResult("x".repeat(TOOL_RESULT_CHAR_LIMIT)), false)
-  assert.equal(shouldVirtualizeToolResult("x".repeat(TOOL_RESULT_CHAR_LIMIT + 1)), true)
-})

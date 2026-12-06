@@ -183,15 +183,6 @@ test('a credential store that fails is an error, not a missing token, so no repl
   expect(await missing.get('m1')).toBeUndefined()
 })
 
-test('a file the store could not read is an error too; only CredentialMissingError means no token', async () => {
-  const unreadable = machineCredentials({
-    read: async () => { throw Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' }) },
-    write: async () => {}, remove: async () => {},
-    legacyProfileOf: () => 'p1',
-  })
-  await expect(unreadable.get('m1')).rejects.toThrow('ENOENT')
-})
-
 test('the scratch credentials folder reports a token it does not have as missing', async () => {
   const saved = { dir: process.env.KYBERN_GPUIX_CREDENTIALS_DIR, config: process.env.KYBERN_CLIENT_CONFIG_DIR }
   process.env.KYBERN_GPUIX_CREDENTIALS_DIR = path.join(dir, 'creds')

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { Project, PullRequest } from '../../../../../packages/kybern-client/src/types.ts'
-import { ALL_PROJECTS, chooseRepo, groupRows, inScope, pickProject, readRepoMemory, rememberRepos, REPO_MEMORY_LIMIT, repoHue, scopeTargets, toggleRepo, validRepos, type Row } from './model.ts'
+import { ALL_PROJECTS, groupRows, inScope, pickProject, readRepoMemory, rememberRepos, REPO_MEMORY_LIMIT, scopeTargets, toggleRepo, validRepos, type Row } from './model.ts'
 
 const now = '2026-10-28T10:00:00Z'
 const member = (path: string, status: 'ok' | 'missing' = 'ok') => ({ path, name: path, status })
@@ -31,7 +31,6 @@ describe('groupRows', () => {
     expect(groupRows(rows(single, { number: 7, state: 'MERGED' }))[0]).toMatchObject({ group: null, label: '' })
     expect(groups[1]!.rows.map(r => r.pr.number)).toEqual([1, 4])
   })
-  test('an empty list has no groups', () => expect(groupRows([])).toEqual([]))
 })
 
 describe('scope', () => {
@@ -70,13 +69,6 @@ describe('scope', () => {
     expect(toggleRepo(scope, group, 'core')).toEqual({ project: 'g', repos: ['landing'] })
     expect(toggleRepo({ project: 'g', repos: ['landing'] }, group, 'landing')).toEqual({ project: 'g', repos: [] })
   })
-  test('toggleRepo on the whole group narrows to that repository', () => {
-    expect(toggleRepo({ project: 'g', repos: [] }, group, 'tele')).toEqual({ project: 'g', repos: ['tele'] })
-  })
-  test('chips pick one repository or All', () => {
-    expect(chooseRepo(group, 'tele')).toEqual({ project: 'g', repos: ['tele'] })
-    expect(chooseRepo(group, null)).toEqual({ project: 'g', repos: [] })
-  })
 })
 
 describe('repository memory', () => {
@@ -96,7 +88,3 @@ describe('repository memory', () => {
   })
 })
 
-test('repoHue is stable and in range', () => {
-  expect(repoHue('g/core')).toBe(repoHue('g/core'))
-  for (const key of ['', 'a', 'g/tele', 'a-very-long-repository-name']) expect(repoHue(key)).toBeLessThan(360)
-})

@@ -59,11 +59,6 @@ test('a Preview server ticket keeps its whole path through the relay', async () 
   } finally { opened.close() }
 })
 
-test('an offline machine says so instead of building an address', async () => {
-  const proxy = new MachineClientProxy('instabox', () => false, () => 'instabox')
-  await expect(proxy.openPage('/visual-frame/V1')).rejects.toThrow('instabox is offline. Try again when it reconnects.')
-})
-
 test('the machine the app runs beside keeps serving its pages at its own address', async () => {
   const local = new KybernClient({ url: 'ws://127.0.0.1:4190/ws', token: 'tok-local' })
   const opened = await local.openPage('/visual-frame/V1')

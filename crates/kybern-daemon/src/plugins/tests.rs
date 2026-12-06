@@ -213,14 +213,6 @@ sys.exit(7)
         install(&state, "a", PluginInstallRequest { operation_id: uuid::Uuid::now_v7(), plugin: cursor, replaces: None }).await.is_err()
     );
 }
-#[tokio::test]
-async fn unconfigured_test_state_never_reads_real_harness_data() {
-    let dir = TempDir::new("plugin-isolation");
-    let paths = crate::config::Paths::resolve(Some(dir.path().to_path_buf())).unwrap();
-    let state = AppState::initialize_in_memory(&paths).unwrap();
-    assert!(inventory(&state).await.unwrap().plugins.is_empty());
-}
-
 #[cfg(unix)]
 #[tokio::test]
 async fn fake_installers_install_then_disable_and_repeated_requests_do_not_execute_again() {

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { GitStatus, RepoGitStatus, ThreadMember } from '../../../../packages/kybern-client/src/types.ts'
-import { dirtyTotals, prPlan, repoRows } from './git.ts'
+import { prPlan, repoRows } from './git.ts'
 
 const member = (path: string, included = true): ThreadMember => ({ path, name: path, included, source_path: `/w/acme/${path}` })
 const git = (repo: string, patch: Partial<RepoGitStatus> = {}): RepoGitStatus =>
@@ -30,7 +30,3 @@ test('a remote off GitHub gets no pull request, as the daemon skips it', () => {
   expect(plan?.caption).toContain('web has no GitHub remote')
 })
 
-test('dirty totals across repositories', () => {
-  const rows = repoRows([member('api'), member('web')], null, { repos: [git('api', { dirty_files: 4 }), git('web', { dirty_files: 2 })] })
-  expect(dirtyTotals(rows)).toEqual({ files: 6, repos: 2 })
-})

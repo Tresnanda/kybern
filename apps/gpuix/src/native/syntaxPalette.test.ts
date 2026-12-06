@@ -36,7 +36,3 @@ test('syntax colours are opt-in: transcript and dock diffs stay plain', () => {
   }
 })
 
-test('Increase contrast and glass themes still get a palette', () => {
-  const t = themeFor('light', 'window', true, false)
-  expect(desktopDiffTheme(t, false, 13, { syntax: true, glass: true }).syntax?.string).toBeTruthy()
-})

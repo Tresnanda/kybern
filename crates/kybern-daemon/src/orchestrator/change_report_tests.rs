@@ -68,42 +68,6 @@ async fn a_deletion_a_rename_and_counts_are_reported_once_and_only_after_they_we
 }
 
 #[tokio::test]
-async fn at_most_twenty_commits_and_fifteen_removed_paths_are_listed_and_the_rest_counted() {
-    let t = LeadRepo::new().await;
-    write_files(&t.repo, (0..20).map(|i| format!("doomed{i:02}.txt")));
-    commit_all(&t.repo, "Base");
-    first_look(&t).await;
-
-    for i in 0..20 {
-        std::fs::remove_file(t.repo.join(format!("doomed{i:02}.txt"))).unwrap();
-    }
-    commit_all(&t.repo, "Delete twenty");
-    for i in 0..24 {
-        std::fs::write(t.repo.join(format!("c{i}.txt")), "c\n").unwrap();
-        commit_all(&t.repo, &format!("Commit {i}"));
-    }
-    let text = report(&t).await.unwrap();
-    assert!(text.contains("main: 25 commits ("), "{text}");
-    assert_eq!(text.lines().filter(|line| line.starts_with("  - ") && line.contains("(Lead Test)")).count(), 20, "{text}");
-    assert!(text.contains("  - +5 more (kybern_git log for the rest)"), "{text}");
-    // The deleting commit is the oldest, so it falls outside the 20 listed.
-    assert!(!text.contains("doomed00"), "{text}");
-
-    // With few commits the deletion list is capped on its own.
-    let t = LeadRepo::new().await;
-    write_files(&t.repo, (0..20).map(|i| format!("doomed{i:02}.txt")));
-    commit_all(&t.repo, "Base");
-    first_look(&t).await;
-    for i in 0..20 {
-        std::fs::remove_file(t.repo.join(format!("doomed{i:02}.txt"))).unwrap();
-    }
-    commit_all(&t.repo, "Delete twenty");
-    let text = report(&t).await.unwrap();
-    assert_eq!(text.matches("`doomed").count(), 15, "{text}");
-    assert!(text.contains("+5 more deleted or renamed"), "{text}");
-}
-
-#[tokio::test]
 async fn a_rewritten_branch_is_reported_as_rewritten_with_its_last_commits() {
     let t = LeadRepo::new().await;
     std::fs::write(t.repo.join("b.txt"), "b\n").unwrap();

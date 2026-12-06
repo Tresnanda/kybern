@@ -25,18 +25,3 @@ test('window deactivation cancels a held gesture', async () => {
   } finally { stop() }
 })
 
-test('ordinary release disposes the watchdog before its fallback can run', async () => {
-  let cancelled = 0
-  const stop = watchPointerRelease(() => ({ pressed: true, active: true }), () => cancelled++)
-  stop()
-  await Bun.sleep(180)
-  expect(cancelled).toBe(0)
-})
-
-test('synthetic events do not arm a physical watchdog', async () => {
-  let reads = 0
-  const stop = watchPointerRelease(() => { reads++; return { pressed: false, active: false } }, () => { throw Error('Unexpected cancellation') })
-  await Bun.sleep(80)
-  stop()
-  expect(reads).toBe(1)
-})

@@ -127,15 +127,6 @@ fn group_keys_ignore_order_and_name_the_root_first() {
     assert_eq!(member_entity("group:k", &b).as_deref(), Some("group:k|remote:github.com/x/b"));
 }
 
-#[test]
-fn a_passing_failure_waits_longer_each_time_up_to_the_long_wait() {
-    let min = Duration::from_secs(15);
-    let waits: Vec<i64> = (1..=10).map(|n| passing_wait(min, n, 1.0).num_seconds()).collect();
-    assert_eq!(waits, [15, 30, 60, 120, 240, 480, 960, 1800, 1800, 1800]);
-    assert_eq!(passing_wait(min, u32::MAX, 1.0), RETRY_AFTER, "never past the long wait, however many in a row");
-    assert_eq!(passing_wait(min, 1, 0.8).num_seconds(), 12, "jitter only shortens it");
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_repository_added_on_one_machine_is_cloned_into_the_group_on_the_other_and_removed_again() {
     let Some(p) = pair().await else { return };

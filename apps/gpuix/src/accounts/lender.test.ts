@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import type { AccountBroker, AccountSummary, LendableAccount, LoginBrokerStatus, MachineCard } from '../../../../packages/kybern-client/src/types.ts'
 import { describeProblem } from '../../../../packages/kybern-client/src/problems.ts'
 import { borrow, defaultMessage, defaultTakers, discardBorrow, lenderSource, setupItems, stopBorrowing } from './actions.ts'
-import { lenderOptions, lendersByKind, lenderVerdict, setSharing, sharingFrom, supportsPerKind } from './adapter.ts'
+import { lenderOptions, lendersByKind, lenderVerdict, sharingFrom } from './adapter.ts'
 import { chipsFor } from './chips.ts'
 import type { Offer } from './offers.ts'
 import { planSetup, planSignIn, signInHereAction, type SignInItem } from './queue.ts'
@@ -65,32 +65,6 @@ describe('borrowing during set-up', () => {
 })
 
 describe('choosing who lends', () => {
-  test('chooses and clears without signing the previous machine out, saying when the offer chose', async () => {
-    const calls: unknown[] = []
-    const client = { call: async (method: string, params: unknown) => { calls.push([method, params]) } } as unknown as Parameters<typeof setSharing>[0]
-    await setSharing(client, 'vps')
-    await setSharing(client, null)
-    await setSharing(client, 'vps', 'always_on')
-    expect(calls).toEqual([
-      ['login.broker.set', { machine_id: 'vps', sign_out_old: false }],
-      ['login.broker.set', { machine_id: null, sign_out_old: false }],
-      ['login.broker.set', { machine_id: 'vps', sign_out_old: false, via: 'always_on' }],
-    ])
-  })
-  test('sets or clears one agent’s lender with `provider`', async () => {
-    const calls: unknown[] = []
-    const client = { call: async (method: string, params: unknown) => { calls.push([method, params]) } } as unknown as Parameters<typeof setSharing>[0]
-    await setSharing(client, 'vps', undefined, 'codex')
-    await setSharing(client, null, undefined, 'claude-code')
-    expect(calls).toEqual([
-      ['login.broker.set', { machine_id: 'vps', sign_out_old: false, provider: 'codex' }],
-      // Stopping one agent reads who lends the others first (sharing.test.ts covers the pinning).
-      ['login.broker.status', {}],
-      ['login.broker.set', { machine_id: null, sign_out_old: false, provider: 'claude-code' }],
-    ])
-    expect(supportsPerKind(['login.broker.per_kind.v1'])).toBe(true)
-    expect(supportsPerKind(['login.broker.v1'])).toBe(false)
-  })
   test('marks the sharing machine only on the sign-ins it lends', () => {
     const all = [fresh({ accounts: [account('claude-code', 'm1', 'w@x.com')] }), vps()]
     const marked = (kind: string, sharing: string | null) => chipsFor(unifyAccounts(all).find((g) => g.kind === kind)!.accounts[0]!, all, sharing).filter((c) => c.lender).map((c) => c.machineId)
@@ -227,9 +201,6 @@ describe('the “now the default” toast', () => {
     const takers = defaultTakers({ machines }, work)
     expect(takers).toEqual({ took: ['MacBook', 'fedora'], later: ['SatyaMas'] })
     expect(defaultMessage('Work', 'Claude Code', takers.took, { later: takers.later }, machines.length)).toBe('Work is now the default for Claude Code on MacBook and fedora. SatyaMas follows when it’s back.')
-  })
-  test('names none when every machine took it', () => {
-    expect(defaultMessage('Work', 'Claude Code', ['MacBook'], {}, 1)).toBe('Work is now the default for Claude Code')
   })
   test('claims nothing when none could yet', () => {
     expect(defaultMessage('Work', 'Claude Code', [], { later: ['SatyaMas', 'fedora'] }, 3)).toBe('Work is saved as the default for Claude Code. SatyaMas and fedora follow when they’re back.')

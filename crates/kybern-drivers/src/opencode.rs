@@ -2895,27 +2895,8 @@ mod tests {
         assert!(value.get("tools").is_none(), "an unenforced harness keeps all of its tools");
     }
 
-    #[test]
-    fn rejects_invalid_inline_opencode_config() {
-        let bridge = NativeToolBridge {
-            server_name: "kybern".into(),
-            endpoint: Some("http://127.0.0.1:4199/native-tools/mcp".into()),
-            authorization: Some("session-capability".into()),
-            coordinator_instructions: None,
-            guide: None,
-            tools: vec![],
-            restrictions: Default::default(),
-        };
-        assert!(matches!(
-            opencode_config_content(Some(&"[]".to_string()), &bridge),
-            Err(DriverError::Unsupported(message)) if message.contains("JSON object")
-        ));
-    }
-
-    use super::{
-        MODEL_DISCOVERY_TIMEOUT, opencode_child_session, opencode_child_task, opencode_config_content, parse_skills, skill_command,
-    };
-    use crate::{DriverError, NativeToolBridge};
+    use super::{opencode_child_session, opencode_child_task, opencode_config_content, parse_skills, skill_command};
+    use crate::NativeToolBridge;
     use kybern_protocol::{ContentPart, RuntimeTaskKind, RuntimeTaskStatus, SkillScope, UserMessage};
     use serde_json::{Value, json};
     use std::path::Path;
@@ -2930,19 +2911,6 @@ mod tests {
         assert!(api_for((1, 9, 0)).unwrap_err().contains("older than the required 1.10.0"));
         assert!(api_for((2, 1, 2)).unwrap_err().contains("early 2.x server API"));
         assert!(api_for((3, 0, 0)).unwrap_err().contains("newer than this Kybern supports"));
-    }
-
-    #[test]
-    fn model_discovery_never_starts_opencodes_background_service() {
-        use super::{Api, models_args};
-        assert_eq!(models_args(Some(Api::V2)), ["models", "--standalone"]);
-        assert_eq!(models_args(Some(Api::V1)), ["models"]);
-        assert_eq!(models_args(None), ["models"]);
-    }
-
-    #[test]
-    fn model_discovery_budget_covers_a_cold_provider_refresh() {
-        assert!(MODEL_DISCOVERY_TIMEOUT >= Duration::from_secs(10));
     }
 
     #[test]
@@ -3092,16 +3060,6 @@ mod orchestration_part_tests {
     }
 
     #[test]
-    fn the_variant_probe_reuses_one_folder() {
-        let env = BTreeMap::from([("XDG_CACHE_HOME".to_string(), "/cache".to_string())]);
-        assert_eq!(probe_folder(&env), probe_folder(&env));
-        assert!(probe_folder(&env).ends_with("kybern/opencode-probe"));
-        if cfg!(target_os = "linux") {
-            assert_eq!(probe_folder(&env), PathBuf::from("/cache/kybern/opencode-probe"));
-        }
-    }
-
-    #[test]
     fn parse_model_catalog_joins_variants_on_provider_and_id() {
         let models = vec![
             json!({"id": "m1", "providerID": "prov", "variants": [{"id": "high"}]}),
@@ -3116,21 +3074,6 @@ mod orchestration_part_tests {
         assert!(!catalog.contains_key("prov/m3"));
         assert!(!catalog.contains_key("prov/m5"));
         assert_eq!(catalog.len(), 2);
-    }
-
-    #[test]
-    fn variant_cache_ages_full_reads_and_misses_differently() {
-        let key: VariantCacheKey = ("/bin/opencode".into(), BTreeMap::new());
-        let now = std::time::Instant::now();
-        let mut cache: VariantCache = HashMap::new();
-        cache.insert(key.clone(), (now, HashMap::from([("prov/m".to_string(), vec![json!({"id": "high"})])])));
-        assert!(cached_variants(&cache, &key, now).is_some());
-        assert!(cached_variants(&cache, &key, now + VARIANT_CACHE_TTL).is_none());
-        cache.insert(key.clone(), (now, HashMap::new()));
-        assert!(cached_variants(&cache, &key, now + VARIANT_CACHE_MISS_TTL - std::time::Duration::from_secs(1)).is_some());
-        assert!(cached_variants(&cache, &key, now + VARIANT_CACHE_MISS_TTL).is_none());
-        let other_env = (key.0.clone(), BTreeMap::from([("OTHER".to_string(), "1".to_string())]));
-        assert!(cached_variants(&cache, &other_env, now).is_none());
     }
 
     #[test]

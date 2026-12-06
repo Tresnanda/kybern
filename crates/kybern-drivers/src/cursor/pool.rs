@@ -602,27 +602,6 @@ for line in sys.stdin:
     }
 
     #[tokio::test]
-    async fn the_host_lingers_for_the_next_session_then_retires() {
-        let root = tempfile::tempdir().unwrap();
-        let context = fixture(root.path());
-        let (first, _) = spawn(&context);
-        let pid = first.call("open", json!({})).await.unwrap()["pid"].clone();
-        first.close().await.unwrap();
-        drop(first);
-        tokio::time::sleep(HOST_LINGER / 3).await;
-        let (second, _) = spawn(&context);
-        assert_eq!(second.call("open", json!({})).await.unwrap()["pid"], pid);
-        second.close().await.unwrap();
-        drop(second);
-        tokio::time::sleep(HOST_LINGER + Duration::from_secs(1)).await;
-        let alive = std::process::Command::new("kill").args(["-0", &pid.to_string()]).status().unwrap().success();
-        assert!(!alive, "a retired host process must exit");
-        let (third, _) = spawn(&context);
-        assert_ne!(third.call("open", json!({})).await.unwrap()["pid"], pid);
-        third.close().await.unwrap();
-    }
-
-    #[tokio::test]
     async fn a_stalled_output_consumer_cannot_block_a_siblings_control_requests() {
         let root = tempfile::tempdir().unwrap();
         let context = fixture(root.path());

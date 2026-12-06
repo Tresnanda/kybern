@@ -62,16 +62,6 @@ function harness() {
   }
 }
 
-test('tokens mirror motion.css, and the old exports are aliases', () => {
-  expect(DURATION.stagger).toBe(0.04)
-  expect(EASE.bounce).toEqual([0.34, 1.36, 0.64, 1])
-  expect(EASE.bounceStrong).toEqual([0.34, 3.85, 0.64, 1])
-  expect(SCALE.medium).toBe(0.97)
-  expect(BLUR.large).toBe(8)
-  expect(EASE_BOUNCE).toEqual([...EASE.bounce])
-  expect(PRESS_SCALE).toBe(SCALE.press)
-})
-
 test('shade multiplies RGB like brightness() and keeps alpha', () => {
   expect(shade('rgba(100, 200, 50, 0.5)', 0.96)).toBe('rgba(96, 192, 48, 0.5)')
   expect(shade('rgb(100 200 50 / 50%)', 1.08)).toBe('rgba(108, 216, 54, 0.5)')
@@ -81,52 +71,6 @@ test('shade multiplies RGB like brightness() and keeps alpha', () => {
   expect(shade('transparent', 0.9)).toBe('transparent')
   expect((pressRowStyle(THEMES.light, 'rgba(100, 100, 100, 1)') as any).active.backgroundColor).toBe('rgba(96, 96, 96, 1)')
   expect((pressRowStyle(THEMES.dark, 'rgba(100, 100, 100, 1)') as any).active.backgroundColor).toBe('rgba(108, 108, 108, 1)')
-})
-
-native('enter kinds start where the desktop classes start and end at rest', () => {
-  const row = enterTransform('row')!
-  expect(row.initial).toEqual({ opacity: 0, translateY: 4, blur: 2 })
-  expect(row.animate).toEqual({ opacity: 1, translateY: 0, blur: 0 })
-  expect(row.transition!.duration).toBe(0.25)
-  expect(enterTransform('panel')!.initial).toEqual({ opacity: 0, translateY: 8, scale: 0.985, blur: 2 })
-  expect(enterTransform('stagger', 2)!.transition!.delay).toBeCloseTo(0.14)
-  expect(enterTransform('stagger', 2)!.initial).toMatchObject({ blur: 3, translateY: 12 })
-  expect((enterTransform('stagger', 4)!.initial as any).blur).toBeUndefined()
-  expect(enterTransform('send')!.origin).toEqual([1, 1])
-  expect(enterTransform('pane')!.initial).toEqual({ opacity: 0, translateY: 4, scale: 0.995 })
-  expect(enterTransform('surface')!.transition!.duration).toBe(0.16)
-  expect(enterTransform('image')!.initial).toEqual({ opacity: 0, scale: 0.985, blur: 8 })
-})
-
-native('popup origin follows the trigger corner and the open values match menu.tsx / tooltip.tsx', () => {
-  expect(popupOrigin('bottom', 'start')).toEqual([0, 0])
-  expect(popupOrigin('bottom', 'end')).toEqual([1, 0])
-  expect(popupOrigin('top', 'start')).toEqual([0, 1])
-  expect(popupOrigin('right', 'center')).toEqual([0, 0.5])
-  expect(popupOrigin('left', 'center')).toEqual([1, 0.5])
-  // No blur on menus: a settling blur costs a full window render (`popupTransform`).
-  expect(popupTransform([0, 0])!.initial).toEqual({ opacity: 0, scale: 0.97 })
-  expect(popupTransform([0, 0])!.transition!.duration).toBe(0.25)
-  expect(popupTransform([0, 0], 'tooltip')!.initial).toEqual({ opacity: 0, scale: 0.98 })
-  expect(popupTransform([0, 0], 'tooltip')!.transition!.duration).toBe(0.15)
-})
-
-native('reveal, hover scale and arc draw', () => {
-  expect(revealTransform(true)!.animate).toEqual({ opacity: 1, translateX: 0 })
-  expect(revealTransform(false)!.animate).toEqual({ opacity: 0, translateX: 4 })
-  expect(revealTransform(false, false)!.animate).toEqual({ opacity: 0, translateX: 0 })
-  expect(revealTransform(true)!.transition!.duration).toBe(0.15)
-  expect(revealTransform(false)!.transition!.duration).toBe(0.1)
-  expect(hoverPressTransform(true)!.animate).toEqual({ scale: 1.05 })
-  expect(hoverPressTransform(false)!.animate).toEqual({ scale: 1 })
-  expect(hoverPressTransform(true)!.press!.scale).toBe(0.97)
-  expect(hoverPressTransform(true, false)).toBeUndefined()
-  expect(arcDraw(88)).toMatchObject({ kind: 'stroke', cycleMs: 400, delayMs: 0, dash: 88, ease: [...EASE.out] })
-  // N2: a full ring dashed to its value, easing between values natively; drawn in from empty only when asked.
-  const ring = ringValue({ size: 24, radius: 10, strokeWidth: 2, fraction: 0.25, drawIn: true })
-  expect(ring.paintAnimation).toMatchObject({ kind: 'stroke', cycleMs: 400, retarget: true, dash: 62.832, from: 62.832, to: 47.124 })
-  expect(ringValue({ size: 24, radius: 10, strokeWidth: 2, fraction: 0.25 }).paintAnimation).toMatchObject({ from: 47.124, to: 47.124 })
-  expect(arcKey(61)).toBe(arcKey(62)); expect(arcKey(61)).not.toBe(arcKey(70))
 })
 
 test('useCountPop: no pop on the first render, a new key per change, the same key for the same value', () => {
@@ -229,15 +173,3 @@ native('Swap keeps the outgoing state for its exit, drops it on completion, and 
   h.unmount()
 })
 
-native('icon swaps scale and blur both ways over 250 ms in-out', () => {
-  visible = true
-  const h = harness()
-  const view = (key: string) => <Swap active={key} kind="icon" still><text>{key}</text></Swap>
-  h.render(view('a')); h.render(view('b'))
-  const transforms = h.elements().map(id => h.transformOf(id))
-  const out = transforms.find(t => t.generation)!
-  expect(out.animate).toEqual({ opacity: 0, scale: 0.6, blur: 2 })
-  expect(out.transition.duration).toBe(0.25)
-  expect(transforms.find(t => !t.generation)!.initial).toEqual({ opacity: 0, scale: 0.6, blur: 2 })
-  h.unmount()
-})

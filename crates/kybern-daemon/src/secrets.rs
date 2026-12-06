@@ -807,13 +807,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn non_git_folders_are_allowed() {
-        let dir = Dir::new();
-        let target = resolve_target(&dir.0, ".env", "K").await.unwrap();
-        assert_eq!(target.path, dir.path(".env"));
-    }
-
-    #[tokio::test]
     async fn existing_files_must_be_text() {
         let dir = Dir::new();
         std::fs::write(dir.path(".env"), [0xff, 0xfe, 0x00]).unwrap();

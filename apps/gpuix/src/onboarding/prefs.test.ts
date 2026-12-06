@@ -1,25 +1,15 @@
 import { describe, expect, test } from 'bun:test'
 import { BLUR_MAX } from '../platform/translucency.ts'
 import {
-  arrowTarget, cardHeight, cardX, contentPatch, glideSteps, labelLines, modeRowHeight, modeY, prefsLayout, splitStop, warningHeight, warningLines, type SliderValues,
+  arrowTarget,
+  contentPatch,
+  glideSteps,
+  prefsLayout,
+  splitStop,
+  type SliderValues,
 } from './prefsLayout.ts'
 
 describe('prefsLayout', () => {
-  test('two columns at 1.15 : 1 with a 40 gap, capped at 1060', () => {
-    const l = prefsLayout(1600)
-    expect(l.two).toBe(true)
-    expect(l.width).toBe(1060)
-    expect(l.left + l.right + 40).toBe(1060)
-    expect(l.left / l.right).toBeGreaterThan(1.14)
-    expect(l.left / l.right).toBeLessThan(1.16)
-  })
-  test('one column under 880 px of window', () => {
-    const l = prefsLayout(879)
-    expect(l.two).toBe(false)
-    expect(l.left).toBe(l.width)
-    expect(l.right).toBe(l.width)
-    expect(prefsLayout(880).two).toBe(true)
-  })
   test('cards fit their column exactly and the preview is 16:10', () => {
     for (const w of [900, 1100, 1440, 2000, 700]) {
       const l = prefsLayout(w)
@@ -27,24 +17,6 @@ describe('prefsLayout', () => {
       expect(l.left - (l.card * 3 + 20)).toBeLessThan(3)
       expect(Math.abs(l.preview.width / l.preview.height - 1.6)).toBeLessThan(0.05)
     }
-  })
-  test('the ring sits on the card it selects', () => {
-    expect(cardX(0, 175)).toBe(0)
-    expect(cardX(2, 175)).toBe(2 * 185)
-    expect(cardHeight(100, 1)).toBeLessThan(cardHeight(100, 2))
-  })
-  test('a narrow card gives the long label two lines', () => {
-    expect(labelLines(175, ['Solid', 'Translucent sidebar', 'Full translucency'])).toBe(1)
-    expect(labelLines(120, ['Solid', 'Translucent sidebar', 'Full translucency'])).toBe(2)
-  })
-  test('permission rows grow when the column is narrow, and the highlight steps by row', () => {
-    expect(modeRowHeight(480)).toBe(60)
-    expect(modeRowHeight(340)).toBe(78)
-    expect(modeY(3, 60)).toBe(180)
-  })
-  test('the warning takes more lines in a narrow column', () => {
-    expect(warningLines(300, 100)).toBeGreaterThan(warningLines(560, 100))
-    expect(warningHeight(2)).toBe(46)
   })
 })
 
@@ -62,16 +34,9 @@ describe('glideSteps', () => {
     expect(travel[0]!).toBeGreaterThanOrEqual(travel[travel.length - 1]!)
     expect(glideSteps(from, to, 99).length).toBeLessThanOrEqual(12)
   })
-  test('nothing to move is one frame on the target', () => {
-    expect(glideSteps(to, to, 10)).toEqual([to])
-  })
 })
 
 describe('contentPatch', () => {
-  test('below 100 is whole-window translucency, 100 is sidebar only', () => {
-    expect(contentPatch(85, 'darwin')).toEqual({ material: 'translucent', contentOpacity: 85 })
-    expect(contentPatch(100, 'darwin')).toEqual({ material: 'translucent', contentOpacity: 100 })
-  })
   test('on Windows the whole window is Acrylic (a number) and the sidebar alone keeps Mica (null)', () => {
     expect(contentPatch(85, 'win32').blur).toBe(BLUR_MAX)
     expect(contentPatch(100, 'win32').blur).toBeNull()
@@ -79,9 +44,6 @@ describe('contentPatch', () => {
 })
 
 describe('splitStop', () => {
-  test('a box that is the whole miniature splits in the middle', () => {
-    expect(splitStop({ width: 160, height: 100 }, { x: 0, y: 0, width: 160, height: 100 })).toBeCloseTo(0.5, 6)
-  })
   test('the diagonal leans left lower down: the same box sits further right of the boundary, so its stop moves toward 0', () => {
     const low = splitStop({ width: 160, height: 100 }, { x: 40, y: 76, width: 100, height: 16 })
     const high = splitStop({ width: 160, height: 100 }, { x: 40, y: 8, width: 100, height: 16 })

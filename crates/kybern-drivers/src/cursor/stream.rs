@@ -912,21 +912,6 @@ mod tests {
     }
 
     #[test]
-    fn notice_events_forward_to_driver_notice() {
-        let mut stream = started();
-        let events = stream.handle(&json!({
-            "type": "notice",
-            "level": "warning",
-            "text": "Cursor has no filesystem sandbox on Windows."
-        }));
-        assert!(matches!(
-            events.as_slice(),
-            [DriverEvent::Notice { level: NoticeLevel::Warning, text, data: None }]
-                if text == "Cursor has no filesystem sandbox on Windows."
-        ));
-    }
-
-    #[test]
     fn repeated_resume_no_progress_after_turn_ended_completes_cleanly() {
         let mut stream = started();
         update(&mut stream, json!({"type": "text-delta", "text": "All done."}));

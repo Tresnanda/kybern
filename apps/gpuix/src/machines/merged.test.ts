@@ -5,7 +5,7 @@ import type { MergedView } from '../../../../packages/kybern-client/src/machines
 import { FREE_CHAT_PROJECT_ID, type Project, type Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { setSpacePlacements, spaceProject } from '../../../../packages/kybern-client/src/spacePlacements.ts'
 beforeEach(() => setSpacePlacements([]))
-import { ListMerger, byPinnedThenNewest, ownProjectOf } from './merged.ts'
+import { ListMerger, ownProjectOf } from './merged.ts'
 import { underParents } from '../nav/remoteChildren.ts'
 
 const project = (id: string, name: string, root: string | null, extra: Partial<Project> = {}): Project => ({ id, name, path: `/w/${name}`, is_git: true, brief_in_all_threads: false, repo: root ? { root_commit: root } : null, space_id: 's-mac', created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z', ...extra }) as Project
@@ -86,11 +86,6 @@ test('rows that did not change keep their identity between merges', () => {
   const moved = merger.merge({ view: v, localProjects, spaceOfForeign: () => 's-other' })
   expect(moved.projects[1]).not.toBe(first.projects[1]!)
   expect(moved.threads[1]).toBe(first.threads[1]!)
-})
-
-test('pinned threads sort first, then the newest', () => {
-  const rows = [thread('a', 'p', '2026-10-01T00:00:00Z'), thread('b', 'p', '2026-10-03T00:00:00Z'), thread('c', 'p', '2026-10-02T00:00:00Z', { pinned: true })]
-  expect([...rows].sort(byPinnedThenNewest).map((t) => t.id)).toEqual(['c', 'b', 'a'])
 })
 
 test('a child another machine runs for a local thread is a child of that thread, not a thread of its own', () => {

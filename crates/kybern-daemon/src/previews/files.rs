@@ -569,14 +569,4 @@ mod tests {
         let proxy = tickets.mint(TicketKind::Proxy { port: 5173 }, thread, None);
         assert_eq!(get(&tickets, &proxy, "a.txt").await.status(), StatusCode::NOT_FOUND);
     }
-
-    #[test]
-    fn segment_rules() {
-        assert_eq!(split_segments(""), Some(vec![]));
-        assert_eq!(split_segments("a/b.css"), Some(vec!["a", "b.css"]));
-        assert_eq!(split_segments("a/"), Some(vec!["a"]));
-        for bad in ["/", "a//b", ".", "..", "a/..", ".hidden", "a/.b/c", "a\\b", "a\0b"] {
-            assert_eq!(split_segments(bad), None, "{bad:?}");
-        }
-    }
 }

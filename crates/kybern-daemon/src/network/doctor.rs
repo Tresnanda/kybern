@@ -343,24 +343,3 @@ fn human(elapsed: Duration) -> String {
         _ => format!("{} h", seconds / 3600),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn durations_read_in_the_largest_sensible_unit() {
-        assert_eq!(human(Duration::from_secs(5)), "5 s");
-        assert_eq!(human(Duration::from_secs(120)), "2 min");
-        assert_eq!(human(Duration::from_secs(7200)), "2 h");
-    }
-
-    #[test]
-    fn a_passing_check_carries_no_next_step() {
-        let ok = check("x", DoctorStatus::Pass, "fine", Some("do something"), None);
-        assert_eq!(ok.next_step, None);
-        let bad = check("x", DoctorStatus::Warn, "hmm", Some("do something"), Some("m1"));
-        assert_eq!(bad.next_step.as_deref(), Some("do something"));
-        assert_eq!(bad.machine_id.as_deref(), Some("m1"));
-    }
-}

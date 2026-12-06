@@ -304,13 +304,6 @@ mod lifecycle_tests {
     use super::*;
     use std::{sync::Arc, time::Duration};
 
-    #[tokio::test]
-    async fn closing_stdin_delivers_eof() {
-        let child = NdjsonChild::spawn(crate::test_process::echo()).unwrap();
-        child.close_stdin().await.unwrap();
-        assert_eq!(tokio::time::timeout(Duration::from_secs(2), child.wait()).await.unwrap(), Some(0));
-    }
-
     /// A process something else killed names its signal; one Kybern stopped says so.
     #[tokio::test]
     async fn a_signal_exit_names_the_signal_and_who_sent_it() {

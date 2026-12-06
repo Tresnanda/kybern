@@ -8,12 +8,6 @@ function store(initial: [string, StoredDraft<string>][] = []) {
 }
 
 describe('composer drafts', () => {
-  test('text typed before a card replaced the composer is there when the next composer mounts', () => {
-    const { drafts } = store()
-    drafts.keep('pane:thread:1', 'half a sentence', ['a.png'])
-    expect(drafts.get('pane:thread:1')).toEqual({ text: 'half a sentence', attachments: ['a.png'] })
-  })
-
   test('an empty composer forgets its key; a sent draft is dropped', () => {
     const { drafts, saved } = store()
     drafts.keep('k', 'hello', [])

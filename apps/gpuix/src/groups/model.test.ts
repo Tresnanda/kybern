@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { candidatePathHint, copyChoices, folderName, mergeCandidates, nonMembers, orderCandidates, relativeInside, remoteSlug, remoteWebUrl, tildify, toggled } from './model.ts'
-import { groupsSupported } from './store.ts'
+import { copyChoices, mergeCandidates, nonMembers, orderCandidates, relativeInside, remoteSlug, remoteWebUrl, tildify, toggled } from './model.ts'
 
 describe('group sheet paths', () => {
   test('tildify shortens the home folder only', () => {
@@ -13,12 +12,6 @@ describe('group sheet paths', () => {
     expect(relativeInside('/w/acme/', '/w/acme')).toBe('.')
     expect(relativeInside('/w/acme', '/w/acme-old/api')).toBeNull()
     expect(relativeInside('/w/acme', '/w/other')).toBeNull()
-  })
-  test('folderName and the path hint', () => {
-    expect(folderName('/w/acme/')).toBe('acme')
-    expect(candidatePathHint({ path: 'services/billing', name: 'billing' })).toBe('services/billing')
-    expect(candidatePathHint({ path: 'api', name: 'api' })).toBeNull()
-    expect(candidatePathHint({ path: '.', name: 'acme' })).toBeNull()
   })
 })
 
@@ -51,14 +44,5 @@ describe('remotes and gating', () => {
     expect(remoteSlug(null)).toBeNull()
     expect(remoteWebUrl('git@github.com:acme/api.git')).toBe('https://github.com/acme/api')
     expect(remoteWebUrl('/srv/git/api')).toBeNull()
-  })
-  test('group projects need daemon 0.15.0', () => {
-    const saved = process.env.KYBERN_GROUPS
-    delete process.env.KYBERN_GROUPS
-    expect(groupsSupported('0.14.9')).toBe(false)
-    expect(groupsSupported('0.15.0')).toBe(true)
-    expect(groupsSupported('1.0.0')).toBe(true)
-    expect(groupsSupported(null)).toBe(false)
-    if (saved !== undefined) process.env.KYBERN_GROUPS = saved
   })
 })

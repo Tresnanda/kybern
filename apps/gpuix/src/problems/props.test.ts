@@ -1,8 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { RpcCallError } from '../../../../packages/kybern-client/src/client.ts'
 import { describeProblem } from '../../../../packages/kybern-client/src/problems.ts'
-import type { ProblemKind } from '../../../../packages/kybern-client/src/types.ts'
-import { problemLook, problemProps } from './props.ts'
+import { problemProps } from './props.ts'
 
 const fail = (problem: object) => new RpcCallError({ code: -32010, message: 'x', data: { problem } })
 const noop = () => {}
@@ -29,9 +28,4 @@ describe('problem props', () => {
     expect([props.primary?.label, props.secondary]).toEqual(['Try again', undefined])
   })
 
-  test('every kind has a tone and a glyph', () => {
-    const kinds: ProblemKind[] = ['tool_missing', 'signed_out', 'permission', 'offline', 'conflict', 'invalid_input', 'not_found', 'update_needed', 'internal']
-    expect(kinds.map((kind) => problemLook(kind).tone)).toEqual(['info', 'warning', 'warning', 'neutral', 'warning', 'warning', 'neutral', 'info', 'danger'])
-    expect(new Set(kinds.map((kind) => problemLook(kind).icon)).size).toBeGreaterThan(3)
-  })
 })

@@ -108,13 +108,15 @@ impl super::remote_delegation::RemoteHub for AgentMachine {
     }
 }
 
-async fn port_free(port: u16) -> bool {
-    tokio::net::TcpListener::bind(("127.0.0.1", port)).await.is_ok()
+/// Whether this daemon listens on `port` for a handoff (its registry, not the socket: a parallel test may
+/// own the port number once this process let it go).
+fn port_free(port: u16) -> bool {
+    !crate::login_handoff::listening(port)
 }
 
 async fn wait_port_free(port: u16) {
     for _ in 0..200 {
-        if port_free(port).await {
+        if port_free(port) {
             return;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
@@ -133,7 +135,7 @@ async fn a_page_that_comes_back_to_localhost_is_caught_only_once_someone_opens_i
     let request = page_rows(&fixture, &thread)[0].0.clone();
     assert_eq!(request.callback, Some(kybern_protocol::methods::LoginHandoff { port, path: "/oauth/callback".into() }));
     // Raising the row binds nothing.
-    assert!(port_free(port).await, "no listener for a row nobody opened");
+    assert!(port_free(port), "no listener for a row nobody opened");
 
     // A stand-in for `wrangler login` waiting for its redirect.
     let harness = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
@@ -158,7 +160,7 @@ async fn a_page_that_comes_back_to_localhost_is_caught_only_once_someone_opens_i
         .await
         .unwrap();
     assert_eq!(caught.url, request.url);
-    assert!(!port_free(port).await, "Open holds the port");
+    assert!(!port_free(port), "Open holds the port");
     fixture.orchestrator.resolve_browser_open(thread.id, request.id, BrowserOpenOutcome::Opened, Some("Mac".into())).unwrap();
     let browser = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).no_proxy().build().unwrap();
     let back = browser.get(format!("http://127.0.0.1:{port}/oauth/callback?code=c&state=s1")).send().await.unwrap();
@@ -176,7 +178,7 @@ async fn a_page_that_comes_back_to_localhost_is_caught_only_once_someone_opens_i
     crate::login_handoff::start_with(hub.clone(), crate::login_handoff::Source::Browser, params, Duration::from_secs(30), Duration::from_millis(50))
         .await
         .unwrap();
-    assert!(!port_free(port).await);
+    assert!(!port_free(port));
     fixture.orchestrator.resolve_browser_open(thread.id, second.id, BrowserOpenOutcome::Dismissed, None).unwrap();
     wait_port_free(port).await;
 }

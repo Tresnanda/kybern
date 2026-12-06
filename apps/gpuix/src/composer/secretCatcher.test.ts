@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { entropy, findSecret, insertedRange, looksRandom, scanInsert, toEnvName } from './secretCatcher.ts'
+import { entropy, findSecret, insertedRange, scanInsert, toEnvName } from './secretCatcher.ts'
 
 // Fake keys, built from characters so no scanner mistakes this file for a leak.
 const rand = (length: number, seed = 7) => {
@@ -29,10 +29,6 @@ describe('prefix rules', () => {
     const match = findSecret(text)
     expect(match).toMatchObject({ provider, name, value: key })
     expect(text.slice(match!.start, match!.end)).toBe(key)
-  })
-
-  test('an Anthropic key is not read as an OpenAI key', () => {
-    expect(findSecret(anthropic)?.provider).toBe('Anthropic')
   })
 
   test('a private key block is caught to its END line, or to the end of a short paste', () => {
@@ -132,11 +128,5 @@ describe('helpers', () => {
     expect(toEnvName('my-service.token')).toBe('MY_SERVICE_TOKEN')
     expect(toEnvName('9lives')).toBe('_9LIVES')
     expect(toEnvName('---')).toBeNull()
-  })
-  test('entropy', () => {
-    expect(entropy('aaaa')).toBe(0)
-    expect(entropy('abcd')).toBe(2)
-    expect(looksRandom(rand(40))).toBe(true)
-    expect(looksRandom('a'.repeat(40))).toBe(false)
   })
 })

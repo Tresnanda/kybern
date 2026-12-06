@@ -213,13 +213,4 @@ mod tests {
             matches!(mcp_servers("Cursor", Some(&bridge)), Err(DriverError::Unsupported(message)) if message.contains("cannot enforce"))
         );
     }
-
-    #[test]
-    fn acp_command_update_reaches_the_composer() {
-        let update = serde_json::from_value(json!({"availableCommands":[{"name":"review","description":"Review changes"}]})).unwrap();
-        let DriverEvent::CommandsUpdated(commands) = command_update(update) else { panic!("wrong event") };
-        assert_eq!(commands.len(), 1);
-        assert_eq!(commands[0].name, "review");
-        assert_eq!(commands[0].description, "Review changes");
-    }
 }

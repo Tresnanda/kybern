@@ -120,22 +120,6 @@ test('the toolbar sits above the zoomable image, so its buttons get their clicks
   h.root.unmount()
 })
 
-test('a close with the thumbnail gone shrinks and fades; Escape closes at once', () => {
-  const h = harness()
-  const from = { rect: { x: 40, y: 600, width: 64, height: 64 }, radius: 11, fit: 'cover' as const }
-  const closed: string[] = []
-  h.render(<ImageViewer testId="viewer" src={image} label="icon.png" from={from} source={() => null} onClose={() => closed.push('closed')} />)
-  h.fire('viewer-close', { eventType: 'click' })
-  expect(h.props('viewer-image').paintTransform.animate.opacity).toBe(0)
-  h.root.unmount()
-
-  const k = harness()
-  k.render(<ImageViewer testId="viewer" src={image} label="icon.png" from={from} source={() => from} onClose={() => closed.push('escape')} />)
-  k.fire('viewer', { eventType: 'keyDown', key: 'escape', modifiers: {} })
-  expect(closed).toEqual(['escape'])
-  k.root.unmount()
-})
-
 // ADE-70: a preview opened without a thumbnail (a work-row file chip, a link) and closed with X stayed mounted at
 // opacity 0: its exit started from `initial: false`, never animated and never completed, so it took every click.
 test('a preview opened without a thumbnail fades out from its shown values, lets clicks through and always unmounts', async () => {

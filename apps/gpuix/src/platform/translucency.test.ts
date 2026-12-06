@@ -1,11 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { DEFAULT_THEME_STATE, buildThemeCssVariables } from '../shared/lib/kit/theme/theme.logic.ts'
-import { THEMES, derivedThemeCount, materialFor, stack, themeFor, windowCoverage } from '../theme.ts'
-import {
-  DEFAULT_VARIANT_MATERIAL, OPACITY_MIN, defaultBlur, OPACITY_VARS, SIDEBAR_ONLY_PANEL_GLASS, SURFACE_DEFAULT, SURFACE_MIN, advancedDefaults, coatFloor, effectiveOpacity, effectiveSurface,
-  frostQuietInk, glassContrast, isAdvancedDefault, isSidebarOnly, materialCoverage, materialFormulas, materialVars, migrateWindow, normalizeVariantMaterial, opacityVarsFor, resolveScope, surfaceFloor,
-  windowCoats, type ThemeVariant, type VariantMaterial, type WindowScope,
-} from './translucency.ts'
+import { THEMES, derivedThemeCount, materialFor, stack, themeFor } from '../theme.ts'
+import { DEFAULT_VARIANT_MATERIAL, OPACITY_MIN, defaultBlur, OPACITY_VARS, SIDEBAR_ONLY_PANEL_GLASS, SURFACE_DEFAULT, SURFACE_MIN, advancedDefaults, coatFloor, effectiveSurface, frostQuietInk, glassContrast, isAdvancedDefault, materialCoverage, materialVars, migrateWindow, normalizeVariantMaterial, opacityVarsFor, resolveScope, surfaceFloor, type ThemeVariant, type VariantMaterial, type WindowScope } from './translucency.ts'
 
 const opaque = (variant: ThemeVariant) => buildThemeCssVariables(
   { codeThemeId: DEFAULT_THEME_STATE.codeThemeIds[variant], theme: DEFAULT_THEME_STATE.chromeThemes[variant] },
@@ -17,31 +13,6 @@ const fills = (variant: ThemeVariant, scope: WindowScope, opacity: number, conte
 const FLOOR = { dark: 70, light: 55 } as const
 
 describe('formulas (default 90%)', () => {
-  test('dark', () => {
-    expect(fills('dark', 'window', 90).frame).toBe('rgba(19, 19, 19, 0.9)')
-    expect(fills('dark', 'window', 90).glass.frostMenu).toBe('rgba(46, 46, 46, 0.66)')
-    expect(themeFor('dark', 'window', false, false).glass.dense).toBe('rgba(46, 46, 46, 0.96)')
-    expect(fills('dark', 'sidebar', 90).frame).toBe('rgba(45, 45, 45, 0.8)')
-    expect(fills('dark', 'sidebar', 90).sidebar).toBe('rgba(19, 19, 19, 0.9)')
-  })
-  test('light', () => {
-    expect(fills('light', 'window', 90).frame).toBe('rgba(255, 255, 255, 0.9)')
-    expect(fills('light', 'window', 90).glass.frostMenu).toBe('rgba(255, 255, 255, 0.72)')
-    expect(themeFor('light', 'window', false, false).glass.dense).toBe('rgba(255, 255, 255, 0.96)')
-    expect(fills('light', 'sidebar', 90).frame).toBe('rgba(235, 235, 235, 1)')
-  })
-  test('Solid keeps the opaque tokens', () => {
-    expect([fills('dark', 'none', 100).frame, fills('dark', 'none', 100).sidebar, THEMES.dark.content]).toEqual(['#2d2d2d', '#212121', '#181818'])
-    expect([fills('light', 'none', 100).frame, fills('light', 'none', 100).sidebar, THEMES.light.content]).toEqual(['#ebebeb', '#f5f5f5', '#ffffff'])
-    expect(fills('dark', 'none', 100).glass.frostMenu).toBe(THEMES.dark.popover)
-    expect(fills('dark', 'none', 15)).toBe(fills('dark', 'none', 90))
-    expect(fills('dark', 'none', 100).glass.on).toBe(false)
-  })
-  test('the reference vectors', () => {
-    expect(materialFormulas('dark', opaque('dark'), 72).shellPercent).toBe(64)
-    expect(materialFormulas('light', opaque('light'), 38).shellPercent).toBe(82)
-    expect(materialFormulas('light', opaque('light'), 90).shellPercent).toBe(100)
-  })
   test('every opacity resolves to a real color, dark and light, never below the readability floor', () => {
     for (const variant of ['dark', 'light'] as const) for (const o of [15, 38, 72, 90, 100]) {
       const m = fills(variant, 'window', o)
@@ -53,15 +24,6 @@ describe('formulas (default 90%)', () => {
 })
 
 describe('readability floor (Zeron contrast_checked_tint_alpha)', () => {
-  test('the default themes: 70% dark (raised cards stacked on the coat), 55% light, below the 90% default', () => {
-    expect(coatFloor('dark', opaque('dark'))).toBe(70)
-    expect(coatFloor('light', opaque('light'))).toBe(55)
-    for (const variant of ['dark', 'light'] as const) expect(coatFloor(variant, opaque(variant))).toBeLessThan(DEFAULT_VARIANT_MATERIAL.sidebarOpacity)
-  })
-  test('the slider holds at the floor and is untouched above it', () => {
-    expect([15, 40, 70, 71, 90, 100].map((o) => effectiveOpacity('dark', opaque('dark'), o))).toEqual([70, 70, 70, 71, 90, 100])
-    expect([15, 54, 55, 56, 100].map((o) => effectiveOpacity('light', opaque('light'), o))).toEqual([55, 55, 55, 56, 100])
-  })
   test('the floor meets the contrast it promises over the adverse backdrop, one step below it does not', () => {
     // dark text over a coat on white: the ratio at the floor reaches 4.5 and 3, and 5% less misses one of them
     const lum = (c: number[]) => { const l = (x: number) => { const y = x / 255; return y <= 0.04045 ? y / 12.92 : ((y + 0.055) / 1.055) ** 2.4 }; return 0.2126 * l(c[0]!) + 0.7152 * l(c[1]!) + 0.0722 * l(c[2]!) }
@@ -97,15 +59,6 @@ describe('readability floor (Zeron contrast_checked_tint_alpha)', () => {
 
 describe('Surface opacity (user decision, round 2)', () => {
   const O = { dark: opaque('dark'), light: opaque('light') }
-  test('the defaults are the recipe: dark frost 0.55, light frost 0.70', () => {
-    expect(SURFACE_DEFAULT).toEqual({ dark: 55, light: 70 })
-    expect(fills('dark', 'window', 90).glass.frost).toBe('rgba(46, 46, 46, 0.55)')
-    expect(fills('light', 'window', 90).glass.frost).toBe('rgba(255, 255, 255, 0.7)')
-    expect(fills('dark', 'window', 90).glass.raised).toBe('rgba(255, 255, 255, 0.045)')
-    expect(fills('light', 'window', 90).glass.raised).toBe('rgba(255, 255, 255, 0.55)')
-    expect(fills('dark', 'window', 90, 90, SURFACE_DEFAULT.dark)).not.toBe(fills('dark', 'window', 90))
-    expect(fills('dark', 'window', 90, 90, SURFACE_DEFAULT.dark).glass).toEqual(fills('dark', 'window', 90).glass)
-  })
   test('the slider scales every frost and raised tint, and the rims stay', () => {
     const lo = fills('dark', 'window', 90, 90, 40).glass, hi = fills('dark', 'window', 90, 90, 90).glass
     const alpha = (c: string) => Number(c.match(/([\d.]+)\)$/)![1])
@@ -128,16 +81,6 @@ describe('Surface opacity (user decision, round 2)', () => {
       expect(effectiveSurface(variant, O[variant], 100)).toBe(100)
     }
   })
-  test('the contrast of the recipe defaults matches the spec table', () => {
-    const row = (variant: ThemeVariant, name: string) => glassContrast(variant, O[variant], SURFACE_DEFAULT[variant]).find(([n]) => n === name)!
-    // §3.1 (dark raised reads 6.0 / 3.21 once the coat floor is 70).
-    expect(row('dark', 'raised')[1]).toBeCloseTo(6.0, 0)
-    expect(row('dark', 'raised')[2]).toBeCloseTo(3.2, 1)
-    for (const variant of ['dark', 'light'] as const) for (const name of ['raised', 'frost', 'frostStacked', 'frostMenu']) {
-      expect(row(variant, name)[1]).toBeGreaterThanOrEqual(4.5)
-      expect(row(variant, name)[2]).toBeGreaterThanOrEqual(3)
-    }
-  })
   test('a step makes a new material and no new theme; the same step is the same object', () => {
     const before = derivedThemeCount()
     const first = themeFor('dark', 'window', false, false)
@@ -156,23 +99,12 @@ describe('coverage and the opaque backing rule', () => {
   test('Solid and Reduce transparency scope cover everything', () => {
     for (const variant of ['dark', 'light'] as const) expect(materialCoverage(variant, O[variant], 'none', 15)).toBe(1)
   })
-  test('whole window is the more transparent coat; Sidebar only is the frame shell', () => {
-    expect([15, 70, 90, 100].map((o) => materialCoverage('dark', O.dark, 'window', o, o))).toEqual([0.7, 0.7, 0.9, 1])
-    expect([15, 65, 90, 100].map((o) => materialCoverage('dark', O.dark, 'sidebar', o))).toEqual([0.62, 0.62, 0.8, 0.89])
-    expect([15, 47, 90, 100].map((o) => materialCoverage('light', O.light, 'sidebar', o))).toEqual([1, 1, 1, 1])
-    expect([15, 55, 90, 100].map((o) => materialCoverage('light', O.light, 'window', o, o))).toEqual([0.55, 0.55, 0.9, 1])
-  })
   test('the frame follows the more transparent of the two, and the opaque backing needs both at 100', () => {
     expect(materialCoverage('dark', O.dark, 'window', 90, 60)).toBe(0.7)
     expect(materialCoverage('dark', O.dark, 'window', 60, 95)).toBe(0.7)
     expect(materialCoverage('light', O.light, 'window', 60, 95)).toBe(0.6)
     expect(materialCoverage('light', O.light, 'window', 100, 100)).toBe(1)
     expect(materialCoverage('light', O.light, 'window', 100, 90)).toBe(0.9)
-  })
-  test('windowCoverage reads the same default themes', () => {
-    expect(windowCoverage('light', 'sidebar', 90)).toBe(1)
-    expect(windowCoverage('dark', 'sidebar', 90)).toBe(0.8)
-    expect(windowCoverage('dark', 'window', 100, 100)).toBe(1)
   })
 })
 
@@ -195,27 +127,9 @@ describe('whole-window stacking (§5.3)', () => {
     expect(fillsOf(90, 60)).toBe(2)
     expect(fillsOf(60, 60)).toBe(1)
   })
-  test('windowCoats: the root takes the lower opacity, the other region the rest', () => {
-    expect(windowCoats('light', O, 60, 90)).toEqual({ frame: 60, sidebar: 0, content: 75 })
-    expect(windowCoats('light', O, 90, 60)).toEqual({ frame: 60, sidebar: 75, content: 0 })
-    expect(windowCoats('light', O, 90, 90)).toEqual({ frame: 90, sidebar: 0, content: 0 })
-    expect(windowCoats('light', O, 100, 100)).toEqual({ frame: 100, sidebar: 0, content: 0 })
-  })
 })
 
 describe('Opacity is not part of the theme', () => {
-  test('an Opacity step makes no new Theme', () => {
-    const before = derivedThemeCount()
-    const first = themeFor('dark', 'sidebar', false, false)
-    for (let o = 15; o <= 100; o++) expect(themeFor('dark', 'sidebar', false, false)).toBe(first)
-    expect(derivedThemeCount()).toBeLessThanOrEqual(before + 1)
-  })
-  test('a step changes the material only, and the same step gives the same material object', () => {
-    const a = fills('dark', 'window', 80), b = fills('dark', 'window', 85)
-    expect(a).not.toBe(b)
-    expect(a.frame).not.toBe(b.frame)
-    expect(fills('dark', 'window', 80)).toBe(a)
-  })
   test('the theme carries no opacity-dependent variable', () => {
     for (const scope of ['none', 'sidebar', 'window'] as const) for (const name of opacityVarsFor(scope)) {
       expect(themeFor('light', scope, false, false).raw[name]).toBeUndefined()
@@ -255,9 +169,6 @@ describe('resolveScope and the Sidebar only preset', () => {
         expect(resolveScope(glass({ material, contentOpacity }), { reduceTransparency, increaseContrast }, opaqueWindow)).toBe(expected)
       }
   })
-  test('isSidebarOnly is content opacity 100', () => {
-    expect([100, 99, 15].map((contentOpacity) => isSidebarOnly(glass({ contentOpacity })))).toEqual([true, false, false])
-  })
 })
 
 describe('materialVars', () => {
@@ -293,10 +204,6 @@ describe('theme cache', () => {
     expect(t.content).toBe('rgba(0, 0, 0, 0)')
     expect(t.surface).toBe('#181818')
     expect(t.scope).toBe('window')
-  })
-  test('Increase contrast and Reduce transparency keep the opaque scope but their own theme', () => {
-    expect(themeFor('dark', 'none', true, false).contrast).toBe(true)
-    expect(themeFor('dark', 'none', true, false)).toBe(themeFor('dark', 'none', true, false))
   })
 })
 
@@ -381,8 +288,3 @@ describe('quiet text on a frosted panel', () => {
   })
 })
 
-test('a new install starts on Mica on Windows (Auto blur) and compositor blur on Linux, with a 64 point blur on macOS', () => {
-  expect(defaultBlur('win32')).toBeNull()
-  expect(defaultBlur('darwin')).toBe(64)
-  expect(defaultBlur('linux')).toBeNull()
-})

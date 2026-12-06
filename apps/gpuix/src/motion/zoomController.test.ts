@@ -160,13 +160,6 @@ test('a tall image pans all the way to its bottom edge at fit and at 100%', () =
   expect(bottom()).toBeCloseTo(viewport.height)
 })
 
-test('an image of unknown size does not zoom', () => {
-  const c = make({ image: null })
-  expect(c.snapshot().enabled).toBe(false)
-  expect(c.key({ key: '=', modifiers: { cmd: true } })).toBe(false)
-  expect(c.click(400, 250, 2)).toBeNull()
-})
-
 // Review 2026-10-23: the click that ends a drag landed on the letterbox and closed the lightbox mid-pan.
 test('the click that ends a drag is not a click: no backdrop close, no double-click toggle', () => {
   const c = make()

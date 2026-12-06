@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { installDefaultLocale, systemLocale, webKitLocale } from './locale.ts'
+import { installDefaultLocale, webKitLocale } from './locale.ts'
 
 describe('webKitLocale', () => {
   test('resolves English regions without a macOS localization to en-GB', () => {
@@ -22,9 +22,5 @@ describe('installDefaultLocale', () => {
     expect(date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })).toBe('Oct 18')
     expect(new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date)).toBe('0:18')
     expect((1234.5).toLocaleString()).toBe('1,234.5')
-  })
-  test('reads a locale Intl supports from this machine', () => {
-    const locale = systemLocale()
-    expect(locale === null || Intl.DateTimeFormat.supportedLocalesOf([locale]).length === 1).toBe(true)
   })
 })

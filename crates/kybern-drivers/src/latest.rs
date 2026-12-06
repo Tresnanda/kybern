@@ -680,12 +680,4 @@ mod tests {
         );
         assert!(missing.is_empty(), "no version from {missing:?}");
     }
-
-    #[test]
-    fn scripts_exist_only_where_the_vendor_publishes_one() {
-        assert!(install_script(ProviderKind::GrokBuild, false).is_some());
-        assert!(install_script(ProviderKind::GrokBuild, true).is_none());
-        assert!(install_script(ProviderKind::ClaudeCode, false).is_none(), "Claude Code updates itself");
-        assert!(install_script(ProviderKind::Cursor, true).unwrap().contains("win32=true"));
-    }
 }

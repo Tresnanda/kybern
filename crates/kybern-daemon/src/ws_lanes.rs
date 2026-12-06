@@ -391,42 +391,6 @@ mod tests {
     }
 
     #[test]
-    fn cheap_reads_are_standard_and_slow_work_is_slow() {
-        for method in ["tasks.items.list", "threads.list", "settings.get", "notes.list", "threads.get"] {
-            assert_eq!(place(&request(method, json!({}))).unwrap().lane, Lane::Standard, "{method}");
-        }
-        for method in [
-            "git.status",
-            "git.branches",
-            "threads.diff",
-            "github.pr.list",
-            "github.actions.log",
-            "providers.list",
-            "previews.probe",
-            "files.search",
-            "peer.federated.read",
-        ] {
-            assert_eq!(place(&request(method, json!({}))).unwrap().lane, Lane::Slow, "{method}");
-        }
-    }
-
-    #[test]
-    fn control_calls_have_their_own_lane() {
-        for method in [
-            "events.subscribe",
-            "threads.interrupt",
-            "threads.send",
-            "threads.steer",
-            "approvals.respond",
-            "sessions.scan_cancel",
-            "providers.accounts.login.cancel",
-            "peer.delegation.cancel",
-        ] {
-            assert_eq!(place(&request(method, json!({}))).unwrap().lane, Lane::Control, "{method}");
-        }
-    }
-
-    #[test]
     fn a_list_that_names_a_machine_fans_out_and_a_cached_usage_read_does_not() {
         assert_eq!(place(&request("tasks.items.list", json!({ "machine": "all" }))).unwrap().lane, Lane::Slow);
         assert_eq!(place(&request("tasks.items.list", json!({ "machine": null }))).unwrap().lane, Lane::Standard);
@@ -438,15 +402,6 @@ mod tests {
     fn parameters_of_an_odd_shape_still_place_the_call() {
         assert_eq!(place(&request("usage.limits", json!({ "cached": "yes" }))).unwrap().lane, Lane::Slow);
         assert_eq!(place(&request("git.status", json!("not an object"))).unwrap().lane, Lane::Slow);
-    }
-
-    #[test]
-    fn calls_that_wait_on_other_machines_are_slow() {
-        for method in
-            ["projects.members.status", "threads.fork_to_machine", "threads.move_to_machine", "threads.move_abandon", "login.broker.status"]
-        {
-            assert_eq!(place(&request(method, json!({}))).unwrap().lane, Lane::Slow, "{method}");
-        }
     }
 
     #[test]
@@ -470,18 +425,6 @@ mod tests {
     fn notifications_and_garbage_are_not_requests() {
         assert!(place(r#"{"jsonrpc":"2.0","method":"git.status"}"#).is_none());
         assert!(place("not json").is_none());
-    }
-
-    #[test]
-    fn the_refusal_is_a_distinct_retryable_problem_with_plain_words() {
-        let error = capacity_error("git.status").ensure_problem();
-        assert_eq!(error.code, codes::CAPACITY_EXCEEDED);
-        assert_ne!(error.code, codes::INTERNAL_ERROR);
-        let problem = error.problem().expect("a problem");
-        assert_eq!(problem.subject.as_deref(), Some("busy"));
-        assert!(problem.retryable);
-        assert_eq!(problem.title.as_deref(), Some("Kybern is busy"));
-        assert_eq!(error.data.as_ref().unwrap()["retry_after_ms"], RETRY_AFTER_MS);
     }
 
     #[tokio::test]

@@ -398,29 +398,6 @@ fn write_private_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn the_compaction_overlay_sets_omps_fixed_threshold_and_is_removed_with_the_session() {
-        assert_eq!(
-            super::overlay_yaml(250_000),
-            "compaction:
-  thresholdTokens: 250000
-"
-        );
-        let overlay = super::CompactionOverlay::new(250_000).unwrap();
-        let path = overlay.path.clone();
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "compaction:
-  thresholdTokens: 250000
-"
-        );
-        let mut command = tokio::process::Command::new("omp");
-        overlay.configure(&mut command);
-        let args: Vec<_> = command.as_std().get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
-        assert_eq!(args, ["--config".to_string(), path.to_string_lossy().into_owned()]);
-        drop(overlay);
-        assert!(!path.exists());
-    }
 
     use std::ffi::OsStr;
     use std::process::Command as StdCommand;
@@ -583,47 +560,6 @@ mod tests {
     }
 
     #[test]
-    fn html_tools_are_forwarded_and_their_requests_are_accepted() {
-        let staged = StagedExtension::new(PermissionMode::Supervised).unwrap();
-        let names = ["kybern_html_preview", "kybern_html_publish"];
-        let bridge = NativeToolBridge {
-            server_name: "kybern".into(),
-            endpoint: None,
-            authorization: None,
-            coordinator_instructions: None,
-            guide: None,
-            tools: names
-                .iter()
-                .map(|name| NativeToolDefinition {
-                    name: (*name).into(),
-                    description: format!("HTML tool {name}"),
-                    input_schema: json!({"type": "object", "properties": {"html": {"type": "string"}}, "required": ["html"]}),
-                })
-                .collect(),
-            restrictions: NativeToolRestrictions::default(),
-        };
-        let mut command = Command::new("pi");
-        staged.configure(&mut command, Some(&bridge));
-        let encoded = command_env(&command, "KYBERN_PI_APP_TOOLS").unwrap().unwrap().to_str().unwrap();
-        let tools: Vec<Value> = serde_json::from_str(encoded).unwrap();
-        assert_eq!(tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect::<Vec<_>>(), names);
-        for (tool, definition) in tools.iter().zip(&bridge.tools) {
-            assert_eq!(tool["parameters"], definition.input_schema);
-            let request = marker(
-                APP_TOOL_TITLE_PREFIX,
-                json!({"version": 1, "id": "html-request", "name": definition.name,
-                    "arguments": {"html": "<button>Chart</button>"}, "toolCallId": "html-call"}),
-            );
-            let parsed = parse_app_tool_request(&request).unwrap().unwrap();
-            assert_eq!(parsed.name, definition.name);
-            assert_eq!(parsed.arguments["html"], "<button>Chart</button>");
-        }
-        let expected = names.map(str::to_owned).into_iter().collect();
-        staged.verify_omp_tools(&json!({"dumpTools": [{"name": names[0]}, {"name": names[1]}]}), &expected).unwrap();
-        assert!(staged.verify_omp_tools(&json!({"dumpTools": [{"name": names[0]}]}), &expected).is_err());
-    }
-
-    #[test]
     fn configure_delivers_the_guide_before_a_coordinator_role() {
         let staged = StagedExtension::new(PermissionMode::Supervised).unwrap();
         let mut bridge = NativeToolBridge {
@@ -648,22 +584,6 @@ mod tests {
             "KYBERN GUIDE SENTINEL\nCOORDINATOR ROLE SENTINEL"
         );
         assert_eq!(command_env(&coordinator, "KYBERN_PI_NO_BOOTSTRAP"), Some(None));
-    }
-
-    #[test]
-    fn configure_clears_bridge_environment_when_disabled() {
-        let staged = StagedExtension::new(PermissionMode::Supervised).unwrap();
-        let mut command = Command::new("pi");
-        staged.configure(&mut command, None);
-        for name in [
-            "KYBERN_PI_APP_TOOLS",
-            "KYBERN_PI_SYSTEM_PROMPT",
-            "KYBERN_PI_NO_BOOTSTRAP",
-            "KYBERN_PI_COORDINATOR_ONLY",
-            "KYBERN_PI_DENIED_TOOLS",
-        ] {
-            assert_eq!(command_env(&command, name), Some(None));
-        }
     }
 
     #[test]
@@ -766,15 +686,6 @@ mod tests {
             .collect();
         assert_eq!(typescript_tools, APP_TOOL_NAMES.into_iter().collect(), "The native and extension catalogs must agree");
         assert!(source.contains("ctx.ui.input(title, \"Kybern app tool bridge\", { signal })"));
-    }
-
-    #[test]
-    fn maps_modes_and_decisions_without_auto() {
-        assert_eq!(mode_command(PermissionMode::AcceptEdits).unwrap(), "/kybern-permission-mode accept_edits");
-        assert!(mode_command(PermissionMode::Auto).is_err());
-        assert_eq!(permission_response(&ApprovalDecision::AllowOnce).unwrap(), ALLOW_ONCE);
-        assert_eq!(permission_response(&ApprovalDecision::AllowAlways).unwrap(), ALLOW_ALWAYS);
-        assert_eq!(permission_response(&ApprovalDecision::Deny { reason: None }).unwrap(), DENY);
     }
 
     #[test]

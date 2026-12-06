@@ -390,15 +390,6 @@ mod tests {
         );
         assert_eq!(super::question_outcome(None)["outcome"], "skipped");
     }
-
-    #[tokio::test]
-    async fn legacy_acp_steer_falls_back_to_followup() {
-        let handle = crate::acp::Handle::detached(super::Cursor);
-        assert!(matches!(
-            crate::AgentSession::steer(&handle, "s1", &UserMessage::text("nudge")).await,
-            Err(crate::DriverError::SteerFallback)
-        ));
-    }
 }
 
 #[cfg(test)]

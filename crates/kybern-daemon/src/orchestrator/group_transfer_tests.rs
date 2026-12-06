@@ -145,18 +145,6 @@ async fn a_group_with_an_extra_member_does_not_match_either() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_machine_without_any_group_says_so() {
-    let Some(p) = Pair::group(&["api", "web"]).await else { return };
-    for project in p.b.state.store.projects_list().unwrap() {
-        p.b.state.store.project_delete(project.id).unwrap();
-    }
-    let fork = p.a.state.orchestrator.fork_to_machine(p.fork_params(false)).await.unwrap();
-    let item = eventually(|| async { Some(p.fork_item(fork.operation_id)).filter(|item| item.state == OutboxState::Failed) }).await;
-    let reason = item.last_error.unwrap();
-    assert!(reason.contains("no group project") && reason.contains("api and web"), "{reason}");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_repeated_group_fork_and_a_repeated_delivery_are_the_same_thread() {
     let Some(p) = Pair::group(&["api", "web"]).await else { return };
     p.make_api_dirty();

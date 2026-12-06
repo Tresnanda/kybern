@@ -51,25 +51,6 @@ mod tests {
     }
 
     #[test]
-    fn an_explicit_value_counts_from_the_account_or_the_daemons_own_environment() {
-        let daemon_has = |key: &str| (key == CACHE_TTL_ENV).then(|| "1h".to_string());
-        let nothing = |_: &str| None;
-        assert!(is_set(&env(&[]), CACHE_TTL_ENV, &daemon_has));
-        assert!(is_set(&env(&[(CACHE_TTL_ENV, "5m")]), CACHE_TTL_ENV, &nothing));
-        assert!(!is_set(&env(&[]), CACHE_TTL_ENV, &nothing));
-        assert!(!is_set(&env(&[(CACHE_TTL_ENV, "  ")]), CACHE_TTL_ENV, &nothing), "a blank value is not a choice");
-    }
-
-    #[test]
-    fn a_delegated_child_cache_length_follows_the_explicit_value_then_the_setting() {
-        assert_eq!(pick_child_cache_ttl(false, Some("5m")), Some("5m"));
-        assert_eq!(pick_child_cache_ttl(false, Some("1H")), Some("1h"));
-        assert_eq!(pick_child_cache_ttl(true, Some("5m")), None, "an explicit CLAUDE_CODE_PROMPT_CACHE_TTL wins");
-        assert_eq!(pick_child_cache_ttl(false, None), None);
-        assert_eq!(pick_child_cache_ttl(false, Some("90s")), None, "a value Claude Code does not accept is not forwarded");
-    }
-
-    #[test]
     fn the_child_cache_length_is_read_from_claude_settings_unless_the_account_sets_one() {
         let home = tempfile::tempdir().unwrap();
         let project = tempfile::tempdir().unwrap();

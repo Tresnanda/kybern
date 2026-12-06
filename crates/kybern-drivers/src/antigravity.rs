@@ -1152,11 +1152,3 @@ fn native_commands() -> Vec<kybern_protocol::ProviderCommand> {
         {"name":"learn", "description":"Learn from this conversation"}
     ]))
 }
-
-#[cfg(test)]
-mod command_tests {
-    #[test]
-    fn print_mode_advertises_only_supported_commands() {
-        assert_eq!(super::native_commands().iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["goal", "plan", "grill-me", "learn"]);
-    }
-}

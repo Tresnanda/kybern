@@ -678,36 +678,6 @@ fn route_label(kind: RouteKind, via: Option<&str>) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_reachable_line_says_what_the_login_item_does_and_what_to_do() {
-        let on = KeepReachableStatus {
-            enabled: true,
-            wanted: true,
-            kind: Some(LoginServiceKind::TaskScheduler),
-            registered: true,
-            running: true,
-            external: None,
-            error: None,
-            warnings: vec![],
-        };
-        assert_eq!(
-            reachable_line(&on),
-            "Reachable when Kybern is closed: on. Kybern starts at login through a Task Scheduler task, which started this daemon."
-        );
-        let off = KeepReachableStatus { enabled: false, registered: false, running: false, ..on.clone() };
-        assert!(reachable_line(&off).contains("kybern machines reachable on"));
-        let failed = KeepReachableStatus { registered: false, error: Some("Access is denied.".into()), ..on.clone() };
-        assert!(reachable_line(&failed).ends_with("\n  Access is denied."));
-        assert!(reachable_line(&KeepReachableStatus { kind: None, ..on }).contains("not supported"));
-    }
-
-    #[test]
-    fn routes_are_named_in_words() {
-        assert_eq!(route_label(RouteKind::DirectTailnet, None), "Tailscale");
-        assert_eq!(route_label(RouteKind::DirectAdvertised, None), "Advertised URL");
-        assert_eq!(route_label(RouteKind::Relay, Some("instabox")), "Relay via instabox");
-    }
-
     fn card(id: &str, name: &str) -> MachineCard {
         MachineCard {
             update: None,

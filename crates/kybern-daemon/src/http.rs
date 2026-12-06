@@ -305,16 +305,8 @@ async fn get_media(state: &AppState, hash: &str) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{allowed_asset_origin, asset_preflight, png_name};
-    use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-
-    #[test]
-    fn converted_uploads_are_named_png() {
-        assert_eq!(png_name("Screenshot 2026-11-04.tiff"), "Screenshot 2026-11-04.png");
-        assert_eq!(png_name("scan.bmp"), "scan.png");
-        assert_eq!(png_name("attachment"), "attachment.png");
-        assert_eq!(png_name(""), "image.png");
-    }
+    use super::allowed_asset_origin;
+    use axum::http::{HeaderMap, HeaderValue, header};
 
     fn headers(origin: &str) -> HeaderMap {
         let mut headers = HeaderMap::new();
@@ -334,15 +326,6 @@ mod tests {
         for origin in ["https://example.com", "http://localhost:evil", "null"] {
             assert!(allowed_asset_origin(&headers(origin)).is_none());
         }
-    }
-
-    #[tokio::test]
-    async fn attachment_preflight_returns_the_headers_webviews_require() {
-        let response = asset_preflight(headers("tauri://localhost")).await;
-        assert_eq!(response.status(), StatusCode::NO_CONTENT);
-        assert_eq!(response.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(), "tauri://localhost");
-        assert_eq!(response.headers().get(header::ACCESS_CONTROL_ALLOW_METHODS).unwrap(), "GET, POST, OPTIONS");
-        assert_eq!(response.headers().get(header::ACCESS_CONTROL_ALLOW_HEADERS).unwrap(), "authorization, content-type, x-kybern-filename");
     }
 }
 

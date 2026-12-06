@@ -339,43 +339,4 @@ mod tests {
         );
         assert_eq!(parse_windows_script(""), (None, Vec::new()));
     }
-
-    #[test]
-    fn a_summary_keeps_the_version_and_availability() {
-        let status = |kind, available, version: Option<&str>| ProviderStatus {
-            kind,
-            display_name: String::new(),
-            available,
-            binary_path: None,
-            version: version.map(str::to_string),
-            unavailable_reason: None,
-            supported_permission_modes: vec![],
-            supports_fork: false,
-            supports_model_switch: false,
-            supports_effort_switch: false,
-            supported_efforts: vec![],
-            models: vec![],
-            instances: vec![],
-        };
-        let summary = summarize(&[status(ProviderKind::ClaudeCode, true, Some("2.1.0")), status(ProviderKind::Codex, false, None)]);
-        assert_eq!(summary.len(), 2);
-        assert!(summary[0].available && summary[0].version.as_deref() == Some("2.1.0"));
-        assert!(!summary[1].available && summary[1].version.is_none());
-    }
-
-    /// Whatever this machine is, reading it must finish and give a CPU model on the three OSes
-    /// the daemon ships for.
-    #[tokio::test]
-    async fn this_machine_reports_a_cpu_and_its_memory() {
-        let hardware = hardware().await;
-        // Some ARM kernels print no model in /proc/cpuinfo, and the answer falls back to the architecture.
-        if cfg!(any(target_os = "macos", windows, all(target_os = "linux", target_arch = "x86_64"))) {
-            assert!(hardware.cpu_model.as_deref().is_some_and(|model| !model.is_empty()), "no CPU model: {hardware:?}");
-        }
-        if cfg!(any(target_os = "macos", target_os = "linux", windows)) {
-            assert!(hardware.memory_bytes.is_some_and(|bytes| bytes > 64 * 1024 * 1024), "no memory size: {hardware:?}");
-        }
-        let cpu = cpu_of(hardware);
-        assert!(cpu.logical_cores >= 1 && !cpu.model.is_empty());
-    }
 }

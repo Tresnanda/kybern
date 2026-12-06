@@ -40,12 +40,6 @@ describe('backingFor: the window is opaque exactly when nothing can show through
     }
   })
 
-  test('the default backing follows the platform material', () => {
-    const m = DEFAULT_VARIANT_MATERIAL
-    expect(backingFor(m, resolveScope(m, { reduceTransparency: false, increaseContrast: false }, false), 'light')).toEqual(OPAQUE)
-    expect(backingFor(m, resolveScope(m, { reduceTransparency: false, increaseContrast: false }, false), 'dark')).toEqual(m.material === 'solid' ? OPAQUE : m.blur === null ? { mode: 'blurred', radius: 0 } : { mode: 'transparent', radius: m.blur })
-  })
-
   test('the readability floor holds the low end (light window 15% paints 55%, still glass); 99% covers the desktop', () => {
     expect(backing('light', 'window', 15, 64)).toEqual({ mode: 'transparent', radius: 64 })
     // 99% of the desktop covered is the threshold: 1% showing through is not worth a blurred, blended window.

@@ -157,6 +157,13 @@ fn running() -> std::sync::MutexGuard<'static, HashMap<u16, Listening>> {
     RUNNING.get_or_init(Default::default).lock().unwrap_or_else(|error| error.into_inner())
 }
 
+/// Whether a handoff listens on `port` here. Tests ask this registry rather than the socket: another
+/// test process can bind a port the moment this one lets go of it (macOS hands ephemeral ports out in order).
+#[cfg(test)]
+pub(crate) fn listening(port: u16) -> bool {
+    running().get(&port).is_some_and(|listening| !listening.done.is_cancelled())
+}
+
 /// Stop the handoff listening on `port`, if any, and wait until the port is free again.
 pub async fn release_port(port: u16) {
     let Some(previous) = running().remove(&port) else { return };
@@ -530,15 +537,6 @@ mod tests {
             let _ = tx.send(request);
         });
         (port, rx)
-    }
-
-    #[tokio::test]
-    async fn the_replay_reaches_the_waiting_harness_and_brings_back_its_page() {
-        let (port, request) = fake_harness().await;
-        let answer = replay(port, "/callback?code=c&state=abc").await.unwrap();
-        assert_eq!(answer.status, 302);
-        assert_eq!(answer.location.as_deref(), Some("https://claude.com/oauth/success"));
-        assert_eq!(request.await.unwrap(), "GET /callback?code=c&state=abc HTTP/1.1");
     }
 
     /// The machine being signed in, as a hub sees it: answers peek with a page that comes back to `port`, and

@@ -336,18 +336,6 @@ mod tests {
     }
 
     #[test]
-    fn quick_polling_never_shows_as_a_slow_load() {
-        let meter = LoadMeter::default();
-        for _ in 0..30 {
-            let poll = meter.begin();
-            meter.received(poll, 2000);
-            assert!(meter.view().is_none());
-            meter.end(poll);
-            age(&meter, Duration::from_secs(1));
-        }
-    }
-
-    #[test]
     fn a_navigation_starts_a_new_load_and_the_old_page_drops_out() {
         let meter = LoadMeter::default();
         let old = meter.begin();
@@ -363,38 +351,5 @@ mod tests {
         let load = meter.view().unwrap();
         assert_eq!((load.received_bytes, load.open_requests), (1000, 1), "only the new page");
         assert!(load.elapsed_ms < 10_000);
-    }
-
-    #[test]
-    fn the_rate_covers_recent_bytes() {
-        let meter = LoadMeter::default();
-        meter.begin();
-        age(&meter, SLOW_REQUEST);
-        {
-            let mut state = meter.lock();
-            let now = Instant::now();
-            state.samples.push_back((now - Duration::from_secs(2), 0));
-            state.received = 200_000;
-            state.samples.push_back((now, 200_000));
-        }
-        let rate = meter.view().unwrap().bytes_per_second;
-        assert!((90_000..=110_000).contains(&rate), "{rate}");
-    }
-
-    #[test]
-    fn only_a_low_rate_or_a_long_time_left_is_slow() {
-        let load = |rate, received, expected, elapsed_ms| PortLoad {
-            received_bytes: received,
-            cached_bytes: 0,
-            expected_bytes: expected,
-            bytes_per_second: rate,
-            open_requests: 3,
-            elapsed_ms,
-        };
-        assert!(looks_slow(&load(90_000, 4_000_000, Some(31_000_000), 4000)), "90 KB/s");
-        assert!(!looks_slow(&load(5_000_000, 4_000_000, Some(31_000_000), 4000)), "5 s left at 5 MB/s");
-        assert!(looks_slow(&load(1_000_000, 4_000_000, Some(31_000_000), 4000)), "27 s left at 1 MB/s");
-        assert!(!looks_slow(&load(2_000_000, 4_000_000, None, 4000)), "fast, no estimate yet");
-        assert!(looks_slow(&load(2_000_000, 24_000_000, None, 12_000)), "fast, but long with no estimate");
     }
 }

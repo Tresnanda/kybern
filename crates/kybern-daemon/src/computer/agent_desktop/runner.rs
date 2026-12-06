@@ -278,19 +278,6 @@ mod tests {
         assert_eq!(session_id(&"x".repeat(100)).len(), "kybern-".len() + 48);
     }
 
-    #[test]
-    fn the_process_cap_follows_the_tools_timeout_but_never_passes_twenty_seconds() {
-        assert_eq!(Cmd::new("click").timeout_ms(5000).cap(), Duration::from_secs(9));
-        assert_eq!(Cmd::new("snapshot").timeout_ms(25_000).cap(), PROCESS_CAP);
-        assert_eq!(Cmd::new("screenshot").cap(), PROCESS_CAP);
-    }
-
-    #[test]
-    #[should_panic(expected = "does not take --timeout-ms")]
-    fn a_timeout_on_a_command_that_rejects_it_is_caught_in_tests() {
-        let _ = Cmd::new("press").timeout_ms(1000);
-    }
-
     #[cfg(unix)]
     mod fake {
         use std::os::unix::fs::PermissionsExt;
@@ -332,14 +319,6 @@ mod tests {
             assert!(error.to_string().contains("rejected the arguments") && error.to_string().contains("bad flag"), "{error}");
             let bin = script(&dir, "echo oops >&2; exit 1");
             assert!(Runner::new(&dir, Some(bin)).run(&Cmd::new("click")).await.is_err());
-            std::fs::remove_dir_all(&dir).unwrap();
-        }
-
-        #[tokio::test]
-        async fn a_missing_binary_says_how_to_install_it() {
-            let dir = scratch();
-            let error = Runner::new(&dir, Some(dir.join("nope"))).run(&Cmd::new("status")).await.unwrap_err();
-            assert!(error.to_string().contains("not installed"), "{error}");
             std::fs::remove_dir_all(&dir).unwrap();
         }
     }

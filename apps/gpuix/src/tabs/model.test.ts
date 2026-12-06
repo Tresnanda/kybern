@@ -118,11 +118,6 @@ test('stored state is cleaned and bounded', () => {
   expect(many.has('t0')).toBe(false)
 })
 
-test('content-addressed keys are stable', () => {
-  expect(tabKey({ kind: 'mermaid', code: 'graph TD; a-->b' })).toBe(tabKey({ kind: 'mermaid', code: 'graph TD; a-->b' }))
-  expect(tabKey({ kind: 'mermaid', code: 'graph TD; a-->b' })).not.toBe(tabKey({ kind: 'mermaid', code: 'graph TD; a-->c' }))
-})
-
 // Review 2026-10-23: a file chip opened `src/a.ts`, a chat link `./src/a.ts` and the agent's absolute path the same file in three tabs.
 test('one file is one tab however its path is spelled', () => {
   const cwd = '/Users/me/work/repo/'

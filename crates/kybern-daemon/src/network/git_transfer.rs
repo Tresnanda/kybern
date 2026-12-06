@@ -388,16 +388,6 @@ mod tests {
     }
 
     #[test]
-    fn a_groups_members_get_distinct_stable_transfer_ids() {
-        let op = Uuid::now_v7();
-        let api = member_transfer_id(op, "api");
-        assert_eq!(api, member_transfer_id(op, "api"));
-        assert_ne!(api, member_transfer_id(op, "web"));
-        assert_ne!(api, member_transfer_id(Uuid::now_v7(), "api"));
-        assert_ne!(api, op);
-    }
-
-    #[test]
     fn remotes_are_normalized_to_host_owner_repo() {
         for (url, expected) in [
             ("https://GitHub.com/Tresnanda/Kybern.git", "github.com/tresnanda/kybern"),

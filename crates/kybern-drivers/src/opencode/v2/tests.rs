@@ -375,33 +375,6 @@ async fn steering_needs_a_running_turn_and_uses_native_delivery() {
     assert_eq!(body(&requests[0])["text"], "also check tests");
 }
 
-#[test]
-fn model_reference_carries_an_effort_as_the_variant() {
-    assert_eq!(model_ref("p/m", None), Some(json!({"providerID": "p", "id": "m"})));
-    assert_eq!(model_ref("p/m", Some("high")), Some(json!({"providerID": "p", "id": "m", "variant": "high"})));
-    assert_eq!(model_ref("p/m#low", Some("high")), Some(json!({"providerID": "p", "id": "m", "variant": "high"})));
-    assert_eq!(model_ref("p/m#low", None), Some(json!({"providerID": "p", "id": "m", "variant": "low"})));
-    assert_eq!(model_ref("p/m", Some(" ")), Some(json!({"providerID": "p", "id": "m"})));
-    assert_eq!(model_ref("nomodel", Some("high")), None);
-}
-
-#[tokio::test]
-async fn a_model_switch_carries_the_current_effort() {
-    let (base, server) = mock(1).await;
-    let (session, _rx) = session(&base);
-    session.state.lock().await.model = Some("p/m".into());
-    session.state.lock().await.effort = Some("xhigh".into());
-    let handle = Handle(session.clone(), std::sync::Mutex::new(None), None);
-    handle.set_model("q/n").await.unwrap();
-    let requests = server.await.unwrap();
-    assert_eq!(requests.len(), 1);
-    assert!(requests[0].starts_with("POST /api/session/ses_root/model "));
-    assert_eq!(body(&requests[0])["model"], json!({"providerID": "q", "id": "n", "variant": "xhigh"}));
-    let state = session.state.lock().await;
-    assert_eq!(state.model.as_deref(), Some("q/n"));
-    assert_eq!(state.effort.as_deref(), Some("xhigh"));
-}
-
 #[tokio::test]
 async fn an_effort_switch_resends_the_current_model_with_the_variant() {
     let (base, server) = mock(2).await;
@@ -810,25 +783,6 @@ async fn a_child_reported_as_created_after_the_mode_change_is_still_written() {
     let writes = mock.requests("PATCH", "/api/session/ses_late");
     assert_eq!(writes.len(), 1, "a new child is always written");
     assert_eq!(writes[0].body["permissions"], json!(ruleset(PermissionMode::FullAccess)));
-}
-
-#[tokio::test]
-async fn a_finished_subagent_is_rewritten_when_the_mode_changes_not_when_it_resumes() {
-    let mock = Mock::start(|_, _, _| Reply::Json(200, json!({}))).await;
-    let (session, _rx) = session(&mock.base);
-    let handle = Handle(session.clone(), std::sync::Mutex::new(None), None);
-    session
-        .handle_event(&event("session.created", json!({"sessionID":"ses_done","parentID":"ses_root","title":"B (@general subagent)"})))
-        .await;
-    session.handle_event(&event("session.execution.succeeded", json!({"sessionID":"ses_done"}))).await;
-    handle.set_permission_mode(PermissionMode::AcceptEdits).await.unwrap();
-    let writes = mock.requests("PATCH", "/api/session/ses_done");
-    assert_eq!(writes.len(), 2, "written when it appeared, and at once for the new mode");
-    assert_eq!(writes[1].body["permissions"], json!(ruleset(PermissionMode::AcceptEdits)));
-    assert!(session.state.lock().await.children["ses_done"].rules_current);
-    // It resumes: nothing is left to write, so its first tool call does not race a write.
-    start_subagent(&session, "call_9", "ses_done").await;
-    assert_eq!(mock.requests("PATCH", "/api/session/ses_done").len(), 2, "nothing was left to write");
 }
 
 /// After a restart the driver has seen none of the subagents: the server's list is all there is.

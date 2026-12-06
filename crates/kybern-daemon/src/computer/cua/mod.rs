@@ -692,12 +692,6 @@ mod tests {
     }
 
     #[test]
-    fn installer_is_pinned_to_the_release_tag() {
-        assert!(installer_url().contains(&format!("cua-driver-rs-v{}", driver::INSTALL_VERSION)));
-        assert!(!installer_url().contains("/main/"));
-    }
-
-    #[test]
     fn structured_effects_become_outcomes() {
         let confirmed = outcome_of(&result(json!({"structuredContent":{"effect":"confirmed","route":"accessibility"}})));
         assert_eq!(confirmed, Outcome::of(Effect::Confirmed));

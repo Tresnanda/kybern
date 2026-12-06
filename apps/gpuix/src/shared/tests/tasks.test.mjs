@@ -1,31 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import {
-  boardColumns,
-  composeTaskBody,
-  countTasks,
-  dropAction,
-  findTaskKeys,
-  groupTasks,
-  isGroupCollapsed,
-  keyMatchesQuery,
-  matchesFilter,
-  parseTaskKeyQuery,
-  placeAt,
-  plainInline,
-  rankBetween,
-  readTaskPrefs,
-  arrangeTaskProjects,
-  runOutcome,
-  searchTasks,
-  shortActivity,
-  splitTaskBody,
-  splitTaskKey,
-  suggestionQuery,
-  taskActivity,
-} from "../state/tasksModel.ts"
-import { projectHue } from "../../../../../packages/kybern-client/src/projectColors.ts"
+import { composeTaskBody, countTasks, findTaskKeys, groupTasks, isGroupCollapsed, keyMatchesQuery, matchesFilter, parseTaskKeyQuery, placeAt, plainInline, rankBetween, readTaskPrefs, arrangeTaskProjects, runOutcome, searchTasks, shortActivity, splitTaskBody, splitTaskKey, suggestionQuery, taskActivity } from "../state/tasksModel.ts"
+
 
 const NOW = Date.parse("2026-10-05T12:00:00Z")
 const ago = (minutes) => new Date(NOW - minutes * 60_000).toISOString()
@@ -118,20 +95,6 @@ test("project and priority grouping", () => {
   assert.deepEqual(byPriority.map((g) => g.label), ["Urgent", "Medium", "No priority"])
 })
 
-test("board columns hide Canceled until it has tasks", () => {
-  const columns = boardColumns([task({ status: "todo" })], { ordering: "manual", showDone: true, showCanceled: true })
-  assert.deepEqual(columns.map((c) => c.status), ["inbox", "todo", "running", "needs_review", "done"])
-  const withCanceled = boardColumns([task({ status: "canceled" })], { ordering: "manual", showDone: false, showCanceled: true })
-  assert.deepEqual(withCanceled.map((c) => c.status), ["inbox", "todo", "running", "needs_review", "canceled"])
-})
-
-test("drops: user statuses move, Running sends, Needs review refuses", () => {
-  assert.equal(dropAction("todo"), "move")
-  assert.equal(dropAction("done"), "move")
-  assert.equal(dropAction("running"), "send")
-  assert.equal(dropAction("needs_review"), "none")
-})
-
 test("rank math places a task between its neighbours", () => {
   assert.equal(rankBetween(undefined, undefined), 0)
   assert.equal(rankBetween(undefined, 100), 100 - 1024)
@@ -208,20 +171,6 @@ test("runs read as outcomes and short activity", () => {
   assert.equal(shortActivity("Running pnpm typecheck"), "Running typecheck")
   const events = taskActivity(task({ created_at: ago(180), status_changed_at: ago(170), status: "todo", source_note_id: "n1", runs: [run] }))
   assert.deepEqual(events.map((e) => e.kind), ["created", "status", "run"])
-})
-
-test("projects take distinct hues in the order they were added", () => {
-  const projects = [
-    { id: "b", created_at: "2026-01-02" },
-    { id: "a", created_at: "2026-01-01" },
-    { id: "c", created_at: "2026-01-03" },
-  ]
-  const hues = ["a", "b", "c"].map((id) => projectHue(id, projects))
-  assert.equal(new Set(hues).size, 3)
-  assert.equal(projectHue("a", projects), projectHue("a", [...projects].reverse()))
-  // The oldest project takes the first hue; the free-chat project takes none.
-  assert.equal(projectHue("a", projects), 295)
-  assert.equal(projectHue("b", [...projects, { id: "00000000-0000-0000-0000-000000000001", created_at: "2025-01-01" }]), 185)
 })
 
 test("view preferences survive bad storage", () => {

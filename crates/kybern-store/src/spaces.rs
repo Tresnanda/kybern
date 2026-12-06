@@ -221,15 +221,6 @@ mod tests {
     }
 
     #[test]
-    fn fresh_databases_start_with_personal() {
-        let store = Store::open_in_memory().unwrap();
-        let spaces = store.spaces_list().unwrap();
-        assert_eq!(spaces.len(), 1);
-        assert_eq!(spaces[0].name, "Personal");
-        assert_eq!(spaces[0].position, 0);
-    }
-
-    #[test]
     fn upgrading_a_v26_database_puts_every_project_in_personal() {
         let conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();

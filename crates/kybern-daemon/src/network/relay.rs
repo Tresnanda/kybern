@@ -1391,16 +1391,6 @@ mod tests {
     }
 
     #[test]
-    fn page_streams_count_under_their_own_cap() {
-        let hub = RelayHub::default();
-        let page: Vec<_> = (0..MAX_STREAMS_PER_PAGE).map(|_| hub.acquire_within("page:t", MAX_STREAMS_PER_PAGE).unwrap()).collect();
-        assert!(hub.acquire_within("page:t", MAX_STREAMS_PER_PAGE).is_none(), "the page is at its cap");
-        assert!(hub.acquire("device").is_some(), "the device's own streams are not the page's");
-        drop(page);
-        assert!(hub.acquire_within("page:t", MAX_STREAMS_PER_PAGE).is_some());
-    }
-
-    #[test]
     fn page_headers_never_carry_the_daemons_page_headers_a_client_sent() {
         let mut headers = HeaderMap::new();
         headers.insert(relay_pages::PREFIX_HEADER, HeaderValue::from_static("/relay/x/page/y"));

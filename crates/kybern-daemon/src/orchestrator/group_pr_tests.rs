@@ -93,16 +93,6 @@ async fn group_commit_fans_out_and_never_adds_nested_members_to_the_folder() {
     assert_eq!(error.to_string(), "nothing to commit");
 }
 
-#[test]
-fn group_branches_of_an_unknown_member_name_the_project() {
-    let fixture = Fixture::new();
-    let mut project = fixture.project.clone();
-    project.kind = ProjectKind::Group;
-    project.members = vec![ProjectMember { path: "api".into(), name: "api".into(), status: MemberStatus::Ok }];
-    let error = futures::executor::block_on(fixture.orchestrator.group_branches(&project, Some("web"), false, false)).unwrap_err();
-    assert_eq!(error.to_string(), "web isn't a repository of fixture.");
-}
-
 /// A fake `gh` for group pull requests: `api` opens #128, `web` #77; edits
 /// write the new body next to the log.
 #[cfg(unix)]

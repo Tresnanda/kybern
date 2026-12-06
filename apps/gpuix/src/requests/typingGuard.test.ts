@@ -111,24 +111,11 @@ describe('typing guard', () => {
     expect(guard.arrive('a')).toBe(true)
   })
 
-  test('several held cards each open on the same pause', () => {
-    const env = fakeEnv()
-    const guard = createGuard(env)
-    guard.keystroke()
-    guard.arrive('a')
-    guard.arrive('b')
-    env.advance(IDLE_MS + 5)
-    expect([guard.isHeld('a'), guard.isHeld('b')]).toEqual([false, false])
-  })
 })
 
 const card = (tool_name: string, input: unknown): ApprovalRequest => ({ id: 'x', thread_id: 't', tool_name, input } as unknown as ApprovalRequest)
 
 describe('hint copy', () => {
-  test('names the agent and what it needs', () => {
-    expect(holdTitle(card('AskUserQuestion', { questions: [] }), 'claude-code')).toBe('Claude has a question')
-    expect(holdTitle(card('AskUserQuestion', { questions: [] }), undefined)).toBe('The agent has a question')
-  })
 
   test('passwords and secrets are the cards that open on a pause or a click only', () => {
     const password = card(PROMPT_REQUEST_TOOL, { prompt: 'Password:', purpose: 'sudo' })

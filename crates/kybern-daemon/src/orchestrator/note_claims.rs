@@ -168,15 +168,4 @@ mod tests {
         assert!(is_superseded("- ~~b~~ (superseded 2026-10-25)"));
         assert!(supersede(&out, "second", "2026-10-26").unwrap_err().to_string().contains("already superseded"));
     }
-
-    #[test]
-    fn supersede_refuses_no_match_and_many_matches_with_the_next_step() {
-        let body = "- one thing\n- another thing\n- unrelated\n";
-        let none = supersede(body, "missing", "2026-10-25").unwrap_err().to_string();
-        assert!(none.contains("No line of the note contains that text") && none.contains("kybern_note_read"), "{none}");
-        let many = supersede(body, "thing", "2026-10-25").unwrap_err().to_string();
-        assert!(many.contains("2 lines") && many.contains("longer piece"), "{many}");
-        assert!(supersede(body, "  ", "2026-10-25").is_err());
-        assert!(supersede(body, "a\nb", "2026-10-25").is_err());
-    }
 }

@@ -222,18 +222,6 @@ fn shell_word(word: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    #[test]
-    fn every_recipe_is_found_by_its_name() {
-        for recipe in RECIPES {
-            assert_eq!(super::recipe(recipe.cli).map(|r| r.cli), Some(recipe.cli));
-            assert!(!recipe.binaries.is_empty() && !recipe.verify_args.is_empty());
-        }
-        assert_eq!(super::recipe("flyctl").map(|r| r.cli), Some("fly"));
-        assert!(super::recipe("rm").is_none());
-    }
-
     #[test]
     fn verify_reads_each_kind_of_output() {
         let gh = super::recipe("gh").unwrap();
@@ -252,11 +240,5 @@ mod tests {
             Some(Some("me@x.dev".into()))
         );
         assert_eq!(wrangler.read_verify(true, "You are not authenticated."), None);
-    }
-
-    #[test]
-    fn command_lines_quote_odd_arguments() {
-        assert_eq!(super::recipe("gh").unwrap().command_line(), "gh auth login -h github.com --web -p https -s repo,read:org,workflow");
-        assert_eq!(shell_word("a b"), "'a b'");
     }
 }

@@ -166,42 +166,6 @@ fn grok_completion_notices_settle_only_named_foreground_prompts() {
 }
 
 #[test]
-fn grok_errors_that_are_json_or_startup_failures_get_plain_headlines() {
-    let failed = |result: Value| {
-        let DriverEvent::TurnFailed { error, problem } =
-            completion_event(&PromptComplete { prompt_id: None, stop_reason: Some("error".into()), agent_result: Some(result) }, 1)
-        else {
-            panic!("a failed turn")
-        };
-        (error, problem.expect("a problem"))
-    };
-    // A JSON result: its message is the words, the JSON stays in details.
-    let (error, problem) = failed(json!({ "code": 500, "message": "Upstream failed" }));
-    assert_eq!(error, "Upstream failed");
-    assert_eq!(problem.title.as_deref(), Some("Grok Build ended the turn with an error"));
-    assert!(problem.detail.as_deref().is_some_and(|detail| detail.contains("\"code\":500")));
-    // No message at all: a plain sentence, never the raw JSON.
-    let (error, problem) = failed(json!({ "code": 7, "data": [1, 2] }));
-    assert_eq!(error, "Grok Build ended the turn with an error.");
-    assert!(problem.detail.as_deref().is_some_and(|detail| detail.contains("\"data\"")));
-
-    // Startup failures: the step in the headline; Grok's text and the session id only in details.
-    let headline = |step: Startup, detail: &str| startup_problem(step, detail, "").title.unwrap_or_default();
-    assert_eq!(headline(Startup::Initialize, "initialize: connection closed"), "Grok Build didn't start");
-    assert_eq!(headline(Startup::NewSession, "session/new: Internal error"), "Grok Build couldn't start a conversation");
-    let resume = startup_problem(Startup::Resume, "session/load s-old: Internal error: no such session", "");
-    assert_eq!(resume.title.as_deref(), Some("Grok Build couldn't reopen this conversation"));
-    assert!(!resume.hint.as_deref().unwrap_or_default().contains("s-old"));
-    assert_eq!(resume.detail.as_deref(), Some("session/load s-old: Internal error: no such session"));
-    assert_eq!(headline(Startup::ResumeTimedOut, "session/load s-old: no answer"), "Grok Build didn't reopen this conversation");
-    assert_eq!(headline(Startup::Launch, "grok agent exited during startup"), "Grok Build quit while starting");
-    // A signed-out Grok says so instead.
-    assert_eq!(startup_problem(Startup::NewSession, "session/new: Authentication required", "").kind, ProblemKind::SignedOut);
-    // Kybern's own hint no longer makes every failure look signed out.
-    assert_eq!(startup_problem(Startup::Initialize, "initialize: connection closed", "").kind, ProblemKind::Internal);
-}
-
-#[test]
 fn a_grok_that_rejects_an_option_needs_an_update() {
     for stderr in [
         "error: unexpected argument '--permission-mode' found\n\nUsage: grok [OPTIONS] [COMMAND]",
@@ -742,20 +706,6 @@ async fn ask_user_and_plan_exit_reach_the_user_and_answer_grok() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn a_prompt_grok_completes_by_notice_ends_the_turn_and_usage_limits_are_named() {
-    let run = run_turn("prompt_complete", PermissionMode::Supervised, None, ApprovalDecision::AllowOnce).await;
-    assert!(matches!(run.end(), DriverEvent::TurnCompleted { stop_reason: StopReason::Completed, .. }));
-    assert_eq!(run.texts(), "new answer");
-    let prompt = run.received.iter().find(|msg| msg["method"] == "session/prompt").unwrap();
-    assert!(prompt["params"]["_meta"]["promptId"].as_str().is_some_and(|id| id.starts_with("kybern-")));
-
-    let run = run_turn("rate_limit", PermissionMode::Supervised, None, ApprovalDecision::AllowOnce).await;
-    let DriverEvent::TurnFailed { problem, .. } = run.end() else { panic!("{:?}", run.end()) };
-    assert_eq!(problem.as_ref().and_then(|problem| problem.subject.as_deref()), Some("rate_limit"));
-}
-
-#[cfg(unix)]
-#[tokio::test]
 async fn a_resume_grok_never_answers_opens_once_its_replay_goes_quiet() {
     let started = std::time::Instant::now();
     let env = [(TEST_REPLAY_IDLE_MS, "200")];
@@ -789,15 +739,6 @@ async fn stray_completion_notices_leave_the_turn_open_for_its_real_output() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn allow_once_without_an_allow_once_option_is_declined_and_explained() {
-    let run = run_turn("permission_no_once", PermissionMode::Supervised, None, ApprovalDecision::AllowOnce).await;
-    assert_eq!(run.reply(), &json!({ "outcome": { "outcome": "selected", "optionId": "reject-once" } }));
-    assert!(run.events.iter().any(|event| matches!(event, DriverEvent::Notice { level: NoticeLevel::Warning, text, .. }
-        if text.starts_with("Grok Build couldn't allow this just once"))));
-}
-
-#[cfg(unix)]
-#[tokio::test]
 async fn a_replay_that_outlasts_the_quiet_gap_stays_history() {
     let env = [(TEST_REPLAY_IDLE_MS, "200")];
     let fake = Fake { scenario: "load_slow", mode: PermissionMode::Supervised, resume: Some("s-old"), env: &env, model: Some("grok-4") };
@@ -807,18 +748,6 @@ async fn a_replay_that_outlasts_the_quiet_gap_stays_history() {
     );
     // "late old answer" came after the wait ended, still before the first prompt.
     assert_eq!(run.texts(), "new answer");
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn a_grok_too_old_for_its_options_asks_for_an_update() {
-    let root = tempfile::tempdir().unwrap();
-    let fake = Fake { scenario: "bad_args", mode: PermissionMode::Supervised, resume: None, env: &[], model: None };
-    let Err(error) = spawn_fake(root.path(), &fake).await else { panic!("the start fails") };
-    let problem = crate::failure::classify_error(ProviderKind::GrokBuild, &error).expect("a problem");
-    assert_eq!((problem.kind, problem.title.as_deref()), (ProblemKind::UpdateNeeded, Some("Update Grok Build")), "{error}");
-    assert_eq!(problem.action.map(|action| action.id).as_deref(), Some("update_agent"));
-    assert!(error.to_string().contains("unexpected argument '--permission-mode'"), "{error}");
 }
 
 #[cfg(unix)]

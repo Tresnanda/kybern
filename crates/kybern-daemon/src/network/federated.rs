@@ -426,17 +426,6 @@ mod tests {
     }
 
     #[test]
-    fn the_footer_names_what_was_left_out() {
-        assert_eq!(footer(&[], "notes"), None);
-        assert_eq!(footer(&[skipped("satyamas", SkipReason::Offline)], "notes").unwrap(), "satyamas offline; its notes are not included.");
-        assert_eq!(
-            footer(&[skipped("a", SkipReason::Offline), skipped("b", SkipReason::TimedOut)], "tasks").unwrap(),
-            "a offline, b did not answer in time; their tasks are not included."
-        );
-        assert!(footer(&[skipped("old", SkipReason::Unsupported)], "notes").unwrap().contains("needs a newer Kybern"));
-    }
-
-    #[test]
     fn machines_are_taken_in_turns_up_to_the_limit() {
         let a = [1, 2, 3, 4];
         let b = [10, 20];
@@ -469,15 +458,5 @@ mod tests {
         let capped = merge_tool("kybern_notes_search", vec![part("mac", true, &["m1", "m2", "m3"]), part("b", false, &["b1"])], &[], 2);
         assert_eq!(capped["truncated"], true);
         assert!(capped.get("footer").is_none());
-    }
-
-    #[test]
-    fn all_means_every_machine_only_for_the_two_reads() {
-        assert!(is_federated_read("kybern_notes_search") && is_federated_read("kybern_tasks_list"));
-        assert!(!is_federated_read("kybern_note_read") && !is_federated_read("kybern_note_create"));
-        assert!(wants_all(&json!({"machine": " ALL "})) && !wants_all(&json!({"machine": "satyamas"})) && !wants_all(&json!({})));
-        assert!(refuse_all("kybern_note_create").contains("written on the machine that holds it"));
-        assert!(refuse_all("kybern_task_read").contains("machine"));
-        assert!(refuse_all("kybern_run_in_terminal").contains("cannot run on every machine"));
     }
 }

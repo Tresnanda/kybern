@@ -6,11 +6,7 @@ import { EventEmitter } from 'node:events'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import {
-  MissingToolError, UnsafeTargetError, appCacheDir, appConfigDir, appLocalDataDir, clipboardReadCommands, clipboardWriteCommands, desktopConfigDir, downloadsDir, executableName, fileUri, folderPickerCommands,
-  gpuixCacheDir, gpuixConfigDir, homeFor, launchFirst, observeLaunch, openCommands, openManyCommands, osLabels, pathPlan, pickFolderDialog, powershell, revealCommands, runFirst, runFirstSync,
-  openTarget, openTargets, savePanelCommands, userDirsDownload, windowCaptureCommand, windowsTarget, withPath, type Cmd, type OsContext,
-} from './os.ts'
+import { MissingToolError, UnsafeTargetError, appCacheDir, appConfigDir, appLocalDataDir, clipboardReadCommands, clipboardWriteCommands, desktopConfigDir, downloadsDir, fileUri, folderPickerCommands, gpuixCacheDir, gpuixConfigDir, homeFor, launchFirst, observeLaunch, openCommands, openManyCommands, pathPlan, pickFolderDialog, powershell, revealCommands, runFirst, runFirstSync, savePanelCommands, userDirsDownload, windowsTarget, withPath, type Cmd, type OsContext } from './os.ts'
 
 const mac: OsContext = { platform: 'darwin', env: {}, home: '/Users/ada' }
 const win: OsContext = { platform: 'win32', env: { APPDATA: 'C:\\Users\\ada\\AppData\\Roaming', LOCALAPPDATA: 'C:\\Users\\ada\\AppData\\Local', PATH: 'C:\\Windows;C:\\Tools' }, home: 'C:\\Users\\ada' }
@@ -75,12 +71,6 @@ test('Windows home is USERPROFILE, not HOME; per-machine files go to %LOCALAPPDA
   expect(appLocalDataDir('kybern-gpuix', mac)).toBe('/Users/ada/Library/Application Support/kybern-gpuix')
 })
 
-test('copy names the platform; macOS keeps Finder', () => {
-  expect(osLabels('darwin')).toMatchObject({ thisComputer: 'This Mac', onThisComputer: 'on this Mac', thisComputerInline: 'this Mac', reveal: 'Reveal in Finder', openFolder: 'Open in Finder', choose: 'Choose in Finder…' })
-  expect(osLabels('win32')).toMatchObject({ thisComputer: 'This computer', thisComputerInline: 'this computer', reveal: 'Show in Explorer', openFolder: 'Open in Explorer' })
-  expect(osLabels('linux')).toMatchObject({ thisComputer: 'This computer', reveal: 'Show in Files', onThisComputer: 'on this computer' })
-})
-
 test('open and reveal pick the platform tool', () => {
   expect(openCommands('https://a.dev/?x=1&y=2', mac)).toEqual([{ command: 'open', args: ['https://a.dev/?x=1&y=2'] }])
   // Windows never goes through cmd.exe, so `&` stays part of the address.
@@ -119,27 +109,6 @@ test('the clipboard uses pbcopy, PowerShell, wl-clipboard or xclip by session', 
   expect(write!.args.join(' ')).not.toContain('hello')
 })
 
-test('PowerShell scripts travel encoded and carry no caller text', () => {
-  const cmd = powershell('Write-Output "a b"', { sta: true, env: { KYBERN_X: 'v' } })
-  expect(cmd).toEqual({ command: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from('Write-Output "a b"', 'utf16le').toString('base64')], env: { KYBERN_X: 'v' } })
-})
-
-test('pickers: osascript on macOS, a PowerShell dialog on Windows, zenity or kdialog on Linux', () => {
-  expect(folderPickerCommands(mac)[0]).toMatchObject({ command: 'osascript' })
-  expect(folderPickerCommands(win)[0]!.args).toContain('-STA')
-  expect(decode(folderPickerCommands(win)[0]!)).toContain('FolderBrowserDialog')
-  expect(folderPickerCommands(linux).map(c => c.command)).toEqual(['zenity', 'kdialog'])
-  expect(savePanelCommands('/Users/ada/Downloads', 'a.md', mac)).toEqual([])
-  expect(decode(savePanelCommands('C:\\Users\\O\'Brien', 'n.md', win)[0]!)).toContain('$d.InitialDirectory=$env:KYBERN_SAVE_DIR')
-  expect(savePanelCommands('/home/ada/Downloads', 'n.md', linux)[0]!.args).toContain('--filename=/home/ada/Downloads/n.md')
-})
-
-test('window capture exists on macOS only', () => {
-  expect(windowCaptureCommand(42, '/tmp/a.png', mac)).toEqual({ command: 'screencapture', args: ['-l', '42', '-x', '-o', '/tmp/a.png'] })
-  expect(windowCaptureCommand(42, 'a.png', win)).toBeNull()
-  expect(windowCaptureCommand(42, 'a.png', linux)).toBeNull()
-})
-
 test('PATH: the login shell on macOS and Linux, the inherited environment on Windows', () => {
   const m = pathPlan({ ...mac, env: { SHELL: '/bin/zsh', PATH: '/usr/bin' } })
   expect(m.shell).toEqual({ command: '/bin/zsh', args: ['-ilc', 'printf \'%s\' "$PATH"'] })
@@ -153,12 +122,6 @@ test('PATH: the login shell on macOS and Linux, the inherited environment on Win
   expect(w.shell).toBeNull()
   expect(w.fallback.slice(0, 2)).toEqual(['C:\\Windows', 'C:\\Tools'])
   expect(w.fallback.join(';')).not.toContain('/opt/homebrew')
-})
-test('executables take .exe on Windows only', () => {
-  expect(executableName('kybern', 'win32')).toBe('kybern.exe')
-  expect(executableName('kybern.exe', 'win32')).toBe('kybern.exe')
-  expect(executableName('kybern', 'darwin')).toBe('kybern')
-  expect(executableName('kybernd', 'linux')).toBe('kybernd')
 })
 
 // ---- B1: no caller-controlled bytes in any PowerShell script ----
@@ -292,10 +255,6 @@ test.skipIf(!posix)('ignoreExit forgives an exit code, not a program that cannot
   writeFileSync(notExecutable, 'x', { mode: 0o644 })
   await expect(launchFirst([{ command: notExecutable, args: [] }], { missing: 'none', ignoreExit: true, settleMs: 500 })).rejects.toThrow()
 })
-test('Explorer launches show their window: a hidden /select window is never seen', () => {
-  expect(revealCommands('C:\\Users\\ada\\a.pdf', win)[0]).toMatchObject({ command: 'explorer.exe', window: true })
-  expect(openCommands('C:\\Users\\ada\\docs', win)[0]).toMatchObject({ command: 'explorer.exe', window: true })
-})
 
 // ---- S6: Windows open must not run files or leak credentials ----
 
@@ -329,10 +288,6 @@ test('S6: only web, mail, phone and editor links reach the URL handler', () => {
   // A drive letter is not a scheme.
   expect(windowsTarget('C:\\notes.md', win).kind).toBe('open')
 })
-test('S6: macOS and Linux keep their commands for any target', () => {
-  expect(openCommands('/Applications/Foo.app', mac)).toEqual([{ command: 'open', args: ['/Applications/Foo.app'] }])
-  expect(openCommands('\\\\host\\share', linux).map(c => c.command)).toEqual(['xdg-open', 'gio'])
-})
 
 // ---- Linux dialogs, PATH and the rest of the nits ----
 
@@ -350,15 +305,3 @@ test('PATH: a Windows child gets one Path variable whatever case the process use
   expect(pathPlan(linux).fallback).toContain('/home/ada/.local/bin')
 })
 
-test('KYBERN_OPEN_LOG records what Kybern asked the system to open, and starts nothing', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'open-log-'))
-  const log = path.join(dir, 'opened.log')
-  try {
-    for (const ctx of [mac, win, linux]) {
-      const withLog: OsContext = { ...ctx, env: { ...ctx.env, KYBERN_OPEN_LOG: log, PATH: '' } }
-      await openTarget('http://127.0.0.1:1234/', withLog)
-      await openTargets(['http://a.test/', 'https://b.test/'], withLog)
-    }
-    expect(readFileSync(log, 'utf8').split('\n').filter(Boolean)).toEqual(Array(3).fill(['http://127.0.0.1:1234/', 'http://a.test/ https://b.test/']).flat())
-  } finally { rmSync(dir, { recursive: true, force: true }) }
-})

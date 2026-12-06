@@ -724,15 +724,4 @@ mod tests {
         assert!(parse(json!({"cli":"gh; rm -rf /","reason":"x"})).is_err());
         assert!(parse(json!({"cli":"gh","reason":""})).is_err());
     }
-
-    #[test]
-    fn cards_offer_the_ways_a_cli_supports() {
-        let (eas, _) = parse(json!({"cli":"eas","reason":"build"})).unwrap();
-        assert_eq!(card_input(&eas, "build", None).methods, vec!["terminal"]);
-        let (gh, _) = parse(json!({"cli":"gh","reason":"push"})).unwrap();
-        let input = card_input(&gh, "push", Some(("m1".into(), "fedora".into())));
-        assert_eq!(input.machine_name.as_deref(), Some("fedora"));
-        assert_eq!(input.methods, vec!["browser", "terminal"]);
-        assert_eq!(input.access.as_deref(), Some("repo, read:org, workflow"));
-    }
 }

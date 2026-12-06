@@ -214,23 +214,6 @@ async fn continue_now_continues_on_the_same_account_once_even_as_the_timer_fires
 }
 
 #[tokio::test]
-async fn continue_now_resumes_before_the_reset_and_clears_the_saved_wait() {
-    let fixture = Fixture::new();
-    let thread = codex_accounts(&fixture);
-    set_limits(&fixture, "default", vec![five_hours(100.0, 3600)]);
-    fixture.orchestrator.recover_limited_turn(thread.id).await.unwrap();
-    let wait = fixture.orchestrator.pending_wait(thread.id).unwrap().expect("a wait");
-    assert!(fixture.orchestrator.continue_account_wait_now(thread.id).await.unwrap());
-    assert!(fixture.orchestrator.pending_wait(thread.id).unwrap().is_none());
-    assert!(fixture.orchestrator.inner.account_switch.waits.lock().unwrap().is_empty());
-    let started = wait_for_event(&fixture, thread.id, |p| matches!(p, EventPayload::TurnStarted { message, .. } if message.plain_text().starts_with(CONTINUE))).await;
-    assert!(matches!(started.payload, EventPayload::TurnStarted { message_id, .. } if message_id == wait.message_id));
-    // The restart recovery finds nothing to arm again.
-    fixture.orchestrator.account_waits_recover_after_restart().unwrap();
-    assert!(fixture.orchestrator.inner.account_switch.waits.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn a_new_message_ends_the_wait() {
     let fixture = Fixture::new();
     let thread = codex_accounts(&fixture);

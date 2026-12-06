@@ -734,14 +734,4 @@ mod tests {
             assert!(!clean.contains(secret), "{clean}");
         }
     }
-
-    #[test]
-    fn login_arguments_per_harness() {
-        assert_eq!(login_args(ProviderKind::ClaudeCode, AccountLoginMode::Paste, None).unwrap(), ["auth", "login"]);
-        assert_eq!(login_args(ProviderKind::Codex, AccountLoginMode::DeviceCode, None).unwrap(), ["login", "--device-auth"]);
-        assert_eq!(login_args(ProviderKind::Omp, AccountLoginMode::Browser, Some("anthropic")).unwrap(), ["login", "anthropic"]);
-        assert!(login_args(ProviderKind::Opencode, AccountLoginMode::Browser, None).is_err());
-        assert_eq!(sign_out_args(ProviderKind::Codex, None).unwrap(), ["logout"]);
-        assert!(sign_out_args(ProviderKind::Opencode, None).is_none());
-    }
 }

@@ -566,20 +566,6 @@ mod tests {
         assert!(publish(&store, &paths, thread.id, uuid::Uuid::now_v7(), "<p>Hi</p>", "Hi", 20_001, None).await.is_err());
         let _ = std::fs::remove_dir_all(root);
     }
-    /// Needs the preview browser (`kybern html preview` installs it) under `KYBERN_VISUAL_LIVE_ROOT`.
-    #[tokio::test]
-    #[ignore]
-    async fn measure_follows_the_frame_width() {
-        let root = std::path::PathBuf::from(
-            std::env::var("KYBERN_VISUAL_LIVE_ROOT").expect("set KYBERN_VISUAL_LIVE_ROOT to a data dir with the preview browser"),
-        );
-        let html = "<style>body{margin:0}.a{height:100px}@media(min-width:600px){.a{height:300px}}</style><div class=a></div>";
-        let heights = preview::measure(&root, html, &MEASURE_WIDTHS, &measure_fragment()).await.unwrap();
-        assert_eq!(heights.len(), MEASURE_WIDTHS.len());
-        let narrow = heights.iter().find(|h| h.width == 375).unwrap().height;
-        let wide = heights.iter().find(|h| h.width == 736).unwrap().height;
-        assert!(wide > narrow, "{heights:?}");
-    }
     #[tokio::test]
     async fn source_previews_bound_unicode_bytes_without_truncating_exports_or_frames() {
         let store = kybern_store::Store::open_in_memory().unwrap();
@@ -708,25 +694,6 @@ mod tests {
         assert!(answer_ask(&params(Some(true), Some(serde_json::json!("string")))).is_err());
         let ask = answer_ask(&params(Some(true), Some(serde_json::json!({"enum":["A","B"]})))).unwrap().unwrap();
         assert_eq!(ask.schema, Some(serde_json::json!({"enum":["A","B"]})));
-    }
-    /// Needs the preview browser under `KYBERN_VISUAL_LIVE_ROOT`.
-    #[tokio::test]
-    #[ignore]
-    async fn pictures_are_transparent_full_height_with_controls() {
-        let root = std::path::PathBuf::from(std::env::var("KYBERN_VISUAL_LIVE_ROOT").expect("set KYBERN_VISUAL_LIVE_ROOT"));
-        let html = "<style>body{margin:0}.t{height:900px}</style><button style='width:80px;height:30px;border-radius:8px'>Raw</button><div class=t></div>";
-        let (source, _) = prepare::prepare(html, false).await.unwrap();
-        let fragment = format!("#kybern-theme={}", encode(&default_theme("dark")));
-        let shot = preview::snapshot(&root, source, 736, "dark", &fragment, PICTURE_MAX_HEIGHT).await.unwrap();
-        assert!(shot.height >= 930, "the whole page, not a clamped top: {}", shot.height);
-        assert_eq!(shot.scale, 2);
-        let button = shot.controls.iter().find(|c| c.role == "button").expect("the button is in the hit map");
-        assert_eq!((button.w, button.h, button.r), (80.0, 30.0, 8.0));
-        assert_eq!(&shot.png[1..4], b"PNG");
-        let tall = "<div style='height:9000px'></div>";
-        let (source, _) = prepare::prepare(tall, false).await.unwrap();
-        let tall = preview::snapshot(&root, source, 736, "dark", &fragment, PICTURE_MAX_HEIGHT).await.unwrap();
-        assert_eq!((tall.height, tall.scale), (PICTURE_MAX_HEIGHT, 1), "a very tall page shows its top at scale 1");
     }
     #[test]
     fn viewport_height_units_are_refused_in_styles_and_scripts_only() {

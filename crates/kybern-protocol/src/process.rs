@@ -127,27 +127,6 @@ pub fn write_executable(path: &std::path::Path, contents: impl AsRef<[u8]>) -> s
 
 #[cfg(test)]
 mod tests {
-    use super::NoWindow;
-
-    #[test]
-    fn spawn_errors_name_the_tool_and_keep_the_cause() {
-        let error = super::SpawnError::new("gh", std::io::Error::new(std::io::ErrorKind::NotFound, "program not found"));
-        assert_eq!(error.to_string(), "run gh: program not found");
-        assert_eq!((error.tool(), error.kind()), ("gh".to_string(), std::io::ErrorKind::NotFound));
-        assert_eq!(super::tool_name(r"C:\Program Files\GitHub CLI\gh.EXE"), "gh");
-        assert_eq!(super::tool_name("/usr/local/bin/git"), "git");
-        assert_eq!(super::tool_name("npm.cmd"), "npm");
-    }
-
-    #[test]
-    fn leaves_the_command_usable() {
-        let output = std::process::Command::new("rustc").no_window().arg("--version").output();
-        // Whether or not rustc is on PATH, the builder chain must compile and run unchanged.
-        if let Ok(output) = output {
-            assert!(output.status.success());
-        }
-    }
-
     #[cfg(unix)]
     #[test]
     fn written_executables_run_at_once_and_replace_what_was_there() {

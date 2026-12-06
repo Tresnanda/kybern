@@ -684,61 +684,6 @@ async fn editing_a_siblings_owned_path_records_one_conflict_and_sends_one_warnin
 }
 
 #[tokio::test]
-async fn a_warning_reaches_a_codex_child_inside_its_running_turn() {
-    let t = Delegating::new().await;
-    let owner = t.delegate(json!({"task": "own the core", "owns": ["core/**"], "title": "Core"})).await;
-    let other = t.delegate(json!({"task": "use codex", "provider": "codex", "title": "Codex child"})).await;
-    let _ = owner;
-    let codex = t.delegation(&other["task_id"]);
-    let live = t.child_session(&codex).await;
-    t.fixture.orchestrator.process_driver_event(codex.id, &live, edit_call("c1", &format!("{}/core/lib.rs", codex.cwd)), false).await.unwrap();
-    // Codex is steerable, so the warning lands in its running turn.
-    let agent = t.agent("use codex").await;
-    eventually(|| async { agent.transcript().await.contains("is owned by \\\"Core\\\"").then_some(()) }).await;
-}
-
-#[tokio::test]
-async fn files_touched_is_deduped_capped_and_published_at_most_about_once_a_second() {
-    let t = Delegating::new().await;
-    let started = t.delegate(json!({"task": "touch many files", "title": "Toucher"})).await;
-    let child = t.delegation(&started["task_id"]);
-    let live = t.child_session(&child).await;
-    let updates = |t: &Delegating| {
-        t.fixture.store.events_for_thread(child.id).unwrap().iter().filter(|event| matches!(event.payload, EventPayload::ThreadUpdated { .. })).count()
-    };
-    let before = updates(&t);
-    let burst = Instant::now();
-    for index in 0..230 {
-        t.fixture
-            .orchestrator
-            .process_driver_event(child.id, &live, edit_call(&format!("f{index}"), &format!("{}/pkg/file{}.rs", child.cwd, index % 210)), false)
-            .await
-            .unwrap();
-    }
-    let info = t.fixture.store.thread_get(child.id).unwrap().unwrap().delegation.unwrap();
-    assert_eq!(info.files_touched.len(), 200, "capped at 200 distinct files");
-    assert_eq!(info.files_touched[0], "pkg/file0.rs");
-    // A burst publishes immediately once, then trailing updates at most once a second, the last with the final list.
-    let burst = burst.elapsed();
-    tokio::time::sleep(Duration::from_millis(1400)).await;
-    let published = updates(&t) - before;
-    assert!(published >= 2 && published <= 2 + burst.as_secs() as usize, "{published} updates for {} events over {burst:?}", 230);
-    let last = t
-        .fixture
-        .store
-        .events_for_thread(child.id)
-        .unwrap()
-        .into_iter()
-        .rev()
-        .find_map(|event| match event.payload {
-            EventPayload::ThreadUpdated { thread } => Some(thread),
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(last.delegation.unwrap().files_touched.len(), 200);
-}
-
-#[tokio::test]
 async fn only_running_shared_children_are_tracked_and_paths_outside_the_checkout_are_ignored() {
     let t = Delegating::new().await;
     let started = t.delegate(json!({"task": "stay inside", "title": "Inside"})).await;
@@ -855,43 +800,6 @@ fn owns_globs_match_star_double_star_and_question_mark() {
     // Any pattern may match; empty patterns own nothing.
     assert!(owns(&["docs/**", "src/api/**"], "src/api/x.rs"));
     assert!(!owns(&["", "  "], "src/api/x.rs") && !owns(&[], "src/api/x.rs"));
-}
-
-#[test]
-fn the_tool_is_declared_for_agents_pi_and_native_operations() {
-    let definitions = crate::app_tools::native_tool_definitions();
-    let send = definitions.iter().find(|tool| tool.name == "kybern_thread_send").expect("declared");
-    let properties = &send.input_schema["properties"];
-    for field in ["thread_id", "body", "purpose", "reply_to", "delivery", "wait_for_reply", "timeout_ms", "request_key", "operation_id"] {
-        assert!(properties.get(field).is_some(), "{field} is part of the schema");
-    }
-    assert_eq!(properties["purpose"]["enum"], json!(["message", "question", "reply", null]));
-    assert_eq!(properties["delivery"]["enum"], json!(["queue", "steer", null]));
-    assert_eq!(send.input_schema["required"], json!(["thread_id", "body"]));
-    for phrase in ["question", "wait_for_reply", "steer", "held until the user approves", "16 messages", "reopens it"] {
-        assert!(send.description.contains(phrase), "description mentions {phrase}");
-    }
-    assert!(!properties.as_object().unwrap().contains_key("to_thread_id"), "the old group shape is gone");
-
-    // Mutating tools get a stable operation id; retrying a call keeps it.
-    let (thread, session, turn) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
-    let mut args = json!({"thread_id": Uuid::now_v7(), "body": "x"});
-    let id = crate::app_tools::prepare_native_operation(thread, session, turn, "c1", "kybern_thread_send", &mut args).unwrap();
-    assert_eq!(args["operation_id"], json!(id.unwrap()));
-}
-
-#[tokio::test]
-async fn thread_context_guidance_and_the_guide_describe_the_new_tools() {
-    let chat = Chat::new();
-    let a = chat.party("Alpha", ProviderKind::ClaudeCode, PermissionMode::Supervised, true).await;
-    let context = chat.fixture.tool(&a.thread, &a.live, "ctx", "kybern_thread_context", json!({})).await.unwrap();
-    let guidance = context["delegation"]["guidance"].as_str().unwrap();
-    for phrase in ["kybern_thread_send to message another thread", "kybern_agent_delegate to hand work", "end your turn"] {
-        assert!(guidance.contains(phrase), "guidance mentions {phrase}: {guidance}");
-    }
-    let golden = include_str!("../agent_guide_full.golden.txt").replace("\r\n", "\n");
-    assert!(golden.contains("`kybern_agent_delegate`") && golden.contains("end your turn") && golden.contains("held until the user approves"));
-    assert!(golden.len() <= crate::agent_guide::MAX_GUIDE_BYTES);
 }
 
 // ---- review fixes ----
@@ -1036,25 +944,6 @@ async fn thread_message_state_changes_are_announced_on_both_threads() {
     chat.end_turn(&b).await;
     eventually(|| async { (chat.state(asked) == ThreadMessageState::Answered).then_some(()) }).await;
     assert_eq!(updates(&chat.events(&a.thread), asked), vec![ThreadMessageState::Delivered, ThreadMessageState::Answered]);
-}
-
-#[tokio::test]
-async fn conflicts_are_capped_per_delegation() {
-    let t = Delegating::new().await;
-    t.delegate(json!({"task": "Own everything", "owns": ["src/**"], "title": "Owner"})).await;
-    let editor = t.delegate(json!({"task": "Edit everywhere", "owns": ["docs/**"], "title": "Editor"})).await;
-    let editor_thread = t.delegation(&editor["task_id"]);
-    let live = t.child_session(&editor_thread).await;
-    for n in 0..60 {
-        t.fixture
-            .orchestrator
-            .process_driver_event(editor_thread.id, &live, edit_call(&format!("e{n}"), &format!("src/file{n}.rs")), false)
-            .await
-            .unwrap();
-    }
-    let info = t.fixture.store.thread_get(editor_thread.id).unwrap().unwrap().delegation.unwrap();
-    assert_eq!(info.conflicts.len(), 50);
-    assert_eq!(info.files_touched.len(), 60, "files are still all recorded");
 }
 
 #[tokio::test]

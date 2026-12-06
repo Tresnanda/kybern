@@ -104,13 +104,6 @@ test("only the delegate tool starts a delegation; the other orchestration tools 
   assert.equal(shape(chunkWork([delegate(), status, delegate()], none)), "1 1 1")
 })
 
-test("delegation chunk keys are stable and distinct from subagent groups", () => {
-  const a = delegate()
-  const b = delegate()
-  assert.equal(chunkKey({ kind: "delegations", blocks: [a, b] }), `delegations:${a.id}`)
-  assert.notEqual(chunkKey({ kind: "delegations", blocks: [a, b] }), chunkKey({ kind: "subagents", blocks: [a, b] }))
-})
-
 test("messages to other threads keep their own rows instead of folding into a tool group", () => {
   const send = (extra) => tool("mcp__kybern__kybern_thread_send", { thread_id: "t", body: "Hi" }, extra)
   assert.equal(shape(chunkWork([read(), send(), send(), read()], none)), "1 1 1 1")

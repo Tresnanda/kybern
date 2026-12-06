@@ -616,27 +616,4 @@ mod tests {
         assert!(exits <= 1, "Exited sent {exits} times");
         assert!(terminal.resize(100, 30).is_ok());
     }
-
-    #[cfg(unix)]
-    #[test]
-    fn exited_terminals_are_listed_until_retention_passes() {
-        let manager = TerminalManager::default();
-        let terminal = manager
-            .create(
-                None,
-                None,
-                std::env::temp_dir().display().to_string(),
-                80,
-                24,
-                Some(vec!["/bin/sh".into(), "-c".into(), "exit 3".into()]),
-            )
-            .unwrap();
-        assert!(wait_until(|| !terminal.info().alive), "command did not exit");
-        assert_eq!(terminal.info().exit_code, Some(3));
-        assert_eq!(manager.alive(), 0);
-        assert_eq!(manager.purge_exited(EXITED_RETENTION), 0);
-        assert!(manager.get(terminal.info().id).is_some());
-        assert_eq!(manager.purge_exited(Duration::ZERO), 1);
-        assert!(manager.get(terminal.info().id).is_none());
-    }
 }

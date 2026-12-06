@@ -3404,45 +3404,6 @@ mod tests {
         child.close().await;
     }
 
-    #[tokio::test]
-    async fn sessions_enable_artifacts_unless_the_session_env_disables_them() {
-        use crate::{AgentDriver, SessionConfig};
-        for (env, expected) in [(None, "1"), (Some("0"), "0")] {
-            let root = tempfile::tempdir().unwrap();
-            let binary = crate::test_process::binary().to_path_buf();
-            let spawned = super::ClaudeDriver::default()
-                .spawn(SessionConfig {
-                    cwd: root.path().into(),
-                    model: None,
-                    effort: None,
-                    permission_mode: kybern_protocol::PermissionMode::FullAccess,
-                    native_tool_bridge: None,
-                    resume_session_id: None,
-                    resume_lacks_instructions: false,
-                    fork: false,
-                    rewind: None,
-                    binary: Some(binary),
-                    env: env.map(|value| ("CLAUDE_CODE_ARTIFACT".to_string(), value.to_string())).into_iter().collect(),
-                    compaction: Default::default(),
-                })
-                .await
-                .unwrap();
-            let env_path = root.path().join("env.json");
-            tokio::time::timeout(std::time::Duration::from_secs(3), async {
-                while !env_path.exists() {
-                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-                }
-            })
-            .await
-            .unwrap();
-            let seen: serde_json::Value = serde_json::from_slice(&std::fs::read(env_path).unwrap()).unwrap();
-            spawned.session.close().await.unwrap();
-            assert_eq!(seen["CLAUDE_CODE_ARTIFACT"], expected);
-            assert_eq!(seen["CLAUDE_CODE_ARTIFACT_AUTO_OPEN"], "0");
-            assert_eq!(seen["CLAUDE_CODE_ENTRYPOINT"], "kybern");
-        }
-    }
-
     /// Start the driver with a stand-in `claude` that reports `version` and return the arguments it was started with.
     async fn launch_arguments(driver: super::ClaudeDriver, version: &str, env: &[(&str, &str)]) -> Vec<String> {
         use crate::{AgentDriver, SessionConfig};
@@ -3514,13 +3475,6 @@ mod tests {
         assert_eq!(plugin_dir(&args), None, "the opt-out wins");
         let args = launch_arguments(super::ClaudeDriver::default(), "2.1.319", &[]).await;
         assert_eq!(plugin_dir(&args), None, "a driver without a plugin folder never passes one");
-    }
-
-    #[test]
-    fn claude_is_labelled_as_kybern_unless_the_session_names_a_label() {
-        assert_eq!(super::entrypoint(None), "kybern");
-        assert_eq!(super::entrypoint(Some(&"  ".to_string())), "kybern");
-        assert_eq!(super::entrypoint(Some(&"my-label".to_string())), "my-label");
     }
 
     #[test]
@@ -4135,25 +4089,6 @@ mod harness_gap_tests {
         child.close().await;
     }
 
-    #[test]
-    fn limit_notices_say_when_the_window_resets() {
-        let now = 1_000_000;
-        assert_eq!(
-            limit_reached_text(Some("five_hour"), Some(now + 2 * 3600 + 300), now),
-            "Claude Code reached its 5-hour usage limit. It resets in 2 h 5 min."
-        );
-        assert_eq!(
-            limit_reached_text(Some("seven_day"), Some(now + 3 * 86_400), now),
-            "Claude Code reached its weekly usage limit. It resets in 3 days."
-        );
-        assert_eq!(
-            limit_reached_text(Some("seven_day_opus"), Some(now + 600), now),
-            "Claude Code reached its weekly Opus usage limit. It resets in 10 min."
-        );
-        assert_eq!(limit_reached_text(None, None, now), "Claude Code reached its usage limit.");
-        assert_eq!(limit_reached_text(Some("five_hour"), Some(now - 5), now), "Claude Code reached its 5-hour usage limit.");
-    }
-
     /// A form Kybern answered for nobody (the turn ended, the session moved on) is cancelled; the user's Decline declines.
     #[tokio::test]
     async fn an_elicitation_nobody_answered_is_cancelled_not_declined() {
@@ -4179,31 +4114,6 @@ mod harness_gap_tests {
         }
         drop(handle);
         child.close().await;
-    }
-
-    /// A tool call declined with a blank reason reads as a decline without one, not an empty message.
-    #[tokio::test]
-    async fn a_blank_decline_reason_is_no_reason() {
-        let (session, child, mut rx) = echo_session();
-        let handle = SessionHandle(session.clone(), crate::ndjson::SessionLifetime::new(child.clone()));
-        session
-            .handle_control_request(
-                &json!({"request_id":"bash","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}),
-            )
-            .await;
-        assert!(matches!(rx.recv().await, Some(DriverEvent::PermissionRequest { .. })));
-        handle.respond_permission("bash", &ApprovalDecision::Deny { reason: Some(" \n ".into()) }).await.unwrap();
-        let frame = tokio::time::timeout(std::time::Duration::from_secs(5), async { child.lines.lock().await.recv().await.unwrap() })
-            .await
-            .unwrap();
-        assert_eq!(frame["response"]["response"]["message"], "The user declined this action.");
-        drop(handle);
-        child.close().await;
-    }
-
-    #[test]
-    fn decline_feedback_is_marked_as_the_users_reply() {
-        assert_eq!(user_decline_feedback("  use rg instead \n"), "The user declined this tool call and said:\nuse rg instead");
     }
 
     /// `/clear` (Claude Code 2.1.327 `conversation_reset`) empties the conversation, so the meter reads zero

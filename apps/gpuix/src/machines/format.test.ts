@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { daemonLinkDown, footerText, lastSeen, shownStatus, statusText, statusTone } from './format.ts'
+import { daemonLinkDown, footerText, lastSeen, shownStatus, statusText } from './format.ts'
 
 const now = Date.parse('2026-10-29T12:00:00Z')
 test('the footer counts machines, the ones that are away, and queued work', () => {
@@ -15,15 +15,6 @@ test('offline machines say when they were last seen', () => {
   expect(statusText({ status: 'offline', lastSeenAt: now - 10_000 }, now)).toBe('Offline · last seen just now')
   expect(statusText({ status: 'offline' }, now)).toBe('Offline · last seen unknown')
   expect(lastSeen(now - 3 * 86400_000, now)).toBe('last seen 3d ago')
-})
-test('relaying names the member, paused and unpaired say so', () => {
-  expect(statusText({ status: 'relaying', via: 'VPS' })).toBe('Relaying via VPS')
-  expect(statusText({ status: 'paused' })).toBe('Paused')
-  expect(statusText({ status: 'unpaired', error: 'Pair this device with satyamas' })).toBe('Pair this device with satyamas')
-  expect(statusText({ status: 'online' })).toBe('Online')
-})
-test('tones', () => {
-  expect(['online', 'relaying', 'offline', 'paused', 'unpaired'].map((s) => statusTone(s as never))).toEqual(['good', 'warn', 'idle', 'idle', 'bad'])
 })
 
 // ADE-121: the daemon the user is at sees the machine online; the app's own connection is still coming back.

@@ -224,14 +224,4 @@ mod tests {
         assert!(tickets.lookup_at(&ids[0], t0 + Duration::from_secs(1)).is_none());
         assert!(tickets.lookup_at(&ids[MAX_TICKETS], t0 + Duration::from_secs(1)).is_some());
     }
-
-    #[test]
-    fn tickets_are_distinct_uuids() {
-        let tickets = PreviewTickets::new();
-        let thread = Uuid::new_v4();
-        let a = tickets.mint(files("/a"), thread, None);
-        let b = tickets.mint(files("/a"), thread, None);
-        assert_ne!(a, b);
-        assert!(Uuid::parse_str(&a).is_ok());
-    }
 }

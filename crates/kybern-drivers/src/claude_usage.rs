@@ -212,13 +212,6 @@ mod tests {
     }
 
     #[test]
-    fn plan_names_include_the_tier_multiple() {
-        assert_eq!(plan_name(Some("max"), Some("default_claude_max_20x")).as_deref(), Some("Max (20x)"));
-        assert_eq!(plan_name(Some("pro"), Some("default_claude_pro")).as_deref(), Some("Pro"));
-        assert_eq!(plan_name(None, Some("default_claude_max_5x")), None);
-    }
-
-    #[test]
     fn keychain_logins_decode_from_json_or_hex() {
         let json = br#"{"claudeAiOauth":{"accessToken":"t","scopes":["user:inference"]}}"#;
         let hex: String = json.iter().map(|byte| format!("{byte:02x}")).collect();

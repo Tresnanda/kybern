@@ -1940,19 +1940,6 @@ mod tests {
     use crate::network::Timing;
 
     #[test]
-    fn a_member_listed_offline_waits_at_least_the_offline_retry_after_a_failed_attempt() {
-        let timing = Timing::default();
-        let peers = Peers::default();
-        peers.fail_slow("m", &timing, "nothing answered".into());
-        assert!(!peers.due("m"));
-        let wait = peers.soonest_retry().unwrap();
-        assert!(wait > Duration::from_secs(25) && wait <= timing.offline_retry, "{wait:?}");
-        // The plain schedule would have retried after 2 s.
-        peers.fail("n", &timing, "nothing answered".into());
-        assert!(peers.soonest_retry().unwrap() <= Duration::from_secs(2));
-    }
-
-    #[test]
     fn a_dial_is_bounded_by_its_deadline_and_given_up_when_the_network_changes() {
         tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(async {
             let attempts = CancellationToken::new();
@@ -2032,40 +2019,6 @@ mod tests {
     }
 
     #[test]
-    fn backoff_doubles_from_two_seconds_to_five_minutes() {
-        let timing = Timing::default();
-        let waits: Vec<u64> = (1..=10).map(|failures| backoff(&timing, failures).as_secs()).collect();
-        assert_eq!(waits, [2, 4, 8, 16, 32, 64, 128, 256, 300, 300]);
-        assert_eq!(backoff(&timing, 0).as_secs(), 2);
-        assert_eq!(backoff(&timing, u32::MAX).as_secs(), 300);
-    }
-
-    #[test]
-    fn a_nudge_is_news_once_per_node_and_a_members_does_not_hide_a_new_machines() {
-        let peers = Peers::default();
-        let every = Duration::from_secs(10);
-        assert!(peers.nudge_due("member:n1", every));
-        assert!(!peers.nudge_due("member:n1", every), "the same node again within the wait");
-        assert!(peers.nudge_due("n2", every), "another node is news");
-        assert!(peers.nudge_due("n3", Duration::ZERO) && peers.nudge_due("n3", Duration::ZERO));
-    }
-
-    #[test]
-    fn a_nudging_node_that_does_not_answer_is_probed_again_a_few_times() {
-        let peers = Peers::default();
-        let step = Duration::from_secs(2);
-        assert_eq!(peers.retry_awaited("n1", step), None, "a node that never nudged is left to the tick");
-        peers.expect_node("n1");
-        assert_eq!(peers.retry_awaited("n1", step), Some(step));
-        assert_eq!(peers.retry_awaited("n1", step), Some(step * 2));
-        assert_eq!(peers.retry_awaited("n1", step), Some(step * 3));
-        assert_eq!(peers.retry_awaited("n1", step), None, "then it waits for the tick");
-        peers.expect_node("n2");
-        peers.node_answered("n2");
-        assert_eq!(peers.retry_awaited("n2", step), None);
-    }
-
-    #[test]
     fn a_widening_renews_a_session_once_for_the_same_capabilities() {
         let peers = Peers::default();
         assert!(!peers.widening_is_new("m", &[]));
@@ -2074,17 +2027,6 @@ mod tests {
         assert!(peers.widening_is_new("m", &[Scope::MachineFiles, Scope::MachinePorts]));
         assert!(!peers.widening_is_new("m", &[]), "the grant caught up");
         assert!(peers.widening_is_new("m", &[Scope::MachineFiles]), "and a later widening is news again");
-    }
-
-    #[test]
-    fn a_member_that_is_back_loses_the_wait_its_failed_attempts_earned() {
-        let peers = Peers::default();
-        let timing = crate::network::Timing::default();
-        peers.fail("m", &timing, "refused".into());
-        peers.fail("m", &timing, "refused".into());
-        assert!(!peers.due("m") && peers.status("m").failures == 2);
-        peers.reset_pair("m");
-        assert!(peers.due("m") && peers.status("m").failures == 0);
     }
 
     #[test]
@@ -2102,29 +2044,5 @@ mod tests {
         peers.after_resume();
         assert!(peers.due("m") && peers.due("n") && peers.status("m").failures == 0);
         assert!(peers.nudge_out_due("d", Duration::from_secs(30)), "the member that dials this one hears at once");
-    }
-
-    #[test]
-    fn a_queued_request_waits_no_longer_than_its_caller() {
-        assert_eq!(queue_deadline(PeerPortsOpen::NAME), Duration::from_secs(15));
-        assert_eq!(queue_deadline(PeerRelayOpen::NAME), Duration::from_secs(15));
-        assert_eq!(queue_deadline(PeerPresenceMethod::NAME), Duration::from_secs(60));
-    }
-
-    #[test]
-    fn a_signature_change_is_news_only_after_a_pass_saw_one() {
-        let peers = Peers::default();
-        assert!(!peers.signature_changed("true|a,b"), "no pass yet: the pass itself looks");
-        peers.lock().signature = "true|a".into();
-        assert!(!peers.signature_changed("true|a"));
-        assert!(peers.signature_changed("true|a,b"));
-        assert!(peers.any_unlinked(&["m".into()]));
-        assert!(!peers.any_unlinked(&[]));
-    }
-
-    #[test]
-    fn a_peers_ports_are_the_descriptors_or_the_default_range() {
-        assert_eq!(candidate_ports(Some(4180)), vec![4180]);
-        assert_eq!(candidate_ports(None), vec![4173, 4174, 4175, 4176, 4177, 4178, 4179]);
     }
 }

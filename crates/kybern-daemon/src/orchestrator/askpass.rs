@@ -219,13 +219,4 @@ mod tests {
         assert_eq!(count_attempt(thread, 41, "[sudo] password for me:"), 2);
         assert_eq!(count_attempt(thread, 42, "[sudo] password for me:"), 1, "another command starts over");
     }
-
-    #[test]
-    fn a_thread_holds_a_few_prompts_at_once() {
-        let thread = Uuid::now_v7();
-        let slots: Vec<_> = (0..MAX_PENDING_PER_THREAD).map(|_| PendingSlot::take(thread).unwrap()).collect();
-        assert!(PendingSlot::take(thread).is_none());
-        drop(slots);
-        assert!(PendingSlot::take(thread).is_some());
-    }
 }

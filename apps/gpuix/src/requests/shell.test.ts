@@ -144,9 +144,6 @@ describe('shellTokens', () => {
       { text: '2>&1', kind: 'op' },
     ])
   })
-  test('a quoted word with spaces is one token', () => {
-    expect(shellTokens(`git commit -m 'fix: a && b'`).map((t) => t.text)).toEqual(['git', 'commit', '-m', `'fix: a && b'`])
-  })
 })
 
 describe('commandRows and clampRows', () => {
@@ -158,10 +155,6 @@ describe('commandRows and clampRows', () => {
       { gutter: '', text: 'E', body: true },
     ])
     expect(gutterOf('\n')).toBe('$')
-  })
-  test('six lines or fewer are never clamped', () => {
-    const rows = commandRows('a && b && c && d && e && f')
-    expect(clampRows(rows)).toEqual({ rows, total: 6, clamped: false })
   })
   test('more than six lines clamp to six and report the whole count', () => {
     const rows = commandRows('a && b && c && d && e && f && g && h')

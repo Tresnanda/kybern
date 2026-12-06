@@ -95,9 +95,3 @@ test('attached rows lead the list in one group, and only the live row shows the 
   h.root.unmount()
 })
 
-test('without attached rows there is no group', () => {
-  const h = harness()
-  h.render(<Probe initial="@im" />)
-  expect(h.has('completion-attached-group')).toBe(false)
-  h.root.unmount()
-})

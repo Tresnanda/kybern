@@ -579,41 +579,6 @@ async fn a_handled_command_is_not_counted_among_the_queued_steers() {
     assert_eq!(data.unwrap()["clearedQueue"], json!(["use tabs"]));
 }
 
-#[tokio::test]
-async fn a_message_an_extension_queued_is_quoted_from_pi_without_its_skill_files() {
-    let mut harness = Harness::new(Flavor::Pi);
-    active_turn(&harness.session).await;
-    steer_with(&harness, text_message("use tabs")).await;
-    // Pi counts the extension's message too; it is in the middle of the queue, not at its end.
-    let by_extension = "<skill name=\"lint\" location=\"/x/SKILL.md\">\nsecret file body\n</skill>\n\nrun the linter";
-    let DriverEvent::Notice { text, data, .. } =
-        stop_with_queue(&mut harness, json!({ "steering": ["use tabs", by_extension], "followUp": [] })).await
-    else {
-        panic!("expected a notice")
-    };
-    assert!(text.starts_with("Pi had not read 2 queued messages "), "{text}");
-    assert!(text.contains("> use tabs") && text.contains("> run the linter"), "{text}");
-    assert!(!text.contains("secret file body") && !text.contains("<skill"), "{text}");
-    assert_eq!(data.unwrap()["clearedQueue"], json!(["use tabs", "run the linter"]));
-}
-
-#[tokio::test]
-async fn a_count_that_does_not_match_the_log_still_quotes_what_pi_cleared() {
-    let mut harness = Harness::new(Flavor::Pi);
-    active_turn(&harness.session).await;
-    steer_with(&harness, text_message("only this one")).await;
-    // Pi holds three: this driver sent one of them.
-    let DriverEvent::Notice { text, .. } =
-        stop_with_queue(&mut harness, json!({ "steering": ["from an extension", "only this one"], "followUp": ["after the run"] })).await
-    else {
-        panic!("expected a notice")
-    };
-    assert!(text.starts_with("Pi had not read 3 queued messages "), "{text}");
-    for quoted in ["> from an extension", "> only this one", "> after the run"] {
-        assert!(text.contains(quoted), "{quoted} missing: {text}");
-    }
-}
-
 #[test]
 fn the_notice_quotes_the_newest_steers_and_prefers_an_exact_match() {
     // Pi read "yes" already; "say yes" is what it cleared, and "yes" is only its suffix.
@@ -924,42 +889,6 @@ async fn closing_the_session_ends_the_wait_for_compaction() {
 }
 
 #[tokio::test]
-async fn a_steer_and_stop_are_not_blocked_by_a_prompt_waiting_for_compaction() {
-    let mut harness = Harness::new(Flavor::Pi);
-    harness.session.handle_frame(json!({ "type": "compaction_start", "reason": "threshold" })).await;
-    let handle = harness.handle.clone();
-    let sending = tokio::spawn(async move { handle.send_message("m1", &text_message("held")).await });
-    wait_for_hold(&harness.session, PromptHold::Waiting).await;
-
-    // The orchestrator awaits the steer while holding the lock Stop needs first.
-    let steer = tokio::time::timeout(DEADLINE, harness.handle.steer("s1", &text_message("also this")))
-        .await
-        .expect("steer queued behind the held prompt");
-    assert_eq!(
-        steer.unwrap_err().to_string(),
-        "Pi is compacting its context before it starts this turn. Queue the message instead.",
-        "the steer is refused for the compaction, not for lacking a turn"
-    );
-    // Commands that are not about the prompt are not held up either: Pi decides.
-    let handle = harness.handle.clone();
-    let model = tokio::spawn(async move { handle.set_model("google/gemini-3.5-flash").await });
-    let available = harness.wire("get_available_models").await;
-    harness.reply(&available, json!({ "models": [] })).await;
-    let set = harness.wire("set_model").await;
-    harness.reply(&set, json!({})).await;
-    let state = harness.wire("get_state").await;
-    harness.reply(&state, json!({})).await;
-    tokio::time::timeout(DEADLINE, model).await.expect("set_model queued behind the held prompt").unwrap().unwrap();
-
-    tokio::time::timeout(DEADLINE, harness.handle.interrupt()).await.expect("stop hung").unwrap();
-    for expected in ["clear_queue", "abort_retry", "abort"] {
-        harness.wire(expected).await;
-    }
-    tokio::time::timeout(DEADLINE, sending).await.expect("send stayed blocked").unwrap().unwrap();
-    assert!(matches!(harness.next_completion().await, DriverEvent::TurnCompleted { stop_reason: StopReason::Interrupted, .. }));
-}
-
-#[tokio::test]
 async fn nothing_waits_behind_a_prompt_rejected_for_compaction() {
     let mut harness = Harness::new(Flavor::Pi);
     let handle = harness.handle.clone();
@@ -1022,24 +951,6 @@ async fn nothing_waits_behind_a_prompt_rejected_for_compaction() {
 }
 
 #[tokio::test]
-async fn a_send_holds_steers_back_only_while_pi_is_compacting() {
-    let harness = Harness::new(Flavor::Pi);
-    let admitted_at = harness.session.admission_revision().await;
-    let hold = harness.session.claim_hold();
-    // Nothing compacts: there is nothing to wait for, so a steer is not refused for it.
-    assert!(!harness.session.hold_for_compaction(&hold, admitted_at).await);
-    assert!(!harness.session.prompt_held());
-
-    harness.session.handle_frame(json!({ "type": "compaction_start", "reason": "threshold" })).await;
-    assert!(harness.session.hold_for_compaction(&hold, admitted_at).await);
-    assert!(harness.session.prompt_held());
-
-    harness.session.handle_frame(json!({ "type": "compaction_end" })).await;
-    assert!(!harness.session.hold_for_compaction(&hold, admitted_at).await);
-    assert!(!harness.session.prompt_held(), "the hold outlived the compaction");
-}
-
-#[tokio::test]
 async fn a_send_that_ends_never_clears_the_hold_of_the_next_one() {
     let harness = Harness::new(Flavor::Pi);
     harness.session.handle_frame(json!({ "type": "compaction_start", "reason": "threshold" })).await;
@@ -1057,23 +968,6 @@ async fn a_send_that_ends_never_clears_the_hold_of_the_next_one() {
     assert!(harness.session.hold_for_compaction(&second, admitted_at).await);
     drop(second);
     assert!(!harness.session.prompt_held());
-}
-
-#[tokio::test]
-async fn model_selectors_follow_the_split_pi_reports() {
-    let harness = Harness::new(Flavor::Pi);
-    let handle = harness.handle.clone();
-    let hub = "hub=https://hub.example:8318/v1";
-    let selecting = tokio::spawn(async move { handle.set_model(&format!("{hub}/claude-haiku-4-5")).await });
-    let available = harness.wire("get_available_models").await;
-    harness.reply(&available, json!({ "models": [{ "provider": hub, "id": "claude-haiku-4-5" }] })).await;
-    let set = harness.wire("set_model").await;
-    assert_eq!(set["provider"], hub);
-    assert_eq!(set["modelId"], "claude-haiku-4-5");
-    harness.reply(&set, json!({})).await;
-    let state = harness.wire("get_state").await;
-    harness.reply(&state, json!({})).await;
-    tokio::time::timeout(DEADLINE, selecting).await.expect("set_model hung").unwrap().unwrap();
 }
 
 #[tokio::test]

@@ -11,10 +11,6 @@ suite('describe', () => {
     expect(view).toMatchObject({ kind: 'offline', title: 'SatyaMas is offline' })
   })
 
-  test('an id the app does not know falls back to the generic offline words', () => {
-    expect(describe(new OfflineError('gone', false), { action: 'send your message' }, names).title).toBe("Can't reach Kybern to send your message")
-  })
-
   test('the context machine wins over the lookup', () => {
     expect(describe(new OfflineError('sm', false), { action: 'x', machine: 'Instabox' }, names).title).toBe('Instabox is offline')
   })

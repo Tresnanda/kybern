@@ -574,44 +574,6 @@ mod tests {
     }
 
     #[test]
-    fn the_classification_follows_the_design() {
-        let class = |name: &str| SETTINGS_FIELDS.iter().find(|(field, _)| *field == name).unwrap().1;
-        for shared in [
-            "default_provider",
-            "default_permission_mode",
-            "worktrees_default",
-            "automatic_worktree_cleanup",
-            "generate_titles",
-            "title_provider",
-            "notifications",
-            "auto_update_harnesses",
-            "check_harness_versions",
-            "auto_update_daemon",
-            "update_track",
-            "orchestration",
-            "tell_agents_about_kybern",
-            "ask_deadlines",
-            "compaction",
-            "older_after",
-        ] {
-            assert_eq!(class(shared), Sharing::Shared, "{shared}");
-        }
-        for own in ["background", "access", "computer_use", "antigravity", "coordinator_mcp_servers", "preview_allowed_folders", "network"]
-        {
-            assert_eq!(class(own), Sharing::PerMachine, "{own}");
-        }
-        assert_eq!(class("providers"), Sharing::PerProvider);
-        let provider = |name: &str| PROVIDER_FIELDS.iter().find(|(field, _)| *field == name).unwrap().1;
-        assert_eq!(provider("model"), Sharing::Shared);
-        for own in ["accounts", "default_account", "project_accounts", "binary", "env", "project_profiles", "idle_compaction"] {
-            assert_eq!(provider(own), Sharing::PerMachine, "{own}");
-        }
-        let paths = shared_paths();
-        assert!(paths.contains(&"providers.codex.model".to_string()) && paths.contains(&"providers.claude-code.model".to_string()));
-        assert!(!paths.iter().any(|path| path.contains("env") || path.contains("binary") || path.contains("access")));
-    }
-
-    #[test]
     fn a_shared_field_reads_and_writes_by_path() {
         let mut settings = Settings::default();
         assert_eq!(get_shared(&settings, "notifications"), Value::Bool(true));

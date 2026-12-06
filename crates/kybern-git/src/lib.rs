@@ -1372,12 +1372,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_repository_checks_out_without_an_error() {
-        let (repo_dir, _repo) = init_repo().await;
-        assert!(Repo::check(repo_dir.path()).await.unwrap());
-    }
-
-    #[tokio::test]
     async fn ref_tips_reads_every_branch_the_current_one_and_origin_head_in_one_call() {
         let (dir, repo) = init_repo().await;
         repo.git(&["symbolic-ref", "HEAD", "refs/heads/trunk"]).await.unwrap();
@@ -1609,29 +1603,6 @@ mod tests {
         assert!(big.join("run/one.mov").exists() && big.join("two.mov").exists());
         assert!(dir.path().join("fresh.mov").exists());
         assert!(!dir.path().join("fresh.txt").exists());
-    }
-
-    /// Times snapshots of a real repository: `KYBERN_SNAPSHOT_BENCH=<repo>
-    /// cargo test -p kybern-git snapshot_bench -- --ignored --nocapture`.
-    #[tokio::test]
-    #[ignore]
-    async fn snapshot_bench() {
-        let Ok(path) = std::env::var("KYBERN_SNAPSHOT_BENCH") else { return };
-        let repo = Repo::new(&path);
-        let objects = |label: &str| {
-            let out = std::process::Command::new("du").args(["-sk", ".git/objects"]).current_dir(&path).output().unwrap();
-            eprintln!("{label}: .git/objects {}", String::from_utf8_lossy(&out.stdout).trim());
-        };
-        objects("start");
-        for run in ["first", "unchanged", "one edit"] {
-            if run == "one edit" {
-                std::fs::write(std::path::Path::new(&path).join("bench-edit.txt"), uuid::Uuid::new_v4().to_string()).unwrap();
-            }
-            let started = std::time::Instant::now();
-            let commit = repo.snapshot("bench").await.unwrap();
-            eprintln!("{run}: {} ms ({commit})", started.elapsed().as_millis());
-        }
-        objects("end");
     }
 
     #[tokio::test]

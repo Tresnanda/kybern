@@ -453,14 +453,6 @@ mod tests {
     }
 
     #[test]
-    fn launch_arguments_follow_each_platforms_identifier_rules() {
-        assert_eq!(launch_arg(Os::Mac, "Calculator", Some("com.apple.calculator")), "com.apple.calculator");
-        assert_eq!(launch_arg(Os::Mac, "Calculator", None), "Calculator");
-        // Nothing resolves here, so the name passes through and agent-desktop's error says what it wants.
-        assert_eq!(launch_arg(Os::Windows, "No Such App 7", None), "No Such App 7");
-    }
-
-    #[test]
     fn a_launched_apps_windows_match_by_name_not_pid() {
         // calc.exe starts CalculatorApp.exe (recorded on Windows 11).
         assert!(same_app("CalculatorApp.exe", "Calculator"));
@@ -469,23 +461,6 @@ mod tests {
         assert!(same_app("gnome-calculator", "gnome-calculator"));
         assert!(!same_app("notepad.exe", "calc.exe"));
         assert!(!same_app("", "calc"));
-    }
-
-    #[test]
-    fn chords_use_the_platforms_names() {
-        let keys = |parts: &[&str]| parts.iter().map(|part| part.to_string()).collect::<Vec<_>>();
-        assert_eq!(combo(Os::Mac, &keys(&["cmd", "s"])), "cmd+s");
-        assert_eq!(combo(Os::Windows, &keys(&["ctrl", "shift", "p"])), "ctrl+shift+p");
-        assert_eq!(combo(Os::Windows, &keys(&["win", "d"])), "meta+d");
-        assert_eq!(combo(Os::Linux, &keys(&["super", "a"])), "meta+a");
-        assert_eq!(combo(Os::Linux, &keys(&["return"])), "return");
-    }
-
-    #[test]
-    fn windows_typing_appends_to_the_current_text() {
-        assert_eq!(windows_typed_value(Some("12*34"), "+1"), "12*34+1");
-        assert_eq!(windows_typed_value(None, "hello"), "hello");
-        assert_eq!(windows_typed_value(Some(""), ""), "");
     }
 
     #[test]

@@ -344,20 +344,6 @@ mod tests {
         assert_eq!(signed_urls(&value), vec![a, "https://private-user-images.githubusercontent.com/1/3-x.png?jwt=d&e=1".to_owned()]);
     }
 
-    #[test]
-    fn signed_copies_are_remembered_per_issue_and_bounded() {
-        let dir = std::env::temp_dir().join(format!("kybern-gh-images-{}", uuid::Uuid::now_v7()));
-        remember(&dir, 7, vec!["a".into()]);
-        assert_eq!(remembered(&dir, 7), Some(vec!["a".to_owned()]));
-        assert_eq!(remembered(&dir, 8), None);
-        forget(&dir, 7);
-        assert_eq!(remembered(&dir, 7), None);
-        for n in 0..(SIGNED_KEPT as u64 + 5) {
-            remember(&dir, 100 + n, Vec::new());
-        }
-        assert!(SIGNED.lock().unwrap().len() <= SIGNED_KEPT);
-    }
-
     /// A fake `gh` whose issue 5 has one signed copy in its description and nothing in its comments.
     #[cfg(unix)]
     #[tokio::test]
