@@ -124,9 +124,13 @@ Provider capabilities and installed tools determine which actions are available.
 Handoff starts a new agent conversation from the source transcript in the project;
 it does not transfer a running agent process or an uncommitted worktree.
 
-The model picker accepts custom IDs as well as discovered models. Open **Model**,
-enter the exact ID in **Find or enter a model**, then choose **Use “…”**. The same
-choice is available in thread setup and handoff. Selected custom IDs remain visible
+The model sheet (tap the model pill in the composer) lists each agent account on
+a rail beside its models; choosing a model switches the agent, account and model
+together. Star a model to keep it under **Favourites** on this phone. The bar at
+the bottom sets fast mode and reasoning effort. The sheet accepts custom IDs as
+well as discovered models: type the exact ID in **Search models**, then choose
+**Use “…”**. The same sheet is used in thread setup and handoff. The composer's
+shield opens the permission choice and its context ring opens usage. Selected custom IDs remain visible
 even when the agent's catalog does not list them. Kybern sends the ID unchanged;
 the connected harness determines which models are available to its account.
 

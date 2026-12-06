@@ -48,8 +48,9 @@ rows use `fontVariant: ["tabular-nums"]`.
 ### Space, gutter, radius
 
 `space = { 2xs 2, xs 4, sm 8, md 12, lg 16, xl 24, 2xl 32, 3xl 48 }`. Inside a
-group things sit `sm` apart; groups sit `2xl` apart. Page edge: `gutter(width)`
-(16 on phones, 24 from 600 pt), content max width `CONTENT_MAX_WIDTH` 760.
+group things sit `sm` apart; groups sit `2xl` apart. Page edge: 24 pt on every
+page (the September edge: lists, search fields, filter chips, boards, bottom bars),
+content max width `CONTENT_MAX_WIDTH` 760.
 
 `radius = { xs 6, sm 10, md 14, lg 20, xl 28, full }`. Nested radii are
 concentric (inner = outer − padding):
@@ -336,11 +337,11 @@ and the bar, never a fixed or percentage height.
   (12 pt) just below the header. `FloatingHeader` pages (every `PageChrome`
   page, the thread, Home): solid over the status bar, an ease-out ramp through
   the pills, clear `HEADER_EDGE_SPILL` (32 pt) below them.
-- The thread's dock: the edge sits behind the composer alone (solid at the
-  screen edge, clear at the card's top, no blur), riding the keyboard. The
-  card ends 8 pt above the home indicator (`useComposerBottomGap`) and 8 pt
-  above the keyboard. The Files · Terminal · Agents capsule and Latest above it
-  stand on their own glass, over the transcript.
+- The thread's dock: the edge is solid from the screen edge to just under the
+  Files · Terminal · Agents capsule and ramps to clear 16 pt above it (no blur),
+  riding the keyboard, so no transcript line peeks between capsule and composer.
+  The card ends 8 pt above the home indicator (`useComposerBottomGap`) and 8 pt
+  above the keyboard.
 - No hairline, no tinted slab. Anything stacked on a bar (chips, capsules) sits
   on that material without a box of its own. Solid footers over scrolling
   content are ChromeBars too (the pull request “Send to agent” bar). Interactive chrome always sits on the bar; when a bar grows, shift the list
@@ -384,19 +385,62 @@ three-quarter pie, done check, failed “!”, stopped cross.
 `<Segmented compact options value onChange label />` for list scopes (All /
 Working / Pinned / Archived): a capsule track with a raised thumb that slides on
 `SELECT` (no recoil, no entrance) with `haptics.select()`, a drawn shadow on both
-platforms. Non-compact for short settings choices and a sheet's sections (Model ·
-Permissions · Usage). An option can be `disabled`. Never a black pill or loose
+platforms. Non-compact for short settings choices. An option can be `disabled`. Never a black pill or loose
 text tabs.
 
-### Model picker (`src/features/ModelPicker.tsx`)
+### Model sheet (`src/features/ModelSheet.tsx`)
 
-One picker for the Agent & model sheet, Thread setup and a Coordinator role's
-model: a slim 36 pt search heading flat `OptionRow`s (32 pt tile with the agent's
-mark, name, one-line description), "Agent default" first (`includeDefault`), and
-“Use “id”” when the query is an exact ID. `SelectionCheck` is the checkmark that
-moves between rows (fades in from 0.7 on `SELECT`, fades out of the old row).
-`EffortControl` is the inline effort choice (a compact Segmented: Default, then
-each supported effort). The rules are pure in `modelPickerModel.ts`.
+One sheet for the composer's Agent & model, Thread setup (embedded in the page,
+520 pt) and a Coordinator role's model. A form sheet with a grabber and no
+header; VoiceOver closes it with the escape gesture or a Done it finds first.
+
+```
+┌ rail 68 ┐┌ panel ───────────────────────────┐
+│   ★     ││ Codex                  (title 700)│
+│  ────   ││ ( ⌕ Search models             )   │  SlimSearch, 36 pt
+▌ [◎]     ││ ░ GPT-6.2 Sol                ☆ ░ │  current: `raised`, radius md
+│ [✳]ᴹ    ││   GPT-6.1 Sol                ★   │  star: `colors.star`
+└─────────┘└───────────────────────────────────┘
+ ───────────────────────────────────────────────  hairline
+ (⚡)             High                     ↺      fast · effort · reset
+ (●══●══◯──●──●)                                  EffortSlider
+```
+
+- Rail: Favourites, a short divider, then one 48 pt tile per agent account (an
+  agent with several accounts gets a tile each with a 22 pt initial badge in the
+  account's swatch). The selected tile has a 2 pt ink ring and a 4 × 24 bar on the
+  rail's edge that slides on `SELECT`. A tile only switches the list; choosing a
+  model commits the agent, account and model together. Unset-up agents are
+  dimmed and say why when tapped; a locked target (a turn running, a subagent)
+  is dimmed and its list says why.
+- List: "Agent default" first (`includeDefault`), the name and a description only
+  when it adds something, "Use “id”" for an exact ID. No check marks or tiles.
+- Favourites: per device (`favoriteModels.ts`, keyed `<kind>:<account>:<model>`).
+  Starring: light haptic, the star pops 0.85 → 1 on `SELECT` (Android `RECOIL`).
+- Bar: hidden when the committed model has no effort, fast or other traits, and
+  while the keyboard is up. Other traits are 32 pt value capsules with menus.
+- `EffortSlider`: 30 pt track (`line`), accent fill to the thumb, a dot per effort,
+  a 34 pt `surface` thumb. Drag (selection haptic per detent, live label), tap a
+  dot, or adjust with VoiceOver. Release projects the velocity to a detent
+  (`projectedStep`) and springs there on `RECOIL` with that velocity; a tap uses
+  `SELECT`. The thumb grows 8 % while held; on Android it also stretches with speed.
+
+Permissions and usage are their own half-height sheets (`composer-permissions`,
+`composer-usage`) from the composer's shield and context ring. `OptionRow`,
+`OptionTile`, `SlimSearch` and `SelectionCheck` (`ModelPicker.tsx`) remain for
+option lists. The rules are pure in `modelPickerModel.ts`, `effortSliderModel.ts`
+and `favoriteModelsModel.ts`.
+
+### Composer context line (`src/features/ComposerContext.tsx`)
+
+Home's composer says where a new thread runs in one `footnote` line inside the
+card, above the input: "📁 demo · 💻 SatyaMas · ⑂ feature ⌄". The project in
+`ink` 500, the rest `secondary`, 12 pt icons, middle dots. Only what isn't the
+default shows (`composerContextModel.ts`): the project always, the machine with
+two or more machines, the workspace when it's a worktree, a base branch other
+than the current one. Each part opens its picker; ⌄ opens Thread setup. Targets
+overhang the 24 pt line to 44 pt. Agent activity ("3 working") sits at its end.
+Never chips above the composer.
 
 ### Scope bar (`src/features/ScopeBar.tsx`)
 
@@ -424,7 +468,8 @@ buttons, errors say what to do next.
 | Moment | Call |
 |---|---|
 | A value commits (status, priority, criteria, segmented) | `haptics.select()` |
-| Swipe threshold crossed, sheet detent catches | `haptics.threshold()` |
+| Swipe threshold crossed, sheet detent catches, a model starred | `haptics.threshold()` |
+| The effort slider crosses a detent | `haptics.select()` |
 | Delete / archive commits | `haptics.commit()` |
 | Task started, follow-up sent | `haptics.success()` |
 | Android long-press menu opens | `haptics.menu()` (no-op on iOS) |
