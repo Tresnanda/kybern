@@ -8,6 +8,7 @@ import { isFreeChatProject } from "../src/state/protocol";
 import { currentClient } from "../src/state/runtime";
 import { useSpaceProjects } from "../src/state/spaces";
 import { Button, Empty, Field, Icon, Page, Row } from "../src/ui/primitives";
+import { SheetChrome, SheetTitle } from "../src/features/PageChrome";
 
 // Choose the project a new thread starts in (the active space's projects).
 export default function ProjectPicker() {
@@ -19,6 +20,8 @@ export default function ProjectPicker() {
   const shown = projects.filter((p) => `${p.name} ${p.path}`.toLowerCase().includes(needle));
   return (
     <Page>
+      <SheetChrome title="Choose project" doneLabel="Close project picker" />
+      <SheetTitle title="Choose project" />
       <Field
         label="Search projects"
         placeholder="Name or folder"

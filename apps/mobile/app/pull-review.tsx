@@ -2,7 +2,7 @@
 // Send to agent sheet. The text is the
 // shared review draft, so it survives closing the sheet and is never sent against a newer
 // commit than the one it was written for.
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
 import {
@@ -19,6 +19,7 @@ import type { IconName } from "../src/ui/icons";
 import { showToast } from "../src/ui/Toast";
 import { useTheme } from "../src/ui/theme";
 import { haptics } from "../src/ui/haptics";
+import { SheetChrome, SheetTitle } from "../src/features/PageChrome";
 
 type Kind = Extract<PrActionKind, "comment" | "approve" | "request_changes">;
 const KINDS: readonly { value: Kind; label: string; detail: string; icon: IconName }[] = [
@@ -53,7 +54,7 @@ export default function PullReviewSheet() {
   }
   return (
     <>
-      <Stack.Screen options={{ title: `Review #${number}` }} />
+      <SheetChrome title={`Review #${number}`} done="Cancel" doneLabel="Cancel review" />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
@@ -68,6 +69,7 @@ export default function PullReviewSheet() {
           alignSelf: "center",
         }}
       >
+        <SheetTitle title={`Review #${number}`} style={{ marginBottom: 8 }} />
         {pr.detail && (
           <T tone="secondary" numberOfLines={2}>
             <T tone="muted" style={{ fontVariant: ["tabular-nums"] }}>

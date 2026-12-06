@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ScrollView, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -30,6 +30,7 @@ import { ProjectDot, StatusGlyph } from "../src/ui/TaskGlyphs";
 import { useType, useTheme } from "../src/ui/theme";
 import { findModel } from "../../../packages/kybern-client/src/models";
 import { supportsWorktree } from "../src/state/groups";
+import { SheetChrome, SheetTitle } from "../src/features/PageChrome";
 
 function Choice({
   label,
@@ -302,9 +303,12 @@ export default function SendTask() {
           alignSelf: "center",
         }}
       >
-        <Stack.Screen
-          options={{ title: batch ? `Send ${count(tasks.length, "task")}` : "Send to agent" }}
+        <SheetChrome
+          title={batch ? `Send ${count(tasks.length, "task")}` : "Send to agent"}
+          done="Cancel"
+          doneLabel="Cancel sending"
         />
+        <SheetTitle title={batch ? `Send ${count(tasks.length, "task")}` : "Send to agent"} />
         {batch ? (
           <>
             <View style={{ gap: 6 }}>

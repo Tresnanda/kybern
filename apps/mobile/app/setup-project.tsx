@@ -1,7 +1,7 @@
 // "Set up project" (ADE-99 §2.3): a machine without a checkout gets the project. The source machine plans it, the sheet shows
 // where it comes from and where it goes, and the progress follows `projects.provision.changed`. When it is done the target's
 // lists are read again, so the row it came from becomes a choice.
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 import Animated from "react-native-reanimated";
@@ -24,6 +24,7 @@ import { Busy } from "../src/ui/Busy";
 import { Button, ErrorBanner, Field, Row, T } from "../src/ui/primitives";
 import { showToast } from "../src/ui/Toast";
 import { useTheme } from "../src/ui/theme";
+import { SheetChrome, SheetTitle } from "../src/features/PageChrome";
 
 export default function SetupProject() {
   const { source = "", projectId = "", target = "" } = useLocalSearchParams<{ source: string; projectId: string; target: string }>();
@@ -97,13 +98,14 @@ export default function SetupProject() {
   const remote = plan?.repos.find((repo) => repo.remote)?.remote;
   return (
     <>
-      <Stack.Screen options={{ title: "Set up project" }} />
+      <SheetChrome title="Set up project" doneLabel="Close project setup" />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         style={{ flex: 1, backgroundColor: colors.background }}
         contentContainerStyle={{ padding: 24, gap: 20, width: "100%", maxWidth: 760, alignSelf: "center" }}
       >
+        <SheetTitle title="Set up project" style={{ marginBottom: 0 }} />
         {!plan && !error ? <Busy /> : null}
         {plan ? (
           <>

@@ -15,6 +15,7 @@ import {
   Tap,
 } from "../src/ui/primitives";
 import { useTheme } from "../src/ui/theme";
+import { SheetChrome, SheetTitle } from "../src/features/PageChrome";
 export default function Capabilities() {
   const { threadId, category } = useLocalSearchParams<{
     threadId?: string;
@@ -69,6 +70,8 @@ export default function Capabilities() {
   );
   return (
     <Page>
+      <SheetChrome title="Add to message" doneLabel="Close Add to message" />
+      <SheetTitle title="Add to message" />
       <Row title="Manage connectors and plugins" icon="puzzlepiece.extension" onPress={() => router.push({ pathname: "/integrations", params: { threadId, projectId, provider } })} />
       <Field
         label="Search"

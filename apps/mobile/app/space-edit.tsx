@@ -1,4 +1,4 @@
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
 import { SPACE_COLORS, SPACE_NAME_MAX } from "../../../packages/kybern-client/src/spaces";
@@ -16,6 +16,7 @@ import { haptics } from "../src/ui/haptics";
 import { Button, ErrorBanner, Field, Group, Icon, Page, T, Tap } from "../src/ui/primitives";
 import { SpaceTile, SPACE_SWATCHES } from "../src/ui/SpaceTile";
 import { radius, useTheme } from "../src/ui/theme";
+import { SheetChrome, SheetTitle } from "../src/features/PageChrome";
 
 const COLOR_NAME: Record<SpaceColor, string> = {
   blue: "Blue",
@@ -61,7 +62,8 @@ export default function SpaceEdit() {
 
   return (
     <Page>
-      <Stack.Screen options={{ title }} />
+      <SheetChrome title={title} done="Cancel" doneLabel="Cancel without saving" />
+      <SheetTitle title={title} />
       <View style={{ alignItems: "flex-start", marginBottom: 24 }}>
         <SpaceTile space={{ name: trimmed || "?", color }} size={56} />
       </View>

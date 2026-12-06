@@ -2,7 +2,7 @@
 // September Send to agent sheet. Both need
 // a conversation with its own worktree in the project: one that already exists, or a new one
 // started with the computer's default agent.
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { selectedReviewFindings } from "../../../packages/kybern-client/src/prReview";
@@ -15,6 +15,7 @@ import { Choice, ChoiceGroup, PrSection } from "../src/features/PullRequests";
 import { Button, ErrorBanner, T } from "../src/ui/primitives";
 import { showToast } from "../src/ui/Toast";
 import { haptics } from "../src/ui/haptics";
+import { SheetChrome, SheetTitle } from "../src/features/PageChrome";
 
 export default function PullSendSheet() {
   const { projectId = "", number: raw = "0", mode = "repair", repo } = useLocalSearchParams<{
@@ -50,7 +51,7 @@ export default function PullSendSheet() {
   }
   return (
     <>
-      <Stack.Screen options={{ title: repair ? "Send to agent" : `Check out #${number}` }} />
+      <SheetChrome title={repair ? "Send to agent" : `Check out #${number}`} done="Cancel" doneLabel={repair ? "Cancel sending" : "Cancel checkout"} />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         style={{ flex: 1 }}
@@ -63,6 +64,7 @@ export default function PullSendSheet() {
           alignSelf: "center",
         }}
       >
+        <SheetTitle title={repair ? "Send to agent" : `Check out #${number}`} style={{ marginBottom: 8 }} />
         <T variant="caption" tone="secondary">
           {repair
             ? "The agent repairs this branch with your selected comments. You review and merge on GitHub."

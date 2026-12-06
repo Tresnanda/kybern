@@ -1,4 +1,4 @@
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { ScrollView } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -6,7 +6,7 @@ import { ProjectSpace } from "../src/features/ProjectSpace";
 import { useLists } from "../src/state/useLists";
 import { Empty } from "../src/ui/primitives";
 import { useTheme } from "../src/ui/theme";
-import { DonePill } from "../src/ui/glass";
+import { SheetChrome, SheetTitle } from "../src/features/PageChrome";
 
 /** The Coordinator's Project sheet: brief, setup, memory, Coordinator settings and the brief switch. */
 export default function ProjectSpaceScreen() {
@@ -18,18 +18,14 @@ export default function ProjectSpaceScreen() {
   const project = lists.projects.find((item) => item.id === projectId);
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: colors.background }}>
-      <Stack.Screen
-        options={{
-          title: project?.name ?? "Project",
-          headerRight: () => <DonePill label="Close project" onPress={() => router.back()} />,
-        }}
-      />
+      <SheetChrome title={project?.name ?? "Project"} doneLabel="Close project" />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 28, width: "100%", maxWidth: 760, alignSelf: "center" }}
       >
+        <SheetTitle title={project?.name ?? "Project"} />
         {projectId && project ? (
           <ProjectSpace projectId={projectId} />
         ) : (
