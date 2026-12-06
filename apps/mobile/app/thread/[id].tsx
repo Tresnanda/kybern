@@ -17,7 +17,8 @@ import { Platform, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ApprovalPanel, AsyncQuestions } from "../../src/features/Approvals";
-import { Composer, ComposerBottomSpace, useComposerBottomGap } from "../../src/features/Composer";
+import { Composer, ComposerBottomSpace, useComposerBottomGap, useKeyboardSettle } from "../../src/features/Composer";
+import Animated from "react-native-reanimated";
 import { ArchivedBar } from "../../src/features/ArchivedBar";
 import { InspectorColumn } from "../../src/features/Inspector";
 import { TranscriptRow } from "../../src/features/Transcript";
@@ -243,6 +244,7 @@ export default function ThreadScreen() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const bottomGap = useComposerBottomGap();
+  const keyboardSettle = useKeyboardSettle();
   const [footerHeight, setFooterHeight] = useState(230);
   const [composerHeight, setComposerHeight] = useState(150);
   const [headerHeight, setHeaderHeight] = useState(insets.top + 64);
@@ -657,10 +659,10 @@ export default function ThreadScreen() {
             </View>
           )}
         </ThreadHeader>
-        <View
+        <Animated.View
           pointerEvents="box-none"
           onLayout={(e) => setFooterHeight(e.nativeEvent.layout.height)}
-          style={{ position: "absolute", bottom: 0, left: 0, right: 0 }}
+          style={[{ position: "absolute", bottom: 0, left: 0, right: 0 }, keyboardSettle]}
         >
           <BackToMain thread={thread} />
           {(thread?.subagent || thread?.delegation) && (
@@ -714,7 +716,7 @@ export default function ThreadScreen() {
             )}
           </View>
           <ComposerBottomSpace />
-        </View>
+        </Animated.View>
       </View>
       <InspectorColumn threadId={id} />
     </KeyboardAvoidingView></ChatFileContext>

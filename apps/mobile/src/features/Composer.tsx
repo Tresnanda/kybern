@@ -114,18 +114,26 @@ export function useComposerBottomGap() {
 /** Space under the card while the keyboard is up: the card rides 8 pt above it. */
 const KEYBOARD_GAP = 8;
 
-/**
- * The space under the floating composer. It follows the keyboard frame by frame
- * on the UI thread (react-native-keyboard-controller), so the card settles 8 pt
- * above the keyboard instead of a home-indicator's height above it, with no jump.
- */
+/** The space under the floating composer card at rest. Its height never animates, so a measured footer stays still. */
 export function ComposerBottomSpace() {
+  return <View style={{ height: useComposerBottomGap() }} />;
+}
+
+/**
+ * Keyboard settle for the composer's dock (the footer that holds the card): as
+ * the keyboard rises, the dock slides down by the home-indicator gap, so the
+ * card ends 8 pt above the keyboard instead of a home indicator's height above
+ * it. Frame by frame on the UI thread (react-native-keyboard-controller), as a
+ * transform, so nothing re-lays out or re-renders while the keyboard moves.
+ */
+export function useKeyboardSettle() {
   const rest = useComposerBottomGap();
   const keyboard = useReanimatedKeyboardAnimation();
-  const style = useAnimatedStyle(() => ({
-    height: interpolate(keyboard.progress.get(), [0, 1], [rest, KEYBOARD_GAP], "clamp"),
+  return useAnimatedStyle(() => ({
+    transform: [
+      { translateY: interpolate(keyboard.progress.get(), [0, 1], [0, Math.max(0, rest - KEYBOARD_GAP)], "clamp") },
+    ],
   }));
-  return <Animated.View style={style} />;
 }
 
 function contextLabel(part: ContentPart) {

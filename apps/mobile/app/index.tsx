@@ -12,7 +12,7 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Composer, ComposerBottomSpace } from "../src/features/Composer";
+import { Composer, ComposerBottomSpace, useKeyboardSettle } from "../src/features/Composer";
 import { MachineTitle } from "../src/features/MachineFilter";
 import { MachineChip } from "../src/features/MachineChip";
 import { MachineGlyph } from "../src/features/MachineGlyph";
@@ -153,6 +153,7 @@ export default function Home() {
   const onScroll = useAnimatedScrollHandler((event) => {
     scrollY.set(event.contentOffset.y);
   });
+  const keyboardSettle = useKeyboardSettle();
   const sendMotion = useSendTransition();
   const [focused, setFocused] = useState(true);
   useFocusEffect(
@@ -455,7 +456,9 @@ export default function Home() {
         )}
       </Animated.ScrollView>
       <HomeHeader scrollY={scrollY} onHeight={setHeaderHeight} />
-      {/* Where the new thread runs, as quiet rows directly above the composer. */}
+      {/* The dock: where the new thread runs, as quiet rows directly above the
+          composer, settling onto the keyboard with it. */}
+      <Animated.View style={keyboardSettle}>
       <View
         style={{
           width: "100%",
@@ -513,6 +516,7 @@ export default function Home() {
         prompt={prompt}
         onPromptConsumed={() => setPrompt("")}
       />
+      </Animated.View>
       <ComposerBottomSpace />
     </KeyboardAvoidingView>
   );
