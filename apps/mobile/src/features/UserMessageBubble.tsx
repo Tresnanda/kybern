@@ -2,7 +2,6 @@ import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Image,
   ScrollView,
   Text,
   View,
@@ -29,13 +28,26 @@ import { errorText, getState } from "../state/runtime";
 import { editPending, retryPending, usePendingSend } from "../state/pendingSends";
 import { machineName } from "../state/outbox";
 import { waitingLabel } from "../../../../packages/kybern-client/src/pendingSends";
+import { AuthedImage } from "../ui/AuthedImage";
 import { Lightbox } from "./Lightbox";
 import { LongPressArea } from "./LongPressArea";
 import { MessagePart, imageSource } from "./MessagePart";
 
+type Part = Extract<Block, { kind: "user" }>["message"]["parts"][number];
+
+/**
+ * An image drawn as its own tile above the bubble (the September layout): inline
+ * data, an image attachment, or a large image the daemon moved to its asset store
+ * (`media`, #298), which used to fall into the text bubble as a small picture.
+ */
+const isImagePart = (part: Part) =>
+  part.type === "image" ||
+  (part.type === "media" && part.media.mime.startsWith("image/")) ||
+  (part.type === "attachment" && part.media_type.startsWith("image/"));
+
 /** The message as text: its words and mentions, in order. */
-const messageText = (parts: Extract<Block, { kind: "user" }>["message"]["parts"]) =>
-  inlineTextRuns(parts.filter((part) => part.type !== "image" && part.type !== "attachment")).map((run) => run.text).join("");
+const messageText = (parts: readonly Part[]) =>
+  inlineTextRuns(parts.filter((part) => part.type !== "image" && part.type !== "attachment" && part.type !== "media")).map((run) => run.text).join("");
 
 /** Long-press on your own message: Copy and Save to note. */
 function bubbleMenu(text: string, threadId: string): MenuItem[] {
@@ -112,11 +124,7 @@ export function UserMessageBubble({
   }, [matching, measure]);
   const images = block.message.parts
     .map((part, index) => ({ part, index }))
-    .filter(
-      ({ part }) =>
-        part.type === "image" ||
-        (part.type === "attachment" && part.media_type.startsWith("image/")),
-    );
+    .filter(({ part }) => isImagePart(part));
   const body = block.message.parts
     .map((part, index) => ({ part, index }))
     .filter(({ index }) => !images.some((image) => image.index === index));
@@ -180,7 +188,8 @@ export function UserMessageBubble({
                     backgroundColor: colors.raised,
                   }}
                 >
-                  <Image
+                  {/* Authed: an image on another machine needs the daemon's token (Android drops headers). */}
+                  <AuthedImage
                     source={imageSource(part, localUris.current.get(index), { threadId })}
                     fadeDuration={0}
                     resizeMode="cover"
