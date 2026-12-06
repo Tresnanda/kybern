@@ -516,7 +516,8 @@ export default function Home() {
                   count={tasksToDo(spaceTasks) || undefined}
                   action={{ title: "See all", label: "See all tasks", onPress: () => router.push("/todo") }}
                 />
-                <View style={{ marginHorizontal: -12 }}>
+                {/* Task rows draw their status glyph on the page edge, as on Tasks. */}
+                <View>
                   {shortTasks.map((task) => (
                     <TaskRow
                       key={task.id}
