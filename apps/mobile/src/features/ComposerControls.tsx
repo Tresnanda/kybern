@@ -11,12 +11,12 @@ import { showToast } from "../ui/Toast";
 import { failedToast } from "../ui/failedToast";
 import type { CoordinatorSwitchHarnessParams, PermissionMode, Thread } from "../state/protocol";
 import { coordinatorEditsEnforced } from "../../../../packages/kybern-client/src/coordinator";
-import { providerDisplayName } from "../state/protocol";
 import { errorText, loadThread, refresh, rpc, useThreadValue } from "../state/runtime";
 import { Button, Icon, T, Tap, styles, ErrorBanner, type IconName } from "../ui/primitives";
 import { SectionFooter } from "../ui/List";
 import { OptionRow, OptionTile } from "./ModelPicker";
 import { ModelSheet, type SheetTarget } from "./ModelSheet";
+import { pillModelName } from "./modelPickerModel";
 import { ProviderMark } from "../ui/ProviderMark";
 import { GlassPill, useGlass } from "../ui/glass";
 import { space, useTheme } from "../ui/theme";
@@ -76,8 +76,8 @@ export function ComposerControls({
   const locked = onlyFullAccess(provider ?? kind);
   const mode = locked ? "full-access" : (thread?.permission_mode ?? draft.permission);
   const selectedModel = findModel(provider?.models ?? [], model);
-  const modelLabel =
-    selectedModel?.display_name || model || providerDisplayName(kind);
+  const defaultModel = (provider?.models ?? []).find((m) => m.is_default);
+  const modelLabel = selectedModel?.display_name || model || defaultModel?.display_name || "Agent default";
   const context = usage?.context;
   const fraction =
     context && context.window_tokens > 0
@@ -88,10 +88,9 @@ export function ComposerControls({
     : "";
   const traits = triggerTraits(selectedModel, model);
   const traitLabel = [traits.fast ? "Fast" : null, ...traits.labels].filter(Boolean).join(" · ");
-  // The provider's mark sits beside the name, so the pill drops the brand word
-  // ("Claude Haiku 5.5" → "Haiku 5.5", "GPT-5.5" → "5.5") and the name and
-  // effort fit while a turn runs and Stop takes room.
-  const compactModel = modelLabel.replace(/^(?:claude|gpt|gemini)(?:[- ](?=\S)|(?=\d))/i, "") || modelLabel;
+  // The provider's mark sits beside the name, so the pill names the model
+  // without the brand word ("Haiku 5.5"), never the agent ("Code").
+  const compactModel = pillModelName(provider?.models ?? [], model);
   const permissionLabel =
     permissionChoices(kind, thread?.provider_session_id).find((item) => item.value === mode)?.label ?? mode;
   // The pill opens the model sheet, the shield the permission choice, the ring usage.

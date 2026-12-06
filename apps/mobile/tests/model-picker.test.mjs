@@ -36,3 +36,17 @@ test("a screen with its own default leaves Agent default out", () => {
   const rows = modelPickerRows(catalog, null, "", { includeDefault: false }).rows;
   assert.deepEqual(rows.map((row) => row.id), ["opus", "haiku"]);
 });
+
+test("the composer pill names the model, never the agent", async () => {
+  const { pillModelName } = await import("../src/features/modelPickerModel.ts");
+  const models = [
+    { id: "opus", display_name: "Claude Opus 5.5", is_default: true },
+    { id: "haiku", display_name: "Claude Haiku 5.5" },
+    { id: "gpt-5.5", display_name: "GPT-5.5" },
+  ];
+  assert.equal(pillModelName(models, "haiku"), "Haiku 5.5");
+  assert.equal(pillModelName(models, "gpt-5.5"), "5.5");
+  assert.equal(pillModelName(models, ""), "Opus 5.5", "the agent default names its model");
+  assert.equal(pillModelName([], ""), "Default", "not the agent's nickname");
+  assert.equal(pillModelName([], "my-model"), "my-model");
+});

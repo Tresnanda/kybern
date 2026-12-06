@@ -1,17 +1,19 @@
-// What Home's composer says about where a new thread runs: one quiet line above
-// the input ("demo · ⑂ feature"), listing only what isn't the default. Pure, so
-// the rules are tested without a device (tests/composer-context.test.mjs).
+// What Home's composer says about where a new thread runs: one line above the
+// input with three parts, each its own picker. Pure, so the rules are tested
+// without a device (tests/composer-context.test.mjs).
 //
 //   project    always (or the way to choose one / connect)
-//   machine    only when there are two or more machines to choose from
-//   workspace  only when the thread gets a worktree
-//   branch     only a named base branch that isn't the current one
+//   machine    always once there is a project and a computer to name
+//   workspace  for a git project: "This checkout" or "New worktree", with the
+//              base branch when a worktree starts from one that isn't current
 
 export type ContextPart =
   | { kind: "project"; text: string; set: boolean }
   | { kind: "machine"; text: string }
-  | { kind: "workspace"; text: string }
-  | { kind: "branch"; text: string };
+  | { kind: "workspace"; text: string; worktree: boolean; branch: string | null };
+
+export const THIS_CHECKOUT = "This checkout";
+export const NEW_WORKTREE = "New worktree";
 
 export function composerContextParts({
   project,
@@ -25,7 +27,7 @@ export function composerContextParts({
   project?: string | null;
   /** A computer answers; without one the project part leads to Connect. */
   reachable: boolean;
-  /** The chosen machine's name when there is a choice of machines, else null. */
+  /** The name of the machine the thread runs on, when known. */
   machine?: string | null;
   /** The project can take a worktree (a git project). */
   canWorktree: boolean;
@@ -44,7 +46,12 @@ export function composerContextParts({
   ];
   if (!reachable || !project) return parts;
   if (machine) parts.push({ kind: "machine", text: machine });
-  if (canWorktree && worktree) parts.push({ kind: "workspace", text: "Worktree" });
-  if (canWorktree && branch && branch !== currentBranch) parts.push({ kind: "branch", text: branch });
+  if (canWorktree)
+    parts.push({
+      kind: "workspace",
+      text: worktree ? NEW_WORKTREE : THIS_CHECKOUT,
+      worktree,
+      branch: worktree && branch && branch !== currentBranch ? branch : null,
+    });
   return parts;
 }

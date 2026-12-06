@@ -1,116 +1,227 @@
-// Where a new thread runs, as one quiet line inside Home's composer card, above
-// the input:
+// Where a new thread runs, as one line inside Home's composer card, above the
+// input. Three parts, each its own picker:
 //
-//   📁 demo · 💻 SatyaMas · ⑂ feature  ⌄                3 working
+//   📁 demo · 💻 SatyaMas · ⑂ New worktree · feature            3 working
 //
-// Only what isn't the default shows (composerContextModel.ts): the project always,
-// the machine when there are several, the workspace when it's a worktree, a base
-// branch that isn't the current one. Each part opens its own picker; the trailing
-// ⌄ opens Thread setup, where the worktree and base branch are chosen. Footnote
-// text: the project in ink at 500, the rest secondary, icons at 12 pt, middle
-// dots between. One line: parts give way from the end, the project truncates in
-// its middle. Targets reach 44 pt by overhanging the 24 pt line.
-import { Fragment, type ReactNode } from "react";
-import { View } from "react-native";
+//   project    the project picker sheet (or Connect)
+//   machine    the machine menu (MachineChip); a lone computer is named, not a menu
+//   workspace  a menu: This checkout / New worktree, and a worktree's base branch
+//
+// Footnote text: the project in ink at 500, the rest secondary, icons at 12 pt,
+// middle dots between. One line that never wraps: when the parts overflow it
+// scrolls sideways and its ends dissolve (a mask, so it works on glass too).
+// Long names truncate in the middle. Targets reach 44 pt by overhanging the
+// 24 pt line.
+import MaskedView from "@react-native-masked-view/masked-view";
+import { LinearGradient } from "expo-linear-gradient";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { I18nManager, ScrollView, StyleSheet, View } from "react-native";
+import type { BranchInfo } from "../state/protocol";
+import { rpc } from "../state/runtime";
+import { MenuButton } from "../ui/ActionMenu";
 import { Icon, T, Tap, type IconName } from "../ui/primitives";
-import { useTheme } from "../ui/theme";
-import type { ContextPart } from "./composerContextModel";
+import { radius, useTheme } from "../ui/theme";
+import { NEW_WORKTREE, THIS_CHECKOUT, type ContextPart } from "./composerContextModel";
 
 const LINE = 24;
+const TARGET = 44;
 const SLOP = { top: 10, bottom: 10 };
-const ICONS: Record<ContextPart["kind"], IconName> = {
-  project: "folder",
-  machine: "laptopcomputer",
-  workspace: "doc.on.doc",
-  branch: "arrow.triangle.branch",
+/** How far each end dissolves when the line scrolls. */
+const FADE = 20;
+/** Long names stop here and truncate in their middle. */
+const NAME_MAX = 168;
+
+export type WorkspaceChoice = {
+  projectId: string;
+  worktree: boolean;
+  /** "" is the current branch. */
+  baseBranch: string;
+  onChange: (patch: { worktree?: boolean; baseBranch?: string }) => void;
 };
-const SPOKEN: Record<ContextPart["kind"], string> = {
-  project: "Project",
-  machine: "Machine",
-  workspace: "Workspace",
-  branch: "Base branch",
-};
+
+function PartLabel({ icon, text, strong = false }: { icon: IconName; text: string; strong?: boolean }) {
+  const { colors } = useTheme();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <Icon name={icon} size={12} color={strong ? colors.ink : colors.secondary} />
+      <T
+        variant="footnote"
+        tone={strong ? "ink" : "secondary"}
+        numberOfLines={1}
+        ellipsizeMode="middle"
+        style={{ maxWidth: NAME_MAX, fontWeight: strong ? "500" : "400" }}
+      >
+        {text}
+      </T>
+    </View>
+  );
+}
+
+/** The workspace part: This checkout or a new worktree, and the worktree's base branch. */
+function WorkspacePart({ part, choice }: { part: Extract<ContextPart, { kind: "workspace" }>; choice: WorkspaceChoice }) {
+  const { colors } = useTheme();
+  const [branches, setBranches] = useState<BranchInfo[]>([]);
+  useEffect(() => {
+    let alive = true;
+    void rpc("git.branches", { project_id: choice.projectId })
+      .then((r) => {
+        if (alive) setBranches(r.branches);
+      })
+      .catch(() => {
+        if (alive) setBranches([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [choice.projectId]);
+  const current = branches.find((b) => b.is_current)?.name;
+  return (
+    <MenuButton
+      label={`Workspace: ${part.text}${part.branch ? ` from ${part.branch}` : ""}. Change`}
+      title="Workspace"
+      radius={radius.sm}
+      style={{ marginVertical: -10 }}
+      items={[
+        {
+          title: THIS_CHECKOUT,
+          icon: "folder",
+          checked: !choice.worktree,
+          onPress: () => choice.onChange({ worktree: false }),
+        },
+        {
+          title: NEW_WORKTREE,
+          icon: "arrow.triangle.branch",
+          checked: choice.worktree,
+          onPress: () => choice.onChange({ worktree: true }),
+        },
+        ...(choice.worktree
+          ? [
+              {
+                title: "Base branch",
+                subtitle: choice.baseBranch || (current ? `Current (${current})` : "Current branch"),
+                children: [
+                  { title: current ? `Current (${current})` : "Current branch", checked: !choice.baseBranch, onPress: () => choice.onChange({ baseBranch: "" }) },
+                  ...branches
+                    .filter((b) => !b.is_current)
+                    .map((b) => ({ title: b.name, checked: b.name === choice.baseBranch, onPress: () => choice.onChange({ baseBranch: b.name }) })),
+                ],
+              },
+            ]
+          : []),
+      ]}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", minHeight: TARGET, gap: 4 }}>
+        <PartLabel icon={part.worktree ? "arrow.triangle.branch" : "folder"} text={part.text} />
+        {part.branch ? (
+          <T variant="footnote" tone="muted" numberOfLines={1} ellipsizeMode="middle" style={{ maxWidth: NAME_MAX }}>
+            {`· ${part.branch}`}
+          </T>
+        ) : null}
+        <Icon name="chevron.down" size={9} color={colors.muted} />
+      </View>
+    </MenuButton>
+  );
+}
 
 export function ComposerContextLine({
   parts,
-  onPart,
+  onProject,
   machine,
-  onMore,
+  workspace,
   trailing,
 }: {
   parts: readonly ContextPart[];
-  onPart: (part: ContextPart) => void;
-  /** The machine part draws its own menu (`MachineChip layout="inline"`). */
+  /** The project part: the project picker, or Connect. */
+  onProject: () => void;
+  /** The machine part's menu (`MachineChip layout="inline"`); without it the machine is named. */
   machine?: ReactNode;
-  /** The trailing ⌄: Thread setup. Absent without a project. */
-  onMore?: () => void;
+  /** The workspace part's choice; without it the part isn't drawn. */
+  workspace?: WorkspaceChoice;
   /** Right-aligned, outside the line's parts (agent activity). */
   trailing?: ReactNode;
 }) {
-  const { colors } = useTheme();
+  const [width, setWidth] = useState(0);
+  const [contentWidth, setContentWidth] = useState(0);
+  const [atStart, setAtStart] = useState(true);
+  const [atEnd, setAtEnd] = useState(true);
+  const overflows = contentWidth > width + 1;
   const dot = (
     <T variant="footnote" tone="muted" accessible={false}>
       {" · "}
     </T>
   );
+  const row = (
+    <ScrollView
+      horizontal
+      style={{ flex: 1 }}
+      showsHorizontalScrollIndicator={false}
+      scrollEnabled={overflows}
+      scrollEventThrottle={32}
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      onContentSizeChange={(w) => {
+        setContentWidth(w);
+        setAtEnd(w <= width + 1);
+      }}
+      onScroll={(e) => {
+        const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+        const start = contentOffset.x <= 1;
+        const end = contentOffset.x + layoutMeasurement.width >= contentSize.width - 1;
+        if (start !== atStart) setAtStart(start);
+        if (end !== atEnd) setAtEnd(end);
+      }}
+      contentContainerStyle={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 10 }}
+    >
+      {parts.map((part, i) => (
+        <Fragment key={part.kind}>
+          {i > 0 && dot}
+          {part.kind === "project" ? (
+            <Tap
+              label={part.set ? `Project ${part.text}, double-tap to change` : part.text}
+              feedback="highlight"
+              hitSlop={SLOP}
+              onPress={onProject}
+              style={{ flexDirection: "row", alignItems: "center", minHeight: LINE }}
+            >
+              <PartLabel icon="folder" text={part.text} strong />
+            </Tap>
+          ) : part.kind === "machine" ? (
+            (machine ?? (
+              <View accessible accessibilityLabel={`Runs on ${part.text}`}>
+                <PartLabel icon="laptopcomputer" text={part.text} />
+              </View>
+            ))
+          ) : workspace ? (
+            <WorkspacePart part={part} choice={workspace} />
+          ) : null}
+        </Fragment>
+      ))}
+    </ScrollView>
+  );
+  const start = width ? FADE / width : 0;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", height: LINE, paddingHorizontal: 10, marginTop: 2, gap: 4 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 1, minWidth: 0 }}>
-        {parts.map((part, i) => {
-          const project = part.kind === "project";
-          return (
-            <Fragment key={part.kind}>
-              {i > 0 && dot}
-              {part.kind === "machine" && machine ? (
-                machine
-              ) : (
-                <Tap
-                  label={
-                    project && !part.set
-                      ? part.text
-                      : `${SPOKEN[part.kind]} ${part.text}, double-tap to change`
-                  }
-                  feedback="highlight"
-                  hitSlop={SLOP}
-                  onPress={() => onPart(part)}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 4,
-                    minHeight: LINE,
-                    minWidth: 0,
-                    // The project holds its place longest; later parts give way first.
-                    flexShrink: project ? 1 : 2,
-                  }}
-                >
-                  <Icon name={ICONS[part.kind]} size={12} color={project ? colors.ink : colors.secondary} />
-                  <T
-                    variant="footnote"
-                    tone={project ? "ink" : "secondary"}
-                    numberOfLines={1}
-                    ellipsizeMode="middle"
-                    style={{ flexShrink: 1, fontWeight: project ? "500" : "400" }}
-                  >
-                    {part.text}
-                  </T>
-                </Tap>
-              )}
-            </Fragment>
-          );
-        })}
-        {onMore && (
-          <Tap
-            label="Thread setup, double-tap to choose a worktree or base branch"
-            feedback="highlight"
-            hitSlop={SLOP}
-            onPress={onMore}
-            style={{ minHeight: LINE, minWidth: 28, alignItems: "center" }}
+    <View style={{ flexDirection: "row", alignItems: "center", height: LINE, marginTop: 2, gap: 4 }}>
+      {/* The 44 pt row overhangs the 24 pt line so every part keeps a full target. */}
+      <View style={{ flex: 1, minWidth: 0, height: TARGET, marginVertical: -(TARGET - LINE) / 2 }}>
+        {overflows ? (
+          <MaskedView
+            style={{ flex: 1 }}
+            maskElement={
+              <LinearGradient
+                colors={[atStart ? "#000" : "#0000", "#000", "#000", atEnd ? "#000" : "#0000"]}
+                locations={[0, start, 1 - start, 1]}
+                start={{ x: I18nManager.isRTL ? 1 : 0, y: 0 }}
+                end={{ x: I18nManager.isRTL ? 0 : 1, y: 0 }}
+                style={StyleSheet.absoluteFill}
+              />
+            }
           >
-            <Icon name="chevron.down" size={10} color={colors.muted} />
-          </Tap>
+            {row}
+          </MaskedView>
+        ) : (
+          row
         )}
       </View>
-      {trailing ? <View style={{ marginStart: "auto", paddingStart: 8 }}>{trailing}</View> : null}
+      {trailing ? <View style={{ paddingStart: 4, paddingEnd: 10 }}>{trailing}</View> : null}
     </View>
   );
 }

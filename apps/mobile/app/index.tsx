@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Composer, ComposerBottomSpace, useComposerKeyboardOffset } from "../src/features/Composer";
 import { MachineTitle } from "../src/features/MachineFilter";
 import { MachineChip } from "../src/features/MachineChip";
+import { shortMachineName } from "../../../packages/kybern-client/src/forkMachine";
 import { ComposerContextLine } from "../src/features/ComposerContext";
 import { composerContextParts } from "../src/features/composerContextModel";
 import { MachineGlyph } from "../src/features/MachineGlyph";
@@ -226,8 +227,9 @@ export default function Home() {
   const contextParts = composerContextParts({
     project: project?.name,
     reachable,
-    machine: target.show && target.chosen ? target.chosen.name : null,
-    canWorktree: reachable && supportsWorktree(project),
+    // The machine is always named: a menu with a choice of machines, the lone computer otherwise.
+    machine: shortMachineName(target.chosen?.name ?? view.machines[0]?.name) || null,
+    canWorktree,
     worktree: draft.worktree,
     branch: canWorktree ? draft.baseBranch : "",
   });
@@ -236,12 +238,13 @@ export default function Home() {
     () => (
       <ComposerContextLine
         parts={contextParts}
-        machine={reachable ? <MachineChip target={target} layout="inline" /> : null}
-        onPart={(part) => {
-          if (part.kind === "project") router.push(reachable ? "/project-picker" : "/connect");
-          else router.push("/configure");
-        }}
-        onMore={reachable && project ? () => router.push("/configure") : undefined}
+        machine={reachable && target.chosen ? <MachineChip target={target} layout="inline" always /> : null}
+        onProject={() => router.push(reachable ? "/project-picker" : "/connect")}
+        workspace={
+          canWorktree && project
+            ? { projectId: project.id, worktree: draft.worktree, baseBranch: draft.baseBranch, onChange: setDraft }
+            : undefined
+        }
         trailing={
           active > 0 || busyCount > 0 ? (
             <Tap label="View agent activity" hitSlop={{ top: 10, bottom: 10 }} style={{ minHeight: 24 }} onPress={() => router.push("/activity")}>
@@ -257,7 +260,7 @@ export default function Home() {
     ),
     // The parts are rebuilt each render; their text is what changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [contextParts.map((part) => `${part.kind}:${part.text}`).join("|"), reachable, !!project, target, active, busyCount],
+    [contextParts.map((part) => `${part.kind}:${part.text}`).join("|"), reachable, project?.id, canWorktree, draft.worktree, draft.baseBranch, target, active, busyCount],
   );
   async function send(message: UserMessage) {
     if (!project) throw new Error("Add a project before starting a thread.");

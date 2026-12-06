@@ -20,15 +20,18 @@ import { MachineGlyph } from "./MachineGlyph";
 export function MachineChip({
   target,
   layout = "chip",
+  always = false,
 }: {
   target: MachineTarget;
+  /** Show the menu even when the project has one machine to choose (Home's context line names it always). */
+  always?: boolean;
   /** `row`: a small chip (glyph, name, ⌃⌄ on a `raised` capsule). `inline`: a part of the composer's context line. */
   layout?: "chip" | "row" | "inline";
 }) {
   const { colors } = useTheme();
   const view = useMachineView();
   const chosen = target.chosen;
-  if (!target.show || !chosen) return null;
+  if (!chosen || (!target.show && !always)) return null;
   // The machine that sends the project to one without it: an online one with a checkout.
   const sender = target.choices.find((c) => c.selectable && c.projectId && c.state === "online");
   const rows = machineMenuRows({
@@ -61,9 +64,10 @@ export function MachineChip({
       {layout === "inline" ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4, minWidth: 0 }}>
           <Icon name="laptopcomputer" size={12} color={colors.secondary} />
-          <T variant="footnote" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
+          <T variant="footnote" tone="secondary" numberOfLines={1} ellipsizeMode="middle" style={{ flexShrink: 1, maxWidth: 168 }}>
             {shortMachineName(chosen.name)}
           </T>
+          <Icon name="chevron.down" size={9} color={colors.muted} />
         </View>
       ) : layout === "row" ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 32, borderRadius: 16, paddingHorizontal: 12, backgroundColor: colors.raised }}>

@@ -29,3 +29,16 @@ export function modelPickerRows(
     selectedId: findModel(catalog, selected)?.id ?? selected ?? "",
   };
 }
+
+/**
+ * The model the composer's pill names, beside the agent's mark: the chosen
+ * model, else the agent's default model, without the brand word the mark
+ * already says ("Claude Haiku 5.5" → "Haiku 5.5", "GPT-5.5" → "5.5"). Never the
+ * agent's name ("Claude Code" read as "Code"): with no catalog it says "Default".
+ */
+export function pillModelName(catalog: readonly ProviderModel[], model: string | null | undefined): string {
+  const chosen = model ? (findModel(catalog, model)?.display_name || model) : "";
+  const name = chosen || catalog.find((m) => m.is_default)?.display_name || "";
+  if (!name) return "Default";
+  return name.replace(/^(?:claude|gpt|gemini)(?:[- ](?=\S)|(?=\d))/i, "") || name;
+}

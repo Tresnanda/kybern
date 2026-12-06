@@ -396,13 +396,13 @@ header; VoiceOver closes it with the escape gesture or a Done it finds first.
 
 ```
 ┌ rail 68 ┐┌ panel ───────────────────────────┐
-│   ★     ││ Codex                  (title 700)│
+│   ★     ││ Codex               (22 pt, 700)  │
 │  ────   ││ ( ⌕ Search models             )   │  SlimSearch, 36 pt
 ▌ [◎]     ││ ░ GPT-6.2 Sol                ☆ ░ │  current: `raised`, radius md
 │ [✳]ᴹ    ││   GPT-6.1 Sol                ★   │  star: `colors.star`
 └─────────┘└───────────────────────────────────┘
- ───────────────────────────────────────────────  hairline
- (⚡)             High                     ↺      fast · effort · reset
+ ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  the list dissolves
+ (⚡)             High                     ↺      fast · effort · reset, 32 pt
  (●══●══◯──●──●)                                  EffortSlider
 ```
 
@@ -417,10 +417,17 @@ header; VoiceOver closes it with the escape gesture or a Done it finds first.
   when it adds something, "Use “id”" for an exact ID. No check marks or tiles.
 - Favourites: per device (`favoriteModels.ts`, keyed `<kind>:<account>:<model>`).
   Starring: light haptic, the star pops 0.85 → 1 on `SELECT` (Android `RECOIL`).
+- Size: a light picker. It opens at `MODEL_SHEET_DETENT` (58 %) and grows to
+  full height when dragged or when the search takes focus (Android's sheet through
+  `useSheetExpand`; iOS's form sheet moves up with the keyboard). Title 22/28 bold,
+  the account in a 12 pt caption, a 36 pt search, 44–48 pt rows, 48 pt tiles on a
+  64 pt rail. The list dissolves under the search and above the bar
+  (`ProgressiveEdge`, no hairline).
 - Bar: hidden when the committed model has no effort, fast or other traits, and
-  while the keyboard is up. Other traits are 32 pt value capsules with menus.
-- `EffortSlider`: 30 pt track (`line`), accent fill to the thumb, a dot per effort,
-  a 34 pt `surface` thumb. Drag (selection haptic per detent, live label), tap a
+  while the keyboard is up. Fast · effort · reset share one 32 pt line (targets
+  grow to 44). Other traits are 32 pt value capsules with menus.
+- `EffortSlider`: 28 pt track (`line`), accent fill to the thumb, a dot per effort,
+  a 32 pt `surface` thumb in a 36 pt row (44 pt target). Drag (selection haptic per detent, live label), tap a
   dot, or adjust with VoiceOver. Release projects the velocity to a detent
   (`projectedStep`) and springs there on `RECOIL` with that velocity; a tap uses
   `SELECT`. The thumb grows 8 % while held; on Android it also stretches with speed.
@@ -434,13 +441,18 @@ and `favoriteModelsModel.ts`.
 ### Composer context line (`src/features/ComposerContext.tsx`)
 
 Home's composer says where a new thread runs in one `footnote` line inside the
-card, above the input: "📁 demo · 💻 SatyaMas · ⑂ feature ⌄". The project in
-`ink` 500, the rest `secondary`, 12 pt icons, middle dots. Only what isn't the
-default shows (`composerContextModel.ts`): the project always, the machine with
-two or more machines, the workspace when it's a worktree, a base branch other
-than the current one. Each part opens its picker; ⌄ opens Thread setup. Targets
+card, above the input: "📁 demo · 💻 SatyaMas ⌄ · ⑂ New worktree · feature ⌄".
+Three parts, each its own picker (`composerContextModel.ts`): the project (ink
+500, the project picker sheet), the machine (always named; `MachineChip
+always` is its menu, a lone computer is named without one) and, for a git
+project, the workspace (a menu: This checkout / New worktree, and a worktree's
+Base branch submenu). The rest `secondary`, 12 pt icons, middle dots. Long names
+truncate in the middle at 168 pt. The line never wraps: when the parts overflow
+it scrolls sideways and its ends dissolve through a mask (works on glass). Targets
 overhang the 24 pt line to 44 pt. Agent activity ("3 working") sits at its end.
-Never chips above the composer.
+Never chips above the composer. The model pill below names the model
+(`pillModelName`: "Opus 5.5", the agent's default model, or "Default"), never
+the agent.
 
 ### Scope bar (`src/features/ScopeBar.tsx`)
 
