@@ -2,7 +2,7 @@
  * Run the cross-platform on-screen checks (WP7) one after another, each in its own Bun process, and summarize.
  *
  *   bun scripts/run-platform-checks.ts --kybernd <path to kybernd> [--out gpuix-checks] [--checks all|clip,rounded,...]
- *                                      [--strict] [--capture none] [--list]
+ *                                      [--shard 2/4] [--strict] [--capture none] [--list]
  *
  * Linux needs a display: `xvfb-run -a -s '-screen 0 1440x900x24 -extension Composite' bun scripts/run-platform-checks.ts ...`.
  * Windows and macOS use the desktop session. The checks are the same files a developer runs by hand on a Mac
@@ -13,6 +13,9 @@
  *
  * `--capture none` is for a display nothing can grab (headless Weston): the smoke check runs once without PNGs, asserting that
  * the windows come up and the seeded message is painted.
+ *
+ * `--shard k/n` runs the k-th of n shares of the selected checks, balanced by their usual run time on the hosted runners
+ * (`SECONDS`), so `gpuix-platforms.yml` can spread one platform's checks over parallel jobs; `settings` alone fills a share.
  *
  * Output layout (`--out`): `<check>/` holds that check's PNGs and `log.txt`; `report.jsonl` and `summary.*` sit at the top.
  * Scratch data (daemon sockets, databases) lives under the temp folder in a `gpuix-scratch` directory, never in `--out`, so
@@ -188,6 +191,31 @@ const CHECKS: Record<string, Check> = {
   }])),
 }
 
+/**
+ * Seconds each check took on the hosted runners (the slower of Linux under Xvfb and Windows on WARP, December 2026),
+ * used only to balance `--shard`; a check without an entry counts as 15 s.
+ */
+const SECONDS: Record<string, number> = {
+  settings: 241, 'skill-pick': 61, smoke: 52, 'markdown-document': 44, nowebview: 40, webview: 40, backdrop: 28,
+  picker: 22, 'webview-app': 21, 'window-chrome': 21, 'frame-wake': 20, clip: 20, conversation: 15, 'diff-wrap': 15,
+  problem: 13, 'link-underline': 11, editor: 11, rounded: 6, 'skill-token': 6, text: 5, focus: 4, notify: 4, zoom: 3,
+  'webview-sandbox': 3,
+}
+
+/** The k-th of n shares of `names`: longest first onto the least loaded share, then back in the given order. */
+export function shard(names: string[], k: number, n: number): string[] {
+  const loads = Array.from({ length: n }, () => 0)
+  const owner = new Map<string, number>()
+  const longestFirst = names.map((name, index) => ({ name, index, seconds: SECONDS[name] ?? 15 }))
+    .sort((a, b) => b.seconds - a.seconds || a.index - b.index)
+  for (const { name, seconds } of longestFirst) {
+    const least = loads.indexOf(Math.min(...loads))
+    owner.set(name, least)
+    loads[least] += seconds
+  }
+  return names.filter(name => owner.get(name) === k - 1)
+}
+
 if (flag('list')) {
   for (const [name, check] of Object.entries(CHECKS)) console.log(`${name.padEnd(18)} ${check.description}`)
   process.exit(0)
@@ -199,6 +227,10 @@ const capture = value('capture', 'png')
 const selected = value('checks', 'all').split(',').map(s => s.trim()).filter(Boolean)
 const names = selected.includes('all') ? Object.keys(CHECKS) : selected
 for (const name of names) if (!CHECKS[name]) throw new Error(`Unknown check "${name}". Known: ${Object.keys(CHECKS).join(', ')}`)
+const shardFlag = argv.includes('--shard') ? value('shard') : '1/1'
+const [shardIndex, shardCount] = shardFlag.split('/').map(Number)
+if (!(shardCount >= 1 && shardIndex >= 1 && shardIndex <= shardCount)) throw new Error(`--shard takes k/n with 1 <= k <= n, not "${shardFlag}"`)
+const mine = shard(names, shardIndex, shardCount)
 // The scratch path must contain `gpuix-scratch`: the app fixtures refuse a data directory without it.
 const scratch = path.join(tmpdir(), 'gpuix-scratch', `wp7-${process.pid}`)
 rmSync(out, { recursive: true, force: true })
@@ -267,7 +299,8 @@ async function execute(checkName: string, run: Run) {
   console.log(`=== ${run.name}: ${results.at(-1)!.status} in ${results.at(-1)!.seconds} s, ${results.at(-1)!.images} images ===`)
 }
 
-for (const name of names) for (const run of CHECKS[name]!.runs({ kybernd, out, scratch, capture })) await execute(name, run)
+console.log(`Shard ${shardIndex}/${shardCount}: ${mine.join(', ') || '(no checks)'}`)
+for (const name of mine) for (const run of CHECKS[name]!.runs({ kybernd, out, scratch, capture })) await execute(name, run)
 
 // ---- summary ----
 const events = existsSync(reportFile) ? readFileSync(reportFile, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l) as { check: string; step: string; status: string; detail?: string }) : []

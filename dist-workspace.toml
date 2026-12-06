@@ -20,13 +20,15 @@ ci = "github"
 # The local-artifacts phase makes host depend directly on the gate: plan-only
 # gates leave skipped builds, which dist permits the host job to bypass.
 local-artifacts-jobs = ["./release-ci"]
-# dist also makes the desktop bundles wait for the gate, although only the
-# publishing `host` job must. release.yml is hand-edited to drop
-# `custom-release-ci` from `custom-desktop`'s needs, so the bundles (the longest
-# phase) run while CI finishes. After `dist generate` (remove allow-dirty for
-# it), reapply that edit; the release gate test fails if it is missing or if
-# `host` stops waiting for the gate, and scripts/check-release-workflow.mjs (CI)
-# fails when release.yml differs from `dist generate` anywhere else.
+# dist also makes the desktop bundles wait for the gate and for every target's
+# build, although only the publishing `host` job must. release.yml is
+# hand-edited so `custom-desktop` needs only `plan`: each bundle job prepares
+# its toolchain, addon and packaging tools while the daemons build, then waits
+# for its own target's archive (scripts/wait-artifact.mjs). After
+# `dist generate` (remove allow-dirty for it), reapply that edit; the release
+# gate test fails if it is missing or if `host` stops waiting for the gate and
+# the bundles, and scripts/check-release-workflow.mjs (CI) fails when
+# release.yml differs from `dist generate` anywhere else.
 allow-dirty = ["ci"]
 # The desktop bundles need every target's archive, and host waits for them.
 global-artifacts-jobs = ["./desktop"]
@@ -35,7 +37,7 @@ global-artifacts-jobs = ["./desktop"]
 # dist-manifest.json that host's artifact download missed and fails when the
 # release lacks a file updates read (.github/workflows/release-assets.yml).
 post-announce-jobs = ["./dev-feed", "./release-assets"]
-github-custom-job-permissions = { "release-ci" = { actions = "read", contents = "read" }, "desktop" = { contents = "read" }, "dev-feed" = { contents = "write" }, "release-assets" = { actions = "read", contents = "write" } }
+github-custom-job-permissions = { "release-ci" = { actions = "read", contents = "read" }, "desktop" = { actions = "read", contents = "read" }, "dev-feed" = { contents = "write" }, "release-assets" = { actions = "read", contents = "write" } }
 # Default every package to "do not distribute"; crates/kybern opts back in with
 # `dist = true` in its own dist.toml.
 # (The `packages = [...]` allow-list is not honoured by dist 0.32 for Cargo workspaces.)
@@ -72,8 +74,9 @@ github-build-setup = "../dist-build-setup.yml"
 
 # dist 0.32 defaults the Apple Silicon build to macos-14, which GitHub retires
 # on 2026-11-02 (actions/runner-images#13518).
-# Cross-compile the Intel Mac build on Apple Silicon, like the desktop app does:
-# the Intel runner took about 29 minutes and set the release's pace.
+# The Intel Mac build runs natively on GitHub's Intel image, in parallel with
+# Apple Silicon: cross-compiling it on an arm64 runner shared that runner's
+# three cores with nothing to gain once the dist profile dropped LTO.
 [dist.github-custom-runners]
 aarch64-apple-darwin = "macos-15"
-x86_64-apple-darwin = { runner = "macos-15", host = "aarch64-apple-darwin" }
+x86_64-apple-darwin = "macos-15-intel"

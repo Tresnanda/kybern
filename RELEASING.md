@@ -61,14 +61,17 @@ stable tag needs the full gate below.
 ## The release gate
 
 The tag-triggered release workflow requires successful main CI for the exact
-tagged commit, including all six jobs `scripts/check-release-ci.mjs` lists
-(`requiredJobs`: rustfmt, clippy and test on Linux and macOS, Windows cargo check,
-release checks, and gpuix); a dev tag (`vX.Y.Z-dev.N`) needs only that run's success.
+tagged commit, including every job `scripts/check-release-ci.mjs` lists
+(`requiredJobs`: rustfmt, clippy on Linux and macOS, both test legs on Linux
+and macOS, Windows cargo check, release checks, and gpuix); a dev tag
+(`vX.Y.Z-dev.N`) needs only that run's success. Pull requests and ordinary main
+pushes skip the macOS test legs, so only a full run qualifies a stable tag.
 A push that changes `[workspace.package].version` to a stable version runs the full suite
-automatically. For a release candidate without a version change, run
-`gh workflow run ci.yml --ref main` while `main` points at that candidate and
-wait for it to pass before tagging. A manual run qualifies only for its exact
-commit on `main`; a later commit's checks never qualify an older tag.
+automatically, and so does the nightly run. For a release candidate without a
+version change, run `gh workflow run ci.yml --ref main` while `main` points at
+that candidate and wait for it to pass before tagging. A manual or nightly run
+qualifies only for its exact commit on `main`; a later commit's checks never
+qualify an older tag.
 The gate waits for an in-progress run and blocks
 publication on failures, skipped jobs, missing results, or timeout. A test that
 failed once and passed on nextest's retry is quarantined (AGENTS.md, "Tests and
@@ -78,7 +81,10 @@ also requires both macOS GPUIX bundles to succeed (the Linux and Windows
 bundles are betas whose failure only leaves their `latest.json` entry out; see
 "Beta bundles" below). Only the publishing `host` job
 waits for that gate; the daemon archives and desktop bundles build while CI
-finishes. Renaming or adding a job in `ci.yml` means updating `requiredJobs`
+finishes. Each bundle job starts right after dist's plan, sets up its
+toolchain and addon while the daemons build, and waits only for its own
+target's archive (`scripts/wait-artifact.mjs`); `host` still waits for every
+build. Renaming or adding a job in `ci.yml` means updating `requiredJobs`
 and its test in the same change.
 
 Pull requests and ordinary pushes to `main` run only the CI jobs their files
@@ -88,8 +94,9 @@ root `Cargo.toml` or `Cargo.lock` change that only moves the workspace version
 counts as no change, so a version-bump PR runs only the jobs its other files
 need, and the full suite runs once, on the bump's push to `main`. Main compares both
 ends of the whole push, including deleted and renamed files. Version bumps on
-main, manual runs, changes to CI selection/setup, and unavailable or incomplete
-change lists run the full suite. A new push to a pull request cancels its running
+main, manual and nightly runs, and changes to CI selection/setup run the full
+suite with the macOS tests; unavailable or incomplete change lists run every
+job except the macOS tests. A new push to a pull request cancels its running
 checks; `main` runs are never cancelled. The `CI` job is red if any
 job failed and green when the skipped ones were not needed, so it is the one
 check a branch protection rule has to require.

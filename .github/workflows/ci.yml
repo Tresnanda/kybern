@@ -4,15 +4,20 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Nightly: the full suite, with the macOS tests pull requests and ordinary
+  # main pushes skip.
+  schedule:
+    - cron: '41 2 * * *'
   # Full checks for a release candidate that did not itself bump the version.
   workflow_dispatch:
 
 # A new push to a pull request supersedes its running checks. Pushes to main
 # never cancel anything: each commit has its own group, because a release
 # waits for the exact commit's main run (scripts/check-release-ci.mjs) and a
-# shared group would drop the pending run of an intermediate commit.
+# shared group would drop the pending run of an intermediate commit. The
+# nightly run has its own group, so it never waits behind a push.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}', github.sha) }}
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}-{1}', github.event_name, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -25,8 +30,10 @@ env:
 
 jobs:
   changes:
-    # PRs and ordinary main pushes run only affected jobs. Version bumps on
-    # main and manual runs check everything for the exact-commit release gate.
+    # PRs and ordinary main pushes run only affected jobs, and test on Linux
+    # only (macOS runs clippy). Stable version bumps on main, manual and
+    # nightly runs, and changes to CI itself also run the macOS tests (`full`),
+    # which the exact-commit release gate requires.
     # scripts/ci-paths.mjs owns the paths, which are inputs of each job:
     #   rust     the Cargo workspace and the transcript fixtures its tests embed
     #   release  the scripts, workflows, dist config and Cursor SDK host the
@@ -44,6 +51,9 @@ jobs:
       rust: ${{ steps.paths.outputs.rust }}
       release: ${{ steps.paths.outputs.release }}
       gpuix: ${{ steps.paths.outputs.gpuix }}
+      full: ${{ steps.paths.outputs.full }}
+      # The runners the test job uses: Linux always, macOS on full runs.
+      test-os: ${{ steps.paths.outputs.full == 'true' && '["ubuntu-24.04","macos-15"]' || '["ubuntu-24.04"]' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@v4
@@ -108,19 +118,37 @@ jobs:
     # the job summary and the run's annotations (no issues are filed). A test
     # that fails both attempts fails the job. The workspace has no doctests, which
     # nextest does not run; add `cargo test --workspace --doc` here with the first.
-    name: test (${{ matrix.os }})
+    #
+    # Two legs per runner split the build, whose critical path is
+    # kybern-daemon: `daemon` builds and runs the tests of kybern-daemon and
+    # of the shipped `kybern` package (whose kybernd the daemon's `network`
+    # process test starts), `workspace` those of every other crate, none of
+    # which needs the daemon. macOS legs run only on full runs
+    # (`changes.outputs.full`); pull requests and main pushes check macOS with
+    # clippy alone.
+    name: test (${{ matrix.os }}, ${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: ${{ fromJSON(needs.changes.outputs.test-os) }}
+        part: [daemon, workspace]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     permissions:
       contents: read
     env:
       # Panics keep file and line numbers; full debug info only slows compiling and linking.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      # sccache keeps the workspace's own library crates (which rust-cache does
+      # not keep) in the Actions cache by content hash, so a crate a change did
+      # not touch is not compiled again. Only main and the nightly run write;
+      # pull requests read main's entries.
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: 'true'
+      SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
+      PACKAGES: ${{ matrix.part == 'daemon' && '--package kybern-daemon --package kybern' || '--workspace --exclude kybern-daemon --exclude kybern' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
@@ -130,11 +158,13 @@ jobs:
         with:
           # A prebuilt binary, checked against the action's pinned checksum.
           tool: cargo-nextest@0.9.150
+      - uses: mozilla-actions/sccache-action@fd02668681acd5f960e1372061bee5e3e987195c # v0.0.11
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           # Pull requests restore main's cache; only main writes it, which
-          # keeps the repository's cache storage under its limit.
-          shared-key: check
+          # keeps the repository's cache storage under its limit. One entry
+          # per leg: each builds a different set of dependencies.
+          shared-key: test-${{ matrix.part }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Linux credential-store dependencies
         if: runner.os == 'Linux'
@@ -143,15 +173,18 @@ jobs:
         timeout-minutes: 15
         run: scripts/ci-apt-install.sh libdbus-1-dev
       - name: build tests
-        run: cargo nextest run --workspace --profile ci --no-run
+        run: cargo nextest run $PACKAGES --profile ci --no-run
       - name: test
-        run: cargo nextest run --workspace --profile ci
+        run: cargo nextest run $PACKAGES --profile ci
       - name: Report flaky tests
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
-          FLAKY_RUNNER: ${{ matrix.os }}
+          FLAKY_RUNNER: ${{ matrix.os }}, ${{ matrix.part }}
         run: node scripts/report-flaky-tests.mjs target/nextest/ci/junit.xml
+      - name: sccache statistics
+        if: ${{ !cancelled() }}
+        run: sccache --show-stats
 
   windows-check:
     name: cargo check (windows-latest)
