@@ -342,6 +342,11 @@ export function subscribeApp(fn: () => void) {
 export function useApp() {
   return useSyncExternalStore(subscribeApp, getState, getState);
 }
+/** The computer's live work per thread; re-renders only when it changes (thread rows read nothing else of the app). */
+export function useAppActivity() {
+  return useSyncExternalStore(subscribeApp, readActivity, readActivity);
+}
+const readActivity = () => state.activity;
 /** The environment's projects; re-renders only when the list itself changes. */
 export function useProjects() {
   const read = () => state.projects;
