@@ -23,9 +23,10 @@ export function showArchivedToast(threadId: string) {
 }
 
 /** Bring an archived thread back as idle. A failure is a toast with Try again; resolves false then. */
-export async function unarchiveThread(threadId: string): Promise<boolean> {
+export async function unarchiveThread(threadId: string, { announce = false }: { announce?: boolean } = {}): Promise<boolean> {
   try {
     await mutate("threads.unarchive", { thread_id: threadId });
+    if (announce) showToast("Thread unarchived");
     return true;
   } catch (e) {
     failedToast(e, "unarchive the thread", { params: { thread_id: threadId }, retry: () => void unarchiveThread(threadId) });
@@ -65,7 +66,7 @@ export function threadMenuItems(
     items.push({ title: "Never move to Older", icon: "clock.badge.xmark", onPress: () => update({ keep_out_of_older: true }) });
   items.push(
     archived
-      ? { title: "Unarchive thread", icon: "tray.and.arrow.up", onPress: () => void unarchiveThread(thread.id) }
+      ? { title: "Unarchive thread", icon: "tray.and.arrow.up", onPress: () => void unarchiveThread(thread.id, { announce: true }) }
       : { title: "Archive thread", icon: "archivebox", onPress: () => void archiveThread(thread.id).catch(fail) },
   );
   return items;
