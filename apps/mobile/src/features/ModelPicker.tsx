@@ -19,6 +19,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Keyboard, TextInput, View } from "react-native";
 import Animated, {
   FadeOut,
+  LayoutAnimationConfig,
   ReduceMotion,
   useReducedMotion,
   withSpring,
@@ -128,7 +129,11 @@ export function OptionRow({
           </T>
         ) : null}
       </View>
-      <View style={{ width: 22, alignItems: "center" }}>{trailing ?? (checked ? <SelectionCheck /> : null)}</View>
+      {/* A row that mounts already chosen (the sheet opening, a search) shows its
+          check at rest; only a check that moves in later plays its entrance. */}
+      <LayoutAnimationConfig skipEntering>
+        <View style={{ width: 22, alignItems: "center" }}>{trailing ?? (checked ? <SelectionCheck /> : null)}</View>
+      </LayoutAnimationConfig>
     </Tap>
   );
 }
