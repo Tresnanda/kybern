@@ -1,9 +1,9 @@
 import { router } from "expo-router";
 import { useState } from "react";
-import { ScrollView, useWindowDimensions } from "react-native";
 import { count } from "../src/state/format";
-import { errorText, useApp } from "../src/state/runtime";
+import { errorText } from "../src/state/runtime";
 import {
+  ALL_SPACES,
   canDeleteSpace,
   currentSpaceId,
   deleteSpace,
@@ -12,25 +12,23 @@ import {
   SPACE_COPY,
   useSpaces,
 } from "../src/state/spaces";
-import { HeaderActions } from "../src/ui/ActionMenu";
 import { confirm } from "../src/ui/Alert";
 import { InsetGroup, ListRow, SectionFooter, SectionHeader } from "../src/ui/List";
 import type { MenuItem } from "../src/ui/menuModel";
 import { Empty, ErrorBanner } from "../src/ui/primitives";
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 import { SpaceTile } from "../src/ui/SpaceTile";
-import { CONTENT_MAX_WIDTH, gutter, space as spacing, useTheme } from "../src/ui/theme";
+import { ALL_SPACES_TITLE, AllSpacesMark } from "../src/features/Spaces";
+import { isFreeChatProject } from "../src/state/protocol";
 import { showToast } from "../src/ui/Toast";
 import { deleteTarget } from "../../../packages/kybern-client/src/spaces";
 import { useLists } from "../src/state/useLists";
 
-// Spaces group projects. Tap a space to show it; long-press to edit, reorder or delete it.
+// Spaces group projects. Tap a space (or All spaces, the default) to show it; long-press to edit, reorder or delete it.
 export default function SpacesScreen() {
-  const app = useApp();
   // Every machine's projects: the computer the phone is at may be away (#245).
   const lists = useLists(null);
   const s = useSpaces();
-  const { colors } = useTheme();
-  const { width } = useWindowDimensions();
   const [error, setError] = useState("");
   const active = currentSpaceId(s);
   const projectsIn = (id: string) => lists.projects.filter((p) => p.space_id === id);
@@ -59,78 +57,83 @@ export default function SpacesScreen() {
   };
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: colors.grouped }}
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{
-        paddingHorizontal: gutter(width),
-        paddingBottom: spacing["2xl"],
-        maxWidth: CONTENT_MAX_WIDTH,
-        width: "100%",
-        alignSelf: "center",
-      }}
+    <PageChrome
+      title="Spaces"
+      actions={[{ icon: "plus", label: SPACE_COPY.newSpaceTooltip, onPress: () => router.push("/space-edit") }]}
     >
-      <HeaderActions
-        buttons={[{ icon: "plus", label: SPACE_COPY.newSpaceTooltip, onPress: () => router.push("/space-edit") }]}
-      />
-      <ErrorBanner error={error} />
-      {s.supported === false ? (
-        <Empty
-          icon="square.stack.3d.up"
-          title="Spaces need a newer Kybern"
-          detail="Update Kybern on your computer to group projects into spaces."
-        />
-      ) : (
-        <>
-          <SectionHeader title="Spaces" inset />
-          <InsetGroup>
-            {s.spaces.map((space, index) => {
-              const projects = projectsIn(space.id);
-              const menu: MenuItem[] = [
-                { title: SPACE_COPY.menuEdit, icon: "pencil", onPress: () => router.push({ pathname: "/space-edit", params: { id: space.id } }) },
-                {
-                  title: SPACE_COPY.menuMoveUp,
-                  icon: "arrow.up",
-                  disabled: index === 0,
-                  onPress: () => void moveSpace(space.id, -1).catch((e) => setError(errorText(e, "move the space"))),
-                },
-                {
-                  title: SPACE_COPY.menuMoveDown,
-                  icon: "arrow.down",
-                  disabled: index === s.spaces.length - 1,
-                  onPress: () => void moveSpace(space.id, 1).catch((e) => setError(errorText(e, "move the space"))),
-                },
-                canDeleteSpace(space)
-                  ? { title: SPACE_COPY.menuDelete, icon: "trash", destructive: true, onPress: () => remove(space.id) }
-                  : { title: SPACE_COPY.menuDelete, icon: "trash", disabled: true, subtitle: SPACE_COPY.defaultCantDelete },
-              ];
-              return (
+      <ChromePage>
+        <ErrorBanner error={error} />
+        {s.supported === false ? (
+          <Empty
+            icon="square.stack.3d.up"
+            title="Spaces need a newer Kybern"
+            detail="Update Kybern on your computer to group projects into spaces."
+          />
+        ) : (
+          <>
+            <SectionHeader title="Spaces" first />
+            <InsetGroup>
+              {s.spaces.length > 1 ? (
                 <ListRow
-                  key={space.id}
-                  leading={<SpaceTile space={space} size={28} />}
-                  title={space.name}
-                  subtitle={
-                    projects.length
-                      ? `${count(projects.length, "project")} · ${projects.slice(0, 3).map((p) => p.name).join(", ")}${projects.length > 3 ? "…" : ""}`
-                      : "No projects yet"
-                  }
+                  leading={<AllSpacesMark size={28} />}
+                  title={ALL_SPACES_TITLE}
+                  subtitle={count(lists.projects.filter((p) => !isFreeChatProject(p.id)).length, "project")}
                   subtitleLines={1}
-                  meta={space.is_default ? "Default" : undefined}
-                  checked={space.id === active}
+                  checked={active === null}
                   onPress={() => {
-                    setCurrentSpace(space.id);
+                    setCurrentSpace(ALL_SPACES);
                     router.back();
                   }}
-                  menu={menu}
                 />
-              );
-            })}
-          </InsetGroup>
-          <SectionFooter inset>
-            {"Projects, threads, notes and tasks show in their space. Move a project from its menu on the Projects page. Touch and hold a space to edit it."}
-          </SectionFooter>
-        </>
-      )}
-    </ScrollView>
+              ) : null}
+              {s.spaces.map((space, index) => {
+                const projects = projectsIn(space.id);
+                const menu: MenuItem[] = [
+                  { title: SPACE_COPY.menuEdit, icon: "pencil", onPress: () => router.push({ pathname: "/space-edit", params: { id: space.id } }) },
+                  {
+                    title: SPACE_COPY.menuMoveUp,
+                    icon: "arrow.up",
+                    disabled: index === 0,
+                    onPress: () => void moveSpace(space.id, -1).catch((e) => setError(errorText(e, "move the space"))),
+                  },
+                  {
+                    title: SPACE_COPY.menuMoveDown,
+                    icon: "arrow.down",
+                    disabled: index === s.spaces.length - 1,
+                    onPress: () => void moveSpace(space.id, 1).catch((e) => setError(errorText(e, "move the space"))),
+                  },
+                  canDeleteSpace(space)
+                    ? { title: SPACE_COPY.menuDelete, icon: "trash", destructive: true, onPress: () => remove(space.id) }
+                    : { title: SPACE_COPY.menuDelete, icon: "trash", disabled: true, subtitle: SPACE_COPY.defaultCantDelete },
+                ];
+                return (
+                  <ListRow
+                    key={space.id}
+                    leading={<SpaceTile space={space} size={28} />}
+                    title={space.name}
+                    subtitle={
+                      projects.length
+                        ? `${count(projects.length, "project")} · ${projects.slice(0, 3).map((p) => p.name).join(", ")}${projects.length > 3 ? "…" : ""}`
+                        : "No projects yet"
+                    }
+                    subtitleLines={1}
+                    meta={space.is_default ? "Default" : undefined}
+                    checked={space.id === active}
+                    onPress={() => {
+                      setCurrentSpace(space.id);
+                      router.back();
+                    }}
+                    menu={menu}
+                  />
+                );
+              })}
+            </InsetGroup>
+            <SectionFooter>
+              {"Projects, threads, notes and tasks show in their space. Move a project from its menu on the Projects page. Touch and hold a space to edit it."}
+            </SectionFooter>
+          </>
+        )}
+      </ChromePage>
+    </PageChrome>
   );
 }

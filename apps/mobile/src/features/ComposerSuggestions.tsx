@@ -23,11 +23,9 @@ import type {
 import { errorText, rpc, useApp } from "../state/runtime";
 import { useNotes } from "../state/notes";
 import { useTasks } from "../state/tasks";
-import { InsetGroup, ListRow } from "../ui/List";
-import { Segmented } from "../ui/Segmented";
 import type { IconName } from "../ui/icons";
-import { IconButton, T } from "../ui/primitives";
-import { radius, space, useTheme } from "../ui/theme";
+import { Icon, T, Tap, styles } from "../ui/primitives";
+import { useTheme } from "../ui/theme";
 import { useLists } from "../state/useLists";
 
 type MentionFilter = "all" | "thread" | "note" | "task" | "file";
@@ -49,6 +47,13 @@ function parseQuery(query: string) {
   const kind = match ? PREFIXES[match[1]!.toLowerCase()] : undefined;
   return kind ? { kind, term: query.slice(match![0].length) } : { kind: null, term: query };
 }
+const FILTERS: [MentionFilter, string][] = [
+  ["all", "All"],
+  ["thread", "Threads"],
+  ["note", "Notes"],
+  ["task", "Tasks"],
+  ["file", "Files"],
+];
 /** Under All, a few of each kind; a filter shows its kind's full list. */
 const PER_KIND = 3;
 const LIMIT = 20;
@@ -240,57 +245,62 @@ export function ComposerSuggestions({
   return (
     <View
       style={{
-        backgroundColor: colors.grouped,
-        borderRadius: radius.lg,
-        padding: 6,
+        backgroundColor: colors.surface,
+        borderRadius: 22,
+        padding: 8,
         boxShadow: "0 4px 24px #00000020",
-        borderWidth: 0.5,
+        borderWidth: 1,
         borderColor: colors.line,
-        gap: 6,
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, paddingStart: space.sm }}>
-        <View style={{ flex: 1 }}>
-          {mention && !parsed.kind ? (
-            <Segmented
-              compact
-              label="Mention"
-              value={filter}
-              onChange={setFilter}
-              options={[
-                { value: "all", label: "All" },
-                { value: "thread", label: "Threads" },
-                { value: "note", label: "Notes" },
-                { value: "task", label: "Tasks" },
-                { value: "file", label: "Files" },
-              ]}
-            />
-          ) : (
-            <T variant="sectionHeader" tone="secondary">
-              {mention ? `Mention a ${parsed.kind}` : trigger.marker === "/" ? "Commands and skills" : "Skills"}
-            </T>
-          )}
-        </View>
-        <IconButton name="xmark" size={14} label="Dismiss suggestions" onPress={onDismiss} />
-      </View>
-      <ScrollView keyboardShouldPersistTaps="always" style={{ maxHeight: 232, borderRadius: radius.md }}>
-        {rows.length ? (
-          <InsetGroup>
-            {rows.map((row) => (
-              <ListRow
-                key={row.id}
-                title={row.title}
-                subtitle={row.detail}
-                subtitleLines={1}
-                mono={row.kind === "file" || row.kind === "action" || row.kind === "command"}
-                leading={ICONS[row.kind]}
-                label={`${row.action ? "Run" : "Add"} ${row.title}`}
-                onPress={() => (row.action ? onAction(row.action) : row.part && onPick(row.part))}
-              />
+      <View style={[styles.spread, { paddingStart: 10 }]}>
+        {mention && !parsed.kind ? (
+          <View accessibilityRole="tablist" accessibilityLabel="Mention" style={[styles.line, { gap: 14, flex: 1 }]}>
+            {FILTERS.map(([value, label]) => (
+              <Tap
+                key={value}
+                label={`Show ${label.toLowerCase()}`}
+                selected={filter === value}
+                hitSlop={{ top: 10, bottom: 10, left: 4, right: 4 }}
+                onPress={() => setFilter(value)}
+              >
+                <T variant="caption" tone={filter === value ? "ink" : "secondary"} style={filter === value ? { fontWeight: "600" } : undefined}>
+                  {label}
+                </T>
+              </Tap>
             ))}
-          </InsetGroup>
+          </View>
         ) : (
-          <T variant="footnote" tone="secondary" style={{ padding: space.md }}>
+          <T variant="caption" tone="secondary">
+            {mention ? `Mention a ${parsed.kind}` : trigger.marker === "/" ? "Commands & skills" : "Skills"}
+          </T>
+        )}
+        <Tap label="Dismiss suggestions" hitSlop={14} onPress={onDismiss}>
+          <Icon name="xmark" size={12} />
+        </Tap>
+      </View>
+      <ScrollView keyboardShouldPersistTaps="always" style={{ maxHeight: 210 }}>
+        {rows.map((row) => (
+          <Tap
+            key={row.id}
+            label={`${row.action ? "Run" : "Add"} ${row.title}`}
+            static
+            onPress={() => (row.action ? onAction(row.action) : row.part && onPick(row.part))}
+            style={[styles.line, { paddingHorizontal: 10, paddingVertical: 8 }]}
+          >
+            <Icon name={ICONS[row.kind]} size={17} />
+            <View style={{ flex: 1 }}>
+              <T variant="label" numberOfLines={2}>
+                {row.title}
+              </T>
+              <T variant="caption" tone="secondary" numberOfLines={2}>
+                {row.detail}
+              </T>
+            </View>
+          </Tap>
+        ))}
+        {!rows.length && (
+          <T variant="caption" tone="secondary" style={{ padding: 12 }}>
             {error ||
               (loading || skillsLoading
                 ? "Loading suggestions…"

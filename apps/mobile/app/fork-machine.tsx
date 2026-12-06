@@ -3,7 +3,7 @@
 // that is away receives it when it is back. Machines without the project are listed disabled and offer Set up project.
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { Platform, ScrollView, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { moveParams, moveQueuedText } from "../../../packages/kybern-client/src/continueOn";
 import { forkParams, forkQueuedText } from "../../../packages/kybern-client/src/forkMachine";
@@ -11,12 +11,11 @@ import { MachinePickerRows } from "../src/features/MachinePicker";
 import { machineParity } from "../src/state/machineActions";
 import { errorText, machineHub, rpc, useApp, useMachineView, useThread } from "../src/state/runtime";
 import { FORK_COPY, threadMachineModel } from "../src/state/threadMachineModel";
-import { HeaderActions } from "../src/ui/ActionMenu";
 import { haptics } from "../src/ui/haptics";
 import { SectionHeader } from "../src/ui/List";
 import { Button, Empty, ErrorBanner, Field, T } from "../src/ui/primitives";
 import { showToast } from "../src/ui/Toast";
-import { space, useTheme } from "../src/ui/theme";
+import { useTheme } from "../src/ui/theme";
 
 export default function ForkMachine() {
   const { threadId = "", mode } = useLocalSearchParams<{ threadId: string; mode?: string }>();
@@ -81,11 +80,10 @@ export default function ForkMachine() {
   };
   const action = move ? FORK_COPY.moveAction : FORK_COPY.forkAction;
   return (
-    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: colors.grouped }}>
-      <Stack.Screen options={{ title: move ? FORK_COPY.moveTitle : FORK_COPY.forkTitle, headerStyle: { backgroundColor: colors.grouped } }} />
-      {Platform.OS === "ios" && <HeaderActions buttons={[{ title: action, prominent: true, disabled: !ready, onPress: () => void send() }]} />}
-      <ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentContainerStyle={{ padding: space.lg, gap: space.lg }}>
-        <T variant="subhead" tone="secondary">
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: colors.background }}>
+      <Stack.Screen options={{ title: move ? FORK_COPY.moveTitle : FORK_COPY.forkTitle }} />
+      <ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentContainerStyle={{ padding: 24, gap: 20, width: "100%", maxWidth: 760, alignSelf: "center" }}>
+        <T variant="caption" tone="secondary">
           {move ? FORK_COPY.moveHint : FORK_COPY.forkHint}
         </T>
         {targets.length === 0 ? (
@@ -120,16 +118,14 @@ export default function ForkMachine() {
           style={{ minHeight: 132, textAlignVertical: "top" }}
         />
         {noteError ? (
-          <T variant="footnote" tone="negative">
+          <T variant="caption" tone="negative">
             {noteError}
           </T>
         ) : null}
         <ErrorBanner error={error} />
-        {Platform.OS !== "ios" && (
-          <Button role="prominent" busy={busy} disabled={!ready} onPress={() => void send()}>
-            {action}
-          </Button>
-        )}
+        <Button role="prominent" busy={busy} disabled={!ready} onPress={() => void send()}>
+          {action}
+        </Button>
       </ScrollView>
     </KeyboardAvoidingView>
   );

@@ -1,10 +1,12 @@
 import { AppUpdatesSettings } from "../src/features/settings/AppUpdates";
-import { Page } from "../src/ui/primitives";
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 
 export default function AppUpdatesScreen() {
   return (
-    <Page grouped>
-      <AppUpdatesSettings />
-    </Page>
+    <PageChrome title={"App updates"}>
+        <ChromePage>
+          <AppUpdatesSettings />
+        </ChromePage>
+    </PageChrome>
   );
 }

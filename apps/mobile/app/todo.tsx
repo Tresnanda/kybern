@@ -1,4 +1,5 @@
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import * as Haptics from "expo-haptics";
+import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import {
   Platform,
@@ -8,12 +9,11 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import Animated, {
-  useAnimatedScrollHandler,
-  useSharedValue,
-} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScopeBar } from "../src/features/ScopeBar";
+import { ChromeInset, ChromeList, PageChrome } from "../src/ui/glass/PageChrome";
+import { ChromeBar } from "../src/ui/ChromeBar";
+import type { MenuItem } from "../src/ui/menuModel";
 import { TaskRow, useMinuteClock } from "../src/features/TaskRow";
 import { TaskToast } from "../src/features/TaskToast";
 import { count } from "../src/state/format";
@@ -27,52 +27,81 @@ import {
   startsCollapsed,
 } from "../src/state/tasksModel";
 import { useProjectScope } from "../src/state/projectScope";
-import { errorText, problemFor, useApp, useNetworkLive } from "../src/state/runtime";
+import { problemFor, useApp, useNetworkLive } from "../src/state/runtime";
 import { useInSpace, useSpaceProjects } from "../src/state/spaces";
-import { HeaderActions, MenuButton, type MenuItem } from "../src/ui/ActionMenu";
+import { useLists } from "../src/state/useLists";
 import { Alert } from "../src/ui/Alert";
-import { ChromeBar } from "../src/ui/ChromeBar";
-import { haptics } from "../src/ui/haptics";
-import { InsetGroup, SectionHeader } from "../src/ui/List";
 import {
   Button,
   Empty,
   ErrorBanner,
   Icon,
   IconButton,
+  styles,
   T,
+  Tap,
 } from "../src/ui/primitives";
-import { PullRefresh } from "../src/ui/PullRefresh";
-import { ProjectDot, StatusGlyph } from "../src/ui/TaskGlyphs";
-import {
-  CONTENT_MAX_WIDTH,
-  maxScale,
-  radius,
-  space,
-  useType,
-  useTheme,
-} from "../src/ui/theme";
-import { useLists } from "../src/state/useLists";
+import { StatusGlyph } from "../src/ui/TaskGlyphs";
+import { useType, useTheme } from "../src/ui/theme";
 
 type Row =
-  | { key: string; kind: "header"; status: TaskStatus; count: number; collapsible: boolean; open: boolean; first: boolean }
-  | { key: string; kind: "task"; task: TaskItem; separator: boolean };
+  | { key: string; kind: "header"; status: TaskStatus; count: number; collapsible: boolean; open: boolean }
+  | { key: string; kind: "task"; task: TaskItem };
 
 type Layout = "list" | "board";
 
+function GroupHeader({
+  row,
+  onToggle,
+}: {
+  row: Extract<Row, { kind: "header" }>;
+  onToggle: () => void;
+}) {
+  const { colors } = useTheme();
+  const body = (
+    <View style={[styles.line, { gap: 12 }]}>
+      <StatusGlyph status={row.status} size={16} />
+      <T variant="label" accessibilityRole="header">
+        {STATUS_LABEL[row.status]}
+      </T>
+      <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"], marginStart: -4 }}>
+        {row.count}
+      </T>
+      {row.collapsible && !row.open && (
+        <Icon name="chevron.right" size={11} color={colors.muted} />
+      )}
+    </View>
+  );
+  return row.collapsible ? (
+    <Tap
+      label={`${STATUS_LABEL[row.status]}, ${row.count}, ${row.open ? "expanded" : "collapsed"}`}
+      expanded={row.open}
+      static
+      onPress={onToggle}
+      style={{ marginTop: 20 }}
+    >
+      {body}
+    </Tap>
+  ) : (
+    <View style={{ marginTop: 20, minHeight: 44, justifyContent: "center" }}>
+      {body}
+    </View>
+  );
+}
+
 /**
  * One line to capture a task. Return adds it to Inbox and keeps the keyboard up
- * for the next. Under All, a chip in the field says (and changes) where it goes.
+ * for the next. Under All, the line beneath says (and changes) where it goes.
  */
 function QuickAdd({
   where,
-  destinations,
+  onChooseDestination,
   disabled,
   onAdd,
 }: {
   where: string;
-  /** The destination menu, only when the list shows every scope. */
-  destinations?: { items: MenuItem[]; projectId: string | null };
+  /** Only when the list shows every scope. */
+  onChooseDestination?: () => void;
   disabled: boolean;
   onAdd: (title: string) => Promise<unknown>;
 }) {
@@ -87,76 +116,69 @@ function QuickAdd({
     void onAdd(title)
       .then(() => {
         setText("");
-        haptics.success();
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       })
       .catch(() => {})
       .finally(() => setBusy(false));
   };
   return (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: space.sm,
-        minHeight: 48,
-        marginHorizontal: space.lg,
-        marginTop: space.md,
-        paddingStart: space.md,
-        paddingEnd: space.xs,
-        borderRadius: radius.sm,
-        backgroundColor: colors.raised,
-      }}
-    >
-      <Icon name="plus.circle.fill" size={20} color={disabled ? colors.muted : colors.accent} />
-      <TextInput
-        underlineColorAndroid="transparent"
-        accessibilityLabel={`New task in ${where}`}
-        accessibilityHint="Adds the task to Inbox"
-        placeholder="New task"
-        value={text}
-        editable={!disabled}
-        onChangeText={setText}
-        placeholderTextColor={colors.muted}
-        selectionColor={colors.accent}
-        returnKeyType="done"
-        submitBehavior="submit"
-        onSubmitEditing={submit}
-        maxLength={300}
-        maxFontSizeMultiplier={maxScale("body")}
-        style={[type.body, { letterSpacing: 0, color: colors.ink, flex: 1, minHeight: 48 }]}
-      />
-      {text.trim() ? (
-        <IconButton name="arrow.up" label="Add task" onPress={submit} disabled={busy} color={colors.accent} />
-      ) : destinations ? (
-        <MenuButton
-          items={destinations.items}
-          title="Add new tasks to"
-          label={`Adds to ${where}. Change`}
-          radius={radius.full}
+    <View style={{ marginTop: 12, marginBottom: 4, gap: 6 }}>
+      <View
+        style={{
+          ...styles.line,
+          backgroundColor: colors.raised,
+          borderRadius: 15,
+          paddingStart: 13,
+          paddingEnd: 4,
+        }}
+      >
+        <Icon name="plus" size={18} color={colors.secondary} />
+        <TextInput
+          underlineColorAndroid="transparent"
+          accessibilityLabel={`New task in ${where}`}
+          accessibilityHint="Adds the task to Inbox"
+          placeholder="New task"
+          value={text}
+          editable={!disabled}
+          onChangeText={setText}
+          placeholderTextColor={colors.muted}
+          selectionColor={colors.accent}
+          returnKeyType="done"
+          submitBehavior="submit"
+          onSubmitEditing={submit}
+          maxLength={300}
+          style={[type.body, { color: colors.ink, flex: 1, minHeight: 48 }]}
+        />
+        {text.trim() ? (
+          <IconButton name="arrow.up" label="Add task" onPress={submit} disabled={busy} />
+        ) : null}
+      </View>
+      {onChooseDestination ? (
+        <Tap
+          label={`Adds to Inbox in ${where}. Change`}
+          static
           disabled={disabled}
+          onPress={onChooseDestination}
+          hitSlop={8}
+          style={[styles.line, { gap: 4, paddingStart: 4, alignSelf: "flex-start", minHeight: 0 }]}
         >
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 6,
-              minHeight: 36,
-              paddingHorizontal: space.md,
-            }}
-          >
-            <ProjectDot projectId={destinations.projectId} />
-            <T variant="footnote" tone="secondary" numberOfLines={1} style={{ maxWidth: 140 }}>
-              {where}
-            </T>
-            <Icon name="chevron.up.chevron.down" size={11} color={colors.muted} />
-          </View>
-        </MenuButton>
-      ) : null}
+          <T variant="caption" tone="muted">
+            Adds to Inbox in {where}
+          </T>
+          <Icon name="chevron.down" size={10} color={colors.muted} />
+        </Tap>
+      ) : (
+        <T variant="caption" tone="muted" style={{ paddingStart: 4 }}>
+          Adds to Inbox in {where}
+        </T>
+      )}
     </View>
   );
 }
 
-/** Board: one column per status, paging sideways. Moving a task between columns is its Status menu. */
+const BOARD_ORDER: TaskStatus[] = ["running", "needs_review", "todo", "inbox", "done", "canceled"];
+
+/** Board: one column per status, paging sideways. Moving a task between columns is its status menu. */
 function Board({
   tasks,
   now,
@@ -181,55 +203,94 @@ function Board({
   // The columns a person moves work through stay even when empty.
   for (const status of ["todo", "inbox"] as const)
     if (!groups.some((g) => g.status === status)) groups.push({ status, tasks: [] });
-  groups.sort(
-    (a, b) =>
-      ["running", "needs_review", "todo", "inbox", "done", "canceled"].indexOf(a.status) -
-      ["running", "needs_review", "todo", "inbox", "done", "canceled"].indexOf(b.status),
-  );
+  groups.sort((a, b) => BOARD_ORDER.indexOf(a.status) - BOARD_ORDER.indexOf(b.status));
   return (
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
-      snapToInterval={column + space.md}
+      snapToInterval={column + 20}
       decelerationRate="fast"
-      contentContainerStyle={{ paddingHorizontal: space.lg, gap: space.md }}
+      contentContainerStyle={{ paddingHorizontal: 24, gap: 20 }}
       style={{ flex: 1 }}
     >
       {groups.map((group) => (
         <ScrollView
           key={group.status}
           style={{ width: column }}
-          contentContainerStyle={{ paddingBottom: insets.bottom + space["3xl"] }}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
           showsVerticalScrollIndicator={false}
         >
-          <SectionHeader
-            title={STATUS_LABEL[group.status]}
-            leading={<StatusGlyph status={group.status} size={16} />}
-            count={group.tasks.length}
-            inset
-          />
+          <View style={[styles.line, { gap: 12, marginTop: 20, minHeight: 44 }]}>
+            <StatusGlyph status={group.status} size={16} />
+            <T variant="label" accessibilityRole="header">
+              {STATUS_LABEL[group.status]}
+            </T>
+            <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"], marginStart: -4 }}>
+              {group.tasks.length}
+            </T>
+          </View>
           {group.tasks.length ? (
-            <InsetGroup>
-              {group.tasks.map((task) => (
-                <TaskRow
-                  key={task.id}
-                  task={task}
-                  now={now}
-                  showProject={showProject}
-                  projectName={projectName(task.project_id)}
-                  selecting={selecting}
-                  selected={selected.has(task.id)}
-                  onToggleSelect={onToggleSelect}
-                  swipeable={false}
-                />
-              ))}
-            </InsetGroup>
+            group.tasks.map((task) => (
+              <TaskRow
+                key={task.id}
+                task={task}
+                now={now}
+                showProject={showProject}
+                projectName={projectName(task.project_id)}
+                selecting={selecting}
+                selected={selected.has(task.id)}
+                onToggleSelect={onToggleSelect}
+                swipeable={false}
+              />
+            ))
           ) : (
-            <Empty variant="inline" title="Nothing here" />
+            <T variant="caption" tone="muted" style={{ paddingVertical: 10 }}>
+              Nothing here
+            </T>
           )}
         </ScrollView>
       ))}
     </ScrollView>
+  );
+}
+
+/** While selecting: what the selection holds and one way to send it. */
+function SelectionBar({
+  selected,
+  sendable,
+  connected,
+  onSend,
+}: {
+  selected: number;
+  sendable: number;
+  connected: boolean;
+  onSend: () => void;
+}) {
+  return (
+    <ChromeBar edge="bottom" style={{ paddingHorizontal: 24, paddingTop: 12 }}>
+      <View
+        style={{
+          width: "100%",
+          maxWidth: 760,
+          alignSelf: "center",
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 12,
+          paddingBottom: 12,
+        }}
+      >
+        <T variant="caption" tone="secondary" style={{ flex: 1 }}>
+          {selected && sendable < selected
+            ? `${count(selected - sendable, "task")} already running or finished`
+            : selected
+              ? count(selected, "task")
+              : "Tap tasks to send them together"}
+        </T>
+        <Button icon="paperplane" disabled={!sendable || !connected} onPress={onSend}>
+          Send to agent
+        </Button>
+      </View>
+    </ChromeBar>
   );
 }
 
@@ -261,12 +322,6 @@ export default function Tasks() {
   const inSpace = useInSpace();
   const spaceProjects = useSpaceProjects();
   const tasks = useMemo(() => allTasks.filter((t) => inSpace(t.project_id)), [allTasks, inSpace]);
-  const offset = useSharedValue(0);
-  const onScroll = useAnimatedScrollHandler({
-    onScroll: (event) => {
-      offset.set(event.contentOffset.y);
-    },
-  });
 
   const visible = useMemo(
     () => (scope === "all" ? tasks : scopeTasks(allTasks, scope)),
@@ -284,12 +339,10 @@ export default function Tasks() {
         count: group.tasks.length,
         collapsible,
         open: expanded,
-        first: out.length === 0,
       });
       if (expanded)
-        group.tasks.forEach((task, i) =>
-          out.push({ key: task.id, kind: "task", task, separator: i < group.tasks.length - 1 }),
-        );
+        for (const task of group.tasks)
+          out.push({ key: task.id, kind: "task", task });
     }
     return out;
   }, [visible, open]);
@@ -302,8 +355,7 @@ export default function Tasks() {
 
   // A destination from another space falls back to Global.
   const destination = spaceProjects.some((p) => p.id === chosenDestination) ? chosenDestination : null;
-  const targetProject =
-    scope === "all" ? destination : scope === "global" ? null : scope;
+  const targetProject = scope === "all" ? destination : scope === "global" ? null : scope;
   const where = targetProject ? (projectName(targetProject) ?? "this project") : "Global";
   const add = useCallback(
     (title: string) =>
@@ -314,27 +366,23 @@ export default function Tasks() {
       }),
     [targetProject],
   );
-  const destinations =
-    scope === "all"
-      ? {
-          projectId: destination,
-          items: [
-            { title: "Global", checked: destination === null, onPress: () => setDestination(null) },
-            ...spaceProjects
-              .filter((p) => !isFreeChatProject(p.id))
-              .map((p) => ({
-                title: p.name,
-                checked: destination === p.id,
-                onPress: () => setDestination(p.id),
-              })),
-          ],
-        }
-      : undefined;
+  const chooseDestination = () =>
+    Alert.alert("Add new tasks to", undefined, [
+      ...[{ id: null as string | null, name: "Global" }, ...spaceProjects.filter((p) => !isFreeChatProject(p.id))]
+        .map((p) => ({
+          text: p.id === destination ? `${p.name} ✓` : p.name,
+          onPress: () => {
+            void Haptics.selectionAsync();
+            setDestination(p.id);
+          },
+        })),
+      { text: "Cancel", style: "cancel" as const },
+    ]);
   const showProject = scope === "all";
   const nothing = loaded && !unsupported && !visible.length;
 
   const toggleSelect = useCallback((id: string) => {
-    haptics.select();
+    void Haptics.selectionAsync();
     setSelected((current) => {
       const next = new Set(current);
       if (next.has(id)) next.delete(id);
@@ -351,85 +399,50 @@ export default function Tasks() {
     const task = allTasks.find((t) => t.id === id);
     return task && isOpenStatus(task.status) && task.status !== "running";
   });
+  const options: MenuItem[] = [
+    {
+      title: view === "list" ? "Show as board" : "Show as list",
+      icon: view === "list" ? "rectangle.split.3x1" : "list.bullet",
+      onPress: () => setView(view === "list" ? "board" : "list"),
+    },
+    ...(connected && visible.length
+      ? [{ title: "Select tasks", icon: "checkmark.circle" as const, onPress: () => setSelecting(true) }]
+      : []),
+  ];
 
   const header = (
     <View>
-      {loaded && !unsupported && <ScopeBar scope={scope} onChange={setScope} />}
+      {loaded && !unsupported && (
+        <View style={view === "board" && visible.length ? { paddingHorizontal: 24 } : undefined}>
+          <ScopeBar inset={false} scope={scope} onChange={setScope} />
+        </View>
+      )}
       {(loaded || connected) && !unsupported && !selecting && (
-        <QuickAdd where={where} destinations={destinations} disabled={!connected} onAdd={add} />
+        <View style={view === "board" && visible.length ? { paddingHorizontal: 24 } : undefined}>
+          <QuickAdd
+            where={where}
+            onChooseDestination={scope === "all" ? chooseDestination : undefined}
+            disabled={!connected}
+            onAdd={add}
+          />
+        </View>
       )}
     </View>
   );
 
-  const empty =
-    !connected && !loaded ? (
-      <Empty
-        icon="checklist"
-        title="Connect your computer"
-        detail="Tasks live on your computer and sync with this phone."
-        action={
-          <Button onPress={() => router.push(app.activeId ? "/settings" : "/connect")}>
-            {app.activeId ? "Open connections" : "Connect your computer"}
-          </Button>
-        }
-      />
-    ) : unsupported ? (
-      <Empty
-        icon="checklist"
-        title="Update Kybern on your computer"
-        detail="This computer’s Kybern is too old for tasks. Update it, then open Tasks again."
-      />
-    ) : !loaded ? (
-      <Empty variant="inline" title="Loading tasks…" />
-    ) : nothing ? (
-      <Empty
-        icon="checklist"
-        title={scope === "all" ? "Nothing to do yet" : `No tasks in ${where}`}
-        detail="Write down what needs doing, then send it to an agent. It runs on your computer and comes back for review."
-      />
-    ) : null;
-
   return (
-    <View style={{ flex: 1, backgroundColor: view === "board" ? colors.grouped : colors.background }}>
-      <Stack.Screen
-        options={{
-          title: selecting
-            ? selected.size
-              ? `${selected.size} selected`
-              : "Select tasks"
-            : "Tasks",
-          // The board pages sideways under a plain bar; the list keeps the large title.
-          headerLargeTitleEnabled: !selecting && view === "list",
-          headerStyle: { backgroundColor: view === "board" ? colors.grouped : colors.background },
-        }}
-      />
-      {selecting ? (
-        <HeaderActions buttons={[{ title: "Done", prominent: true, onPress: stopSelecting }]} />
-      ) : (
-        <HeaderActions
-          menu={{
-            label: "Task list options",
-            items: [
-              {
-                title: "View",
-                inline: true,
-                children: [
-                  { title: "List", icon: "list.bullet", checked: view === "list", onPress: () => setView("list") },
-                  { title: "Board", icon: "rectangle.split.3x1", checked: view === "board", onPress: () => setView("board") },
-                ],
-              },
-              {
-                title: "Select tasks",
-                icon: "checkmark.circle",
-                disabled: !connected || !visible.length,
-                onPress: () => setSelecting(true),
-              },
-            ],
-          }}
-        />
-      )}
+    <PageChrome
+      title={selecting ? (selected.size ? `${selected.size} selected` : "Select tasks") : "Tasks"}
+      // The board pages sideways under a small title; the list keeps the large one.
+      variant={!selecting && view === "list" ? "large" : "inline"}
+      actions={[
+        selecting
+          ? { text: "Done", label: "Done selecting", prominent: true, onPress: stopSelecting }
+          : { menu: options, label: "Task list options", title: "Tasks" },
+      ]}
+    >
       {view === "board" && visible.length ? (
-        <View style={{ flex: 1 }}>
+        <ChromeInset>
           {header}
           <Board
             tasks={visible}
@@ -440,98 +453,96 @@ export default function Tasks() {
             selected={selected}
             onToggleSelect={toggleSelect}
           />
-        </View>
+        </ChromeInset>
       ) : (
-        <PullRefresh offset={offset} refreshing={refreshing} onRefresh={reload} label="Refreshing tasks">
-          <Animated.FlatList
-            data={rows}
-            onScroll={onScroll}
-            scrollEventThrottle={16}
-            keyExtractor={(row) => row.key}
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="on-drag"
-            contentInsetAdjustmentBehavior="automatic"
-            contentContainerStyle={{
-              paddingBottom: insets.bottom + space["3xl"] + (selecting ? 72 : 0) + (toast ? 72 : 0),
-              maxWidth: CONTENT_MAX_WIDTH,
-              width: "100%",
-              alignSelf: "center",
-            }}
-            refreshControl={
-              Platform.OS === "ios" ? (
-                <RefreshControl refreshing={refreshing} onRefresh={() => void reload()} />
-              ) : undefined
-            }
-            ListHeaderComponent={header}
-            renderItem={({ item }) =>
-              item.kind === "header" ? (
-                <SectionHeader
-                  title={STATUS_LABEL[item.status]}
-                  leading={<StatusGlyph status={item.status} size={16} />}
-                  count={item.count}
-                  open={item.collapsible ? item.open : undefined}
-                  onToggle={
-                    item.collapsible
-                      ? () => setOpen((v) => ({ ...v, [item.status]: !item.open }))
-                      : undefined
-                  }
-                  inset
-                />
-              ) : (
-                <TaskRow
-                  task={item.task}
-                  now={now}
-                  showProject={showProject}
-                  projectName={projectName(item.task.project_id)}
-                  separator={item.separator}
-                  selecting={selecting}
-                  selected={selected.has(item.task.id)}
-                  onToggleSelect={toggleSelect}
-                />
-              )
-            }
-            ListEmptyComponent={empty}
-            ListFooterComponent={
-              <ErrorBanner error={error} onRetry={() => void loadTasks()} />
-            }
-          />
-        </PullRefresh>
+      <ChromeList
+        pull={{ refreshing, onRefresh: () => void reload(), label: "Refreshing tasks" }}
+        data={rows}
+        keyExtractor={(row) => row.key}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={{
+          paddingHorizontal: 24,
+          paddingBottom: insets.bottom + 96 + (selecting ? 72 : 0) + (toast ? 72 : 0),
+          maxWidth: 760,
+          width: "100%",
+          alignSelf: "center",
+        }}
+        refreshControl={
+          Platform.OS === "ios" ? (
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void reload()}
+              tintColor={colors.ink}
+            />
+          ) : undefined
+        }
+        ListHeaderComponent={header}
+        renderItem={({ item }) =>
+          item.kind === "header" ? (
+            <GroupHeader
+              row={item}
+              onToggle={() =>
+                setOpen((v) => ({ ...v, [item.status]: !item.open }))
+              }
+            />
+          ) : (
+            <TaskRow
+              task={item.task}
+              now={now}
+              showProject={showProject}
+              projectName={projectName(item.task.project_id)}
+              selecting={selecting}
+              selected={selected.has(item.task.id)}
+              onToggleSelect={toggleSelect}
+            />
+          )
+        }
+        ListEmptyComponent={
+          !connected && !loaded ? (
+            <Empty
+              icon="checklist"
+              title="Connect your computer"
+              detail="Tasks live on your computer and sync with this phone."
+              action={
+                <Button onPress={() => router.push(app.activeId ? "/settings" : "/connect")}>
+                  {app.activeId ? "Open connections" : "Connect your computer"}
+                </Button>
+              }
+            />
+          ) : unsupported ? (
+            <Empty
+              icon="checklist"
+              title="Update Kybern on your computer"
+              detail="This computer’s Kybern is too old for tasks. Update it, then open Tasks again."
+            />
+          ) : !loaded ? (
+            <T variant="caption" tone="secondary" style={{ paddingVertical: 24 }}>
+              Loading tasks…
+            </T>
+          ) : nothing ? (
+            <Empty
+              icon="checklist"
+              title={scope === "all" ? "Nothing to do yet" : `No tasks in ${where}`}
+              detail="Write down what needs doing, then send a task to an agent. It runs on your computer and comes back for review."
+            />
+          ) : null
+        }
+        ListFooterComponent={<ErrorBanner error={error} onRetry={() => void loadTasks()} />}
+      />
       )}
       {selecting && (
-        <ChromeBar edge="bottom">
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: space.md,
-              paddingHorizontal: space.lg,
-              paddingVertical: space.md,
-              width: "100%",
-              maxWidth: CONTENT_MAX_WIDTH,
-              alignSelf: "center",
-            }}
-          >
-            <T variant="footnote" tone="secondary" style={{ flex: 1 }}>
-              {selected.size && sendable.length < selected.size
-                ? `${count(selected.size - sendable.length, "task")} already running or finished`
-                : selected.size
-                  ? count(selected.size, "task")
-                  : "Tap tasks to send them together"}
-            </T>
-            <Button
-              icon="paperplane"
-              disabled={!sendable.length || !connected}
-              onPress={() => {
-                router.push({ pathname: "/todo-send", params: { ids: sendable.join(",") } });
-                stopSelecting();
-              }}
-            >
-              Send to agent
-            </Button>
-          </View>
-        </ChromeBar>
+        <SelectionBar
+          selected={selected.size}
+          sendable={sendable.length}
+          connected={connected}
+          onSend={() => {
+            router.push({ pathname: "/todo-send", params: { ids: sendable.join(",") } });
+            stopSelecting();
+          }}
+        />
       )}
-      <TaskToast />
-    </View>
+      <TaskToast bottom={selecting ? 72 : 0} />
+    </PageChrome>
   );
 }

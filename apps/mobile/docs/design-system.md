@@ -48,8 +48,9 @@ rows use `fontVariant: ["tabular-nums"]`.
 ### Space, gutter, radius
 
 `space = { 2xs 2, xs 4, sm 8, md 12, lg 16, xl 24, 2xl 32, 3xl 48 }`. Inside a
-group things sit `sm` apart; groups sit `2xl` apart. Page edge: `gutter(width)`
-(16 on phones, 24 from 600 pt), content max width `CONTENT_MAX_WIDTH` 760.
+group things sit `sm` apart; groups sit `2xl` apart. Page edge: 24 pt on every
+page (the September edge: lists, search fields, filter chips, boards, bottom bars),
+content max width `CONTENT_MAX_WIDTH` 760.
 
 `radius = { xs 6, sm 10, md 14, lg 20, xl 28, full }`. Nested radii are
 concentric (inner = outer − padding):
@@ -86,7 +87,11 @@ Status hues for glyphs come from `taskColors()` in `TaskGlyphs.tsx`.
 
 ### `T`, `Icon`, `Tap`, `IconButton` (`primitives.tsx`)
 
-- `Icon` defaults to 22 pt on iOS and 24 dp on Android; row icons use 20.
+- `Icon` defaults to 21 pt; row icons use 20. iOS draws the SF Symbol, Android
+  its Hugeicons glyph from `icons.ts` (stroke rounded, 1.5 units from 18 pt and
+  heavier below so small glyphs keep a 1 pt line, drawn 8 % larger for optical
+  parity, `.fill` symbols with a closed shape filled). Icons are decorative; the
+  control carries the label.
 - `Tap` is the only pressable. `feedback`: `"scale"` (default, buttons: 0.96,
   no fade), `"highlight"` (rows: `raised` background, 80 ms in / 200 ms out),
   `"none"`. Column layouts are centered; `flexDirection: "row"` keeps its own
@@ -173,12 +178,18 @@ Anchoring and motion:
   `measureInWindow` while the menu's Modal draws from the screen top, which put
   every menu one status bar too high. MorphingMenu adds `useOverlayOffset()`
   itself.
+- A long-pressed row (`ContextMenu`) dims the screen (`scrimLight`) and is
+  redrawn above the dim, highlighted, at its own place (`lifted`), so it reads
+  as lifted over the list like iOS; the copy fades with the dim and hands back
+  to the real row as the menu closes.
 - A button's menu drops 6 pt below it (above when there is less room), aligned
   to the trigger's edge on its side of the screen, clamped inside the safe area.
   A long-pressed row opens at the finger. The trigger stays visible.
 - The silhouette starts at the trigger (a 44 pt capsule under the finger for a
   row): centre on `MASS`, size on `SIZE`, corners from the trigger's radius to
-  20. Its material condenses out of the trigger over the first 20 % of the size
+  20. Its outline (shadow, hairline; the opaque surface on Android) trails on
+  `TRAIL` and stretches toward where the surface came from (`gooeyLag`): a
+  short tail out of the trigger on open, a swell as it drains back on close. Its material condenses out of the trigger over the first 20 % of the size
   spring and dissolves back into it on close, before the modal is removed. Text
   never scales; Reduce Motion cross-fades.
 - Spaces in a menu use `leading: <SpaceTile size={20} />`. Native iOS menus
@@ -206,20 +217,38 @@ errors and acknowledgements, never for menus.
 Sheets are routes. Give the screen `sheetOptions({ detents })` in
 `app/_layout.tsx`. iOS: native `formSheet` with grabber and detents. Android:
 `AndroidSheet` — one opaque surface in the page's colour, top radius 28, `scrim`,
-grabber, drag to dismiss carrying release velocity (flick down dismisses, flick
-up expands with a light haptic), liquid-gooey outline. The header (title and
-close on the content inset) sits on that same surface: no second colour, no
-divider. A sheet on a grouped page sets `headerStyle: { backgroundColor:
+and the iOS layout: a grabber (tap or TalkBack toggles the two heights), a
+centred 17 pt title and the glass Done pill. Drag to dismiss carries the release
+velocity into the close (momentum); where the release would come to rest decides
+(`project`, about a third of the sheet's height: inertia); a release with energy
+settles back with `RECOIL`, one without on a critically damped spring; a flick
+up expands with a light haptic; the liquid-gooey outline lags on entry and drag.
+The header sits on that same surface: no second colour, no divider. It floats
+over the content: the content runs `SHEET_EDGE` (16 pt) up under it and, when
+scrolled, dissolves into the sheet's colour (`ProgressiveEdge`, fade only) under
+the grabber and Done pill instead of being cut by a line. `SheetTitle` starts
+16 pt lower on Android, so at rest the title sits clear of that fade; content
+without a `SheetTitle` needs at least 16 pt of top padding. A sheet on a grouped page sets `headerStyle: { backgroundColor:
 colors.grouped }`; the Android sheet reads it as its surface colour. Lists of
 more than ~6 actions, or grouped actions, are sheets, not menus.
+
+A short sheet (permissions, usage, a rename, the network check) fits its
+content: `sheetOptions({ detents: "fitToContents" })` and `<FitSheet title
+doneLabel>` from `PageChrome`. The title sits in the header beside Done (17 pt
+semibold, centred), not as a large heading. iOS: the form sheet's
+`fitToContents` detent with no native header; `FitSheet` draws the title row.
+Android: `AndroidSheet` sizes the surface to the content height `FitSheet`
+reports (`useSheetFit`), capped at the full height (the content scrolls past
+that), with no larger detent to grow to.
 
 ### Toast (`Toast.tsx`)
 
 `showToast(text, action?)` from anywhere (host mounted in `_layout.tsx`), or
 `<Toast text action onDismiss bottom>` for screen-owned state (tasks, notes).
-`raised` surface, hairline, shadow, radius 20, one action in `accent`. Swipe it
-down or sideways (flicks count) to dismiss. Pass `bottom` when a bottom bar or
-the iOS 26 bottom search bar is present so it sits above them.
+A floating glass capsule (`GlassSurface`) with ink text and one action as a
+`well` pill. The action's `label` is its spoken name when the short title
+loses detail (`{ title: "Undo", label: "Undo delete" }`, "Open" → "Open run"). Pass `bottom` when a bottom bar or the iOS 26 bottom search bar is
+present so it sits above them.
 
 ### Empty states
 
@@ -240,15 +269,85 @@ The phone never installs, signs in or updates on a computer: a fix there is a se
 then check again.”) and the button checks again. Pass the `action` as a verb phrase (“load the changes”) and say when work is safe with
 `note`. Test text that decides behaviour with `rawErrorMessage`, never with `errorText`.
 
+### Glass kit (`src/ui/glass/`)
+
+Floating chrome in the Liquid Glass style: no bars, glass circles and pills over
+content that scrolls underneath. Screens never style glass themselves.
+
+| Piece | Use |
+|---|---|
+| `GlassSurface` | The material. iOS 26: native Liquid Glass (`expo-glass-effect`); older iOS: chrome blur + tint; Android: opaque `surface` + soft shadow. Reduce Transparency / Increase Contrast: solid with a 1 pt `line` edge. `clip` for cards with content. |
+| `GlassGroup` | Sibling surfaces that merge and split as they move (iOS 26). |
+| `GlassCircleButton` | 44 pt icon circle, label required. `glass` (floating), `well` (inside a glass card), `prominent` (Send), `negative` (Stop). |
+| `GlassButtonGroup` | Several icon buttons on one capsule, 44 pt targets side by side (Home's Tasks · Notes · Settings; the thread's Files · Terminal · Agents at `height={40}`, Agents with its harness logos as `content` in place of an icon). Never a row of separate circles. |
+| `GlassPill` | Title pill, chips; `well` inside a glass card (the model pill). `DonePill` closes sheets: text only inside a native iOS 26 header, its own pill with `own` (PageChrome's Edit / Save / Cancel). |
+| `FloatingHeader` | Left / centre / right slots over content, safe-area aware, with its top edge; reports its height. |
+| `ProgressiveEdge` | Where content meets chrome: fully opaque page colour over `solid` points at the screen edge, then an ease-out ramp to clear, with a progressive blur under the ramp on iOS (`blur={false}` behind a glass card; never on Android). |
+| `glassEntering` / `glassExiting` | Layout animations for anything glass that appears or leaves (`entering={glassEntering({ from: "below" })}`): from 0.4 opacity, a few points of rise and a no-overshoot spring; `reduced` keeps the opacity step only. `from`: `below` for bottom chrome (toasts), `above` for top chrome, `center` in place. |
+
+Tokens from `useGlass().tokens`: `well` is the fill of a control inside a glass
+card (the composer's "+", the model pill); `track` is the unfilled part of a
+small gauge or ring drawn on glass (the context ring), at least 3:1 against it.
+Text on glass stays `ink` / `secondary`.
+
+Rules: one glass layer per floating surface, never glass on glass (controls in
+the composer card use the `well` fill). Never wrap glass in `FadeIn` / `FadeOut`
+or fade it toward 0: Liquid Glass stops drawing below about 0.1 opacity and the
+surface arrives as bare text (`tests/design-system.test.mjs` fails on a `Fade`
+around a `<Glass…>` element). Use `glassEntering` / `glassExiting`, or scale or
+move it. A trigger hidden under its open menu uses `GLASS_HIDDEN` (opacity
+0.02), never 0, so the circle redraws when the menu closes. Don't clip a
+Liquid Glass view (`overflow: hidden` cuts its rim into a second outline);
+`GlassSurface clip` clips an inner view instead. Separate glass pills sit at
+least 12 pt apart in a plain row, not a `GlassGroup`, so they never merge at
+rest. Liquid Glass answers touches itself (`interactive`); the fallbacks
+scale to 0.96.
+
+### Page chrome (`src/ui/glass/PageChrome.tsx`)
+
+Every page and sheet header, built from the kit, with `GlassMenuButton` (the
+header's menu circle). Import it from `ui/glass/PageChrome` directly, not the
+kit index (it uses the menu kit, which uses the index). No native header on
+pages: their bar items would draw their own glass.
+
+| Page | Variant | Title |
+|---|---|---|
+| Top level, from Home or the sidebar: Threads, Notes, Tasks, Projects, Settings, Machines, Pull requests, Activity | `variant="large"` | September `largeTitle` (40 light) at the top of the content; a small centred title fades in once it has passed under the chrome. Pulled past the top it grows up to 8 % from its leading edge. |
+| Inside a thread or item: workspace tabs, file, note, task, project, pull request, settings pages, machine | `inline` (default) | Small centred title from the start; `titleAfter={n}` keeps it hidden until the page's own title (a note's, a project's) scrolls n points. |
+| Sheets | `SheetChrome` + `SheetTitle` | The platform sheet keeps its grabber and drag. A glass Done pill closes it ("Cancel" on forms that commit with their own button); the title is a `title` heading first in the content on both platforms. Sheet content stays a root ScrollView. |
+
+```tsx
+<PageChrome title="Notes" variant="large" actions={[{ icon: "square.and.pencil", label: "New note", onPress }]}>
+  <ChromePage>…</ChromePage>              // a Page that scrolls under the chrome
+</PageChrome>
+
+<PageChrome title="Tasks" variant="large" actions={[{ menu: items, label: "Task list options" }]}>
+  <ChromeList data={rows} renderItem={…} pull={{ refreshing, onRefresh, label }} />
+</PageChrome>
+```
+
+- `actions`: icon circles `{ icon, label, onPress }`, text pills `{ text, onPress, prominent }`
+  (Edit, Save, Done) and menu circles `{ menu, label }` that the themed menu grows
+  out of. Falsy entries are skipped. 8 pt apart.
+- `left` replaces the back circle (`null` for none); the default is `BackCircle`
+  (chevron on iOS, arrow on Android) whenever the stack can go back.
+- Scrollers: `ChromePage` (the September 24 pt page), `ChromeList` (FlatList; the
+  large title heads the list, the refresh spinner sits below the chrome, `pull`
+  adds Android's pull-to-refresh), `ChromeInset` for content that doesn't scroll
+  vertically (the task board, the terminal), or `useChromeScroll()` for a custom
+  `Animated` scroller (`scrollProps`, `contentTop`, `refreshOffset`).
+- Floating bottom bars on these pages (a selection bar, "Send 3 comments") are a
+  bottom `ChromeBar`; undo notices use the kit `Toast`.
+
 ### ChromeBar (`ChromeBar.tsx`)
 
 For custom floating chrome (the thread screen). Wrap the screen in
 `ChromeProvider`; render `<ChromeBar edge="top" scrollY={…}>` and
 `<ChromeBar edge="bottom">`; read `useChromeInsets()` for the list's content
 insets. The bar pads the safe area, measures itself and publishes its height.
-iOS: system chrome blur + `chrome` tint (opaque with Reduce Transparency).
-Android: `background` (or `tone="grouped"`). The top material fades in over the
-first 8 pt of scroll.
+The material is the glass kit's `ProgressiveEdge`: progressive blur and a fade
+into `background` on iOS, the fade alone on Android and with Reduce
+Transparency. The top material fades in over the first 8 pt of scroll.
 
 **Edge rule** (iOS 26's scroll edge effect): the material hugs the screen edge
 and the bar, never a fixed or percentage height.
@@ -257,7 +356,17 @@ and the bar, never a fixed or percentage height.
   (24 pt) into the bar, on an eased ramp. Content stays sharp right up to the
   bar and dissolves under its first row (chips, capsules), never above it.
 - Top bars: solid over the status bar and header, dissolving over `TOP_FADE`
-  (12 pt) just below the header.
+  (12 pt) just below the header. `FloatingHeader` pages (every `PageChrome`
+  page, the thread, Home): solid over the status bar, an ease-out ramp through
+  the pills, clear `HEADER_EDGE_SPILL` (32 pt) below them.
+- The thread's dock: the edge sits **behind the composer card**, solid from the
+  screen edge to the card's bottom and clear by the card's vertical middle
+  (progressive blur under the ramp on iOS, the fade alone on Android), riding
+  the keyboard. It never reaches the Files · Terminal · Agents capsule: the
+  capsule and every strip above the card (back to main, a child's status,
+  queued follow-ups, a move notice) float on their own surface (a `lg` glass
+  card for the strips), with no band behind them. The card ends 8 pt above the
+  home indicator (`useComposerBottomGap`) and 8 pt above the keyboard.
 - No hairline, no tinted slab. Anything stacked on a bar (chips, capsules) sits
   on that material without a box of its own. Solid footers over scrolling
   content are ChromeBars too (the pull request “Send to agent” bar). Interactive chrome always sits on the bar; when a bar grows, shift the list
@@ -281,11 +390,45 @@ fans them out oldest first (staggered, `SIZE` spring); Show less folds them.
 Delivering lifts a bubble away on `MASS`; dismissing sinks and fades while the
 rest close the gap. Reduce Motion: fades.
 
-The Agents capsule carries the only count (`WaitingBadge`: accent fill,
-`onAccent` tabular number, 19 pt with a background ring, top-trailing); its label
-never repeats it (“24 agents”, or “Waiting” when it has nothing else to say).
+The Agents button on the capsule is the thread's one entry to what it started
+(`agentsPillModel.ts`): the plain agents glyph until something is delegated,
+then the agents' harness logos overlapped like the desktop's badge (20 pt
+plates, 40 % overlap, ringed in the capsule's colour, first harness in front, at
+most three plus “+N”), a static 8 pt accent dot bottom-trailing while anything
+works, and the held-message count (`WaitingBadge`: accent fill, `onAccent`
+tabular number, 19 pt with a background ring, top-trailing). It opens the Agents
+sheet. Its spoken label says how many agents, which harnesses, and what works or
+waits. The transcript has no list of child threads of its own.
 The Agents list opens with a “Waiting for you” group of the same messages
 (`HeldSection`).
+
+The Agents list (`AgentsList`, `agentsListModel.ts`; the sheet, `/tasks` and the
+iPad inspector) lists **running processes only**: a finished process, failed
+ones included, leaves every list and count (the desktop's composer tray lists
+`isActiveTask` tasks only; a failed command stays in its turn's work tree). A
+process that ends while the list is open fades out in 150 ms and the rows close
+the gap (220 ms, no bounce). The Agents (person.2) | Processes (terminal)
+`Segmented` shows only while a process runs. Agents: "Needs you" (hand) and
+"Running" (working glyph) groups open at the top; finished agents fold under a
+"✓ Finished 18 ›" header, closed by default, its chevron turning 0→90° in
+180 ms, the choice kept while the app runs. Rows use the inbox anatomy: the
+harness logo (a terminal for a process), the title with its age trailing, and a
+12 pt status glyph with the status line under it. Segment, headers and logos all
+start on the page's 24 pt edge; the row highlight bleeds 12 pt past it.
+
+### Work tree (`src/features/WorkTree.tsx`, `workTreeModel.ts`)
+
+A turn's folded work reads like the desktop's: a `hammer` row "Worked for 2m 4s"
+opens a tree of runs ("› Ran 6 commands · read 1 file", words from the shared
+`runSummary`) separated by narration; a run opens to its steps: "Ran" + the
+command in a MONO chip on `raised` (`$ cd /home/…`, one line), "Read" + a file
+chip, "Thought". Every step opens in place (output, diff, reasoning). A live
+turn's folded runs use the same run row. Lines are 1 pt `line`, levels 22 pt
+apart, each stem hanging from the 14 pt glyph slot above it; a last child ends
+its stem in a 6 pt rounded elbow. Lines are 40 pt with 44 pt targets, `footnote`
+text. Only the chevron moves (0° → 90°, `DURATION.state`, EASE_OUT; none under
+Reduce Motion); rows come and go without layout animation and closed details
+unmount.
 
 ### Status (`src/state/status.ts`, `StatusGlyph`)
 
@@ -299,20 +442,137 @@ three-quarter pie, done check, failed “!”, stopped cross.
 ### Filters (`Segmented.tsx`)
 
 `<Segmented compact options value onChange label />` for list scopes (All /
-Working / Pinned / Archived): a capsule track with a raised thumb that slides.
-Non-compact for short settings choices. Never a black pill or loose text tabs.
+Working / Pinned / Archived): a capsule track with a raised thumb that slides on
+`SELECT` (no recoil, no entrance) with `haptics.select()`, a drawn shadow on both
+platforms. Non-compact for short settings choices. An option can be `disabled`. Never a black pill or loose
+text tabs.
+
+### Model sheet (`src/features/ModelSheet.tsx`)
+
+One sheet for the composer's Agent & model, Thread setup (embedded in the page,
+520 pt) and a Coordinator role's model. A form sheet with a grabber and no
+header; VoiceOver closes it with the escape gesture or a Done it finds first.
+
+```
+┌ rail 68 ┐┌ panel ───────────────────────────┐
+│   ★     ││ Codex               (22 pt, 700)  │
+│  ────   ││ ( ⌕ Search models             )   │  SlimSearch, 36 pt
+▌ [◎]     ││ ░ GPT-6.2 Sol                ☆ ░ │  current: `raised`, radius md
+│ [✳]ᴹ    ││   GPT-6.1 Sol                ★   │  star: `colors.star`
+└─────────┘└───────────────────────────────────┘
+ ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  the list dissolves
+ (⚡)             High                     ↺      fast · effort · reset, 32 pt
+ (●══●══◯──●──●)                                  EffortSlider
+```
+
+- Rail: Favourites, a short divider, then one 48 pt tile per agent account (an
+  agent with several accounts gets a tile each with a 22 pt initial badge in the
+  account's swatch). The selected tile has a 2 pt ink ring and a 4 × 24 bar on the
+  rail's edge that slides on `SELECT`. A tile only switches the list; choosing a
+  model commits the agent, account and model together. Unset-up agents are
+  dimmed and say why when tapped; a locked target (a turn running, a subagent)
+  is dimmed and its list says why.
+- List: "Agent default" first (`includeDefault`), the name and a description only
+  when it adds something, "Use “id”" for an exact ID. No check marks or tiles.
+- Favourites: per device (`favoriteModels.ts`, keyed `<kind>:<account>:<model>`).
+  Starring: light haptic, the star pops 0.85 → 1 on `SELECT` (Android `RECOIL`).
+- Size: a light picker. It opens at `MODEL_SHEET_DETENT` (58 %) and grows to
+  full height when dragged or when the search takes focus (Android's sheet through
+  `useSheetExpand`; iOS's form sheet moves up with the keyboard). Title 22/28 bold,
+  the account in a 12 pt caption, a 36 pt search, 44–48 pt rows, 48 pt tiles on a
+  64 pt rail. The list dissolves under the search and above the bar
+  (`ProgressiveEdge`, no hairline).
+- Bar: hidden when the committed model has no effort, fast or other traits, and
+  while the keyboard is up. Fast · effort · reset share one 32 pt line (targets
+  grow to 44). Other traits are 32 pt value capsules with menus.
+- `EffortSlider`: 28 pt track (`line`), accent fill to the thumb, a dot per effort,
+  a 32 pt `surface` thumb in a 36 pt row (44 pt target). Drag (selection haptic per detent, live label), tap a
+  dot, or adjust with VoiceOver. Release projects the velocity to a detent
+  (`projectedStep`) and springs there on `RECOIL` with that velocity; a tap uses
+  `SELECT`. The thumb grows 8 % while held; on Android it also stretches with speed.
+
+Permissions and usage are their own short sheets (`composer-permissions`,
+`composer-usage`) from the composer's shield and context ring, sized to their
+content (`FitSheet`). `OptionRow`,
+`OptionTile`, `SlimSearch` and `SelectionCheck` (`ModelPicker.tsx`) remain for
+option lists. The rules are pure in `modelPickerModel.ts`, `effortSliderModel.ts`
+and `favoriteModelsModel.ts`.
+
+### Composer context line (`src/features/ComposerContext.tsx`)
+
+Home's composer says where a new thread runs as a row of small capsules at the
+top of the card, above the input: "(📁 demo ⌄) (💻 SatyaMas ⌄) (⑂ New worktree ·
+feature ⌄)". Three parts, each its own picker (`composerContextModel.ts`): the
+project (ink 600, folder icon, the project picker sheet), the machine (laptop
+icon, `MachineChip layout="inline"`; only with two or more machines, since one
+machine needs no choice) and, for a git project, the workspace (branch icon; a
+menu: This checkout / New worktree, and a worktree's Base branch submenu).
+`ContextCapsule`: 28 pt, radius full, 10 pt sides, the `well` fill of the model
+pill, a 14 pt icon, a `caption` label (500, the project 600), a 9 pt ⌄; 6 pt
+apart; 44 pt targets through `CAPSULE_SLOP`. Long names truncate in the middle
+at 168 pt. The row never wraps: when the capsules overflow it scrolls sideways
+and its ends dissolve through a mask (works on glass). Agent activity ("3
+working") sits at its end. The model pill below names the model
+(`pillModelName`: "Opus 5.5", the agent's default model, or "Default"), never
+the agent.
 
 ### Scope bar (`src/features/ScopeBar.tsx`)
 
 Notes and Tasks open with one compact row under the search: the space chip
-(`SpaceSwitcher always`, so Manage spaces stays reachable with one space) and a
+(`SpaceSwitcher always`, so Manage spaces stays reachable with one space; it
+reads "All spaces" by default) and a
 project filter capsule (“All projects ⌄”, “Global ⌄”, “kybern ⌄” with the
 project's dot) opening a menu of All projects, then Global and the space's
-projects. Both are `ValueCapsule`s (32 pt, `raised`, full radius), the same
-control as Home's space chip. `useProjectScope(screen, linkedProjectId)`
+projects. Both are `ValueCapsule`s and open the same menus as the inbox's
+space picker and project filter. `useProjectScope(screen, linkedProjectId)`
 remembers the filter per screen per computer in SecureStore; a `projectId` link
 preselects without overwriting it; switching to a space without the chosen
 project resets it to All projects. Switching filters swaps the list, no motion.
+The bar pads itself for edge-to-edge use; inside a page that already pads its
+content (Notes, Tasks) pass `inset={false}` instead of cancelling the padding
+with negative margins.
+
+### Thread inbox (`app/library.tsx`, `Sidebar.tsx`, `ThreadRows.tsx`, `inboxModel.ts`)
+
+The Threads screen, the iPad sidebar and Home's "Pick up a thread" are one
+design, after T3 Code's thread list. Every linked machine's threads, merged:
+no machine filter in lists (the composer picks the machine for a new thread).
+
+- Header: back, the **space picker** as the centre title (`SpaceTitle`: a glass
+  pill with the space's tile, name and ⌄; the menu lists **All spaces** (the
+  default, a grid mark), then the spaces with their tiles and project counts,
+  the active one checked, then New space and Manage spaces). With one space the
+  title is plain text and New space sits in "…". Then search and "…" (Start a
+  thread; Projects, Pull requests, Activity, Resume a session; Agent, Archived
+  threads, Mark all as read). Below: "All projects ⌄", the project filter. No
+  link list at the bottom: Home's capsule has Tasks, Notes and Settings.
+- Shelves (`inboxItems`), in this order, each with a caption-style
+  `SectionHeader` (12 pt glyph, name, count). None of them fold:
+  1. 📌 **Pinned**, only when something is pinned.
+  2. ⚡ **Running**: agents at work, newest first. (T3 folds its Working
+     shelf; the owner asked for running first and open.)
+  3. ✋ **Needs you**: approval, input, failed, finished-not-yet-seen, in that
+     order, then newest.
+  4. 🕘 **Recent**: everything else, newest first. 8 full rows, then slim rows
+     (also from the first daemon-Older thread on), 20 rows, then "Show 25
+     more", then the computers' unlisted threads. With no other shelf it has
+     no heading.
+  No segmented control: a segment would hide threads that need the reader.
+  Search and the archive are one flat list. Home's "Pick up a thread" shows the
+  first two in this order (`inboxOrder`).
+- Row: the agent's mark, the title in one line (`label` weight, 17 pt on the
+  phone), then 📁 project and 💻 machine (two or more machines) in `footnote`.
+  Trailing: the status as a dot and a `caption` label (`STATUS_LABEL`:
+  Approval, Needs input, Working, Failed, Done; accent for requests, red for
+  failed, a breathing dot while working), else the time. The iPad sidebar's
+  narrow column keeps the dot on the right and puts the label under the title.
+  60 pt, 12 pt inside the list's 12 pt edge, no hairlines. Long-press lifts the
+  row as a card and opens the thread menu; the phone keeps Pin and Archive
+  swipes.
+- iPad sidebar header: the space picker, New thread · Hide sidebar, and "…"
+  (the thread options plus Tasks, Notes, Projects, Pull requests, Activity,
+  Resume a session and Settings).
+- Switching space or project swaps the list without motion.
 
 ### Copy helpers
 
@@ -325,7 +585,8 @@ buttons, errors say what to do next.
 | Moment | Call |
 |---|---|
 | A value commits (status, priority, criteria, segmented) | `haptics.select()` |
-| Swipe threshold crossed, sheet detent catches | `haptics.threshold()` |
+| Swipe threshold crossed, sheet detent catches, a model starred | `haptics.threshold()` |
+| The effort slider crosses a detent | `haptics.select()` |
 | Delete / archive commits | `haptics.commit()` |
 | Task started, follow-up sent | `haptics.success()` |
 | Android long-press menu opens | `haptics.menu()` (no-op on iOS) |
@@ -341,8 +602,22 @@ follows via `SIZE`, corners on `CORNER`), **weight** (sheets `SHEET`, panes
 velocity)` on release), **recoil** (`RECOIL`, dampingRatio 0.8, only when a
 finger or mass carried energy), **inertia** (`project(position, velocity)`
 decides where a flick lands), **gooey** (`gooeyLag` / `TRAIL`: an outline lags
-its content; content never scales).
+its content; content never scales). **select** (`SELECT`, critically damped):
+a selection moving after a tap (segmented thumbs, the model checkmark).
 
+Android draws every glass element with the same shape, size and layout as iOS,
+as a flat opaque `surface` with a drawn shadow, and moves with this same
+vocabulary: menus morph out of their trigger with the trailing outline, sheets
+carry momentum, inertia and recoil, pressed pills and circles scale to 0.96,
+glass entrances settle without overshoot. Header actions are the same on both
+(Android refreshes lists by pulling, never with an extra header button).
+
+- Pages push like iOS on both platforms. Android uses react-native-screens'
+  `ios_from_right` (the new page slides in from the right over the old one,
+  which shifts 30 % left; back reverses it). The Android native stack has no
+  interactive edge swipe: the system back gesture plays the pop once released.
+  Sheets keep their own presentation; in-page tabs never slide. Reduce Motion /
+  Remove animations: a fade.
 - Fingers → springs carrying velocity. No finger → `EASE_OUT` (`CSS_EASE_OUT`
   for Reanimated CSS transitions), `EASE_IN_OUT` for in-place morphs.
   Durations in `DURATION`; nothing without a finger runs past 300 ms.

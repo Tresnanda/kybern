@@ -47,7 +47,7 @@ export function writePrefs(environmentId: string, prefs: ListPrefs) {
     try {
       const file = fileFor(environmentId);
       if (!file.exists) file.create();
-      file.write(JSON.stringify(prefs));
+      file.writeSync(JSON.stringify(prefs));
     } catch {
       // Preferences are a convenience; the next change tries again.
     }
