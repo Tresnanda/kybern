@@ -178,7 +178,9 @@ Anchoring and motion:
   A long-pressed row opens at the finger. The trigger stays visible.
 - The silhouette starts at the trigger (a 44 pt capsule under the finger for a
   row): centre on `MASS`, size on `SIZE`, corners from the trigger's radius to
-  20. Its material condenses out of the trigger over the first 20 % of the size
+  20. Its outline (shadow, hairline; the opaque surface on Android) trails on
+  `TRAIL` and stretches toward where the surface came from (`gooeyLag`): a
+  short tail out of the trigger on open, a swell as it drains back on close. Its material condenses out of the trigger over the first 20 % of the size
   spring and dissolves back into it on close, before the modal is removed. Text
   never scales; Reduce Motion cross-fades.
 - Spaces in a menu use `leading: <SpaceTile size={20} />`. Native iOS menus
@@ -206,10 +208,13 @@ errors and acknowledgements, never for menus.
 Sheets are routes. Give the screen `sheetOptions({ detents })` in
 `app/_layout.tsx`. iOS: native `formSheet` with grabber and detents. Android:
 `AndroidSheet` — one opaque surface in the page's colour, top radius 28, `scrim`,
-grabber, drag to dismiss carrying release velocity (flick down dismisses, flick
-up expands with a light haptic), liquid-gooey outline. The header (title and
-close on the content inset) sits on that same surface: no second colour, no
-divider. A sheet on a grouped page sets `headerStyle: { backgroundColor:
+and the iOS layout: a grabber (tap or TalkBack toggles the two heights), a
+centred 17 pt title and the glass Done pill. Drag to dismiss carries the release
+velocity into the close (momentum); where the release would come to rest decides
+(`project`, about a third of the sheet's height: inertia); a release with energy
+settles back with `RECOIL`, one without on a critically damped spring; a flick
+up expands with a light haptic; the liquid-gooey outline lags on entry and drag.
+The header sits on that same surface: no second colour, no divider. A sheet on a grouped page sets `headerStyle: { backgroundColor:
 colors.grouped }`; the Android sheet reads it as its surface colour. Lists of
 more than ~6 actions, or grouped actions, are sheets, not menus.
 
@@ -286,7 +291,7 @@ pages: their bar items would draw their own glass.
 |---|---|---|
 | Top level, from Home or the sidebar: Threads, Notes, Tasks, Projects, Settings, Machines, Pull requests, Activity | `variant="large"` | September `largeTitle` (40 light) at the top of the content; a small centred title fades in once it has passed under the chrome. Pulled past the top it grows up to 8 % from its leading edge. |
 | Inside a thread or item: workspace tabs, file, note, task, project, pull request, settings pages, machine | `inline` (default) | Small centred title from the start; `titleAfter={n}` keeps it hidden until the page's own title (a note's, a project's) scrolls n points. |
-| Sheets | `SheetChrome` + `SheetTitle` | The platform sheet keeps its grabber and drag. A glass Done pill closes it ("Cancel" on forms that commit with their own button); on iOS the title is a `title` heading first in the content, Android's sheet header shows it. Sheet content stays a root ScrollView. |
+| Sheets | `SheetChrome` + `SheetTitle` | The platform sheet keeps its grabber and drag. A glass Done pill closes it ("Cancel" on forms that commit with their own button); the title is a `title` heading first in the content on both platforms. Sheet content stays a root ScrollView. |
 
 ```tsx
 <PageChrome title="Notes" variant="large" actions={[{ icon: "square.and.pencil", label: "New note", onPress }]}>
@@ -377,8 +382,21 @@ three-quarter pie, done check, failed “!”, stopped cross.
 ### Filters (`Segmented.tsx`)
 
 `<Segmented compact options value onChange label />` for list scopes (All /
-Working / Pinned / Archived): a capsule track with a raised thumb that slides.
-Non-compact for short settings choices. Never a black pill or loose text tabs.
+Working / Pinned / Archived): a capsule track with a raised thumb that slides on
+`SELECT` (no recoil, no entrance) with `haptics.select()`, a drawn shadow on both
+platforms. Non-compact for short settings choices and a sheet's sections (Model ·
+Permissions · Usage). An option can be `disabled`. Never a black pill or loose
+text tabs.
+
+### Model picker (`src/features/ModelPicker.tsx`)
+
+One picker for the Agent & model sheet, Thread setup and a Coordinator role's
+model: a slim 36 pt search heading flat `OptionRow`s (32 pt tile with the agent's
+mark, name, one-line description), "Agent default" first (`includeDefault`), and
+“Use “id”” when the query is an exact ID. `SelectionCheck` is the checkmark that
+moves between rows (fades in from 0.7 on `SELECT`, fades out of the old row).
+`EffortControl` is the inline effort choice (a compact Segmented: Default, then
+each supported effort). The rules are pure in `modelPickerModel.ts`.
 
 ### Scope bar (`src/features/ScopeBar.tsx`)
 
@@ -422,7 +440,15 @@ follows via `SIZE`, corners on `CORNER`), **weight** (sheets `SHEET`, panes
 velocity)` on release), **recoil** (`RECOIL`, dampingRatio 0.8, only when a
 finger or mass carried energy), **inertia** (`project(position, velocity)`
 decides where a flick lands), **gooey** (`gooeyLag` / `TRAIL`: an outline lags
-its content; content never scales).
+its content; content never scales). **select** (`SELECT`, critically damped):
+a selection moving after a tap (segmented thumbs, the model checkmark).
+
+Android draws every glass element with the same shape, size and layout as iOS,
+as a flat opaque `surface` with a drawn shadow, and moves with this same
+vocabulary: menus morph out of their trigger with the trailing outline, sheets
+carry momentum, inertia and recoil, pressed pills and circles scale to 0.96,
+glass entrances settle without overshoot. Header actions are the same on both
+(Android refreshes lists by pulling, never with an extra header button).
 
 - Fingers → springs carrying velocity. No finger → `EASE_OUT` (`CSS_EASE_OUT`
   for Reanimated CSS transitions), `EASE_IN_OUT` for in-place morphs.
