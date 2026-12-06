@@ -477,12 +477,6 @@ export default function Notes() {
       title="Notes"
       variant="large"
       actions={[
-        Platform.OS === "android" && {
-          icon: "arrow.clockwise",
-          label: "Refresh notes",
-          disabled: refreshing || !connected,
-          onPress: () => void reload(),
-        },
         {
           icon: "square.and.pencil",
           label: "New note",
@@ -492,6 +486,7 @@ export default function Notes() {
       ]}
     >
       <ChromeList
+        pull={{ refreshing, onRefresh: () => void reload(), label: "Refreshing notes" }}
         data={rows}
         keyExtractor={(row) => row.key}
         keyboardShouldPersistTaps="handled"

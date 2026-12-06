@@ -408,9 +408,6 @@ export default function Tasks() {
     ...(connected && visible.length
       ? [{ title: "Select tasks", icon: "checkmark.circle" as const, onPress: () => setSelecting(true) }]
       : []),
-    ...(Platform.OS === "android"
-      ? [{ title: "Refresh", icon: "arrow.clockwise" as const, onPress: () => void reload() }]
-      : []),
   ];
 
   const header = (
@@ -459,6 +456,7 @@ export default function Tasks() {
         </ChromeInset>
       ) : (
       <ChromeList
+        pull={{ refreshing, onRefresh: () => void reload(), label: "Refreshing tasks" }}
         data={rows}
         keyExtractor={(row) => row.key}
         keyboardShouldPersistTaps="handled"

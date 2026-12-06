@@ -69,10 +69,9 @@ const ShowMore = memo(function ShowMore({ remaining, onPress }: { remaining: num
   );
 });
 
-/** The header's glass controls: refresh (Android), the filter menu and New thread. */
-function libraryActions(menu: readonly MenuItem[], refreshing: boolean, onRefresh: () => void): (PageAction | false)[] {
+/** The header's glass controls, the same on both platforms (Android refreshes by pulling): the filter menu and New thread. */
+function libraryActions(menu: readonly MenuItem[]): (PageAction | false)[] {
   return [
-    Platform.OS === "android" && { icon: "arrow.clockwise", label: "Refresh threads", disabled: refreshing, onPress: onRefresh },
     { menu, title: "Threads", label: "Thread filters" },
     { icon: "square.and.pencil", label: "Start a thread", onPress: () => router.dismissTo("/") },
   ];
@@ -242,7 +241,7 @@ export default function Library() {
   const clear = () => setFilter((f) => ({ ...DEFAULT_FILTER, query: f.query }));
 
   return (
-    <PageChrome title="Threads" variant="large" actions={libraryActions(menu, refreshing, () => void reload())}>
+    <PageChrome title="Threads" variant="large" actions={libraryActions(menu)}>
         <ChromeList
           pull={{ refreshing, onRefresh: reload, label: "Refreshing threads" }}
           data={items}
