@@ -372,7 +372,7 @@ function ThreadListRowView({ row, ctx, first = false }: RowProps) {
             tone: "neutral",
             full: true,
             onPress: () => {
-              void archiveThread(thread.id).catch(fail);
+              void archiveThread(thread.id, thread.updated_at).catch(fail);
             },
           },
         ],

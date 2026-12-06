@@ -1,3 +1,4 @@
+import { keepRestoredPlaces } from "../src/features/restoredPlaces";
 import { isThreadCached, prefetchThreads, threadHasActivity } from "../src/state/runtime";
 import { markThreadTap } from "../src/state/devTiming";
 import { router, useFocusEffect } from "expo-router";
@@ -205,7 +206,7 @@ export default function Home() {
   const chosenMachine = target.remote || !target.reachable ? target.chosen : undefined;
   // The agents follow the machine: another machine's come from that machine.
   const providers = useProviders(chosenMachine ? { machineId: chosenMachine.machineId, reachable: target.reachable } : undefined);
-  const recent = useMemo(() => recentThreads(lists.threads, spaceProjects), [lists.threads, spaceProjects]);
+  const recent = useMemo(() => recentThreads(keepRestoredPlaces(lists.threads), spaceProjects), [lists.threads, spaceProjects]);
   // The threads Home offers to pick up load ahead of a tap (#248).
   useEffect(() => {
     if (focused) prefetchThreads(recent);

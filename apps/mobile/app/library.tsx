@@ -1,3 +1,4 @@
+import { keepRestoredPlaces } from "../src/features/restoredPlaces";
 import { attentionItems } from "../../../packages/kybern-client/src/threadAttention";
 import {
   DEFAULT_FILTER,
@@ -113,7 +114,7 @@ export default function Library() {
 
   const isWorking = useCallback((t: Thread) => threadHasActivity(t, lists.activity), [lists.activity]);
   const rows = useMemo(
-    () => filterThreads({ threads: lists.threads, projects: lists.projects, spaceId, filter, isWorking }),
+    () => filterThreads({ threads: keepRestoredPlaces(lists.threads), projects: lists.projects, spaceId, filter, isWorking }),
     [lists.threads, lists.projects, spaceId, filter, isWorking],
   );
   const children = useMemo(() => Object.values(list.children), [list.children]);
@@ -167,7 +168,7 @@ export default function Library() {
   }, [items]);
 
   const live = useMemo(
-    () => filterThreads({ threads: lists.threads, projects: lists.projects, spaceId, filter: DEFAULT_FILTER, isWorking }),
+    () => filterThreads({ threads: keepRestoredPlaces(lists.threads), projects: lists.projects, spaceId, filter: DEFAULT_FILTER, isWorking }),
     [lists.threads, lists.projects, spaceId, isWorking],
   );
   const attention = useMemo(() => attentionItems(live, attentionSignals(list)), [live, list]);

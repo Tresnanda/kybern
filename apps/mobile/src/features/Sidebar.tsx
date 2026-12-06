@@ -1,3 +1,4 @@
+import { keepRestoredPlaces } from "./restoredPlaces";
 import { attentionItems } from "../../../../packages/kybern-client/src/threadAttention";
 import { BlurView } from "expo-blur";
 import { router, useGlobalSearchParams } from "expo-router";
@@ -222,13 +223,13 @@ export function Sidebar() {
 
   const isWorking = useCallback((t: Thread) => threadHasActivity(t, lists.activity), [lists.activity]);
   const rows = useMemo(
-    () => filterThreads({ threads: lists.threads, projects: lists.projects, spaceId, filter, isWorking }),
+    () => filterThreads({ threads: keepRestoredPlaces(lists.threads), projects: lists.projects, spaceId, filter, isWorking }),
     [lists.threads, lists.projects, spaceId, filter, isWorking],
   );
   // One group per project, in the user's project order (as the desktop does).
   const groups = useMemo(() => groupByProject(rows, lists.projects, list.projectOrder), [rows, lists.projects, list.projectOrder]);
   const live = useMemo(
-    () => filterThreads({ threads: lists.threads, projects: lists.projects, spaceId, filter: DEFAULT_FILTER, isWorking }),
+    () => filterThreads({ threads: keepRestoredPlaces(lists.threads), projects: lists.projects, spaceId, filter: DEFAULT_FILTER, isWorking }),
     [lists.threads, lists.projects, spaceId, isWorking],
   );
   const attention = useMemo(() => attentionItems(live, attentionSignals(list)), [live, list]);

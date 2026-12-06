@@ -246,7 +246,7 @@ export default function Workspace() {
                                 await rpc("threads.archive", {
                                   thread_id: thread.id,
                                 });
-                                showArchivedToast(thread.id);
+                                showArchivedToast(thread.id, thread.updated_at);
                                 router.dismissTo("/library");
                               }, undefined, "archive the thread"),
                           },

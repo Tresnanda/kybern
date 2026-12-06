@@ -124,3 +124,19 @@ test("projectSection folds inactive threads into Older unless a filter lists eve
   assert.deepEqual(ids(projectSection(threads, false, { unread: { e: true } })), { recent: ["a", "c", "d", "e", "f"], older: ["b"] });
   assert.deepEqual(ids(projectSection(threads, true, {})), { recent: ["a", "b", "c", "d", "e", "f"], older: [] });
 });
+
+test("Undo after archive keeps the thread's place until it changes again", async () => {
+  const { keepRestoredPlaces, places } = await import("../src/features/restoredPlaces.ts");
+  const before = "2026-12-01T10:00:00Z";
+  places.set("t1", { before, undone: true });
+  // Still archived: untouched.
+  const archived = [{ id: "t1", status: "archived", updated_at: "2026-12-06T09:00:00Z" }];
+  assert.equal(keepRestoredPlaces(archived), archived);
+  // The unarchive's stamp sorts at the old time.
+  const back = keepRestoredPlaces([{ id: "t1", status: "idle", updated_at: "2026-12-06T09:00:05Z" }]);
+  assert.equal(back[0].updated_at, before);
+  // A later change (a new turn) ends the override.
+  const moved = keepRestoredPlaces([{ id: "t1", status: "idle", updated_at: "2026-12-06T09:10:00Z" }]);
+  assert.equal(moved[0].updated_at, "2026-12-06T09:10:00Z");
+  assert.equal(places.has("t1"), false);
+});
