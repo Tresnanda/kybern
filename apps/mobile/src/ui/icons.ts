@@ -98,7 +98,7 @@ import Pulse01Icon from "@hugeicons/core-free-icons/Pulse01Icon";
 import PuzzleIcon from "@hugeicons/core-free-icons/PuzzleIcon";
 import QrCodeScanIcon from "@hugeicons/core-free-icons/QrCodeScanIcon";
 import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
-import RotateLeft01Icon from "@hugeicons/core-free-icons/RotateLeft01Icon";
+import Undo02Icon from "@hugeicons/core-free-icons/Undo02Icon";
 import Route01Icon from "@hugeicons/core-free-icons/Route01Icon";
 import ScanIcon from "@hugeicons/core-free-icons/ScanIcon";
 import Search01Icon from "@hugeicons/core-free-icons/Search01Icon";
@@ -269,7 +269,8 @@ export const androidIcons = {
   tray: InboxIcon,
   "checkmark.shield": SecurityCheckIcon,
   "bolt.fill": FlashIcon,
-  "arrow.counterclockwise": RotateLeft01Icon,
+  // A three-quarter arc turning back: SF's counterclockwise arrow (RotateLeft01 is a hand turning a knob).
+  "arrow.counterclockwise": Undo02Icon,
   shield: Shield01Icon,
   creditcard: CreditCardIcon,
   // An agent, where no harness logo applies (SF Symbols has no robot; both draw a head with a mind).
