@@ -715,7 +715,9 @@ glass entrances settle without overshoot. Header actions are the same on both
   left under a 12 % veil, on a critically damped spring (380 ms); back
   reverses it. A swipe from the left 64 pt follows the finger, and the release
   (position plus velocity) decides whether it goes back; the spring carries the
-  finger's speed. Hardware and system back play the same pop once released. A
+  finger's speed. Hardware and system back play the same pop once released
+  (the library is patched to hold a back with expo-router's `usePreventRemove`:
+  expo-router 58's navigation never emits the `beforeRemove` it listened for). A
   `router.replace` never plays a close; a thread taking its real id (`swap`)
   appears in place. Sheets keep their own presentation and never move the page
   under them; in-page tabs never slide. Reduce Motion / Remove animations: a fade.

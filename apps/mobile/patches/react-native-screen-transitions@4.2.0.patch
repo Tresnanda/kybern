@@ -1,32 +1,417 @@
+diff --git a/lib/module/adapters/with-screen-transitions/lifecycle/index.js b/lib/module/adapters/with-screen-transitions/lifecycle/index.js
+index 67acd43861c42a5bf8357f23b2a357ec4286dda5..046e4761e543dfa474646aee000aca92ef4ef970 100644
+--- a/lib/module/adapters/with-screen-transitions/lifecycle/index.js
++++ b/lib/module/adapters/with-screen-transitions/lifecycle/index.js
+@@ -1,10 +1,24 @@
+ "use strict";
+ 
++import { PreventRemovalProvider } from "expo-router/build/global-state/removalPrevention";
+ import { useScreenLifecycle } from "../../../navigators/blank-stack/components/lifecycle/use-screen-lifecycle";
+ import { useBuilderStore } from "../../../providers/builder";
+ import { useNativeCloseTransitionIntent } from "./use-native-close-transition-intent";
++import { jsx as _jsx } from "react/jsx-runtime";
++
++// See src/adapters/with-screen-transitions/lifecycle/index.tsx.
+ export function NativeStackLifecycle() {
+   const current = useBuilderStore(store => store.descriptors.current);
++  return /*#__PURE__*/_jsx(PreventRemovalProvider, {
++    routeKey: current.route.key,
++    children: /*#__PURE__*/_jsx(NativeStackCloseLifecycle, {
++      current: current
++    })
++  });
++}
++function NativeStackCloseLifecycle({
++  current
++}) {
+   const {
+     completeClose
+   } = useNativeCloseTransitionIntent(current);
 diff --git a/lib/module/adapters/with-screen-transitions/lifecycle/use-native-close-transition-intent.js b/lib/module/adapters/with-screen-transitions/lifecycle/use-native-close-transition-intent.js
-index 8e0e12fb3ba0418c10dfc8ce47a28bfec9dc65a9..f689f962c8b44ffb0984eab4a05146cb41aa753f 100644
+index 8e0e12fb3ba0418c10dfc8ce47a28bfec9dc65a9..e902c8acdc5fcd363900e8be4e4840d1627681a4 100644
 --- a/lib/module/adapters/with-screen-transitions/lifecycle/use-native-close-transition-intent.js
 +++ b/lib/module/adapters/with-screen-transitions/lifecycle/use-native-close-transition-intent.js
-@@ -35,6 +35,11 @@ export function useNativeCloseTransitionIntent(current) {
-     if (isCloseActionReplay(event.data.action)) {
-       return;
-     }
-+    // A replace swaps the route in place: there is nothing to close, and
-+    // playing one would slide the page out before its replacement arrives.
-+    if (event.data.action?.type === "REPLACE") {
-+      return;
-+    }
-     const state = current.navigation.getState();
-     const routeIndex = state.routes.findIndex(route => route.key === routeKey);
-     const action = event.data.action;
+@@ -1,69 +1,117 @@
+ "use strict";
+ 
+-import { useLayoutEffect, useRef } from "react";
++import { useIsFocused, usePreventRemove } from "expo-router";
++import { useRef, useState } from "react";
+ import useStableCallback from "../../../hooks/use-stable-callback";
+ import { resetStoresForScreen } from "../../../navigators/blank-stack/components/lifecycle/hooks/helpers/reset-stores-for-screen";
+ import { useNavigationHelpers } from "../../../navigators/blank-stack/hooks/use-navigation-helpers";
++                                                                 
+ import { useScreenRelationships } from "../../../providers/builder/topology";
+ import { useOptionalMotionStore } from "../../../providers/motion";
+-import { dispatchCloseAction, isCloseActionReplay } from "../../../utils/navigation/close-action-replay";
+-import { doesNavigatorOwnCloseAction, shouldInterceptClose } from "./close-interception-rules";
+-export function useNativeCloseTransitionIntent(current) {
+-  const routeKey = current.route.key;
+-  const {
+-    parentScreenKey
+-  } = useScreenRelationships();
+-  const {
+-    dismissScreen,
+-    requestDismiss
+-  } = useNavigationHelpers();
+-  const pendingActionRef = useRef(null);
+-  const nearestAncestorDismissing = useOptionalMotionStore(parentScreenKey ?? null, store => store.state.dismissing);
+-  const completeClose = useStableCallback(() => {
+-    const pendingAction = pendingActionRef.current;
+-    pendingActionRef.current = null;
+-    if (pendingAction) {
+-      dispatchCloseAction(pendingAction, action => {
+-        current.navigation.dispatch(action);
+-      });
+-    } else {
+-      dismissScreen();
+-    }
+-    resetStoresForScreen(routeKey);
+-  });
+-  const handleBeforeRemove = useStableCallback(event => {
+-    if (isCloseActionReplay(event.data.action)) {
+-      return;
+-    }
+-    const state = current.navigation.getState();
+-    const routeIndex = state.routes.findIndex(route => route.key === routeKey);
+-    const action = event.data.action;
+-    const ownsAction = doesNavigatorOwnCloseAction({
+-      state,
+-      action
+-    });
+-    const shouldIntercept = shouldInterceptClose({
+-      enabled: current.options.enableTransitions === true,
+-      ownsAction,
+-      ancestorDismissing: !!nearestAncestorDismissing?.get(),
+-      routeIndex,
+-      focusedIndex: state.index
+-    });
+-    if (!shouldIntercept) {
+-      return;
+-    }
+-    pendingActionRef.current ??= event.data.action;
+-    if (!requestDismiss()) {
+-      pendingActionRef.current = null;
+-      return;
+-    }
+-    event.preventDefault();
+-  });
+-  useLayoutEffect(() => {
+-    return current.navigation.addListener?.("beforeRemove", handleBeforeRemove);
+-  }, [current.navigation, handleBeforeRemove]);
+-  return {
+-    completeClose
+-  };
++                                                           
++import {
++	doesNavigatorOwnCloseAction,
++	shouldInterceptClose,
++} from "./close-interception-rules";
++
++                             
++	                      
++	                   
++  
++
++/**
++ * Holds a back (router.back, the system back, dismissTo) until the close
++ * transition has played, then lets it through.
++ *
++ * expo-router 58 runs its own React Navigation fork, which never emits
++ * `beforeRemove`: a listener for it is silently never called, so every back
++ * removed the screen at once with no close and left the screen under it in
++ * its covered pose. In the fork a screen holds removals with
++ * `usePreventRemove` and hears each held one as `removePrevented`, with a
++ * `repeat` that lets it through. Only the focused screen holds them: only it
++ * owns a stack close transition.
++ */
++export function useNativeCloseTransitionIntent(current                )   
++	                          
++  {
++	const routeKey = current.route.key;
++	const { parentScreenKey } = useScreenRelationships();
++	const { dismissScreen, requestDismiss } = useNavigationHelpers();
++	const pendingRepeatRef = useRef                     (null);
++	const enabled =
++		(current.options                            ).enableTransitions === true;
++	const focused = useIsFocused();
++	// Set once a removal is let through, so the hold isn't left claimed.
++	const [released, setReleased] = useState(false);
++
++	const nearestAncestorDismissing = useOptionalMotionStore(
++		parentScreenKey ?? null,
++		(store) => store.state.dismissing,
++	);
++
++	const handleRemovePrevented = useStableCallback(
++		({ data, repeat: letThrough }                      ) => {
++			const repeat = () => {
++				setReleased(true);
++				letThrough();
++			};
++			// A close is already playing: it lets the first action through.
++			if (pendingRepeatRef.current) {
++				return;
++			}
++			const action = data.action;
++			// A replace swaps the route in place: there is nothing to close, and
++			// playing one would slide the page out before its replacement arrives.
++			if (action?.type === "REPLACE") {
++				repeat();
++				return;
++			}
++
++			const state = current.navigation.getState();
++			const routeIndex = state.routes.findIndex(
++				(route) => route.key === routeKey,
++			);
++			const shouldIntercept = shouldInterceptClose({
++				enabled,
++				ownsAction: doesNavigatorOwnCloseAction({ state, action }),
++				ancestorDismissing: !!nearestAncestorDismissing?.get(),
++				routeIndex,
++				focusedIndex: state.index,
++			});
++			if (!shouldIntercept) {
++				repeat();
++				return;
++			}
++
++			pendingRepeatRef.current = repeat;
++			if (!requestDismiss()) {
++				pendingRepeatRef.current = null;
++				repeat();
++			}
++		},
++	);
++
++	const releaseRemoval = usePreventRemove(
++		enabled && focused && !released,
++		handleRemovePrevented,
++	);
++
++	const completeClose = useStableCallback(() => {
++		const repeat = pendingRepeatRef.current;
++		pendingRepeatRef.current = null;
++
++		if (repeat) {
++			repeat();
++		} else {
++			// A gesture closed the screen: nothing is held, so stop holding
++			// before the screen's own pop.
++			setReleased(true);
++			releaseRemoval();
++			dismissScreen();
++		}
++
++		resetStoresForScreen(routeKey);
++	});
++
++	return { completeClose };
+ }
+-//# sourceMappingURL=use-native-close-transition-intent.js.map
+\ No newline at end of file
+diff --git a/src/adapters/with-screen-transitions/lifecycle/index.tsx b/src/adapters/with-screen-transitions/lifecycle/index.tsx
+index f580e700ac8a2aff8ceda5bcfb45937ee18c6756..6ccd9ad20ee96ed733ef761122709e708b063085 100644
+--- a/src/adapters/with-screen-transitions/lifecycle/index.tsx
++++ b/src/adapters/with-screen-transitions/lifecycle/index.tsx
+@@ -1,10 +1,27 @@
++import { PreventRemovalProvider } from "expo-router/build/global-state/removalPrevention";
+ import { useScreenLifecycle } from "../../../navigators/blank-stack/components/lifecycle/use-screen-lifecycle";
++import type { BaseDescriptor } from "../../../providers/builder";
+ import { useBuilderStore } from "../../../providers/builder";
+ import { useNativeCloseTransitionIntent } from "./use-native-close-transition-intent";
+ 
++/**
++ * The adapter renders this in the navigator's `screenLayout`, which wraps the
++ * screen's scene from outside, so the removal prevention in context here is
++ * the parent route's. A provider keyed by this screen's own route makes
++ * `usePreventRemove` hold this screen (without taking over its removal
++ * events, which the scene still delivers).
++ */
+ export function NativeStackLifecycle() {
+ 	const current = useBuilderStore((store) => store.descriptors.current);
+ 
++	return (
++		<PreventRemovalProvider routeKey={current.route.key}>
++			<NativeStackCloseLifecycle current={current} />
++		</PreventRemovalProvider>
++	);
++}
++
++function NativeStackCloseLifecycle({ current }: { current: BaseDescriptor }) {
+ 	const { completeClose } = useNativeCloseTransitionIntent(current);
+ 
+ 	useScreenLifecycle({ completeClose });
 diff --git a/src/adapters/with-screen-transitions/lifecycle/use-native-close-transition-intent.ts b/src/adapters/with-screen-transitions/lifecycle/use-native-close-transition-intent.ts
-index b1341dabb01f316ac37b214e4ddcfd9be06ecb40..1bc3fe90d0632d760fee9848e553bf537332a32c 100644
+index b1341dabb01f316ac37b214e4ddcfd9be06ecb40..53ed972b0f3561fcedb87857e31f72a1a1483d94 100644
 --- a/src/adapters/with-screen-transitions/lifecycle/use-native-close-transition-intent.ts
 +++ b/src/adapters/with-screen-transitions/lifecycle/use-native-close-transition-intent.ts
-@@ -47,6 +47,11 @@ export function useNativeCloseTransitionIntent(current: BaseDescriptor): {
- 		if (isCloseActionReplay(event.data.action)) {
- 			return;
- 		}
-+		// A replace swaps the route in place: there is nothing to close, and
-+		// playing one would slide the page out before its replacement arrives.
-+		if (event.data.action?.type === "REPLACE") {
-+			return;
-+		}
+@@ -1,88 +1,115 @@
+-import { useLayoutEffect, useRef } from "react";
++import { useIsFocused, usePreventRemove } from "expo-router";
++import { useRef, useState } from "react";
+ import useStableCallback from "../../../hooks/use-stable-callback";
+ import { resetStoresForScreen } from "../../../navigators/blank-stack/components/lifecycle/hooks/helpers/reset-stores-for-screen";
+ import { useNavigationHelpers } from "../../../navigators/blank-stack/hooks/use-navigation-helpers";
+ import type { BaseDescriptor } from "../../../providers/builder";
+ import { useScreenRelationships } from "../../../providers/builder/topology";
+ import { useOptionalMotionStore } from "../../../providers/motion";
+-import {
+-	dispatchCloseAction,
+-	isCloseActionReplay,
+-} from "../../../utils/navigation/close-action-replay";
+ import type { AdapterDescriptorOptions } from "../options";
+ import {
+ 	doesNavigatorOwnCloseAction,
+ 	shouldInterceptClose,
+ } from "./close-interception-rules";
  
- 		const state = current.navigation.getState();
- 		const routeIndex = state.routes.findIndex(
++type RemovePreventedEvent = {
++	data: { action: any };
++	repeat: () => void;
++};
++
++/**
++ * Holds a back (router.back, the system back, dismissTo) until the close
++ * transition has played, then lets it through.
++ *
++ * expo-router 58 runs its own React Navigation fork, which never emits
++ * `beforeRemove`: a listener for it is silently never called, so every back
++ * removed the screen at once with no close and left the screen under it in
++ * its covered pose. In the fork a screen holds removals with
++ * `usePreventRemove` and hears each held one as `removePrevented`, with a
++ * `repeat` that lets it through. Only the focused screen holds them: only it
++ * owns a stack close transition.
++ */
+ export function useNativeCloseTransitionIntent(current: BaseDescriptor): {
+ 	completeClose: () => void;
+ } {
+ 	const routeKey = current.route.key;
+ 	const { parentScreenKey } = useScreenRelationships();
+ 	const { dismissScreen, requestDismiss } = useNavigationHelpers();
+-	const pendingActionRef = useRef<any>(null);
++	const pendingRepeatRef = useRef<(() => void) | null>(null);
++	const enabled =
++		(current.options as AdapterDescriptorOptions).enableTransitions === true;
++	const focused = useIsFocused();
++	// Set once a removal is let through, so the hold isn't left claimed.
++	const [released, setReleased] = useState(false);
+ 
+ 	const nearestAncestorDismissing = useOptionalMotionStore(
+ 		parentScreenKey ?? null,
+ 		(store) => store.state.dismissing,
+ 	);
+ 
+-	const completeClose = useStableCallback(() => {
+-		const pendingAction = pendingActionRef.current;
+-		pendingActionRef.current = null;
++	const handleRemovePrevented = useStableCallback(
++		({ data, repeat: letThrough }: RemovePreventedEvent) => {
++			const repeat = () => {
++				setReleased(true);
++				letThrough();
++			};
++			// A close is already playing: it lets the first action through.
++			if (pendingRepeatRef.current) {
++				return;
++			}
++			const action = data.action;
++			// A replace swaps the route in place: there is nothing to close, and
++			// playing one would slide the page out before its replacement arrives.
++			if (action?.type === "REPLACE") {
++				repeat();
++				return;
++			}
+ 
+-		if (pendingAction) {
+-			dispatchCloseAction(pendingAction, (action) => {
+-				current.navigation.dispatch(action);
++			const state = current.navigation.getState();
++			const routeIndex = state.routes.findIndex(
++				(route) => route.key === routeKey,
++			);
++			const shouldIntercept = shouldInterceptClose({
++				enabled,
++				ownsAction: doesNavigatorOwnCloseAction({ state, action }),
++				ancestorDismissing: !!nearestAncestorDismissing?.get(),
++				routeIndex,
++				focusedIndex: state.index,
+ 			});
+-		} else {
+-			dismissScreen();
+-		}
+-
+-		resetStoresForScreen(routeKey);
+-	});
++			if (!shouldIntercept) {
++				repeat();
++				return;
++			}
+ 
+-	const handleBeforeRemove = useStableCallback((event: any) => {
+-		if (isCloseActionReplay(event.data.action)) {
+-			return;
+-		}
++			pendingRepeatRef.current = repeat;
++			if (!requestDismiss()) {
++				pendingRepeatRef.current = null;
++				repeat();
++			}
++		},
++	);
+ 
+-		const state = current.navigation.getState();
+-		const routeIndex = state.routes.findIndex(
+-			(route) => route.key === routeKey,
+-		);
+-		const action = event.data.action;
+-		const ownsAction = doesNavigatorOwnCloseAction({
+-			state,
+-			action,
+-		});
+-		const shouldIntercept = shouldInterceptClose({
+-			enabled:
+-				(current.options as AdapterDescriptorOptions).enableTransitions ===
+-				true,
+-			ownsAction,
+-			ancestorDismissing: !!nearestAncestorDismissing?.get(),
+-			routeIndex,
+-			focusedIndex: state.index,
+-		});
++	const releaseRemoval = usePreventRemove(
++		enabled && focused && !released,
++		handleRemovePrevented,
++	);
+ 
+-		if (!shouldIntercept) {
+-			return;
+-		}
++	const completeClose = useStableCallback(() => {
++		const repeat = pendingRepeatRef.current;
++		pendingRepeatRef.current = null;
+ 
+-		pendingActionRef.current ??= event.data.action;
+-		if (!requestDismiss()) {
+-			pendingActionRef.current = null;
+-			return;
++		if (repeat) {
++			repeat();
++		} else {
++			// A gesture closed the screen: nothing is held, so stop holding
++			// before the screen's own pop.
++			setReleased(true);
++			releaseRemoval();
++			dismissScreen();
+ 		}
+ 
+-		event.preventDefault();
++		resetStoresForScreen(routeKey);
+ 	});
+ 
+-	useLayoutEffect(() => {
+-		return current.navigation.addListener?.("beforeRemove", handleBeforeRemove);
+-	}, [current.navigation, handleBeforeRemove]);
+-
+ 	return { completeClose };
+ }

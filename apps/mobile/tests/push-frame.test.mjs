@@ -97,3 +97,19 @@ test("the page on top still slides in by its own progress", () => {
     dim: DIM * 0.25,
   });
 });
+
+// The worklets Babel plugin turns a worklet function declaration into a `const`,
+// so a worklet that calls one declared further down captures `undefined`. The
+// library swallows the throw and the Android pushes stop moving with no error.
+test("worklet helpers are declared before the worklets that call them", async () => {
+  const { readFile } = await import("node:fs/promises");
+  for (const file of ["../src/navigation/AndroidStack.tsx", "../src/navigation/pushFrame.ts"]) {
+    const source = await readFile(new URL(file, import.meta.url), "utf8");
+    const declared = /function (\w+)\([^)]*\)[^{]*\{\s*"worklet";/g;
+    for (const [, name] of source.matchAll(declared)) {
+      const declaration = source.indexOf(`function ${name}(`);
+      const firstCall = source.search(new RegExp(`(?<!function )\\b${name}\\(`));
+      assert.ok(firstCall === -1 || firstCall > declaration, `${file}: ${name} is called before it is declared`);
+    }
+  }
+});
