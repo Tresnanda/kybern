@@ -154,14 +154,14 @@ native module" in `apps/gpuix/native/README.md` first.
 - `.github/workflows/gpuix-platforms.yml` runs the GPUIX on-screen checks on
   Windows (Direct3D 11 on WARP), Linux X11, Wayland and Ubuntu 24.04. Dispatch
   it on a pushed branch: `gh workflow run gpuix-platforms.yml --ref <branch>
-  -f checks=all` (or a comma list). Linux X11 and Windows each spread their
-  checks over four parallel jobs (`run-platform-checks.ts --shard k/4`,
-  balanced per run by its `SECONDS` table; each `settings` appearance fills a
-  job), and each OS
-  builds its scratch `kybernd` once while those jobs set up; a full run takes
-  about ten minutes plus any wait for runners once the addon cache is warm
-  (a cold addon build is about ten minutes by itself). Give a new slow check a
-  `SECONDS` entry, or split it into runs like `settings`. The runners have no GPU, and some checks are listed as known
+  -f checks=all` (or a comma list). Linux X11 and Windows spread their checks
+  over parallel jobs (`run-platform-checks.ts --shard k/n`: five on Linux X11,
+  four on Windows, balanced per run by its `SECONDS` table, each `settings`
+  appearance in a job of its own), and each OS builds its scratch `kybernd`
+  once while those jobs set up. A full run takes about ten minutes plus any
+  wait for runners once the addon cache is warm; a cold addon build adds about
+  ten minutes. Give a new slow check a `SECONDS` entry, or split it into runs
+  like `settings`. The runners have no GPU, and some checks are listed as known
   gaps.
 - The Linux web view's WPE WebKit build (`gpuix-wpe.yml`) takes about two hours
   cold. It is cached by the hash of `native/wpe/wpe-version.sh`, `build-wpe.sh`

@@ -3,13 +3,15 @@
 # checks on Linux and Windows").
 #
 # Manual only. A `kybernd` job per OS builds the scratch daemon once (cargo
-# cache via rust-cache) while the check jobs install their packages and build
-# the patched addon (.github/actions/gpuix-addon, whose cargo cache is keyed on
-# apps/gpuix/native/FORK); each check job then waits for that daemon
-# (scripts/wait-artifact.mjs) and runs its share of
-# apps/gpuix/scripts/run-platform-checks.ts (`--shard k/4`, balanced by run
-# time, `settings` alone in one share) for Linux X11 and Windows, so a full run
-# stays near ten minutes. The runner executes
+# cache via rust-cache) and the `wpe` job restores WPE WebKit, while the check
+# jobs install their packages; each check job waits for what it needs
+# (scripts/wait-artifact.mjs), builds the patched addon
+# (.github/actions/gpuix-addon, whose cargo cache is keyed on
+# apps/gpuix/native/FORK) and runs its share of
+# apps/gpuix/scripts/run-platform-checks.ts (`--shard k/n`, balanced by run
+# time: five shares on Linux X11, four on Windows, each `settings` appearance
+# alone), so a full run with a warm addon cache stays near ten minutes. The
+# runner executes
 # the same `native/*-check.ts` files, platform smoke and no-web-view app check a
 # developer runs on a Mac, through the addon's automation client, plus WP1's
 # `scripts/frame-wake-check.tsx` (no JS polling or per-frame JS wakes, onFrame
@@ -81,15 +83,15 @@ jobs:
         env:
           WAYLAND: ${{ inputs.wayland }}
         run: |
-          # Linux X11 and Windows run their checks in four shares each (`shard`); `report`
+          # Linux X11 runs its checks in five shares and Windows in four (`shard`); `report`
           # is the job whose facts scripts/assert-platform-reports.ts checks, `extras`
           # the share that also runs the stale-Wayland and window-manager steps, and
           # `upload` the one that uploads the addon.
-          shards() { jq -c -n --arg id "$1" --arg os "$2" --arg runner "$3" --arg target "$4" --arg display "$5" \
-            '[range(1;5) | {id: "\($id)-\(.)", report: $id, os: $os, runner: $runner, target: $target, display: $display,
-              shard: "\(.)/4", extras: (. == 4), upload: (. == 1), experimental: false}]'; }
-          matrix=$(jq -c -n --argjson linux "$(shards linux linux ubuntu-22.04 x86_64-unknown-linux-gnu xvfb)" \
-            --argjson windows "$(shards windows windows windows-2022 x86_64-pc-windows-msvc desktop)" \
+          shards() { jq -c -n --arg id "$1" --arg os "$2" --arg runner "$3" --arg target "$4" --arg display "$5" --argjson n "$6" \
+            '[range(1;$n+1) | {id: "\($id)-\(.)", report: $id, os: $os, runner: $runner, target: $target, display: $display,
+              shard: "\(.)/\($n)", extras: (. == $n), upload: (. == 1), experimental: false}]'; }
+          matrix=$(jq -c -n --argjson linux "$(shards linux linux ubuntu-22.04 x86_64-unknown-linux-gnu xvfb 5)" \
+            --argjson windows "$(shards windows windows windows-2022 x86_64-pc-windows-msvc desktop 4)" \
             '$linux + $windows + [{id: "linux-noble", report: "linux-noble", os: "linux", runner: "ubuntu-24.04", target: "x86_64-unknown-linux-gnu",
               display: "xvfb-noble", shard: "1/1", extras: false, upload: false, experimental: false}]')
           if [ "$WAYLAND" = true ]; then
@@ -150,11 +152,10 @@ jobs:
 
   checks:
     name: ${{ matrix.id }}
-    # Not `kybernd`: each job installs its packages and builds the addon while
-    # the daemon builds, then waits for it (scripts/wait-artifact.mjs).
-    needs: [plan, wpe]
-    # A failed WPE build still runs every check (the web view ones then fail).
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    # Not `kybernd` or `wpe`: each job installs its packages while those run,
+    # then waits for them (scripts/wait-artifact.mjs). A failed WPE build
+    # still runs every check (the web view ones then fail).
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
@@ -212,8 +213,13 @@ jobs:
           python-version: '3.12'
       - uses: ./.github/actions/setup-pnpm-apps
       # Before the addon: update.sh builds the web view companion against it.
+      - name: Wait for the WPE WebKit build
+        id: wpe
+        if: matrix.os == 'linux'
+        continue-on-error: true
+        run: node scripts/wait-artifact.mjs --job "wpe / WPE WebKit (ubuntu-22.04)"
       - name: Unpack the WPE WebKit build (WP10)
-        if: matrix.os == 'linux' && needs.wpe.result == 'success'
+        if: matrix.os == 'linux' && steps.wpe.outcome == 'success'
         uses: ./.github/actions/gpuix-wpe
         with:
           apparmor: ${{ matrix.runner == 'ubuntu-24.04' }}

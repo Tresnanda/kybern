@@ -196,14 +196,15 @@ const CHECKS: Record<string, Check> = {
 }
 
 /**
- * Seconds each run took on the hosted runners (the slower of Linux under Xvfb and Windows on WARP, December 2026),
- * used only to balance `--shard`; a run without an entry counts as 15 s.
+ * Seconds each run took on the hosted runners (the slowest seen on Linux under Xvfb or Windows on WARP, December
+ * 2026; Linux runs vary by up to 2x), used only to balance `--shard`; a run without an entry counts as 15 s.
  */
 const SECONDS: Record<string, number> = {
-  'settings-dark': 280, 'settings-light': 280, 'skill-pick': 61, 'smoke-clip-1': 45, 'markdown-document': 44,
-  nowebview: 40, webview: 40, backdrop: 28, picker: 22, 'webview-app': 21, 'window-chrome': 21, clip: 20, conversation: 15,
-  'diff-wrap': 15, 'smoke-clip-0': 14, problem: 13, 'link-underline': 11, editor: 11, 'frame-wake': 10,
-  'frame-wake-full': 10, rounded: 6, 'skill-token': 6, text: 5, focus: 4, notify: 4, zoom: 3, 'webview-sandbox': 3,
+  'settings-dark': 283, 'settings-light': 280, 'skill-pick': 126, 'smoke-clip-1': 92, nowebview: 65,
+  'markdown-document': 54, 'webview-app': 44, webview: 40, picker: 36, clip: 33, backdrop: 29, 'diff-wrap': 29,
+  problem: 26, conversation: 24, 'window-chrome': 21, 'smoke-clip-0': 20, editor: 18, 'link-underline': 15,
+  'frame-wake': 10, 'frame-wake-full': 10, rounded: 8, text: 7, 'skill-token': 7, zoom: 6, pinch: 6, focus: 5,
+  notify: 5, 'webview-sandbox': 4, 'occluded-link': 4, 'focus-reveal': 3,
 }
 
 /** The k-th of n shares of the runs `names`: longest first onto the least loaded share, then back in the given order. */
