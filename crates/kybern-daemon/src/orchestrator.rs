@@ -878,8 +878,22 @@ impl Orchestrator {
         }
     }
 
+    /// A message that names an upload this machine doesn't have is refused before anything starts (#432): the agent would
+    /// get only the name. A draft that changed machines after the upload is the usual cause.
+    pub(crate) fn ensure_attachments_here(&self, message: &UserMessage) -> Result<()> {
+        for part in &message.parts {
+            if let ContentPart::Attachment { asset_id, name, .. } = part
+                && (self.inner.store.asset_get(*asset_id)?.is_none() || !self.inner.paths.assets.join(asset_id.to_string()).is_file())
+            {
+                return Err(MissingAttachment { name: name.clone() }.into());
+            }
+        }
+        Ok(())
+    }
+
     /// An attached file the daemon did not inline (a document, not an image) becomes its path on this machine, so the
-    /// agent can read it; drivers alone only know its name. One whose upload is gone keeps the name.
+    /// agent can read it; drivers alone only know its name. Sends are refused when an upload is missing
+    /// (`ensure_attachments_here`); one removed since keeps the name.
     fn expand_file_attachments(&self, message: &UserMessage) -> Option<UserMessage> {
         if !message.parts.iter().any(|part| matches!(part, ContentPart::Attachment { .. })) {
             return None;
@@ -898,6 +912,20 @@ impl Orchestrator {
         Some(UserMessage { parts })
     }
 }
+
+/// A message's attachment was never uploaded to this machine, or its file is gone.
+#[derive(Debug)]
+pub(crate) struct MissingAttachment {
+    pub name: String,
+}
+
+impl std::fmt::Display for MissingAttachment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} didn't upload to this machine. Attach it again.", self.name)
+    }
+}
+
+impl std::error::Error for MissingAttachment {}
 
 /// The file extension for an uploaded asset: its name's own (short and alphanumeric), else one for its media type.
 fn asset_extension(name: &str, media_type: &str) -> Option<String> {
@@ -1945,6 +1973,9 @@ impl Orchestrator {
     }
 
     pub async fn create_thread(&self, params: methods::ThreadsCreateParams) -> Result<Thread> {
+        if let Some(message) = &params.message {
+            self.ensure_attachments_here(message)?;
+        }
         let Some(id) = params.thread_id else { return self.create_thread_with_id(params, Uuid::now_v7()).await };
         self.with_client_thread_id(id, async {
             match self.client_thread(id, params.project_id.unwrap_or(FREE_CHAT_PROJECT_ID))? {
@@ -2292,6 +2323,7 @@ impl Orchestrator {
         // borrowed account whose last borrow failed borrows once more first, so a stale failure never refuses it.
         self.retry_borrow_before_send(params.thread_id).await;
         self.ensure_account_available(params.thread_id)?;
+        self.ensure_attachments_here(&params.message)?;
         let (turn_id, message_id, admission) = self.send_with_id(params.thread_id, message_id, params.message, false, retryable).await?;
         Ok(methods::ThreadsSendResult { turn_id, message_id, queued: admission == Admission::Queued })
     }
@@ -2512,6 +2544,7 @@ impl Orchestrator {
     }
 
     pub fn enqueue(&self, message: methods::QueuedMessage) -> Result<()> {
+        self.ensure_attachments_here(&message.message)?;
         let _command = self.inner.commands.lock().map_err(|_| anyhow!("command lock poisoned"))?;
         self.enqueue_admitted(message)
     }
@@ -2570,6 +2603,7 @@ impl Orchestrator {
     /// Deliver new user input within the current native turn. The turn gate also
     /// serializes retries, so a lost RPC reply does not send the prompt twice.
     pub async fn steer(&self, params: methods::QueuedMessage) -> Result<methods::ThreadsSendResult> {
+        self.ensure_attachments_here(&params.message)?;
         self.steer_from(params, SteerSource::Client).await
     }
 

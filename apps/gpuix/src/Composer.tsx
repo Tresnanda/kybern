@@ -42,7 +42,6 @@ import {
   type PermissionMode,
   type ProjectId,
   type ProviderInstance,
-  type ProviderKind,
   type ProviderStatus,
   type TaskItem,
   type Thread,
@@ -94,6 +93,7 @@ import { PermissionPicker } from './composer/PermissionPicker.tsx'
 import { onlyFullAccess } from '../../../packages/kybern-client/src/permissionModes.ts'
 import { MachinePicker } from './composer/MachinePicker.tsx'
 import { chooseMachine, useMachineLists, useMachineTarget } from './composer/machineTarget.ts'
+import { draftProvider, draftSendAccount } from './composer/draftAccount.ts'
 import { infoOf, primaryId } from './accounts/store.ts'
 import { groupPathsKey } from './composer/groupPaths.ts'
 import { Leave, Pop, SwapOnChange, useLeavingList } from './composer/motion.tsx'
@@ -132,6 +132,7 @@ import {
   setThreadModel,
   uploadPath,
   uploadBytes,
+  uploadAgain,
   useComposer,
 } from './composer/store.ts'
 import { alreadyAttachedText, attachmentView, contentHash, newFiles } from './composer/attached.ts'
@@ -285,20 +286,12 @@ export function useDraftTarget(stayLocal = false) {
   // The checkout the lists follow: the chosen machine's own (its path keys that machine's project accounts).
   const project = machine.remote && machine.chosen?.project ? machine.chosen.project : listed
   const available = useMemo(() => providers.filter((p) => p.available), [providers])
-  const provider = useMemo<ProviderInstance | null>(() => {
-    const stored = draft.provider
-    const instanceFor = (kind: ProviderKind) => {
-      const config = settings?.providers[kind]
-      return (project ? config?.project_accounts?.[project.path] : undefined) ?? config?.default_account ?? 'default'
-    }
-    if (stored && available.some((p) => p.kind === stored.kind)) {
-      if ((stored.pinAccount || stored.instance !== 'default') && (!machine.remote || stored.instance === 'default' || accounts.some((account) => account.provider.kind === stored.kind && account.provider.instance === stored.instance))) return stored
-      return { kind: stored.kind, instance: instanceFor(stored.kind) }
-    }
-    const pick = available.find((p) => p.kind === settings?.default_provider) ?? available[0]
-    return pick ? { kind: pick.kind, instance: instanceFor(pick.kind) } : null
-  }, [draft.provider, available, settings, project, accounts, machine.remote])
-  const pinAccount = !!draft.provider && provider?.kind === draft.provider.kind && provider?.instance === draft.provider.instance && (draft.provider.pinAccount ?? draft.provider.instance !== 'default')
+  // Never an account this machine doesn't list: after a machine switch the picker shows what the send uses (#431).
+  const provider = useMemo(
+    () => draftProvider({ stored: draft.provider, available, accounts, settings, ...(project ? { projectPath: project.path } : {}) }),
+    [draft.provider, available, settings, project, accounts],
+  )
+  const pinAccount = !!provider && draftSendAccount(draft.provider, provider).pin
   const preferred = draft.mode ?? settings?.default_permission_mode ?? 'supervised'
   const status = provider ? available.find((p) => p.kind === provider.kind) : undefined
   const mode: PermissionMode = onlyFullAccess(status ?? provider?.kind) ? 'full-access' : status && !status.supported_permission_modes.includes(preferred) ? status.supported_permission_modes[0] ?? preferred : preferred
@@ -371,7 +364,8 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
       catalogLoading={loading}
       onReloadModels={(force) => machine.machineId ? loadMachineLists(machine.machineId, force, machine.chosen?.projectId) : loadProviders(force, projectId ?? undefined).then(() => {})}
       machinePicker={machine.show ? <MachinePicker target={machine} /> : undefined}
-      uploadMachine={machine.remote && machine.reachable ? machine.machineId : undefined}
+      uploadMachine={machine.remote ? machine.machineId : undefined}
+      uploadWaits={machine.remote && !machine.reachable}
       agentsOn={machine.remote ? machine.chosen?.name : undefined}
       listsOn={listsOn}
       sendDisabled={!provider || groupNeedsMapping || (coordinator && !projectId)}
@@ -408,7 +402,7 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
           extras.onLaunch?.(threadId, snapshot)
           launchNewChat({ paneId: pane.id, threadId, thread, message: sent, worktree, create, ...(target ? { machine: { id: target.machineId, name: target.name } } : {}) })
         }
-        const account = pinAccount ? provider : { ...provider, instance: 'default' }
+        const account = draftSendAccount(draft.provider, provider).provider
         const base = { id: threadId, provider: account, model: choice?.model, effort: choice?.effort, permissionMode: mode, message }
         const task = extras.task
         if (task && !coordinator) {
@@ -530,6 +524,10 @@ interface Attachment {
   path: string
   /** A pasted image's content digest, so pasting the same picture twice attaches it once (`composer/attached.ts`). */
   hash?: string
+  /** The machine its upload is on (`ComposerViewProps.uploadMachine`; unset or '' for the default). */
+  machine?: string
+  /** The asset on `machine` once a machine switch uploaded it again; `id` stays the tile's identity. */
+  asset?: string
 }
 
 /**
@@ -598,8 +596,11 @@ export interface ComposerViewProps {
   placeholderEnter?: PaintTransformProps
   /** The machine chip of a new chat (`composer/MachinePicker.tsx`), before the agent and model chips. */
   machinePicker?: ReactNode
-  /** Attachments upload to this machine's assets (a new chat that runs there); unset is the machine the user is at. */
+  /** Attachments upload to this machine's assets (a new chat that runs there); unset is the machine the user is at. When it
+   *  changes, the attachments already there upload again to the new one (#432). */
   uploadMachine?: MachineId
+  /** `uploadMachine` is offline: attachments that must move wait until it is back. */
+  uploadWaits?: boolean
   /** The machine a new chat runs on when it is not this one: the agent picker lists that machine's agents and sign-ins. */
   agentsOn?: string
   /** The machine the machine chip names for a new chat, and its own project id: `/`, `$` and `@` read that machine's lists. */
@@ -644,6 +645,10 @@ export function ComposerView(input: ComposerViewProps) {
   attachmentsNow.current = attachments
   const pendingPaths = useRef(new Set<string>())
   const pendingHashes = useRef(new Set<string>())
+  // Attachments uploading again to the machine a new chat moved to (#432): each tile dims until its copy is there.
+  const uploadTo = props.uploadMachine ?? ''
+  const [moving, setMoving] = useState<ReadonlySet<string>>(() => new Set())
+  const movingNow = useRef(new Set<string>())
   // A Finder drag over the card (`dragOver` in the desktop composer), eased by `DropHighlight`.
   const [dragOver, setDragOver] = useState(false)
   const [sending, setSending] = useState(false)
@@ -760,7 +765,7 @@ export function ComposerView(input: ComposerViewProps) {
   useEffect(() => { props.focusRef?.(focusEditor) })
 
   const attachmentRefs = useMemo<AttachmentReference[]>(
-    () => attachments.map((a) => ({ token: `@${a.label}`, part: { type: 'attachment', asset_id: a.id, name: a.name, media_type: a.media_type, size: a.size } })),
+    () => attachments.map((a) => ({ token: `@${a.label}`, part: { type: 'attachment', asset_id: a.asset ?? a.id, name: a.name, media_type: a.media_type, size: a.size } })),
     [attachments],
   )
   // The @ list names a pasted image by its number ("Pasted image 1") and shows it as a thumbnail; the upload keeps its own name.
@@ -934,6 +939,27 @@ export function ComposerView(input: ComposerViewProps) {
   insertChipLatest.current = insertChip
   useEffect(() => onComposerInsertChip(props.draftKey, part => insertChipLatest.current(part)), [props.draftKey])
 
+  // A new chat's machine changed after its attachments uploaded: they upload again there, or the chat would get only their
+  // names (#432). One that fails keeps its error here; the daemon refuses a send that still names it.
+  useEffect(() => {
+    if (props.readOnly || props.uploadWaits) return
+    for (const a of attachments) {
+      if ((a.machine ?? '') === uploadTo || movingNow.current.has(a.id)) continue
+      const target = uploadTo
+      movingNow.current.add(a.id)
+      setMoving((ids) => new Set(ids).add(a.id))
+      setUploading((n) => n + 1)
+      void uploadAgain(a, props.currentThreadId, props.uploadMachine)
+        .then((info) => setAttachments((list) => list.map((b) => (b.id === a.id ? { ...b, asset: info.id, machine: target } : b))))
+        .catch((e) => setError(problemLine(e, { action: `attach ${a.name} again` })))
+        .finally(() => {
+          movingNow.current.delete(a.id)
+          setMoving((ids) => { const next = new Set(ids); next.delete(a.id); return next })
+          setUploading((n) => n - 1)
+        })
+    }
+  }, [uploadTo, attachments, props.uploadWaits, props.readOnly])
+
   const addClipboardImage = async (image: ClipboardImage) => {
     const hash = contentHash(image.data)
     if (attachmentsNow.current.some((a) => a.hash === hash) || pendingHashes.current.has(hash)) { setFeedback(alreadyAttachedText([image.name ?? 'This image'])); focusEditor(); return }
@@ -941,11 +967,12 @@ export function ComposerView(input: ComposerViewProps) {
     setUploading((n) => n + 1)
     setError(null)
     const name = image.name ?? 'pasted-image.png'
+    const machine = uploadTo
     try {
       const info = await uploadBytes(name, image.mediaType, image.data, props.currentThreadId, props.uploadMachine)
       // Native images accept data URIs, so previews need no temporary file.
       const path = `data:${image.mediaType};base64,${Buffer.from(image.data).toString('base64')}`
-      setAttachments((list) => list.some((a) => a.hash === hash) ? list : [...list, { ...info, path, hash, label: nextAttachmentLabel(info.media_type, list.map((a) => a.label)) }])
+      setAttachments((list) => list.some((a) => a.hash === hash) ? list : [...list, { ...info, path, hash, machine, label: nextAttachmentLabel(info.media_type, list.map((a) => a.label)) }])
     } catch (e) { setError(problemLine(e, { action: 'attach the image' })) }
     finally { pendingHashes.current.delete(hash); setUploading((n) => n - 1); focusEditor() }
   }
@@ -959,11 +986,12 @@ export function ComposerView(input: ComposerViewProps) {
     if (!fresh.length) { focusEditor(); return }
     for (const path of fresh) pendingPaths.current.add(path)
     setUploading((n) => n + fresh.length)
+    const machine = uploadTo
     for (const path of fresh) {
       try {
         const info = await uploadPath(path, props.currentThreadId, props.uploadMachine)
         // Checked again as it lands: another add may have raced it between this upload and the next render.
-        setAttachments((list) => newFiles(list, [path]).fresh.length ? [...list, { ...info, path, label: nextAttachmentLabel(info.media_type, list.map((a) => a.label)) }] : list)
+        setAttachments((list) => newFiles(list, [path]).fresh.length ? [...list, { ...info, path, machine, label: nextAttachmentLabel(info.media_type, list.map((a) => a.label)) }] : list)
       } catch (e) {
         setError(problemLine(e, { action: `attach ${path.split('/').pop()}` }))
       } finally {
@@ -1043,6 +1071,7 @@ export function ComposerView(input: ComposerViewProps) {
           <Attachments
             items={attachments}
             uploading={uploading}
+            moving={moving}
             onRemove={(a) => setAttachments((list) => list.filter((item) => item.id !== a.id))}
             onPreviewClose={focusEditor}
             tileNodes={tileNodes.current}
@@ -1398,7 +1427,7 @@ function RunningControls({
 }
 
 /** Image tiles and file cards above the editor (`Composer.tsx:1143-1171`). */
-export function Attachments({ items, uploading, onRemove, onPreviewClose, tileNodes }: { items: Attachment[]; uploading: number; onRemove: (a: Attachment) => void; onPreviewClose?: () => void; tileNodes?: Map<string, PublicInstance> }) {
+export function Attachments({ items, uploading, moving, onRemove, onPreviewClose, tileNodes }: { items: Attachment[]; uploading: number; moving?: ReadonlySet<string>; onRemove: (a: Attachment) => void; onPreviewClose?: () => void; tileNodes?: Map<string, PublicInstance> }) {
   const t = useTheme()
   const g = useGlass()
   const renderer = useGpuixRequired()
@@ -1447,7 +1476,7 @@ export function Attachments({ items, uploading, onRemove, onPreviewClose, tileNo
               aria-label={`Preview ${a.name}`}
               onClick={(e: { x?: number; y?: number }) => { if (!onRemoveButton(a.id, e)) openPreview(a.id, tileSource(a.id)) }}
               onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') openPreview(a.id, null) }}
-              style={{ position: 'relative', width: 64, height: 64, flexShrink: 0, borderRadius: 12, borderWidth: 1, borderColor: t.borderLight, backgroundColor: elevated, overflow: 'hidden', cursor: 'pointer' }}
+              style={{ position: 'relative', width: 64, height: 64, flexShrink: 0, borderRadius: 12, borderWidth: 1, borderColor: t.borderLight, backgroundColor: elevated, overflow: 'hidden', cursor: 'pointer', opacity: moving?.has(a.id) ? 0.5 : 1 }}
             >
               <img src={a.path} objectFit="cover" style={{ width: 62, height: 62, borderRadius: 11, pointerEvents: 'none', opacity: away === a.id ? 0 : 1 }} />
               <div style={{ position: 'absolute', left: 4, bottom: 4, paddingLeft: 4, paddingRight: 4, borderRadius: 6, backgroundColor: 'rgba(0, 0, 0, 0.55)' }}>
@@ -1473,6 +1502,8 @@ export function Attachments({ items, uploading, onRemove, onPreviewClose, tileNo
                 borderWidth: 1,
                 borderColor: t.borderLight,
                 backgroundColor: raisedFill(g, t.variant === 'dark' ? t.composer : '#ffffff'),
+                // Dimmed while it uploads again to the machine the chat moved to, beside "Uploading…".
+                opacity: moving?.has(a.id) ? 0.5 : 1,
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 40, height: 40, flexShrink: 0, borderRadius: 8, backgroundColor: elevated }}>

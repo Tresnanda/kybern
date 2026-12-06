@@ -75,6 +75,9 @@ pub(crate) fn typed(error: &anyhow::Error) -> Option<Problem> {
         if let Some(problem) = from_store(cause, &detail) {
             return Some(problem);
         }
+        if let Some(missing) = cause.downcast_ref::<crate::orchestrator::MissingAttachment>() {
+            return Some(missing_attachment(&missing.name, detail));
+        }
         if let Some(refused) = cause.downcast_ref::<crate::orchestrator::ClearRefused>() {
             return Some(refused.0.clone());
         }
@@ -121,6 +124,16 @@ fn from_driver(error: &DriverError, detail: &str) -> Option<Problem> {
         DriverError::Problem { problem, .. } => Some((**problem).clone()),
         _ => None,
     }
+}
+
+/// What clients key the missing-attachment copy on (`packages/kybern-client/src/problems.ts`).
+pub(crate) const ATTACHMENT_SUBJECT: &str = "attachment";
+
+/// A send names an upload this machine doesn't have (#432). The client adds where ("… to fedora").
+fn missing_attachment(name: &str, detail: String) -> Problem {
+    Problem::new(ProblemKind::NotFound, detail)
+        .with_subject(ATTACHMENT_SUBJECT)
+        .with_copy(format!("{name} didn't upload"), "Attach it again.")
 }
 
 /// Another machine of the network can't be reached. `machine` is its name, which clients show.

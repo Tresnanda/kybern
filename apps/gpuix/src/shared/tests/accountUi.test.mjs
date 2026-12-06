@@ -51,9 +51,9 @@ test("starred view deselects account tabs", () => {
   assert.equal(accountTabs(tabs).some((t) => t.selected), false)
 })
 
-test("a removed current account falls back to the CLI account", () => {
+test("an account this machine doesn't list is never shown as selected", () => {
   const tabs = accountTabs(pickerTabs({ ...base, current: { kind: "claude-code", instance: "gone" } }))
-  assert.equal(tabs.find((t) => t.selected).instance, "default")
+  assert.equal(tabs.some((t) => t.selected), false)
 })
 
 test("tooltips and sign-in state", () => {

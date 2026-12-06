@@ -54,7 +54,7 @@ export function MachinePicker({ target, locked }: { target: MachineTarget; locke
             testId={`machine-${choice.machineId}`}
             onSelect={() => {
               if (!choice.selectable && target.projectId) setSetup(choice.machineId)
-              else if (!checked) { setError(''); chooseMachine(target.key, choice.machineId, paneId) }
+              else if (!checked) { setError(''); chooseMachine(target.key, choice.machineId, paneId, chosen.machineId) }
               else if (target.groupPathsReady === false && target.projectId && !picking.current) {
                 picking.current = true; setError('')
                 void (async () => {

@@ -570,7 +570,8 @@ async fn dispatch_part_7(state: &AppState, _ctx: &ConnectionCtx, method: &str, s
             let p: ThreadsSendParams = parse(params)?;
             let sent = state.orchestrator.send_client_message(p).await.map_err(|e| {
                 let msg = e.to_string();
-                if msg.contains("busy") { RpcError::new(codes::THREAD_BUSY, msg) } else { bad(e) }
+                // A refusal that says what to do keeps its words (a file named `busy.png` is not a busy thread).
+                if msg.contains("busy") && crate::problem::typed(&e).is_none() { RpcError::new(codes::THREAD_BUSY, msg) } else { bad(e) }
             })?;
             ok(sent)
         }
