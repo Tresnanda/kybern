@@ -1,7 +1,7 @@
 import { prefetchThreads } from "../src/state/runtime";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import Animated, {
   useAnimatedScrollHandler,
@@ -98,8 +98,10 @@ function HomeHeader({ scrollY, onHeight }: { scrollY: SharedValue<number>; onHei
   );
 }
 
-/** Where Home's scroll area dissolves into the dock. */
-const BOTTOM_EDGE = 32;
+/** The bottom edge clears this far up the composer card, as on the thread screen. */
+const EDGE_CLEAR_AT = 0.5;
+/** Room between Home's last content and the composer card once scrolled to the end. */
+const DOCK_CLEARANCE = 16;
 
 export default function Home() {
   const app = useApp();
@@ -110,6 +112,9 @@ export default function Home() {
   const { regular, sidebarOpen, toggleSidebar } = useLayout();
   const insets = useSafeAreaInsets();
   const [headerHeight, setHeaderHeight] = useState(insets.top + HEADER_ROW);
+  // The dock (card and the space under it) floats over the page; content scrolls under it.
+  const [dockHeight, setDockHeight] = useState(0);
+  const [cardHeight, setCardHeight] = useState(0);
   const scrollY = useSharedValue(0);
   const onScroll = useAnimatedScrollHandler((event) => {
     scrollY.set(event.contentOffset.y);
@@ -351,7 +356,7 @@ export default function Home() {
         scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
-        scrollIndicatorInsets={{ top: headerHeight }}
+        scrollIndicatorInsets={{ top: headerHeight, bottom: dockHeight }}
         contentContainerStyle={{
           flexGrow: 1,
           // The outgoing bubble sits where the thread's transcript puts its
@@ -359,7 +364,8 @@ export default function Home() {
           // then draws, with no step at the switch.
           paddingHorizontal: outgoing ? TRANSCRIPT_INSET.horizontal : PAGE_EDGE,
           paddingTop: headerHeight + (outgoing ? TRANSCRIPT_INSET.top : 12),
-          paddingBottom: 28,
+          // The last content scrolls clear of the composer card.
+          paddingBottom: dockHeight + DOCK_CLEARANCE,
           width: "100%",
           maxWidth: 760,
           alignSelf: "center",
@@ -471,24 +477,39 @@ export default function Home() {
           </View>
         )}
       </Animated.ScrollView>
-      {/* Content dissolves into the dock instead of being cut where the
-          scroll area ends (most visible with the keyboard up). */}
-      <ProgressiveEdge edge="bottom" height={BOTTOM_EDGE} />
+      {/* The dock floats over the page, as on the thread screen: the composer
+          card, with where the new thread runs inside it, riding the keyboard
+          with the column. The bottom edge lives behind the card only: solid
+          at the screen edge and under the card's lower part, clear by the
+          card's middle, never above it. iOS blurs under the ramp; Android
+          fades without blur, same geometry. */}
+      <View
+        pointerEvents="box-none"
+        onLayout={(e) => setDockHeight(Math.round(e.nativeEvent.layout.height))}
+        style={{ position: "absolute", left: 0, right: 0, bottom: 0 }}
+      >
+        {dockHeight > 0 && cardHeight > 0 && (
+          <ProgressiveEdge
+            edge="bottom"
+            blur={Platform.OS === "ios"}
+            height={dockHeight - cardHeight + Math.round(cardHeight * EDGE_CLEAR_AT)}
+            solid={dockHeight - cardHeight}
+          />
+        )}
+        <View onLayout={(e) => setCardHeight(Math.round(e.nativeEvent.layout.height))}>
+          <Composer
+            onSend={send}
+            context={context}
+            disabled={!reachable || !project}
+            prompt={prompt}
+            onPromptConsumed={() => setPrompt("")}
+            focusKey={focusKey}
+          />
+        </View>
+        <ComposerBottomSpace />
+      </View>
       </View>
       <HomeHeader scrollY={scrollY} onHeight={setHeaderHeight} />
-      {/* The dock: the composer card, with where the new thread runs as one
-          quiet line inside it, riding the keyboard with the whole column. */}
-      <View style={{ paddingTop: 8 }}>
-      <Composer
-        onSend={send}
-        context={context}
-        disabled={!reachable || !project}
-        prompt={prompt}
-        onPromptConsumed={() => setPrompt("")}
-        focusKey={focusKey}
-      />
-      </View>
-      <ComposerBottomSpace />
     </KeyboardAvoidingView>
   );
 }
