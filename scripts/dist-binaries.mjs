@@ -5,9 +5,11 @@
 // compiling the daemon and CLI again. Checks the archive against its .sha256
 // and prints each binary's SHA-256.
 //
-// Usage: node scripts/dist-binaries.mjs --target <dist target> --from <dir> --out <dir>
-//   --from  a folder holding kybern-<target>.tar.xz (or .zip) and its .sha256
-//   --out   receives kybernd and kybern (.exe on Windows)
+// Usage: node scripts/dist-binaries.mjs --target <dist target> --from <dir> --out <dir> [--version X.Y.Z]
+//   --from     a folder holding kybern-<target>.tar.xz (or .zip) and its .sha256
+//   --out      receives kybernd and kybern (.exe on Windows)
+//   --version  run both with --version and fail unless they print `<name> X.Y.Z`
+//              (only on a machine that can run the target's binaries)
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
@@ -18,6 +20,7 @@ const target = args.target || fail("--target <dist target> is required")
 const from = resolve(args.from || fail("--from <dir> is required"))
 const out = resolve(args.out || fail("--out <dir> is required"))
 const windows = target.includes("windows")
+const version = args.version
 const archive = join(from, `kybern-${target}.${windows ? "zip" : "tar.xz"}`)
 if (!existsSync(archive)) fail(`no dist archive at ${archive}`)
 
@@ -43,6 +46,15 @@ try {
     copyFileSync(source, destination)
     if (!windows) chmodSync(destination, 0o755)
     console.log(`${sha256(destination)}  ${name} (from ${basename(archive)})`)
+    if (version) {
+      const result = spawnSync(destination, ["--version"], { encoding: "utf8" })
+      const printed = `${result.stdout ?? ""}`.trim()
+      const expected = `${name.replace(/\.exe$/, "")} ${version}`
+      if (result.error || result.status !== 0 || printed !== expected) {
+        fail(`${name} --version printed ${JSON.stringify(printed)}${result.error ? ` (${result.error.message})` : ""}; the release needs ${JSON.stringify(expected)}`)
+      }
+      console.log(`${name} --version: ${printed}`)
+    }
   }
 } finally {
   rmSync(scratch, { recursive: true, force: true })

@@ -1,31 +1,31 @@
-# Builds Kybern GPUIX, the desktop app, for every platform, its signed
-# updater artifacts and latest.json.
+# Builds Kybern GPUIX, the desktop app, for macOS, its signed updater
+# artifacts and latest.json.
 #
 # Releases: release.yml (dist) calls this workflow as a global-artifacts job
-# right after its plan, while its build-local-artifacts jobs build kybernd and
-# kybern for every target: each bundle job installs its toolchain, addon and
-# packaging tools, then waits for its own target's archive
-# (scripts/wait-artifact.mjs). It does not wait for the exact-commit CI
-# gate; dist's host job, which publishes, waits for every build, the gate and
-# this workflow. The apps bundle those
-# same binaries instead of compiling the daemon and CLI again; the Linux app ships
-# the static x86_64-unknown-linux-musl build, which runs on any x86_64 Linux.
+# once custom-dist-archives (dist-archives.yml) holds every target's daemon
+# and CLI archive, usually restored from main's prebuild within a minute of the
+# plan. It does not wait for the exact-commit CI gate; dist's host job, which
+# publishes, waits for every archive, the gate and this workflow. The Mac apps
+# bundle those same binaries instead of compiling the daemon and CLI again.
 # The last job uploads every desktop asset and latest.json as the
 # `artifacts-desktop` workflow artifact, and dist's host job publishes them in
 # the same GitHub Release as its own archives, so the release and latest.json
 # appear together.
 #
-# `workflow_dispatch` is a dry run of the same path: the binaries job builds
-# the daemon and CLI archives with dist (or, with `binaries_from`, takes them
-# from an existing release), and nothing is published; the assets stay
-# workflow artifacts.
+# The Windows and Linux bundles (betas) are not part of the release run:
+# desktop-beta-release.yml builds them on the same tag push from the
+# release's archives and adds them, and their latest.json entries, to the
+# published release (desktop-beta.yml). A late or failed beta never holds the
+# release back.
 #
-# Only the macOS bundles and the manifest can fail this workflow. The Linux
-# and Windows bundles and the WPE build behind Linux are betas with
-# `continue-on-error`: release.yml's `host` publishes only when this whole
-# workflow succeeds, and a beta failure must cost the release just its
-# latest.json entry (RELEASING.md), as on 2026-11-19, when an Ubuntu mirror
-# outage failed the WPE job and held v0.25.0 back.
+# `workflow_dispatch` is a dry run of the same path: the binaries job gets the
+# daemon and CLI archives exactly as a release does (this commit's prebuild
+# from dist-cache.yml, dispatched on the branch, or a build), or with
+# `binaries_from` takes them from an existing release; it also runs the betas.
+# Nothing is published; the assets stay workflow artifacts.
+#
+# Only the macOS bundles, the Keychain helper check and the manifest can fail
+# this workflow.
 #
 # Secrets: TAURI_SIGNING_PRIVATE_KEY (required, the minisign updater key; the
 # name dates from the retired Tauri app, and the Tauri CLI in apps/gpuix still
@@ -52,7 +52,7 @@ on:
   workflow_dispatch:
     inputs:
       binaries_from:
-        description: Take kybernd and kybern from this release tag (such as v0.10.1) instead of building them with dist
+        description: Take kybernd and kybern from this release tag (such as v0.10.1) instead of this commit's prebuild or a build
         required: false
         type: string
         default: ''
@@ -62,63 +62,51 @@ concurrency:
 
 permissions:
   contents: read
-  # scripts/wait-artifact.mjs reads this run's jobs and artifacts.
+  # dist-archives.yml and the betas read runs, jobs and artifacts.
   actions: read
 
 jobs:
-  binaries:
-    # Dry runs only: build the archives the way release.yml's
-    # build-local-artifacts does, on the runners dist-workspace.toml gives them.
+  plan:
+    # Dry runs only: the plan release.yml's plan job hands its custom jobs, for
+    # the tag scripts/release.sh would push for this commit's version.
     if: github.event_name == 'workflow_dispatch' && inputs.binaries_from == ''
-    name: binaries (${{ matrix.target }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            os: macos-15
-          - target: x86_64-apple-darwin
-            os: macos-15-intel
-          - target: x86_64-unknown-linux-musl
-            os: ubuntu-22.04
-          - target: x86_64-pc-windows-msvc
-            os: windows-2022
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
+    outputs:
+      val: ${{ steps.plan.outputs.manifest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The cache release.yml's build jobs restore (.github/dist-build-setup.yml),
-      # so a dry run measures the release's real build time. This job sets no
-      # CARGO_* or RUST* variables, which rust-cache would hash into the key.
-      - name: Cache cargo builds
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          shared-key: dist-${{ matrix.target }}
-          save-if: false
-      - name: Install musl tools
-        if: contains(matrix.target, 'musl')
-        run: scripts/ci-apt-install.sh musl-tools
+          persist-credentials: false
       - name: Install dist
-        if: runner.os != 'Windows'
-        run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh
-      - name: Install dist
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: irm https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.ps1 | iex
-      - name: Build the daemon and CLI archive
         shell: bash
-        run: dist build --artifacts=local --target=${{ matrix.target }} --output-format=json > dist-manifest.json
+        run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh
+      - id: plan
+        shell: bash
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+          dist plan --tag="v$version" --output-format=json > plan-dist-manifest.json
+          echo "manifest=$(jq -c . plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          # The name release.yml gives the same archive.
-          name: artifacts-build-local-${{ matrix.target }}
-          path: target/distrib/kybern-${{ matrix.target }}.*
-          if-no-files-found: error
+          name: artifacts-plan-dist-manifest
+          path: plan-dist-manifest.json
+
+  binaries:
+    # Dry runs only: release.yml's custom-dist-archives job, the same workflow
+    # with the same plan, so a dry run restores or builds exactly as a release.
+    needs: plan
+    uses: ./.github/workflows/dist-archives.yml
+    with:
+      plan: ${{ needs.plan.outputs.val }}
+    secrets: inherit
 
   keychain-helper:
     # The committed Keychain helper (apps/gpuix/packaging/keychain) must be the
     # build of its source and be signed by the release certificate, so a change
     # cannot swap it for another binary. Rebuilding it needs the Xcode it was
-    # linked with (27.0), which the xcode-27 image carries.
+    # linked with (27.0), which the xcode-27 image carries. It runs beside the
+    # bundles (each checks the signer of the copy it packages); the manifest
+    # needs it.
     name: keychain helper (reproduce, signer)
     runs-on: xcode-27
     timeout-minutes: 20
@@ -135,17 +123,17 @@ jobs:
 
   gpuix:
     # Kybern GPUIX (apps/gpuix) for Apple Silicon and Intel Macs (Linux x64 and
-    # Windows x64 are the
-    # `gpuix-linux` and `gpuix-windows` jobs below). Each target packages dist's
+    # Windows x64 are desktop-beta.yml). Each target packages dist's
     # kybernd and kybern for that target and builds its own patched native addon
     # (reusing main's cargo output, see .github/actions/gpuix-addon), with the
     # on-screen native checks skipped (runners have no usable display). Intel's
     # addon is cross-built on the arm64 runner; its load check runs under
     # Rosetta.
-    # Not `binaries`: each bundle sets up while the daemons build and then waits
-    # for its own target's archive (scripts/wait-artifact.mjs), in a release
-    # (whose custom-desktop job needs only `plan`) as in a dry run.
-    needs: keychain-helper
+    # It starts once every archive exists (in a release, custom-desktop needs
+    # custom-dist-archives; in a dry run, `binaries`), so no macOS runner sits
+    # waiting for a build; `binaries` is skipped in a release.
+    needs: binaries
+    if: ${{ !cancelled() && !failure() }}
     name: bundle (gpuix ${{ matrix.target }})
     strategy:
       fail-fast: false
@@ -218,10 +206,6 @@ jobs:
         with:
           target: ${{ matrix.target }}
           save: ${{ github.event_name == 'workflow_dispatch' }}
-      # Everything above runs while dist builds the daemons; from here the job needs its archive.
-      - name: Wait for dist's archive of this target
-        if: steps.release.outputs.binaries-tag == ''
-        run: node scripts/wait-artifact.mjs --target "$KYBERN_GPUIX_TARGET"
       - name: Download dist's archive from this run
         if: steps.release.outputs.binaries-tag == ''
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -252,290 +236,25 @@ jobs:
           path: dist/kybern-gpuix_*
           if-no-files-found: error
 
-  gpuix-wpe:
-    # The private WPE WebKit the Linux GPUIX packages carry for the embedded web
-    # view (WP10), from main's cache or built cold (about 92 minutes, alongside
-    # `binaries`); see gpuix-wpe.yml. Only `gpuix-linux` needs it, so it is a
-    # beta too: `optional` gives its job `continue-on-error` (a job that calls a
-    # workflow cannot set that itself).
-    uses: ./.github/workflows/gpuix-wpe.yml
+  betas:
+    # Dry runs only: the Windows and Linux bundles. A release builds them in
+    # desktop-beta-release.yml, outside the release run.
+    needs: binaries
+    if: ${{ github.event_name == 'workflow_dispatch' && !cancelled() && !failure() }}
+    uses: ./.github/workflows/desktop-beta.yml
     with:
-      optional: true
+      binaries_from: ${{ inputs.binaries_from }}
     secrets: inherit
-
-  gpuix-linux:
-    # Kybern GPUIX for x86_64 Linux (beta): an AppImage (the updater artifact),
-    # a .deb and an .rpm (scripts/bundle-gpuix-linux.sh). It builds on
-    # ubuntu-22.04 for an older glibc floor and packages the static musl daemon
-    # and CLI, with the embedded web view (`gpuix-wpe` and the companion; required). Like
-    # `gpuix-windows`, it is a job of its own with `continue-on-error`, so its
-    # failure neither skips the manifest job nor fails the workflow: the release
-    # then simply has no `linux-x86_64-gpuix` entry (scripts/updater-manifest.mjs
-    # skips a missing AppImage). It runs whatever `gpuix-wpe` did, so a failed
-    # WPE build fails this job instead of skipping it.
-    needs: gpuix-wpe
-    if: ${{ !cancelled() }}
-    continue-on-error: true
-    name: bundle (gpuix x86_64-unknown-linux-gnu)
-    runs-on: ubuntu-22.04
-    timeout-minutes: 120
-    defaults:
-      run:
-        shell: bash
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      CARGO_TERM_COLOR: always
-      CARGO_INCREMENTAL: 0
-      KYBERN_NATIVE_CHECKS: "0"
-      KYBERN_GPUIX_TARGET: x86_64-unknown-linux-gnu
-      # dist builds the Linux daemon and CLI as static musl binaries.
-      KYBERN_DIST_TARGET: x86_64-unknown-linux-musl
-      # scripts/bundle-gpuix-linux.sh packages these instead of target/release.
-      KYBERN_BIN_DIR: dist-binaries/bin
-      PYTHON: python3
-      PYTHONUTF8: "1"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
-        with:
-          toolchain: "1.99.1"
-          targets: x86_64-unknown-linux-gnu
-      - name: Install the GPUIX Rust toolchain
-        run: rustup toolchain install 1.97.1 --profile minimal --target "$KYBERN_GPUIX_TARGET"
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.3
-          # The Bun binary downloads in seconds; a cache entry saved under a tag could never be restored.
-          no-cache: true
-      - name: Require the updater signing key
-        env:
-          HAS_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
-        run: |
-          if [ "$HAS_UPDATER_KEY" != "true" ]; then
-            echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set; add the repository secret before releasing" >&2
-            exit 1
-          fi
-      - id: release
-        name: Resolve the release tag
-        env:
-          BINARIES_FROM: ${{ github.event_name == 'workflow_dispatch' && inputs.binaries_from || '' }}
-        run: |
-          tag=""
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then tag="${GITHUB_REF_NAME}"; fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "release tag: ${tag:-<none, dry run>}"
-          echo "binaries-tag=$BINARIES_FROM" >> "$GITHUB_OUTPUT"
-      - uses: ./.github/actions/setup-pnpm-apps
-      # The compiled addon inside update.sh comes from main's cache when its inputs
-      # are unchanged; a dry run saves one, a tag never does. The realign,
-      # re-sign and load checks run either way.
-      # Before the addon: update.sh builds the web view companion when WPE is unpacked.
-      - uses: ./.github/actions/gpuix-wpe
-      - uses: ./.github/actions/gpuix-addon
-        with:
-          target: x86_64-unknown-linux-gnu
-          save: ${{ github.event_name == 'workflow_dispatch' }}
-      # Everything above runs while dist builds the daemons; from here the job needs its archive.
-      - name: Wait for dist's archive of this target
-        if: steps.release.outputs.binaries-tag == ''
-        run: node scripts/wait-artifact.mjs --target "$KYBERN_DIST_TARGET"
-      - name: Download dist's archive from this run
-        if: steps.release.outputs.binaries-tag == ''
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: artifacts-build-local-${{ env.KYBERN_DIST_TARGET }}
-          path: dist-binaries/archives
-      - name: Download dist's archives from a release
-        if: steps.release.outputs.binaries-tag != ''
-        run: gh release download "${{ steps.release.outputs.binaries-tag }}" --pattern "kybern-$KYBERN_DIST_TARGET.*" --dir dist-binaries/archives
-      - name: Extract the daemon and CLI
-        run: node scripts/dist-binaries.mjs --target "$KYBERN_DIST_TARGET" --from dist-binaries/archives --out "$KYBERN_BIN_DIR"
-      # update.sh only warns when the companion does not build; here that is an error.
-      - name: Build the web view companion
-        working-directory: apps/gpuix
-        run: |
-          bun native/build-webview.ts
-          readelf -d native/build/libkybern-webview.so | grep -E 'NEEDED|RUNPATH'
-      # dpkg-shlibdeps names the deb's dependencies from the libraries the
-      # addon action installed. appimagetool and its runtime are pinned by
-      # checksum; appimagetool would otherwise fetch the newest runtime.
-      - name: Install the Linux packaging tools
-        env:
-          APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
-          APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
-          RUNTIME_URL: https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
-          RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
-        run: |
-          scripts/ci-apt-install.sh dpkg-dev rpm desktop-file-utils
-          tools="$RUNNER_TEMP/appimage"
-          mkdir -p "$tools"
-          curl -fsSL --retry 3 -o "$tools/appimagetool" "$APPIMAGETOOL_URL"
-          curl -fsSL --retry 3 -o "$tools/runtime" "$RUNTIME_URL"
-          printf '%s  %s\n' "$APPIMAGETOOL_SHA256" "$tools/appimagetool" "$RUNTIME_SHA256" "$tools/runtime" | sha256sum -c -
-          chmod +x "$tools/appimagetool"
-          echo "APPIMAGETOOL=$tools/appimagetool" >> "$GITHUB_ENV"
-          echo "APPIMAGE_RUNTIME=$tools/runtime" >> "$GITHUB_ENV"
-      - name: Package Kybern GPUIX (AppImage, deb, rpm) and sign the AppImage
-        env:
-          # Without the companion and WPE package-linux.ts would package the browser fallback.
-          KYBERN_REQUIRE_WEBVIEW: "1"
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: scripts/bundle-gpuix-linux.sh
-      # Blocking, and before the upload, like the Windows installer check:
-      # checks that every package carries the web view (companion, WPE, the
-      # deb's AppArmor profile, EGL/GLES and bubblewrap), installs the deb,
-      # smoke-runs it and the AppImage (KYBERN_GPUIX_SMOKE=1: the addon loads
-      # with its libraries and every module imports), reads the rpm's header
-      # and removes the deb again.
-      - name: Check the packages (install, smoke run, remove)
-        run: apps/gpuix/packaging/verify-linux.sh dist
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: desktop-gpuix-x86_64-unknown-linux-gnu
-          compression-level: 0
-          path: dist/kybern-gpuix_*
-          if-no-files-found: error
-
-  gpuix-windows:
-    # Kybern GPUIX for Windows x64 (beta): a per-user NSIS installer
-    # (scripts/bundle-gpuix-windows.sh), built natively on windows-2022. It is a
-    # job of its own, not a leg of `gpuix`, with `continue-on-error`, so that its
-    # failure neither skips the manifest job nor fails the workflow: `manifest`
-    # needs `gpuix` to succeed and takes this job however it ended. When it fails
-    # the release simply has no `windows-x86_64-gpuix` entry, which the updater
-    # and scripts/updater-manifest.mjs treat as "not published yet". Drop the
-    # beta handling once this job has shipped cleanly.
-    continue-on-error: true
-    name: bundle (gpuix x86_64-pc-windows-msvc)
-    runs-on: windows-2022
-    timeout-minutes: 120
-    defaults:
-      run:
-        shell: bash
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      CARGO_TERM_COLOR: always
-      CARGO_INCREMENTAL: 0
-      KYBERN_NATIVE_CHECKS: "0"
-      KYBERN_GPUIX_TARGET: x86_64-pc-windows-msvc
-      # scripts/bundle-gpuix-windows.sh packages these instead of target/release.
-      KYBERN_BIN_DIR: dist-binaries/bin
-      # update.sh runs in Git Bash on Windows, which has `python`, not `python3`;
-      # the patch drivers read and write UTF-8 (the Windows default is cp1252).
-      PYTHON: python
-      PYTHONUTF8: "1"
-    steps:
-      - name: Allow long paths (zed's tree) and keep LF line endings
-        run: |
-          git config --global core.longpaths true
-          git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
-        with:
-          toolchain: "1.99.1"
-          targets: x86_64-pc-windows-msvc
-      - name: Install the GPUIX Rust toolchain
-        run: rustup toolchain install 1.97.1 --profile minimal --target "$KYBERN_GPUIX_TARGET"
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.3
-          # The Bun binary downloads in seconds; a cache entry saved under a tag could never be restored.
-          no-cache: true
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: '3.12'
-      - name: Install NSIS
-        run: |
-          # The installer is built with makensis; the image may already carry it.
-          if [ ! -x "/c/Program Files (x86)/NSIS/makensis.exe" ]; then
-            choco install nsis --version=3.11 --no-progress -y
-          fi
-          echo 'C:\Program Files (x86)\NSIS' >> "$GITHUB_PATH"
-      - name: Require the updater signing key
-        env:
-          HAS_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
-        run: |
-          if [ "$HAS_UPDATER_KEY" != "true" ]; then
-            echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set; add the repository secret before releasing" >&2
-            exit 1
-          fi
-      - id: release
-        name: Resolve the release tag
-        env:
-          BINARIES_FROM: ${{ github.event_name == 'workflow_dispatch' && inputs.binaries_from || '' }}
-        run: |
-          tag=""
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then tag="${GITHUB_REF_NAME}"; fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "release tag: ${tag:-<none, dry run>}"
-          echo "binaries-tag=$BINARIES_FROM" >> "$GITHUB_OUTPUT"
-      - uses: ./.github/actions/setup-pnpm-apps
-      # The compiled addon inside update.sh comes from main's cache when its inputs
-      # are unchanged; a dry run saves one, a tag never does. The load checks run either way.
-      - uses: ./.github/actions/gpuix-addon
-        with:
-          target: x86_64-pc-windows-msvc
-          save: ${{ github.event_name == 'workflow_dispatch' }}
-      # Everything above runs while dist builds the daemons; from here the job needs its archive.
-      - name: Wait for dist's archive of this target
-        if: steps.release.outputs.binaries-tag == ''
-        run: node scripts/wait-artifact.mjs --target "$KYBERN_GPUIX_TARGET"
-      - name: Download dist's archive from this run
-        if: steps.release.outputs.binaries-tag == ''
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: artifacts-build-local-${{ env.KYBERN_GPUIX_TARGET }}
-          path: dist-binaries/archives
-      - name: Download dist's archives from a release
-        if: steps.release.outputs.binaries-tag != ''
-        run: gh release download "${{ steps.release.outputs.binaries-tag }}" --pattern "kybern-$KYBERN_GPUIX_TARGET.*" --dir dist-binaries/archives
-      - name: Extract the daemon and CLI
-        run: node scripts/dist-binaries.mjs --target "$KYBERN_GPUIX_TARGET" --from dist-binaries/archives --out "$KYBERN_BIN_DIR"
-      - name: Package and sign Kybern GPUIX (NSIS installer)
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          makensis -VERSION
-          scripts/bundle-gpuix-windows.sh
-      # Blocking, and before the upload, so a broken installer is never published.
-      # Installs the installer on the runner and checks the files, Add/Remove
-      # Programs, the Start-menu shortcut's AppUserModelID, that only `bin` is on the
-      # user Path, a smoke run of the installed app (it must load its native addon
-      # and import its whole module graph, KYBERN_GPUIX_SMOKE=1), an update over a
-      # running daemon (the locked kybernd.exe moves aside), and an uninstall that
-      # stops that daemon and leaves no folder behind.
-      - name: Check the installer (install, smoke run, update, uninstall)
-        run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File apps/gpuix/packaging/windows/verify-install.ps1 \
-            -Installer "$(cygpath -w "$(ls dist/kybern-gpuix_*_x64-setup.exe)")"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: desktop-gpuix-x86_64-pc-windows-msvc
-          compression-level: 0
-          path: dist/kybern-gpuix_*
-          if-no-files-found: error
-      # Informational: starts the installed app against a scratch data folder and
-      # waits for its bundled daemon. A software-rendered runner desktop is not
-      # proof the app works on real hardware, and a failure here does not
-      # block the release.
-      - name: Launch the installed app
-        continue-on-error: true
-        run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File apps/gpuix/packaging/windows/verify-install.ps1 -Launch \
-            -Installer "$(cygpath -w "$(ls dist/kybern-gpuix_*_x64-setup.exe)")"
 
   manifest:
     name: updater manifest
-    needs: [gpuix, gpuix-linux, gpuix-windows]
-    # Publish only when the macOS GPUIX bundles succeeded. The Linux and Windows
-    # builds are betas, taken however they ended: success adds the
-    # `linux-x86_64-gpuix` / `windows-x86_64-gpuix` entry, anything else leaves
-    # it out (updater-manifest.mjs skips a missing asset). Neither this job nor
-    # `gpuix` has `continue-on-error`: a failed Mac bundle or manifest fails the
-    # workflow, and `host` publishes nothing.
-    if: ${{ !cancelled() && needs.gpuix.result == 'success' }}
+    needs: [gpuix, keychain-helper]
+    # Publish only when the macOS GPUIX bundles and the Keychain helper check
+    # succeeded. It writes the macOS entries; desktop-beta-release.yml adds the
+    # Windows and Linux ones to the published latest.json when their bundles
+    # are done. Neither this job nor `gpuix` has `continue-on-error`: a failed
+    # Mac bundle or manifest fails the workflow, and `host` publishes nothing.
+    if: ${{ !cancelled() && needs.gpuix.result == 'success' && needs.keychain-helper.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -544,7 +263,7 @@ jobs:
           node-version: 22
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          pattern: desktop-*
+          pattern: desktop-gpuix-*-apple-darwin
           path: dist
           merge-multiple: true
       - id: release

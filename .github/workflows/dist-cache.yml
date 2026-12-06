@@ -1,56 +1,50 @@
-# Warms the cargo cache of release.yml's build-local-artifacts jobs.
+# Dist prebuild: the release's daemon and CLI archives, built on main before
+# anyone tags.
 #
-# A tag can restore caches saved by main but never another tag's, and
-# `dist build` runs in a differently named workflow and job than main's CI, so
-# without this the release builds kybernd and kybern from scratch every time.
-# This workflow builds the same archives on the same runners with the same
-# `dist build` arguments, from main, and saves the cache under the shared key
-# .github/dist-build-setup.yml restores. Keep the two in step: the key, and no
-# CARGO_*, CC*, CXX*, CMAKE* or RUST* variables (rust-cache hashes them into
-# the key).
+# Every main push builds the archive of every dist target with
+# .github/workflows/dist-archives.yml, the job a release runs, and keeps it for
+# 14 days as the artifact `prebuilt-<target>` of this run. A tag's release
+# finds this workflow's run for the tagged commit (on main only), checks that
+# the archive was built for that commit, tag, version and dist version, and
+# publishes it instead of compiling for 9 to 17 minutes per target. Without
+# one (a commit this workflow did not finish, an expired artifact) the release
+# builds that target itself.
 #
-# rust-cache keeps only the dependencies, keyed on the lockfile, manifests and
-# toolchain, and never replaces an existing entry, so a run whose key already
-# exists only restores it (keeping it from expiring) and builds nothing. The
-# weekly run keeps the entries alive between releases: GitHub deletes a cache
-# nobody has restored for seven days.
-name: Dist cache
+# The same runs keep each target's Cargo dependency cache, keyed without the
+# workspace version so a version bump starts warm (scripts/dist-prebuilt.mjs
+# cache-key); a dependency change restores the newest entry and saves a new
+# one. The weekly run keeps the entries alive between releases: GitHub
+# deletes a cache nobody has restored for seven days.
+#
+# scripts/release.sh pushes the version bump, waits for this workflow and CI
+# on that commit, then pushes the tag.
+name: Dist prebuild
 
 on:
   push:
     branches: [main]
-    paths:
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - '.cargo/**'
-      - 'crates/**'
-      - 'dist-workspace.toml'
-      - '.github/dist-build-setup.yml'
-      - '.github/workflows/dist-cache.yml'
-  # Pull requests that edit this workflow run it to check it; they cannot save
-  # a cache that a tag could restore. (A workflow_dispatch needs the file on
-  # the default branch, so a new version cannot be dispatched from a branch.)
-  pull_request:
-    paths:
-      - '.github/dist-build-setup.yml'
-      - '.github/workflows/dist-cache.yml'
   schedule:
     - cron: '37 4 * * 1'
+  # A branch's dispatched run prebuilds for that branch's dry runs
+  # (desktop.yml), which is also how to check a change to this build: there is
+  # no pull_request trigger, which would compile every target on two macOS
+  # runners for archives that can never ship.
   workflow_dispatch:
 
 concurrency:
-  group: dist-cache-${{ github.ref }}
-  cancel-in-progress: true
+  # One run per commit: a later push must not cancel the prebuild of a version
+  # bump that is about to be tagged.
+  group: dist-prebuild-${{ github.sha }}
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   plan:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
+      val: ${{ steps.plan.outputs.manifest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,44 +53,25 @@ jobs:
         shell: bash
         run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh
       - id: plan
-        run: echo "matrix=$(dist plan --output-format=json | jq -c '.ci.github.artifacts_matrix')" >> "$GITHUB_OUTPUT"
+        name: Plan the release of this commit's version
+        shell: bash
+        run: |
+          # The tag scripts/release.sh would push for this version, so dist's
+          # manifest inside each archive's artifact names the release's tag.
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+          dist plan --tag="v$version" --output-format=json > plan-dist-manifest.json
+          echo "manifest=$(jq -c . plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
+      # The release's build jobs find the plan manifest among the run's artifacts too.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: artifacts-plan-dist-manifest
+          path: plan-dist-manifest.json
+          retention-days: 1
 
-  warm:
-    name: warm (${{ join(matrix.targets, ', ') }})
+  prebuild:
     needs: plan
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
-    runs-on: ${{ matrix.runner }}
-    container: ${{ matrix.container && matrix.container.image || null }}
-    steps:
-      - name: enable windows longpaths
-        run: |
-          git config --global core.longpaths true
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install Rust non-interactively if not already installed
-        if: ${{ matrix.container }}
-        run: |
-          if ! command -v cargo > /dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-            echo "$HOME/.cargo/bin" >> $GITHUB_PATH
-          fi
-      - id: cache
-        name: Cache cargo builds
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          shared-key: dist-${{ join(matrix.targets, '-') }}
-          # Only main (and a dispatch from a branch, which a tag cannot read) saves.
-          save-if: ${{ github.event_name != 'pull_request' }}
-      - name: Install dist
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: ${{ matrix.install_dist.run }}
-      - name: Install dependencies
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          ${{ matrix.packages_install }}
-      - name: Build the daemon and CLI
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: dist build ${{ matrix.dist_args }} --output-format=json > dist-manifest.json
+    uses: ./.github/workflows/dist-archives.yml
+    with:
+      plan: ${{ needs.plan.outputs.val }}
+      prebuild: true
+    secrets: inherit

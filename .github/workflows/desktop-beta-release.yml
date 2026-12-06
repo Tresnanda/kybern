@@ -1,0 +1,116 @@
+# Adds the Windows and Linux Kybern GPUIX bundles (betas) to a release.
+#
+# A version tag starts this beside release.yml. The bundles (desktop-beta.yml)
+# set up at once and wait for their target's daemon and CLI archive in the
+# tag's Release run, so they ship the same binaries as the release. Once the
+# release is published, `attach` uploads every bundle that succeeded and adds
+# its entry to the published latest.json (latest-dev.json for a dev release,
+# which dev-feed.yml then copies to the `dev-feed` release again). The release
+# itself never waits for a beta, so a slow or failed beta costs only its own
+# entry. To add a beta later, re-run this workflow's failed jobs.
+name: Desktop beta release
+
+on:
+  push:
+    tags:
+      - '**[0-9]+.[0-9]+.[0-9]+*'
+
+concurrency:
+  group: desktop-beta-${{ github.ref }}
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  release-run:
+    name: find the release run
+    runs-on: ubuntu-24.04
+    outputs:
+      id: ${{ steps.find.outputs.id }}
+    steps:
+      - id: find
+        name: Find release.yml's run for this tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Both workflows start on the same push; give GitHub a few minutes to list it.
+          for _ in $(seq 1 40); do
+            id="$(gh api "repos/$GH_REPO/actions/workflows/release.yml/runs?event=push&head_sha=$GITHUB_SHA&per_page=20" \
+              --jq "[.workflow_runs[] | select(.head_branch == \"$GITHUB_REF_NAME\")] | sort_by(.created_at) | last | .id // empty")"
+            if [ -n "$id" ]; then echo "id=$id" >> "$GITHUB_OUTPUT"; echo "Release run: $id"; exit 0; fi
+            sleep 15
+          done
+          echo "::error::release.yml has no run for $GITHUB_REF_NAME"
+          exit 1
+
+  bundles:
+    needs: release-run
+    uses: ./.github/workflows/desktop-beta.yml
+    with:
+      archives-run: ${{ needs.release-run.outputs.id }}
+    secrets: inherit
+
+  attach:
+    name: attach the betas to the release
+    needs: [release-run, bundles]
+    if: ${{ !cancelled() && needs.release-run.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      RELEASE_RUN: ${{ needs.release-run.outputs.id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: desktop-gpuix-*
+          path: dist
+          merge-multiple: true
+      - name: Wait for the release, then add the betas and their latest.json entries
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          bundles=(dist/kybern-gpuix_*)
+          if [ ${#bundles[@]} -eq 0 ]; then
+            echo "::warning::No beta bundle succeeded; $TAG keeps only its macOS entries."
+            exit 0
+          fi
+          feed=latest.json
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+- ]] && feed=latest-dev.json
+          # host publishes the release with latest.json; stop waiting if the release run ends without one.
+          for _ in $(seq 1 240); do
+            if gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx "$feed"; then break; fi
+            run="$(gh api "repos/$GH_REPO/actions/runs/$RELEASE_RUN" --jq '.status + " " + (.conclusion // "")')"
+            if [ "${run%% *}" = completed ] && ! gh release view "$TAG" >/dev/null 2>&1; then
+              echo "::warning::Release run $RELEASE_RUN ended ${run#* } without publishing $TAG; re-run this job after it is published."
+              exit 1
+            fi
+            sleep 15
+          done
+          mkdir -p published
+          gh release download "$TAG" --pattern "$feed" --dir published --clobber
+          node scripts/updater-manifest.mjs --tag "$TAG" --dist dist --merge "published/$feed"
+          # Assets before the feed, so it never names a file the release lacks.
+          gh release upload "$TAG" "${bundles[@]}" --clobber
+          gh release upload "$TAG" "dist/$feed" --clobber
+          echo "Attached ${bundles[*]##*/} to $TAG"
+
+  dev-feed:
+    # A dev release's latest-dev.json now has the betas: copy it to `dev-feed` again.
+    needs: attach
+    if: ${{ needs.attach.result == 'success' }}
+    uses: ./.github/workflows/dev-feed.yml
+    secrets: inherit
+    permissions:
+      contents: write

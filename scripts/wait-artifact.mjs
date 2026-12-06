@@ -3,15 +3,17 @@
 // a job can set itself up in parallel and continue the moment its input exists
 // instead of `needs:`-waiting for the whole producing job set:
 //
-//   --target <dist target>   dist's archive for that target (desktop.yml's
-//                            bundles; release.yml's custom-desktop no longer
-//                            waits for every build-local-artifacts job)
+//   --target <dist target>   dist's archive for that target, from
+//                            dist-archives.yml (desktop-beta.yml's bundles)
 //   --artifact <name> --job <job name>
 //                            any artifact and the job that uploads it
 //                            (gpuix-platforms.yml's check shards wait for the
 //                            scratch daemon)
 //   --job <job name>         that job's success (the Linux check shards wait
 //                            for the WPE WebKit build, whose output is a cache)
+//
+//   --run <run id>           look in that run (its latest attempt) instead of
+//                            this one: the tag's Release run, for the betas
 //
 // Needs GH_TOKEN with `actions: read`, GITHUB_REPOSITORY, GITHUB_RUN_ID and
 // GITHUB_RUN_ATTEMPT. Fails at once when the producing job failed or was
@@ -20,12 +22,12 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 
-/** The artifact release.yml's build-local-artifacts and desktop.yml's dry-run binaries job upload for `target`. */
+/** The artifact dist-archives.yml uploads for `target` in a release or a desktop.yml dry run. */
 export const distArchive = target => `artifacts-build-local-${target}`
 
-/** release.yml: `build-local-artifacts (<targets>)`; desktop.yml's dry run: `binaries (<target>)`. */
+/** dist-archives.yml's `archive (<targets>)`, called as `custom-dist-archives / …` (release.yml) or `binaries / …` (desktop.yml). */
 export const distBuildJob = target => job => {
-  const match = job.name.match(/(?:^|\/ )(?:build-local-artifacts|binaries) \((.*)\)$/)
+  const match = job.name.match(/(?:^|\/ )(?:build-local-artifacts|binaries|archive) \((.*)\)$/)
   return Boolean(match && match[1].split(', ').includes(target))
 }
 
@@ -51,9 +53,12 @@ async function main() {
   const target = option('target')
   const artifact = target ? distArchive(target) : option('artifact')
   const producer = target ? distBuildJob(target) : namedJob(option('job') ?? '')
-  const { GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt = '1' } = process.env
-  if ((artifact !== undefined && !/^[\w.-]+$/.test(artifact)) || (!target && !option('job')) || !/^[\w.-]+\/[\w.-]+$/.test(repo ?? '') || !/^\d+$/.test(run ?? '') || !/^\d+$/.test(attempt)) {
-    throw new Error('Usage: wait-artifact.mjs --target <dist target> | [--artifact <name>] --job <job name>, with GITHUB_REPOSITORY, GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT set.')
+  const { GITHUB_REPOSITORY: repo } = process.env
+  const other = option('run')
+  const run = other ?? process.env.GITHUB_RUN_ID
+  const attempt = other ? undefined : (process.env.GITHUB_RUN_ATTEMPT ?? '1')
+  if ((artifact !== undefined && !/^[\w.-]+$/.test(artifact)) || (!target && !option('job')) || !/^[\w.-]+\/[\w.-]+$/.test(repo ?? '') || !/^\d+$/.test(run ?? '') || !/^\d*$/.test(attempt ?? '')) {
+    throw new Error('Usage: wait-artifact.mjs --target <dist target> | [--artifact <name>] --job <job name> [--run <run id>], with GITHUB_REPOSITORY, GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT set.')
   }
   const awaited = artifact ?? option('job')
   const started = Date.now()
@@ -63,7 +68,9 @@ async function main() {
     let result
     try {
       const artifacts = artifact ? api(`repos/${repo}/actions/runs/${run}/artifacts?name=${artifact}&per_page=100`).artifacts : []
-      const jobs = api(`repos/${repo}/actions/runs/${run}/attempts/${attempt}/jobs?per_page=100`).jobs
+      // Another run may be re-run while this waits: follow its latest attempt.
+      const current = other ? api(`repos/${repo}/actions/runs/${run}`).run_attempt : attempt
+      const jobs = api(`repos/${repo}/actions/runs/${run}/attempts/${current}/jobs?per_page=100`).jobs
       result = assess(artifacts, jobs, artifact, producer)
     } catch (error) {
       result = { state: 'waiting', reason: `GitHub did not answer (${String(error.message).split('\n')[0]}); trying again.` }

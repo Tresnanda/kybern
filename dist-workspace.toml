@@ -4,7 +4,7 @@
 # both the daemon (`kybernd`) and the CLI (`kybern`), plus one installer.
 # The desktop app (Kybern GPUIX) is built by
 # .github/workflows/desktop.yml, which dist runs as a global-artifacts job: it
-# bundles the daemon and CLI that build-local-artifacts just built, and host
+# bundles the daemon and CLI archives of custom-dist-archives, and host
 # publishes its assets, latest.json for the desktop updater and the
 # kybern-remote-install.sh helper for daemon-only machines in the same release.
 
@@ -16,29 +16,36 @@ members = ["cargo:."]
 cargo-dist-version = "0.32.0"
 # CI backends to support
 ci = "github"
-# A tag can race main CI; require that exact commit before publishing.
-# The local-artifacts phase makes host depend directly on the gate: plan-only
-# gates leave skipped builds, which dist permits the host job to bypass.
-local-artifacts-jobs = ["./release-ci"]
-# dist also makes the desktop bundles wait for the gate and for every target's
-# build, although only the publishing `host` job must. release.yml is
-# hand-edited so `custom-desktop` needs only `plan` (and runs when
-# build-local-artifacts does): each bundle job prepares
-# its toolchain, addon and packaging tools while the daemons build, then waits
-# for its own target's archive (scripts/wait-artifact.mjs). After
+# The archives are not built by dist's own build-local-artifacts job but by
+# .github/workflows/dist-archives.yml: it restores the archives dist-cache.yml
+# built for the tagged commit on main (the same `dist build`, verified by
+# commit, tag, dist version and `--version`), and builds a target with
+# `dist build` exactly as dist's job would only when none is there.
+build-local-artifacts = false
+# A tag can race main CI; require that exact commit before publishing
+# (release-ci). The local-artifacts phase makes host depend directly on the
+# gate: plan-only gates leave skipped builds, which dist permits the host job
+# to bypass.
+local-artifacts-jobs = ["./dist-archives", "./release-ci"]
+# dist also makes the desktop bundles wait for the gate, although only the
+# publishing `host` job must. release.yml is hand-edited so `custom-desktop`
+# needs only `plan` and `custom-dist-archives`: the Mac bundles start once the
+# archives exist and do not hold macOS runners while they wait. After
 # `dist generate` (remove allow-dirty for it), reapply that edit; the release
 # gate test fails if it is missing or if `host` stops waiting for the gate and
 # the bundles, and scripts/check-release-workflow.mjs (CI) fails when
 # release.yml differs from `dist generate` anywhere else.
 allow-dirty = ["ci"]
-# The desktop bundles need every target's archive, and host waits for them.
+# The Mac bundles need every target's archive, and host waits for them. The
+# Windows and Linux betas are not part of the release run: desktop-beta-release.yml
+# bundles them on the same tag push and adds them to the published release.
 global-artifacts-jobs = ["./desktop"]
 # A dev release's latest-dev.json goes to the rolling `dev-feed` release once
 # the release exists (.github/workflows/dev-feed.yml). release-assets adds a
 # dist-manifest.json that host's artifact download missed and fails when the
 # release lacks a file updates read (.github/workflows/release-assets.yml).
 post-announce-jobs = ["./dev-feed", "./release-assets"]
-github-custom-job-permissions = { "release-ci" = { actions = "read", contents = "read" }, "desktop" = { actions = "read", contents = "read" }, "dev-feed" = { contents = "write" }, "release-assets" = { actions = "read", contents = "write" } }
+github-custom-job-permissions = { "dist-archives" = { actions = "read", contents = "read" }, "release-ci" = { actions = "read", contents = "read" }, "desktop" = { actions = "read", contents = "read" }, "dev-feed" = { contents = "write" }, "release-assets" = { actions = "read", contents = "write" } }
 # Default every package to "do not distribute"; crates/kybern opts back in with
 # `dist = true` in its own dist.toml.
 # (The `packages = [...]` allow-list is not honoured by dist 0.32 for Cargo workspaces.)
@@ -63,9 +70,6 @@ install-path = "CARGO_HOME"
 install-updater = false
 # GitHub already offers the source for every tag.
 source-tarball = false
-# Cache cargo builds between releases in dist's build jobs (steps injected
-# into build-local-artifacts).
-github-build-setup = "../dist-build-setup.yml"
 
 # Pin the actions dist uses to commits rather than floating tags.
 [dist.github-action-commits]

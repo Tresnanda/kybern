@@ -264,6 +264,11 @@ Do not push mobile version tags through the broad daemon release trigger without
 first separating the workflows. Breaking protocol changes require a coordinated
 `PROTOCOL_VERSION` change; additive features may need a newer daemon too.
 
+Every main push prebuilds the release's `kybernd`/`kybern` archives for every
+target (`dist-cache.yml`, "Dist prebuild", kept 14 days); the tag's release
+restores the ones built for its exact commit and only builds a target that has
+none, so it publishes in about ten minutes (RELEASING.md, "Prebuilt archives").
+
 Release order:
 1. Bump versions and the CHANGELOG in the PR.
 2. Merge it.
@@ -273,11 +278,15 @@ Release order:
    nightly run of that commit also counts). The release gate
    (`scripts/check-release-ci.mjs`) rejects filtered runs with skipped jobs and
    checks for a different commit.
-4. Wait for main's WPE run if the recipe changed.
-5. Push an annotated `vX.Y.Z` tag.
+4. Wait for main's Dist prebuild run of that commit (and main's WPE run if the
+   recipe changed). Without a prebuild the release still works but compiles
+   for up to 17 minutes; it logs which target it built and why.
+5. Push an annotated `vX.Y.Z` tag. `scripts/release.sh` does steps 4 and 5
+   itself: it pushes the bump, waits for the prebuild and CI, then the tag.
 
-Afterwards, check that `latest.json` lists the `-gpuix` keys for macOS,
-`windows-x86_64` and `linux-x86_64`. Before a mobile update, compare
+Afterwards, check that `latest.json` lists the macOS `-gpuix` keys; the
+`windows-x86_64` and `linux-x86_64` betas join it a few minutes later from the
+"Desktop beta release" run on the same tag (re-run its failed jobs to add one). Before a mobile update, compare
 `eas update`'s runtime with the installed builds (`eas build:list`).
 
 ## Tests and checks

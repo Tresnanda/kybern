@@ -1,0 +1,198 @@
+# The daemon and CLI archives (kybernd and kybern) for every dist target.
+#
+# One job definition for all three callers, so the archive a release ships is
+# built by exactly the steps the release would run:
+#
+# - dist-cache.yml (`prebuild: true`, every main push): builds each target
+#   with `dist build` and keeps the archive, its .sha256, dist's manifest for
+#   the target and prebuilt.json as the artifact `prebuilt-<target>` for 14
+#   days, the time between merging a version bump and tagging it.
+# - release.yml (dist's custom local-artifacts job `custom-dist-archives`):
+#   restores the tagged commit's prebuilt archive (scripts/dist-prebuilt.mjs
+#   waits for a prebuild still running) and uploads it under the name dist's
+#   own build job would, `artifacts-build-local-<target>`, with the per-target
+#   manifest that build-global-artifacts and host read. On a miss or a
+#   mismatch it logs why and builds the target here, as dist's job would.
+# - desktop.yml's dry run: the same as a release.
+#
+# Both paths run both binaries with --version, which must print the plan's
+# version. Nothing here may set CARGO_*, RUST*, CC* or CXX* variables: the
+# prebuild and a release's fallback build have to see the same environment.
+name: Dist archives
+
+on:
+  workflow_call:
+    inputs:
+      # dist's plan (`dist plan --output-format=json` or the release's
+      # `dist host --steps=create`): the matrix, tag, version and dist version.
+      plan:
+        required: true
+        type: string
+      prebuild:
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  # scripts/dist-prebuilt.mjs reads dist-cache.yml's runs and artifacts.
+  actions: read
+  contents: read
+
+jobs:
+  archive:
+    name: archive (${{ join(matrix.targets, ', ') }})
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(inputs.plan).ci.github.artifacts_matrix }}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container && matrix.container.image || null }}
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ARCHIVE_TARGET: ${{ join(matrix.targets, '-') }}
+      ARCHIVE_TAG: ${{ fromJson(inputs.plan).announcement_tag }}
+      ARCHIVE_VERSION: ${{ fromJson(inputs.plan).releases[0].app_version }}
+      ARCHIVE_DIST_VERSION: ${{ fromJson(inputs.plan).dist_version }}
+      BUILD_MANIFEST_NAME: target/distrib/${{ join(matrix.targets, '-') }}-dist-manifest.json
+    steps:
+      - name: enable windows longpaths
+        run: |
+          git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - id: prebuilt
+        name: Restore this commit's prebuilt archive
+        if: ${{ !inputs.prebuild }}
+        shell: bash
+        run: node scripts/dist-prebuilt.mjs restore --target "$ARCHIVE_TARGET" --version "$ARCHIVE_VERSION" --tag "$ARCHIVE_TAG" --dist-version "$ARCHIVE_DIST_VERSION" --dir target/distrib
+
+      # The build: what dist's generated build-local-artifacts job runs, with its
+      # own dependency cache instead of rust-cache (whose key ignores [profile]
+      # and so restored dependencies built with another profile, which cargo
+      # then rebuilt from scratch).
+      - name: Install Rust non-interactively if not already installed
+        if: ${{ matrix.container && (inputs.prebuild || steps.prebuilt.outputs.restored != 'true') }}
+        run: |
+          if ! command -v cargo > /dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+            echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+          fi
+      - id: deps
+        name: Key the dependency cache
+        if: ${{ inputs.prebuild || steps.prebuilt.outputs.restored != 'true' }}
+        shell: bash
+        run: |
+          # The lockfile, manifests, profile, toolchain and dist version, without
+          # the workspace version: a version bump keeps every dependency warm.
+          prefix="dist-deps-v1-$ARCHIVE_TARGET-${{ runner.os }}-${{ runner.arch }}-"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          echo "key=$prefix$(node scripts/dist-prebuilt.mjs cache-key)" >> "$GITHUB_OUTPUT"
+      - id: cache
+        name: Restore the dependency cache
+        if: ${{ inputs.prebuild || steps.prebuilt.outputs.restored != 'true' }}
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          key: ${{ steps.deps.outputs.key }}
+          restore-keys: ${{ steps.deps.outputs.prefix }}
+          path: |
+            target
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+      - name: Install dist
+        if: ${{ inputs.prebuild || steps.prebuilt.outputs.restored != 'true' }}
+        run: ${{ matrix.install_dist.run }}
+      # Get the dist-manifest
+      - name: Fetch local artifacts
+        if: ${{ inputs.prebuild || steps.prebuilt.outputs.restored != 'true' }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: artifacts-*
+          path: target/distrib/
+          merge-multiple: true
+      - name: Install dependencies
+        if: ${{ matrix.packages_install && (inputs.prebuild || steps.prebuilt.outputs.restored != 'true') }}
+        shell: bash
+        env:
+          PACKAGES: ${{ matrix.packages_install }}
+        run: |
+          # dist asks for musl-tools on the musl targets; ci-apt-install.sh retries a slow mirror.
+          case "$PACKAGES" in
+            *musl-tools*) scripts/ci-apt-install.sh musl-tools ;;
+            *) bash -euo pipefail -c "$PACKAGES" ;;
+          esac
+      - name: Build artifacts
+        if: ${{ inputs.prebuild || steps.prebuilt.outputs.restored != 'true' }}
+        run: |
+          dist build --tag=${{ fromJson(inputs.plan).announcement_tag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
+          echo "dist ran successfully"
+      - name: Post-build
+        if: ${{ inputs.prebuild || steps.prebuilt.outputs.restored != 'true' }}
+        shell: bash
+        run: |
+          cp dist-manifest.json "$BUILD_MANIFEST_NAME"
+          # The upload below takes the archive and its checksum; stop if dist ever lists more.
+          listed="$(dist print-upload-files-from-manifest --manifest dist-manifest.json | tr -d '\r' | sed 's#\\#/#g; s#^.*/##' | sort)"
+          expected="$(cd target/distrib && ls "kybern-$ARCHIVE_TARGET".* | sort)"
+          if [ "$listed" != "$expected" ]; then
+            printf '::error::dist lists other files than this workflow uploads:\n%s\nversus\n%s\n' "$listed" "$expected"
+            exit 1
+          fi
+
+      - name: Check both binaries print the release's version
+        shell: bash
+        run: node scripts/dist-binaries.mjs --target "$ARCHIVE_TARGET" --from target/distrib --out "$RUNNER_TEMP/kybern-version-check" --version "$ARCHIVE_VERSION"
+
+      - name: Upload artifacts
+        if: ${{ !inputs.prebuild }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          # The name and files of dist's generated build-local-artifacts job.
+          name: artifacts-build-local-${{ join(matrix.targets, '_') }}
+          path: |
+            target/distrib/kybern-${{ env.ARCHIVE_TARGET }}.*
+            ${{ env.BUILD_MANIFEST_NAME }}
+          if-no-files-found: error
+
+      - name: Record what was built
+        if: ${{ inputs.prebuild }}
+        shell: bash
+        run: node scripts/dist-prebuilt.mjs record --target "$ARCHIVE_TARGET" --version "$ARCHIVE_VERSION" --tag "$ARCHIVE_TAG" --dist-version "$ARCHIVE_DIST_VERSION" --dir target/distrib
+      - name: Keep the archive for the release
+        if: ${{ inputs.prebuild }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: prebuilt-${{ env.ARCHIVE_TARGET }}
+          # Covers the days between merging a version bump and pushing its tag.
+          retention-days: 14
+          path: |
+            target/distrib/kybern-${{ env.ARCHIVE_TARGET }}.*
+            ${{ env.BUILD_MANIFEST_NAME }}
+            target/distrib/prebuilt.json
+          if-no-files-found: error
+      # Only main and dispatched runs save (a pull request's entry could serve
+      # only that pull request), and only when the dependencies changed: the
+      # workspace's own crates are dropped, they are rebuilt every time anyway.
+      - name: Drop this build's own outputs from the cache
+        if: ${{ inputs.prebuild && github.event_name != 'pull_request' && steps.cache.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: |
+          rm -rf target/distrib
+          for profile in target/dist target/*/dist; do
+            [ -d "$profile" ] || continue
+            rm -rf "$profile"/kybern* "$profile"/incremental "$profile"/examples \
+              "$profile"/deps/*kybern* "$profile"/.fingerprint/kybern* "$profile"/build/kybern*
+          done
+          du -sh target 2>/dev/null || true
+      - name: Save the dependency cache
+        if: ${{ inputs.prebuild && github.event_name != 'pull_request' && steps.cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          key: ${{ steps.deps.outputs.key }}
+          path: |
+            target
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
