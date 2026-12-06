@@ -3,8 +3,6 @@
 //   AgentsList          Agents | Processes, running first, status glyph + shared words,
 //                       cleaned mono commands. Rendered by the `/agents` sheet, the
 //                       full-screen `/tasks` route and the iPad inspector.
-//   AgentsCapsule       the bottom-bar entry point ("15 agents · 2 running"), with a
-//                       count badge for held messages ("Waiting" when nothing else).
 //   RunningProcessesRow a compact transcript row ("3 processes running ›") that opens
 //                       the sheet on Processes, so a running thread never lists every
 //                       process at once. The transcript lane places it.
@@ -16,11 +14,10 @@ import { agentsModel, type AgentRow, type AgentsModel } from "../state/agents";
 import type { RuntimeTask, Thread } from "../state/protocol";
 import { count } from "../state/format";
 import { useChildThreads } from "./ChildThreads";
-import { HeldSection, WaitingBadge, useThreadHeld } from "./HeldMessages";
+import { HeldSection, useThreadHeld } from "./HeldMessages";
 import { InsetGroup, ListRow, SectionHeader } from "../ui/List";
 import { Empty, Icon, T, Tap } from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
-import { Segmented } from "../ui/Segmented";
 import { StatusGlyph } from "../ui/TaskGlyphs";
 import { radius, space, useTheme } from "../ui/theme";
 
@@ -108,6 +105,7 @@ export function AgentsList({
       if ("thread" in row.target) router.push({ pathname: "/thread/[id]", params: { id: row.target.thread } });
       else router.push({ pathname: "/tasks", params: { threadId, taskId: row.target.task } });
     });
+  const { colors } = useTheme();
   const waiting = useThreadHeld(threadId);
   const rows = segment === "agents" ? model.agents : model.processes;
   const running = rows.filter((row) => row.active);
@@ -118,15 +116,35 @@ export function AgentsList({
   ].filter((group) => group.rows.length);
   return (
     <View>
-      <Segmented
-        label="Show"
-        value={segment}
-        onChange={onSegment}
-        options={[
-          { value: "agents", label: `Agents · ${model.agents.length}` },
-          { value: "processes", label: `Processes · ${model.processes.length}` },
-        ]}
-      />
+      <View accessibilityRole="tablist" style={{ flexDirection: "row", gap: 4, marginBottom: 8 }}>
+        {(
+          [
+            ["agents", `Agents · ${model.agents.length}`],
+            ["processes", `Processes · ${model.processes.length}`],
+          ] as const
+        ).map(([value, label]) => (
+          <Tap
+            key={value}
+            label={label}
+            selected={segment === value}
+            onPress={() => onSegment(value)}
+            style={{
+              flexGrow: 1,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+              minHeight: 44,
+              justifyContent: "center",
+              alignItems: "center",
+              borderRadius: 14,
+              backgroundColor: segment === value ? colors.raised : "transparent",
+            }}
+          >
+            <T variant="caption" tone={segment === value ? "ink" : "secondary"} style={{ fontVariant: ["tabular-nums"] }}>
+              {label}
+            </T>
+          </Tap>
+        ))}
+      </View>
       {/* Held messages wait at the top of Agents: the capsule's badge opens the sheet here. */}
       {segment === "agents" && <HeldSection {...waiting} senders={model.children} beforeOpen={beforeOpen} />}
       {groups.map((group) => (
@@ -151,65 +169,6 @@ export function AgentsList({
         />
       )}
     </View>
-  );
-}
-
-/** The bottom-bar entry point. 36 pt, sits on the bar's material; `waiting` badges it. */
-export function AgentsCapsule({
-  label,
-  running,
-  waiting = 0,
-  onPress,
-}: {
-  label: string;
-  running: boolean;
-  waiting?: number;
-  onPress: () => void;
-}) {
-  const { colors } = useTheme();
-  const held = waiting > 0 ? `. ${waiting === 1 ? "1 message waits" : `${waiting} messages wait`} for you` : "";
-  return (
-    <Tap
-      label={`${label}${held}. Open agents and processes`}
-      onPress={onPress}
-      hitSlop={{ top: 4, bottom: 4 }}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: space.sm,
-        height: 36,
-        minHeight: 36,
-        paddingHorizontal: space.md,
-        borderRadius: radius.full,
-        backgroundColor: colors.raised,
-      }}
-    >
-      {/* Always the agents glyph: a half-filled pie here read as a loading
-          spinner. Something running adds a small accent dot on its corner. */}
-      <View>
-        <Icon name="person.2" size={16} color={colors.secondary} />
-        {running && (
-          <View
-            accessible={false}
-            style={{
-              position: "absolute",
-              top: -2,
-              end: -3,
-              width: 8,
-              height: 8,
-              borderRadius: 4,
-              borderWidth: 1.5,
-              borderColor: colors.raised,
-              backgroundColor: colors.accent,
-            }}
-          />
-        )}
-      </View>
-      <T variant="label" numberOfLines={1} style={{ fontVariant: ["tabular-nums"] }}>
-        {label}
-      </T>
-      <WaitingBadge count={waiting} />
-    </Tap>
   );
 }
 

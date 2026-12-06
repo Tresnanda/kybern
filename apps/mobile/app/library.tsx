@@ -1,17 +1,5 @@
+import { keepRestoredPlaces } from "../src/features/restoredPlaces";
 import { attentionItems } from "../../../packages/kybern-client/src/threadAttention";
-import Animated, { useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
-import { router } from "expo-router";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, RefreshControl, View } from "react-native";
-import { OlderDisclosure, ThreadListRow, type ThreadRowContext } from "../src/features/ThreadRows";
-import { SpaceSwitcher, useSpaceMenuItems } from "../src/features/Spaces";
-import { useLayout } from "../src/state/layout";
-import { attentionSignals, dismissAttention, setOlderOpen, useListState } from "../src/state/listState";
-import { providerDisplayName, type Thread } from "../src/state/protocol";
-import { errorText, loadMoreThreads, omittedThreads, prefetchThreads, refreshAll, threadHasActivity, useApp } from "../src/state/runtime";
-import { useLists } from "../src/state/useLists";
-import { useMachineMenuItems } from "../src/features/MachineFilter";
-import { currentSpaceId, useSpaces } from "../src/state/spaces";
 import {
   DEFAULT_FILTER,
   emptyText,
@@ -28,18 +16,39 @@ import {
   type ThreadFilter,
   type ThreadRow,
 } from "../src/state/threadList";
-import { HeaderActions } from "../src/ui/ActionMenu";
-import { ListRow, ListSeparator, SectionHeader } from "../src/ui/List";
+import { useLayout } from "../src/state/layout";
+import { router } from "expo-router";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Platform, RefreshControl, TextInput, View } from "react-native";
+import { providerDisplayName, type Thread } from "../src/state/protocol";
+import { errorText, loadMoreThreads, omittedThreads, prefetchThreads, refreshAll, threadHasActivity, useApp } from "../src/state/runtime";
+import { attentionSignals, dismissAttention, setOlderOpen, useListState } from "../src/state/listState";
+import { useLists } from "../src/state/useLists";
+import { currentSpaceId, useSpaces } from "../src/state/spaces";
+import { useTasks } from "../src/state/tasks";
+import { activitySummary } from "../src/state/tasksModel";
+import { useMachineMenuItems } from "../src/features/MachineFilter";
+import { useSpaceMenuItems } from "../src/features/Spaces";
+import { OlderDisclosure, ThreadListRow, type ThreadRowContext } from "../src/features/ThreadRows";
+import { ChromeList, PageChrome, type PageAction } from "../src/ui/glass/PageChrome";
+import { SectionHeader } from "../src/ui/List";
 import type { MenuItem } from "../src/ui/menuModel";
-import { Button, Empty, ErrorBanner } from "../src/ui/primitives";
-import { PullRefresh } from "../src/ui/PullRefresh";
-import { ListSearch } from "../src/ui/Search";
-import { Segmented } from "../src/ui/Segmented";
-import { CONTENT_MAX_WIDTH, space, useTheme } from "../src/ui/theme";
+import { haptics } from "../src/ui/haptics";
+import {
+  Button,
+  Empty,
+  ErrorBanner,
+  Icon,
+  Row,
+  styles,
+  T,
+  Tap,
+} from "../src/ui/primitives";
+import { type, useTheme } from "../src/ui/theme";
 
 type Item =
   | { kind: "header"; key: string; title: string; count?: number; projectId?: string; open?: boolean }
-  | { kind: "row"; key: string; row: ThreadRow }
+  | { kind: "row"; key: string; row: ThreadRow; first: boolean }
   | { kind: "more"; key: string; projectId: string; remaining: number; older?: boolean }
   | { kind: "older"; key: string; projectId: string; open: boolean };
 
@@ -48,34 +57,35 @@ const foldedProjects: Record<string, boolean> = {};
 /** How many "Show more" pages each project section (`id`) and its Older group (`older:id`) revealed, kept the same way. */
 const shownPages: Record<string, number> = {};
 
-/** Hairline between two thread rows; the list gives the neighbours, no lookup needed. */
-function Separator({ leadingItem, trailingItem }: { leadingItem?: Item; trailingItem?: Item }) {
-  return leadingItem?.kind === "row" && trailingItem?.kind === "row" ? <ListSeparator leading /> : null;
-}
-
-/** "Show more" under a project's threads: the next page, or what is left. */
-const ShowMoreRow = memo(function ShowMoreRow({ remaining, onPress }: { remaining: number; onPress: () => void }) {
+/** "Show 20 more" under a project's threads: the next page, or what is left. */
+const ShowMore = memo(function ShowMore({ remaining, onPress }: { remaining: number; onPress: () => void }) {
   const next = Math.min(remaining, SECTION_PAGE);
   return (
-    <ListRow
-      title={`Show ${next} more`}
-      subtitle={remaining > next ? `${remaining} hidden` : undefined}
-      subtitleLines={1}
-      leading="chevron.down"
-      label={`Show ${next} more threads`}
-      onPress={onPress}
-    />
+    <Tap label={`Show ${next} more threads`} static onPress={onPress} style={{ paddingVertical: 7 }}>
+      <T variant="caption" tone="accent">
+        Show {next} more
+      </T>
+    </Tap>
   );
 });
+
+/** The header's glass controls, the same on both platforms (Android refreshes by pulling): the filter menu and New thread. */
+function libraryActions(menu: readonly MenuItem[]): (PageAction | false)[] {
+  return [
+    { menu, title: "Threads", label: "Thread filters" },
+    { icon: "square.and.pencil", label: "Start a thread", onPress: () => router.dismissTo("/") },
+  ];
+}
 
 export default function Library() {
   const app = useApp();
   const lists = useLists();
-  const machineMenu = useMachineMenuItems();
   const list = useListState();
+  const machineMenu = useMachineMenuItems();
+  const spaceMenu = useSpaceMenuItems();
   const spaces = useSpaces();
   const spaceId = currentSpaceId(spaces);
-  const spaceMenu = useSpaceMenuItems();
+  const taskActivity = activitySummary(useTasks().tasks);
   const { colors } = useTheme();
   const { regular } = useLayout();
   const [filter, setFilter] = useState<ThreadFilter>(DEFAULT_FILTER);
@@ -86,15 +96,15 @@ export default function Library() {
     setFolded((old) => ({ ...old, [projectId]: value }));
   }, []);
   const [pages, setPages] = useState<Record<string, number>>(() => ({ ...shownPages }));
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
   const showMore = useCallback((projectId: string, older?: boolean) => {
     const key = older ? `older:${projectId}` : projectId;
     shownPages[key] = (shownPages[key] ?? 0) + 1;
     setPages((old) => ({ ...old, [key]: shownPages[key] }));
     // Past the threads the computer listed: its next page of older ones (#248).
-    if (omittedThreads(projectId)) void loadMoreThreads(projectId).catch((e) => setError(errorText(e)));
+    if (omittedThreads(projectId)) void loadMoreThreads(projectId).catch((e) => setError(errorText(e, "load more threads")));
   }, []);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState("");
   // On a wide layout the persistent sidebar is the thread list; this route is
   // redundant, so bounce back to the detail instead of showing a duplicate.
   useEffect(() => {
@@ -102,83 +112,66 @@ export default function Library() {
   }, [regular]);
 
   const isWorking = useCallback((t: Thread) => threadHasActivity(t, lists.activity), [lists.activity]);
-  const top = useMemo(
-    () => filterThreads({ threads: lists.threads, projects: lists.projects, spaceId, filter, isWorking }),
+  const rows = useMemo(
+    () => filterThreads({ threads: keepRestoredPlaces(lists.threads), projects: lists.projects, spaceId, filter, isWorking }),
     [lists.threads, lists.projects, spaceId, filter, isWorking],
   );
   const children = useMemo(() => Object.values(list.children), [list.children]);
-  // Pinned first, then one foldable section per project in the user's project
-  // order (as the iPad sidebar and the desktop do). A search or filter opens
-  // every section so no match hides behind a fold.
+  // Pinned first, then one foldable section per project in the user's project order (as the iPad sidebar and the
+  // desktop do). A search or filter opens every section so no match hides behind a fold.
   const items = useMemo<Item[]>(() => {
     const filtering = isFiltering(filter);
     const signals = attentionSignals(list);
-    const rowItems = (threads: readonly Thread[]) =>
-      threadRows(threads, filter.archived ? [] : children, expanded, { now: Date.now() }).map(
-        (row) => ({ kind: "row" as const, key: row.thread.id, row }),
-      );
-    const pinned = filtering ? [] : top.filter((t) => t.pinned);
-    const out: Item[] = pinned.length ? [{ kind: "header", key: "h:pinned", title: "Pinned" }, ...rowItems(pinned)] : [];
-    const rest = pinned.length ? top.filter((t) => !t.pinned) : top;
+    const rowItems = (threads: readonly Thread[], firstInSection: boolean) =>
+      threadRows(threads, filter.archived ? [] : children, expanded, { now: Date.now() }).map((row, index) => ({
+        kind: "row" as const,
+        key: row.thread.id,
+        row,
+        first: firstInSection && index === 0,
+      }));
+    const pinned = filtering ? [] : rows.filter((t) => t.pinned);
+    const out: Item[] = pinned.length ? [{ kind: "header", key: "h:pinned", title: "Pinned" }, ...rowItems(pinned, true)] : [];
+    const rest = pinned.length ? rows.filter((t) => !t.pinned) : rows;
     for (const group of groupByProject(rest, lists.projects, list.projectOrder)) {
       const open = filtering || !folded[group.projectId];
-      out.push({
-        kind: "header",
-        key: `p:${group.projectId}`,
-        title: group.name,
-        count: group.threads.length,
-        projectId: group.projectId,
-        open,
-      });
-      if (open) {
-        // Inactive threads wait in a folded Older group at the bottom; a filter lists them with the rest.
-        const { recent, older } = projectSection(group.threads, filtering, signals);
-        // Ten per section, then pages; a search still reaches every match.
-        const { shown, remaining } = sectionWindow(
-          recent.length,
-          pages[group.projectId] ?? 0,
-          filtering ? FILTERED_FIRST_PAGE : undefined,
-        );
-        out.push(...rowItems(recent.slice(0, shown)));
-        // Settled threads the computer has not listed yet count too; "Show more" pages them in, under Older when
-        // the project has one (they are its oldest).
-        const omitted = filtering ? 0 : omittedThreads(group.projectId);
-        const hidden = remaining + (older.length ? 0 : omitted);
-        if (hidden > 0)
-          out.push({ kind: "more", key: `m:${group.projectId}`, projectId: group.projectId, remaining: hidden });
-        if (older.length) {
-          const olderOpen = !!list.olderOpen[group.projectId];
-          out.push({ kind: "older", key: `o:${group.projectId}`, projectId: group.projectId, open: olderOpen });
-          if (olderOpen) {
-            const page = sectionWindow(older.length, pages[`older:${group.projectId}`] ?? 0);
-            out.push(...rowItems(older.slice(0, page.shown)));
-            if (page.remaining + omitted > 0)
-              out.push({
-                kind: "more",
-                key: `mo:${group.projectId}`,
-                projectId: group.projectId,
-                remaining: page.remaining + omitted,
-                older: true,
-              });
-          }
+      out.push({ kind: "header", key: `p:${group.projectId}`, title: group.name, count: group.threads.length, projectId: group.projectId, open });
+      if (!open) continue;
+      // Inactive threads wait in a folded Older group at the bottom; a filter lists them with the rest.
+      const { recent, older } = projectSection(group.threads, filtering, signals);
+      // Ten per section, then pages; a search still reaches every match.
+      const { shown, remaining } = sectionWindow(recent.length, pages[group.projectId] ?? 0, filtering ? FILTERED_FIRST_PAGE : undefined);
+      out.push(...rowItems(recent.slice(0, shown), true));
+      // Settled threads the computer has not listed yet count too; "Show more" pages them in, under Older when the
+      // project has one (they are its oldest).
+      const omitted = filtering ? 0 : omittedThreads(group.projectId);
+      const hidden = remaining + (older.length ? 0 : omitted);
+      if (hidden > 0) out.push({ kind: "more", key: `m:${group.projectId}`, projectId: group.projectId, remaining: hidden });
+      if (older.length) {
+        const olderOpen = !!list.olderOpen[group.projectId];
+        out.push({ kind: "older", key: `o:${group.projectId}`, projectId: group.projectId, open: olderOpen });
+        if (olderOpen) {
+          const page = sectionWindow(older.length, pages[`older:${group.projectId}`] ?? 0);
+          out.push(...rowItems(older.slice(0, page.shown), true));
+          if (page.remaining + omitted > 0)
+            out.push({ kind: "more", key: `mo:${group.projectId}`, projectId: group.projectId, remaining: page.remaining + omitted, older: true });
         }
       }
     }
     return out;
     // `app.omitted` changes with every page the computer lists.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [top, children, expanded, filter, folded, pages, lists.projects, list, app.omitted]);
+  }, [rows, children, expanded, filter, folded, pages, lists.projects, list, app.omitted]);
   // The first rows' transcripts load ahead of a tap (#248).
   useEffect(() => {
     prefetchThreads(items.flatMap((item) => (item.kind === "row" ? [item.row.thread] : [])));
   }, [items]);
 
-  const spaceThreads = useMemo(
-    () => filterThreads({ threads: lists.threads, projects: lists.projects, spaceId, filter: DEFAULT_FILTER, isWorking }),
+  const live = useMemo(
+    () => filterThreads({ threads: keepRestoredPlaces(lists.threads), projects: lists.projects, spaceId, filter: DEFAULT_FILTER, isWorking }),
     [lists.threads, lists.projects, spaceId, isWorking],
   );
-  const attention = useMemo(() => attentionItems(spaceThreads, attentionSignals(list)), [spaceThreads, list]);
-  const agents = useMemo(() => threadAgents(spaceThreads, filter.agent), [spaceThreads, filter.agent]);
+  const attention = useMemo(() => attentionItems(live, attentionSignals(list)), [live, list]);
+  const agents = useMemo(() => threadAgents(live, filter.agent), [live, filter.agent]);
   const agentName = filter.agent ? (providerDisplayName(filter.agent) ?? filter.agent) : undefined;
 
   const ctx = useMemo<ThreadRowContext>(
@@ -193,12 +186,6 @@ export default function Library() {
     [lists],
   );
 
-  const offset = useSharedValue(0);
-  const onScroll = useAnimatedScrollHandler({
-    onScroll: (event) => {
-      offset.set(event.contentOffset.y);
-    },
-  });
   const refreshingRef = useRef(false);
   const reload = useCallback(async () => {
     if (refreshingRef.current) return;
@@ -208,13 +195,14 @@ export default function Library() {
       await refreshAll();
       setError("");
     } catch (e) {
-      setError(errorText(e, "refresh your library"));
+      setError(errorText(e, "refresh your threads"));
     } finally {
       setRefreshing(false);
       refreshingRef.current = false;
     }
   }, []);
 
+  // What the chips don't cover: machines, spaces, the agent filter and marking everything read.
   const menu: MenuItem[] = [
     ...machineMenu,
     ...spaceMenu,
@@ -231,128 +219,142 @@ export default function Library() {
         })),
       ],
     },
-    {
-      title: "Show archived",
-      icon: "archivebox",
-      checked: filter.archived,
-      onPress: () => setFilter((f) => ({ ...f, archived: !f.archived, scope: "all" })),
-    },
     ...(attention.length
       ? [{ title: "Mark all as read", icon: "checkmark.circle" as const, onPress: () => dismissAttention(attention.map((i) => i.thread)) }]
       : []),
+  ];
+  const chips = [
+    ...THREAD_SCOPES.map((option) => ({
+      key: option.value,
+      title: option.label,
+      selected: !filter.archived && filter.scope === option.value,
+      onPress: () => setFilter((f) => ({ ...f, archived: false, scope: option.value })),
+    })),
     {
-      title: "Go to",
-      inline: true,
-      children: [
-        { title: "Projects", icon: "folder", onPress: () => router.push("/projects") },
-        { title: "Pull requests", icon: "arrow.triangle.pull", onPress: () => router.push("/pulls") },
-        {
-          title: "Activity",
-          icon: "waveform.path",
-          subtitle: app.approvals.length ? `${app.approvals.length} waiting for you` : undefined,
-          onPress: () => router.push("/activity"),
-        },
-        { title: "Resume a session", icon: "clock.arrow.circlepath", onPress: () => router.push("/sessions") },
-      ],
+      key: "archived",
+      title: "Archived",
+      selected: filter.archived,
+      onPress: () => setFilter((f) => ({ ...f, archived: !f.archived, scope: "all" })),
     },
   ];
-
   const empty = emptyText(filter, agentName);
   const clear = () => setFilter((f) => ({ ...DEFAULT_FILTER, query: f.query }));
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <HeaderActions
-        buttons={[
-          { icon: "gearshape", label: "Settings", onPress: () => router.push("/settings") },
-          { icon: "square.and.pencil", label: "New thread", onPress: () => router.dismissTo("/") },
-        ]}
-        menu={{ label: "More", items: menu }}
-      />
-      {Platform.OS === "ios" && (
-        <ListSearch value={filter.query} onChangeText={(query) => setFilter((f) => ({ ...f, query }))} placeholder="Search threads" />
-      )}
-      <PullRefresh offset={offset} refreshing={refreshing} onRefresh={reload} label="Refreshing threads">
-        <Animated.FlatList
-          onScroll={onScroll}
-          scrollEventThrottle={16}
+    <PageChrome title="Threads" variant="large" actions={libraryActions(menu)}>
+        <ChromeList
+          pull={{ refreshing, onRefresh: reload, label: "Refreshing threads" }}
           data={items}
           keyExtractor={(item) => item.key}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
-          contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={{
-            paddingBottom: space["2xl"],
-            maxWidth: CONTENT_MAX_WIDTH,
+            paddingHorizontal: 24,
+            paddingBottom: 40,
+            maxWidth: 760,
             width: "100%",
             alignSelf: "center",
-            flexGrow: 1,
           }}
           refreshControl={
             Platform.OS === "ios" ? (
-              <RefreshControl refreshing={refreshing} onRefresh={() => void reload()} tintColor={colors.secondary} />
+              <RefreshControl refreshing={refreshing} onRefresh={() => void reload()} tintColor={colors.ink} />
             ) : undefined
           }
-          ListHeaderComponent={
-            <View style={{ paddingHorizontal: space.lg, gap: space.md, paddingTop: space.sm }}>
-              {Platform.OS !== "ios" && (
-                <ListSearch value={filter.query} onChangeText={(query) => setFilter((f) => ({ ...f, query }))} placeholder="Search threads" />
-              )}
-              {filter.archived ? (
-                <SectionHeader
-                  first
-                  title={agentName ? `Archived ${agentName} threads` : "Archived threads"}
-                  action={{ title: "Done", label: "Show live threads", onPress: () => setFilter((f) => ({ ...f, archived: false })) }}
-                />
-              ) : (
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-                  <SpaceSwitcher />
-                  <View style={{ flex: 1 }}>
-                    <Segmented
-                      compact
-                      label="Show threads"
-                      options={THREAD_SCOPES}
-                      value={filter.scope}
-                      onChange={(scope) => setFilter((f) => ({ ...f, scope }))}
-                    />
-                  </View>
-                </View>
-              )}
-              {agentName && !filter.archived ? (
-                <SectionHeader
-                  first
-                  title={`${agentName} only`}
-                  action={{ title: "Show all", label: "Show every agent", onPress: () => setFilter((f) => ({ ...f, agent: null })) }}
-                />
-              ) : null}
-              <ErrorBanner error={error} onRetry={() => void reload()} />
-            </View>
-          }
-          ItemSeparatorComponent={Separator}
           initialNumToRender={14}
           maxToRenderPerBatch={10}
           windowSize={7}
+          ListHeaderComponent={
+            <>
+              <View
+                style={{
+                  ...styles.line,
+                  backgroundColor: colors.raised,
+                  borderRadius: 15,
+                  paddingHorizontal: 13,
+                  marginBottom: 16,
+                }}
+              >
+                <Icon name="magnifyingglass" size={18} color={colors.secondary} />
+                <TextInput
+                  underlineColorAndroid="transparent"
+                  accessibilityLabel="Search threads"
+                  placeholder="Search your threads"
+                  value={filter.query}
+                  onChangeText={(query) => setFilter((f) => ({ ...f, query }))}
+                  placeholderTextColor={colors.muted}
+                  selectionColor={colors.accent}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  returnKeyType="search"
+                  style={[type.body, { color: colors.ink, flex: 1, minHeight: 48 }]}
+                />
+                {filter.query ? (
+                  <Tap label="Clear search" static onPress={() => setFilter((f) => ({ ...f, query: "" }))} style={{ alignItems: "center" }}>
+                    <Icon name="xmark.circle" size={17} color={colors.muted} />
+                  </Tap>
+                ) : null}
+              </View>
+              <View
+                accessibilityRole="tablist"
+                accessibilityLabel="Show threads"
+                style={{
+                  flexDirection: "row",
+                  gap: 7,
+                  marginBottom: 18,
+                  flexWrap: "wrap",
+                }}
+              >
+                {chips.map((chip) => (
+                  <Tap
+                    key={chip.key}
+                    label={chip.title}
+                    selected={chip.selected}
+                    onPress={() => {
+                      chip.onPress();
+                      haptics.select();
+                    }}
+                    style={{
+                      backgroundColor: chip.selected ? colors.ink : undefined,
+                      paddingHorizontal: 14,
+                      borderRadius: 22,
+                    }}
+                  >
+                    <T variant="caption" tone={chip.selected ? "inverse" : "secondary"}>
+                      {chip.title}
+                    </T>
+                  </Tap>
+                ))}
+              </View>
+              {agentName && !filter.archived ? (
+                <View style={[styles.spread, { marginBottom: 8 }]}>
+                  <T variant="caption" tone="secondary">
+                    {agentName} only
+                  </T>
+                  <Tap label="Show every agent" static onPress={() => setFilter((f) => ({ ...f, agent: null }))}>
+                    <T variant="caption" tone="accent">
+                      Show all
+                    </T>
+                  </Tap>
+                </View>
+              ) : null}
+              <ErrorBanner error={error} onRetry={() => void reload()} />
+            </>
+          }
           renderItem={({ item, index }) =>
             item.kind === "more" ? (
-              <ShowMoreRow remaining={item.remaining} onPress={() => showMore(item.projectId, item.older)} />
+              <ShowMore remaining={item.remaining} onPress={() => showMore(item.projectId, item.older)} />
             ) : item.kind === "older" ? (
               <OlderDisclosure variant="list" open={item.open} onToggle={() => setOlderOpen(item.projectId, !item.open)} />
             ) : item.kind === "header" ? (
-              <View style={{ paddingHorizontal: space.lg }}>
-                <SectionHeader
-                  title={item.title}
-                  first={index === 0}
-                  count={item.count}
-                  open={item.projectId ? item.open : undefined}
-                  onToggle={
-                    item.projectId && !isFiltering(filter)
-                      ? () => fold(item.projectId!, !!item.open)
-                      : undefined
-                  }
-                />
-              </View>
+              <SectionHeader
+                title={item.title}
+                first={index === 0}
+                count={item.count}
+                open={item.projectId ? item.open : undefined}
+                onToggle={item.projectId && !isFiltering(filter) ? () => fold(item.projectId!, !!item.open) : undefined}
+              />
             ) : (
-              <ThreadListRow row={item.row} ctx={ctx} />
+              <ThreadListRow row={item.row} ctx={ctx} first={item.first} />
             )
           }
           ListEmptyComponent={
@@ -365,16 +367,34 @@ export default function Library() {
                   <Button role="plain" size="medium" onPress={clear}>
                     Clear filters
                   </Button>
-                ) : !filter.query ? (
-                  <Button size="medium" icon="square.and.pencil" onPress={() => router.dismissTo("/")}>
-                    Start a thread
-                  </Button>
                 ) : undefined
               }
             />
           }
+          ListFooterComponent={
+            <View
+              style={{
+                paddingTop: 24,
+                marginTop: 20,
+                borderTopWidth: 0.5,
+                borderColor: colors.line,
+              }}
+            >
+              <Row title="Tasks" icon="checklist" detail={taskActivity || undefined} onPress={() => router.push("/todo")} />
+              <Row title="Notes" icon="doc.text" onPress={() => router.push("/notes")} />
+              <Row title="Projects" icon="folder" onPress={() => router.push("/projects")} />
+              <Row title="Pull requests" icon="arrow.triangle.pull" onPress={() => router.push("/pulls")} />
+              <Row
+                title="Activity"
+                icon="waveform.path"
+                detail={app.approvals.length ? `${app.approvals.length} waiting for you` : undefined}
+                onPress={() => router.push("/activity")}
+              />
+              <Row title="Resume a session" icon="clock.arrow.circlepath" onPress={() => router.push("/sessions")} />
+              <Row title="Settings" icon="gearshape" onPress={() => router.push("/settings")} />
+            </View>
+          }
         />
-      </PullRefresh>
-    </View>
+    </PageChrome>
   );
 }

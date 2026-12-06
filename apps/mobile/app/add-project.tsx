@@ -1,6 +1,7 @@
-import { Stack, router, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 import { useEffect, useRef, useState } from "react";
-import { Platform, StyleSheet, TextInput, View } from "react-native";
+import { TextInput, View } from "react-native";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -16,14 +17,14 @@ import type { ProjectsBrowseResult, ProjectsScanReposResult } from "../src/state
 import { errorText, machineHub, refresh, rpc, supportsGroupProjects } from "../src/state/runtime";
 import { choiceMenu, choiceTarget, useMachineChoice } from "../src/state/machineChoice";
 import { machineClient } from "../src/state/machineRequests";
-import type { MachineId } from "../src/state/protocol";
-import { CheckRow } from "../src/ui/CheckRow";
 import { homeOf, shortPath } from "../src/state/projectList";
-import { InsetGroup, ListRow, SectionFooter, SectionHeader } from "../src/ui/List";
-import { Button, Empty, ErrorBanner, Field, Icon, Page, T, Tap, styles } from "../src/ui/primitives";
-import { Segmented } from "../src/ui/Segmented";
-import { MONO, radius, space, useTheme, useType } from "../src/ui/theme";
+import type { MachineId } from "../src/state/protocol";
 import { useLists } from "../src/state/useLists";
+import { MenuButton } from "../src/ui/ActionMenu";
+import { CheckRow } from "../src/ui/CheckRow";
+import { Button, ErrorBanner, Field, Icon, Row, T, Tap, styles } from "../src/ui/primitives";
+import { Segmented } from "../src/ui/Segmented";
+import { MONO, useTheme } from "../src/ui/theme";
 
 type Kind = "single" | "group";
 
@@ -67,27 +68,35 @@ function FolderList({
   target,
 }: {
   browse: ProjectsBrowseResult;
-  /** The machine the folders are on; undefined is the computer the phone is at. */
-  target?: MachineId;
   /** Browsing stays inside this folder ("Add folder…"). */
   root?: string;
   onOpen: (path: string) => void;
   choose?: { title: string; disabled?: boolean; onPress: () => void };
+  /** The machine the folders are on; undefined is the computer the phone is at. */
+  target?: MachineId;
 }) {
-  const atRoot = !!root && browse.path === root;
   const home = homeOf(machineClient(target)?.info?.data_dir);
+  const atRoot = !!root && browse.path === root;
   return (
-    <View style={{ marginTop: space.sm }}>
-      <SectionHeader title={`Folders in ${shortPath(browse.path, home)}`} inset first />
-      <InsetGroup>
-        {choose && !choose.disabled ? <ListRow title={choose.title} leading="checkmark" onPress={choose.onPress} /> : null}
-        {browse.parent && !atRoot ? <ListRow title="Parent folder" leading="arrow.up" onPress={() => onOpen(browse.parent!)} /> : null}
-        {browse.directories.map((d) => (
-          <ListRow key={d.path} title={d.name} leading="folder" chevron onPress={() => onOpen(d.path)} />
-        ))}
-        {!browse.directories.length ? <Empty variant="inline" title="No subfolders here." /> : null}
-      </InsetGroup>
-      {browse.has_more ? <SectionFooter inset>{"Enter a folder path above to find more folders."}</SectionFooter> : null}
+    <View style={{ marginTop: 8 }}>
+      <T variant="caption" tone="secondary" selectable>
+        Folders in {shortPath(browse.path, home)}
+      </T>
+      {choose && !choose.disabled && <Row title={choose.title} icon="checkmark" onPress={choose.onPress} />}
+      {browse.parent && !atRoot && <Row title="Parent folder" icon="arrow.up" onPress={() => onOpen(browse.parent!)} />}
+      {browse.directories.map((d) => (
+        <Row key={d.path} title={d.name} icon="folder" onPress={() => onOpen(d.path)} />
+      ))}
+      {!browse.directories.length && (
+        <T tone="secondary" style={{ marginTop: 12 }}>
+          No subfolders here.
+        </T>
+      )}
+      {browse.has_more && (
+        <T variant="caption" tone="secondary">
+          Enter a folder path above to find more folders.
+        </T>
+      )}
     </View>
   );
 }
@@ -101,16 +110,15 @@ export default function AddProject() {
   const groups = supportsGroupProjects();
   if (projectId)
     return (
-      <>
-        <Stack.Screen options={{ title: GROUP_COPY.addRepositories.replace("…", "") }} />
+      <PageChrome title={GROUP_COPY.addRepositories.replace("…", "")}>
         {group ? (
           <GroupForm existing={group} target={machineHub().routeFor({ project_id: group.id })} />
         ) : (
-          <Page>
+          <ChromePage>
             <T tone="secondary">This project is no longer on your computer.</T>
-          </Page>
+          </ChromePage>
         )}
-      </>
+      </PageChrome>
     );
   const picker = groups ? (
     <Segmented
@@ -123,25 +131,39 @@ export default function AddProject() {
       ]}
     />
   ) : null;
-  return <NewProject kind={kind} picker={picker} />;
+  return (
+    <PageChrome title="Add project">
+      <NewProject kind={kind} picker={picker} />
+    </PageChrome>
+  );
 }
 
 /** A new project goes on the machine picked here: the computer the phone is at, or another live one while it is away. */
 function NewProject({ kind, picker }: { kind: Kind; picker: React.ReactNode }) {
+  const { colors } = useTheme();
   const { choice, pick } = useMachineChoice();
   const target = choiceTarget(choice);
   const where = choice?.name ?? "your computer";
   const header = choice ? (
     <>
-      <InsetGroup>
-        <ListRow title="Machine" leading="laptopcomputer" value={choice.name} valueMenu={choiceMenu(choice, pick)} />
-      </InsetGroup>
-      {picker ? <View style={{ marginTop: space.md }}>{picker}</View> : null}
+      <MenuButton items={choiceMenu(choice, pick)} title="Add the project on" label={`Machine: ${choice.name}. Choose another machine`} radius={0}>
+        <View style={[styles.line, { gap: 14, paddingVertical: 15 }]}>
+          <Icon name="laptopcomputer" color={colors.secondary} />
+          <T variant="label" style={{ flex: 1 }}>
+            Machine
+          </T>
+          <T variant="caption" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
+            {choice.name}
+          </T>
+          <Icon name="chevron.up.chevron.down" size={11} color={colors.muted} />
+        </View>
+      </MenuButton>
+      {picker ? <View style={{ marginTop: 12 }}>{picker}</View> : null}
     </>
   ) : picker;
   // Another machine starts over: its folders and repositories are its own.
   return kind === "group"
-    ? <GroupForm key={target ?? "here"} header={header} target={target} where={where} />
+    ? <GroupForm key={target ?? "here"} header={header} target={target} />
     : <SingleForm key={target ?? "here"} header={header} target={target} where={where} />;
 }
 
@@ -176,11 +198,13 @@ function SingleForm({ header, target, where }: { header: React.ReactNode; target
     }
   }
   return (
-    <Page>
+    <ChromePage>
       {header}
       <Animated.View entering={header ? swap : undefined}>
         <T tone="secondary" style={{ marginTop: header ? 14 : 0, marginBottom: 24 }}>
-          {where === "your computer" ? "Choose a folder on your computer. It shows up in Kybern on your computer too." : `Choose a folder on ${where}. It shows up in Kybern on ${where} too.`}
+          {where === "your computer"
+            ? "Choose an existing folder on your computer. It will also appear in the desktop app."
+            : `Choose an existing folder on ${where}. It will also appear in Kybern on ${where}.`}
         </T>
         <View style={{ gap: 16 }}>
           <Field
@@ -191,13 +215,13 @@ function SingleForm({ header, target, where }: { header: React.ReactNode; target
             autoCapitalize="none"
             placeholder="/Users/you/projects/my-app"
           />
-          <Button size="medium" icon="folder" busy={folders.busy} onPress={() => void directories(path)}>
-            Browse this folder
+          <Button busy={busy || folders.busy} onPress={() => void directories(path)}>
+            Browse folder
           </Button>
           <Field label="Project name (optional)" value={name} onChangeText={setName} placeholder="Use folder name" />
           <ErrorBanner error={error || folders.error} />
           <Button role="prominent" busy={busy} disabled={!path.trim()} onPress={() => void add()}>
-            Add project
+            Add this folder
           </Button>
         </View>
         {folders.browse && (
@@ -206,7 +230,7 @@ function SingleForm({ header, target, where }: { header: React.ReactNode; target
           </View>
         )}
       </Animated.View>
-    </Page>
+    </ChromePage>
   );
 }
 
@@ -223,10 +247,8 @@ function GroupForm({
   existing?: { id: string; name: string; path: string; members?: { path: string }[] };
   /** The machine the group is on; undefined is the computer the phone is at. */
   target?: MachineId;
-  where?: string;
 }) {
   const { colors } = useTheme();
-  const typography = useType();
   const insets = useSafeAreaInsets();
   const [folder, setFolder] = useState(existing?.path ?? "");
   const [scan, setScan] = useState<ProjectsScanReposResult>();
@@ -296,7 +318,7 @@ function GroupForm({
     setError("");
     try {
       if (existing) {
-        await rpc("projects.update", { project_id: existing.id, members: orderMemberPaths(allSelected) });
+        await rpc("projects.update", { project_id: existing.id, members: orderMemberPaths(allSelected) }, target);
         await refresh(target);
         router.back();
       } else {
@@ -314,10 +336,10 @@ function GroupForm({
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <Page>
+      <ChromePage>
         {header}
         <Animated.View entering={header ? swap : undefined}>
-          <T variant="footnote" tone="secondary" style={{ marginTop: header ? 14 : 0 }}>
+          <T variant="caption" tone="secondary" style={{ marginTop: header ? 14 : 0 }}>
             {existing ? GROUP_COPY.addRepositoriesBody(existing.path) : GROUP_COPY.newGroupSubtitleMobile}
           </T>
           {!existing && (
@@ -329,9 +351,9 @@ function GroupForm({
                 style={[
                   styles.line,
                   {
-                    minHeight: 48,
-                    borderRadius: radius.md,
-                    borderWidth: StyleSheet.hairlineWidth,
+                    minHeight: 52,
+                    borderRadius: 16,
+                    borderWidth: 1,
                     borderColor: colors.line,
                     backgroundColor: colors.surface,
                     paddingStart: 15,
@@ -357,8 +379,8 @@ function GroupForm({
                     flex: 1,
                     alignSelf: "stretch",
                     color: colors.ink,
-                    fontSize: typography.subhead.fontSize,
                     fontFamily: MONO,
+                    fontSize: 15,
                     letterSpacing: 0,
                   }}
                 />
@@ -382,8 +404,8 @@ function GroupForm({
               </View>
               {browsing === "folder" && folders.browse && (
                 <FolderList
-                  target={target}
                   browse={folders.browse}
+                  target={target}
                   onOpen={(path) => void folders.open(path)}
                   choose={{ title: "Use this folder", onPress: () => chooseFolder(folders.browse!.path) }}
                 />
@@ -410,18 +432,18 @@ function GroupForm({
             </View>
           )}
           {scanning && !scan && (
-            <T variant="footnote" tone="secondary" style={{ marginTop: 20 }}>
+            <T variant="caption" tone="secondary" style={{ marginTop: 20 }}>
               {GROUP_COPY.scanning(folder.split("/").filter(Boolean).pop() ?? folder)}
             </T>
           )}
           {scan && (
             <View style={{ marginTop: 20 }}>
               <View style={[styles.spread, { marginBottom: 4 }]}>
-                <T variant="footnote" tone="secondary">
+                <T variant="caption" tone="secondary">
                   {scanning ? GROUP_COPY.scanning(scan.name) : `Repositories in ${scan.name}`}
                 </T>
                 {!!selectable.length && (
-                  <T variant="footnote" tone="secondary" style={{ fontVariant: ["tabular-nums"] }}>
+                  <T variant="caption" tone="secondary" style={{ fontVariant: ["tabular-nums"] }}>
                     {selectedCountLabel(selected.length, selectable.length)}
                   </T>
                 )}
@@ -431,7 +453,7 @@ function GroupForm({
                   <T variant="label">
                     {existing ? `Every repository in ${scan.name} is already in the group` : GROUP_COPY.nothingFoundTitle(scan.name)}
                   </T>
-                  <T variant="footnote" tone="secondary">
+                  <T variant="caption" tone="secondary">
                     {GROUP_COPY.nothingFoundBody}
                   </T>
                 </View>
@@ -447,12 +469,12 @@ function GroupForm({
                 />
               ))}
               {scan.rejected?.map((item) => (
-                <T key={item.path} variant="footnote" tone="warning" style={{ marginTop: 6 }}>
+                <T key={item.path} variant="caption" tone="warning" style={{ marginTop: 6 }}>
                   {item.reason}
                 </T>
               ))}
               {scan.truncated && (
-                <T variant="footnote" tone="secondary" style={{ marginTop: 6 }}>
+                <T variant="caption" tone="secondary" style={{ marginTop: 6 }}>
                   Kybern stopped looking after 200 repositories. Use {GROUP_COPY.addFolder} for one it didn’t reach.
                 </T>
               )}
@@ -478,8 +500,8 @@ function GroupForm({
               </Tap>
               {browsing === "add" && folders.browse && (
                 <FolderList
-                  target={target}
                   browse={folders.browse}
+                  target={target}
                   root={scan.path}
                   onOpen={(path) => void folders.open(path)}
                   choose={{
@@ -492,10 +514,10 @@ function GroupForm({
             </View>
           )}
         </Animated.View>
-      </Page>
+      </ChromePage>
       {scan && (
         <View style={{ paddingHorizontal: 24, paddingTop: 10, paddingBottom: insets.bottom + 12, backgroundColor: colors.background, gap: 10 }}>
-          <T variant="footnote" tone={blocked && selected.length ? "warning" : "secondary"} style={{ textAlign: "center" }} accessibilityLiveRegion="polite">
+          <T variant="caption" tone={blocked && selected.length ? "warning" : "secondary"} style={{ textAlign: "center" }} accessibilityLiveRegion="polite">
             {helper}
           </T>
           <View style={{ width: "100%", maxWidth: 712, alignSelf: "center" }}>

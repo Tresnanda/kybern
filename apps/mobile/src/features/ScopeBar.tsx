@@ -46,9 +46,12 @@ export function scopeMenuItems(
 export function ScopeBar({
   scope,
   onChange,
+  inset = true,
 }: {
   scope: ProjectScope;
   onChange: (scope: ProjectScope) => void;
+  /** Pad the bar's sides and top; off when the page already pads its content. */
+  inset?: boolean;
 }) {
   const { projects: all } = useLists(null);
   const inSpace = useSpaceProjects().filter((p) => !isFreeChatProject(p.id));
@@ -64,8 +67,8 @@ export function ScopeBar({
         flexDirection: "row",
         alignItems: "center",
         gap: space.sm,
-        paddingHorizontal: space.lg,
-        paddingTop: space.sm,
+        paddingHorizontal: inset ? space.lg : 0,
+        paddingTop: inset ? space.sm : 0,
         paddingBottom: space.xs,
       }}
     >
@@ -82,7 +85,7 @@ export function ScopeBar({
           label={label}
           leading={
             scope === "all" ? undefined : (
-              <View style={{ width: 20, alignItems: "center" }}>
+              <View style={{ width: 16, alignItems: "center" }}>
                 <ProjectDot projectId={scope === "global" ? null : scope} />
               </View>
             )
