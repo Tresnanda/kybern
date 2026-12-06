@@ -79,9 +79,11 @@ source-tarball = false
 
 # dist 0.32 defaults the Apple Silicon build to macos-14, which GitHub retires
 # on 2026-11-02 (actions/runner-images#13518).
-# The Intel Mac build runs natively on GitHub's Intel image, in parallel with
-# Apple Silicon: cross-compiling it on an arm64 runner shared that runner's
-# three cores with nothing to gain once the dist profile dropped LTO.
+# The Intel Mac archive is cross-compiled on an arm64 runner of its own
+# (`--target x86_64-apple-darwin`; dist adds the target with rustup), in
+# parallel with Apple Silicon: a warm build took about 17 minutes on GitHub's
+# free Intel image and takes about 10 here (27 and 10 cold). Both binaries'
+# --version check runs under Rosetta (scripts/dist-binaries.mjs).
 [dist.github-custom-runners]
 aarch64-apple-darwin = "macos-15"
-x86_64-apple-darwin = "macos-15-intel"
+x86_64-apple-darwin = "macos-15"
