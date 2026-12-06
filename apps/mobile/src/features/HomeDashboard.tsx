@@ -3,20 +3,24 @@
 // hero first) and the projects as a horizontal row of cards. Counts and strings
 // come from `homeModel.ts`. Nothing animates in, since Home opens many times a
 // day; counts change in place.
-import type { PropsWithChildren } from "react";
+import type { PropsWithChildren, ReactNode } from "react";
 import { ScrollView, View } from "react-native";
 import { Icon, T, Tap } from "../ui/primitives";
 import { GlassSurface } from "../ui/glass";
-import { taskColors } from "../ui/TaskGlyphs";
+import { StatusGlyph, taskColors } from "../ui/TaskGlyphs";
 import { radius, space, useTheme } from "../ui/theme";
 import { projectState, type HomeBento as Bento, type HomeBucket, type HomeCounts, type HomeTileKey } from "./homeModel";
 import { HarnessStack } from "./WorkspaceMenu";
 
-/** Status dots: one hue per tile, shared with the project cards. */
-function useStatusHues(): Record<HomeBucket | "activity" | "idle", string> {
+/**
+ * One hue per status, shared by the tiles' icons and the project cards' dots:
+ * attention, accent, positive; Activity in ink's secondary. `idle` is a zero's
+ * muted tone; `faint` an idle project card's dot.
+ */
+function useStatusHues(): Record<HomeBucket | "activity" | "idle" | "faint", string> {
   const { colors, dark } = useTheme();
   const c = taskColors(dark);
-  return { needs: c.urgent, running: c.run, review: c.done, activity: colors.secondary, idle: c.faint };
+  return { needs: c.urgent, running: colors.accent, review: colors.positive, activity: colors.secondary, idle: colors.muted, faint: c.faint };
 }
 
 function Dot({ color }: { color: string }) {
@@ -27,35 +31,48 @@ function Dot({ color }: { color: string }) {
 const GAP = space.md;
 /** A tile's inner padding. */
 const PAD = 16;
+/** A tile's status icon, top-left. */
+const TILE_ICON = 22;
 
-/** A light display numeral: 40 pt in the hero, 28 in the small tiles. Digits keep one width, so a count changes in place. */
-function Numeral({ n, hero = false }: { n: number; hero?: boolean }) {
+/** The 40 pt light display numeral in the hero. Digits keep one width, so a count changes in place. */
+function Numeral({ n }: { n: number }) {
   return (
     <T
       variant="largeTitle"
       tone={n ? "ink" : "muted"}
       numberOfLines={1}
-      style={[
-        hero
-          ? { fontSize: 40, lineHeight: 44, letterSpacing: -1.2 }
-          : { fontSize: 28, lineHeight: 32, letterSpacing: -0.6 },
-        { fontWeight: "300", fontVariant: ["tabular-nums"] },
-      ]}
+      style={{ fontSize: 40, lineHeight: 44, letterSpacing: -1.2, fontWeight: "300", fontVariant: ["tabular-nums"] }}
     >
       {n}
     </T>
   );
 }
 
-/** A tile's name with its status dot; the dot goes faint at zero. */
-function TileName({ title, hue }: { title: string; hue: string }) {
+/**
+ * A tile's top row: its status icon on the leading edge (muted at zero) and,
+ * for the agent tiles, the harnesses at work on the trailing edge. The row is
+ * the icon's height, so the logos centre on it.
+ */
+function TileHead({ icon, marks }: { icon: ReactNode; marks?: readonly string[] }) {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-      <Dot color={hue} />
-      <T variant="footnote" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
-        {title}
-      </T>
+    <View style={{ height: TILE_ICON, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+      {icon}
+      {marks?.length ? <HarnessStack marks={marks} /> : null}
     </View>
+  );
+}
+
+/** "Running 1": the name, then its count in the light weight, like the hero's numeral. Without `n`, the name alone. */
+function TileName({ title, n, quiet = n === 0 }: { title: string; n?: number; quiet?: boolean }) {
+  return (
+    <T variant="label" tone={quiet ? "secondary" : "ink"} numberOfLines={1}>
+      {title}
+      {n === undefined ? null : (
+        <T variant="label" tone={n ? "secondary" : "muted"} style={{ fontWeight: "300", fontVariant: ["tabular-nums"] }}>
+          {` ${n}`}
+        </T>
+      )}
+    </T>
   );
 }
 
@@ -79,79 +96,68 @@ function Tile({
 }
 
 /**
- * Home's bento. The hero, Needs you, is a tall tile: its count as a 40 pt light
- * numeral, the waiting harnesses' logos, and the newest waiting thread's title.
- * Beside it Running (count and logos) and To review stack as two small tiles,
- * and Activity runs the full width underneath with its live line. A zero stays
- * in place, muted with a faint dot ("All clear", "Idle"), so the layout never
- * jumps. Each tile opens its list.
+ * Home's bento. Every tile leads with a status icon in its colour (muted at
+ * zero) on its top-left. The hero, Needs you, is a tall tile: a bell and the
+ * waiting harnesses' logos, then its count as a 40 pt light numeral with the
+ * name and the newest waiting thread's title under it. Beside it Running
+ * (the working glyph and logos) and To review (a check) stack as two small
+ * tiles reading "Running 1", and Activity runs the full width underneath with
+ * its live line. A zero stays in place ("All clear", "Idle"), so the layout
+ * never jumps. Each tile opens its list.
  *
  *   ┌───────────────┐ ┌────────────┐
- *   │ 3        ◎◎   │ │ 1      ◎   │
- *   │               │ │ • Running  │
- *   │ • Needs you   │ └────────────┘
- *   │ Fix the login │ ┌────────────┐
- *   │ redirect      │ │ 2          │
- *   └───────────────┘ │ • To review│
- *                     └────────────┘
+ *   │ 🔔       ◎◎   │ │ ◐      ◎   │
+ *   │               │ │ Running 1  │
+ *   │ 3             │ └────────────┘
+ *   │ Needs you     │ ┌────────────┐
+ *   │ Fix the login │ │ ✓          │
+ *   │ redirect      │ │ To review 2│
+ *   └───────────────┘ └────────────┘
  *   ┌───────────────────────────────┐
- *   │ • Activity  2 agents · 1 process│
+ *   │ ∿ Activity    2 agents · 1 process│
  *   └───────────────────────────────┘
  */
 export function HomeBento({ bento, onOpen }: { bento: Bento; onOpen: (key: HomeTileKey) => void }) {
   const hues = useStatusHues();
   const { needs, running, review, activity } = bento;
+  const hue = (n: number, on: string) => (n ? on : hues.idle);
   return (
     <View style={{ gap: GAP }}>
       <View style={{ flexDirection: "row", gap: GAP }}>
         <Tile label={needs.spoken} onPress={() => onOpen("needs")} flex={1.2}>
-          <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: space.sm }}>
-            <Numeral n={needs.count} hero />
-            {needs.marks.length ? (
-              <View style={{ paddingTop: 6 }}>
-                <HarnessStack marks={needs.marks} />
-              </View>
-            ) : null}
-          </View>
-          <View style={{ flex: 1, minHeight: space.md }} />
-          <TileName title="Needs you" hue={needs.count ? hues.needs : hues.idle} />
-          <T
-            variant={needs.top ? "label" : "subhead"}
-            tone={needs.top ? "ink" : "muted"}
-            numberOfLines={2}
-            style={{ marginTop: 2 }}
-          >
+          <TileHead icon={<Icon name="bell" size={TILE_ICON} color={hue(needs.count, hues.needs)} />} marks={needs.marks} />
+          <View style={{ flex: 1, minHeight: space.lg }} />
+          <Numeral n={needs.count} />
+          <TileName title="Needs you" quiet={!needs.count} />
+          <T variant="subhead" tone={needs.top ? "secondary" : "muted"} numberOfLines={2} style={{ marginTop: 2 }}>
             {needs.top ?? "All clear"}
           </T>
         </Tile>
         <View style={{ flex: 1, gap: GAP }}>
           <Tile label={running.spoken} onPress={() => onOpen("running")} flex={1}>
-            <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: space.xs }}>
-              <Numeral n={running.count} />
-              {running.marks.length ? (
-                <View style={{ paddingTop: 4 }}>
-                  <HarnessStack marks={running.marks} />
-                </View>
-              ) : null}
-            </View>
-            <View style={{ flex: 1, minHeight: space.xs }} />
-            <TileName title="Running" hue={running.count ? hues.running : hues.idle} />
+            <TileHead
+              icon={<StatusGlyph phase="working" size={TILE_ICON} mono={hue(running.count, hues.running)} />}
+              marks={running.marks}
+            />
+            <View style={{ flex: 1, minHeight: space.md }} />
+            <TileName title="Running" n={running.count} />
           </Tile>
           <Tile label={review.spoken} onPress={() => onOpen("review")} flex={1}>
-            <Numeral n={review.count} />
-            <View style={{ flex: 1, minHeight: space.xs }} />
-            <TileName title="To review" hue={review.count ? hues.review : hues.idle} />
+            <TileHead icon={<Icon name="checkmark.circle" size={TILE_ICON} color={hue(review.count, hues.review)} />} />
+            <View style={{ flex: 1, minHeight: space.md }} />
+            <TileName title="To review" n={review.count} />
           </Tile>
         </View>
       </View>
       <Tile label={activity.spoken} onPress={() => onOpen("activity")}>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md }}>
-          <TileName title="Activity" hue={activity.line ? hues.activity : hues.idle} />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+          <Icon name="waveform.path" size={TILE_ICON} color={hue(activity.threads, hues.activity)} />
+          <TileName title="Activity" quiet={!activity.threads} />
           <T
             variant="subhead"
-            tone={activity.line ? "ink" : "muted"}
+            tone={activity.line ? "secondary" : "muted"}
             numberOfLines={1}
-            style={{ flexShrink: 1, textAlign: "right", fontVariant: ["tabular-nums"] }}
+            style={{ flex: 1, textAlign: "right", fontVariant: ["tabular-nums"] }}
           >
             {activity.line ?? "Idle"}
           </T>
@@ -229,7 +235,7 @@ export function HomeProjectCards({
                 {p.name}
               </T>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                <Dot color={hues[state.tone]} />
+                <Dot color={state.tone === "idle" ? hues.faint : hues[state.tone]} />
                 <T variant="caption" tone={state.tone === "idle" ? "muted" : "secondary"} numberOfLines={1} style={{ flexShrink: 1 }}>
                   {state.text}
                 </T>
