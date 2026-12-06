@@ -195,10 +195,8 @@ function Navigation() {
   const sheet = sheetOptions({
     detents: width >= SPLIT_MIN_WIDTH ? [1] : [0.75, 1],
   });
-  // A short choice (the composer's permissions, usage): half height, growing on drag.
-  const smallSheet = sheetOptions({
-    detents: width >= SPLIT_MIN_WIDTH ? [1] : [0.55, 1],
-  });
+  // A short sheet (the composer's permissions, usage, a rename, the network check): as tall as its content (`FitSheet`).
+  const smallSheet = sheetOptions({ detents: "fitToContents" });
   useEffect(() => {
     void boot();
     hydrateLayout();
@@ -335,8 +333,8 @@ function Navigation() {
         <Stack.Screen name="settings" options={{ title: "Settings" }} />
         <Stack.Screen name="machines" options={{ title: "Machines" }} />
         <Stack.Screen name="machine/[id]" options={{ title: "Machine" }} />
-        <Stack.Screen name="machine-rename" options={{ title: "Rename machine", ...sheet }} />
-        <Stack.Screen name="network-check" options={{ title: "Check the network", ...sheet }} />
+        <Stack.Screen name="machine-rename" options={{ title: "Rename machine", ...smallSheet }} />
+        <Stack.Screen name="network-check" options={{ title: "Check the network", ...smallSheet }} />
         <Stack.Screen name="fork-machine" options={{ title: "Fork to another machine", ...sheet }} />
         <Stack.Screen name="setup-project" options={{ title: "Set up project", ...sheet }} />
         <Stack.Screen name="settings-agent" options={{ title: "Agent" }} />

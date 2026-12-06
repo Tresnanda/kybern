@@ -1,17 +1,17 @@
-// Where a new thread runs, as one line inside Home's composer card, above the
-// input. Three parts, each its own picker:
+// Where a new thread runs, as a row of small capsules at the top of Home's
+// composer card, above the input. Each capsule is its own picker:
 //
-//   📁 demo · 💻 SatyaMas · ⑂ New worktree · feature            3 working
+//   (📁 demo ⌄) (💻 SatyaMas ⌄) (⑂ New worktree · feature ⌄)        3 working
 //
 //   project    the project picker sheet (or Connect)
-//   machine    the machine menu (MachineChip); a lone computer is named, not a menu
+//   machine    the machine menu (MachineChip), only with two or more machines
 //   workspace  a menu: This checkout / New worktree, and a worktree's base branch
 //
-// Footnote text: the project in ink at 500, the rest secondary, icons at 12 pt,
-// middle dots between. One line that never wraps: when the parts overflow it
-// scrolls sideways and its ends dissolve (a mask, so it works on glass too).
-// Long names truncate in the middle. Targets reach 44 pt by overhanging the
-// 24 pt line.
+// Capsules match the model pill below: 28 pt, the `well` fill, a 14 pt icon, a
+// caption label and a small chevron; 6 pt apart. One row that never wraps: when
+// the capsules overflow it scrolls sideways and its ends dissolve (a mask, so it
+// works on glass too). Long names truncate in the middle. Each target reaches
+// 44 pt through hitSlop.
 import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
@@ -21,15 +21,17 @@ import { rpc } from "../state/runtime";
 import { MenuButton } from "../ui/ActionMenu";
 import { Icon, T, Tap, type IconName } from "../ui/primitives";
 import { radius, useTheme } from "../ui/theme";
+import { useGlass } from "../ui/glass/useGlass";
 import { NEW_WORKTREE, THIS_CHECKOUT, type ContextPart } from "./composerContextModel";
 
-const LINE = 24;
+/** A capsule's height; its target grows to 44 pt through `CAPSULE_SLOP`. */
+export const CAPSULE = 28;
+export const CAPSULE_SLOP = { top: 8, bottom: 8 };
 const TARGET = 44;
-const SLOP = { top: 10, bottom: 10 };
 /** How far each end dissolves when the line scrolls. */
 const FADE = 20;
 /** Long names stop here and truncate in their middle. */
-const NAME_MAX = 168;
+export const NAME_MAX = 168;
 
 export type WorkspaceChoice = {
   projectId: string;
@@ -39,20 +41,43 @@ export type WorkspaceChoice = {
   onChange: (patch: { worktree?: boolean; baseBranch?: string }) => void;
 };
 
-function PartLabel({ icon, text, strong = false }: { icon: IconName; text: string; strong?: boolean }) {
+/**
+ * One context capsule's face: icon, label (middle-truncated), chevron, on the
+ * `well` fill the model pill uses. The pressable around it (a Tap or a
+ * MenuButton) owns the target; `MachineChip layout="inline"` draws one too.
+ */
+export function ContextCapsule({ icon, text, detail, strong = false }: { icon: IconName; text: string; detail?: string | null; strong?: boolean }) {
   const { colors } = useTheme();
+  const glass = useGlass();
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-      <Icon name={icon} size={12} color={strong ? colors.ink : colors.secondary} />
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 5,
+        height: CAPSULE,
+        paddingHorizontal: 10,
+        borderRadius: radius.full,
+        backgroundColor: glass.tokens.well,
+        minWidth: 0,
+      }}
+    >
+      <Icon name={icon} size={14} color={strong ? colors.ink : colors.secondary} />
       <T
-        variant="footnote"
+        variant="caption"
         tone={strong ? "ink" : "secondary"}
         numberOfLines={1}
         ellipsizeMode="middle"
-        style={{ maxWidth: NAME_MAX, fontWeight: strong ? "500" : "400" }}
+        style={{ flexShrink: 1, maxWidth: NAME_MAX, fontWeight: strong ? "600" : "500" }}
       >
         {text}
       </T>
+      {detail ? (
+        <T variant="caption" tone="muted" numberOfLines={1} ellipsizeMode="middle" style={{ flexShrink: 1, maxWidth: NAME_MAX }}>
+          {`· ${detail}`}
+        </T>
+      ) : null}
+      <Icon name="chevron.down" size={9} color={colors.muted} />
     </View>
   );
 }
@@ -79,8 +104,8 @@ function WorkspacePart({ part, choice }: { part: Extract<ContextPart, { kind: "w
     <MenuButton
       label={`Workspace: ${part.text}${part.branch ? ` from ${part.branch}` : ""}. Change`}
       title="Workspace"
-      radius={radius.sm}
-      style={{ marginVertical: -10 }}
+      radius={radius.full}
+      hitSlop={CAPSULE_SLOP}
       items={[
         {
           title: THIS_CHECKOUT,
@@ -110,15 +135,7 @@ function WorkspacePart({ part, choice }: { part: Extract<ContextPart, { kind: "w
           : []),
       ]}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", minHeight: TARGET, gap: 4 }}>
-        <PartLabel icon={part.worktree ? "arrow.triangle.branch" : "folder"} text={part.text} />
-        {part.branch ? (
-          <T variant="footnote" tone="muted" numberOfLines={1} ellipsizeMode="middle" style={{ maxWidth: NAME_MAX }}>
-            {`· ${part.branch}`}
-          </T>
-        ) : null}
-        <Icon name="chevron.down" size={9} color={colors.muted} />
-      </View>
+      <ContextCapsule icon="arrow.triangle.branch" text={part.text} detail={part.branch} />
     </MenuButton>
   );
 }
@@ -133,7 +150,7 @@ export function ComposerContextLine({
   parts: readonly ContextPart[];
   /** The project part: the project picker, or Connect. */
   onProject: () => void;
-  /** The machine part's menu (`MachineChip layout="inline"`); without it the machine is named. */
+  /** The machine capsule's menu (`MachineChip layout="inline"`); without it the machine is named. */
   machine?: ReactNode;
   /** The workspace part's choice; without it the part isn't drawn. */
   workspace?: WorkspaceChoice;
@@ -145,11 +162,6 @@ export function ComposerContextLine({
   const [atStart, setAtStart] = useState(true);
   const [atEnd, setAtEnd] = useState(true);
   const overflows = contentWidth > width + 1;
-  const dot = (
-    <T variant="footnote" tone="muted" accessible={false}>
-      {" · "}
-    </T>
-  );
   const row = (
     <ScrollView
       horizontal
@@ -169,25 +181,23 @@ export function ComposerContextLine({
         if (start !== atStart) setAtStart(start);
         if (end !== atEnd) setAtEnd(end);
       }}
-      contentContainerStyle={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 10 }}
+      contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10 }}
     >
-      {parts.map((part, i) => (
+      {parts.map((part) => (
         <Fragment key={part.kind}>
-          {i > 0 && dot}
           {part.kind === "project" ? (
             <Tap
-              label={part.set ? `Project ${part.text}, double-tap to change` : part.text}
-              feedback="highlight"
-              hitSlop={SLOP}
+              label={part.set ? `Project ${part.text}. Change` : part.text}
+              hitSlop={CAPSULE_SLOP}
               onPress={onProject}
-              style={{ flexDirection: "row", alignItems: "center", minHeight: LINE }}
+              style={{ minHeight: CAPSULE, borderRadius: radius.full }}
             >
-              <PartLabel icon="folder" text={part.text} strong />
+              <ContextCapsule icon="folder" text={part.text} strong />
             </Tap>
           ) : part.kind === "machine" ? (
             (machine ?? (
               <View accessible accessibilityLabel={`Runs on ${part.text}`}>
-                <PartLabel icon="laptopcomputer" text={part.text} />
+                <ContextCapsule icon="laptopcomputer" text={part.text} />
               </View>
             ))
           ) : workspace ? (
@@ -199,9 +209,9 @@ export function ComposerContextLine({
   );
   const start = width ? FADE / width : 0;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", height: LINE, marginTop: 2, gap: 4 }}>
-      {/* The 44 pt row overhangs the 24 pt line so every part keeps a full target. */}
-      <View style={{ flex: 1, minWidth: 0, height: TARGET, marginVertical: -(TARGET - LINE) / 2 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", height: CAPSULE, marginTop: 2, gap: 4 }}>
+      {/* The 44 pt row overhangs the capsules so the scroller never clips their targets. */}
+      <View style={{ flex: 1, minWidth: 0, height: TARGET, marginVertical: -(TARGET - CAPSULE) / 2 }}>
         {overflows ? (
           <MaskedView
             style={{ flex: 1 }}

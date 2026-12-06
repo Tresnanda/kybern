@@ -153,6 +153,8 @@ export function SectionHeader({
           expanded={open}
           feedback="none"
           onPress={onToggle}
+          // The header text is short; the target still reaches 44 pt.
+          hitSlop={{ top: 14, bottom: 14, right: 24 }}
           style={{ flexDirection: "row", alignItems: "flex-end", minHeight: 0, flexShrink: 1 }}
         >
           {label}

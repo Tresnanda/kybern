@@ -1,7 +1,7 @@
 // The Agents sheet: everything a thread started, in one place (ux-thread H2, H6, H9).
 //
-//   AgentsList          Agents | Processes, running first, status glyph + shared words,
-//                       cleaned mono commands. Rendered by the `/agents` sheet, the
+//   AgentsList          Agents (live open, finished folded) | Processes (running only;
+//                       the segment hides when none run), inbox-style rows. Rendered by the `/agents` sheet, the
 //                       full-screen `/tasks` route and the iPad inspector.
 //   RunningProcessesRow a compact transcript row ("3 processes running ›") that opens
 //                       the sheet on Processes, so a running thread never lists every
@@ -10,18 +10,22 @@
 import { router } from "expo-router";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
+import Animated, { FadeOut, LinearTransition, useReducedMotion, withTiming } from "react-native-reanimated";
+import { DURATION, EASE_OUT } from "../components/liquid/motion";
 import { agentsModel, type AgentRow, type AgentsModel } from "../state/agents";
 import type { RuntimeTask, Thread } from "../state/protocol";
 import { count } from "../state/format";
 import { useChildThreads } from "./ChildThreads";
 import { HeldSection, useThreadHeld } from "./HeldMessages";
-import { InsetGroup, ListRow, SectionHeader } from "../ui/List";
+import { SectionHeader } from "../ui/List";
+import { Segmented } from "../ui/Segmented";
+import { agentSections, agentsSegments, liveProcessesOnly, rowParts, shownSegment, type AgentsSegment } from "./agentsListModel";
 import { Empty, Icon, T, Tap } from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
 import { StatusGlyph } from "../ui/TaskGlyphs";
-import { radius, space, useTheme } from "../ui/theme";
+import { MONO, radius, space, useTheme } from "../ui/theme";
 
-export type AgentsSegment = "agents" | "processes";
+export type { AgentsSegment };
 
 /** Opens the Agents sheet for a thread, optionally on one segment. */
 export function openAgents(threadId: string, segment?: AgentsSegment) {
@@ -52,41 +56,109 @@ export function useAgents(
   const children = useChildThreads(thread, active);
   const running = tasks.some((task) => ["pending", "running", "waiting", "stopping"].includes(task.status));
   const now = useNow(live && active && (running || children.length > 0));
-  return useMemo(() => ({ ...agentsModel(children, tasks, now), children }), [children, tasks, now]);
+  // Finished processes are never listed or counted (agentsListModel.ts).
+  return useMemo(() => ({ ...liveProcessesOnly(agentsModel(children, tasks, now)), children }), [children, tasks, now]);
 }
 
+/** Finished agents start folded; the choice lasts while the app runs. */
+let finishedOpen = false;
+
+/** A row leaving (a process that ended): a short fade and settle, no bounce; the rows below close the gap. */
+const leave = () => {
+  "worklet";
+  const timing = { duration: DURATION.exit, easing: EASE_OUT };
+  return {
+    initialValues: { opacity: 1, transform: [{ scale: 1 }] },
+    animations: { opacity: withTiming(0, timing), transform: [{ scale: withTiming(0.98, timing) }] },
+  };
+};
+const closeGap = LinearTransition.duration(220).easing(EASE_OUT);
+
+/**
+ * One agent or process, in the inbox row's anatomy: the harness logo (a terminal for
+ * a process), the title with its age trailing, and the status line under it. The
+ * highlight bleeds 12 pt past the page edge so the logo sits on it.
+ */
 function Row({ row, onOpen }: { row: AgentRow; onOpen: (row: AgentRow) => void }) {
+  const { colors } = useTheme();
+  const { status, time } = rowParts(row);
   return (
-    <ListRow
-      title={row.title}
-      mono={row.mono}
-      subtitle={row.subtitle}
-      subtitleLines={1}
-      leading={
-        <View style={{ width: 28, alignItems: "center", justifyContent: "center" }}>
-          <StatusGlyph phase={row.phase} size={18} animated={row.active} />
-          {row.provider ? (
-            <View style={{ position: "absolute", end: -4, bottom: -4 }}>
-              <ProviderMark kind={row.provider} size={11} />
-            </View>
+    <Tap
+      label={[row.title, status, time].filter(Boolean).join(", ")}
+      feedback="highlight"
+      onPress={() => onOpen(row)}
+      style={{
+        flexDirection: "row",
+        alignItems: "flex-start",
+        gap: 12,
+        minHeight: 60,
+        marginHorizontal: -12,
+        paddingHorizontal: 12,
+        paddingVertical: 11,
+        borderRadius: radius.lg,
+      }}
+    >
+      <View style={{ height: 22, width: 18, alignItems: "center", justifyContent: "center" }}>
+        {row.provider ? (
+          <ProviderMark kind={row.provider} size={18} />
+        ) : (
+          <Icon name={row.mono ? "terminal" : "brain.head.profile"} size={18} color={colors.secondary} />
+        )}
+      </View>
+      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+        <View style={{ flexDirection: "row", alignItems: "baseline", gap: 10 }}>
+          <T
+            variant="label"
+            numberOfLines={1}
+            style={[{ flex: 1 }, row.mono ? { fontFamily: MONO, fontSize: 15, letterSpacing: 0 } : { fontSize: 17, lineHeight: 22 }]}
+          >
+            {row.title}
+          </T>
+          {time ? (
+            <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
+              {time}
+            </T>
           ) : null}
         </View>
-      }
-      chevron
-      label={`Open ${row.title}. ${row.subtitle}`}
-      onPress={() => onOpen(row)}
-    />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <StatusGlyph phase={row.phase} size={12} animated={row.active} />
+          <T
+            variant="footnote"
+            tone={row.phase === "failed" ? "negative" : "secondary"}
+            numberOfLines={1}
+            style={{ flexShrink: 1, fontVariant: ["tabular-nums"] }}
+          >
+            {status}
+          </T>
+        </View>
+      </View>
+    </Tap>
+  );
+}
+
+/** Rows that leave with a short exit when they drop out of the list (a process that ended). */
+function Rows({ rows, onOpen, reduced }: { rows: readonly AgentRow[]; onOpen: (row: AgentRow) => void; reduced: boolean }) {
+  return (
+    <View>
+      {rows.map((row) => (
+        <Animated.View key={row.key} exiting={reduced ? FadeOut.duration(DURATION.exit) : leave} layout={reduced ? undefined : closeGap}>
+          <Row row={row} onOpen={onOpen} />
+        </Animated.View>
+      ))}
+    </View>
   );
 }
 
 /**
- * Agents | Processes with Running and Finished groups. `onOpen` defaults to
- * navigating; the sheet passes one that closes itself first.
+ * Agents | Processes. The segments show only while a process runs (finished
+ * processes are not listed anywhere); Agents keeps working and waiting agents
+ * open and folds the finished ones. `onOpen` defaults to navigating; the sheet
+ * passes one that closes itself first. Every part starts on the page's 24 pt edge.
  */
 export function AgentsList({
   threadId,
   model,
-  segment,
+  segment: requested,
   onSegment,
   onOpen,
   beforeOpen,
@@ -106,67 +178,80 @@ export function AgentsList({
       else router.push({ pathname: "/tasks", params: { threadId, taskId: row.target.task } });
     });
   const { colors } = useTheme();
+  const reduced = useReducedMotion();
   const waiting = useThreadHeld(threadId);
-  const rows = segment === "agents" ? model.agents : model.processes;
-  const running = rows.filter((row) => row.active);
-  const finished = rows.filter((row) => !row.active);
-  const groups = [
-    { title: "Running", rows: running },
-    { title: "Finished", rows: finished },
-  ].filter((group) => group.rows.length);
+  const [showFinished, setShowFinished] = useState(finishedOpen);
+  const toggleFinished = () => {
+    finishedOpen = !showFinished;
+    setShowFinished(finishedOpen);
+  };
+  const segments = agentsSegments(model);
+  const segment = shownSegment(model, requested);
+  const processes = model.processes.filter((row) => row.active);
+  const { live, finished } = agentSections(model.agents);
+  const needsYou = live.filter((row) => row.phase === "waiting");
+  const working = live.filter((row) => row.phase !== "waiting");
+  const groups =
+    segment === "processes"
+      ? [{ key: "running", title: "Running", rows: processes }]
+      : [
+          { key: "needs", title: "Needs you", rows: needsYou },
+          { key: "running", title: "Running", rows: working },
+        ];
+  const headerIcon = (key: string) =>
+    key === "needs" ? (
+      <Icon name="hand.raised" size={13} color={colors.secondary} />
+    ) : (
+      <StatusGlyph phase="working" size={12} animated />
+    );
+  let first = !segments.length && !(segment === "agents" && waiting.held.length);
+  const isFirst = () => {
+    const value = first;
+    first = false;
+    return value;
+  };
   return (
     <View>
-      <View accessibilityRole="tablist" style={{ flexDirection: "row", gap: 4, marginBottom: 8 }}>
-        {(
-          [
-            ["agents", `Agents · ${model.agents.length}`],
-            ["processes", `Processes · ${model.processes.length}`],
-          ] as const
-        ).map(([value, label]) => (
-          <Tap
-            key={value}
-            label={label}
-            selected={segment === value}
-            onPress={() => onSegment(value)}
-            style={{
-              flexGrow: 1,
-              paddingHorizontal: 12,
-              paddingVertical: 8,
-              minHeight: 44,
-              justifyContent: "center",
-              alignItems: "center",
-              borderRadius: 14,
-              backgroundColor: segment === value ? colors.raised : "transparent",
-            }}
-          >
-            <T variant="caption" tone={segment === value ? "ink" : "secondary"} style={{ fontVariant: ["tabular-nums"] }}>
-              {label}
-            </T>
-          </Tap>
-        ))}
-      </View>
+      {segments.length ? (
+        <View style={{ marginBottom: 4 }}>
+          <Segmented
+            label="Show"
+            value={segment}
+            onChange={onSegment}
+            options={segments.map(({ value, count: n }) => ({
+              value,
+              icon: value === "agents" ? ("person.2" as const) : ("terminal" as const),
+              label: `${value === "agents" ? "Agents" : "Processes"} ${n}`,
+              spoken: value === "agents" ? count(n, "agent", "agents") : `${count(n, "process", "processes")} running`,
+            }))}
+          />
+        </View>
+      ) : null}
       {/* Held messages wait at the top of Agents: the capsule's badge opens the sheet here. */}
       {segment === "agents" && <HeldSection {...waiting} senders={model.children} beforeOpen={beforeOpen} />}
-      {groups.map((group) => (
-        <Fragment key={group.title}>
-          <SectionHeader title={group.title} count={group.rows.length} inset />
-          <InsetGroup>
-            {group.rows.map((row) => (
-              <Row key={row.key} row={row} onOpen={open} />
-            ))}
-          </InsetGroup>
-        </Fragment>
-      ))}
-      {!rows.length && !(segment === "agents" && waiting.held.length) && (
-        <Empty
-          icon={segment === "agents" ? "person.2" : "terminal"}
-          title={segment === "agents" ? "No agents yet" : "No processes yet"}
-          detail={
-            segment === "agents"
-              ? "Agents this thread delegates to or starts appear here."
-              : "Commands the agent runs in the background appear here."
-          }
-        />
+      {groups
+        .filter((group) => group.rows.length)
+        .map((group) => (
+          <Fragment key={group.key}>
+            <SectionHeader title={group.title} count={group.rows.length} leading={headerIcon(group.key)} first={isFirst()} />
+            <Rows rows={group.rows} onOpen={open} reduced={reduced} />
+          </Fragment>
+        ))}
+      {segment === "agents" && finished.length ? (
+        <>
+          <SectionHeader
+            title="Finished"
+            count={finished.length}
+            leading={<Icon name="checkmark" size={13} color={colors.secondary} />}
+            open={showFinished}
+            onToggle={toggleFinished}
+            first={isFirst()}
+          />
+          {showFinished ? <Rows rows={finished} onOpen={open} reduced={reduced} /> : null}
+        </>
+      ) : null}
+      {segment === "agents" && !model.agents.length && !waiting.held.length && (
+        <Empty icon="person.2" title="No agents yet" detail="Agents this thread delegates to or starts appear here." />
       )}
     </View>
   );

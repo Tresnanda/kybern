@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { composerContextParts } from "../src/features/composerContextModel.ts";
 
-const base = { project: "demo", reachable: true, machine: "SatyaMas", canWorktree: true, worktree: false, branch: "", currentBranch: null };
+const base = { project: "demo", reachable: true, machine: "SatyaMas", machines: 2, canWorktree: true, worktree: false, branch: "", currentBranch: null };
 const kinds = (parts) => parts.map((part) => `${part.kind}:${part.text}${part.branch ? `@${part.branch}` : ""}`);
 
 test("the line names the project, the machine and the workspace", () => {
@@ -30,6 +30,10 @@ test("a worktree names a base branch that isn't the current one", () => {
 test("a project without git has no workspace part, and an unknown machine is left out", () => {
   assert.deepEqual(kinds(composerContextParts({ ...base, canWorktree: false, worktree: true })), ["project:demo", "machine:SatyaMas"]);
   assert.deepEqual(kinds(composerContextParts({ ...base, machine: null })), ["project:demo", "workspace:This checkout"]);
+});
+
+test("one machine needs no choice, so it gets no capsule", () => {
+  assert.deepEqual(kinds(composerContextParts({ ...base, machines: 1 })), ["project:demo", "workspace:This checkout"]);
 });
 
 test("without a project or a computer the line leads to choosing one", () => {

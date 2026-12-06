@@ -1,17 +1,15 @@
 // Rename a machine for the whole network (`network.rename`, asked of a member). A short sheet: one field.
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { ScrollView } from "react-native";
+import { View } from "react-native";
 import { MACHINES_COPY } from "../src/machines/settingsModel";
 import { renameMachine } from "../src/state/machineActions";
 import { haptics } from "../src/ui/haptics";
 import { Button, ErrorBanner, Field } from "../src/ui/primitives";
-import { useTheme } from "../src/ui/theme";
-import { SheetChrome, SheetTitle } from "../src/ui/glass/PageChrome";
+import { FitSheet } from "../src/ui/glass/PageChrome";
 
 export default function MachineRename() {
   const { id = "", name: current = "" } = useLocalSearchParams<{ id: string; name?: string }>();
-  const { colors } = useTheme();
   const [name, setName] = useState(current);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -31,10 +29,8 @@ export default function MachineRename() {
     }
   };
   return (
-    <>
-      <SheetChrome title={MACHINES_COPY.renameTitle} done="Cancel" doneLabel="Cancel renaming" />
-      <ScrollView style={{ flex: 1, backgroundColor: colors.background }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 24, gap: 16 }}>
-        <SheetTitle title={MACHINES_COPY.renameTitle} style={{ marginBottom: 0 }} />
+    <FitSheet title={MACHINES_COPY.renameTitle} done="Cancel" doneLabel="Cancel renaming">
+      <View style={{ gap: 16 }}>
         <Field
           label={MACHINES_COPY.renameField}
           placeholder={MACHINES_COPY.renamePlaceholder}
@@ -50,7 +46,7 @@ export default function MachineRename() {
         <Button role="prominent" busy={busy} disabled={!ready} onPress={() => void save()}>
           {MACHINES_COPY.renameAction}
         </Button>
-      </ScrollView>
-    </>
+      </View>
+    </FitSheet>
   );
 }

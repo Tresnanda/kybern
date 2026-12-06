@@ -232,6 +232,15 @@ without a `SheetTitle` needs at least 16 pt of top padding. A sheet on a grouped
 colors.grouped }`; the Android sheet reads it as its surface colour. Lists of
 more than ~6 actions, or grouped actions, are sheets, not menus.
 
+A short sheet (permissions, usage, a rename, the network check) fits its
+content: `sheetOptions({ detents: "fitToContents" })` and `<FitSheet title
+doneLabel>` from `PageChrome`. The title sits in the header beside Done (17 pt
+semibold, centred), not as a large heading. iOS: the form sheet's
+`fitToContents` detent with no native header; `FitSheet` draws the title row.
+Android: `AndroidSheet` sizes the surface to the content height `FitSheet`
+reports (`useSheetFit`), capped at the full height (the content scrolls past
+that), with no larger detent to grow to.
+
 ### Toast (`Toast.tsx`)
 
 `showToast(text, action?)` from anywhere (host mounted in `_layout.tsx`), or
@@ -393,6 +402,20 @@ waits. The transcript has no list of child threads of its own.
 The Agents list opens with a “Waiting for you” group of the same messages
 (`HeldSection`).
 
+The Agents list (`AgentsList`, `agentsListModel.ts`; the sheet, `/tasks` and the
+iPad inspector) lists **running processes only**: a finished process, failed
+ones included, leaves every list and count (the desktop's composer tray lists
+`isActiveTask` tasks only; a failed command stays in its turn's work tree). A
+process that ends while the list is open fades out in 150 ms and the rows close
+the gap (220 ms, no bounce). The Agents (person.2) | Processes (terminal)
+`Segmented` shows only while a process runs. Agents: "Needs you" (hand) and
+"Running" (working glyph) groups open at the top; finished agents fold under a
+"✓ Finished 18 ›" header, closed by default, its chevron turning 0→90° in
+180 ms, the choice kept while the app runs. Rows use the inbox anatomy: the
+harness logo (a terminal for a process), the title with its age trailing, and a
+12 pt status glyph with the status line under it. Segment, headers and logos all
+start on the page's 24 pt edge; the row highlight bleeds 12 pt past it.
+
 ### Work tree (`src/features/WorkTree.tsx`, `workTreeModel.ts`)
 
 A turn's folded work reads like the desktop's: a `hammer` row "Worked for 2m 4s"
@@ -468,25 +491,28 @@ header; VoiceOver closes it with the escape gesture or a Done it finds first.
   (`projectedStep`) and springs there on `RECOIL` with that velocity; a tap uses
   `SELECT`. The thumb grows 8 % while held; on Android it also stretches with speed.
 
-Permissions and usage are their own half-height sheets (`composer-permissions`,
-`composer-usage`) from the composer's shield and context ring. `OptionRow`,
+Permissions and usage are their own short sheets (`composer-permissions`,
+`composer-usage`) from the composer's shield and context ring, sized to their
+content (`FitSheet`). `OptionRow`,
 `OptionTile`, `SlimSearch` and `SelectionCheck` (`ModelPicker.tsx`) remain for
 option lists. The rules are pure in `modelPickerModel.ts`, `effortSliderModel.ts`
 and `favoriteModelsModel.ts`.
 
 ### Composer context line (`src/features/ComposerContext.tsx`)
 
-Home's composer says where a new thread runs in one `footnote` line inside the
-card, above the input: "📁 demo · 💻 SatyaMas ⌄ · ⑂ New worktree · feature ⌄".
-Three parts, each its own picker (`composerContextModel.ts`): the project (ink
-500, the project picker sheet), the machine (always named; `MachineChip
-always` is its menu, a lone computer is named without one) and, for a git
-project, the workspace (a menu: This checkout / New worktree, and a worktree's
-Base branch submenu). The rest `secondary`, 12 pt icons, middle dots. Long names
-truncate in the middle at 168 pt. The line never wraps: when the parts overflow
-it scrolls sideways and its ends dissolve through a mask (works on glass). Targets
-overhang the 24 pt line to 44 pt. Agent activity ("3 working") sits at its end.
-Never chips above the composer. The model pill below names the model
+Home's composer says where a new thread runs as a row of small capsules at the
+top of the card, above the input: "(📁 demo ⌄) (💻 SatyaMas ⌄) (⑂ New worktree ·
+feature ⌄)". Three parts, each its own picker (`composerContextModel.ts`): the
+project (ink 600, folder icon, the project picker sheet), the machine (laptop
+icon, `MachineChip layout="inline"`; only with two or more machines, since one
+machine needs no choice) and, for a git project, the workspace (branch icon; a
+menu: This checkout / New worktree, and a worktree's Base branch submenu).
+`ContextCapsule`: 28 pt, radius full, 10 pt sides, the `well` fill of the model
+pill, a 14 pt icon, a `caption` label (500, the project 600), a 9 pt ⌄; 6 pt
+apart; 44 pt targets through `CAPSULE_SLOP`. Long names truncate in the middle
+at 168 pt. The row never wraps: when the capsules overflow it scrolls sideways
+and its ends dissolve through a mask (works on glass). Agent activity ("3
+working") sits at its end. The model pill below names the model
 (`pillModelName`: "Opus 5.5", the agent's default model, or "Default"), never
 the agent.
 
