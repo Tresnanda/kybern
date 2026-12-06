@@ -40,7 +40,8 @@ export type MenuOrigin = {
   height: number;
 };
 import { useOverlayOffset } from "../../ui/measure";
-import { CORNER, DURATION, MASS, SIZE } from "./motion";
+import { CORNER, DURATION, MASS, SIZE, TRAIL, gooeyLag } from "./motion";
+import { useGlass } from "../../ui/glass/useGlass";
 /** Final corner radius of a menu surface (the September menus' 28). */
 const MENU_RADIUS = 28;
 /** Space between a trigger and the menu it opens. */
@@ -111,6 +112,7 @@ export function MorphingMenu({
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { colors, dark } = useTheme();
+  const glass = useGlass();
   const reduced = useReducedMotion();
   const [contentHeight, setContentHeight] = useState(0);
   const [shown, setShown] = useState(false);
@@ -341,6 +343,31 @@ export function MorphingMenu({
       transform: [{ translateX: g.x }, { translateY: g.y }],
     };
   });
+  // Gooey: the outline (shadow and hairline) trails the surface on liquid-gooey's
+  // MOVE spring and stretches toward where the surface came from, so the menu
+  // pulls a short tail out of its trigger on open and swells around itself as
+  // it drains back on close. Only the outline lags; the content never scales.
+  const trailLeft = useDerivedValue(() => withSpring(geometry.get().x, TRAIL));
+  const trailTop = useDerivedValue(() => withSpring(geometry.get().y, TRAIL));
+  const trailRight = useDerivedValue(() => withSpring(geometry.get().x + geometry.get().width, TRAIL));
+  const trailBottom = useDerivedValue(() => withSpring(geometry.get().y + geometry.get().height, TRAIL));
+  const gooShape = useAnimatedStyle(() => {
+    const g = geometry.get();
+    if (reduced) return { width: g.width, height: g.height, borderRadius: g.radius, transform: [{ translateX: g.x }, { translateY: g.y }] };
+    const left = g.x + Math.min(0, gooeyLag(trailLeft.get(), g.x));
+    const top = g.y + Math.min(0, gooeyLag(trailTop.get(), g.y));
+    const right = g.x + g.width + Math.max(0, gooeyLag(trailRight.get(), g.x + g.width));
+    const bottom = g.y + g.height + Math.max(0, gooeyLag(trailBottom.get(), g.y + g.height));
+    const w = right - left;
+    const h = bottom - top;
+    const stretch = Math.max(w - g.width, h - g.height);
+    return {
+      width: w,
+      height: h,
+      borderRadius: Math.min(w / 2, h / 2, g.radius + stretch * 0.5),
+      transform: [{ translateX: left }, { translateY: top }],
+    };
+  });
   // Keep labels at their final screen position while the native clipping view
   // morphs around them. No text scaling or software mask bitmap on Android.
   const inversePosition = useAnimatedStyle(() => {
@@ -524,8 +551,11 @@ export function MorphingMenu({
                   boxShadow: "0 8px 36px #00000025",
                   borderWidth: 0.5,
                   borderColor: colors.line,
+                  // Opaque material (Android, Reduce Transparency): the tail is
+                  // the same surface, so it reads as the liquid itself.
+                  backgroundColor: glass.mode === "solid" ? colors.surface : undefined,
                 },
-                shape,
+                gooShape,
               ]}
             />
           </Animated.View>

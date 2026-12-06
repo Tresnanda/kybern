@@ -74,6 +74,7 @@ function mountMenu(platform, reduced, closingMotion) {
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 24, bottom: 20 }) },
     "@react-native-masked-view/masked-view": { default: "MaskedView" },
     "../../ui/glass/GlassSurface": { GlassFill: "GlassFill" },
+    "../../ui/glass/useGlass": { useGlass: () => ({ mode: platform === "ios" ? "blur" : "solid" }) },
     "../../ui/primitives": { Icon: "Icon" },
     "../../ui/measure": { useOverlayOffset: () => 0 },
     "../../ui/theme": { useTheme: () => ({ colors: {}, dark: true }) },
