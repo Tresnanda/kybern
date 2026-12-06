@@ -413,6 +413,8 @@ const randomId = () => {
 };
 /** This phone's id for `network.client_grant`, read at boot. */
 let phoneDeviceId = "kybern-mobile";
+/** Boot's read of the saved machines, handed to the hub's first load so the secure store is read once. */
+let savedRead: Promise<Awaited<ReturnType<typeof loadMachines>>> | undefined;
 let hub: MachineHub | undefined;
 let cacheFile: ReturnType<typeof machineCacheFile> | undefined;
 /**
@@ -422,13 +424,22 @@ let cacheFile: ReturnType<typeof machineCacheFile> | undefined;
 export function machineHub(): MachineHub {
   if (!hub) {
     cacheFile = machineCacheFile();
+    const store = machineStore(secureKv);
     hub = new MachineHub({
-      store: machineStore(secureKv),
+      // The first load shares boot's read of the saved machines.
+      store: {
+        ...store,
+        load: () => {
+          const read = savedRead;
+          savedRead = undefined;
+          return read ? read.then((saved) => saved.records) : store.load();
+        },
+      },
       credentials: machineCredentials(secureKv),
       cache: new MachineCache(cacheFile),
       itemCache: new ItemCache(itemStore("kybern-items.db")!),
       operationId: randomUUID,
-      deviceId: phoneDeviceId,
+      deviceId: () => phoneDeviceId,
       // Hermes has no Web Crypto: the identity check's nonce comes from expo-crypto (the app already ships it).
       randomFill: (bytes) => {
         getRandomValues(bytes);
@@ -738,14 +749,21 @@ export async function boot() {
   setListCacheStorage(fileStorage());
   initializeUpdateStorage(fileStorage("kybern-machine-updates.json"));
   try {
-    phoneDeviceId = await loadDeviceId(secureKv, randomId);
-    const saved = await loadMachines(secureKv);
+    // Every machine's cached lists go on screen first (#248): the cache file loads beside the secure store reads,
+    // which take tens of milliseconds each on Android, instead of after all of them.
+    const reading = loadMachines(secureKv);
+    savedRead = reading;
+    const hubLoad = machineHub().set.load().catch(() => {});
+    const [device, saved] = await Promise.all([loadDeviceId(secureKv, randomId), reading]);
+    phoneDeviceId = device;
     const credentials = machineCredentials(secureKv);
+    const tokens = await Promise.all(saved.records.map((record) => credentials.get(record.machineId)));
     const environments: Environment[] = [];
-    for (const record of saved.records) {
-      const computer = computerOfRecord(record, await credentials.get(record.machineId));
+    saved.records.forEach((record, index) => {
+      const computer = computerOfRecord(record, tokens[index]);
       if (computer) environments.push(computer);
-    }
+    });
+    await hubLoad;
     publish({ environments, activeId: environments.some((e) => e.id === saved.activeId) ? saved.activeId : null });
     publish({ ready: true });
     if (state.activeId) connect(state.activeId);

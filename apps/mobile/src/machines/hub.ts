@@ -57,7 +57,8 @@ export interface MachineHubOptions {
   itemCache?: import("../../../../packages/kybern-client/src/itemCache").ItemCache
   cache?: MachineCache;
   /** This device's id for `network.client_grant`. */
-  deviceId: string;
+  /** A function when it is read later than the hub is made (the phone reads it from the secure store at boot). */
+  deviceId: string | (() => string);
   /**
    * The phone's secure random source (expo-crypto). Hermes has no `globalThis.crypto`, so without it the identity
    * check's nonce cannot be made and no machine but the paired one ever connects.
@@ -193,7 +194,10 @@ export class MachineHub {
       holdLive: (id) => this.grace.holding(id),
       store: options.store,
       credentials: options.credentials,
-      deviceId: options.deviceId,
+      // Read when a token is minted, not now: the hub can be made before the phone has read its id.
+      get deviceId() {
+        return typeof options.deviceId === "function" ? options.deviceId() : options.deviceId;
+      },
       verifyProof: verifyMachineProof,
       cache: options.cache ?? new MachineCache(),
       itemCache: options.itemCache,
