@@ -1,25 +1,19 @@
-// Action menus: one item model (menuModel.ts), three triggers.
+// Action menus: one item model (menuModel.ts), three triggers, all drawing the
+// September themed menu (MorphingMenu) on both platforms. No native
+// UIContextMenu or pull-down: September never used one.
 //
-//   ContextMenu   long-press on a row. iOS: the native UIContextMenu (the row lifts,
-//                 system blur, haptic). Android: the themed MorphingMenu growing out
-//                 of the row at the touch point.
-//   MenuButton    tap a button or a value ("…", "Medium ⌄"). The themed MorphingMenu
-//                 on both platforms (iOS draws it over system chrome blur): UIKit's
-//                 tap-to-open menus need a bar button or a native dependency.
-//   HeaderActions the header's trailing buttons and "…". iOS: native bar buttons and
-//                 a native pull-down menu. Android: themed buttons + MorphingMenu.
+//   ContextMenu   long-press on a row: the menu grows out of the row at the touch point.
+//   MenuButton    tap a button or a value ("…", "Medium ⌄"): the trigger becomes the menu.
+//   HeaderActions the header's trailing icon buttons, text buttons and "…".
 //
-// Item actions run after the menu has finished closing, so they can navigate or
-// open a confirmation without fighting the menu's own dismissal.
+// Item actions run the moment an item is chosen on Android: the menu dissolves
+// over whatever the action opens, so a navigation never waits for the close.
+// iOS runs them once the menu has closed (about 200 ms), because UIKit can't
+// present a sheet or alert while the menu's Modal is still up.
 import { Stack } from "expo-router";
-import {
-  NativeLinkPreview,
-  NativeLinkPreviewAction,
-} from "expo-router/build/link/preview/native";
 import {
   Fragment,
   useCallback,
-  useId,
   useRef,
   useState,
   type ReactElement,
@@ -29,6 +23,7 @@ import {
   Platform,
   View,
   type GestureResponderEvent,
+  type Insets,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
@@ -39,7 +34,6 @@ import { haptics } from "./haptics";
 import { measureTrigger } from "./measure";
 import { menuAt, menuSections, type MenuItem } from "./menuModel";
 import {
-  Button,
   Icon,
   IconButton,
   T,
@@ -47,46 +41,11 @@ import {
   type IconName,
 } from "./primitives";
 import { radius, space, useTheme } from "./theme";
+import { GLASS_HIDDEN } from "./glass/mode";
 
 export type { MenuItem } from "./menuModel";
 
-/** iOS UIContextMenu / UIMenu actions for an item tree. */
-function nativeActions(items: readonly MenuItem[], prefix: string): ReactNode[] {
-  return menuSections(items).map((section, s) => {
-    const actions = section.map((item, i) => {
-      const id = `${prefix}.${s}.${i}`;
-      return (
-        <NativeLinkPreviewAction
-          key={id}
-          identifier={id}
-          title={item.title}
-          icon={item.nativeIcon ?? item.icon}
-          subtitle={item.subtitle}
-          destructive={item.destructive}
-          disabled={item.disabled}
-          isOn={item.checked}
-          onSelected={() => item.onPress?.()}
-        >
-          {item.children ? nativeActions(item.children, id) : undefined}
-        </NativeLinkPreviewAction>
-      );
-    });
-    // UIMenu draws separators between inline groups.
-    return (
-      <NativeLinkPreviewAction
-        key={`${prefix}.${s}`}
-        identifier={`${prefix}.${s}`}
-        title=""
-        displayInline
-        onSelected={() => {}}
-      >
-        {actions}
-      </NativeLinkPreviewAction>
-    );
-  });
-}
-
-/** One row of the themed menu. 48 pt, 20 pt icon, concentric 14 pt highlight. */
+/** One row of the themed menu, as September drew it: 17 pt icon, 14 pt label, 44 pt tall. */
 function MenuRow({
   item,
   leading,
@@ -97,45 +56,46 @@ function MenuRow({
   onSelect: (item: MenuItem) => void;
 }) {
   const { colors } = useTheme();
-  const tint = item.destructive ? colors.negative : colors.secondary;
+  const tint = item.destructive ? colors.negative : colors.ink;
   return (
     <Tap
       label={item.title}
       hint={item.children ? "Opens a submenu" : undefined}
       selected={item.checked}
       disabled={item.disabled}
-      feedback="highlight"
       onPress={() => onSelect(item)}
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: space.md,
-        minHeight: 48,
-        paddingHorizontal: space.md,
-        borderRadius: radius.md,
+        justifyContent: "flex-start",
+        gap: 9,
+        minHeight: 44,
+        paddingHorizontal: 10,
+        paddingVertical: 4,
       }}
     >
       {leading && (
-        <View style={{ width: 20, alignItems: "center" }}>
-          {item.leading ?? (item.icon && <Icon name={item.icon} size={20} color={tint} />)}
+        <View style={{ width: 17, alignItems: "center" }}>
+          {item.leading ?? (item.icon && <Icon name={item.icon} size={17} color={tint} />)}
         </View>
       )}
-      <View style={{ flex: 1, paddingVertical: space.sm }}>
+      <View style={{ flex: 1 }}>
         <T
-          variant="subhead"
+          variant="label"
           tone={item.destructive ? "negative" : "ink"}
           numberOfLines={2}
+          style={{ fontSize: 14, lineHeight: 20 }}
         >
           {item.title}
         </T>
         {item.subtitle ? (
-          <T variant="footnote" tone="secondary" numberOfLines={2}>
+          <T variant="caption" tone="secondary" numberOfLines={2}>
             {item.subtitle}
           </T>
         ) : null}
       </View>
       {item.checked ? (
-        <Icon name="checkmark" size={17} color={colors.accent} />
+        <Icon name="checkmark" size={15} color={colors.ink} />
       ) : item.children ? (
         <Icon name="chevron.right" size={12} color={colors.muted} />
       ) : null}
@@ -178,29 +138,28 @@ export function MenuPanel({
       {path.length ? (
         <Tap
           label={`Back to ${path.length > 1 ? path[path.length - 2] : (title ?? "menu")}`}
-          feedback="highlight"
           onPress={() => go(path.slice(0, -1))}
           style={{
             flexDirection: "row",
             alignItems: "center",
+            justifyContent: "flex-start",
             gap: space.sm,
             minHeight: 44,
-            paddingHorizontal: space.md,
-            borderRadius: radius.md,
+            paddingHorizontal: 10,
           }}
         >
           <Icon name="chevron.left" size={14} color={colors.secondary} />
-          <T variant="sectionHeader" tone="secondary" numberOfLines={1}>
+          <T variant="caption" tone="secondary" numberOfLines={1}>
             {heading}
           </T>
         </Tap>
       ) : heading ? (
         <T
-          variant="footnote"
+          variant="caption"
           tone="secondary"
           numberOfLines={2}
           accessibilityRole="header"
-          style={{ paddingHorizontal: space.md, paddingTop: space.sm, paddingBottom: space.xs }}
+          style={{ paddingHorizontal: 10, paddingTop: space.sm, paddingBottom: space.xs }}
         >
           {heading}
         </T>
@@ -241,6 +200,8 @@ type SurfaceRequest = {
   origin: MenuOrigin;
   point?: { x: number; y: number };
   sourceIcon?: IconName | null;
+  /** A long-pressed row, redrawn above the dim layer while the menu is open. */
+  lifted?: ReactNode;
   /** A custom trigger's content, redrawn at the origin while the menu grows out of it. */
   source?: ReactNode;
   originRadius?: number;
@@ -254,38 +215,47 @@ export function useMenuSurface() {
   const [request, setRequest] = useState<SurfaceRequest | null>(null);
   const [open, setOpen] = useState(false);
   const pending = useRef<(() => void) | undefined>(undefined);
+  // Each request is its own menu: an action that opens another menu from this
+  // surface while the first is still closing must not be cleared by its close.
+  const generation = useRef(0);
   const show = useCallback((next: SurfaceRequest) => {
     pending.current = undefined;
+    generation.current += 1;
     setRequest(next);
     setOpen(true);
   }, []);
   const close = useCallback(() => setOpen(false), []);
-  const closed = useCallback(() => {
+  const closedFor = useCallback((closing: number) => {
+    if (closing !== generation.current) return;
     setRequest(null);
     const action = pending.current;
     pending.current = undefined;
     action?.();
   }, []);
+  const current = generation.current;
   const element = request ? (
     <MorphingMenu
+      key={current}
       origin={request.origin}
       point={request.point}
       placement="auto"
       sourceIcon={request.sourceIcon ?? null}
       source={request.source}
       originRadius={request.originRadius}
+      lifted={request.lifted}
+      scrim={request.lifted != null}
       dismissLabel="Close menu"
-      scrim
       open={open}
       onClose={close}
-      onClosed={closed}
+      onClosed={() => closedFor(current)}
     >
       <MenuPanel
         items={request.items}
         title={request.title}
         onSelect={(item) => {
-          pending.current = item.onPress;
           close();
+          if (Platform.OS === "android") item.onPress?.();
+          else pending.current = item.onPress;
         }}
       />
     </MorphingMenu>
@@ -297,14 +267,12 @@ export function useMenuSurface() {
 
 /**
  * Long-press menu on a row. The child render function receives `onLongPress`
- * (undefined on iOS, where the native menu owns the gesture) and `open`, which
- * shows the same items as a themed menu from a tap (a deleted note's row).
- * `surface` is the row's background, used by the iOS lift preview.
+ * and `open`, which shows the same items from a tap (a deleted note's row).
+ * `surface` is kept for callers; the themed menu does not need it.
  */
 export function ContextMenu({
   items,
   title,
-  surface,
   radius: rowRadius = 0,
   style,
   children,
@@ -318,48 +286,35 @@ export function ContextMenu({
   children: (bind: {
     onLongPress?: (event: GestureResponderEvent) => void;
     open: (event?: GestureResponderEvent) => void;
+    /** The menu is open: the row stays highlighted under it, as iOS keeps a cell selected. */
+    active: boolean;
   }) => ReactElement;
 }) {
-  const { colors } = useTheme();
   const anchor = useRef<View>(null);
-  const prefix = useId();
   const menu = useMenuSurface();
-  const background = surface ?? colors.background;
   const open = (event?: GestureResponderEvent) => {
     if (!items.length) return;
     const point = event
       ? { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY }
       : undefined;
     measureTrigger(anchor.current, (origin) =>
-      menu.show({ items, title, origin, point, originRadius: rowRadius }),
+      menu.show({
+        items,
+        title,
+        origin,
+        point,
+        originRadius: rowRadius,
+        // The row lifts above the dimmed screen, highlighted, as iOS keeps the pressed cell on top.
+        lifted: <View style={[{ width: origin.width, height: origin.height }, style]}>{children({ open: () => {}, active: true })}</View>,
+      }),
     );
   };
-  // No `display: contents` on the native view (expo-router's own Link uses it):
-  // it hides the whole row from VoiceOver.
-  if (Platform.OS === "ios")
-    return (
-      <>
-        <NativeLinkPreview
-          nextScreenId={undefined}
-          tabPath={undefined}
-        >
-          <View
-            ref={anchor}
-            collapsable={false}
-            style={[{ backgroundColor: background, borderRadius: rowRadius }, style]}
-          >
-            {children({ open })}
-          </View>
-          {items.length ? nativeActions(items, prefix) : null}
-        </NativeLinkPreview>
-        {menu.element}
-      </>
-    );
   return (
     <>
       <View ref={anchor} collapsable={false} style={style}>
         {children({
           open,
+          active: menu.active,
           onLongPress: (event) => {
             haptics.menu();
             open(event);
@@ -384,6 +339,7 @@ export function MenuButton({
   style,
   disabled,
   radius: triggerRadius = radius.sm,
+  hitSlop,
 }: {
   items: readonly MenuItem[];
   title?: string;
@@ -395,6 +351,8 @@ export function MenuButton({
   children?: ReactNode;
   style?: StyleProp<ViewStyle>;
   disabled?: boolean;
+  /** Grows a small custom trigger (a 32 pt chip) to a 44 pt target. */
+  hitSlop?: Insets;
 }) {
   const anchor = useRef<View>(null);
   const menu = useMenuSurface();
@@ -416,9 +374,9 @@ export function MenuButton({
     );
   return (
     <>
-      <View ref={anchor} collapsable={false} style={[style, menu.active && { opacity: 0 }]}>
+      <View ref={anchor} collapsable={false} style={[style, menu.active && GLASS_HIDDEN]}>
         {children ? (
-          <Tap label={label} hint="Opens a menu" onPress={open} disabled={disabled} feedback="highlight" style={{ borderRadius: triggerRadius }}>
+          <Tap label={label} hint="Opens a menu" onPress={open} disabled={disabled} hitSlop={hitSlop} style={{ borderRadius: triggerRadius }}>
             {children}
           </Tap>
         ) : (
@@ -436,46 +394,15 @@ export type HeaderButton = {
   icon?: IconName;
   label?: string;
   onPress: () => void;
-  /** The screen's commit ("Done"): iOS prominent bar button, Android tinted. */
+  /** The screen's commit ("Done"): drawn semibold. */
   prominent?: boolean;
   disabled?: boolean;
 };
 
-function toolbarItems(items: readonly MenuItem[]): ReactNode[] {
-  return menuSections(items).map((section, s) => (
-    <Stack.Toolbar.Menu key={s} inline title="">
-      {section.map((item) =>
-        item.children ? (
-          <Stack.Toolbar.Menu
-            key={item.title}
-            title={item.title}
-            icon={item.icon}
-            disabled={item.disabled}
-          >
-            {toolbarItems(item.children)}
-          </Stack.Toolbar.Menu>
-        ) : (
-          <Stack.Toolbar.MenuAction
-            key={item.title}
-            icon={item.nativeIcon ?? item.icon}
-            subtitle={item.subtitle}
-            destructive={item.destructive}
-            disabled={item.disabled}
-            isOn={item.checked}
-            onPress={item.onPress}
-          >
-            {item.title}
-          </Stack.Toolbar.MenuAction>
-        ),
-      )}
-    </Stack.Toolbar.Menu>
-  ));
-}
-
 /**
  * The header's trailing controls. Render it inside the screen (it configures
- * the screen's header). iOS: native bar buttons (system glass) and a native
- * pull-down "…" menu. Android: plain text/icon buttons and the themed menu.
+ * the screen's header). September headers on both platforms: 44 pt icon
+ * buttons, text buttons, and the themed "…" menu.
  */
 export function HeaderActions({
   buttons = [],
@@ -484,28 +411,6 @@ export function HeaderActions({
   buttons?: readonly HeaderButton[];
   menu?: { label: string; items: readonly MenuItem[]; title?: string };
 }) {
-  if (Platform.OS === "ios")
-    return (
-      <Stack.Toolbar placement="right">
-        {buttons.map((button, index) => (
-          <Stack.Toolbar.Button
-            key={button.title ?? button.label ?? index}
-            icon={button.icon}
-            accessibilityLabel={button.label ?? button.title}
-            variant={button.prominent ? "prominent" : "plain"}
-            disabled={button.disabled}
-            onPress={button.onPress}
-          >
-            {button.icon ? undefined : button.title}
-          </Stack.Toolbar.Button>
-        ))}
-        {menu && (
-          <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel={menu.label} title={menu.title}>
-            {toolbarItems(menu.items)}
-          </Stack.Toolbar.Menu>
-        )}
-      </Stack.Toolbar>
-    );
   return (
     <Stack.Screen
       options={{
@@ -521,15 +426,18 @@ export function HeaderActions({
                   onPress={button.onPress}
                 />
               ) : (
-                <Button
+                <Tap
                   key={button.title ?? index}
-                  role={button.prominent ? "tinted" : "plain"}
-                  size="medium"
+                  label={button.title ?? ""}
                   disabled={button.disabled}
                   onPress={button.onPress}
+                  hitSlop={8}
+                  style={{ paddingHorizontal: space.sm }}
                 >
-                  {button.title}
-                </Button>
+                  <T variant="label" style={button.prominent ? { fontWeight: "600" } : undefined}>
+                    {button.title}
+                  </T>
+                </Tap>
               ),
             )}
             {menu && (

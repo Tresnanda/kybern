@@ -11,11 +11,10 @@ import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
-import { DURATION } from "../components/liquid/motion";
 import { problemText, visibleActions, type ProblemModel, type ProblemTone } from "../state/problems";
 import { haptics } from "./haptics";
 import { Button, Icon, IconButton, T, Tap } from "./primitives";
-import { radius, space, useTheme, type Colors } from "./theme";
+import { space, useTheme, type Colors } from "./theme";
 import { showToast } from "./Toast";
 
 /** What a screen holds for an error: plain text that is already safe to show, or the model with its fix and details. */
@@ -67,17 +66,16 @@ export function Details({ text, center = false }: { text: string; center?: boole
       <Tap
         label={open ? "Hide details" : "Show details"}
         expanded={open}
-        feedback="highlight"
         onPress={() => setOpen((value) => !value)}
-        style={{ alignSelf: center ? "center" : "flex-start", flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.md, borderRadius: radius.full }}
+        style={{ alignSelf: center ? "center" : "flex-start", flexDirection: "row", alignItems: "center", gap: space.xs }}
       >
-        <T variant="footnote" tone="secondary">
+        <T variant="caption" tone="secondary">
           {open ? "Hide details" : "Show details"}
         </T>
         <Icon name={open ? "chevron.up" : "chevron.down"} size={11} color={colors.secondary} />
       </Tap>
       {open && (
-        <View style={{ backgroundColor: colors.code, borderRadius: radius.sm, paddingVertical: space.md, paddingStart: space.md, paddingEnd: 48, minHeight: 48 }}>
+        <View style={{ backgroundColor: colors.code, borderRadius: 16, paddingVertical: space.md, paddingStart: 16, paddingEnd: 48, minHeight: 48 }}>
           <T variant="mono" tone="secondary" selectable>
             {text}
           </T>
@@ -90,44 +88,48 @@ export function Details({ text, center = false }: { text: string; center?: boole
   );
 }
 
-/** The fix as the primary button and an optional second one. */
-function Fixes({ fixes, size, center }: { fixes: Fix[]; size: "medium" | "small"; center?: boolean }) {
+/** The fixes as September's plain text actions ("Try again"): the first in ink, a second in secondary. */
+function Fixes({ fixes, center }: { fixes: Fix[]; size?: "medium" | "small"; center?: boolean }) {
   if (!fixes.length) return null;
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: center ? "center" : "flex-start", gap: space.sm }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: center ? "center" : "flex-start", columnGap: 20 }}>
       {fixes.map((fix, index) => (
-        <Button key={fix.label} role={index === 0 ? "tinted" : "plain"} size={size} onPress={fix.onPress}>
-          {fix.label}
-        </Button>
+        <Tap key={fix.label} label={fix.label} onPress={fix.onPress} style={{ alignItems: "flex-start" }}>
+          <T variant="label" tone={index === 0 ? "ink" : "secondary"}>
+            {fix.label}
+          </T>
+        </Tap>
       ))}
     </View>
   );
 }
 
-/** A page or pane that couldn't load or run. Fills its parent and centres the words. */
+/** A page or pane that couldn't load or run, drawn as September's empty state: a raised glyph tile, the title, one sentence, the fix. */
 export function ProblemState({ problem, onRetry }: { problem: ProblemModel; onRetry?: () => void }) {
   const { colors } = useTheme();
   const tone = toneColors(colors, problem.tone);
   const fixes = useFixes(problem, onRetry);
+  const [primary, ...rest] = fixes;
   return (
-    <View style={{ flexGrow: 1, minHeight: 280, justifyContent: "center" }} accessibilityRole="alert">
-      <View style={{ alignItems: "center", gap: space.sm, paddingVertical: space["3xl"], paddingHorizontal: space.xl }}>
-        <View style={{ width: 56, height: 56, borderRadius: radius.lg, alignItems: "center", justifyContent: "center", backgroundColor: tone.soft, marginBottom: space.sm }}>
-          <Icon name={problem.icon} size={26} color={tone.ink} />
-        </View>
-        <T variant="headline" accessibilityRole="header" style={{ textAlign: "center" }}>
-          {problem.title}
-        </T>
-        <T variant="subhead" tone="secondary" style={{ textAlign: "center", maxWidth: 320 }}>
-          {problem.body}
-        </T>
-        {fixes.length > 0 && (
-          <View style={{ marginTop: space.md }}>
-            <Fixes fixes={fixes} size="medium" center />
-          </View>
-        )}
-        <Details text={problem.detail} center />
+    <View accessibilityRole="alert" style={{ paddingVertical: 42, gap: 16, alignItems: "flex-start" }}>
+      <View style={{ width: 52, height: 52, borderRadius: 18, backgroundColor: colors.raised, justifyContent: "center", alignItems: "center", marginBottom: 8 }}>
+        <Icon name={problem.icon} size={25} color={tone.ink} />
       </View>
+      <T variant="title" accessibilityRole="header">
+        {problem.title}
+      </T>
+      <T tone="secondary" style={{ maxWidth: 340 }}>
+        {problem.body}
+      </T>
+      {primary && (
+        <View style={{ marginTop: 10, gap: 12, alignItems: "flex-start" }}>
+          <Button role="prominent" onPress={primary.onPress}>
+            {primary.label}
+          </Button>
+          <Fixes fixes={rest} />
+        </View>
+      )}
+      <Details text={problem.detail} />
     </View>
   );
 }
@@ -144,10 +146,10 @@ export function ProblemRow({ problem, onRetry }: { problem: ProblemModel; onRetr
       </View>
       <View style={{ flex: 1, gap: space.xs }}>
         <T variant="label">{problem.title}</T>
-        <T variant="footnote" tone="secondary">
+        <T variant="caption" tone="secondary">
           {problem.body}
         </T>
-        <Fixes fixes={fixes} size="small" />
+        <Fixes fixes={fixes} />
         <View style={{ alignItems: "flex-start" }}>
           <Details text={problem.detail} />
         </View>
@@ -165,30 +167,23 @@ export function ErrorBanner({ error, onRetry }: { error?: ErrorValue; onRetry?: 
   return typeof error === "string" ? <PlainBanner text={error} onRetry={onRetry} /> : <ModelBanner problem={error} onRetry={onRetry} />;
 }
 
+/** September's banner: a 16 pt rounded warning fill, label-size text. */
 const bannerStyle = (soft: string) => ({
-  flexDirection: "row" as const,
-  alignItems: "flex-start" as const,
-  gap: 10,
-  paddingVertical: space.md,
-  paddingHorizontal: 14,
-  marginVertical: space.sm,
-  borderRadius: radius.md,
+  padding: 16,
+  marginVertical: 8,
+  borderRadius: 16,
   backgroundColor: soft,
+  gap: 6,
 });
 
 function PlainBanner({ text, onRetry }: { text: string; onRetry?: () => void }) {
   const { colors } = useTheme();
   return (
-    <Animated.View entering={FadeIn.duration(DURATION.enter)} exiting={FadeOut.duration(DURATION.exit)} accessibilityLiveRegion="polite" accessibilityRole="alert" style={bannerStyle(colors.negativeSoft)}>
-      <View style={{ paddingTop: 1 }}>
-        <Icon name="exclamationmark.triangle" size={18} color={colors.negative} />
-      </View>
-      <View style={{ flex: 1, gap: space.xs }}>
-        <T variant="subhead" tone="negative">
-          {text}
-        </T>
-        {onRetry && <Fixes fixes={[{ label: "Try again", onPress: onRetry }]} size="medium" />}
-      </View>
+    <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(120)} accessibilityLiveRegion="polite" accessibilityRole="alert" style={bannerStyle(colors.warningSoft)}>
+      <T variant="label" tone="warning">
+        {text}
+      </T>
+      {onRetry && <Fixes fixes={[{ label: "Try again", onPress: onRetry }]} />}
     </Animated.View>
   );
 }
@@ -197,23 +192,18 @@ function ModelBanner({ problem, onRetry }: { problem: ProblemModel; onRetry?: ()
   const { colors } = useTheme();
   const tone = toneColors(colors, problem.tone);
   const fixes = useFixes(problem, onRetry);
+  const soft = problem.tone === "info" || problem.tone === "danger" ? tone.soft : colors.warningSoft;
+  const ink = problem.tone === "info" || problem.tone === "danger" ? "ink" : "warning";
   return (
-    <Animated.View entering={FadeIn.duration(DURATION.enter)} exiting={FadeOut.duration(DURATION.exit)} accessibilityLiveRegion="polite" accessibilityRole="alert" style={bannerStyle(tone.soft)}>
-      <View style={{ paddingTop: 1 }}>
-        <Icon name={problem.icon} size={18} color={tone.ink} />
-      </View>
-      <View style={{ flex: 1, gap: space.xs }}>
-        <T variant="subhead" style={{ fontWeight: "600" }}>
-          {problem.title}
-        </T>
-        <T variant="footnote" tone="secondary">
-          {problem.body}
-        </T>
-        <Fixes fixes={fixes} size="medium" />
-        <View style={{ alignItems: "flex-start" }}>
-          <Details text={problem.detail} />
-        </View>
-      </View>
+    <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(120)} accessibilityLiveRegion="polite" accessibilityRole="alert" style={bannerStyle(soft)}>
+      <T variant="label" tone={ink}>
+        {problem.title}
+      </T>
+      <T variant="caption" tone="secondary">
+        {problem.body}
+      </T>
+      <Fixes fixes={fixes} />
+      <Details text={problem.detail} />
     </Animated.View>
   );
 }

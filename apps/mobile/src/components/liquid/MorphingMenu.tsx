@@ -2,7 +2,6 @@
 // a roundness envelope, and content painted separately from the silhouette.
 // https://github.com/Jakubantalik/Libraries.dev/tree/main/packages/liquid-gooey
 import MaskedView from "@react-native-masked-view/masked-view";
-import { BlurView } from "expo-blur";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Modal,
@@ -24,12 +23,12 @@ import Animated, {
   useSharedValue,
   useDerivedValue,
   useReducedMotion,
-  withSequence,
   withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { GlassFill } from "../../ui/glass/GlassSurface";
 import { Icon } from "../../ui/primitives";
 import type { IconName } from "../../ui/icons";
 import { useTheme } from "../../ui/theme";
@@ -41,16 +40,10 @@ export type MenuOrigin = {
   height: number;
 };
 import { useOverlayOffset } from "../../ui/measure";
-import {
-  DURATION,
-  MENU_CORNER_MS,
-  MENU_DROPLET_MS,
-  MENU_LEAD,
-  MENU_MASS,
-  MENU_SIZE,
-} from "./motion";
-/** Final corner radius of a menu surface (`radius.lg`). Rows inside use `radius.md`. */
-const MENU_RADIUS = 20;
+import { CORNER, DURATION, MASS, SIZE, TRAIL, gooeyLag } from "./motion";
+import { useGlass } from "../../ui/glass/useGlass";
+/** Final corner radius of a menu surface (the September menus' 28). */
+const MENU_RADIUS = 28;
 /** Space between a trigger and the menu it opens. */
 const MENU_GAP = 6;
 /** How far a covering menu reaches past its button's edge. */
@@ -66,8 +59,6 @@ function quicker<T extends { stiffness: number; damping: number }>(spring: T, op
     ? spring
     : { ...spring, energyThreshold: CLOSE_SETTLED };
 }
-/** liquid-gooey's cornerEase: the droplet resolves into the target corners. */
-const cornerEase = Easing.bezierFn(0.3, 1.05, 0.4, 1);
 const ATTACHMENT_EXIT = {
   duration: 220,
   easing: Easing.bezier(0.4, 0, 0.2, 1),
@@ -90,6 +81,7 @@ export function MorphingMenu({
   originRadius,
   scrim = false,
   source,
+  lifted,
 }: {
   origin: MenuOrigin;
   anchorRef?: AnimatedRef<View>;
@@ -114,6 +106,12 @@ export function MorphingMenu({
   originRadius?: number;
   /** Dim the screen behind the menu (20 %). */
   scrim?: boolean;
+  /**
+   * A long-pressed row, redrawn at the origin above the dim layer so it stays
+   * lifted over the dimmed list (iOS's context menu). It fades with the dim, so
+   * it hands back to the real row exactly as the dim clears.
+   */
+  lifted?: ReactNode;
   dismissLabel?: string;
   preferredWidth?: number;
   closingMotion?: "spring" | "attachment";
@@ -121,6 +119,7 @@ export function MorphingMenu({
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { colors, dark } = useTheme();
+  const glass = useGlass();
   const reduced = useReducedMotion();
   const [contentHeight, setContentHeight] = useState(0);
   const [shown, setShown] = useState(false);
@@ -227,7 +226,7 @@ export function MorphingMenu({
   useEffect(() => {
     if (!menuHeight) return;
     destinationHeight.set(
-      measured.current ? withSpring(menuHeight, MENU_SIZE) : menuHeight,
+      measured.current ? withSpring(menuHeight, SIZE) : menuHeight,
     );
     measured.current = true;
   }, [menuHeight, destinationHeight]);
@@ -250,7 +249,7 @@ export function MorphingMenu({
   };
   const center = useSharedValue(0);
   const size = useSharedValue(0);
-  const morph = useSharedValue(1);
+  const corners = useSharedValue(0);
   const fade = useSharedValue(0);
   const dim = useSharedValue(0);
   /** 1 while opening, 0 while closing: which way the content and material fade. */
@@ -263,30 +262,24 @@ export function MorphingMenu({
     // Other menus retain their original leading-mass/following-size springs.
     const boundedExit = !open && attachmentExit;
     opening.set(open ? 1 : 0);
-    // The mass leaves first and carries momentum toward where it is going
-    // (liquid-gooey's travel lead); the size follows on a softer spring and
-    // overshoots; the corner timeline restarts with every morph.
+    // The mass leads, the size follows on a softer spring, and the corners
+    // settle on their own timeline.
     center.set(
       boundedExit
         ? withTiming(0, ATTACHMENT_EXIT)
-        : withSpring(open ? 1 : 0, { ...quicker(MENU_MASS, open), velocity: open ? MENU_LEAD : -MENU_LEAD }),
+        : withSpring(open ? 1 : 0, quicker(MASS, open)),
     );
-    morph.set(
-      withSequence(
-        withTiming(0, { duration: 0 }),
-        withTiming(1, {
-          duration: boundedExit ? ATTACHMENT_EXIT.duration : MENU_CORNER_MS,
-          easing: Easing.linear,
-          reduceMotion: ReduceMotion.System,
-        }),
-      ),
+    corners.set(
+      boundedExit
+        ? withTiming(0, ATTACHMENT_EXIT)
+        : withTiming(open ? 1 : 0, CORNER),
     );
     size.set(
       boundedExit
         ? withTiming(0, ATTACHMENT_EXIT, (finished) => {
             if (finished && !reduced) scheduleOnRN(finishAnimation);
           })
-        : withSpring(open ? 1 : 0, quicker(MENU_SIZE, open), (finished) => {
+        : withSpring(open ? 1 : 0, quicker(SIZE, open), (finished) => {
             if (finished && !open && !reduced) scheduleOnRN(finishAnimation);
           }),
     );
@@ -316,7 +309,7 @@ export function MorphingMenu({
     attachmentExit,
     center,
     size,
-    morph,
+    corners,
     fade,
     dim,
     opening,
@@ -338,18 +331,14 @@ export function MorphingMenu({
       seed.y +
       seed.height / 2 +
       (menuY + destinationHeight.get() / 2 - seed.y - seed.height / 2) * c;
-    // Corners: the seed's radius on the way out, the menu's on the way in, set
-    // by how far the size has travelled. On top, liquid-gooey's droplet: every
-    // morph rounds the body toward a pill as it starts (a short glide, never a
-    // step) and resolves back into its corners over the corner timeline.
-    const t = morph.get();
-    const settle = Math.max(0, Math.min(1, p));
-    const base = startRadius + (MENU_RADIUS - startRadius) * settle;
-    const droplet = reduced
-      ? 0
-      : Math.max(0, Math.min((t * MENU_CORNER_MS) / MENU_DROPLET_MS, 1 - cornerEase(t)));
-    const pill = Math.min(w, h) / 2;
-    const r = Math.min(pill, base + Math.max(0, pill - base) * droplet);
+    // Corners (the September menus): the seed's radius grows to the menu's on
+    // the corner timeline, with a bulge mid-travel so the surface reads as liquid.
+    const round = Math.sin(Math.PI * Math.max(0, Math.min(1, p)));
+    const r = Math.min(
+      w / 2,
+      h / 2,
+      startRadius + (MENU_RADIUS - startRadius) * (reduced ? 1 : corners.get()) + round * Math.min(w, h) * 0.22,
+    );
     return { width: w, height: h, radius: r, x: x - w / 2, y: y - h / 2 };
   });
   const shape = useAnimatedStyle(() => {
@@ -359,6 +348,31 @@ export function MorphingMenu({
       height: g.height,
       borderRadius: g.radius,
       transform: [{ translateX: g.x }, { translateY: g.y }],
+    };
+  });
+  // Gooey: the outline (shadow and hairline) trails the surface on liquid-gooey's
+  // MOVE spring and stretches toward where the surface came from, so the menu
+  // pulls a short tail out of its trigger on open and swells around itself as
+  // it drains back on close. Only the outline lags; the content never scales.
+  const trailLeft = useDerivedValue(() => withSpring(geometry.get().x, TRAIL));
+  const trailTop = useDerivedValue(() => withSpring(geometry.get().y, TRAIL));
+  const trailRight = useDerivedValue(() => withSpring(geometry.get().x + geometry.get().width, TRAIL));
+  const trailBottom = useDerivedValue(() => withSpring(geometry.get().y + geometry.get().height, TRAIL));
+  const gooShape = useAnimatedStyle(() => {
+    const g = geometry.get();
+    if (reduced) return { width: g.width, height: g.height, borderRadius: g.radius, transform: [{ translateX: g.x }, { translateY: g.y }] };
+    const left = g.x + Math.min(0, gooeyLag(trailLeft.get(), g.x));
+    const top = g.y + Math.min(0, gooeyLag(trailTop.get(), g.y));
+    const right = g.x + g.width + Math.max(0, gooeyLag(trailRight.get(), g.x + g.width));
+    const bottom = g.y + g.height + Math.max(0, gooeyLag(trailBottom.get(), g.y + g.height));
+    const w = right - left;
+    const h = bottom - top;
+    const stretch = Math.max(w - g.width, h - g.height);
+    return {
+      width: w,
+      height: h,
+      borderRadius: Math.min(w / 2, h / 2, g.radius + stretch * 0.5),
+      transform: [{ translateX: left }, { translateY: top }],
     };
   });
   // Keep labels at their final screen position while the native clipping view
@@ -424,30 +438,13 @@ export function MorphingMenu({
         pointerEvents="none"
         style={[StyleSheet.absoluteFill, materialStyle]}
       >
-        {Platform.OS === "ios" && (
-          <BlurView
-            intensity={70}
-            tint={
-              dark ? "systemChromeMaterialDark" : "systemChromeMaterialLight"
-            }
-            style={blurRegion}
-          />
-        )}
-        <View
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              // Android menus use our solid themed surface. Translucent tint
-              // without a sampled backdrop lets transcript text bleed through.
-              backgroundColor:
-                Platform.OS === "ios"
-                  ? dark
-                    ? "#202020B8"
-                    : "#FFFFFFB8"
-                  : colors.surface,
-            },
-          ]}
-        />
+        {/* The kit's glass material (blur + tint on iOS; opaque `surface` on
+            Android and with Reduce Transparency / Increase Contrast, so
+            transcript text never bleeds through). A native GlassView cannot be
+            drawn through the morphing mask, so the menu uses the fill. */}
+        <View style={blurRegion}>
+          <GlassFill intensity={70} />
+        </View>
       </Animated.View>
       {sourceIcon && <Animated.View
         pointerEvents="none"
@@ -548,6 +545,27 @@ export function MorphingMenu({
           pointerEvents="box-none"
           style={[StyleSheet.absoluteFill, anchorStyle]}
         >
+          {lifted != null && (
+            <Animated.View
+              pointerEvents="none"
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              style={[
+                {
+                  position: "absolute",
+                  left: origin.x,
+                  top: origin.y,
+                  width: origin.width,
+                  height: origin.height,
+                  borderRadius: originRadius ?? 0,
+                  overflow: "hidden",
+                },
+                scrimStyle,
+              ]}
+            >
+              {lifted}
+            </Animated.View>
+          )}
           <Animated.View
             pointerEvents="none"
             style={[StyleSheet.absoluteFill, materialStyle, outlineStyle]}
@@ -561,8 +579,11 @@ export function MorphingMenu({
                   boxShadow: "0 8px 36px #00000025",
                   borderWidth: 0.5,
                   borderColor: colors.line,
+                  // Opaque material (Android, Reduce Transparency): the tail is
+                  // the same surface, so it reads as the liquid itself.
+                  backgroundColor: glass.mode === "solid" ? colors.surface : undefined,
                 },
-                shape,
+                gooShape,
               ]}
             />
           </Animated.View>

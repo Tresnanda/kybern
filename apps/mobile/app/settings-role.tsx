@@ -1,6 +1,6 @@
 // The computer's default model for one kind of Coordinator work: an agent, a
 // model and an effort, or the Coordinator's own (Settings › Delegation).
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import {
   COORDINATOR_ROLES,
@@ -19,6 +19,7 @@ import { ProviderMark } from "../src/ui/ProviderMark";
 import { SearchField } from "../src/ui/Search";
 import { View } from "react-native";
 import { space } from "../src/ui/theme";
+import { SheetChrome, SheetTitle } from "../src/ui/glass/PageChrome";
 
 export default function SettingsRoleScreen() {
   const { role } = useLocalSearchParams<{ role?: string }>();
@@ -43,8 +44,9 @@ export default function SettingsRoleScreen() {
     void saveSettings({ ...settings, orchestration: withGlobalRoleDefault(settings.orchestration, known.role, value) });
   };
   return (
-    <Page grouped>
-      <Stack.Screen options={{ title: known ? `${known.label} model` : "Model" }} />
+    <Page>
+      <SheetChrome title={known ? `${known.label} model` : "Model"} doneLabel="Close model choice" />
+      <SheetTitle title={known ? `${known.label} model` : "Model"} />
       <ErrorBanner error={error} />
       {!known || !settings ? (
         <Empty title="Not available" detail="Close this and open Settings › Delegation again." />

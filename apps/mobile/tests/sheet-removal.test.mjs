@@ -22,7 +22,8 @@ const stack = {
   ],
 };
 // What the sheet's navigation.dispatch sends for router.back(): its own source, no target.
-const replay = (action) => router.getStateForAction(stack, { source: "sheet", ...action }, options);
+// expo-router 58's router returns { state, affectedRouteKey, browserHistory }.
+const replay = (action) => router.getStateForAction(stack, { source: "sheet", ...action }, options).state;
 
 test("a bare back replayed after a push pops the pushed thread (the bug)", () => {
   const next = replay({ type: "GO_BACK" });
@@ -40,7 +41,7 @@ test("a bound back with nothing pushed closes the sheet as before", () => {
     { ...stack, index: 1, routes: stack.routes.slice(0, 2) },
     { source: "sheet", ...boundRemoval({ type: "GO_BACK" }, "sheet", "stack") },
     options,
-  );
+  ).state;
   assert.deepEqual(closed.routes.map((r) => r.key), ["parent"]);
 });
 
