@@ -217,9 +217,9 @@ more than ~6 actions, or grouped actions, are sheets, not menus.
 
 `showToast(text, action?)` from anywhere (host mounted in `_layout.tsx`), or
 `<Toast text action onDismiss bottom>` for screen-owned state (tasks, notes).
-`raised` surface, hairline, shadow, radius 20, one action in `accent`. Swipe it
-down or sideways (flicks count) to dismiss. Pass `bottom` when a bottom bar or
-the iOS 26 bottom search bar is present so it sits above them.
+A floating glass capsule (`GlassSurface`) with ink text and one action as a
+`well` pill. Pass `bottom` when a bottom bar or the iOS 26 bottom search bar is
+present so it sits above them.
 
 ### Empty states
 
@@ -240,15 +240,35 @@ The phone never installs, signs in or updates on a computer: a fix there is a se
 then check again.”) and the button checks again. Pass the `action` as a verb phrase (“load the changes”) and say when work is safe with
 `note`. Test text that decides behaviour with `rawErrorMessage`, never with `errorText`.
 
+### Glass kit (`src/ui/glass/`)
+
+Floating chrome in the Liquid Glass style: no bars, glass circles and pills over
+content that scrolls underneath. Screens never style glass themselves.
+
+| Piece | Use |
+|---|---|
+| `GlassSurface` | The material. iOS 26: native Liquid Glass (`expo-glass-effect`); older iOS: chrome blur + tint; Android: opaque `surface` + soft shadow. Reduce Transparency / Increase Contrast: solid with a 1 pt `line` edge. `clip` for cards with content. |
+| `GlassGroup` | Sibling surfaces that merge and split as they move (iOS 26). |
+| `GlassCircleButton` | 44 pt icon circle, label required. `glass` (floating), `well` (inside a glass card), `prominent` (Send), `negative` (Stop). |
+| `GlassButtonGroup` | Several icon buttons on one capsule (Home's Tasks · Notes · Settings). |
+| `GlassPill` | Title pill, chips; `well` inside a glass card (the model pill). `DonePill` closes sheets. |
+| `FloatingHeader` | Left / centre / right slots over content, safe-area aware, with its top edge; reports its height. |
+| `ProgressiveEdge` | Blur + fade where content meets chrome (no blur on Android); hides text between floating pills. |
+
+Rules: one glass layer per floating surface, never glass on glass (controls in
+the composer card use the `well` fill). Don't fade a glass surface toward 0 on
+iOS 26; scale or move it. Liquid Glass answers touches itself (`interactive`);
+the fallbacks scale to 0.96.
+
 ### ChromeBar (`ChromeBar.tsx`)
 
 For custom floating chrome (the thread screen). Wrap the screen in
 `ChromeProvider`; render `<ChromeBar edge="top" scrollY={…}>` and
 `<ChromeBar edge="bottom">`; read `useChromeInsets()` for the list's content
 insets. The bar pads the safe area, measures itself and publishes its height.
-iOS: system chrome blur + `chrome` tint (opaque with Reduce Transparency).
-Android: `background` (or `tone="grouped"`). The top material fades in over the
-first 8 pt of scroll.
+The material is the glass kit's `ProgressiveEdge`: progressive blur and a fade
+into `background` on iOS, the fade alone on Android and with Reduce
+Transparency. The top material fades in over the first 8 pt of scroll.
 
 **Edge rule** (iOS 26's scroll edge effect): the material hugs the screen edge
 and the bar, never a fixed or percentage height.
