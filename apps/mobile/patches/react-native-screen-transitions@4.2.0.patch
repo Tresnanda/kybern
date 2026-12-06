@@ -1,0 +1,32 @@
+diff --git a/lib/module/adapters/with-screen-transitions/lifecycle/use-native-close-transition-intent.js b/lib/module/adapters/with-screen-transitions/lifecycle/use-native-close-transition-intent.js
+index 8e0e12fb3ba0418c10dfc8ce47a28bfec9dc65a9..f689f962c8b44ffb0984eab4a05146cb41aa753f 100644
+--- a/lib/module/adapters/with-screen-transitions/lifecycle/use-native-close-transition-intent.js
++++ b/lib/module/adapters/with-screen-transitions/lifecycle/use-native-close-transition-intent.js
+@@ -35,6 +35,11 @@ export function useNativeCloseTransitionIntent(current) {
+     if (isCloseActionReplay(event.data.action)) {
+       return;
+     }
++    // A replace swaps the route in place: there is nothing to close, and
++    // playing one would slide the page out before its replacement arrives.
++    if (event.data.action?.type === "REPLACE") {
++      return;
++    }
+     const state = current.navigation.getState();
+     const routeIndex = state.routes.findIndex(route => route.key === routeKey);
+     const action = event.data.action;
+diff --git a/src/adapters/with-screen-transitions/lifecycle/use-native-close-transition-intent.ts b/src/adapters/with-screen-transitions/lifecycle/use-native-close-transition-intent.ts
+index b1341dabb01f316ac37b214e4ddcfd9be06ecb40..1bc3fe90d0632d760fee9848e553bf537332a32c 100644
+--- a/src/adapters/with-screen-transitions/lifecycle/use-native-close-transition-intent.ts
++++ b/src/adapters/with-screen-transitions/lifecycle/use-native-close-transition-intent.ts
+@@ -47,6 +47,11 @@ export function useNativeCloseTransitionIntent(current: BaseDescriptor): {
+ 		if (isCloseActionReplay(event.data.action)) {
+ 			return;
+ 		}
++		// A replace swaps the route in place: there is nothing to close, and
++		// playing one would slide the page out before its replacement arrives.
++		if (event.data.action?.type === "REPLACE") {
++			return;
++		}
+ 
+ 		const state = current.navigation.getState();
+ 		const routeIndex = state.routes.findIndex(
