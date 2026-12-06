@@ -22,7 +22,7 @@ export function MachineChip({
   layout = "chip",
 }: {
   target: MachineTarget;
-  /** `row`: a quiet full-width row above Home's composer (glyph, name, ⌃⌄). */
+  /** `row`: a small chip in the row above Home's composer (glyph, name, ⌃⌄ on a `raised` capsule). */
   layout?: "chip" | "row";
 }) {
   const { colors } = useTheme();
@@ -40,9 +40,10 @@ export function MachineChip({
   return (
     <MenuButton
       label={`Run on ${chosen.name}. Choose a machine`}
-      radius={layout === "row" ? radius.sm : radius.full}
+      radius={radius.full}
+      hitSlop={layout === "row" ? { top: 6, bottom: 6 } : undefined}
       // The machine gives way before the project: its glyph still says which machine it is.
-      style={layout === "row" ? { alignSelf: "flex-start", maxWidth: "100%" } : { flexShrink: 4, minWidth: 0 }}
+      style={layout === "row" ? undefined : { flexShrink: 4, minWidth: 0 }}
       items={rows.map((row) => ({
         title: row.title,
         subtitle: row.subtitle,
@@ -57,14 +58,12 @@ export function MachineChip({
       }))}
     >
       {layout === "row" ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44, minWidth: 0 }}>
-          <View style={{ width: 20, alignItems: "center" }}>
-            <MachineGlyph glyph={machineGlyph({ machineId: chosen.machineId, name: chosen.name })} size={17} />
-          </View>
-          <T variant="subhead" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 32, borderRadius: 16, paddingHorizontal: 12, backgroundColor: colors.raised }}>
+          <MachineGlyph glyph={machineGlyph({ machineId: chosen.machineId, name: chosen.name })} size={14} />
+          <T variant="footnote" tone="secondary" numberOfLines={1} style={{ maxWidth: 160 }}>
             {shortMachineName(chosen.name)}
           </T>
-          <Icon name="chevron.up.chevron.down" size={11} color={colors.muted} />
+          <Icon name="chevron.up.chevron.down" size={9} color={colors.muted} />
         </View>
       ) : (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36, paddingHorizontal: space.sm, minWidth: 0 }}>

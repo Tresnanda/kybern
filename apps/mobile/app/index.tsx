@@ -2,8 +2,8 @@ import { isThreadCached, prefetchThreads, threadHasActivity } from "../src/state
 import { markThreadTap } from "../src/state/devTiming";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { ScrollView, View } from "react-native";
+import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
 import Animated, {
   FadeIn,
   ReduceMotion,
@@ -119,31 +119,26 @@ function HomeHeader({ scrollY, onHeight }: { scrollY: SharedValue<number>; onHei
 }
 
 /**
- * One quiet choice above the composer (machine, project, workspace, branch):
- * icon, value, ⌃⌄. The row is the target (44 pt), not a chip.
+ * One small chip in the row above the composer (machine, project, workspace,
+ * branch): glyph, value, ⌃⌄ on a `raised` capsule. 32 pt to the eye, a 44 pt
+ * target; it opens the existing picker.
  */
-function ChoiceRow({ icon, label, value, onPress }: { icon: IconName; label: string; value: string; onPress: () => void }) {
+function ChoiceChip({ icon, label, value, onPress }: { icon: IconName; label: string; value: string; onPress: () => void }) {
   const { colors } = useTheme();
   return (
-    <Tap
-      label={label}
-      onPress={onPress}
-      feedback="highlight"
-      style={[styles.line, { gap: 10, minHeight: 44, alignSelf: "flex-start", maxWidth: "100%" }]}
-    >
-      <View style={{ width: 20, alignItems: "center" }}>
-        <Icon name={icon} size={17} color={colors.secondary} />
-      </View>
-      <T variant="subhead" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
+    <Tap label={label} onPress={onPress} hitSlop={{ top: 6, bottom: 6 }} style={[styles.line, chipStyle, { backgroundColor: colors.raised }]}>
+      <Icon name={icon} size={14} color={colors.secondary} />
+      <T variant="footnote" tone="secondary" numberOfLines={1} style={{ maxWidth: 180 }}>
         {value}
       </T>
-      <Icon name="chevron.up.chevron.down" size={11} color={colors.muted} />
+      <Icon name="chevron.up.chevron.down" size={9} color={colors.muted} />
     </Tap>
   );
 }
+const chipStyle = { height: 32, borderRadius: 16, paddingHorizontal: 12, gap: 6 } as const;
 
 /** Where Home's scroll area dissolves into the dock. */
-const BOTTOM_EDGE = 24;
+const BOTTOM_EDGE = 32;
 
 export default function Home() {
   const app = useApp();
@@ -158,6 +153,9 @@ export default function Home() {
     scrollY.set(event.contentOffset.y);
   });
   const keyboardOffset = useComposerKeyboardOffset();
+  // While typing, the hero keeps only its question: the column is short, and a
+  // clipped greeting ("buildi…" cut mid-word) reads as broken.
+  const typing = useKeyboardState((state) => state.isVisible);
   const sendMotion = useSendTransition();
   const [focused, setFocused] = useState(true);
   useFocusEffect(
@@ -212,8 +210,8 @@ export default function Home() {
   useEffect(() => {
     if (focused) prefetchThreads(recent);
   }, [recent, focused]);
-  // With threads to pick up, the greeting tightens so the first of them shows
-  // above the dock at rest on a standard iPhone instead of only its heading.
+  // With threads to pick up, they replace the suggestions under the greeting,
+  // which tightens so the heading and its rows show above the dock at rest.
   const pickUp = reachable && recent.length > 0;
   const active = lists.threads.filter((t) =>
     threadHasActivity(t, lists.activity),
@@ -351,123 +349,130 @@ export default function Home() {
             entering={FadeIn.duration(280).reduceMotion(ReduceMotion.System)}
             style={{ flex: 1, justifyContent: "center", paddingBottom: pickUp ? 4 : 16 }}
           >
-            <View style={{ marginBottom: pickUp ? 16 : 24 }}>
-              <Brand size={pickUp ? 44 : 52} />
-            </View>
-            <T variant="display">What are we{`\n`}building?</T>
-            <T tone="secondary" style={{ marginTop: pickUp ? 12 : 18, maxWidth: 300 }}>
-              {reachable
-                ? "Choose a project and start a conversation."
-                : app.activeId
-                  ? `${activeEnvironment()?.name ?? "Your computer"} is offline. Your threads are safe; Kybern reconnects when it's back.`
-                  : "Work with your coding agents from anywhere."}
-            </T>
-            {reachable && <SpaceLine />}
-            {!reachable ? (
-              <View style={{ marginTop: 30, alignSelf: "flex-start" }}>
-                <Button
-                  onPress={() =>
-                    app.activeId
-                      ? router.push("/settings")
-                      : router.push("/connect")
-                  }
-                  icon="arrow.right"
-                >
-                  {app.activeId ? "Check connection" : "Connect your computer"}
-                </Button>
-              </View>
-            ) : (
-              <View style={{ marginTop: pickUp ? 18 : 28, alignItems: "flex-start", gap: 2 }}>
-                {(
-                  [
-                    {
-                      icon: "hammer",
-                      title: "Build something new",
-                      prompt: "Help me build ",
-                    },
-                    {
-                      icon: "viewfinder",
-                      title: "Explore this project",
-                      prompt:
-                        "Explore this project and explain how it is organized.",
-                    },
-                    {
-                      icon: "arrow.triangle.branch",
-                      title: "Review recent changes",
-                      prompt:
-                        "Review the recent changes in this project. Look for bugs and improvements.",
-                    },
-                  ] as const
-                ).map((item) => (
-                  <Tap
-                    key={item.title}
-                    label={item.title}
-                    onPress={() => setPrompt(item.prompt)}
-                    style={[styles.line, { paddingVertical: 4, gap: 13 }]}
-                  >
-                    <Icon name={item.icon} size={18} color={colors.secondary} />
-                    <T variant="label" tone="secondary">
-                      {item.title}
-                    </T>
-                    <Icon name="arrow.up.left" size={11} color={colors.muted} />
-                  </Tap>
-                ))}
+            {!typing && (
+              <View style={{ marginBottom: pickUp ? 16 : 24 }}>
+                <Brand size={pickUp ? 44 : 52} />
               </View>
             )}
-          </Animated.View>
-        )}
-        {!outgoing && pickUp && (
-          <View style={{ paddingTop: 8, gap: 4 }}>
-            <View style={styles.spread}>
-              <T variant="caption" tone="muted">
-                Pick up a thread
+            <T variant="display">What are we{`\n`}building?</T>
+            {!typing && (
+              <>
+              <T tone="secondary" style={{ marginTop: pickUp ? 12 : 18, maxWidth: 300 }}>
+                {reachable
+                  ? "Choose a project and start a conversation."
+                  : app.activeId
+                    ? `${activeEnvironment()?.name ?? "Your computer"} is offline. Your threads are safe; Kybern reconnects when it's back.`
+                    : "Work with your coding agents from anywhere."}
               </T>
-              <Tap
-                label="View all threads"
-                onPress={() => router.push("/library")}
-              >
-                <T variant="caption" tone="secondary">
-                  View all
-                </T>
-              </Tap>
-            </View>
-            {recent.map((t) => {
-              const working = threadHasActivity(t, lists.activity);
-              const waiting = t.status === "awaiting-approval";
-              const home = lists.machineOfThread(t.id);
-              return (
-                <Tap
-                  key={t.id}
-                  label={[
-                    t.title || "Untitled thread",
-                    waiting ? "Needs you" : working ? "Working" : "",
-                    home?.showGlyph ? `On ${home.name}` : "",
-                    home?.offline ? "Offline" : "",
-                  ]
-                    .filter(Boolean)
-                    .join(", ")}
-                  onPress={() => open(t)}
-                  style={[styles.spread, { paddingVertical: 4 }, home?.offline ? { opacity: 0.55 } : null]}
-                >
-                  <T variant="label" numberOfLines={1} style={{ flex: 1 }}>
-                    {t.title || "Untitled thread"}
-                  </T>
-                  {home?.showGlyph ? <MachineGlyph glyph={home.glyph} size={14} /> : null}
-                  <Icon
-                    name={
-                      waiting
-                        ? "exclamationmark.circle"
-                        : working
-                          ? "circle.dotted"
-                          : "arrow.up.right"
+              {reachable && <SpaceLine />}
+              {!reachable ? (
+                <View style={{ marginTop: 30, alignSelf: "flex-start" }}>
+                  <Button
+                    onPress={() =>
+                      app.activeId
+                        ? router.push("/settings")
+                        : router.push("/connect")
                     }
-                    size={14}
-                    color={waiting ? colors.accent : colors.secondary}
-                  />
-                </Tap>
-              );
-            })}
-          </View>
+                    icon="arrow.right"
+                  >
+                    {app.activeId ? "Check connection" : "Connect your computer"}
+                  </Button>
+                </View>
+              ) : pickUp ? (
+                // Threads to pick up take the suggestions' place, so the heading
+                // always arrives with its rows above the dock at rest.
+                <View style={{ marginTop: 28, gap: 4 }}>
+                  <View style={styles.spread}>
+                    <T variant="caption" tone="muted">
+                      Pick up a thread
+                    </T>
+                    <Tap
+                      label="View all threads"
+                      onPress={() => router.push("/library")}
+                    >
+                      <T variant="caption" tone="secondary">
+                        View all
+                      </T>
+                    </Tap>
+                  </View>
+                  {recent.map((t) => {
+                    const working = threadHasActivity(t, lists.activity);
+                    const waiting = t.status === "awaiting-approval";
+                    const home = lists.machineOfThread(t.id);
+                    return (
+                      <Tap
+                        key={t.id}
+                        label={[
+                          t.title || "Untitled thread",
+                          waiting ? "Needs you" : working ? "Working" : "",
+                          home?.showGlyph ? `On ${home.name}` : "",
+                          home?.offline ? "Offline" : "",
+                        ]
+                          .filter(Boolean)
+                          .join(", ")}
+                        onPress={() => open(t)}
+                        style={[styles.spread, { paddingVertical: 4 }, home?.offline ? { opacity: 0.55 } : null]}
+                      >
+                        <T variant="label" numberOfLines={1} style={{ flex: 1 }}>
+                          {t.title || "Untitled thread"}
+                        </T>
+                        {home?.showGlyph ? <MachineGlyph glyph={home.glyph} size={14} /> : null}
+                        <Icon
+                          name={
+                            waiting
+                              ? "exclamationmark.circle"
+                              : working
+                                ? "circle.dotted"
+                                : "arrow.up.right"
+                          }
+                          size={14}
+                          color={waiting ? colors.accent : colors.secondary}
+                        />
+                      </Tap>
+                    );
+                  })}
+                </View>
+              ) : (
+                <View style={{ marginTop: 28, alignItems: "flex-start", gap: 2 }}>
+                  {(
+                    [
+                      {
+                        icon: "hammer",
+                        title: "Build something new",
+                        prompt: "Help me build ",
+                      },
+                      {
+                        icon: "viewfinder",
+                        title: "Explore this project",
+                        prompt:
+                          "Explore this project and explain how it is organized.",
+                      },
+                      {
+                        icon: "arrow.triangle.branch",
+                        title: "Review recent changes",
+                        prompt:
+                          "Review the recent changes in this project. Look for bugs and improvements.",
+                      },
+                    ] as const
+                  ).map((item) => (
+                    <Tap
+                      key={item.title}
+                      label={item.title}
+                      onPress={() => setPrompt(item.prompt)}
+                      style={[styles.line, { paddingVertical: 4, gap: 13 }]}
+                    >
+                      <Icon name={item.icon} size={18} color={colors.secondary} />
+                      <T variant="label" tone="secondary">
+                        {item.title}
+                      </T>
+                      <Icon name="arrow.up.left" size={11} color={colors.muted} />
+                    </Tap>
+                  ))}
+                </View>
+              )}
+              </>
+            )}
+          </Animated.View>
         )}
       </Animated.ScrollView>
       {/* Content dissolves into the dock instead of being cut where the
@@ -475,23 +480,30 @@ export default function Home() {
       <ProgressiveEdge edge="bottom" height={BOTTOM_EDGE} />
       </View>
       <HomeHeader scrollY={scrollY} onHeight={setHeaderHeight} />
-      {/* The dock: where the new thread runs, as quiet rows directly above the
-          composer, riding the keyboard with the whole column. */}
-      <View>
+      {/* The dock: where the new thread runs, as one row of small chips
+          directly above the composer card (scrolling sideways when they don't
+          fit), riding the keyboard with the whole column. */}
+      <View style={{ paddingTop: 8 }}>
       <View
         style={{
           width: "100%",
           maxWidth: 760,
           alignSelf: "center",
-          paddingHorizontal: 24,
+          paddingEnd: active > 0 || app.approvals.length > 0 ? 20 : 0,
           flexDirection: "row",
-          alignItems: "flex-end",
-          gap: 12,
+          alignItems: "center",
+          gap: 4,
         }}
       >
-        <View style={{ flex: 1, minWidth: 0 }}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          style={{ flex: 1, flexGrow: 1 }}
+          contentContainerStyle={{ paddingHorizontal: 16, gap: 8, alignItems: "center", minHeight: 44 }}
+        >
           {reachable ? <MachineChip target={target} layout="row" /> : null}
-          <ChoiceRow
+          <ChoiceChip
             icon="folder"
             label={project ? `Change project, ${project.name}` : reachable ? "Choose a project" : "Connect your computer"}
             value={project?.name ?? (reachable ? "Choose a project" : "No computer connected")}
@@ -499,14 +511,14 @@ export default function Home() {
           />
           {reachable && supportsWorktree(project) && (
             <>
-              <ChoiceRow
+              <ChoiceChip
                 icon={draft.worktree ? "doc.on.doc" : "laptopcomputer"}
                 label={`Thread setup, ${workspaceLabel}`}
                 value={workspaceLabel}
                 onPress={() => router.push("/configure")}
               />
               {!isGroupProject(project!) && (
-                <ChoiceRow
+                <ChoiceChip
                   icon="arrow.triangle.branch"
                   label={`Base branch, ${draft.baseBranch || "current branch"}`}
                   value={draft.baseBranch || "Current branch"}
@@ -515,7 +527,7 @@ export default function Home() {
               )}
             </>
           )}
-        </View>
+        </ScrollView>
         {(active > 0 || app.approvals.length > 0) && (
           <Tap
             label="View agent activity"
