@@ -10,11 +10,11 @@ import {
   Button,
   ErrorBanner,
   Field,
-  IconButton,
   Page,
   T,
   Tap,
 } from "../src/ui/primitives";
+import { DonePill } from "../src/ui/glass";
 
 /** Pairing has no machine yet and no retry loop: an unreachable address is the address, not a computer that is away. */
 function pairingProblem(e: unknown): ProblemModel {
@@ -82,11 +82,7 @@ export default function Connect() {
       <Stack.Screen
         options={{
           headerRight: () => (
-            <IconButton
-              name="xmark"
-              label="Close connection setup"
-              onPress={() => router.back()}
-            />
+            <DonePill label="Close connection setup" onPress={() => router.back()} />
           ),
         }}
       />

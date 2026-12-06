@@ -6,10 +6,11 @@ import { findModel, modelChoices } from "../../../packages/kybern-client/src/mod
 import { saveProjectCoordinator } from "../src/features/ProjectCoordinator";
 import type { CoordinatorRole, ProviderKind, RoleDefault } from "../src/state/protocol";
 import { errorText, useApp } from "../src/state/runtime";
-import { ErrorBanner, Field, Group, Icon, IconButton, Page, T, Tap, styles } from "../src/ui/primitives";
+import { ErrorBanner, Field, Group, Icon, Page, T, Tap, styles } from "../src/ui/primitives";
 import { ProviderMark } from "../src/ui/ProviderMark";
 import { useTheme } from "../src/ui/theme";
 import { useLists } from "../src/state/useLists";
+import { DonePill } from "../src/ui/glass";
 
 /** The model a project's Coordinator delegates one kind of work to: an agent, a model, an effort, or the default. */
 export default function CoordinatorModelScreen() {
@@ -52,7 +53,7 @@ export default function CoordinatorModelScreen() {
       <Stack.Screen
         options={{
           title: known ? `${known.label} model` : "Model",
-          headerRight: () => <IconButton name="xmark" label="Close" onPress={() => router.back()} />,
+          headerRight: () => <DonePill label="Close" onPress={() => router.back()} />,
         }}
       />
       <Page>

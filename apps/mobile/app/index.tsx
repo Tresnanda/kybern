@@ -2,11 +2,17 @@ import { isThreadCached, prefetchThreads, threadHasActivity } from "../src/state
 import { markThreadTap } from "../src/state/devTiming";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
+import Animated, {
+  FadeIn,
+  ReduceMotion,
+  useAnimatedScrollHandler,
+  useSharedValue,
+  type SharedValue,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Composer } from "../src/features/Composer";
+import { Composer, ComposerBottomSpace } from "../src/features/Composer";
 import { MachineTitle } from "../src/features/MachineFilter";
 import { MachineChip } from "../src/features/MachineChip";
 import { MachineGlyph } from "../src/features/MachineGlyph";
@@ -29,7 +35,8 @@ import { isSubagentThread } from "../../../packages/kybern-client/src/subagents"
 import { useLayout } from "../src/state/layout";
 import { MenuButton } from "../src/ui/ActionMenu";
 import { Brand } from "../src/ui/Brand";
-import { Button, Icon, IconButton, T, Tap, styles } from "../src/ui/primitives";
+import { Button, Icon, T, Tap, styles, type IconName } from "../src/ui/primitives";
+import { FloatingHeader, GlassButtonGroup, GlassCircleButton, HEADER_ROW } from "../src/ui/glass";
 import { useTheme } from "../src/ui/theme";
 import { useSendTransition } from "../src/components/liquid/SendTransition";
 import { DRAFT_SEND_THREAD, outgoingBlock } from "../src/state/sendTransition";
@@ -74,69 +81,63 @@ function SpaceLine() {
 }
 
 /**
- * Home's header. Phone: Threads, the wordmark (the machine filter with two or more machines), Tasks, Notes and
- * Settings. Wide layout: the sidebar carries all that, so only a way back to it when it is collapsed. A separate
- * piece so its chrome can change without touching the screen.
+ * Home's header, floating glass chrome. Phone: a Threads circle, the wordmark
+ * (the machine filter with two or more machines), and Tasks · Notes · Settings
+ * on one glass capsule. Wide layout: the sidebar carries all that, so only a
+ * way back to it when it is collapsed.
  */
-function HomeHeader() {
+function HomeHeader({ scrollY, onHeight }: { scrollY: SharedValue<number>; onHeight: (height: number) => void }) {
   const { regular, sidebarOpen, toggleSidebar } = useLayout();
-  const insets = useSafeAreaInsets();
   return regular ? (
-    // The sidebar already carries the brand, threads, and settings, so the
-    // split-view home is a clean canvas — just a way back to the rail when
-    // it is collapsed.
-    <View
-      style={{
-        paddingTop: insets.top + 8,
-        paddingHorizontal: 12,
-        paddingBottom: 4,
-        minHeight: 40,
-        flexDirection: "row",
-      }}
-    >
-      {!sidebarOpen && (
-        <IconButton
-          name="sidebar.left"
-          label="Show sidebar"
-          onPress={toggleSidebar}
-        />
-      )}
-    </View>
+    <FloatingHeader
+      scrollY={scrollY}
+      onHeight={onHeight}
+      left={
+        !sidebarOpen ? (
+          <GlassCircleButton name="sidebar.left" label="Show sidebar" onPress={toggleSidebar} />
+        ) : null
+      }
+    />
   ) : (
-    <View
-      style={{
-        paddingTop: insets.top + 8,
-        paddingHorizontal: 18,
-        paddingBottom: 8,
-        ...styles.spread,
-      }}
+    <FloatingHeader
+      scrollY={scrollY}
+      onHeight={onHeight}
+      left={<GlassCircleButton name="sidebar.left" label="Open threads" onPress={() => router.push("/library")} />}
+      center={<MachineTitle />}
+      right={
+        <GlassButtonGroup
+          items={[
+            { name: "checklist", label: "Open tasks", onPress: () => router.push("/todo") },
+            { name: "doc.text", label: "Open notes", onPress: () => router.push("/notes") },
+            { name: "gearshape", label: "Open settings", onPress: () => router.push("/settings") },
+          ]}
+        />
+      }
+    />
+  );
+}
+
+/**
+ * One quiet choice above the composer (machine, project, workspace, branch):
+ * icon, value, ⌃⌄. The row is the target (44 pt), not a chip.
+ */
+function ChoiceRow({ icon, label, value, onPress }: { icon: IconName; label: string; value: string; onPress: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <Tap
+      label={label}
+      onPress={onPress}
+      feedback="highlight"
+      style={[styles.line, { gap: 10, minHeight: 44, alignSelf: "flex-start", maxWidth: "100%" }]}
     >
-      <View style={{ flex: 1, alignItems: "flex-start" }}>
-        <IconButton
-          name="sidebar.left"
-          label="Open threads"
-          onPress={() => router.push("/library")}
-        />
+      <View style={{ width: 20, alignItems: "center" }}>
+        <Icon name={icon} size={17} color={colors.secondary} />
       </View>
-      <MachineTitle />
-      <View style={[styles.line, { flex: 1, justifyContent: "flex-end", gap: 0 }]}>
-        <IconButton
-          name="checklist"
-          label="Open tasks"
-          onPress={() => router.push("/todo")}
-        />
-        <IconButton
-          name="doc.text"
-          label="Open notes"
-          onPress={() => router.push("/notes")}
-        />
-        <IconButton
-          name="gearshape"
-          label="Open settings"
-          onPress={() => router.push("/settings")}
-        />
-      </View>
-    </View>
+      <T variant="subhead" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
+        {value}
+      </T>
+      <Icon name="chevron.up.chevron.down" size={11} color={colors.muted} />
+    </Tap>
   );
 }
 
@@ -147,6 +148,11 @@ export default function Home() {
   const { colors } = useTheme();
   const { regular, sidebarOpen, toggleSidebar } = useLayout();
   const insets = useSafeAreaInsets();
+  const [headerHeight, setHeaderHeight] = useState(insets.top + HEADER_ROW);
+  const scrollY = useSharedValue(0);
+  const onScroll = useAnimatedScrollHandler((event) => {
+    scrollY.set(event.contentOffset.y);
+  });
   const sendMotion = useSendTransition();
   const [focused, setFocused] = useState(true);
   useFocusEffect(
@@ -303,14 +309,16 @@ export default function Home() {
       behavior="padding"
       style={{ flex: 1, backgroundColor: colors.background }}
     >
-      <HomeHeader />
-      <ScrollView
+      <Animated.ScrollView
+        onScroll={onScroll}
+        scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
+        scrollIndicatorInsets={{ top: headerHeight }}
         contentContainerStyle={{
           flexGrow: 1,
           paddingHorizontal: 28,
-          paddingTop: 24,
+          paddingTop: headerHeight + 24,
           paddingBottom: 20,
           width: "100%",
           maxWidth: 760,
@@ -445,55 +453,45 @@ export default function Home() {
             })}
           </View>
         )}
-      </ScrollView>
+      </Animated.ScrollView>
+      <HomeHeader scrollY={scrollY} onHeight={setHeaderHeight} />
+      {/* Where the new thread runs, as quiet rows directly above the composer. */}
       <View
         style={{
           width: "100%",
           maxWidth: 760,
           alignSelf: "center",
-          paddingHorizontal: 20,
-          ...styles.spread,
+          paddingHorizontal: 24,
+          flexDirection: "row",
+          alignItems: "flex-end",
+          gap: 12,
         }}
       >
-        <View style={[styles.line, { gap: 16, flexShrink: 1 }]}>
-          <Tap
-            label={project ? `Change project, ${project.name}` : "Add a project"}
-            onPress={() =>
-              router.push(reachable ? "/project-picker" : "/connect")
-            }
-            style={[styles.line, { gap: 7, flexShrink: 1 }]}
-          >
-            <Icon name="folder" size={15} color={colors.secondary} />
-            <T variant="caption" tone="secondary" numberOfLines={1}>
-              {project?.name ??
-                (reachable ? "Choose a project" : "No computer connected")}
-            </T>
-            {project && (
-              <Icon name="chevron.down" size={9} color={colors.muted} />
-            )}
-          </Tap>
-          {reachable ? <MachineChip target={target} /> : null}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          {reachable ? <MachineChip target={target} layout="row" /> : null}
+          <ChoiceRow
+            icon="folder"
+            label={project ? `Change project, ${project.name}` : reachable ? "Choose a project" : "Connect your computer"}
+            value={project?.name ?? (reachable ? "Choose a project" : "No computer connected")}
+            onPress={() => router.push(reachable ? "/project-picker" : "/connect")}
+          />
           {reachable && supportsWorktree(project) && (
-            <Tap
-              label={`Thread setup, ${workspaceLabel}`}
-              onPress={() => router.push("/configure")}
-              style={[styles.line, { gap: 7 }]}
-            >
-              <Icon
-                name="arrow.triangle.branch"
-                size={15}
-                color={colors.secondary}
+            <>
+              <ChoiceRow
+                icon={draft.worktree ? "doc.on.doc" : "laptopcomputer"}
+                label={`Thread setup, ${workspaceLabel}`}
+                value={workspaceLabel}
+                onPress={() => router.push("/configure")}
               />
-              {/* Beside the machine chip the row has no room for three labels: setup keeps its icon. */}
-              {!target.show && (
-                <>
-                  <T variant="caption" tone="secondary" numberOfLines={1}>
-                    {workspaceLabel}
-                  </T>
-                  <Icon name="chevron.down" size={9} color={colors.muted} />
-                </>
+              {!isGroupProject(project!) && (
+                <ChoiceRow
+                  icon="arrow.triangle.branch"
+                  label={`Base branch, ${draft.baseBranch || "current branch"}`}
+                  value={draft.baseBranch || "Current branch"}
+                  onPress={() => router.push("/configure")}
+                />
               )}
-            </Tap>
+            </>
           )}
         </View>
         {(active > 0 || app.approvals.length > 0) && (
@@ -515,7 +513,7 @@ export default function Home() {
         prompt={prompt}
         onPromptConsumed={() => setPrompt("")}
       />
-      <View style={{ height: Math.max(insets.bottom, 12) }} />
+      <ComposerBottomSpace />
     </KeyboardAvoidingView>
   );
 }

@@ -4,8 +4,9 @@ import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProjectSpace } from "../src/features/ProjectSpace";
 import { useLists } from "../src/state/useLists";
-import { Empty, IconButton } from "../src/ui/primitives";
+import { Empty } from "../src/ui/primitives";
 import { useTheme } from "../src/ui/theme";
+import { DonePill } from "../src/ui/glass";
 
 /** The Coordinator's Project sheet: brief, setup, memory, Coordinator settings and the brief switch. */
 export default function ProjectSpaceScreen() {
@@ -20,7 +21,7 @@ export default function ProjectSpaceScreen() {
       <Stack.Screen
         options={{
           title: project?.name ?? "Project",
-          headerRight: () => <IconButton name="xmark" label="Close project" onPress={() => router.back()} />,
+          headerRight: () => <DonePill label="Close project" onPress={() => router.back()} />,
         }}
       />
       <ScrollView

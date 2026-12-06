@@ -17,7 +17,14 @@ import { useMachineView } from "../state/runtime";
 import { machineMenuRows } from "../state/threadMachineModel";
 import { MachineGlyph } from "./MachineGlyph";
 
-export function MachineChip({ target }: { target: MachineTarget }) {
+export function MachineChip({
+  target,
+  layout = "chip",
+}: {
+  target: MachineTarget;
+  /** `row`: a quiet full-width row above Home's composer (glyph, name, ⌃⌄). */
+  layout?: "chip" | "row";
+}) {
   const { colors } = useTheme();
   const view = useMachineView();
   const chosen = target.chosen;
@@ -33,9 +40,9 @@ export function MachineChip({ target }: { target: MachineTarget }) {
   return (
     <MenuButton
       label={`Run on ${chosen.name}. Choose a machine`}
-      radius={radius.full}
+      radius={layout === "row" ? radius.sm : radius.full}
       // The machine gives way before the project: its glyph still says which machine it is.
-      style={{ flexShrink: 4, minWidth: 0 }}
+      style={layout === "row" ? { alignSelf: "flex-start", maxWidth: "100%" } : { flexShrink: 4, minWidth: 0 }}
       items={rows.map((row) => ({
         title: row.title,
         subtitle: row.subtitle,
@@ -49,13 +56,25 @@ export function MachineChip({ target }: { target: MachineTarget }) {
         },
       }))}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36, paddingHorizontal: space.sm, minWidth: 0 }}>
-        <MachineGlyph glyph={machineGlyph({ machineId: chosen.machineId, name: chosen.name })} size={16} />
-        <T variant="footnote" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
-          {shortMachineName(chosen.name)}
-        </T>
-        <Icon name="chevron.down" size={9} color={colors.muted} />
-      </View>
+      {layout === "row" ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44, minWidth: 0 }}>
+          <View style={{ width: 20, alignItems: "center" }}>
+            <MachineGlyph glyph={machineGlyph({ machineId: chosen.machineId, name: chosen.name })} size={17} />
+          </View>
+          <T variant="subhead" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
+            {shortMachineName(chosen.name)}
+          </T>
+          <Icon name="chevron.up.chevron.down" size={11} color={colors.muted} />
+        </View>
+      ) : (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36, paddingHorizontal: space.sm, minWidth: 0 }}>
+          <MachineGlyph glyph={machineGlyph({ machineId: chosen.machineId, name: chosen.name })} size={16} />
+          <T variant="footnote" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
+            {shortMachineName(chosen.name)}
+          </T>
+          <Icon name="chevron.down" size={9} color={colors.muted} />
+        </View>
+      )}
     </MenuButton>
   );
 }

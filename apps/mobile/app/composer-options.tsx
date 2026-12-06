@@ -5,7 +5,8 @@ import { useTheme } from "../src/ui/theme";
 import { ComposerOptions } from "../src/features/ComposerControls";
 import { errorText, loadThread, useApp, useThread, useThreadLive } from "../src/state/runtime";
 import { useLayout } from "../src/state/layout";
-import { ErrorBanner, IconButton, Page, T, Tap } from "../src/ui/primitives";
+import { ErrorBanner, Page, T, Tap } from "../src/ui/primitives";
+import { DonePill } from "../src/ui/glass";
 
 export default function ComposerOptionsScreen() {
   const { threadId, section: requested } = useLocalSearchParams<{
@@ -50,11 +51,7 @@ export default function ComposerOptionsScreen() {
           headerTransparent: false,
           headerStyle: { backgroundColor: colors.background },
           headerRight: () => (
-            <IconButton
-              name="xmark"
-              label="Close composer options"
-              onPress={() => router.back()}
-            />
+            <DonePill label="Close composer options" onPress={() => router.back()} />
           ),
         }}
       />
