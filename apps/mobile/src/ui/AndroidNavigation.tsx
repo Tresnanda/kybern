@@ -28,6 +28,7 @@ import {
 } from "../components/liquid/MorphingSurface";
 import { IconButton, T, Tap } from "./primitives";
 import { DonePill } from "./glass/GlassPill";
+import { ProgressiveEdge, SHEET_EDGE } from "./glass/ProgressiveEdge";
 import { haptics } from "./haptics";
 import { useTheme } from "./theme";
 import { RECOIL, project, withMomentum } from "../components/liquid/motion";
@@ -174,6 +175,7 @@ const SETTLE = { duration: 400, dampingRatio: 1, reduceMotion: ReduceMotion.Syst
 const ENERGY = 300;
 
 export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
+  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const focused = useRouteFocused(props);
   const [open, setOpen] = useState(true);
@@ -269,6 +271,9 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
   const background = (
     StyleSheet.flatten(props.options.headerStyle as StyleProp<ViewStyle>) as ViewStyle | undefined
   )?.backgroundColor as string | undefined;
+  const hasHeader = !(props.options.title === "" && !props.options.headerRight);
+  // The grabber (16) and the header row (52) until they measure themselves.
+  const [chromeHeight, setChromeHeight] = useState(hasHeader ? 68 : 16);
   return (
     // A closing sheet takes no more touches, so a second tap can't fire a row
     // (or Done) again while it slides away. The route itself still covers the
@@ -309,17 +314,34 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
             background={background}
             style={{ flex: 1 }}
           >
+            {/* The content runs under the header and starts below it at rest; scrolled, it dissolves into the
+                sheet's colour under the Done pill instead of being cut by the header's edge. */}
+            <View style={{ flex: 1, paddingTop: Math.max(0, chromeHeight - (hasHeader ? SHEET_EDGE : 0)) }}>
+              <SheetExpand.Provider value={expandToFull}>{children}</SheetExpand.Provider>
+            </View>
+            {hasHeader && (
+              <ProgressiveEdge
+                edge="top"
+                height={chromeHeight}
+                solid={chromeHeight - SHEET_EDGE}
+                color={background ?? colors.surface}
+                blur={false}
+              />
+            )}
             <GestureDetector gesture={gesture}>
-              <View collapsable={false}>
+              <View
+                collapsable={false}
+                onLayout={(event) => setChromeHeight(Math.round(event.nativeEvent.layout.height))}
+                style={{ position: "absolute", top: 0, left: 0, right: 0 }}
+              >
                 <SheetHandle
                   expanded={expanded}
                   onToggle={compactHeight < 1 ? () => setExpanded((value) => !value) : undefined}
                 />
                 {/* A sheet with an empty title and no trailing control draws no header: the grabber alone (the model sheet). */}
-                {props.options.title === "" && !props.options.headerRight ? null : <AndroidHeader {...props} sheet />}
+                {hasHeader ? <AndroidHeader {...props} sheet /> : null}
               </View>
             </GestureDetector>
-            <SheetExpand.Provider value={expandToFull}>{children}</SheetExpand.Provider>
           </MorphingSurface>
         </View>
       </View>

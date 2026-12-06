@@ -22,6 +22,7 @@ import { ThreadNotes } from "./ThreadNotes";
 import { Empty, Icon, IconButton, styles, T, Tap } from "../ui/primitives";
 import type { IconName } from "../ui/icons";
 import { useTheme } from "../ui/theme";
+import { ProgressiveEdge } from "../ui/glass";
 
 const TABS: { key: InspectorTab; label: string; icon: IconName }[] = [
   { key: "changes", label: "Changes", icon: "arrow.triangle.branch" },
@@ -228,6 +229,11 @@ function Inspector({ threadId }: { threadId: string }) {
             </View>
           );
         })}
+        {/* The scrolling panes dissolve under the tab strip instead of being cut at its edge
+            (their 16 pt padding keeps the fade empty at rest). */}
+        {(inspectorTab === "changes" || inspectorTab === "notes" || inspectorTab === "tasks") && (
+          <ProgressiveEdge edge="top" height={16} blur={false} style={{ zIndex: 2 }} />
+        )}
       </View>
     </View>
   );

@@ -29,6 +29,13 @@ import { useGlass } from "./useGlass";
 // the band ends. Stops are fractions of the ramp.
 const RAMP = { alpha: ["FF", "FF", "D9", "8C", "40", "14", "00"], stops: [0.2, 0.45, 0.7, 0.88] } as const;
 
+/**
+ * How far an Android sheet's content runs up under its header (grabber + Done
+ * pill), dissolving there when scrolled. `SheetTitle` starts this much lower,
+ * so at rest the title sits where it always did, clear of the edge.
+ */
+export const SHEET_EDGE = 16;
+
 export function ProgressiveEdge({
   edge,
   height,
@@ -36,6 +43,7 @@ export function ProgressiveEdge({
   scrollY,
   reveal = 8,
   tone = "background",
+  color: colorOverride,
   blur = true,
   style,
 }: {
@@ -49,6 +57,8 @@ export function ProgressiveEdge({
   reveal?: number;
   /** The page colour the content fades into. */
   tone?: keyof Pick<Colors, "background" | "grouped" | "surface">;
+  /** A surface colour outside the tones (an Android sheet drawn in its page's colour). `#RRGGBB`. */
+  color?: string;
   /** Off behind a glass card (the composer): the card is the one glass layer there, the edge only fades. */
   blur?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -61,7 +71,7 @@ export function ProgressiveEdge({
   const shown = useAnimatedStyle(() => ({
     opacity: scrollY ? interpolate(scrollY.get(), [0, reveal], [0, 1], "clamp") : 1,
   }));
-  const color = colors[tone].slice(0, 7);
+  const color = (colorOverride ?? colors[tone]).slice(0, 7);
   const h = hold / total;
   // Locations run from the screen edge inward; the gradient's direction flips per edge.
   const blurred = blur && glass.mode !== "solid";

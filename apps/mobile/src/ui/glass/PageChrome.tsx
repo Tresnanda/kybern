@@ -73,6 +73,7 @@ import { FloatingHeader, HEADER_ROW } from "./FloatingHeader";
 import { GlassCircleButton } from "./GlassCircleButton";
 import { DonePill } from "./GlassPill";
 import { GLASS_HIDDEN } from "./mode";
+import { SHEET_EDGE } from "./ProgressiveEdge";
 
 /** Space between the chrome and the first content (the large title or the page). */
 const GAP = { large: 4, inline: 16 } as const;
@@ -471,10 +472,19 @@ export function SheetChrome({
   );
 }
 
-/** The sheet's title: a `title` heading first in the content, on both platforms. */
+/**
+ * The sheet's title: a `title` heading first in the content, on both platforms.
+ * On Android the content runs `SHEET_EDGE` up under the sheet's header, so the
+ * title starts that much lower and rests clear of the fade.
+ */
 export function SheetTitle({ title, style }: { title: string; style?: StyleProp<TextStyle> }) {
   return (
-    <T variant="title" accessibilityRole="header" numberOfLines={2} style={[{ marginBottom: 16 }, style]}>
+    <T
+      variant="title"
+      accessibilityRole="header"
+      numberOfLines={2}
+      style={[{ marginTop: Platform.OS === "android" ? SHEET_EDGE : 0, marginBottom: 16 }, style]}
+    >
       {title}
     </T>
   );

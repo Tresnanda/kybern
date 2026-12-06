@@ -215,7 +215,12 @@ velocity into the close (momentum); where the release would come to rest decides
 (`project`, about a third of the sheet's height: inertia); a release with energy
 settles back with `RECOIL`, one without on a critically damped spring; a flick
 up expands with a light haptic; the liquid-gooey outline lags on entry and drag.
-The header sits on that same surface: no second colour, no divider. A sheet on a grouped page sets `headerStyle: { backgroundColor:
+The header sits on that same surface: no second colour, no divider. It floats
+over the content: the content runs `SHEET_EDGE` (16 pt) up under it and, when
+scrolled, dissolves into the sheet's colour (`ProgressiveEdge`, fade only) under
+the grabber and Done pill instead of being cut by a line. `SheetTitle` starts
+16 pt lower on Android, so at rest the title sits clear of that fade; content
+without a `SheetTitle` needs at least 16 pt of top padding. A sheet on a grouped page sets `headerStyle: { backgroundColor:
 colors.grouped }`; the Android sheet reads it as its surface colour. Lists of
 more than ~6 actions, or grouped actions, are sheets, not menus.
 
