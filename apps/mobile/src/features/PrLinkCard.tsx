@@ -1,6 +1,6 @@
 // A pull request the turn created or pushed to (`pull_request_linked`, #297 §6), in the desktop card's visual language
-// (`apps/gpuix/src/transcript/PrCard.tsx`): a state tile (the glyph on its state's tint), the title and number, one line of
-// facts (state, the checks as a short segmented bar, the review, the diff size) and the `head → base` branches. A tap
+// (`apps/gpuix/src/transcript/PrCard.tsx`) and the sheet's chip: the title and number, one line of
+// facts (the state chip, the checks as a short segmented bar, the review, the diff size) and the `⑂ head › base` branches. A tap
 // opens the pull request sheet (`app/pr-sheet.tsx`); the ↗ opens GitHub; a long-press offers Copy link and Open on
 // GitHub. The pull request comes from `prLinkStore` (the project that owns the repository, on its machine), shared with
 // the sheet. On iOS the card is glass; on Android it keeps its opaque surface.
@@ -48,12 +48,11 @@ export function prLinkMenu(url: string): MenuItem[] {
 }
 
 /**
- * The state's glyph on its own tint, like the desktop card's tile. When the state changes while it is shown (a merge),
- * the new state grows in from 0.86 on a critically damped spring as it cross-fades with the old one: the one
- * flourish. Reduce Motion: the cross-fade alone.
+ * When the state changes while it is shown (a merge), the new state grows in from 0.86 on a critically damped spring
+ * as it cross-fades with the old one: the one flourish. Reduce Motion: the cross-fade alone. `ghost` is the state
+ * fading out; draw it over the new one with `leave`.
  */
-export function StateTile({ kind, size = 32 }: { kind: PrStateKind | null; size?: number }) {
-  const { colors } = useTheme();
+function useStateMorph(kind: PrStateKind | null) {
   const reduced = useReducedMotion();
   const previous = useRef(kind);
   const [ghost, setGhost] = useState<PrStateKind | null>(null);
@@ -73,6 +72,15 @@ export function StateTile({ kind, size = 32 }: { kind: PrStateKind | null; size?
   }, [kind, reduced, fade, scale]);
   const grow = useAnimatedStyle(() => ({ opacity: 1 - fade.get(), transform: [{ scale: scale.get() }] }));
   const leave = useAnimatedStyle(() => ({ opacity: fade.get() }));
+  return { ghost, grow, leave };
+}
+
+const stateIcon = (state: PrStateKind | null) => (state === "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull");
+
+/** The state's glyph on its own tint, like the desktop card's tile, with the merge morph. */
+export function StateTile({ kind, size = 32 }: { kind: PrStateKind | null; size?: number }) {
+  const { colors } = useTheme();
+  const { ghost, grow, leave } = useStateMorph(kind);
   const box = {
     width: size,
     height: size,
@@ -87,7 +95,7 @@ export function StateTile({ kind, size = 32 }: { kind: PrStateKind | null; size?
     return (
       <>
         <View style={[StyleSheet.absoluteFill, { backgroundColor: color, opacity: state ? 0.14 : 0.08 }]} />
-        <Icon name={state === "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull"} size={Math.round(size * 0.53)} color={color} />
+        <Icon name={stateIcon(state)} size={Math.round(size * 0.53)} color={color} />
       </>
     );
   };
@@ -96,6 +104,39 @@ export function StateTile({ kind, size = 32 }: { kind: PrStateKind | null; size?
       <Animated.View style={[box, grow]}>{face(kind)}</Animated.View>
       {ghost ? (
         <Animated.View pointerEvents="none" style={[box, StyleSheet.absoluteFill, leave]}>
+          {face(ghost)}
+        </Animated.View>
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * The state as a tinted capsule: glyph and word in the state's colour ("Open", "Draft", "Merged"), a ⌄ when it opens
+ * a menu. `compact` is the card's 22 pt chip; the sheet and page use 30 pt. It carries the merge morph.
+ */
+export function StateChip({ kind, chevron = false, compact = false }: { kind: PrStateKind | null; chevron?: boolean; compact?: boolean }) {
+  const { colors } = useTheme();
+  const { ghost, grow, leave } = useStateMorph(kind);
+  const height = compact ? 22 : 30;
+  const face = (state: PrStateKind | null) => {
+    const color = state ? prStateColor(state, colors) : colors.muted;
+    return (
+      <View style={{ height, borderRadius: height / 2, flexDirection: "row", alignItems: "center", gap: compact ? 4 : 5, paddingHorizontal: compact ? 8 : 11, overflow: "hidden" }}>
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: color, opacity: state ? 0.13 : 0.08 }]} />
+        <Icon name={stateIcon(state)} size={compact ? 12 : 15} color={color} />
+        <T variant={compact ? "caption" : "label"} numberOfLines={1} style={{ color, fontWeight: "600" }}>
+          {state ? PR_STATE_WORDS[state] : "Pull request"}
+        </T>
+        {chevron ? <Icon name="chevron.down" size={compact ? 10 : 12} color={color} /> : null}
+      </View>
+    );
+  };
+  return (
+    <View style={{ alignSelf: "flex-start" }}>
+      <Animated.View style={grow}>{face(kind)}</Animated.View>
+      {ghost ? (
+        <Animated.View pointerEvents="none" style={[{ position: "absolute", left: 0, top: 0 }, leave]}>
           {face(ghost)}
         </Animated.View>
       ) : null}
@@ -149,15 +190,28 @@ export function Review({ decision }: { decision: string | undefined }) {
   );
 }
 
-/** `⑂ head → base`, quiet, truncated in the middle; the first thing to give way. */
+/** `⑂ head › base` as the sheet's Branch row writes it: the head gives way in the middle, the base stays whole. */
+export function BranchPair({ head, base, variant = "caption", tone = "muted" }: { head: string; base: string; variant?: "caption" | "subhead"; tone?: "muted" | "ink" }) {
+  const { colors } = useTheme();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0, flexShrink: 1 }}>
+      <T variant={variant} tone={tone} numberOfLines={1} ellipsizeMode="middle" style={{ flexShrink: 1 }}>
+        {head}
+      </T>
+      <Icon name="chevron.right" size={variant === "caption" ? 9 : 11} color={colors.muted} />
+      <T variant={variant} tone={tone} numberOfLines={1}>
+        {base}
+      </T>
+    </View>
+  );
+}
+
 function Branches({ head, base }: { head: string; base: string }) {
   const { colors } = useTheme();
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs + 1, minWidth: 0 }}>
       <Icon name="arrow.triangle.branch" size={12} color={colors.muted} />
-      <T variant="code" tone="muted" numberOfLines={1} ellipsizeMode="middle" style={{ flexShrink: 1 }}>
-        {`${head} → ${base}`}
-      </T>
+      <BranchPair head={head} base={base} />
     </View>
   );
 }
@@ -206,12 +260,11 @@ export const PrLinkCard = memo(function PrLinkCard({ link, threadId }: { link: P
                 alignItems: "center",
                 gap: space.sm + 2,
                 minHeight: 56,
-                paddingStart: space.sm + 2,
+                paddingStart: space.lg - 2,
                 paddingVertical: space.sm + 2,
               }}
             >
-              <StateTile kind={kind} />
-              <View style={{ flex: 1, gap: 3, minWidth: 0 }}>
+              <View style={{ flex: 1, gap: 6, minWidth: 0 }}>
                 <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.xs + 2 }}>
                   <T variant="label" style={{ flexShrink: 1 }} numberOfLines={2}>
                     {title}
@@ -220,9 +273,7 @@ export const PrLinkCard = memo(function PrLinkCard({ link, threadId }: { link: P
                 </View>
                 {pr && kind ? (
                   <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm + 2, overflow: "hidden" }}>
-                    <T variant="caption" style={{ color: prStateColor(kind, colors), fontWeight: "500" }}>
-                      {PR_STATE_WORDS[kind]}
-                    </T>
+                    <StateChip kind={kind} compact />
                     {open ? <Checks summary={pr.checks_summary} /> : null}
                     {open && !pr.is_draft ? <Review decision={pr.review_decision} /> : null}
                     {pr.additions != null && pr.deletions != null ? (
