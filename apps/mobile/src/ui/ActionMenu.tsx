@@ -271,6 +271,8 @@ export function ContextMenu({
   children: (bind: {
     onLongPress?: (event: GestureResponderEvent) => void;
     open: (event?: GestureResponderEvent) => void;
+    /** The menu is open: the row stays highlighted under it, as iOS keeps a cell selected. */
+    active: boolean;
   }) => ReactElement;
 }) {
   const anchor = useRef<View>(null);
@@ -289,6 +291,7 @@ export function ContextMenu({
       <View ref={anchor} collapsable={false} style={style}>
         {children({
           open,
+          active: menu.active,
           onLongPress: (event) => {
             haptics.menu();
             open(event);

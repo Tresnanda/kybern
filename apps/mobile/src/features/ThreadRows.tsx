@@ -76,7 +76,7 @@ function SidebarThreadRow({
       {relativeTime(thread.updated_at)}
     </T>
   );
-  const body = (onLongPress?: Parameters<Parameters<typeof ContextMenu>[0]["children"]>[0]["onLongPress"]) => (
+  const body = (onLongPress?: Parameters<Parameters<typeof ContextMenu>[0]["children"]>[0]["onLongPress"], active = false) => (
     <Tap
       label={label}
       selected={selected}
@@ -88,7 +88,7 @@ function SidebarThreadRow({
         paddingVertical: 9,
         borderRadius: 11,
         gap: 4,
-        backgroundColor: fill,
+        backgroundColor: active ? colors.raised : fill,
         ...(dimmed ? { opacity: 0.55 } : null),
       }}
     >
@@ -115,7 +115,7 @@ function SidebarThreadRow({
   if (!menu.length) return body();
   return (
     <ContextMenu items={menu} title={title} surface={fill} radius={11}>
-      {({ onLongPress }) => body(onLongPress)}
+      {({ onLongPress, active }) => body(onLongPress, active)}
     </ContextMenu>
   );
 }
@@ -154,7 +154,8 @@ function ListThreadRow({
   onPress: () => void;
 }) {
   const { colors } = useTheme();
-  const body = (onLongPress?: Parameters<Parameters<typeof ContextMenu>[0]["children"]>[0]["onLongPress"]) => (
+  // While its menu is open the row keeps the pressed highlight, as iOS keeps a cell selected under its menu.
+  const body = (onLongPress?: Parameters<Parameters<typeof ContextMenu>[0]["children"]>[0]["onLongPress"], active = false) => (
     <Tap
       label={label}
       selected={selected}
@@ -165,7 +166,7 @@ function ListThreadRow({
         borderTopWidth: first ? 0 : 0.5,
         borderColor: colors.line,
         gap: 8,
-        backgroundColor: colors.background,
+        backgroundColor: active ? colors.raised : colors.background,
         ...(dimmed ? { opacity: 0.55 } : null),
       }}
     >
@@ -197,7 +198,7 @@ function ListThreadRow({
   );
   const row = menu.length ? (
     <ContextMenu items={menu} title={title} surface={colors.background}>
-      {({ onLongPress }) => body(onLongPress)}
+      {({ onLongPress, active }) => body(onLongPress, active)}
     </ContextMenu>
   ) : (
     body()
