@@ -48,6 +48,8 @@ export function EffortSlider({
   index,
   labelFor,
   onChange,
+  onPreview,
+  isDefault = false,
   disabled,
 }: {
   /** The supported efforts, in order (`effortSteps`). */
@@ -56,6 +58,10 @@ export function EffortSlider({
   index: number;
   labelFor: (effort: string) => string;
   onChange: (effort: string) => void;
+  /** The detent under the finger while dragging (null when released), for a live label. */
+  onPreview?: (effort: string | null) => void;
+  /** The thumb shows the model's default, not a chosen effort: landing on it still commits. */
+  isDefault?: boolean;
   disabled?: boolean;
 }) {
   const { colors, dark } = useTheme();
@@ -76,10 +82,14 @@ export function EffortSlider({
   }, [index, count, span, x, last, dragging]);
 
   const commit = (next: number) => {
+    onPreview?.(null);
     const effort = steps[next];
-    if (effort !== undefined && next !== index) onChange(effort);
+    if (effort !== undefined && (next !== index || isDefault)) onChange(effort);
   };
-  const tick = () => haptics.select();
+  const tick = (step: number) => {
+    haptics.select();
+    onPreview?.(steps[step] ?? null);
+  };
 
   const pan = Gesture.Pan()
     .enabled(!disabled && count > 1)
@@ -101,13 +111,13 @@ export function EffortSlider({
       const step = nearestStep(next, count, span);
       if (step !== last.get()) {
         last.set(step);
-        scheduleOnRN(tick);
+        scheduleOnRN(tick, step);
       }
     })
     .onEnd((event) => {
       const target = projectedStep(x.get(), event.velocityX, count, span);
       x.set(withSpring(stepPosition(target, count, span), withMomentum(RECOIL, event.velocityX)));
-      if (target !== last.get()) scheduleOnRN(tick);
+      if (target !== last.get()) scheduleOnRN(tick, target);
       last.set(target);
       scheduleOnRN(commit, target);
     })
@@ -121,7 +131,7 @@ export function EffortSlider({
     .onEnd((event) => {
       const target = nearestStep(event.x - THUMB / 2, count, span);
       x.set(withSpring(stepPosition(target, count, span), SELECT));
-      if (target !== last.get()) scheduleOnRN(tick);
+      if (target !== last.get()) scheduleOnRN(tick, target);
       last.set(target);
       scheduleOnRN(commit, target);
     });
@@ -138,7 +148,7 @@ export function EffortSlider({
         accessible
         accessibilityRole="adjustable"
         accessibilityLabel="Reasoning effort"
-        accessibilityValue={{ text: current ? labelFor(current) : "Default" }}
+        accessibilityValue={{ text: isDefault || !current ? "Default" : labelFor(current) }}
         accessibilityState={{ disabled: !!disabled }}
         accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
         onAccessibilityAction={(event) => {

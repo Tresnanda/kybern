@@ -337,6 +337,8 @@ export function ModelSheet({
   }, [tiles, viewing, currentKey, firstKey]);
   const [query, setQuery] = useState("");
   useEffect(() => setQuery(""), [viewing]);
+  // The detent under the finger while the slider is dragged.
+  const [previewEffort, setPreviewEffort] = useState<string | null>(null);
 
   const tile = tiles.find((t) => t.key === viewing);
   const viewingCurrent = !!tile && tile.key === currentKey;
@@ -658,7 +660,7 @@ export function ModelSheet({
             <View style={{ flex: 1, alignItems: "center" }}>
               {effortShown ? (
                 <T variant="headline" tone="accent" accessibilityElementsHidden importantForAccessibility="no">
-                  {shown.isDefault ? "Default" : effortLabel(steps[shown.index]!)}
+                  {previewEffort ? effortLabel(previewEffort) : shown.isDefault ? "Default" : effortLabel(steps[shown.index]!)}
                 </T>
               ) : fastReason ? (
                 <T variant="footnote" tone="muted" numberOfLines={1}>
@@ -683,6 +685,8 @@ export function ModelSheet({
             <EffortSlider
               steps={steps}
               index={shown.index}
+              isDefault={shown.isDefault}
+              onPreview={setPreviewEffort}
               labelFor={effortLabel}
               disabled={busy}
               onChange={(effort) => onEffort!(effort)}
