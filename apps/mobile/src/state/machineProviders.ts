@@ -91,13 +91,17 @@ export function useProviders(machine: ProviderMachine | undefined): ProviderStat
  * on (`state/machineTarget.ts`). The model and agent pickers read this, never the paired computer's list alone.
  */
 export function useComposerProviders(thread?: Thread | null): ProviderStatus[] {
+  return useProviders(useComposerMachine(thread));
+}
+
+/** The machine a composer sends to, as `useProviders` takes it: undefined is the computer the phone is at. */
+export function useComposerMachine(thread?: Thread | null): ProviderMachine | undefined {
   const { projects } = useLists();
   const draft = useDraft();
   const project = thread ? undefined : projects.find((p) => p.id === draft.projectId);
   const target = useMachineTarget(project);
   const connection = useThreadConnection(thread?.id);
-  const machine: ProviderMachine | undefined = thread ? threadProviderMachine(connection) : providerMachine(target);
-  return useProviders(machine);
+  return thread ? threadProviderMachine(connection) : providerMachine(target);
 }
 
 /** The agents of the machine Settings shows (`machineChoice.ts`). */

@@ -243,11 +243,19 @@ Sheets are routes. Give the screen `sheetOptions({ detents })` in
 `app/_layout.tsx`. iOS: native `formSheet` with grabber and detents. Android:
 `AndroidSheet` — one opaque surface in the page's colour, top radius 28, `scrim`,
 and the iOS layout: a grabber (tap or TalkBack toggles the two heights), a
-centred 17 pt title and the glass Done pill. Drag to dismiss carries the release
-velocity into the close (momentum); where the release would come to rest decides
-(`project`, about a third of the sheet's height: inertia); a release with energy
-settles back with `RECOIL`, one without on a critically damped spring; a flick
-up expands with a light haptic; the liquid-gooey outline lags on entry and drag.
+centred 17 pt title and the glass Done pill. The sheet follows the finger: its
+height moves between the two detents (rubber-banding 48 pt past the full one),
+and below the smaller one it slides down toward dismissal. Where the release
+would come to rest picks the detent (`project`: inertia), so a short flick
+commits; past about a third of the smaller detent below it, it closes, with the
+release velocity carried into the close (momentum). A release with energy
+(over 300 pt/s) settles with `RECOIL` (0.8 damping, 400 ms) from the finger's
+speed, one without on a critically damped spring; reaching the full height
+gives a light haptic. The liquid-gooey outline lags on entry and drag. The
+grabber and header drag it; content lends that drag to its own header with
+`SheetDragArea`, and a list drags it from its top with `SheetScrollArea` (down
+toward the smaller detent or dismissal, up while the sheet can still grow; the
+list is held at its top meanwhile and scrolls again once the sheet is full).
 The header sits on that same surface: no second colour, no divider. It floats
 over the content: the content runs `SHEET_EDGE` (16 pt) up under it and, when
 scrolled, dissolves into the sheet's colour (`ProgressiveEdge`, fade only) under
@@ -539,10 +547,16 @@ header; VoiceOver closes it with the escape gesture or a Done it finds first.
  (●══●══◯──●──●)                                  EffortSlider, 26 pt thumb
 ```
 
-- Rail: Pinned, a short divider, then one 40 pt tile per agent account (an
-  agent with several accounts gets a tile each with an 18 pt initial badge in the
-  account's swatch). The selected tile has a 2 pt ink ring and a 3 × 20 bar on the
-  rail's edge that slides on `SELECT`. Tiles keep 44 pt targets through hitSlop. A tile only switches the list; choosing a
+- Rail: Pinned, a short divider, then one 40 pt tile per real account on the
+  machine the chat runs on (`modelSheetAccounts.ts`: that machine's
+  `providers.accounts.list`, signed-out logins left out unless current, one
+  tile per `<kind>:<email>`). An agent with several accounts badges each tile
+  with the account's initial (its name, else its email; never an id) on a 16 pt
+  disc in its swatch, cut out of the tile's bottom-end corner by a 2 pt ring in
+  the rail's colour and centred on the corner arc. The selected tile has a 2 pt
+  ink ring drawn inside its own edge (same radius as the tile), and a 3 × 20 bar
+  on the rail's edge, 5 pt clear of the tile, that slides on `SELECT`. The
+  title's caption names the account ("BeMe Claude", an email). Tiles keep 44 pt targets through hitSlop. A tile only switches the list; choosing a
   model commits the agent, account and model together. Unset-up agents are
   dimmed and say why when tapped; a locked target (a turn running, a subagent)
   is dimmed and its list says why.
