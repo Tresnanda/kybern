@@ -587,21 +587,21 @@ composer are glass.
 Good evening                                        largeTitle (40), the time of day
 Sunday, 6 December · 2 threads need you             footnote, secondary: the date and one count
 ┌──────────────────┐ ┌──────────────┐
-│ 3          ◎◎    │ │ 1        ◎   │              hero: 40 pt light numeral, harness logos
-│                  │ │ • Running    │              small: 28 pt light numerals
-│ • Needs you      │ └──────────────┘
-│ Fix the login    │ ┌──────────────┐
-│ redirect         │ │ 2            │
-└──────────────────┘ │ • To review  │
-                     └──────────────┘
+│ 🔔         ◎◎    │ │ ◐        ◎   │              22 pt status icon top-left, harness logos top-right
+│                  │ │ Running 1    │              small: the name, then its count in light
+│ 3                │ └──────────────┘
+│ Needs you        │ ┌──────────────┐              hero: 40 pt light numeral over its name
+│ Fix the login    │ │ ✓            │
+│ redirect         │ │ To review 2  │
+└──────────────────┘ └──────────────┘
 ┌────────────────────────────────────┐
-│ • Activity       2 agents · 1 process│              the live line, or "Idle"
-└────────────────────────────────────┘              GlassSurface tiles (opaque on Android), radius lg, 12 pt gaps
+│ ∿ Activity       2 agents · 1 process│              the live line, or "Idle"
+└────────────────────────────────────┘              GlassSurface tiles (opaque on Android), radius lg, 16 pt inside, 12 pt gaps
 Pick up a thread                          View all  the inbox's first three rows
 Projects                                   See all
 [📁 kybern     ] [📁 site      ] [📁 docs …      →      148 pt `card` blocks, scroll sideways
  • 2 running     • Idle          • 1 needs you
-( composer card with the context capsules )        pinned at the bottom
+( composer card with the context capsules )        floats over the page; content scrolls under it
 ```
 
 - Caption: the date through `Intl.DateTimeFormat` and one count: threads that
@@ -613,9 +613,16 @@ Projects                                   See all
   title in two lines, or "All clear". **Running** (an agent at work; count and
   logos) and **To review** (a finished turn not yet opened) stack beside it.
   **Activity** runs the full width: "2 agents · 1 process · 1 monitor" at work
-  in those threads, or "Idle". Dots: urgent, run, done (`taskColors`),
-  secondary for Activity; a zero stays in place in `muted` with a faint dot, so
-  nothing shifts. Tiles press to 0.97. Each opens Threads narrowed to it
+  in those threads, "1 thread working" when a turn runs with nothing else live,
+  or "Idle". Icons: a bell in the attention colour (`taskColors.urgent`), the
+  working glyph (`StatusGlyph`) in `accent`, a check in `positive`, a pulse in
+  `secondary`; at zero the icon goes `muted` and the count stays in place, so
+  nothing shifts.
+- One selector: Home and the Activity page both read `useSpaceLive()` (every
+  linked machine's merged lists, the active space's top-level threads) and
+  `activityRows`; the tile is summed from the rows the page lists, so it is
+  Idle exactly when the page is empty. A page row names what runs ("pnpm dev"),
+  its project and, for another machine, the machine. Tiles press to 0.97. Each opens Threads narrowed to it
   (`/library?show=needs`, a "Needs you only ⓧ" chip clears it); on the wide
   layout, whose sidebar is the inbox, its most urgent thread. Activity opens
   Activity. Spoken: "3 threads need you, Claude Code and Codex. Newest: Fix
@@ -627,6 +634,10 @@ Projects                                   See all
   action, opens the project page.
 - No task list: Tasks is one tap away in the header, and the caption names the
   count of tasks to do when no thread needs you.
+- The dock floats over the page as on the thread screen: the `ProgressiveEdge`
+  sits behind the composer card (solid at the screen edge, clear by the card's
+  middle, blur on iOS only), and the page's bottom inset is the dock's height
+  plus 16 so the last content scrolls clear.
 - Never paired: the September welcome and Connect your computer. Offline or
   reconnecting: the caption says so (with Check connection), and the rest
   shows the phone's copies.
@@ -634,18 +645,21 @@ Projects                                   See all
 ### Composer context line (`src/features/ComposerContext.tsx`)
 
 Home's composer says where a new thread runs as a row of small capsules at the
-top of the card, above the input: "(📁 demo ⌄) (💻 SatyaMas ⌄) (⑂ New worktree ·
-feature ⌄)". Three parts, each its own picker (`composerContextModel.ts`): the
+top of the card, above the input: "(📁 camera-app ⌄) (💻 MacBook ⌄) (⑂ Local ⌄)". Three parts, each its own picker (`composerContextModel.ts`): the
 project (ink 600, folder icon, the project picker sheet), the machine (laptop
 icon, `MachineChip layout="inline"`; only with two or more machines, since one
 machine needs no choice) and, for a git project, the workspace (branch icon; a
 menu: This checkout / New worktree, and a worktree's Base branch submenu).
 `ContextCapsule`: 28 pt, radius full, 10 pt sides, the `well` fill of the model
 pill, a 14 pt icon, a `caption` label (500, the project 600), a 9 pt ⌄; 6 pt
-apart; 44 pt targets through `CAPSULE_SLOP`. Long names truncate in the middle
-at 168 pt. The row never wraps: when the capsules overflow it scrolls sideways
-and its ends dissolve through a mask (works on glass). Agent activity ("3
-working") sits at its end. The model pill below names the model
+apart; 44 pt targets through `CAPSULE_SLOP`. All three fit a 360 pt phone at
+once: `CAPSULE_MAX` caps the project at 120 pt and the machine and workspace at
+96, and those two show short faces (`capsuleMachineName`: the device word,
+"Treshnandas-MacBook-Pro" → "MacBook", else the first word; "Local" /
+"Worktree"). Full names stay in the menus and spoken labels. The row never
+wraps: if it still overflows (large text) it scrolls sideways and its ends
+dissolve through a mask (works on glass). Nothing but pickers sits on it;
+agent activity lives on Home's Activity tile. The model pill below names the model
 (`pillModelName`: "Opus 5.5", the agent's default model, or "Default"), never
 the agent.
 
