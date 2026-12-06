@@ -614,8 +614,11 @@ impl Orchestrator {
         if app.is_empty() || app.chars().count() > 120 || reason.is_empty() || reason.chars().count() > 300 {
             bail!("app must be 1 to 120 characters and reason 1 to 300.");
         }
-        let (found_id, app_path) = locate_app(&app).await;
-        let bundle_id = raw.bundle_id.map(|id| id.trim().to_owned()).filter(|id| !id.is_empty()).or(found_id);
+        let given = raw.bundle_id.map(|id| id.trim().to_owned()).filter(|id| !id.is_empty());
+        // LaunchServices answers through osascript, up to five seconds per question: ask only for what the card
+        // needs (the id when the agent gave none, the location for a pane the app is dragged into).
+        let (found_id, app_path) = if given.is_some() && !pane.needs_app_added { (None, None) } else { locate_app(&app).await };
+        let bundle_id = given.or(found_id);
         let detects = match (pane.tcc, bundle_id.as_deref()) {
             (Some(service), Some(bundle)) => tcc_granted(service, bundle).await.is_some(),
             _ => false,

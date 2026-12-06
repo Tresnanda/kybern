@@ -157,6 +157,13 @@ fn running() -> std::sync::MutexGuard<'static, HashMap<u16, Listening>> {
     RUNNING.get_or_init(Default::default).lock().unwrap_or_else(|error| error.into_inner())
 }
 
+/// Whether a handoff listens on `port` here. Tests ask this registry rather than the socket: another
+/// test process can bind a port the moment this one lets go of it (macOS hands ephemeral ports out in order).
+#[cfg(test)]
+pub(crate) fn listening(port: u16) -> bool {
+    running().get(&port).is_some_and(|listening| !listening.done.is_cancelled())
+}
+
 /// Stop the handoff listening on `port`, if any, and wait until the port is free again.
 pub async fn release_port(port: u16) {
     let Some(previous) = running().remove(&port) else { return };
