@@ -566,13 +566,20 @@ export const TranscriptBlock = memo(function TranscriptBlock({
       );
     case "turn_end":
       return (
-        <View style={{ marginTop: 8, marginBottom: 26, gap: 6 }}>
+        // Sits close under the answer: the footer belongs to it (owner: too much air between them).
+        <View style={{ marginTop: -6, marginBottom: 22, gap: 6 }}>
           {block.error && <TurnProblemLine threadId={threadId} error={block.error} problem={block.problem} fallback={<TurnFailure error={block.error} threadId={threadId} />} />}
           <View style={styles.spread}>
             <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
               {turnFooter(block)}
             </T>
-            <Tap label="Rewind to before this turn" hitSlop={14} onPress={() => confirmRewind(threadId, block.turnId)}>
+            <Tap
+              label="Rewind to before this turn"
+              hitSlop={14}
+              // A 15 pt glyph in a 15 pt box: hitSlop keeps the 44 pt target without padding the row.
+              style={{ minHeight: 0, minWidth: 0 }}
+              onPress={() => confirmRewind(threadId, block.turnId)}
+            >
               <Icon name="clock.arrow.circlepath" size={15} color={colors.muted} />
             </Tap>
           </View>
