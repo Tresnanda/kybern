@@ -610,6 +610,13 @@ export async function uploadPath(path: string, threadId?: ThreadId, machineId?: 
   return uploadBytes(name, file.type || 'application/octet-stream', await file.arrayBuffer(), threadId, machineId)
 }
 
+/** An attachment uploaded again, to the machine a draft moved to (#432): a pasted image from its data URI, a file from its path. */
+export async function uploadAgain(attachment: { name: string; media_type: string; path: string }, threadId?: ThreadId, machineId?: MachineId): Promise<UploadedAsset> {
+  const pasted = /^data:[^,]*;base64,/.exec(attachment.path)
+  const bytes = pasted ? Buffer.from(attachment.path.slice(pasted[0].length), 'base64') : await Bun.file(attachment.path).arrayBuffer()
+  return uploadBytes(attachment.name, attachment.media_type, bytes, threadId, machineId)
+}
+
 /** Clipboard images use the same upload contract as files, without a temporary file. */
 export async function uploadBytes(name: string, mediaType: string, bytes: ArrayBuffer | Uint8Array, threadId?: ThreadId, machineId?: MachineId): Promise<UploadedAsset> {
   const response = await assetsOwner(threadId, machineId).fetch('/assets', {

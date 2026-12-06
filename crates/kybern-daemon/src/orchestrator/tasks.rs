@@ -1796,8 +1796,20 @@ mod tests {
                 ContentPart::Skill { name: "tdd".into(), path: "/skills/tdd/SKILL.md".into() },
             ],
         };
-        let attachment =
-            ContentPart::Attachment { asset_id: Uuid::now_v7(), name: "shot.png".into(), media_type: "image/png".into(), size: 12 };
+        // Uploaded to this machine, as a send needs (#432).
+        let asset_id = Uuid::now_v7();
+        let assets = &fixture.orchestrator.inner.paths.assets;
+        std::fs::create_dir_all(assets).unwrap();
+        std::fs::write(assets.join(asset_id.to_string()), b"\x89PNG\r\n\x1a\n1234").unwrap();
+        let info = methods::AssetInfo {
+            id: asset_id,
+            name: "shot.png".into(),
+            media_type: "image/png".into(),
+            size: 12,
+            created_at: chrono::Utc::now(),
+        };
+        fixture.store.asset_insert(&info).unwrap();
+        let attachment = ContentPart::Attachment { asset_id, name: "shot.png".into(), media_type: "image/png".into(), size: 12 };
         let with_attachment = UserMessage { parts: vec![ContentPart::Text { text: "See this".into() }, attachment] };
         let message = |message: &UserMessage| TaskItemsFollowupParams { id: task.id, text: None, message: Some(message.clone()) };
 

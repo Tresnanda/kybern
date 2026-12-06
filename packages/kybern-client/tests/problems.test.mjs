@@ -81,6 +81,13 @@ test("the daemon's title and hint are the fallback only where the client has no 
   assert.equal(describeProblem(gh, { action: "load pull requests" }).title, "Install GitHub CLI to load pull requests");
 });
 
+test("a send naming an upload the chat's machine lacks names the file, and the machine when it is another one", () => {
+  const missing = rpc(-32003, "clipboard.png didn't upload to this machine. Attach it again.", { problem: { kind: "not_found", subject: "attachment", title: "clipboard.png didn't upload", hint: "Attach it again." } });
+  const here = describeProblem(missing, { action: "send your message" });
+  assert.deepEqual([here.title, here.body], ["clipboard.png didn't upload", "Attach it again."]);
+  assert.equal(describeProblem(missing, { action: "send your message", machine: "fedora" }).title, "clipboard.png didn't upload to fedora");
+});
+
 test("a plain daemon sentence becomes the body; technical text never does", () => {
   assert.equal(describeProblem(rpc(-32004, "This note changed on another device. Choose which version to keep."), { action: "save the note" }).body, "This note changed on another device. Choose which version to keep.");
   assert.equal(plainSentence("The file changed on disk since you opened it"), "The file changed on disk since you opened it.");

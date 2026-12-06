@@ -42,6 +42,8 @@ export const SIGN_IN_HERE_ACTION = "sign_in_here"
 export const ANTIGRAVITY_LOGIN_SUBJECT = "antigravity_login"
 /** `Problem.subject` of a named Antigravity sign-in during which the computer's own `agy` login changed. */
 export const ANTIGRAVITY_SHARED_LOGIN_SUBJECT = "antigravity_shared_login"
+/** `Problem.subject` of a send naming an upload the chat's machine doesn't have; the daemon's title names the file. */
+export const ATTACHMENT_SUBJECT = "attachment"
 
 export interface ProblemViewAction {
   /** What the client does: `install_tool`, `sign_in`, `retry`, `open_machines`, `copy_detail`, `update`, … */
@@ -211,6 +213,8 @@ function copyFor(problem: Problem, message: string, context: ProblemContext): Co
     case "invalid_input":
       return { title: `Couldn't ${context.action}`, body: plain ?? "Kybern didn't accept that. Check what you entered, then try again.", secondary: copyDetail, retryable: false }
     case "not_found":
+      // "clipboard.png didn't upload to fedora": the draft's machine changed after the upload, or the upload failed.
+      if (subject === ATTACHMENT_SUBJECT) return { title: `${problem.title ?? "An attachment didn't upload"}${context.machine ? ` to ${context.machine}` : ""}`, body: plainSentence(problem.hint ?? "") ?? "Attach it again.", secondary: copyDetail, retryable: false }
       if (subject === "github_remote") return { title: "This project isn’t on GitHub", body: "Add a GitHub remote to this repository, then try again.", secondary: retry(), retryable: true }
       if (subject === "gh") return { title: "GitHub couldn’t find this", body: "Check that origin points at GitHub and that the signed-in account can see the repository, then try again.", secondary: retry(), retryable: true }
       return { title: `Couldn't ${context.action}`, body: notFoundBody(subject, plain), action: retry("Refresh"), retryable: false }

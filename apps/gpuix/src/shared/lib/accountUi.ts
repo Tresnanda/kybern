@@ -94,8 +94,9 @@ export function pickerTabs({
     const multi = own.length > 1
     const isCurrentKind = agent.kind === current.kind
     const currentInstance = current.instance || CLI_INSTANCE
-    // A current instance that is no longer listed (removed account) falls back to the CLI account.
-    const selectedInstance = own.some((a) => a.provider.instance === currentInstance) ? currentInstance : CLI_INSTANCE
+    // A current instance this machine doesn't list (a removed account, another machine's) marks no account: the send
+    // would not use the one a fallback showed (#431).
+    const listed = !own.length || own.some((a) => a.provider.instance === currentInstance)
     const entries = own.length
       ? own
       : [{ provider: { kind: agent.kind, instance: CLI_INSTANCE }, name: CLI_ACCOUNT_NAME, status: "unknown" } as Pick<AccountSummary, "provider" | "name" | "status"> & { color?: string }]
@@ -106,7 +107,7 @@ export function pickerTabs({
       // The CLI account is the machine's own login: on another machine, "signed out" there is worth saying.
       const signedOutThere = !!machineName && cli && hasSignIn(agent.kind) && (account.status === "signed_out" || account.status === "needs_sign_in")
       const needsSignIn = accountNeedsSignIn(account) || signedOutThere
-      const selected = !starredView && isCurrentKind && (!multi || instance === selectedInstance)
+      const selected = !starredView && isCurrentKind && listed && (!multi || instance === currentInstance)
       const base = multi ? `${agent.display_name} · ${name}` : agent.display_name
       const tooltip = !agent.available
         ? `${agent.display_name} isn’t installed`

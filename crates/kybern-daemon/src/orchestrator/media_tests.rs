@@ -123,3 +123,18 @@ async fn an_attached_document_reaches_the_agent_as_a_readable_file_and_stays_a_c
         .unwrap();
     assert_eq!(stored.parts[1], attachment);
 }
+
+#[tokio::test]
+async fn a_new_chat_naming_an_upload_another_machine_holds_is_refused_in_words_and_never_created() {
+    // #432: the image went to the machine the draft first named; the chat was then made here, which never had it.
+    let fixture = Fixture::new();
+    let thread_id = Uuid::now_v7();
+    let mut params = client_create(&fixture, thread_id, Some(Uuid::now_v7()), "what's wrong here?");
+    let attachment = ContentPart::Attachment { asset_id: Uuid::now_v7(), name: "clipboard.png".into(), media_type: "image/png".into(), size: 297_753 };
+    params.message.as_mut().unwrap().parts.push(attachment);
+    let error = fixture.orchestrator.create_thread(params).await.unwrap_err();
+    let problem = crate::problem::problem_from(&error);
+    assert_eq!((problem.kind, problem.subject.as_deref()), (kybern_protocol::rpc::ProblemKind::NotFound, Some("attachment")));
+    assert_eq!((problem.title.as_deref(), problem.hint.as_deref()), (Some("clipboard.png didn't upload"), Some("Attach it again.")));
+    assert!(fixture.store.thread_get(thread_id).unwrap().is_none(), "no empty chat is left behind");
+}

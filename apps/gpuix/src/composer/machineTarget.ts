@@ -11,6 +11,7 @@ import { machineHub, useMachines } from '../machines/index.ts'
 import { getFocusedPaneId, useApp, usePaneId } from '../state.ts'
 import { getData, loadMachineLists, patchDraft, useComposer, type RemoteLists } from './store.ts'
 import { groupPathsFromPlan, groupPathsKey, readGroupPaths } from './groupPaths.ts'
+import { draftAccountOn } from './draftAccount.ts'
 
 export interface MachineTarget {
   /** Show the picker chip: there is a real choice. */
@@ -102,10 +103,32 @@ export function loadGroupPaths(projectId: string, machineId: string, paneId: str
   return load
 }
 
-/** Pick (and so remember) the machine for a project's next chats. */
-export function chooseMachine(key: string, machineId: MachineId, paneId = getFocusedPaneId()) {
+/** The accounts the composer holds for a machine: the machine you are at's own, another's as last read from it. */
+function accountsOf(machineId: MachineId | undefined, paneId: string) {
+  const data = getData(paneId)
+  return !machineId || machineId === machineHub().localMachineId ? data.accounts : data.remote[machineId]?.accounts ?? []
+}
+
+/** Pick (and so remember) the machine for a project's next chats. `from` is the machine the chip showed until now. */
+export function chooseMachine(key: string, machineId: MachineId, paneId = getFocusedPaneId(), from?: MachineId) {
+  const draft = getData(paneId).draft
+  const previous = from ?? draft.machines?.[key]
   // A branch picked from one machine's list means nothing on another's.
-  patchDraft({ machines: { ...getData(paneId).draft.machines, [key]: machineId }, baseBranch: null }, paneId)
+  patchDraft({ machines: { ...draft.machines, [key]: machineId }, baseBranch: null }, paneId)
+  // Nor does an account id: the draft takes the same account there, else that machine's defaults (#431).
+  const provider = draft.provider
+  // No pick yet is the machine you are at (`resolveMachine`); the send re-picks the same machine, which changes nothing.
+  if (!provider || (previous ?? machineHub().localMachineId) === machineId) return
+  const source = accountsOf(previous, paneId)
+  const follow = () => {
+    const now = getData(paneId).draft
+    if (now.provider !== provider || now.machines?.[key] !== machineId) return true
+    const mapped = draftAccountOn(provider, source, accountsOf(machineId, paneId))
+    if (mapped) patchDraft({ provider: mapped }, paneId)
+    return !!mapped
+  }
+  // Another machine's accounts may still be on their way: map once they are read.
+  if (!follow() && machineId !== machineHub().localMachineId) void loadMachineLists(machineId).then(follow)
 }
 
 const NO_PROVIDERS: RemoteLists['providers'] = []
