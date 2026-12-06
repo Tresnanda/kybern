@@ -132,7 +132,8 @@ export function ProblemRow({ tone: name = 'danger', icon = 'alert', title, body,
   // takes the row radius (8) and, with 4 px above and below, the rhythm of a section divider.
   if (flush) return (
     <div role="alert" testId={testId} style={{ display: 'flex', flexDirection: 'row', alignItems: 'flex-start', gap: 8, minWidth: 0, width: '100%', marginTop: 4, marginBottom: 4, paddingLeft: 8, paddingRight: 8, paddingTop: 4, paddingBottom: 6, borderRadius: 8, backgroundColor: c.fill(t.problem.rowFill) }}>
-      <Icon source={glyphSource(icon)} size={16} color={c.glyph} style={{ marginTop: 3 }} />
+      {/* Centred on the title's 21 px line, as a row centres its icon: (21 − 16) / 2. */}
+      <Icon source={glyphSource(icon)} size={16} color={c.glyph} style={{ marginTop: 2.5 }} />
       <div style={{ ...column, flexGrow: 1, flexShrink: 1, gap: 2 }}>
         <Label color={t.text} size={14} lineHeight={21} weight={500}>{title}</Label>
         {body && <Label color={t.problem.help} size={13} lineHeight={18}>{body}</Label>}

@@ -4,8 +4,7 @@
 import { useEffect, useState, type ComponentType } from 'react'
 import { Label, useTheme } from '../../ui.tsx'
 import { toast, Toaster } from '../../shell/toasts.tsx'
-import { Edit02Icon } from '@hugeicons/core-free-icons'
-import { Icon, glyph } from '../../icons.tsx'
+import { Icon } from '../../icons.tsx'
 import { N } from '../../nav/glyphs.ts'
 import { ProblemRow, ProblemState, type ProblemProps } from '../Problem.tsx'
 
@@ -77,7 +76,7 @@ function ProblemPanels() {
   const panel = (testId: string, problem: ProblemProps) => <div testId={testId} style={frame}>
     <Label color={t.textSecondary} size={14} lineHeight={21} style={{ paddingLeft: 8 }}>Environment</Label>
     <ProblemRow {...problem} testId={`${testId}-problem`} />
-    <PanelRow icon={glyph(Edit02Icon)} label="Changes" />
+    <PanelRow icon={N.pencil} label="Changes" />
     <PanelRow icon={N.laptop} label="Local" />
     <PanelRow icon={N.layoutSidebar} label="Editor view" />
   </div>
