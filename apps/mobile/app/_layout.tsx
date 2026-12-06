@@ -308,6 +308,7 @@ function Navigation() {
           options={{ title: "Connectors and plugins" }}
         />
         <Stack.Screen name="artifact" options={{ title: "Artifact" }} />
+        <Stack.Screen name="visual" options={{ title: "Visual", presentation: "fullScreenModal" }} />
         <Stack.Screen name="scan-pairing" options={{ title: "Scan QR code" }} />
         <Stack.Screen
           name="project-picker"
