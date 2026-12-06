@@ -155,6 +155,8 @@ export function Tap({
   feedback,
   hitSlop,
   dimWhenDisabled = true,
+  pressScale = 0.96,
+  actions,
   static: isStatic = false,
 }: PropsWithChildren<{
   onPress?: (event: GestureResponderEvent) => void;
@@ -170,6 +172,10 @@ export function Tap({
   hitSlop?: number | { top?: number; bottom?: number; left?: number; right?: number };
   /** Off for glass: a translucent material must stay opaque, so the caller dims its content instead. */
   dimWhenDisabled?: boolean;
+  /** How far `feedback="scale"` shrinks: 0.96 for buttons, 0.97 for a card. */
+  pressScale?: number;
+  /** Extra screen-reader actions, for controls a reader can't reach inside this one (a card's ↗, its long-press items). */
+  actions?: readonly { name: string; label: string; onPress: () => void }[];
   /** @deprecated Use `feedback="highlight"`. */
   static?: boolean;
 }>) {
@@ -187,6 +193,8 @@ export function Tap({
       accessibilityLabel={label}
       accessibilityHint={hint}
       accessibilityState={{ disabled, selected, expanded }}
+      accessibilityActions={actions?.map(({ name, label }) => ({ name, label }))}
+      onAccessibilityAction={actions ? (event) => actions.find((a) => a.name === event.nativeEvent.actionName)?.onPress() : undefined}
       disabled={disabled}
       onPress={onPress}
       onLongPress={onLongPress}
@@ -218,7 +226,7 @@ export function Tap({
                   : 1,
             transform: [
               {
-                scale: mode === "scale" && pressed && !reduced ? 0.96 : 1,
+                scale: mode === "scale" && pressed && !reduced ? pressScale : 1,
               },
             ],
             transitionProperty: ["transform", "opacity"],
