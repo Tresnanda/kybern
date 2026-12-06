@@ -21,7 +21,7 @@ pnpm ios
 pnpm start --lan
 ```
 
-For Expo Go, install a version that supports SDK 57, then run `pnpm start:go --lan`
+For Expo Go, install a version that supports SDK 58, then run `pnpm start:go --lan`
 and scan its QR code. The normal `pnpm start` QR opens the Kybern development app.
 Expo Go does not list this app automatically; EAS registration does not publish it
 there. Config plugins and the Kybern URL scheme require a development build.
@@ -234,8 +234,8 @@ install the two pinned packages into a scratch folder, then run:
 XTERM_PACKAGES=/path/to/scratch node apps/mobile/scripts/build-terminal.mjs
 ```
 
-`plugins/withSceneLifecycle.js` supplies the UIScene lifecycle needed by the iOS 27
-SDK until Expo provides its own scene delegate. Native `ios/` and `android/`
+Expo SDK 58's template supplies the UIScene lifecycle the iOS 27 SDK requires
+(`SceneDelegate: ExpoAppSceneDelegate`). Native `ios/` and `android/`
 directories are generated and ignored.
 
 ## Verify

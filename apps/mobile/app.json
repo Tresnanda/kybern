@@ -2,6 +2,7 @@
   "expo": {
     "name": "Kybern",
     "slug": "kybern-mobile",
+    "platforms": ["ios", "android"],
     "version": "0.1.2",
     "runtimeVersion": {
       "policy": "fingerprint"
@@ -38,7 +39,6 @@
     "plugins": [
       "expo-router",
       "expo-secure-store",
-      "./plugins/withSceneLifecycle",
       "./plugins/withAndroidLocalNetworking",
       "./plugins/withAndroidNightIcon",
       [
@@ -63,7 +63,9 @@
           "microphonePermission": false
         }
       ],
-      "expo-sqlite"
+      "expo-sqlite",
+      "expo-font",
+      "expo-status-bar"
     ],
     "experiments": {
       "typedRoutes": true

@@ -19,7 +19,7 @@ export function fileStorage(name = "kybern-list-cache.json"): ListCacheStorage {
       try {
         const target = file();
         if (!target.exists) target.create();
-        target.write(text);
+        target.writeSync(text);
       } catch {
         // The next change writes again.
       }
