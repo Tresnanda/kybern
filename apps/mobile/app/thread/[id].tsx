@@ -4,8 +4,8 @@ import { canSteer } from "../../../../packages/kybern-client/src/steering";
 import { isChildThread, isSubagentThread, subagentThreadPhase } from "../../../../packages/kybern-client/src/subagents";
 import { ChatFileContext } from "../../src/state/chatFileContext";
 import { QueuedPrompts } from "../../src/features/QueuedPrompts";
-import { BlurTargetView } from "expo-blur";
-import { ProgressiveBlur } from "../../src/components/ui/progressive-blur";
+import { FloatingHeader, GlassCircleButton, GlassPill, ProgressiveEdge } from "../../src/ui/glass";
+import { ProviderMark } from "../../src/ui/ProviderMark";
 import { randomUUID } from "expo-crypto";
 import {
   LegendList,
@@ -17,7 +17,7 @@ import { Platform, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ApprovalPanel, AsyncQuestions } from "../../src/features/Approvals";
-import { Composer } from "../../src/features/Composer";
+import { Composer, ComposerBottomSpace, useComposerBottomGap } from "../../src/features/Composer";
 import { ArchivedBar } from "../../src/features/ArchivedBar";
 import { InspectorColumn } from "../../src/features/Inspector";
 import { TranscriptRow } from "../../src/features/Transcript";
@@ -68,7 +68,6 @@ import { isInlinePart } from "../../src/state/inlineMessage";
 import {
   Empty,
   ErrorBanner,
-  IconButton,
   T,
   Tap,
   styles,
@@ -134,108 +133,103 @@ function NewChatFailed({ chat, onEdit }: { chat: NewChat; onEdit: () => void }) 
 }
 
 /**
- * The thread's header: back (or the sidebar on a tablet), the title with its project,
- * branch and machine, and the thread's controls. One component, so it can take its
- * own surface treatment later.
+ * The thread's header, Synara-style floating chrome: a back circle (the sidebar
+ * on a tablet), a glass title pill with the agent's mark and the title (tap: the
+ * thread's details), and the trailing glass circles. Project, branch and machine
+ * are in the pill's spoken label; with two or more machines the pill also shows
+ * the machine's glyph. Banners passed as children float under the row.
  */
-function ThreadHeader({ thread, threadId }: { thread?: Thread | null; threadId: string }) {
+function ThreadHeader({
+  thread,
+  threadId,
+  onHeight,
+  children,
+}: {
+  thread?: Thread | null;
+  threadId: string;
+  onHeight: (height: number) => void;
+  children?: React.ReactNode;
+}) {
   // Every machine's projects: the computer the phone is at may be away (#245).
   const lists = useLists(null);
-  const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
   const { regular, sidebarOpen, toggleSidebar, inspectorOpen, inspectorTab, toggleInspector } = useLayout();
   const project = lists.projects.find((p) => p.id === thread?.project_id);
-  // With two or more machines the subtitle also says where the thread runs (ADE-99 §2.2).
+  // With two or more machines the pill also says where the thread runs (ADE-99 §2.2).
   const view = useMachineView();
   const hostId = thread ? machineHub().machineOfThread(thread.id) : undefined;
   const host = hostId && machineParity(hostId) ? view.machines.find((m) => m.machineId === hostId) : undefined;
   const hostLine = threadMachineLine(view.machines.length, host);
+  const title = thread?.title || "New thread";
+  const where = [project?.name ?? "Workspace", thread?.worktree?.branch, hostLine && host ? `runs ${hostLine}` : ""]
+    .filter(Boolean)
+    .join(", ");
   return (
-    <View
-      style={{
-        paddingTop: insets.top + 6,
-        paddingBottom: 8,
-        paddingHorizontal: 12,
-        ...styles.line,
-        gap: 4,
-      }}
-    >
-      {regular ? (
-        !sidebarOpen ? (
-          <IconButton name="sidebar.left" label="Show sidebar" onPress={toggleSidebar} />
-        ) : null
-      ) : (
-        <IconButton
-          name="chevron.left"
-          label="Back"
-          onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
-        />
-      )}
-      <Tap
-        label="Open thread settings"
-        onPress={() =>
-          router.push({
-            pathname: "/workspace",
-            params: { threadId, tab: "More" },
-          })
-        }
-        style={{ flex: 1, paddingHorizontal: 5 }}
-      >
-        <T variant="label" numberOfLines={1}>
-          {thread?.title || "New thread"}
-        </T>
-        <View style={[styles.line, { gap: 4 }]}>
-          <T variant="caption" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
-            {project?.name ?? "Workspace"}
-            {thread?.worktree ? ` · ${thread.worktree.branch}` : ""}
-            {hostLine && host ? " · " : ""}
-          </T>
-          {hostLine && host ? (
-            <View accessible accessibilityLabel={`Runs ${hostLine}`} style={[styles.line, { gap: 3, flexShrink: 2 }]}>
-              <MachineGlyph glyph={host.glyph} size={12} />
-              <T variant="caption" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
-                {hostLine}
-              </T>
-            </View>
-          ) : null}
-        </View>
-      </Tap>
-      {isCoordinatorThread(thread) && thread && (
-        <Tap
-          label="Project brief, setup and memory"
+    <FloatingHeader
+      onHeight={onHeight}
+      left={
+        regular ? (
+          !sidebarOpen ? (
+            <GlassCircleButton name="sidebar.left" label="Show sidebar" onPress={toggleSidebar} />
+          ) : null
+        ) : (
+          <GlassCircleButton
+            name="chevron.left"
+            label="Back"
+            onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
+          />
+        )
+      }
+      center={
+        <GlassPill
+          label={`${title}. ${where}`}
+          hint="Opens thread details"
           onPress={() =>
             router.push({
-              pathname: "/project-space",
-              params: { projectId: thread.coordinator_project_id! },
+              pathname: "/workspace",
+              params: { threadId, tab: "More" },
             })
           }
-          style={{ alignItems: "center" }}
+          style={{ maxWidth: "100%", paddingHorizontal: 14 }}
         >
-          <View
-            style={{
-              height: 32,
-              paddingHorizontal: 12,
-              borderRadius: 16,
-              justifyContent: "center",
-              backgroundColor: colors.raised,
-            }}
-          >
-            <T variant="caption" style={{ fontWeight: "500" }}>
-              Project
-            </T>
-          </View>
-        </Tap>
-      )}
-      {regular && (
-        <IconButton
-          name="sidebar.right"
-          label={inspectorOpen ? "Hide inspector" : "Show inspector"}
-          filled={inspectorOpen}
-          onPress={() => toggleInspector(inspectorTab)}
-        />
-      )}
-      <WorkspaceMenu thread={thread} />
-    </View>
+          {thread && <ProviderMark kind={thread.provider.kind} size={16} />}
+          <T variant="label" numberOfLines={1} style={{ flexShrink: 1 }}>
+            {title}
+          </T>
+          {hostLine && host ? <MachineGlyph glyph={host.glyph} size={13} /> : null}
+        </GlassPill>
+      }
+      right={
+        <View style={[styles.line, { gap: 8 }]}>
+          {isCoordinatorThread(thread) && thread && (
+            <GlassPill
+              label="Project brief, setup and memory"
+              onPress={() =>
+                router.push({
+                  pathname: "/project-space",
+                  params: { projectId: thread.coordinator_project_id! },
+                })
+              }
+              style={{ paddingHorizontal: 14 }}
+            >
+              <T variant="caption" style={{ fontWeight: "500" }}>
+                Project
+              </T>
+            </GlassPill>
+          )}
+          {regular && (
+            <GlassCircleButton
+              name="sidebar.right"
+              label={inspectorOpen ? "Hide inspector" : "Show inspector"}
+              selected={inspectorOpen}
+              onPress={() => toggleInspector(inspectorTab)}
+            />
+          )}
+          <WorkspaceMenu thread={thread} />
+        </View>
+      }
+    >
+      {children}
+    </FloatingHeader>
   );
 }
 
@@ -246,9 +240,9 @@ export default function ThreadScreen() {
   const sendMotion = useSendTransition();
   const sent =
     sendMotion.outgoing?.threadId === id ? sendMotion.outgoing : null;
-  const { colors, dark } = useTheme();
+  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const blurTarget = useRef<View>(null);
+  const bottomGap = useComposerBottomGap();
   const [footerHeight, setFooterHeight] = useState(230);
   const [composerHeight, setComposerHeight] = useState(150);
   const [headerHeight, setHeaderHeight] = useState(insets.top + 64);
@@ -495,7 +489,7 @@ export default function ThreadScreen() {
       style={{ flex: 1, flexDirection: "row", backgroundColor: colors.background }}
     >
       <View style={{ flex: 1 }}>
-        <BlurTargetView ref={blurTarget} style={{ flex: 1 }}>
+        <View style={{ flex: 1 }}>
           {!snapshot.loaded ? (
             <View
               style={{ paddingTop: headerHeight + 50, paddingHorizontal: 24 }}
@@ -637,35 +631,18 @@ export default function ThreadScreen() {
               }
             />
           )}
-        </BlurTargetView>
-        <ProgressiveBlur
-          key={`top-${snapshot.loaded}`}
-          edge="top"
-          height={headerHeight + 24}
-          fadeStart={Math.max(0, headerHeight - 24)}
-          layers={3}
-          intensity={90}
-          tint={dark ? "dark" : "light"}
-          blurTarget={blurTarget}
-          style={{ top: 0 }}
-        />
-        <ProgressiveBlur
-          key={`bottom-${snapshot.loaded}`}
+        </View>
+        {/* Under the composer and the workspace pills: dense at the home
+            indicator, dissolving above the pills, so no transcript text shows
+            through the gaps between them. */}
+        <ProgressiveEdge
           edge="bottom"
-          height={Math.max(12, insets.bottom) + composerHeight * 0.25}
-          fadeStart={Math.max(0, insets.bottom - 12)}
-          tint={dark ? "dark" : "light"}
-          blurTarget={blurTarget}
-          style={{ bottom: 0 }}
+          height={footerHeight + 20}
+          solid={bottomGap + composerHeight * 0.5}
         />
-        <View
-          pointerEvents="box-none"
-          onLayout={(e) => setHeaderHeight(e.nativeEvent.layout.height)}
-          style={{ position: "absolute", top: 0, left: 0, right: 0 }}
-        >
-          <ThreadHeader thread={thread} threadId={id} />
+        <ThreadHeader thread={thread} threadId={id} onHeight={setHeaderHeight}>
           {!connection.open && (
-            <View style={{ paddingHorizontal: 24 }}>
+            <View style={{ paddingHorizontal: 24, paddingTop: 4 }}>
               {connection.status === "connecting" || connection.status === "reconnecting" ? (
                 <ErrorBanner error={`Reconnecting to ${connection.name}…`} />
               ) : (
@@ -679,7 +656,7 @@ export default function ThreadScreen() {
               )}
             </View>
           )}
-        </View>
+        </ThreadHeader>
         <View
           pointerEvents="box-none"
           onLayout={(e) => setFooterHeight(e.nativeEvent.layout.height)}
@@ -736,7 +713,7 @@ export default function ThreadScreen() {
               />
             )}
           </View>
-          <View style={{ height: Math.max(12, insets.bottom) }} />
+          <ComposerBottomSpace />
         </View>
       </View>
       <InspectorColumn threadId={id} />

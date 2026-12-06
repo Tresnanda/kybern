@@ -57,17 +57,20 @@ import { providerDisplayName } from "../state/protocol";
 import {
   ErrorBanner,
   Icon,
-  IconButton,
   styles,
   T,
   Tap,
 } from "../ui/primitives";
+import { GlassCircleButton, GlassSurface } from "../ui/glass";
+import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTextScale, useTheme, useType } from "../ui/theme";
 import type { ThreadState } from "../state/transcript";
 import Animated, {
   FadeIn,
   FadeOut,
   LinearTransition,
+  interpolate,
   useAnimatedStyle,
   useAnimatedRef,
   useReducedMotion,
@@ -95,11 +98,35 @@ const COMPOSER_REFLOW = LinearTransition.springify()
   .duration(300)
   .dampingRatio(0.8);
 const ATTACH_ENTER = FadeIn.duration(140);
+/** The card's corners: concentric with the 32 pt controls inside its 6 pt padding. */
+const COMPOSER_RADIUS = 26;
 const ATTACH_EXIT = FadeOut.duration(120);
 const selectCommands = (state: ThreadState) => state.providerCommands;
 
 /** "Reply to Claude…": the agent's short name. */
 const agentName = (kind: Thread["provider"]["kind"]) => providerDisplayName(kind).replace(/ Code$/, "");
+
+/** Space under the floating composer card at rest: just above the home indicator. */
+export function useComposerBottomGap() {
+  const insets = useSafeAreaInsets();
+  return Math.max(12, insets.bottom - 4);
+}
+/** Space under the card while the keyboard is up: the card rides 8 pt above it. */
+const KEYBOARD_GAP = 8;
+
+/**
+ * The space under the floating composer. It follows the keyboard frame by frame
+ * on the UI thread (react-native-keyboard-controller), so the card settles 8 pt
+ * above the keyboard instead of a home-indicator's height above it, with no jump.
+ */
+export function ComposerBottomSpace() {
+  const rest = useComposerBottomGap();
+  const keyboard = useReanimatedKeyboardAnimation();
+  const style = useAnimatedStyle(() => ({
+    height: interpolate(keyboard.progress.get(), [0, 1], [rest, KEYBOARD_GAP], "clamp"),
+  }));
+  return <Animated.View style={style} />;
+}
 
 function contextLabel(part: ContentPart) {
   if (part.type === "thread_reference") return threadReferenceLabel(part);
@@ -554,6 +581,8 @@ export const Composer = memo(function Composer({
       setUploading(false);
     }
   }
+  /** Running, nothing typed: the send circle is the red Stop. */
+  const stopping = running && !!onStop && !text.trim() && !attachments.length;
   function openCapabilities(category = "Skills", fromTrigger = false) {
     replaceTrigger.current = fromTrigger;
     setAdding(false);
@@ -664,9 +693,8 @@ export const Composer = memo(function Composer({
   return (
     <View
       style={{
-        paddingHorizontal: 20,
+        paddingHorizontal: 12,
         paddingTop: 8,
-        paddingBottom: 8,
         width: "100%",
         maxWidth: 760,
         alignSelf: "center",
@@ -864,22 +892,11 @@ export const Composer = memo(function Composer({
         />
       )}
 
-      <Animated.View
-        ref={composerBounds}
-        collapsable={false}
-        style={[
-          composerMotion,
-          {
-            borderRadius: 24,
-            overflow: "hidden",
-            backgroundColor: colors.surface,
-            borderWidth: 1,
-            borderColor: colors.line,
-            padding: 6,
-            boxShadow: `0 3px 12px ${colors.backdrop.slice(0, 7)}08`,
-          },
-        ]}
-      >
+      {/* The floating glass card (ui/glass): Liquid Glass on iOS 26, blur on
+          older iOS, an opaque surface on Android. Controls inside use the
+          `well` fill, never a second glass layer. */}
+      <Animated.View ref={composerBounds} collapsable={false} style={composerMotion}>
+      <GlassSurface radius={COMPOSER_RADIUS} clip style={{ padding: 6 }}>
         {attachments.length > 0 && (
           <View>
             <ScrollView
@@ -1111,8 +1128,12 @@ export const Composer = memo(function Composer({
           disabled={disabled}
           leading={
             <Animated.View ref={addButton} collapsable={false}>
-              <IconButton
+              <GlassCircleButton
+                variant="well"
+                size={34}
+                iconSize={17}
                 name="plus"
+                expanded={adding}
                 label={adding ? "Close attachment menu" : "Add to message"}
                 onPress={() => {
                   if (adding) {
@@ -1157,16 +1178,19 @@ export const Composer = memo(function Composer({
                   </Tap>
                 </View>
               )}
-              <IconButton
+              <GlassCircleButton
+                size={34}
+                iconSize={16}
+                variant={stopping ? "negative" : "prominent"}
                 name={
-                  running && onStop && !text.trim() && !attachments.length
+                  stopping
                     ? "stop.fill"
                     : running && !steering
                       ? "arrow.turn.down.right"
                       : "arrow.up"
                 }
                 label={
-                  running && onStop && !text.trim() && !attachments.length
+                  stopping
                     ? "Stop agent"
                     : steering
                       ? "Steer now"
@@ -1174,10 +1198,8 @@ export const Composer = memo(function Composer({
                         ? "Queue follow-up"
                         : "Send message"
                 }
-                filled
                 onPress={() => {
-                  if (running && onStop && !text.trim() && !attachments.length)
-                    onStop();
+                  if (stopping) onStop!();
                   else void send();
                 }}
                 disabled={
@@ -1190,6 +1212,7 @@ export const Composer = memo(function Composer({
             </View>
           }
         />
+      </GlassSurface>
       </Animated.View>
       {(uploading || (busy && running)) && (
         <T variant="caption" tone="secondary">

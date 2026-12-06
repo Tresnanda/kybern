@@ -30,6 +30,7 @@ import {
   Field,
 } from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
+import { GlassPill } from "../ui/glass";
 import { useLayout } from "../state/layout";
 import { useTheme } from "../ui/theme";
 import type { ThreadState } from "../state/transcript";
@@ -113,29 +114,50 @@ export function ComposerControls({
   const compactModel = modelLabel.replace(/^GPT[- ]?/i, "");
   const permissionLabel =
     permissionChoices(kind, thread?.provider_session_id).find((item) => item.value === mode)?.label ?? mode;
-  const { regular } = useLayout();
   function openOptions(section: "model" | "permissions" | "usage") {
     router.push({
       pathname: "/composer-options",
       params: { section, ...(thread ? { threadId: thread.id } : {}) },
     });
   }
+  // The card's bottom row, as in the reference: "+", the model as a small pill,
+  // then the quieter controls and Send at the trailing edge.
   return (
     <View style={[styles.line, { gap: 0 }]}>
       {leading}
+      <View style={{ width: 4 }} />
+      <GlassPill
+        variant="well"
+        height={32}
+        label={`${modelLabel}${effort ? `, ${effort} effort` : ""}${traitLabel ? `, ${traitLabel}` : ""}. Change model and reasoning`}
+        disabled={disabled}
+        onPress={() => openOptions("model")}
+        style={{ paddingHorizontal: 11, gap: 6, flexShrink: 1 }}
+      >
+        <ProviderMark kind={kind} size={15} />
+        <T variant="caption" numberOfLines={1} style={{ flexShrink: 1 }}>
+          {compactModel}
+          {effortLabel || traitLabel ? (
+            <T variant="caption" tone="secondary">
+              {" "}
+              {[effortLabel, traitLabel].filter(Boolean).join(" · ")}
+            </T>
+          ) : null}
+        </T>
+      </GlassPill>
+      <View style={{ flex: 1, minWidth: 4 }} />
       <Tap
         label={`Permissions: ${permissionLabel}`}
         disabled={disabled}
         onPress={() => openOptions("permissions")}
-        style={{ width: 44, alignItems: "center" }}
+        style={{ width: 40, alignItems: "center" }}
       >
         <Icon
           name="lock.shield"
-          size={19}
+          size={18}
           color={mode === "full-access" ? colors.warning : colors.secondary}
         />
       </Tap>
-      <View style={{ width: 8 }} />
       {thread && (
         <Tap
           label={
@@ -145,7 +167,7 @@ export function ComposerControls({
           }
           disabled={disabled}
           onPress={() => openOptions("usage")}
-          style={{ width: 44, alignItems: "center" }}
+          style={{ width: 40, alignItems: "center" }}
         >
           <Svg width={20} height={20} viewBox="0 0 20 20">
             <Circle
@@ -173,34 +195,6 @@ export function ComposerControls({
           </Svg>
         </Tap>
       )}
-      {/* On tablet the model chip sits at the trailing edge next to Send; on the
-          phone it fills the middle. */}
-      {regular && <View style={{ flex: 1 }} />}
-      <Tap
-        label={`${modelLabel}${effort ? `, ${effort} effort` : ""}${traitLabel ? `, ${traitLabel}` : ""}. Change model and reasoning`}
-        disabled={disabled}
-        onPress={() => openOptions("model")}
-        style={[
-          styles.line,
-          {
-            minWidth: 0,
-            paddingHorizontal: 8,
-            gap: 6,
-            ...(regular ? { flexShrink: 1 } : { flex: 1 }),
-          },
-        ]}
-      >
-        <ProviderMark kind={kind} size={16} />
-        <T variant="caption" numberOfLines={1} style={{ flexShrink: 1 }}>
-          {compactModel}
-          {effortLabel || traitLabel ? (
-            <T variant="caption" tone="secondary">
-              {" "}
-              {[effortLabel, traitLabel].filter(Boolean).join(" · ")}
-            </T>
-          ) : null}
-        </T>
-      </Tap>
       {trailing}
     </View>
   );

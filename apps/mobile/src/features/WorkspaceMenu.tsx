@@ -21,7 +21,16 @@ import {
   styles,
   type IconName,
 } from "../ui/primitives";
-import { useTheme } from "../ui/theme";
+import { GlassCircleButton, GlassGroup, GlassPill } from "../ui/glass";
+import Animated, {
+  FadeIn,
+  FadeOut,
+  ReduceMotion,
+  useReducedMotion,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
+import { DURATION, EASE_OUT } from "../components/liquid/motion";
 import { groupFilesByRepo, includedMembers, prButtonLabel } from "../../../../packages/kybern-client/src/groups";
 import { prPlan, repoPullRows } from "../state/groups";
 import { shortBranch } from "../../../../packages/kybern-client/src/delegations";
@@ -39,7 +48,6 @@ const INSPECTOR_TAB: Record<string, InspectorTab> = {
 };
 
 export function WorkspaceMenu({ thread }: { thread?: Thread | null }) {
-  const { colors } = useTheme();
   const { regular, openInspector } = useLayout();
   const trigger = useRef<View>(null);
   const afterClose = useRef<(() => void) | null>(null);
@@ -241,17 +249,10 @@ export function WorkspaceMenu({ thread }: { thread?: Thread | null }) {
     .replace(/\.git$/, "");
   return (
     <>
-      <View
-        ref={trigger}
-        collapsable={false}
-        style={{
-          borderRadius: 24,
-          backgroundColor: colors.surface,
-          boxShadow: "0 3px 14px #00000012",
-          opacity: origin ? 0 : 1,
-        }}
-      >
-        <IconButton name="ellipsis" label="Open thread menu" onPress={show} />
+      {/* The glass "…" circle; the menu grows out of it and covers it, so the
+          circle hides while the menu is up. */}
+      <View ref={trigger} collapsable={false} style={{ opacity: origin ? 0 : 1 }}>
+        <GlassCircleButton name="ellipsis" label="Open thread menu" expanded={open} onPress={show} />
       </View>
       {origin && (
         <MorphingMenu
@@ -443,6 +444,14 @@ export function WorkspaceMenu({ thread }: { thread?: Thread | null }) {
     </>
   );
 }
+/**
+ * The thread's floating workspace pills over the transcript's bottom edge:
+ * Files, Terminal, Agents (phone only; the inspector dock has them on wide
+ * layouts) and "Latest" while the reader is away from the end. All sit in one
+ * GlassGroup, so on iOS 26 a pill that arrives near another flows out of it.
+ * "Latest" grows in from 0.85 on a critically damped spring and fades out
+ * quickly; Reduce Motion cross-fades.
+ */
 export function WorkspacePill({
   threadId,
   activeTasks = 0,
@@ -452,29 +461,23 @@ export function WorkspacePill({
   activeTasks?: number;
   onJumpToLatest?: () => void;
 }) {
-  const { colors } = useTheme();
   const { regular } = useLayout();
-  const pill = {
-    borderRadius: 24,
-    backgroundColor: colors.surface,
-    boxShadow: "0 3px 18px #00000018",
-    paddingHorizontal: 14,
-    gap: 7,
-  };
+  const reduced = useReducedMotion();
+  const pill = { paddingHorizontal: 14, gap: 7 } as const;
   return (
-    <View
+    <GlassGroup
+      spacing={12}
       style={{
         width: "100%",
         maxWidth: 760,
         alignSelf: "center",
         alignItems: "center",
         flexDirection: "row",
-        paddingHorizontal: 20,
+        paddingHorizontal: 16,
+        paddingBottom: 2,
         gap: 8,
       }}
     >
-      {/* On wide layouts these live in the inspector dock; the header toggle and
-          its tabs replace the floating pills. Keep them on the phone stack. */}
       {!regular && (
         <>
           {(
@@ -483,8 +486,9 @@ export function WorkspacePill({
               ["Terminal", "terminal"],
             ] as const
           ).map(([tab, icon]) => (
-            <Tap
+            <GlassPill
               key={tab}
+              height={40}
               label={`Open ${tab.toLowerCase()}`}
               onPress={() =>
                 router.push({
@@ -492,17 +496,16 @@ export function WorkspacePill({
                   params: { threadId, tab },
                 })
               }
-              style={[styles.line, pill]}
+              style={pill}
             >
               <Icon name={icon} size={16} />
-            </Tap>
+            </GlassPill>
           ))}
-          <Tap
+          <GlassPill
+            height={40}
             label={`Open agents and processes${activeTasks ? `, ${activeTasks} active` : ""}`}
-            onPress={() =>
-              router.push({ pathname: "/tasks", params: { threadId } })
-            }
-            style={[styles.line, pill]}
+            onPress={() => router.push({ pathname: "/tasks", params: { threadId } })}
+            style={pill}
           >
             <Icon name="person.2" size={16} />
             {activeTasks > 0 && (
@@ -510,22 +513,47 @@ export function WorkspacePill({
                 {activeTasks}
               </T>
             )}
-          </Tap>
+          </GlassPill>
         </>
       )}
       <View style={{ flex: 1 }} />
       {onJumpToLatest && (
-        <Tap
-          label="Jump to latest message"
-          onPress={onJumpToLatest}
-          style={[styles.line, pill]}
+        <Animated.View
+          entering={reduced ? FadeIn.duration(DURATION.enter) : pillIn}
+          exiting={reduced ? FadeOut.duration(DURATION.exit) : pillOut}
         >
-          <Icon name="arrow.down" size={14} />
-          <T variant="caption" numberOfLines={1}>
-            Latest
-          </T>
-        </Tap>
+          <GlassPill height={40} label="Jump to latest message" onPress={onJumpToLatest} style={pill}>
+            <Icon name="arrow.down" size={14} />
+            <T variant="caption" numberOfLines={1}>
+              Latest
+            </T>
+          </GlassPill>
+        </Animated.View>
       )}
-    </View>
+    </GlassGroup>
   );
+}
+
+/** A spring that settles without overshoot: the pill arrives, it was not thrown. */
+const PILL_SPRING = { duration: 320, dampingRatio: 1, reduceMotion: ReduceMotion.Never };
+// Never from scale 0 or full transparency on glass: start at 0.85 and 0.4.
+function pillIn() {
+  "worklet";
+  return {
+    initialValues: { opacity: 0.4, transform: [{ scale: 0.85 }] },
+    animations: {
+      opacity: withTiming(1, { duration: 120, easing: EASE_OUT }),
+      transform: [{ scale: withSpring(1, PILL_SPRING) }],
+    },
+  };
+}
+function pillOut() {
+  "worklet";
+  return {
+    initialValues: { opacity: 1, transform: [{ scale: 1 }] },
+    animations: {
+      opacity: withTiming(0, { duration: DURATION.exit, easing: EASE_OUT }),
+      transform: [{ scale: withTiming(0.9, { duration: DURATION.exit, easing: EASE_OUT }) }],
+    },
+  };
 }

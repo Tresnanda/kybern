@@ -72,6 +72,28 @@ export function GlassCircleButton({
           : colors.ink);
   const circle = { width: size, height: size, borderRadius: size / 2, alignItems: "center", justifyContent: "center" } as const;
   const liquid = variant === "glass" && glass.mode === "liquid";
+  // Liquid Glass: the glass is outermost (a GlassGroup can merge it) and
+  // answers the finger itself, so the Tap inside adds no scale.
+  if (liquid)
+    return (
+      <GlassSurface ref={ref} interactive={!disabled} style={circle}>
+        <Tap
+          label={label}
+          onPress={onPress}
+          disabled={disabled}
+          selected={selected}
+          expanded={expanded}
+          hitSlop={slop || undefined}
+          feedback="none"
+          dimWhenDisabled={false}
+          style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}
+        >
+          <View style={{ opacity: disabled ? 0.38 : 1 }}>
+            <Icon name={name} size={glyph} color={ink} />
+          </View>
+        </Tap>
+      </GlassSurface>
+    );
   return (
     <Tap
       label={label}
@@ -80,12 +102,11 @@ export function GlassCircleButton({
       selected={selected}
       expanded={expanded}
       hitSlop={slop || undefined}
-      feedback={liquid ? "none" : "scale"}
       dimWhenDisabled={variant !== "glass" && !quiet}
       style={{ minWidth: size, minHeight: size, alignItems: "center", justifyContent: "center" }}
     >
       {variant === "glass" ? (
-        <GlassSurface ref={ref} interactive={!disabled} lift="small" style={circle}>
+        <GlassSurface ref={ref} lift="small" style={circle}>
           <View style={{ opacity: disabled ? 0.38 : 1 }}>
             <Icon name={name} size={glyph} color={ink} />
           </View>

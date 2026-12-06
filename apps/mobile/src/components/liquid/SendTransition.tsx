@@ -38,6 +38,9 @@ import {
 import { useTheme } from "../../ui/theme";
 import { sendEndpointOffset, sendProgress, sendTravel } from "./sendGeometry";
 
+/** How far the departing bubble rises above its path mid-flight (pt). */
+const SEND_LIFT = 6;
+
 export function measureSendView(view: View | null): Promise<SendRect | null> {
   return new Promise((resolve) => {
     if (!view) return resolve(null);
@@ -359,8 +362,10 @@ function Flight({
       target.x,
       target.y,
     );
+    // Lift: text, bubble and attachments rise together and land flush.
+    const lift = SEND_LIFT * Math.sin(Math.PI * Math.min(1, progress.get()));
     return {
-      transform: [{ translateX: offset.x }, { translateY: offset.y }],
+      transform: [{ translateX: offset.x }, { translateY: offset.y - lift }],
     };
   });
   useEffect(() => {
@@ -389,8 +394,12 @@ function Flight({
       width: text.width + 36,
       height: text.height + 24,
     };
+    // The bubble lifts out of the glass card: its surface condenses around the
+    // typed text in the first frames (opaque by 15 % of the flight, so it reads
+    // as one object leaving the card, not a shape appearing at the end). The
+    // whole flight rises SEND_LIFT above its path mid-way (`tracking`).
     return {
-      opacity: interpolate(p, [0, 0.7, 1], [0, 0.8, 1]),
+      opacity: interpolate(p, [0, 0.15, 1], [0, 0.85, 1], "clamp"),
       width: from.width + (to.width - from.width) * p,
       height: from.height + (to.height - from.height) * p,
       transform: [

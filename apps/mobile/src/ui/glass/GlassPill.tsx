@@ -8,7 +8,7 @@
 // pushing the pill past its row: give text `numberOfLines={1}` and
 // `flexShrink: 1`.
 import type { PropsWithChildren, Ref } from "react";
-import { View, type StyleProp, type ViewStyle } from "react-native";
+import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { T, Tap } from "../primitives";
 import { GlassSurface } from "./GlassSurface";
 import { useGlass } from "./useGlass";
@@ -37,47 +37,73 @@ export function GlassPill({
   ref?: Ref<View>;
 }>) {
   const glass = useGlass();
-  const row: StyleProp<ViewStyle> = [
-    {
-      height,
-      borderRadius: height / 2,
-      flexDirection: "row",
-      alignItems: "center",
-      paddingHorizontal: height >= 40 ? 16 : 12,
-      gap: 7,
-      minWidth: 0,
-    },
-    style,
-  ];
-  const liquid = variant === "glass" && glass.mode === "liquid";
-  const body =
-    variant === "glass" ? (
-      <GlassSurface ref={ref} interactive={!!onPress && !disabled} lift="small" style={row}>
-        {children}
+  const flat = (StyleSheet.flatten(style) ?? {}) as ViewStyle;
+  // Where the pill sits in its parent's row; the rest lays out its content.
+  const outer: ViewStyle = {
+    height,
+    borderRadius: height / 2,
+    flex: flat.flex,
+    flexShrink: flat.flexShrink ?? 1,
+    maxWidth: flat.maxWidth,
+    alignSelf: flat.alignSelf,
+    minWidth: 0,
+  };
+  const row: ViewStyle = {
+    height,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: height >= 40 ? 16 : 12,
+    gap: 7,
+    minWidth: 0,
+    ...flat,
+    flex: undefined,
+    maxWidth: undefined,
+    alignSelf: undefined,
+    flexShrink: 1,
+    borderRadius: height / 2,
+  };
+  const slop = height < 44 ? { top: (44 - height) / 2, bottom: (44 - height) / 2 } : undefined;
+  const glassy = variant === "glass";
+  // Liquid Glass: the glass is the outermost view, so a GlassGroup can merge it
+  // with its neighbours, and it answers the finger itself (no scale).
+  if (glassy && glass.mode === "liquid")
+    return (
+      <GlassSurface ref={ref} interactive={!!onPress && !disabled} style={outer}>
+        {onPress ? (
+          <Tap label={label ?? "Open"} hint={hint} onPress={onPress} disabled={disabled} feedback="none" dimWhenDisabled={false} hitSlop={slop} style={row}>
+            {children}
+          </Tap>
+        ) : (
+          <View style={row}>{children}</View>
+        )}
       </GlassSurface>
-    ) : (
-      <View ref={ref} collapsable={false} style={[row, { backgroundColor: glass.tokens.well }]}>
-        {children}
-      </View>
     );
+  const body = glassy ? (
+    <GlassSurface ref={ref} lift="small" style={[outer, row, { flexShrink: 1 }]}>
+      {children}
+    </GlassSurface>
+  ) : (
+    <View ref={ref} collapsable={false} style={[outer, row, { backgroundColor: glass.tokens.well }]}>
+      {children}
+    </View>
+  );
   if (!onPress) return body;
-  const flat = (Array.isArray(style) ? Object.assign({}, ...style) : style) as ViewStyle | undefined;
   return (
     <Tap
       label={label ?? "Open"}
       hint={hint}
       onPress={onPress}
       disabled={disabled}
-      feedback={liquid ? "none" : "scale"}
-      dimWhenDisabled={variant !== "glass"}
-      hitSlop={height < 44 ? { top: (44 - height) / 2, bottom: (44 - height) / 2 } : undefined}
+      dimWhenDisabled={!glassy}
+      hitSlop={slop}
       style={{
         minHeight: height,
         justifyContent: "center",
-        flexShrink: flat?.flexShrink ?? 1,
-        flex: flat?.flex,
+        flexShrink: outer.flexShrink,
+        flex: outer.flex,
+        maxWidth: outer.maxWidth,
+        alignSelf: outer.alignSelf,
         minWidth: 0,
-        maxWidth: flat?.maxWidth,
       }}
     >
       {body}
