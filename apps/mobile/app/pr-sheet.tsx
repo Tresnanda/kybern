@@ -1,58 +1,42 @@
-// A pull request from a thread's PR card, as a Liquid Glass sheet: it opens at a medium detent and grows to large.
-// It draws what the card already read at once and reads again on open; the changed files are read only here. The
-// floating action bar offers Merge (the desktop card's rule and words: the shared assessment decides, with its
-// method), or a draft's Ready for review, and Open on GitHub · Copy link · Open in Kybern (the full pull request page).
+// A pull request from a thread's PR card, as a sheet after the owner's reference: it opens at a medium detent and
+// grows to large. It draws what the card already read at once and reads again on open; the changed files are read
+// only when Changes unfolds. Merge follows the desktop card's rule (the shared assessment decides), with the method
+// picked from the ones the repository allows; a draft offers Ready for review.
 //
-//   SheetChrome (Done pill; the platform sheet keeps its grabber, drag and top edge)
+//   Header        [Close]        PR #123        [… | ↗]      (native header: iOS 26 puts the items on its glass)
 //   ScrollView
-//     Header        StateTile 44 · title (2 lines) · "#123 · owner/repo"
-//     Branches      (head) → (base), mono capsules that copy
-//     Status        one quiet block: state · mergeability / review / +a −d · files
-//     Checks        segmented bar · failing and running groups · "12 passed ›" fold
-//     Description   Markdown clamped to 6 lines · Show more
-//     Files         first five with +/− · See all changes → /pull
+//     PrHeading   StateChip ⌄ · "repo #123" / title 28 bold / avatar · author · 2h ago / ● labels
+//     PrFacts     Branch · Changes ⌄ · Merge · Reviews · Comments · Checks ⌄  (one soft block)
+//     PrDescription  "Description ⌄" · Markdown
 //   ProgressiveEdge (bottom, the sheet's colour)
-//   Action bar     [GlassPill: Merge · Squash] [GlassButtonGroup: ↗ · link · page]
+//   MergeCapsule  [⑂ Merge | ⌄]   the ink capsule; ⌄ picks squash / merge / rebase
 import * as Clipboard from "expo-clipboard";
-import { router, useLocalSearchParams } from "expo-router";
+import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Linking, Platform, ScrollView, View, useWindowDimensions } from "react-native";
-import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
+import { Linking, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import {
-  checkBucket,
-  checksPhrase,
-  PR_STATE_WORDS,
-  resolvePrStateKind,
-  summarizeChecks,
-  type CheckGroup,
-} from "../../../packages/kybern-client/src/pullRequests";
-import { DURATION, EASE_OUT } from "../src/components/liquid/motion";
-import { prStateColor, CHECK_PHASE } from "../src/features/PullRequests";
-import { Review, StateTile } from "../src/features/PrLinkCard";
-import { loadPrLink, setPrDetail, usePrFiles, usePrLink, type PrEntry } from "../src/features/prLinkStore";
-import { checkSections, mergeabilityLine, mergeConfirmCopy, METHOD_SHORT, sheetPrimary, type SheetPrimary } from "../src/features/prSheetModel";
-import { count } from "../src/state/format";
+import { resolvePrStateKind } from "../../../packages/kybern-client/src/pullRequests";
+import { PrDescription, PrFacts, PrHeading } from "../src/features/PrFacts";
+import { loadPrLink, setPrDetail, usePrLink } from "../src/features/prLinkStore";
+import { mergeConfirmCopy, mergeMethods, METHOD_MENU, METHOD_SHORT, sheetPrimary, type SheetPrimary } from "../src/features/prSheetModel";
 import type { ProblemModel } from "../src/state/problems";
-import type { PrDetailResult, PullRequestLink } from "../src/state/protocol";
+import type { MergeMethod, PrDetailResult, PullRequestLink } from "../src/state/protocol";
 import { problemFor, rpc } from "../src/state/runtime";
+import { useMenuSurface, type MenuItem } from "../src/ui/ActionMenu";
 import { confirm } from "../src/ui/Alert";
-import { GlassButtonGroup, GlassPill, ProgressiveEdge } from "../src/ui/glass";
-import { SheetChrome } from "../src/ui/glass/PageChrome";
-import { haptics } from "../src/ui/haptics";
-import { Markdown } from "../src/ui/Markdown";
 import { Busy } from "../src/ui/Busy";
+import { DonePill, GLASS_HIDDEN, GlassSurface, ProgressiveEdge, useGlass } from "../src/ui/glass";
+import { goBack } from "../src/ui/glass/PageChrome";
+import { haptics } from "../src/ui/haptics";
+import { measureTrigger } from "../src/ui/measure";
 import { ErrorBanner, Icon, T, Tap } from "../src/ui/primitives";
 import { ProblemState } from "../src/ui/Problem";
-import { StatusGlyph } from "../src/ui/TaskGlyphs";
 import { Toast } from "../src/ui/Toast";
-import { CONTENT_MAX_WIDTH, radius, space, useTheme } from "../src/ui/theme";
+import { CONTENT_MAX_WIDTH, space, useTheme } from "../src/ui/theme";
 import { Working } from "../src/ui/Working";
 
-const DESCRIPTION_LINES = 6;
-const FILES_SHOWN = 5;
-/** The bar's capsule (44) and the gap under it. */
-const BAR = 44;
+/** The merge capsule's height. */
+const BAR = 56;
 
 export default function PrSheet() {
   const params = useLocalSearchParams<{ owner: string; repo: string; number: string; url: string; threadId: string }>();
@@ -61,20 +45,24 @@ export default function PrSheet() {
     [params.owner, params.repo, params.number, params.url],
   );
   const threadId = params.threadId ?? "";
-  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { entry, refresh } = usePrLink(link, threadId, { fresh: true });
   const detail = entry?.detail;
   const pr = detail?.pull_request;
   const kind = pr ? resolvePrStateKind(pr, detail?.merge_state_status ?? pr.merge_state_status) : null;
   const primary = sheetPrimary(detail);
+  const [picked, setPicked] = useState<MergeMethod | null>(null);
+  const methods = primary?.kind === "merge" ? mergeMethods(detail, primary.method) : [];
+  const method: MergeMethod | null = primary?.kind === "merge" ? (picked && methods.includes(picked) ? picked : primary.method) : null;
   const [busy, setBusy] = useState(false);
   const [actionProblem, setActionProblem] = useState<ProblemModel | null>(null);
   const toast = useSheetToast();
   const android = Platform.OS === "android";
   // The sheet's own colour: Android's sheet is the `surface`, iOS's form sheet the page background.
   const tone = android ? "surface" : "background";
-  const bottomGap = android ? space.md : Math.max(insets.bottom, space.md);
+  const bottomGap = android ? space.lg : Math.max(insets.bottom, space.lg);
+  const url = pr?.url ?? link.url;
+  const open = pr?.state.toUpperCase() === "OPEN";
 
   const copy = (text: string, what: string) =>
     void Clipboard.setStringAsync(text).then(
@@ -89,7 +77,10 @@ export default function PrSheet() {
     router.push({ pathname: "/pull", params: { projectId, number: String(link.number) } });
   };
 
-  async function run(action: NonNullable<SheetPrimary>) {
+  type Act = "merge" | "mark_ready" | "close";
+  const WHAT: Record<Act, string> = { merge: "merge the pull request", mark_ready: "mark it ready for review", close: "close the pull request" };
+  const DONE: Record<Act, string> = { merge: "Pull request merged", mark_ready: "Marked ready for review", close: "Pull request closed" };
+  async function run(action: Act, mergeMethod?: MergeMethod) {
     if (!detail || !entry?.target) return;
     const target = entry.target;
     setBusy(true);
@@ -98,65 +89,93 @@ export default function PrSheet() {
       await rpc("github.pr.action", {
         project_id: target.projectId,
         number: link.number,
-        action: action.kind,
+        action,
         head_sha: detail.head_sha,
         body: "",
         inline_comments: [],
-        ...(action.kind === "merge" ? { merge_method: action.method } : {}),
+        ...(action === "merge" && mergeMethod ? { merge_method: mergeMethod } : {}),
       });
       haptics.success();
-      // Drawn at once (the tile morphs to merged), then GitHub's own answer.
-      setPrDetail(link, settled(detail, action.kind));
-      toast.show(action.kind === "merge" ? "Pull request merged" : "Marked ready for review");
+      // Drawn at once (the chip morphs), then GitHub's own answer.
+      setPrDetail(link, settled(detail, action));
+      toast.show(DONE[action]);
       void loadPrLink(link, threadId);
     } catch (e) {
       haptics.error();
-      setActionProblem(
-        problemFor(e, { action: action.kind === "merge" ? "merge the pull request" : "mark it ready for review" }, { pr: true, params: { project_id: target.projectId } }),
-      );
+      setActionProblem(problemFor(e, { action: WHAT[action] }, { pr: true, params: { project_id: target.projectId } }));
     } finally {
       setBusy(false);
     }
   }
   const onPrimary = () => {
-    if (!primary || !pr) return;
-    if (primary.kind !== "merge") return void run(primary);
-    const words = mergeConfirmCopy(pr, primary.method);
-    confirm({ ...words, destructive: false, onConfirm: () => void run(primary) });
+    if (!primary || !pr || busy) return;
+    if (primary.kind !== "merge") return void run("mark_ready");
+    const m = method ?? primary.method;
+    confirm({ ...mergeConfirmCopy(pr, m), destructive: false, onConfirm: () => void run("merge", m) });
   };
+  const closePr = () =>
+    confirm({
+      title: `Close pull request #${link.number}?`,
+      message: "It stays on GitHub and can be reopened there.",
+      confirm: "Close",
+      destructive: true,
+      onConfirm: () => void run("close"),
+    });
 
-  const secondaries = [
-    { name: "arrow.up.right" as const, label: "Open on GitHub", onPress: () => void Linking.openURL(pr?.url ?? link.url) },
-    { name: "link" as const, label: "Copy link", onPress: () => copy(pr?.url ?? link.url, "Link") },
-    ...(entry?.target ? [{ name: "doc.text" as const, label: "Open in Kybern", onPress: openPage }] : []),
+  // The chip's ⌄: what changes the state, when the account may.
+  const stateMenu: MenuItem[] =
+    open && entry?.target && detail
+      ? [
+          ...(pr?.is_draft && detail.viewer?.can_mark_ready !== false
+            ? [{ title: "Ready for review", icon: "checkmark.circle" as const, onPress: () => void run("mark_ready") }]
+            : []),
+          ...(detail.viewer?.can_merge !== false
+            ? [{ title: "Close pull request…", icon: "xmark.circle" as const, destructive: true, onPress: closePr }]
+            : []),
+        ]
+      : [];
+  const more: MenuItem[] = [
+    ...(entry?.target ? [{ title: "Open in Kybern", icon: "doc.text" as const, onPress: openPage }] : []),
+    { title: "Copy link", icon: "link", onPress: () => copy(url, "Link") },
+    ...(pr ? [{ title: "Copy branch name", icon: "doc.on.doc" as const, onPress: () => copy(pr.head, "Branch name") }] : []),
   ];
+  const showBar = !!primary && !!pr;
 
   return (
     <>
-      <SheetChrome title={`#${link.number}`} doneLabel="Close pull request" />
+      <Stack.Screen
+        options={{
+          title: `PR #${link.number}`,
+          headerTitle: `PR #${link.number}`,
+          headerShadowVisible: false,
+          headerLeft: () => <DonePill label="Close pull request" title="Close" onPress={goBack} />,
+          headerRight: () => <HeaderButtons more={more} title={pr ? `#${link.number} ${pr.title}` : `#${link.number}`} onGitHub={() => void Linking.openURL(url)} />,
+        }}
+      />
       <View style={{ flex: 1 }}>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
           style={{ flex: 1 }}
           contentContainerStyle={{
             paddingHorizontal: 24,
-            paddingTop: android ? space.lg : space.xs,
-            paddingBottom: BAR + bottomGap + space["2xl"],
+            paddingTop: android ? space.lg : space.sm,
+            paddingBottom: (showBar ? BAR + space.lg : 0) + bottomGap + space.xl,
             width: "100%",
             maxWidth: CONTENT_MAX_WIDTH,
             alignSelf: "center",
             gap: space.xl,
           }}
         >
-          <Header link={link} entry={entry} kind={kind} />
           {pr ? (
             <>
-              <BranchLine head={pr.head} base={pr.base} onCopy={(name) => copy(name, "Branch name")} />
-              <ErrorBanner error={actionProblem} onRetry={primary ? () => onPrimary() : undefined} />
-              <StatusBlock detail={detail!} />
-              <Checks detail={detail!} />
-              <Description body={detail!.body} />
-              <Files entry={entry!} number={link.number} onSeeAll={openPage} />
+              <PrHeading kind={kind} number={link.number} repo={link.repo} detail={detail} stateMenu={stateMenu} />
+              <ErrorBanner error={actionProblem} onRetry={primary ? onPrimary : undefined} />
+              <PrFacts
+                detail={detail!}
+                files={entry?.target ? { target: entry.target, number: link.number } : null}
+                onCopyBranch={(name) => copy(name, "Branch name")}
+              />
+              <PrDescription body={detail!.body} />
               {entry?.problem ? <ErrorBanner error={entry.problem} onRetry={refresh} /> : null}
             </>
           ) : !entry?.target && entry && !entry.loading ? (
@@ -167,45 +186,166 @@ export default function PrSheet() {
             <Working label="Loading pull request" />
           )}
         </ScrollView>
-        <ProgressiveEdge edge="bottom" height={BAR + bottomGap + space.xl} solid={bottomGap} tone={tone} />
-        <View
-          pointerEvents="box-none"
-          style={{ position: "absolute", left: 0, right: 0, bottom: bottomGap, flexDirection: "row", justifyContent: "center", gap: space.md, paddingHorizontal: 24 }}
-        >
-          {primary && pr ? (
-            <GlassPill
-              label={primary.kind === "merge" ? `Merge, ${METHOD_SHORT[primary.method].toLowerCase()}` : primary.label}
-              hint={busy ? undefined : primary.kind === "merge" ? "Asks before merging" : undefined}
+        <ProgressiveEdge edge="bottom" height={(showBar ? BAR : 0) + bottomGap + space.xl} solid={bottomGap} tone={tone} />
+        {showBar ? (
+          <View pointerEvents="box-none" style={{ position: "absolute", left: 0, right: 0, bottom: bottomGap, paddingHorizontal: 24, alignItems: "center" }}>
+            <MergeCapsule
+              primary={primary!}
+              method={method}
+              methods={methods}
+              busy={busy}
               onPress={onPrimary}
-              disabled={busy}
-              style={{ paddingHorizontal: 18, gap: space.sm }}
-            >
-              {busy ? <Busy color={colors.ink} /> : primary.kind === "merge" ? <Icon name="arrow.triangle.merge" size={17} color={colors.positive} /> : null}
-              <T variant="label" numberOfLines={1} style={{ fontWeight: "600", flexShrink: 1 }}>
-                {busy ? (primary.kind === "merge" ? "Merging…" : "Updating…") : primary.label}
-              </T>
-              {primary.kind === "merge" && !busy ? (
-                <T variant="footnote" tone="secondary" numberOfLines={1}>
-                  {METHOD_SHORT[primary.method]}
-                </T>
-              ) : null}
-            </GlassPill>
-          ) : null}
-          <GlassButtonGroup items={secondaries} />
-        </View>
-        {/* Above the bar: the toast adds the safe area and 12 itself. */}
-        {toast.text ? <Toast key={toast.id} text={toast.text} bottom={Math.max(0, bottomGap + BAR + space.sm - insets.bottom - 12)} /> : null}
+              onPick={(m) => {
+                haptics.select();
+                setPicked(m);
+              }}
+            />
+          </View>
+        ) : null}
+        {/* Above the capsule: the toast adds the safe area and 12 itself. */}
+        {toast.text ? (
+          <Toast key={toast.id} text={toast.text} bottom={Math.max(0, bottomGap + (showBar ? BAR + space.sm : 0) - insets.bottom - 12)} />
+        ) : null}
       </View>
     </>
   );
 }
 
+/**
+ * The header's trailing capsule: "…" (more actions) and ↗ (GitHub). In a Liquid Glass native header the system draws
+ * the shared glass around bar items, so only the two buttons are drawn; elsewhere they sit on one glass capsule.
+ */
+function HeaderButtons({ more, title, onGitHub }: { more: readonly MenuItem[]; title: string; onGitHub: () => void }) {
+  const { colors } = useTheme();
+  const glass = useGlass();
+  const anchor = useRef<View>(null);
+  const menu = useMenuSurface();
+  const button = { width: 44, height: 44, alignItems: "center", justifyContent: "center" } as const;
+  const buttons = (
+    <>
+      <View ref={anchor} collapsable={false} style={menu.active ? GLASS_HIDDEN : undefined}>
+        <Tap
+          label="More actions"
+          hint="Opens a menu"
+          expanded={menu.active}
+          feedback="none"
+          onPress={() => measureTrigger(anchor.current, (origin) => menu.show({ items: more, title, origin, sourceIcon: "ellipsis" }))}
+          style={button}
+        >
+          <Icon name="ellipsis" size={20} color={colors.ink} />
+        </Tap>
+      </View>
+      <Tap label="Open on GitHub" feedback="none" onPress={onGitHub} style={button}>
+        <Icon name="arrow.up.right" size={19} color={colors.ink} />
+      </Tap>
+    </>
+  );
+  return (
+    <>
+      {glass.mode === "liquid" ? (
+        <View style={{ flexDirection: "row", alignItems: "center" }}>{buttons}</View>
+      ) : (
+        <GlassSurface lift="small" style={{ height: 44, borderRadius: 22, flexDirection: "row", alignItems: "center", paddingHorizontal: 2 }}>
+          {buttons}
+        </GlassSurface>
+      )}
+      {menu.element}
+    </>
+  );
+}
+
+/**
+ * The floating ink capsule: "⑂ Merge" and, when the repository allows more than one method, a ⌄ that picks it.
+ * Pressing anywhere but the ⌄ shrinks the whole capsule; Merge asks first with the desktop dialog's words.
+ */
+function MergeCapsule({
+  primary,
+  method,
+  methods,
+  busy,
+  onPress,
+  onPick,
+}: {
+  primary: NonNullable<SheetPrimary>;
+  method: MergeMethod | null;
+  methods: readonly MergeMethod[];
+  busy: boolean;
+  onPress: () => void;
+  onPick: (method: MergeMethod) => void;
+}) {
+  const { colors } = useTheme();
+  const glass = useGlass();
+  const anchor = useRef<View>(null);
+  const menu = useMenuSurface();
+  const merging = primary.kind === "merge";
+  const choose = merging && methods.length > 1 && !busy;
+  const openMenu = () =>
+    measureTrigger(anchor.current, (origin) =>
+      menu.show({
+        title: "Merge method",
+        origin,
+        sourceIcon: "chevron.down",
+        items: methods.map((m) => ({ title: METHOD_MENU[m], checked: m === method, onPress: () => onPick(m) })),
+      }),
+    );
+  const word = busy ? (merging ? "Merging…" : "Updating…") : primary.label;
+  return (
+    <>
+      <Tap
+        label={merging && method ? `Merge, ${METHOD_SHORT[method].toLowerCase()}` : primary.label}
+        hint={busy ? undefined : merging ? "Asks before merging" : undefined}
+        onPress={onPress}
+        disabled={busy}
+        dimWhenDisabled={false}
+        pressScale={0.97}
+        actions={choose ? [{ name: "method", label: "Choose merge method", onPress: openMenu }] : undefined}
+        style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH - 48 }}
+      >
+        <View
+          style={{
+            height: BAR,
+            borderRadius: BAR / 2,
+            borderCurve: "continuous",
+            backgroundColor: colors.prominent,
+            flexDirection: "row",
+            alignItems: "center",
+            // The glass kit's floating shadow: the capsule reads as chrome lifted over the page.
+            boxShadow: glass.tokens.shadow,
+          }}
+        >
+          <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm, paddingStart: choose ? BAR : space.xl, paddingEnd: choose ? 0 : space.xl }}>
+            {busy ? (
+              <Busy color={colors.onProminent} />
+            ) : (
+              <Icon name={merging ? "arrow.triangle.merge" : "checkmark.circle"} size={18} color={colors.onProminent} />
+            )}
+            <T variant="headline" tone="onProminent" numberOfLines={1} style={{ flexShrink: 1 }}>
+              {word}
+            </T>
+          </View>
+          {choose ? (
+            <View ref={anchor} collapsable={false} style={{ flexDirection: "row", alignItems: "center", alignSelf: "stretch" }}>
+              <View style={{ width: 1, height: 24, backgroundColor: colors.onProminent, opacity: 0.18 }} />
+              <Tap label="Choose merge method" feedback="none" onPress={openMenu} expanded={menu.active} style={{ width: BAR, alignSelf: "stretch", alignItems: "center", justifyContent: "center" }}>
+                <Icon name="chevron.down" size={16} color={colors.onProminent} />
+              </Tap>
+            </View>
+          ) : null}
+        </View>
+      </Tap>
+      {menu.element}
+    </>
+  );
+}
+
 /** What GitHub will say after the action, so the sheet and the card redraw before the next read answers. */
-function settled(detail: PrDetailResult, action: NonNullable<SheetPrimary>["kind"]): PrDetailResult {
+function settled(detail: PrDetailResult, action: "merge" | "mark_ready" | "close"): PrDetailResult {
   const pr = detail.pull_request;
   return action === "merge"
     ? { ...detail, pull_request: { ...pr, state: "MERGED" } }
-    : { ...detail, pull_request: { ...pr, is_draft: false } };
+    : action === "close"
+      ? { ...detail, pull_request: { ...pr, state: "CLOSED" } }
+      : { ...detail, pull_request: { ...pr, is_draft: false } };
 }
 
 /** The repository isn't a project on any linked machine: there is nothing to call GitHub from. */
@@ -236,248 +376,4 @@ function useSheetToast() {
       timer.current = setTimeout(() => setState(null), 2500);
     },
   };
-}
-
-function Header({ link, entry, kind }: { link: PullRequestLink; entry: PrEntry | undefined; kind: ReturnType<typeof resolvePrStateKind> | null }) {
-  const pr = entry?.detail?.pull_request;
-  return (
-    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.md }}>
-      <StateTile kind={kind} size={44} />
-      <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
-        <T variant="title" accessibilityRole="header" numberOfLines={2}>
-          {pr?.title ?? `Pull request #${link.number}`}
-        </T>
-        <T variant="footnote" tone="secondary" numberOfLines={1} style={{ fontVariant: ["tabular-nums"] }}>
-          {`#${link.number} · ${link.owner}/${link.repo}`}
-        </T>
-      </View>
-    </View>
-  );
-}
-
-/** `(head) → (base)`: two mono capsules; a tap copies the name. */
-function BranchLine({ head, base, onCopy }: { head: string; base: string; onCopy: (name: string) => void }) {
-  const { colors } = useTheme();
-  const capsule = (name: string, which: string) => (
-    <GlassPill variant="well" height={32} label={`Copy ${which} branch, ${name}`} onPress={() => onCopy(name)} style={{ paddingHorizontal: 12, flexShrink: 1 }}>
-      <T variant="code" numberOfLines={1} ellipsizeMode="middle" style={{ flexShrink: 1 }}>
-        {name}
-      </T>
-    </GlassPill>
-  );
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, marginTop: -space.sm }}>
-      {capsule(head, "head")}
-      <Icon name="arrow.right" size={14} color={colors.muted} />
-      {capsule(base, "base")}
-    </View>
-  );
-}
-
-/** State, mergeability, review and size in one quiet block: three lines on `card`, no inner boxes. */
-function StatusBlock({ detail }: { detail: PrDetailResult }) {
-  const { colors } = useTheme();
-  const pr = detail.pull_request;
-  const kind = resolvePrStateKind(pr, detail.merge_state_status ?? pr.merge_state_status);
-  const open = pr.state.toUpperCase() === "OPEN";
-  const merge = mergeabilityLine(detail);
-  const line = { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 24 } as const;
-  return (
-    <View style={{ backgroundColor: colors.card, borderRadius: radius.md, borderCurve: "continuous", paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.xs }}>
-      <View style={line}>
-        <T variant="label" style={{ color: prStateColor(kind, colors) }}>
-          {PR_STATE_WORDS[kind]}
-        </T>
-        {merge ? (
-          <T variant="subhead" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
-            {`· ${merge}`}
-          </T>
-        ) : null}
-      </View>
-      {open && !pr.is_draft && pr.review_decision ? (
-        <View style={line}>
-          <Review decision={pr.review_decision} />
-        </View>
-      ) : null}
-      <View style={line}>
-        {pr.additions != null && pr.deletions != null ? (
-          <>
-            <T variant="footnote" style={{ color: colors.positive, fontVariant: ["tabular-nums"] }}>{`+${pr.additions.toLocaleString("en-US")}`}</T>
-            <T variant="footnote" style={{ color: colors.negative, fontVariant: ["tabular-nums"] }}>{`−${pr.deletions.toLocaleString("en-US")}`}</T>
-          </>
-        ) : null}
-        <T variant="footnote" tone="secondary" style={{ fontVariant: ["tabular-nums"] }}>
-          {count(detail.changed_files, "file")}
-        </T>
-      </View>
-    </View>
-  );
-}
-
-function SectionTitle({ title }: { title: string }) {
-  return (
-    <T variant="sectionHeader" tone="secondary" accessibilityRole="header">
-      {title}
-    </T>
-  );
-}
-
-const BUCKETS = ["failed", "pending", "passed", "skipped"] as const;
-
-function Checks({ detail }: { detail: PrDetailResult }) {
-  const { colors } = useTheme();
-  const reduced = useReducedMotion();
-  const sections = useMemo(() => checkSections(detail), [detail]);
-  const summary = useMemo(() => summarizeChecks(detail.checks), [detail.checks]);
-  const [unfolded, setUnfolded] = useState(false);
-  const turn = useSharedValue(0);
-  useEffect(() => {
-    turn.set(reduced ? (unfolded ? 1 : 0) : withTiming(unfolded ? 1 : 0, { duration: DURATION.state, easing: EASE_OUT }));
-  }, [unfolded, reduced, turn]);
-  const chevron = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.get() * 90}deg` }] }));
-  if (!detail.checks.length) return null;
-  const fill = { failed: colors.negative, pending: colors.warning, passed: colors.positive, skipped: colors.line };
-  return (
-    <View style={{ gap: space.sm }}>
-      <SectionTitle title="Checks" />
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-        <View style={{ flexDirection: "row", width: 56, height: 4, gap: 1.5 }} accessible={false}>
-          {BUCKETS.filter((b) => summary[b] > 0).map((b) => (
-            <View key={b} style={{ flex: summary[b], height: 4, borderRadius: 2, backgroundColor: fill[b] }} />
-          ))}
-        </View>
-        <T variant="footnote" tone="secondary">
-          {checksPhrase(summary)}
-        </T>
-      </View>
-      <View>
-        {sections.open.map((group) => (
-          <CheckRow key={group.key} group={group} />
-        ))}
-        {sections.folded.length ? (
-          <>
-            <Tap
-              label={unfolded ? "Hide finished checks" : `Show ${sections.foldLabel} checks`}
-              expanded={unfolded}
-              feedback="highlight"
-              onPress={() => setUnfolded((v) => !v)}
-              style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44 }}
-            >
-              <T variant="subhead" tone="secondary">
-                {sections.foldLabel}
-              </T>
-              <Animated.View style={chevron}>
-                <Icon name="chevron.right" size={11} color={colors.muted} />
-              </Animated.View>
-            </Tap>
-            {unfolded ? sections.folded.map((group) => <CheckRow key={group.key} group={group} />) : null}
-          </>
-        ) : null}
-      </View>
-    </View>
-  );
-}
-
-function CheckRow({ group }: { group: CheckGroup }) {
-  const { colors } = useTheme();
-  const word = group.detail || (group.bucket === "passed" ? "Passed" : "");
-  const body = (
-    <>
-      <StatusGlyph phase={CHECK_PHASE[group.bucket]} size={14} animated={group.bucket === "pending"} />
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <T variant="subhead" numberOfLines={1}>
-          {group.label}
-        </T>
-        {word ? (
-          <T variant="caption" tone={group.bucket === "failed" ? "negative" : "secondary"} numberOfLines={1}>
-            {word}
-          </T>
-        ) : null}
-      </View>
-      {group.elapsed ? (
-        <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
-          {group.elapsed}
-        </T>
-      ) : null}
-      {group.url ? <Icon name="arrow.up.right" size={12} color={colors.muted} /> : null}
-    </>
-  );
-  const spoken = [group.label, word || checkBucket(group.checks[0]!), group.elapsed].filter(Boolean).join(", ");
-  const style = { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 44, paddingVertical: space.xs } as const;
-  return group.url ? (
-    <Tap label={`${spoken}. Open details`} feedback="highlight" onPress={() => void Linking.openURL(group.url)} style={style}>
-      {body}
-    </Tap>
-  ) : (
-    <View accessible accessibilityLabel={spoken} style={style}>
-      {body}
-    </View>
-  );
-}
-
-/** The body clamped to about six lines of prose, with Show more when it runs longer. */
-function Description({ body }: { body: string }) {
-  const { scale } = useProseLine();
-  const [open, setOpen] = useState(false);
-  const [height, setHeight] = useState(0);
-  const clamp = DESCRIPTION_LINES * scale;
-  const long = height > clamp + 8;
-  if (!body.trim()) return null;
-  return (
-    <View style={{ gap: space.sm }}>
-      <SectionTitle title="Description" />
-      <View style={{ maxHeight: open || !long ? undefined : clamp, overflow: "hidden" }}>
-        <View onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
-          <Markdown text={body} />
-        </View>
-      </View>
-      {long ? (
-        <Tap label={open ? "Show less of the description" : "Show more of the description"} expanded={open} feedback="highlight" onPress={() => setOpen((v) => !v)} style={{ alignSelf: "flex-start", minHeight: 44, justifyContent: "center" }}>
-          <T variant="label" tone="accent">
-            {open ? "Show less" : "Show more"}
-          </T>
-        </Tap>
-      ) : null}
-    </View>
-  );
-}
-
-/** Prose's line height at the reader's text size (Markdown sets prose). */
-function useProseLine() {
-  const { fontScale } = useWindowDimensions();
-  return { scale: 26 * Math.min(fontScale, 2) };
-}
-
-function Files({ entry, number, onSeeAll }: { entry: PrEntry; number: number; onSeeAll: () => void }) {
-  const { colors } = useTheme();
-  const page = usePrFiles(entry.target, number, entry.detail?.head_sha);
-  if (!page?.files.length) return null;
-  const total = entry.detail?.changed_files ?? page.files.length;
-  return (
-    <View style={{ gap: space.sm }}>
-      <SectionTitle title="Files" />
-      <View>
-        {page.files.slice(0, FILES_SHOWN).map((file) => (
-          <View
-            key={file.path}
-            accessible
-            accessibilityLabel={`${file.path}, ${file.additions} added, ${file.deletions} removed`}
-            style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 36 }}
-          >
-            <T variant="code" numberOfLines={1} ellipsizeMode="head" style={{ flex: 1 }}>
-              {file.path}
-            </T>
-            <T variant="caption" style={{ color: colors.positive, fontVariant: ["tabular-nums"] }}>{`+${file.additions}`}</T>
-            <T variant="caption" style={{ color: colors.negative, fontVariant: ["tabular-nums"] }}>{`−${file.deletions}`}</T>
-          </View>
-        ))}
-      </View>
-      <Tap label={`See all ${count(total, "changed file")}`} feedback="highlight" onPress={onSeeAll} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44, alignSelf: "flex-start" }}>
-        <T variant="label" tone="accent">
-          See all changes
-        </T>
-        <Icon name="chevron.right" size={11} color={colors.accent} />
-      </Tap>
-    </View>
-  );
 }
