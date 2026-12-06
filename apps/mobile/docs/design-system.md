@@ -418,29 +418,37 @@ harness logo (a terminal for a process), the title with its age trailing, and a
 12 pt status glyph with the status line under it. Segment, headers and logos all
 start on the page's 24 pt edge; the row highlight bleeds 12 pt past it.
 
-### Pull request card and sheet (`PrLinkCard.tsx`, `app/pr-sheet.tsx`, `prSheetModel.ts`)
+### Pull request card, sheet and page (`PrLinkCard.tsx`, `PrFacts.tsx`, `app/pr-sheet.tsx`, `app/pull.tsx`, `prSheetModel.ts`)
 
-A pull request a turn linked reads as the desktop card: state tile, title and
-number, one line of facts (state, checks bar, review, +/−) and `⑂ head → base`.
-Glass on iOS, the opaque `surface` on Android; it presses to 0.97. A tap opens the
-pull request sheet, its own 44 pt ↗ opens GitHub, a long-press offers Copy link
-and Open on GitHub. Card and sheet share one read (`prLinkStore.ts`: the project
-that owns the repository on any machine, reused for a minute, read again when the
-sheet opens; files only in the sheet).
+A pull request a turn linked reads as a compact card: title and number, one line
+of facts (the compact `StateChip`, checks bar, review, +/−) and `⑂ head › base`
+(the head gives way in the middle, the base stays whole). Glass on iOS, the
+opaque `surface` on Android; it presses to 0.97. A tap opens the sheet, its own
+44 pt ↗ opens GitHub, a long-press offers Copy link and Open on GitHub. Card and
+sheet share one read (`prLinkStore.ts`: the project that owns the repository on
+any machine, reused for a minute, read again when the sheet opens).
 
-The sheet opens at half height and grows to full. Header: a 44 pt state tile,
-the `title` (2 lines) and `#123 · owner/repo`; then `head → base` as two `well`
-capsules that copy; one `card` block for state · mergeability, review, size;
-Checks (bar, failing and running groups open, the rest under "N passed ›", the
-chevron turning 0→90° in 180 ms); the description clamped to six lines; the first
-five files and See all changes (the `/pull` page). A floating bar over a bottom
-`ProgressiveEdge`: a `GlassPill` primary only when `sheetPrimary` (the shared
-assessment, as the desktop card) allows Merge with its method, or a draft's Ready
-for review; then a `GlassButtonGroup` of Open on GitHub · Copy link · Open in
-Kybern. Merge asks first with the desktop dialog's words, shows progress in the
-pill, then a success haptic, the sheet's own toast, and the tile's one flourish:
-the merged state grows in from 0.86 on `SELECT` as it cross-fades (a fade under
-Reduce Motion). Sections never stagger in.
+The sheet opens at half height and grows to full. Header: a Close pill, `PR #123`
+centred, and one capsule holding … (Open in Kybern, Copy link, Copy branch name)
+and ↗ (GitHub). Body, shared with the full page (`PrFacts.tsx`): the tinted
+`StateChip` (open green, draft grey, merged accent, closed and conflicts red; a ⌄
+when it offers Ready for review or Close) and `repo #123`; the title at 28/34
+bold; avatar · author · age; label chips with their GitHub colour dot; one soft
+`card` block (radius 20, no lines) of facts: Branch (tap copies), Changes
+(unfolds the files), Merge (the shared assessment's headline in its severity),
+Reviews (reviewer avatars), Comments, Checks (unfolds every check, failing
+first). Folds turn their chevron 180° in 180 ms; nothing staggers in. Then the
+Description fold over the Markdown.
+
+The action floats over a bottom `ProgressiveEdge`: a 56 pt `prominent` capsule
+with the kit's glass shadow, "⑂ Merge" and, when the repository allows more than
+one method, a ⌄ that picks squash / merge commit / rebase (`mergeMethods`). It
+shows only when `sheetPrimary` allows Merge, or a draft's Ready for review.
+Merge asks first with the desktop dialog's words, shows progress in the capsule,
+then a success haptic, the sheet's own toast and the chip's one flourish: the
+merged state grows in from 0.86 on `SELECT` as it cross-fades (a fade under
+Reduce Motion). The page keeps its back circle, Review and … actions, and its
+Conversation section.
 
 ### Work tree (`src/features/WorkTree.tsx`, `workTreeModel.ts`)
 
