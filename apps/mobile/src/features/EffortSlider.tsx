@@ -23,13 +23,13 @@ import { haptics } from "../ui/haptics";
 import { radius, useTheme } from "../ui/theme";
 import { nearestStep, projectedStep, stepPosition } from "./effortSliderModel";
 
-const TRACK = 28;
-const THUMB = 32;
-const DOT = 6;
+const TRACK = 22;
+const THUMB = 26;
+const DOT = 5;
 /** Room above and below the track so the thumb and its shadow aren't cut. */
-const HEIGHT = 36;
-/** Grows the 36 pt row to a 44 pt target. */
-const SLOP = { top: 4, bottom: 4 };
+const HEIGHT = 30;
+/** Grows the 30 pt row to a 44 pt target. */
+const SLOP = { top: 7, bottom: 7 };
 const ANDROID = Platform.OS === "android";
 
 function Dot({ index, count, span, x }: { index: number; count: number; span: number; x: SharedValue<number> }) {

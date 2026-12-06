@@ -4,12 +4,12 @@
 //   [tile] Title                              ✓   one quiet line under the name
 //          Detail
 //
-// Rows are flat on the page (the September look), each a 56 pt target with a small
+// Rows are flat on the page (the September look), each a 48 pt target with a small
 // tile. The checkmark moves to the chosen row: it fades in and settles from a
 // little smaller on the `SELECT` spring (no recoil: a tap carries no energy) and
 // fades out of the old row. Reduce Motion keeps the fade.
-import { useRef, type ReactNode } from "react";
-import { TextInput, View } from "react-native";
+import { type ReactNode } from "react";
+import { View } from "react-native";
 import Animated, {
   FadeOut,
   LayoutAnimationConfig,
@@ -22,7 +22,8 @@ import { DURATION, EASE_OUT, SELECT } from "../components/liquid/motion";
 import type { ProviderKind } from "../state/protocol";
 import { Icon, T, Tap, type IconName } from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
-import { maxScale, radius, space, useTheme, useType } from "../ui/theme";
+import { SheetSearch } from "../ui/Search";
+import { radius, useTheme } from "../ui/theme";
 
 /** The checkmark's entrance: from 0.7 and transparent, settling without recoil. */
 function checkEntering(reduced: boolean) {
@@ -49,21 +50,21 @@ export function SelectionCheck({ color }: { color?: string }) {
   );
 }
 
-/** A 32 pt tile holding a row's mark or glyph, on `raised`. */
+/** A 30 pt tile holding a row's mark or glyph, on `raised`. */
 export function OptionTile({ kind, icon, tint }: { kind?: ProviderKind; icon?: IconName; tint?: string }) {
   const { colors } = useTheme();
   return (
     <View
       style={{
-        width: 32,
-        height: 32,
+        width: 30,
+        height: 30,
         borderRadius: radius.sm,
         backgroundColor: colors.raised,
         alignItems: "center",
         justifyContent: "center",
       }}
     >
-      {icon ? <Icon name={icon} size={17} color={tint ?? colors.ink} /> : kind ? <ProviderMark kind={kind} size={18} /> : null}
+      {icon ? <Icon name={icon} size={16} color={tint ?? colors.ink} /> : kind ? <ProviderMark kind={kind} size={17} /> : null}
     </View>
   );
 }
@@ -103,9 +104,9 @@ export function OptionRow({
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 14,
-        minHeight: 56,
-        paddingVertical: 10,
+        gap: 12,
+        minHeight: 48,
+        paddingVertical: 7,
       }}
     >
       {leading}
@@ -128,68 +129,14 @@ export function OptionRow({
   );
 }
 
-/** The slim search heading a list: 36 pt capsule, magnifier, clear button. */
-export function SlimSearch({
-  value,
-  onChangeText,
-  placeholder,
-  onSubmit,
-  onFocus,
-}: {
+/** The slim search heading a list: the kit's `SheetSearch` (36 pt; 34 in the model sheet). */
+export function SlimSearch(props: {
   value: string;
   onChangeText: (text: string) => void;
   placeholder: string;
   onSubmit?: () => void;
   onFocus?: () => void;
+  height?: number;
 }) {
-  const { colors } = useTheme();
-  const type = useType();
-  const input = useRef<TextInput>(null);
-  return (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: space.sm,
-        height: 36,
-        paddingStart: 12,
-        borderRadius: radius.full,
-        backgroundColor: colors.raised,
-      }}
-    >
-      <Icon name="magnifyingglass" size={15} color={colors.secondary} />
-      <TextInput
-        ref={input}
-        value={value}
-        onChangeText={onChangeText}
-        onSubmitEditing={onSubmit}
-        onFocus={onFocus}
-        placeholder={placeholder}
-        placeholderTextColor={colors.muted}
-        selectionColor={colors.accent}
-        autoCapitalize="none"
-        autoCorrect={false}
-        returnKeyType="search"
-        accessibilityLabel={placeholder}
-        maxFontSizeMultiplier={maxScale("body")}
-        underlineColorAndroid="transparent"
-        style={[type.subhead, { flex: 1, color: colors.ink, paddingVertical: 0, letterSpacing: 0 }]}
-      />
-      {value ? (
-        <Tap
-          label="Clear search"
-          feedback="none"
-          onPress={() => {
-            onChangeText("");
-            input.current?.focus();
-          }}
-          style={{ alignItems: "center" }}
-        >
-          <Icon name="xmark.circle" size={16} color={colors.muted} />
-        </Tap>
-      ) : (
-        <View style={{ width: space.md }} />
-      )}
-    </View>
-  );
+  return <SheetSearch {...props} />;
 }

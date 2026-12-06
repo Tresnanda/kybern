@@ -3,21 +3,23 @@
 // all draw it.
 //
 //   ┌ rail ┐┌ panel ─────────────────────────────┐
-//   │  ★   ││ Codex                              │  title: the agent ("Favourites")
-//   │ ──── ││ ( ⌕ Search models               )  │
-//  ▌│[◎]   ││ ░ GPT-6.2 Sol                  ☆ ░ │  the current model: soft highlight
-//   │[✳]M  ││   GPT-6.2 Astra                ☆   │
-//   │[✳]W  ││   GPT-6.1 Sol                  ★   │
+//   │  📌  ││ Codex                              │  title: the agent ("Pinned"), 20 pt
+//   │ ──── ││ ( ⌕ Search models               )  │  34 pt
+//  ▌│[◎]   ││ ░ GPT-6.2 Sol                  📍 ░ │  the current model: soft highlight
+//   │[✳]M  ││   GPT-6.2 Astra                📍   │  15 pt name, 12 pt line, 40–44 pt rows
+//   │[✳]W  ││   GPT-6.1 Sol                  📌   │
 //   └──────┘└────────────────────────────────────┘
 //   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  the list fades out (no hairline)
-//    (⚡)              High                   ↺      fast · effort · reset, one 32 pt line
-//   (●══●══◯──●──●)                                  the effort slider, 28 pt track
+//    (⚡)              High                   ↺      fast · effort · reset, one 28 pt line
+//   (●══●══◯──●──●)                                  the effort slider, 30 pt row, 26 pt thumb
 //
-// A light picker, not a page: it opens at a medium detent (58 %), a 22 pt
-// title, 44–48 pt rows, and grows to full height when dragged or searched.
+// A light picker, not a page: it opens at a medium detent (58 %), a 20 pt
+// title, 40–44 pt rows on a 56 pt rail of 40 pt tiles, and grows to full height
+// when dragged or searched. Small visuals keep 44 pt targets through hitSlop.
 //
-// The rail lists every agent account (one tile per account when an agent has
-// several, with the account's initial), under a Favourites tile. Tapping a tile
+// Favourites are pins, never stars (the owner banned star glyphs, 2026-12). The
+// rail lists every agent account (one tile per account when an agent has
+// several, with the account's initial), under a Pinned tile. Tapping a tile
 // only switches the list; choosing a model commits the agent, account and model
 // together through the caller's switching code. The bar works on the committed
 // model and hides what the model doesn't offer.
@@ -34,7 +36,6 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSheetExpand } from "../ui/AndroidNavigation";
 import { ProgressiveEdge } from "../ui/glass";
-import Svg, { Path } from "react-native-svg";
 import {
   backendLabel,
   catalogBackends,
@@ -70,12 +71,14 @@ export type SheetTarget = { kind: ProviderKind; instance: string };
 /** The model sheet opens at this phone detent and grows to full height when dragged or searched. */
 export const MODEL_SHEET_DETENT = 0.58;
 
-const RAIL = 64;
-const TILE = 48;
+const RAIL = 56;
+const TILE = 40;
 const RAIL_TOP = 8;
-/** The short divider under Favourites: a hairline with 10 pt above and below. */
-const RAIL_DIVIDER = 21;
-const RAIL_GAP = 10;
+/** The short divider under Pinned: a hairline with 8 pt above and below. */
+const RAIL_DIVIDER = 17;
+const RAIL_GAP = 8;
+/** Grows a 40 pt tile to a 44 pt target. */
+const TILE_SLOP = (44 - TILE) / 2;
 /** Where the list meets the search above it and the bar below: it dissolves, never a hard line. */
 const LIST_EDGE = 12;
 const ANDROID = Platform.OS === "android";
@@ -91,38 +94,23 @@ type RailTile = {
 const targetKey = (t: SheetTarget) => `${t.kind}:${t.instance}`;
 const defaultInstance = (p: ProviderStatus) => (p.instances.includes("default") ? "default" : (p.instances[0] ?? "default"));
 
-/** A five-point star, drawn so outline and fill are exact on both platforms. */
-function StarGlyph({ filled, size = 20, color }: { filled: boolean; size?: number; color: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" accessible={false}>
-      <Path
-        d="M12 3.2l2.62 5.48 6.03.74-4.43 4.15 1.13 5.97L12 16.62l-5.35 2.92 1.13-5.97-4.43-4.15 6.03-.74z"
-        fill={filled ? color : "none"}
-        stroke={color}
-        strokeWidth={1.6}
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
 /**
- * The favourite toggle at a row's end. Starring gives a light haptic and the star
- * pops from 0.85 to 1: critically damped on iOS, with the liquid-gooey recoil on
- * Android. Reduce Motion changes it at once.
+ * The pin toggle at a row's end. Pinning gives a light haptic and the pin pops
+ * from 0.85 to 1: critically damped on iOS, with the liquid-gooey recoil on
+ * Android. Reduce Motion changes it at once. A 36 pt box, 44 pt with its slop.
  */
-function StarToggle({ starred, name, onToggle, disabled }: { starred: boolean; name: string; onToggle: () => void; disabled?: boolean }) {
+function PinToggle({ pinned, name, onToggle, disabled }: { pinned: boolean; name: string; onToggle: () => void; disabled?: boolean }) {
   const { colors } = useTheme();
   const reduced = useReducedMotion();
   const scale = useSharedValue(1);
   const style = useAnimatedStyle(() => ({ transform: [{ scale: scale.get() }] }));
   return (
     <Tap
-      label={starred ? `Remove ${name} from favourites` : `Add ${name} to favourites`}
-      selected={starred}
+      label={pinned ? `Unpin ${name}` : `Pin ${name}`}
+      selected={pinned}
       disabled={disabled}
       feedback="none"
-      hitSlop={6}
+      hitSlop={4}
       onPress={() => {
         haptics.threshold();
         if (!reduced) {
@@ -131,16 +119,16 @@ function StarToggle({ starred, name, onToggle, disabled }: { starred: boolean; n
         }
         onToggle();
       }}
-      style={{ width: 44, height: 44, alignItems: "center" }}
+      style={{ width: 36, height: 36, minHeight: 36, minWidth: 36, alignItems: "center" }}
     >
       <Animated.View style={style}>
-        <StarGlyph filled={starred} color={starred ? colors.star : colors.muted} />
+        <Icon name={pinned ? "pin.fill" : "pin"} size={16} color={pinned ? colors.accent : colors.muted} />
       </Animated.View>
     </Tap>
   );
 }
 
-/** One model row: the name, an optional line, the star. The current model sits on a soft highlight. */
+/** One model row: the name, an optional line, the pin. The current model sits on a soft highlight. */
 function ModelRow({
   title,
   detail,
@@ -171,27 +159,27 @@ function ModelRow({
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: space.md,
-        minHeight: 44,
-        paddingVertical: 4,
-        paddingStart: 14,
-        paddingEnd: 0,
-        borderRadius: radius.md,
+        gap: 10,
+        minHeight: 40,
+        paddingVertical: 3,
+        paddingStart: 12,
+        paddingEnd: 2,
+        borderRadius: radius.sm,
         backgroundColor: current ? colors.raised : undefined,
       }}
     >
       {leading}
       <View style={{ flex: 1 }}>
-        <T variant="body" numberOfLines={1} style={{ lineHeight: 22 }}>
+        <T variant="subhead" numberOfLines={1} style={{ fontSize: 15, lineHeight: 20 }}>
           {title}
         </T>
         {detail ? (
-          <T variant="footnote" tone="secondary" numberOfLines={1} style={{ lineHeight: 17 }}>
+          <T variant="caption" tone="secondary" numberOfLines={1} style={{ fontSize: 12, lineHeight: 16 }}>
             {detail}
           </T>
         ) : null}
       </View>
-      {trailing ?? <View style={{ width: 44 }} />}
+      {trailing ?? <View style={{ width: 36 }} />}
     </Tap>
   );
 }
@@ -206,9 +194,9 @@ function AccountBadge({ initial, color }: { initial: string; color?: string }) {
         position: "absolute",
         right: -5,
         bottom: -5,
-        width: 22,
-        height: 22,
-        borderRadius: 11,
+        width: 18,
+        height: 18,
+        borderRadius: 9,
         borderWidth: 2,
         borderColor: colors.background,
         backgroundColor: swatch?.fill ?? colors.secondary,
@@ -216,7 +204,7 @@ function AccountBadge({ initial, color }: { initial: string; color?: string }) {
         justifyContent: "center",
       }}
     >
-      <T variant="caption" style={{ color: swatch?.fg ?? colors.background, fontWeight: "700", lineHeight: 14 }} maxFontSizeMultiplier={1}>
+      <T variant="caption" style={{ color: swatch?.fg ?? colors.background, fontWeight: "700", fontSize: 10, lineHeight: 12 }} maxFontSizeMultiplier={1}>
         {initial}
       </T>
     </View>
@@ -238,12 +226,12 @@ function RailButton({
 }) {
   const { colors } = useTheme();
   return (
-    <Tap label={label} selected={selected} onPress={onPress} style={{ width: TILE, height: TILE }}>
+    <Tap label={label} selected={selected} onPress={onPress} hitSlop={TILE_SLOP} style={{ width: TILE, height: TILE, minWidth: TILE, minHeight: TILE }}>
       <View
         style={{
           width: TILE,
           height: TILE,
-          borderRadius: radius.md,
+          borderRadius: radius.sm + 2,
           backgroundColor: colors.raised,
           alignItems: "center",
           justifyContent: "center",
@@ -257,11 +245,11 @@ function RailButton({
           pointerEvents="none"
           style={{
             position: "absolute",
-            top: -4,
-            left: -4,
-            right: -4,
-            bottom: -4,
-            borderRadius: radius.md + 4,
+            top: -3,
+            left: -3,
+            right: -3,
+            bottom: -3,
+            borderRadius: radius.sm + 5,
             borderWidth: 2,
             borderColor: colors.ink,
           }}
@@ -386,7 +374,7 @@ export function ModelSheet({
   useEffect(() => {
     bar.set(withSpring(barY, SELECT));
   }, [barY, bar]);
-  const barStyle = useAnimatedStyle(() => ({ transform: [{ translateY: bar.get() + (TILE - 24) / 2 }] }));
+  const barStyle = useAnimatedStyle(() => ({ transform: [{ translateY: bar.get() + (TILE - 20) / 2 }] }));
 
   const openTile = (t: RailTile) => {
     if (!t.provider.available) {
@@ -455,7 +443,7 @@ export function ModelSheet({
     });
   };
 
-  const title = viewing === "favorites" ? "Favourites" : (tile?.provider.display_name ?? providerDisplayName(current?.kind ?? ""));
+  const title = viewing === "favorites" ? "Pinned" : (tile?.provider.display_name ?? providerDisplayName(current?.kind ?? ""));
   const subtitle =
     viewing === "favorites"
       ? null
@@ -471,7 +459,7 @@ export function ModelSheet({
       onScroll={onListScroll}
       scrollEventThrottle={16}
       style={{ flex: 1 }}
-      contentContainerStyle={{ paddingHorizontal: space.sm, paddingTop: space.xs, paddingBottom: space.lg, gap: 2 }}
+      contentContainerStyle={{ paddingHorizontal: space.sm, paddingTop: LIST_EDGE, paddingBottom: space.lg, gap: 2 }}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
       nestedScrollEnabled
@@ -502,13 +490,13 @@ export function ModelSheet({
                 title={name}
                 detail={[agent, account].filter(Boolean).join(" · ")}
                 label={`${name}, ${agent}${account ? `, ${account}` : ""}`}
-                leading={<ProviderMark kind={favorite.kind as ProviderKind} size={18} />}
+                leading={<ProviderMark kind={favorite.kind as ProviderKind} size={16} />}
                 current={isCurrent}
                 disabled={busy || blocked}
                 onPress={() => chooseFavorite(favorite, model)}
                 trailing={
-                  <StarToggle
-                    starred
+                  <PinToggle
+                    pinned
                     name={name}
                     onToggle={() => toggleFavoriteModel(favorite.kind, favorite.instance, model ?? { id: favorite.id })}
                   />
@@ -518,7 +506,7 @@ export function ModelSheet({
           })
         ) : (
           <T variant="footnote" tone="secondary" style={{ paddingHorizontal: 14, paddingVertical: space.md }}>
-            {query.trim() ? "No favourites match your search." : "Star a model to keep it here."}
+            {query.trim() ? "No pinned models match your search." : "Pin a model to keep it here."}
           </T>
         )
       ) : tile && picker ? (
@@ -543,8 +531,8 @@ export function ModelSheet({
                 onPress={() => choose(tile.target, model)}
                 trailing={
                   model.id ? (
-                    <StarToggle
-                      starred={isStarred(favorites, tile.target.kind, tile.target.instance, model as ProviderModel)}
+                    <PinToggle
+                      pinned={isStarred(favorites, tile.target.kind, tile.target.instance, model as ProviderModel)}
                       name={model.display_name}
                       onToggle={() => toggleFavoriteModel(tile.target.kind, tile.target.instance, model as ProviderModel)}
                     />
@@ -570,7 +558,7 @@ export function ModelSheet({
   const body = (
     <View style={{ flex: 1 }}>
       <View style={{ flex: 1, flexDirection: "row" }}>
-        {/* The rail: Favourites, then every agent account. */}
+        {/* The rail: Pinned, then every agent account. */}
         <View style={{ width: RAIL, borderEndWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}>
           <ScrollView
             showsVerticalScrollIndicator={false}
@@ -579,10 +567,10 @@ export function ModelSheet({
           >
             <Animated.View
               pointerEvents="none"
-              style={[{ position: "absolute", left: 0, top: 0, width: 4, height: 24, borderTopEndRadius: 2, borderBottomEndRadius: 2, backgroundColor: colors.ink }, barStyle]}
+              style={[{ position: "absolute", left: 0, top: 0, width: 3, height: 20, borderTopEndRadius: 2, borderBottomEndRadius: 2, backgroundColor: colors.ink }, barStyle]}
             />
-            <RailButton label="Favourites" selected={viewing === "favorites"} onPress={() => setViewing("favorites")}>
-              <StarGlyph filled size={22} color={colors.star} />
+            <RailButton label="Pinned models" selected={viewing === "favorites"} onPress={() => setViewing("favorites")}>
+              <Icon name="pin.fill" size={18} color={colors.accent} />
             </RailButton>
             <View style={{ width: 24, height: StyleSheet.hairlineWidth, backgroundColor: colors.line, marginVertical: (RAIL_DIVIDER - 1) / 2 }} />
             <View style={{ gap: RAIL_GAP }}>
@@ -596,7 +584,7 @@ export function ModelSheet({
                     dimmed={!t.provider.available || locked(t)}
                     onPress={() => openTile(t)}
                   >
-                    <ProviderMark kind={t.target.kind} size={24} />
+                    <ProviderMark kind={t.target.kind} size={20} />
                     {t.badge ? <AccountBadge initial={t.badge.initial} color={t.badge.color} /> : null}
                   </RailButton>
                 );
@@ -606,13 +594,13 @@ export function ModelSheet({
         </View>
         {/* The panel: the agent's name, the search and its models. */}
         <View style={{ flex: 1 }}>
-          <View style={{ paddingHorizontal: space.lg, paddingTop: embedded ? space.sm : space.md, paddingBottom: space.sm, gap: space.sm }}>
+          <View style={{ paddingHorizontal: 14, paddingTop: embedded ? space.xs : space.sm, paddingBottom: space.xs, gap: 6 }}>
             <View>
               <T
                 variant="title"
                 accessibilityRole="header"
                 numberOfLines={1}
-                style={{ fontSize: 22, lineHeight: 28, letterSpacing: -0.4, fontWeight: "700" }}
+                style={{ fontSize: 20, lineHeight: 25, letterSpacing: -0.3, fontWeight: "700" }}
               >
                 {title}
               </T>
@@ -627,6 +615,7 @@ export function ModelSheet({
               onChangeText={setQuery}
               onFocus={expandSheet}
               placeholder="Search models"
+              height={34}
               onSubmit={() => {
                 if (picker?.customId && !picker.rows.length) applyCustom(picker.customId);
               }}
@@ -659,7 +648,7 @@ export function ModelSheet({
                     label={`${parameter.label}: ${label}. Change`}
                     title={parameter.label}
                     radius={radius.full}
-                    hitSlop={{ top: 6, bottom: 6 }}
+                    hitSlop={{ top: 8, bottom: 8 }}
                     disabled={busy}
                     items={parameter.values.map((item) => {
                       const reason = selectedModel ? traitUnavailableReason(selectedModel, current?.model, parameter.id, item.value) : null;
@@ -672,7 +661,7 @@ export function ModelSheet({
                       };
                     })}
                   >
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 32, paddingHorizontal: space.md, borderRadius: radius.full, backgroundColor: colors.raised }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 28, paddingHorizontal: space.md, borderRadius: radius.full, backgroundColor: colors.raised }}>
                       <T variant="footnote" tone="secondary">
                         {parameter.label}
                       </T>
@@ -684,7 +673,7 @@ export function ModelSheet({
               })}
             </View>
           )}
-          <View style={{ flexDirection: "row", alignItems: "center", height: 32 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", height: 28 }}>
             {fastShown ? (
               <Tap
                 label={fastOn ? `${fastParameter!.label}, on. Turn off` : `${fastParameter!.label}, off. Turn on`}
@@ -694,15 +683,15 @@ export function ModelSheet({
                   haptics.select();
                   chooseTrait(fastParameter!.id, fastOn ? fastSwitch!.off : fastSwitch!.on);
                 }}
-                hitSlop={6}
-                style={{ width: 32, height: 32, minHeight: 32, minWidth: 32, alignItems: "center" }}
+                hitSlop={8}
+                style={{ width: 28, height: 28, minHeight: 28, minWidth: 28, alignItems: "center" }}
               >
-                <View style={{ width: 32, height: 32, borderRadius: radius.full, alignItems: "center", justifyContent: "center", backgroundColor: fastOn ? colors.accent : colors.accentSoft }}>
-                  <Icon name={fastOn ? "bolt.fill" : "bolt"} size={16} color={fastOn ? colors.onAccent : colors.accent} />
+                <View style={{ width: 28, height: 28, borderRadius: radius.full, alignItems: "center", justifyContent: "center", backgroundColor: fastOn ? colors.accent : colors.accentSoft }}>
+                  <Icon name={fastOn ? "bolt.fill" : "bolt"} size={14} color={fastOn ? colors.onAccent : colors.accent} />
                 </View>
               </Tap>
             ) : (
-              <View style={{ width: 32 }} />
+              <View style={{ width: 28 }} />
             )}
             <View style={{ flex: 1, alignItems: "center" }}>
               {effortShown ? (
@@ -720,13 +709,13 @@ export function ModelSheet({
                 label="Reset effort to the default"
                 disabled={busy || shown.isDefault}
                 onPress={() => onEffort!("")}
-                hitSlop={6}
-                style={{ width: 32, height: 32, minHeight: 32, minWidth: 32, alignItems: "center" }}
+                hitSlop={8}
+                style={{ width: 28, height: 28, minHeight: 28, minWidth: 28, alignItems: "center" }}
               >
-                <Icon name="arrow.counterclockwise" size={17} color={colors.secondary} />
+                <Icon name="arrow.counterclockwise" size={15} color={colors.secondary} />
               </Tap>
             ) : (
-              <View style={{ width: 32 }} />
+              <View style={{ width: 28 }} />
             )}
           </View>
           {effortShown && (
