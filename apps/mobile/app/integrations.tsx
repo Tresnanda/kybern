@@ -10,7 +10,7 @@ export default function Integrations() {
   const snapshot = useThread(params.threadId ?? "");
   const thread = app.threads.find((t) => t.id === params.threadId) ?? snapshot.thread ?? undefined;
   return (
-    <Page grouped>
+    <Page>
       <Stack.Screen options={{ title: "Connectors and plugins" }} />
       <IntegrationsSettings
         thread={thread}

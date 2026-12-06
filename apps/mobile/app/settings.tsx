@@ -1,10 +1,9 @@
-// Settings. Phone: a grouped list of categories, each its own page. iPad: the
-// same list as a rail beside the selected page.
+// Settings, as September laid it out. Phone: two raised cards of categories,
+// "On this phone" and "On <computer>", each opening its own page. iPad: the
+// same categories as a rail beside the selected page.
 import Constants from "expo-constants";
-import { Stack } from "expo-router";
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { appVersion } from "../src/features/settings/AppUpdates";
 import {
   SettingsBody,
@@ -17,11 +16,9 @@ import {
 import { useLayout } from "../src/state/layout";
 import { currentClient } from "../src/state/runtime";
 import { choiceMenu, pickSettingsMachine, settingsClient, useSettingsChoice } from "../src/state/machineChoice";
-import { ListRow, SectionFooter, SectionHeader, InsetGroup } from "../src/ui/List";
-import { Page } from "../src/ui/primitives";
-import { CONTENT_MAX_WIDTH, gutter, space, useTheme } from "../src/ui/theme";
-
-const RAIL_WIDTH = 320;
+import { InsetGroup, ListRow } from "../src/ui/List";
+import { Group, Icon, Page, Row, T, Tap } from "../src/ui/primitives";
+import { useTheme } from "../src/ui/theme";
 
 function versionLine() {
   const daemon = (settingsClient() ?? currentClient())?.info?.version;
@@ -30,90 +27,140 @@ function versionLine() {
     .join(" · ");
 }
 
-function Groups({
+/** With more than one machine, the machine settings below belong to the one picked here. */
+function MachineChoice() {
+  const choice = useSettingsChoice();
+  if (!choice) return null;
+  return (
+    <InsetGroup>
+      <ListRow
+        title="Machine"
+        leading="laptopcomputer"
+        value={choice.name}
+        valueMenu={choiceMenu(choice, pickSettingsMachine)}
+      />
+    </InsetGroup>
+  );
+}
+
+// The selectable category list shown in the wide master-detail rail.
+function SettingsRail({
+  label,
+  items,
   selected,
   onSelect,
+  children,
 }: {
-  selected?: CategoryId;
-  onSelect: (id: CategoryId) => void;
+  label: string;
+  items: Category[];
+  selected: CategoryId;
+  onSelect: (category: CategoryId) => void;
+  children?: React.ReactNode;
 }) {
-  const { phone, computer, computerName } = useCategories();
-  // With more than one machine, the machine settings below belong to the one picked here.
-  const choice = useSettingsChoice();
-  const row = (item: Category) => (
-    <ListRow
-      key={item.id}
-      title={item.title}
-      leading={item.icon}
-      subtitle={item.subtitle}
-      subtitleLines={1}
-      selected={selected === item.id}
-      chevron={!selected}
-      onPress={() => onSelect(item.id)}
-    />
-  );
+  const { colors } = useTheme();
   return (
-    <>
-      <SectionHeader title="On this phone" inset first />
-      <InsetGroup>{phone.map(row)}</InsetGroup>
-      <SectionHeader title={`On ${computerName}`} inset />
-      <InsetGroup>
-        {choice ? (
-          <ListRow
-            title="Machine"
-            leading="laptopcomputer"
-            value={choice.name}
-            valueMenu={choiceMenu(choice, pickSettingsMachine)}
-          />
-        ) : null}
-        {computer.map(row)}
-      </InsetGroup>
-      <SectionFooter inset>{versionLine()}</SectionFooter>
-    </>
+    <View style={{ marginBottom: 18 }}>
+      <T variant="caption" tone="secondary" accessibilityRole="header" style={{ marginBottom: 4, paddingHorizontal: 12 }}>
+        {label}
+      </T>
+      {children ? <View style={{ paddingHorizontal: 12 }}>{children}</View> : null}
+      {items.map((item) => {
+        const active = item.id === selected;
+        return (
+          <Tap
+            key={item.id}
+            label={item.title}
+            selected={active}
+            onPress={() => onSelect(item.id)}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "flex-start",
+              gap: 12,
+              paddingHorizontal: 12,
+              paddingVertical: 11,
+              borderRadius: 12,
+              backgroundColor: active ? colors.raised : undefined,
+            }}
+          >
+            <Icon name={item.icon} size={19} color={active ? colors.ink : colors.secondary} />
+            <T variant="label" numberOfLines={1} style={{ flex: 1 }}>
+              {item.title}
+            </T>
+          </Tap>
+        );
+      })}
+    </View>
   );
 }
 
 export default function SettingsScreen() {
   const { colors } = useTheme();
-  const { regular, width } = useLayout();
-  const insets = useSafeAreaInsets();
+  const { regular } = useLayout();
+  const { phone, computer, computerName } = useCategories();
   const [selected, setSelected] = useState<CategoryId>("appearance");
-  if (!regular)
+  const computerLabel = `On ${computerName}`;
+
+  if (regular) {
     return (
-      <Page grouped>
-        <Stack.Screen options={{ headerStyle: { backgroundColor: colors.grouped } }} />
-        <Groups onSelect={openCategory} />
-      </Page>
+      <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.background }}>
+        <View style={{ width: 300, borderRightWidth: 0.5, borderColor: colors.line }}>
+          <ScrollView
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerStyle={{ padding: 14, paddingTop: 20 }}
+            showsVerticalScrollIndicator={false}
+          >
+            <SettingsRail label="On this phone" items={phone} selected={selected} onSelect={setSelected} />
+            <SettingsRail label={computerLabel} items={computer} selected={selected} onSelect={setSelected}>
+              <MachineChoice />
+            </SettingsRail>
+          </ScrollView>
+        </View>
+        <ScrollView
+          key={selected}
+          style={{ flex: 1 }}
+          contentInsetAdjustmentBehavior="automatic"
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
+          contentContainerStyle={{ padding: 24, width: "100%", maxWidth: 760, alignSelf: "center" }}
+        >
+          <T variant="title" accessibilityRole="header" style={{ marginBottom: 18 }}>
+            {TITLES[selected]}
+          </T>
+          <SettingsBody category={selected} />
+          <T variant="caption" tone="muted" style={{ marginTop: 24 }}>
+            {versionLine()}
+          </T>
+        </ScrollView>
+      </View>
     );
-  const detailWidth = width - RAIL_WIDTH;
+  }
+
+  const card = { backgroundColor: colors.raised, borderRadius: 24, paddingHorizontal: 18 };
+  const row = (item: Category) => (
+    <Row
+      key={item.id}
+      title={item.title}
+      detail={item.subtitle}
+      detailLines={1}
+      icon={item.icon}
+      onPress={() => openCategory(item.id)}
+    />
+  );
   return (
-    <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.grouped }}>
-      <Stack.Screen options={{ title: TITLES[selected], headerStyle: { backgroundColor: colors.grouped } }} />
-      <ScrollView
-        style={{ width: RAIL_WIDTH, flexGrow: 0, borderRightWidth: 0.5, borderColor: colors.line }}
-        contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{ padding: space.lg, paddingBottom: insets.bottom + space["2xl"] }}
-        showsVerticalScrollIndicator={false}
-      >
-        <Groups selected={selected} onSelect={setSelected} />
-      </ScrollView>
-      <ScrollView
-        key={selected}
-        style={{ flex: 1 }}
-        contentInsetAdjustmentBehavior="automatic"
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="interactive"
-        contentContainerStyle={{
-          paddingHorizontal: gutter(detailWidth),
-          paddingTop: space.lg,
-          paddingBottom: insets.bottom + space["2xl"],
-          width: "100%",
-          maxWidth: CONTENT_MAX_WIDTH,
-          alignSelf: "center",
-        }}
-      >
-        <SettingsBody category={selected} />
-      </ScrollView>
-    </View>
+    <Page>
+      <Group title="On this phone">
+        <View style={card}>{phone.map(row)}</View>
+      </Group>
+      <Group title={computerLabel}>
+        <View style={card}>
+          <MachineChoice />
+          {computer.map(row)}
+        </View>
+      </Group>
+      <T variant="caption" tone="muted">
+        {versionLine()}
+      </T>
+    </Page>
   );
 }
