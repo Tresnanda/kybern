@@ -1,6 +1,7 @@
-// One pull request (parity P1-2): state, branches, checks, description and conversation.
-// Review opens a sheet; Check out and Send to agent pick a worktree conversation in a sheet;
-// comments can be selected and sent to an agent that repairs the branch.
+// One pull request, laid out like the September task page: state, title and branches, then
+// Checks, Description and Conversation sections on the plain page. Review opens a sheet;
+// Check out and Send to agent pick a worktree conversation in a sheet; comments can be
+// selected and sent to an agent that repairs the branch.
 import * as Clipboard from "expo-clipboard";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
@@ -16,25 +17,21 @@ import {
   sortChecks,
   summarizeChecks,
 } from "../../../packages/kybern-client/src/pullRequests";
-import { CHECK_PHASE, PrStateGlyph, prStateColor } from "../src/features/PullRequests";
+import { CHECK_PHASE, PrSection, PrStateGlyph, prStateColor } from "../src/features/PullRequests";
 import { ProblemState } from "../src/ui/Problem";
 import { count } from "../src/state/format";
 import type { PrReviewEntry } from "../src/state/protocol";
 import { usePrPage, usePullRequest } from "../src/state/pulls";
-import { useApp } from "../src/state/runtime";
+import { errorText } from "../src/state/runtime";
 import { relativeTime } from "../src/state/threadList";
-import { HeaderActions, type MenuItem } from "../src/ui/ActionMenu";
-import { confirm } from "../src/ui/Alert";
+import { Alert, confirm } from "../src/ui/Alert";
 import { Check } from "../src/ui/CheckRow";
-import { ChromeBar } from "../src/ui/ChromeBar";
-import { InsetGroup, ListRow, SectionHeader } from "../src/ui/List";
 import { Markdown } from "../src/ui/Markdown";
-import { Button, Empty, ErrorBanner, T, Tap } from "../src/ui/primitives";
+import { Button, ErrorBanner, Icon, IconButton, styles, T, Tap } from "../src/ui/primitives";
 import { StatusGlyph } from "../src/ui/TaskGlyphs";
 import { showToast } from "../src/ui/Toast";
-import { CONTENT_MAX_WIDTH, gutter, radius, space, useTheme } from "../src/ui/theme";
+import { useTheme } from "../src/ui/theme";
 import { Working } from "../src/ui/Working";
-import { useWindowDimensions } from "react-native";
 import { useLists } from "../src/state/useLists";
 
 const CHECKS_SHOWN = 5;
@@ -43,12 +40,10 @@ const BUCKET_WORD = { passed: "Passed", failed: "Failing", pending: "Running", s
 export default function PullRequestScreen() {
   const { projectId = "", number: raw = "0", repo } = useLocalSearchParams<{ projectId: string; number: string; repo?: string }>();
   const number = Number(raw);
-  const app = useApp();
   // Every machine's projects: the computer the phone is at may be away (#245).
   const lists = useLists(null);
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
   const project = lists.projects.find((p) => p.id === projectId);
   const pr = usePullRequest(projectId, number, repo);
   const detail = pr.detail;
@@ -90,7 +85,8 @@ export default function PullRequestScreen() {
       onConfirm: () =>
         void pr.act("close").then(
           () => showToast("Pull request closed"),
-          (e) => showToast(String((e as Error).message ?? e)),
+          (e) =>
+            Alert.alert("The pull request is still open", errorText(e, "close the pull request"), [{ text: "OK" }]),
         ),
     });
   }
@@ -99,29 +95,59 @@ export default function PullRequestScreen() {
       pathname: mode === "review" ? "/pull-review" : "/pull-send",
       params: { projectId, number: String(number), ...(repo ? { repo } : {}), ...(mode === "review" ? {} : { mode }) },
     });
-  const menu: MenuItem[] = [
-    { title: "Send to agent…", icon: "paperplane", disabled: !open || !!repo, onPress: () => openSheet("repair") },
-    { title: "Check out…", icon: "arrow.triangle.branch", disabled: !open || !!repo, onPress: () => openSheet("checkout") },
-    { title: "Open on GitHub", icon: "arrow.up.right", disabled: !p, onPress: () => p && void Linking.openURL(p.url) },
-    { title: "Copy link", icon: "link", disabled: !p, onPress: copyLink },
-    ...(open ? [{ title: "Close pull request…", icon: "xmark.circle" as const, destructive: true, onPress: close }] : []),
-  ];
+  // Send to agent and Check out work in the project's own repository, not a group member's.
+  const local = open && !repo;
+  const menu = () =>
+    Alert.alert(p ? `#${number} ${p.title}` : `#${number}`, undefined, [
+      ...(local
+        ? [
+            { text: "Send to agent…", onPress: () => openSheet("repair") },
+            { text: "Check out…", onPress: () => openSheet("checkout") },
+          ]
+        : []),
+      ...(p
+        ? [
+            { text: "Open on GitHub", onPress: () => void Linking.openURL(p.url) },
+            { text: "Copy link", onPress: copyLink },
+          ]
+        : []),
+      ...(open ? [{ text: "Close pull request…", style: "destructive" as const, onPress: close }] : []),
+      { text: "Cancel", style: "cancel" as const },
+    ]);
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.grouped }}>
-      <Stack.Screen options={{ title: `#${number}`, headerStyle: { backgroundColor: colors.grouped } }} />
-      <HeaderActions
-        buttons={open ? [{ title: "Review", onPress: () => openSheet("review"), disabled: !detail }] : []}
-        menu={{ label: "Pull request actions", title: p ? `#${number} ${p.title}` : undefined, items: menu }}
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <Stack.Screen
+        options={{
+          title: `#${number}`,
+          headerRight: () => (
+            <View style={styles.line}>
+              {open && (
+                <Tap
+                  label="Review this pull request"
+                  disabled={!detail}
+                  onPress={() => openSheet("review")}
+                  hitSlop={8}
+                  style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 8 }}
+                >
+                  <T variant="label" tone={detail ? "ink" : "muted"}>
+                    Review
+                  </T>
+                </Tap>
+              )}
+              <IconButton name="ellipsis" label="Pull request actions" onPress={menu} />
+            </View>
+          ),
+        }}
       />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{
-          paddingHorizontal: gutter(width),
-          paddingTop: space.sm,
-          paddingBottom: insets.bottom + (selected ? 96 : space["3xl"]),
+          paddingHorizontal: 24,
+          paddingTop: 8,
+          paddingBottom: insets.bottom + (selected ? 120 : 40),
           width: "100%",
-          maxWidth: CONTENT_MAX_WIDTH,
+          maxWidth: 760,
           alignSelf: "center",
         }}
         refreshControl={
@@ -131,7 +157,7 @@ export default function PullRequestScreen() {
               setRefreshing(true);
               pr.reload();
             }}
-            tintColor={colors.secondary}
+            tintColor={colors.ink}
           />
         }
       >
@@ -144,22 +170,22 @@ export default function PullRequestScreen() {
         ) : (
           <>
             <ErrorBanner error={pr.error} onRetry={pr.reload} />
-            <View style={{ gap: space.sm, paddingBottom: space.sm }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
-                <PrStateGlyph kind={kind} size={17} />
-                <T variant="subhead" style={{ color: prStateColor(kind, colors), fontWeight: "600" }}>
+            <View style={{ gap: 8 }}>
+              <View style={[styles.line, { gap: 8, minHeight: 0 }]}>
+                <PrStateGlyph kind={kind} size={16} />
+                <T variant="label" style={{ color: prStateColor(kind, colors) }}>
                   {PR_STATE_WORDS[kind]}
                 </T>
                 {!!reviewDecisionWord(p!.review_decision) && open && (
-                  <T variant="subhead" tone="secondary">
-                    {`· ${reviewDecisionWord(p!.review_decision)}`}
+                  <T variant="caption" tone="secondary">
+                    {reviewDecisionWord(p!.review_decision)}
                   </T>
                 )}
               </View>
               <T variant="title" selectable>
                 {p!.title}
               </T>
-              <T variant="footnote" tone="secondary">
+              <T variant="caption" tone="secondary">
                 {`${p!.author} wants to merge `}
                 <T variant="code" tone="ink">
                   {p!.head}
@@ -169,7 +195,7 @@ export default function PullRequestScreen() {
                   {p!.base}
                 </T>
               </T>
-              <T variant="footnote" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
+              <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
                 {[
                   project?.name,
                   `Updated ${relativeTime(p!.updated_at) === "Now" ? "just now" : `${relativeTime(p!.updated_at)} ago`}`,
@@ -181,91 +207,140 @@ export default function PullRequestScreen() {
               </T>
             </View>
 
-            <SectionHeader title="Checks" count={checks.length || undefined} />
-            <InsetGroup>
-              <ListRow
-                title={checksPhrase(summary)}
-                leading={outcome ? <StatusGlyph phase={CHECK_PHASE[outcome]} size={18} animated={outcome === "pending"} /> : "checkmark.seal"}
-              />
+            <PrSection title="Checks" aside={checks.length ? String(checks.length) : undefined}>
+              <View style={[styles.line, { gap: 12, minHeight: 44 }]}>
+                {outcome ? (
+                  <StatusGlyph phase={CHECK_PHASE[outcome]} size={16} animated={outcome === "pending"} />
+                ) : (
+                  <Icon name="checkmark.seal" size={16} color={colors.secondary} />
+                )}
+                <T variant="label" style={{ flex: 1, fontWeight: "400" }}>
+                  {checksPhrase(summary)}
+                </T>
+              </View>
               {(allChecks ? checks : checks.slice(0, CHECKS_SHOWN)).map((check, i) => {
                 const bucket = checkBucket(check);
-                return (
-                  <ListRow
+                const row = (
+                  <>
+                    <StatusGlyph phase={CHECK_PHASE[bucket]} size={14} animated={bucket === "pending"} />
+                    <View style={{ flex: 1 }}>
+                      <T variant="label" style={{ fontWeight: "400" }} numberOfLines={1}>
+                        {check.name}
+                      </T>
+                      <T variant="caption" tone="secondary">
+                        {BUCKET_WORD[bucket]}
+                      </T>
+                    </View>
+                    {check.url ? <Icon name="arrow.up.right" size={12} color={colors.muted} /> : null}
+                  </>
+                );
+                return check.url ? (
+                  <Tap
                     key={`${check.name}:${i}`}
-                    title={check.name}
-                    subtitle={BUCKET_WORD[bucket]}
-                    subtitleLines={1}
-                    leading={<StatusGlyph phase={CHECK_PHASE[bucket]} size={16} animated={bucket === "pending"} />}
-                    chevron={!!check.url}
-                    onPress={check.url ? () => void Linking.openURL(check.url) : undefined}
-                  />
+                    label={`${check.name}, ${BUCKET_WORD[bucket]}. Open on GitHub`}
+                    static
+                    onPress={() => void Linking.openURL(check.url)}
+                    style={[styles.line, { gap: 12, paddingVertical: 6, paddingStart: 2 }]}
+                  >
+                    {row}
+                  </Tap>
+                ) : (
+                  <View key={`${check.name}:${i}`} style={[styles.line, { gap: 12, paddingVertical: 6, paddingStart: 2, minHeight: 44 }]}>
+                    {row}
+                  </View>
                 );
               })}
               {checks.length > CHECKS_SHOWN && (
-                <ListRow
-                  title={allChecks ? "Show fewer" : `Show all ${checks.length}`}
+                <Tap
+                  label={allChecks ? "Show fewer checks" : `Show all ${checks.length} checks`}
+                  expanded={allChecks}
+                  static
                   onPress={() => setAllChecks((v) => !v)}
-                />
+                  style={[styles.line, { gap: 8 }]}
+                >
+                  <Icon name={allChecks ? "chevron.up" : "chevron.down"} size={11} color={colors.muted} />
+                  <T variant="caption" tone="secondary">
+                    {allChecks ? "Show fewer" : `Show all ${checks.length}`}
+                  </T>
+                </Tap>
               )}
-            </InsetGroup>
+            </PrSection>
 
-            <SectionHeader title="Description" />
-            <View style={{ backgroundColor: colors.surface, borderRadius: radius.md, padding: space.lg }}>
+            <PrSection title="Description">
               {detail.body.trim() ? (
                 <Markdown text={detail.body} />
               ) : (
-                <T variant="subhead" tone="muted">
+                <T variant="caption" tone="muted">
                   No description provided.
                 </T>
               )}
-            </View>
+            </PrSection>
 
-            <SectionHeader
+            <PrSection
               title="Conversation"
-              count={entries.length || undefined}
-              action={selected ? { title: "Clear", label: "Clear selected comments", onPress: () => pr.update({ selected: [], findings: {} }) } : undefined}
-            />
-            {pageError ? (
-              <ErrorBanner error={pageError} onRetry={pr.reload} />
-            ) : !comments.data && !reviews.data ? (
-              <Working label="Loading conversation" />
-            ) : entries.length ? (
-              <View style={{ gap: space.sm }}>
-                {entries.map(({ id, entry }) => (
-                  <Comment
-                    key={id}
-                    entry={entry}
-                    selected={pr.draft.selected.includes(id)}
-                    selectable={open && !repo}
-                    onToggle={() => {
-                      try {
-                        pr.toggleFinding(id, entry);
-                      } catch (e) {
-                        showToast((e as Error).message);
-                      }
-                    }}
-                  />
-                ))}
-                {open && !repo && (
-                  <T variant="footnote" tone="muted" style={{ paddingHorizontal: space.lg }}>
-                    Select comments to send them to an agent that repairs this branch.
-                  </T>
-                )}
-              </View>
-            ) : (
-              <Empty variant="inline" title="No comments yet." />
-            )}
+              aside={entries.length ? String(entries.length) : undefined}
+              action={
+                selected
+                  ? { title: "Clear", label: "Clear selected comments", onPress: () => pr.update({ selected: [], findings: {} }) }
+                  : undefined
+              }
+            >
+              {pageError ? (
+                <ErrorBanner error={pageError} onRetry={pr.reload} />
+              ) : !comments.data && !reviews.data ? (
+                <Working label="Loading conversation" />
+              ) : entries.length ? (
+                <View>
+                  {entries.map(({ id, entry }, i) => (
+                    <Comment
+                      key={id}
+                      entry={entry}
+                      first={i === 0}
+                      selected={pr.draft.selected.includes(id)}
+                      selectable={local}
+                      onToggle={() => {
+                        try {
+                          pr.toggleFinding(id, entry);
+                        } catch {
+                          showToast("Select at most 100 comments for one repair");
+                        }
+                      }}
+                    />
+                  ))}
+                  {local && (
+                    <T variant="caption" tone="muted" style={{ paddingTop: 12 }}>
+                      Select comments to send them to an agent that repairs this branch.
+                    </T>
+                  )}
+                </View>
+              ) : (
+                <T variant="caption" tone="muted">
+                  No comments yet.
+                </T>
+              )}
+            </PrSection>
           </>
         )}
       </ScrollView>
       {selected > 0 && open && (
-        <ChromeBar edge="bottom" tone="grouped">
-          <View style={{ paddingHorizontal: gutter(width), paddingTop: space.md, paddingBottom: insets.bottom ? 0 : space.lg }}>
-            <Button role="prominent" onPress={() => openSheet("repair")}>
+        <View
+          style={{
+            position: "absolute",
+            start: 0,
+            end: 0,
+            bottom: 0,
+            paddingHorizontal: 24,
+            paddingTop: 12,
+            paddingBottom: Math.max(insets.bottom, 16),
+            backgroundColor: colors.background,
+          }}
+        >
+          <View style={{ width: "100%", maxWidth: 760, alignSelf: "center" }}>
+            <Button icon="paperplane" onPress={() => openSheet("repair")}>
               {`Send ${count(selected, "comment")} to agent`}
             </Button>
           </View>
-        </ChromeBar>
+        </View>
       )}
     </View>
   );
@@ -273,11 +348,13 @@ export default function PullRequestScreen() {
 
 function Comment({
   entry,
+  first,
   selected,
   selectable,
   onToggle,
 }: {
   entry: PrReviewEntry;
+  first: boolean;
   selected: boolean;
   selectable: boolean;
   onToggle: () => void;
@@ -286,18 +363,18 @@ function Comment({
   const where = entry.path ? `${entry.path}${entry.line ? `:${entry.line}` : ""}` : "";
   const review = reviewDecisionWord(entry.state);
   return (
-    <View style={{ backgroundColor: colors.surface, borderRadius: radius.md, padding: space.lg, gap: space.sm }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+    <View style={{ paddingVertical: 14, gap: 6, borderTopWidth: first ? 0 : 0.5, borderColor: colors.line }}>
+      <View style={[styles.line, { gap: 8, minHeight: 0, alignItems: "flex-start" }]}>
         <View style={{ flex: 1, gap: 2 }}>
-          <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.sm }}>
-            <T variant="subhead" style={{ fontWeight: "600", flexShrink: 1 }} numberOfLines={1}>
+          <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
+            <T variant="label" numberOfLines={1} style={{ flexShrink: 1 }}>
               {entry.author}
             </T>
-            <T variant="footnote" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
+            <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
               {relativeTime(entry.updated_at)}
             </T>
             {entry.state === "APPROVED" || entry.state === "CHANGES_REQUESTED" ? (
-              <T variant="footnote" tone={entry.state === "APPROVED" ? "positive" : "warning"}>
+              <T variant="caption" tone={entry.state === "APPROVED" ? "positive" : "warning"}>
                 {review}
               </T>
             ) : null}
@@ -312,12 +389,12 @@ function Comment({
           <Tap
             label={selected ? "Deselect comment" : "Select comment for the agent"}
             selected={selected}
-            feedback="none"
+            static
             onPress={onToggle}
             hitSlop={8}
-            style={{ width: 44, alignItems: "flex-end" }}
+            style={{ width: 44, minHeight: 32, alignItems: "flex-end" }}
           >
-            <Check checked={selected} size={22} />
+            <Check checked={selected} size={20} />
           </Tap>
         )}
       </View>

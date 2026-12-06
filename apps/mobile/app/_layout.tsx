@@ -42,7 +42,6 @@ import { PreviewRequests } from "../src/features/Preview";
 // A sheet opened from a deep link still needs a destination to dismiss to.
 export const unstable_settings = { anchor: "index" };
 
-
 // The split shell. To keep the sidebar collapse/reveal buttery, the detail is a
 // FIXED-width layer that only ever slides (a transform) — never resizes — so the
 // heavy conversation never re-runs Yoga mid-animation. The sidebar is an
@@ -146,7 +145,7 @@ function Shell({ children }: { children: ReactNode }) {
                 top: 0,
                 bottom: 0,
                 left: 0,
-                // The sidebar draws its own material.
+                backgroundColor: colors.background,
                 borderRightWidth: 0.5,
                 borderColor: colors.line,
               },
@@ -220,6 +219,7 @@ function Navigation() {
               : undefined,
           headerStyle: { backgroundColor: colors.background },
           headerTintColor: colors.ink,
+          headerTitleStyle: { fontSize: 17, fontWeight: "500" },
           contentStyle: { backgroundColor: colors.background },
           headerBackButtonDisplayMode: "minimal",
           animation: reduced ? "fade" : "default",
@@ -314,7 +314,7 @@ function Navigation() {
         <Stack.Screen name="computer-note" options={{ title: "App note" }} />
         <Stack.Screen name="computer-live" options={{ title: "Live view" }} />
         <Stack.Screen name="app-updates" options={{ title: "App updates" }} />
-        <Stack.Screen name="projects" options={{ title: "Projects", headerLargeTitleEnabled: true }} />
+        <Stack.Screen name="projects" options={{ title: "Projects" }} />
         <Stack.Screen name="project" options={{ title: "Project" }} />
         <Stack.Screen name="spaces" options={{ title: "Spaces" }} />
         <Stack.Screen name="space-edit" options={{ title: "New space", ...sheet }} />

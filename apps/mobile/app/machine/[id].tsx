@@ -1,7 +1,7 @@
 // One machine: how it is doing, what it is made of and which agents it runs, with the same actions as its row's menu.
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
 import { harnessChips, machineSpecs } from "../../../../packages/kybern-client/src/machineSpecs";
 import type { MachineInfo } from "../../../../packages/kybern-client/src/types";
 import { machineActionRows } from "../../src/features/settings/machineActions";
@@ -12,9 +12,8 @@ import { specRows } from "../../src/machines/settingsModel";
 import { canManageNetwork, networkStatus, readMachineInfo } from "../../src/state/machineActions";
 import { errorText, machineHub, useApp, useMachineView } from "../../src/state/runtime";
 import { ListRow, SectionFooter } from "../../src/ui/List";
-import { Empty, ErrorBanner, T } from "../../src/ui/primitives";
-import { gutter, radius, space, useTheme } from "../../src/ui/theme";
-import { useWindowDimensions } from "react-native";
+import { Empty, ErrorBanner, Group, Page, T } from "../../src/ui/primitives";
+import { useTheme } from "../../src/ui/theme";
 
 // What each machine last said about itself, so an offline machine still shows its specs.
 const lastInfo = new Map<string, MachineInfo>();
@@ -24,7 +23,6 @@ export default function MachineDetail() {
   const app = useApp();
   const view = useMachineView();
   const { colors } = useTheme();
-  const { width } = useWindowDimensions();
   const connection = machineHub().connections().find((c) => c.record.machineId === id);
   const summary = view.machines.find((m) => m.machineId === id);
   const [info, setInfo] = useState<MachineInfo | undefined>(lastInfo.get(id));
@@ -55,10 +53,10 @@ export default function MachineDetail() {
   }, [id, live, view.version]);
   if (!connection) {
     return (
-      <>
-        <Stack.Screen options={{ title: "Machine", headerStyle: { backgroundColor: colors.grouped } }} />
+      <Page>
+        <Stack.Screen options={{ title: "Machine" }} />
         <Empty icon="laptopcomputer" title="Machine not found" detail="It may have been removed from this phone." />
-      </>
+      </Page>
     );
   }
   const relayName = connection.relayVia ? machineHub().connections().find((c) => c.record.machineId === connection.relayVia)?.record.name : undefined;
@@ -74,12 +72,8 @@ export default function MachineDetail() {
   const chips = harnessChips(info?.harnesses);
   return (
     <>
-      <Stack.Screen options={{ title: connection.record.name, headerStyle: { backgroundColor: colors.grouped } }} />
-      <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        style={{ flex: 1, backgroundColor: colors.grouped }}
-        contentContainerStyle={{ paddingHorizontal: gutter(width), paddingTop: space.lg, paddingBottom: space["3xl"] }}
-      >
+      <Stack.Screen options={{ title: connection.record.name }} />
+      <Page>
         <ErrorBanner error={error} />
         <Section first>
           <ListRow
@@ -100,24 +94,23 @@ export default function MachineDetail() {
           </Section>
         ) : null}
         {chips.length ? (
-          <View>
-            <Section title="Agents" />
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm, paddingHorizontal: space.lg }}>
+          <Group title="Agents">
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
               {chips.map((chip) => (
                 <View
                   key={chip.kind}
                   accessible
                   accessibilityLabel={chip.signedOut ? `${chip.label}, signed out` : chip.label}
-                  style={{ borderRadius: radius.full, borderWidth: 0.5, borderColor: colors.line, backgroundColor: colors.surface, paddingHorizontal: space.md, paddingVertical: 6 }}
+                  style={{ borderRadius: 16, backgroundColor: colors.raised, paddingHorizontal: 12, paddingVertical: 7 }}
                 >
-                  <T variant="footnote" tone={chip.signedOut ? "muted" : "secondary"} numberOfLines={1}>
+                  <T variant="caption" tone={chip.signedOut ? "muted" : "secondary"} numberOfLines={1}>
                     {chip.signedOut ? `${chip.label} · signed out` : chip.label}
                   </T>
                 </View>
               ))}
             </View>
-            {chips.some((chip) => chip.signedOut) ? <SectionFooter inset>Sign in on the machine to use an agent marked signed out.</SectionFooter> : null}
-          </View>
+            {chips.some((chip) => chip.signedOut) ? <SectionFooter>Sign in on the machine to use an agent marked signed out.</SectionFooter> : null}
+          </Group>
         ) : null}
         <Section title="Actions">
           {machineActionRows(
@@ -135,7 +128,7 @@ export default function MachineDetail() {
             setError,
           )}
         </Section>
-      </ScrollView>
+      </Page>
     </>
   );
 }

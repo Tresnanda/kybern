@@ -1,17 +1,16 @@
 import { attentionItems } from "../../../../packages/kybern-client/src/threadAttention";
 import { BlurView } from "expo-blur";
-import { router, useGlobalSearchParams, usePathname } from "expo-router";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { router, useGlobalSearchParams } from "expo-router";
+import { useCallback, useMemo, useState } from "react";
 import { Platform, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Brand } from "../ui/Brand";
 import { useLayout } from "../state/layout";
 import { attentionSignals, dismissAttention, setOlderOpen, useListState } from "../state/listState";
 import { providerDisplayName, type Thread } from "../state/protocol";
 import { threadHasActivity, useApp } from "../state/runtime";
 import { useLists } from "../state/useLists";
 import { currentSpaceId, useSpaces } from "../state/spaces";
-import { useTasks } from "../state/tasks";
-import { activitySummary } from "../state/tasksModel";
 import {
   DEFAULT_FILTER,
   emptyText,
@@ -26,14 +25,13 @@ import {
   type ThreadRow,
 } from "../state/threadList";
 import { MenuButton } from "../ui/ActionMenu";
-import { Brand } from "../ui/Brand";
 import { useReduceTransparency, useWindowControlsInset } from "../ui/ChromeBar";
-import { ListSurface, SectionHeader } from "../ui/List";
 import type { MenuItem } from "../ui/menuModel";
-import { Empty, Icon, IconButton, T, Tap } from "../ui/primitives";
+import { Empty, Icon, IconButton, Row, styles, T, Tap } from "../ui/primitives";
 import { haptics } from "../ui/haptics";
-import { SpaceTile } from "../ui/SpaceTile";
-import { maxScale, radius, space, useTheme, useType } from "../ui/theme";
+import { type, useTheme } from "../ui/theme";
+import { useTasks } from "../state/tasks";
+import { activitySummary } from "../state/tasksModel";
 import { useMachineMenuItems } from "./MachineFilter";
 import { useSpaceMenuItems } from "./Spaces";
 import { OlderDisclosure, ThreadListRow, type ThreadRowContext } from "./ThreadRows";
@@ -48,15 +46,9 @@ function capRows(rows: readonly ThreadRow[], all: boolean): { shown: readonly Th
   return { shown, hidden: rows.filter((row) => row.depth === 0).length - shown.filter((row) => row.depth === 0).length };
 }
 
-/** "Show 4 more" under a capped run of rows. */
-function ShowMoreLink({ hidden, onPress }: { hidden: number; onPress: () => void }) {
+function ShowMore({ hidden, onPress }: { hidden: number; onPress: () => void }) {
   return (
-    <Tap
-      label={`Show ${hidden} more threads`}
-      feedback="highlight"
-      onPress={onPress}
-      style={{ paddingStart: 12, minHeight: 32, justifyContent: "center", borderRadius: 9 }}
-    >
+    <Tap label={`Show ${hidden} more threads`} onPress={onPress} style={{ paddingStart: 12, paddingVertical: 7 }}>
       <T variant="caption" tone="accent">
         Show {hidden} more
       </T>
@@ -64,21 +56,9 @@ function ShowMoreLink({ hidden, onPress }: { hidden: number; onPress: () => void
   );
 }
 
-/** Rows sit 8 pt in from the sidebar edges so a selection reads as a rounded pill. */
-const ROW_INSET = space.sm;
-
-/** iPadOS sidebar material: system chrome blur on iOS (opaque with Reduce Transparency), an opaque tint elsewhere. */
-function SidebarMaterial() {
-  const { colors, dark } = useTheme();
-  const reduced = useReduceTransparency();
-  if (Platform.OS === "ios" && !reduced)
-    return <BlurView tint="systemChromeMaterial" intensity={100} style={StyleSheet.absoluteFill} />;
-  return <View style={[StyleSheet.absoluteFill, { backgroundColor: dark ? colors.surface : colors.grouped }]} />;
-}
-
 /**
- * The sidebar's title: the active space when there are two or more, else the wordmark.
- * Its menu switches computers and spaces, like Home's title and space chip.
+ * The sidebar's title: the mark and the wordmark (the active space's name when there are two or more). With more than
+ * one machine or any spaces it opens a menu that filters by machine and switches spaces.
  */
 function SidebarTitle() {
   const { colors } = useTheme();
@@ -87,13 +67,14 @@ function SidebarTitle() {
   const spaces = useSpaceMenuItems();
   const items = [...computers, ...spaces];
   const active = s.spaces.find((x) => x.id === currentSpaceId(s));
+  const name = active && s.spaces.length > 1 ? active.name : "kybern";
   const content = (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44, paddingHorizontal: space.sm }}>
-      {active && s.spaces.length > 1 ? <SpaceTile space={active} size={22} /> : <Brand size={20} />}
-      <T variant="headline" numberOfLines={1} style={{ flexShrink: 1, fontSize: 18 }}>
-        {active && s.spaces.length > 1 ? active.name : "kybern"}
+    <View style={[styles.line, { gap: 9, minHeight: 44 }]}>
+      <Brand size={20} />
+      <T variant="heading" numberOfLines={1} style={{ fontSize: 18, flexShrink: 1 }}>
+        {name}
       </T>
-      {items.length ? <Icon name="chevron.up.chevron.down" size={12} color={colors.muted} /> : null}
+      {items.length ? <Icon name="chevron.down" size={10} color={colors.muted} /> : null}
     </View>
   );
   if (!items.length) return content;
@@ -101,144 +82,124 @@ function SidebarTitle() {
     <MenuButton
       items={items}
       label={active ? `Space: ${active.name}. Filter by machine or switch space` : "Filter by machine or switch space"}
-      radius={radius.md}
       style={{ flexShrink: 1 }}
     >
-      <View style={{ borderRadius: radius.md }}>{content}</View>
+      {content}
     </MenuButton>
   );
 }
 
-/** The sidebar's search, at the original tablet size (129bd40): a 40 pt raised field with footnote text. */
-function SidebarSearch({ value, onChangeText }: { value: string; onChangeText: (text: string) => void }) {
+/**
+ * What the sidebar sits on: the system chrome material on iOS (opaque with Reduce Transparency), the plain page
+ * elsewhere. Its own layer, so a later glass treatment changes this and nothing in the rows.
+ */
+function SidebarMaterial() {
   const { colors } = useTheme();
-  const typography = useType();
-  const input = useRef<TextInput>(null);
+  const reduced = useReduceTransparency();
+  if (Platform.OS === "ios" && !reduced)
+    return <BlurView tint="systemChromeMaterial" intensity={100} style={StyleSheet.absoluteFill} />;
+  return <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]} />;
+}
+
+/** The sidebar's header: the title menu, New thread and Hide sidebar. A separate piece so its chrome can change alone. */
+function SidebarHeader() {
+  const insets = useSafeAreaInsets();
+  const { toggleSidebar } = useLayout();
+  // iPadOS windowing puts the window controls over the sidebar's top-left corner.
+  const controls = useWindowControlsInset();
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 40, paddingStart: 11, borderRadius: 13, backgroundColor: colors.raised }}>
-      <Icon name="magnifyingglass" size={15} color={colors.secondary} />
-      <TextInput
-        ref={input}
-        value={value}
-        onChangeText={onChangeText}
-        placeholder="Search threads"
-        placeholderTextColor={colors.muted}
-        selectionColor={colors.accent}
-        autoCapitalize="none"
-        autoCorrect={false}
-        returnKeyType="search"
-        accessibilityLabel="Search threads"
-        maxFontSizeMultiplier={maxScale("footnote")}
-        underlineColorAndroid="transparent"
-        style={[typography.footnote, { flex: 1, color: colors.ink, paddingVertical: 8 }]}
-      />
-      {value ? (
-        <Tap
-          label="Clear search"
-          feedback="none"
-          onPress={() => {
-            onChangeText("");
-            input.current?.focus();
-          }}
-          style={{ alignItems: "center", minHeight: 40, minWidth: 40 }}
-        >
-          <Icon name="xmark.circle" size={15} color={colors.muted} />
-        </Tap>
-      ) : (
-        <View style={{ width: 11 }} />
+    <View
+      style={{
+        paddingTop: insets.top + 8,
+        paddingBottom: 6,
+        paddingStart: Math.max(18, controls),
+        paddingEnd: 8,
+        ...styles.spread,
+      }}
+    >
+      <SidebarTitle />
+      <View style={styles.line}>
+        <IconButton name="square.and.pencil" label="Start a thread" onPress={() => router.navigate("/")} />
+        <IconButton name="sidebar.left" label="Hide sidebar" onPress={toggleSidebar} />
+      </View>
+    </View>
+  );
+}
+
+// Threads grouped under a collapsible project header, mirroring the desktop
+// sidebar. The project heading is the group; its threads sit indented beneath.
+function ProjectGroup({
+  projectId,
+  name,
+  threads,
+  activeId,
+  filtering,
+  archived,
+  ctx,
+}: {
+  projectId: string;
+  name: string;
+  threads: Thread[];
+  activeId?: string;
+  filtering: boolean;
+  archived: boolean;
+  ctx: ThreadRowContext & { expanded: Record<string, boolean> };
+}) {
+  const { colors } = useTheme();
+  const list = useListState();
+  const [collapsed, setCollapsed] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const [showAllOlder, setShowAllOlder] = useState(false);
+  const open = filtering || !collapsed || threads.some((t) => t.id === activeId);
+  const children = useMemo(() => (archived ? [] : Object.values(list.children)), [archived, list.children]);
+  // Inactive threads wait in a folded Older group at the bottom; a filter lists them with the rest.
+  const { recent, older } = projectSection(threads, filtering, attentionSignals(list));
+  const { shown, hidden } = capRows(threadRows(recent, children, ctx.expanded, { now: Date.now(), activeId }), showAll || filtering);
+  const olderOpen = older.length > 0 && (!!list.olderOpen[projectId] || older.some((t) => t.id === activeId));
+  const olderRows = olderOpen ? capRows(threadRows(older, children, ctx.expanded, { now: Date.now(), activeId }), showAllOlder) : null;
+  return (
+    <View style={{ marginBottom: 6 }}>
+      <Tap
+        label={`${name}, ${threads.length} threads`}
+        expanded={open}
+        static
+        disabled={filtering}
+        onPress={() => setCollapsed(open)}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingStart: 8,
+          paddingEnd: 8,
+          paddingVertical: 7,
+          borderRadius: 9,
+        }}
+      >
+        <Icon name={open ? "folder.fill" : "folder"} size={14} color={colors.secondary} />
+        <T variant="caption" tone="secondary" numberOfLines={1} style={{ flex: 1 }} accessibilityRole="header">
+          {name}
+        </T>
+        {!filtering && <Icon name={open ? "chevron.down" : "chevron.right"} size={10} color={colors.muted} />}
+      </Tap>
+      {open && (
+        <View>
+          {shown.map((row) => (
+            <ThreadListRow key={row.thread.id} row={row} ctx={ctx} />
+          ))}
+          {hidden > 0 && <ShowMore hidden={hidden} onPress={() => setShowAll(true)} />}
+          {older.length > 0 && <OlderDisclosure variant="sidebar" open={olderOpen} onToggle={() => setOlderOpen(projectId, !olderOpen)} />}
+          {olderRows?.shown.map((row) => (
+            <ThreadListRow key={row.thread.id} row={row} ctx={ctx} />
+          ))}
+          {olderRows && olderRows.hidden > 0 && <ShowMore hidden={olderRows.hidden} onPress={() => setShowAllOlder(true)} />}
+        </View>
       )}
     </View>
   );
 }
 
-/** A filter chip of the original tablet sidebar: the chosen one is an ink pill, the rest sit on `raised`. */
-function SidebarChip({ title, selected, onPress }: { title: string; selected: boolean; onPress: () => void }) {
-  const { colors } = useTheme();
-  return (
-    <Tap
-      label={title}
-      selected={selected}
-      onPress={() => {
-        haptics.select();
-        onPress();
-      }}
-      hitSlop={{ top: 5, bottom: 5 }}
-      style={{ minHeight: 34, minWidth: 0, paddingHorizontal: 12, borderRadius: radius.full, justifyContent: "center", backgroundColor: selected ? colors.ink : colors.raised }}
-    >
-      <T variant="footnote" tone={selected ? "inverse" : "secondary"} numberOfLines={1}>
-        {title}
-      </T>
-    </Tap>
-  );
-}
-
-/** A project group's header in the sidebar: folder, name, count, and a chevron that folds the group. */
-function GroupHeader({ name, count, open, onToggle }: { name: string; count: number; open: boolean; onToggle?: () => void }) {
-  const { colors } = useTheme();
-  const content = (
-    <>
-      <Icon name={open ? "folder.fill" : "folder"} size={14} color={colors.secondary} />
-      <T variant="footnote" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }} accessibilityRole="header">
-        {name}
-      </T>
-      <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"], flex: 1 }}>
-        {count}
-      </T>
-      {onToggle ? <Icon name={open ? "chevron.down" : "chevron.right"} size={10} color={colors.muted} /> : null}
-    </>
-  );
-  const style = { flexDirection: "row" as const, alignItems: "center" as const, gap: space.sm, paddingHorizontal: space.sm, minHeight: 32, borderRadius: 9 };
-  if (!onToggle) return <View style={style}>{content}</View>;
-  return (
-    <Tap label={`${name}, ${count} threads`} expanded={open} feedback="highlight" onPress={onToggle} style={style}>
-      {content}
-    </Tap>
-  );
-}
-
-type NavIcon = "checklist" | "doc.text" | "folder" | "waveform.path" | "gearshape";
-
-/**
- * A destination row at iPadOS sidebar density: 40 pt at the default text size (it grows with Dynamic Type), the icon
- * in a 24 pt column 8 pt from the label, so the threads get the height. Same icons, type and selection pill as the
- * list rows; the icon lines up with the search field and the thread filter.
- */
-function SidebarNavRow({ title, icon, meta, selected, onPress }: { title: string; icon: NavIcon; meta?: string; selected: boolean; onPress: () => void }) {
-  const { colors } = useTheme();
-  return (
-    <Tap
-      label={meta ? `${title}, ${meta}` : title}
-      selected={selected}
-      feedback="highlight"
-      onPress={onPress}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: space.sm,
-        minHeight: 40,
-        paddingVertical: 6,
-        paddingHorizontal: space.sm,
-        borderRadius: radius.md,
-        backgroundColor: selected ? colors.accentSoft : "transparent",
-      }}
-    >
-      <View style={{ width: 24, alignItems: "center" }}>
-        <Icon name={icon} size={20} color={selected ? colors.accent : colors.secondary} />
-      </View>
-      <T variant="body" tone={selected ? "accent" : "ink"} numberOfLines={1} style={[{ flex: 1 }, selected ? { fontWeight: "600" } : null]}>
-        {title}
-      </T>
-      {meta ? (
-        <T variant="subhead" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
-          {meta}
-        </T>
-      ) : null}
-    </Tap>
-  );
-}
-
-// The persistent threads rail beside the detail on wide layouts. The shell owns
-// the collapse/resize animation; this always fills its column.
+// The persistent threads rail shown beside the detail on wide layouts. The shell
+// owns the collapse/resize animation; this always fills its column.
 export function Sidebar() {
   const app = useApp();
   const lists = useLists();
@@ -247,23 +208,17 @@ export function Sidebar() {
   const spaceId = currentSpaceId(spaces);
   const taskActivity = activitySummary(useTasks().tasks);
   const { colors } = useTheme();
-  const { toggleSidebar } = useLayout();
-  const insets = useSafeAreaInsets();
-  const controls = useWindowControlsInset();
-  const pathname = usePathname();
   const activeId = useGlobalSearchParams<{ id?: string }>().id;
   const [filter, setFilter] = useState<ThreadFilter>(DEFAULT_FILTER);
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const [showAll, setShowAll] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const isWorking = useCallback((t: Thread) => threadHasActivity(t, lists.activity), [lists.activity]);
-  const top = useMemo(
+  const rows = useMemo(
     () => filterThreads({ threads: lists.threads, projects: lists.projects, spaceId, filter, isWorking }),
     [lists.threads, lists.projects, spaceId, filter, isWorking],
   );
-  const groups = useMemo(() => groupByProject(top, lists.projects, list.projectOrder), [top, lists.projects, list.projectOrder]);
-  const children = useMemo(() => Object.values(list.children), [list.children]);
+  // One group per project, in the user's project order (as the desktop does).
+  const groups = useMemo(() => groupByProject(rows, lists.projects, list.projectOrder), [rows, lists.projects, list.projectOrder]);
   const live = useMemo(
     () => filterThreads({ threads: lists.threads, projects: lists.projects, spaceId, filter: DEFAULT_FILTER, isWorking }),
     [lists.threads, lists.projects, spaceId, isWorking],
@@ -272,20 +227,21 @@ export function Sidebar() {
   const agents = useMemo(() => threadAgents(live, filter.agent), [live, filter.agent]);
   const agentName = filter.agent ? (providerDisplayName(filter.agent) ?? filter.agent) : undefined;
   const filtering = isFiltering(filter);
-  const signals = useMemo(() => attentionSignals(list), [list]);
 
-  const ctx = useMemo<ThreadRowContext>(
+  const ctx = useMemo(
     () => ({
-      variant: "sidebar",
+      variant: "sidebar" as const,
       activeId,
-      projectName: (id) => lists.projects.find((p) => p.id === id)?.name ?? "Free chat",
+      expanded,
+      projectName: (id: string) => lists.projects.find((p) => p.id === id)?.name ?? "Free chat",
       machine: lists.machineOfThread,
       activity: lists.activity,
-      onToggleChildren: (id, open) => setExpanded((value) => ({ ...value, [id]: open })),
+      onToggleChildren: (id: string, open: boolean) => setExpanded((value) => ({ ...value, [id]: open })),
     }),
-    [activeId, lists],
+    [activeId, lists, expanded],
   );
 
+  // What the chips don't cover: the agent filter and marking everything read.
   const menu: MenuItem[] = [
     {
       title: "Agent",
@@ -303,134 +259,149 @@ export function Sidebar() {
     ...(attention.length
       ? [{ title: "Mark all as read", icon: "checkmark.circle" as const, onPress: () => dismissAttention(attention.map((i) => i.thread)) }]
       : []),
-    { title: "Resume a session", icon: "clock.arrow.circlepath", onPress: () => router.navigate("/sessions") },
   ];
-
-  // Settings is not a place in the list: it sits in the sidebar's footer, below the threads.
-  const nav: { title: string; icon: NavIcon; path: string; meta?: string }[] = [
-    { title: "Tasks", icon: "checklist", path: "/todo", meta: taskActivity || undefined },
-    { title: "Notes", icon: "doc.text", path: "/notes" },
-    { title: "Projects", icon: "folder", path: "/projects" },
-    { title: "Activity", icon: "waveform.path", path: "/activity", meta: app.approvals.length ? String(app.approvals.length) : undefined },
+  const chips = [
+    ...THREAD_SCOPES.map((option) => ({
+      key: option.value,
+      title: option.label,
+      selected: !filter.archived && filter.scope === option.value,
+      onPress: () => setFilter((f) => ({ ...f, archived: false, scope: option.value })),
+    })),
+    {
+      key: "archived",
+      title: "Archived",
+      selected: filter.archived,
+      onPress: () => setFilter((f) => ({ ...f, archived: !f.archived, scope: "all" })),
+    },
   ];
   const empty = emptyText(filter, agentName);
 
   return (
     <View style={{ flex: 1, width: "100%" }}>
       <SidebarMaterial />
-      {/* Rows rest on the material itself. An opaque lift colour here became every row's resting fill on iOS, and the
-          rounded inset of each stacked row then scalloped the list's edges; a selected row still draws its pill. */}
-      <ListSurface color="transparent">
+      <SidebarHeader />
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingHorizontal: 10, paddingBottom: 16 }}
+      >
         <View
           style={{
-            paddingTop: insets.top + space.sm,
-            paddingBottom: 6,
-            paddingStart: Math.max(space.sm, controls),
-            paddingEnd: space.xs,
+            ...styles.line,
+            gap: 8,
+            backgroundColor: colors.raised,
+            borderRadius: 13,
+            paddingHorizontal: 11,
+            marginTop: 6,
+            marginBottom: 12,
+          }}
+        >
+          <Icon name="magnifyingglass" size={16} color={colors.secondary} />
+          <TextInput
+            underlineColorAndroid="transparent"
+            accessibilityLabel="Search threads"
+            placeholder="Search threads"
+            value={filter.query}
+            onChangeText={(query) => setFilter((f) => ({ ...f, query }))}
+            placeholderTextColor={colors.muted}
+            selectionColor={colors.accent}
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="search"
+            style={[type.caption, { color: colors.ink, flex: 1, minHeight: 42 }]}
+          />
+          {filter.query ? (
+            <Tap label="Clear search" static onPress={() => setFilter((f) => ({ ...f, query: "" }))} style={{ alignItems: "center", minHeight: 42 }}>
+              <Icon name="xmark.circle" size={15} color={colors.muted} />
+            </Tap>
+          ) : null}
+        </View>
+        <View
+          accessibilityRole="tablist"
+          accessibilityLabel="Show threads"
+          style={{
             flexDirection: "row",
             alignItems: "center",
-            justifyContent: "space-between",
-            gap: space.xs,
+            gap: 6,
+            marginBottom: 14,
+            flexWrap: "wrap",
           }}
         >
-          <SidebarTitle />
-          <View style={{ flexDirection: "row", alignItems: "center" }}>
-            <IconButton name="square.and.pencil" label="New thread" onPress={() => router.navigate("/")} />
-            <IconButton name="sidebar.left" label="Hide sidebar" onPress={toggleSidebar} />
-          </View>
+          {chips.map((chip) => (
+            <Tap
+              key={chip.key}
+              label={chip.title}
+              selected={chip.selected}
+              onPress={() => {
+                chip.onPress();
+                haptics.select();
+              }}
+              style={{
+                backgroundColor: chip.selected ? colors.ink : colors.raised,
+                paddingHorizontal: 12,
+                borderRadius: 20,
+              }}
+            >
+              <T variant="caption" tone={chip.selected ? "inverse" : "secondary"}>
+                {chip.title}
+              </T>
+            </Tap>
+          ))}
+          <MenuButton items={menu} title="Threads" label="More thread filters" />
         </View>
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: space.lg }}
-        >
-          <View style={{ paddingHorizontal: 10, paddingTop: 6, paddingBottom: space.sm }}>
-            <SidebarSearch value={filter.query} onChangeText={(query) => setFilter((f) => ({ ...f, query }))} />
+        {agentName && !filter.archived ? (
+          <View style={[styles.spread, { paddingHorizontal: 8, marginBottom: 8 }]}>
+            <T variant="caption" tone="secondary">
+              {agentName} only
+            </T>
+            <Tap label="Show every agent" static onPress={() => setFilter((f) => ({ ...f, agent: null }))}>
+              <T variant="caption" tone="accent">
+                Show all
+              </T>
+            </Tap>
           </View>
-          <View style={{ paddingHorizontal: ROW_INSET }}>
-            {nav.map((item) => (
-              <SidebarNavRow
-                key={item.path}
-                title={item.title}
-                icon={item.icon}
-                meta={item.meta}
-                selected={pathname === item.path}
-                onPress={() => router.navigate(item.path as never)}
-              />
-            ))}
+        ) : null}
+        {groups.map((g) => (
+          <ProjectGroup
+            key={g.projectId}
+            projectId={g.projectId}
+            name={g.name}
+            threads={g.threads}
+            activeId={activeId}
+            filtering={filtering}
+            archived={filter.archived}
+            ctx={ctx}
+          />
+        ))}
+        {groups.length === 0 && (
+          <View style={{ paddingHorizontal: 4 }}>
+            <Empty title={empty.title} detail={empty.detail} />
           </View>
-          <View style={{ paddingHorizontal: 10, paddingTop: space.sm, paddingBottom: 6, gap: space.sm }}>
-            {/* The original tablet sidebar's chips: All, Working, Pinned and Archived, then the rest of the filters. */}
-            <View accessibilityRole="tablist" accessibilityLabel="Show threads" style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-              {THREAD_SCOPES.map((option) => (
-                <SidebarChip
-                  key={option.value}
-                  title={option.label}
-                  selected={!filter.archived && filter.scope === option.value}
-                  onPress={() => setFilter((f) => ({ ...f, archived: false, scope: option.value }))}
-                />
-              ))}
-              <SidebarChip title="Archived" selected={filter.archived} onPress={() => setFilter((f) => ({ ...f, archived: !f.archived, scope: "all" }))} />
-              <MenuButton items={menu} title="Threads" label="Thread filters" icon="ellipsis" />
-            </View>
-            {agentName && !filter.archived ? (
-              <SectionHeader
-                first
-                title={`${agentName} only`}
-                action={{ title: "Show all", label: "Show every agent", onPress: () => setFilter((f) => ({ ...f, agent: null })) }}
-              />
-            ) : null}
-          </View>
-          {groups.map((group) => {
-            const open = filtering || !collapsed[group.projectId] || group.threads.some((t) => t.id === activeId);
-            // Inactive threads wait in a folded Older group at the bottom; a filter lists them with the rest.
-            const { recent, older } = projectSection(group.threads, filtering, signals);
-            const rows = threadRows(recent, filter.archived ? [] : children, expanded, { now: Date.now(), activeId });
-            const { shown, hidden } = capRows(rows, !!showAll[group.projectId] || filtering);
-            const olderKey = `older:${group.projectId}`;
-            const olderOpen = older.length > 0 && (!!list.olderOpen[group.projectId] || older.some((t) => t.id === activeId));
-            const olderRows = olderOpen
-              ? capRows(threadRows(older, children, expanded, { now: Date.now(), activeId }), !!showAll[olderKey])
-              : null;
-            return (
-              <View key={group.projectId} style={{ paddingHorizontal: 10, marginBottom: 6 }}>
-                <GroupHeader
-                  name={group.name}
-                  count={group.threads.length}
-                  open={open}
-                  {...(filtering ? {} : { onToggle: () => setCollapsed((c) => ({ ...c, [group.projectId]: open })) })}
-                />
-                {open && shown.map((row) => <ThreadListRow key={row.thread.id} row={row} ctx={ctx} />)}
-                {open && hidden > 0 ? (
-                  <ShowMoreLink hidden={hidden} onPress={() => setShowAll((value) => ({ ...value, [group.projectId]: true }))} />
-                ) : null}
-                {open && older.length > 0 ? (
-                  <OlderDisclosure variant="sidebar" open={olderOpen} onToggle={() => setOlderOpen(group.projectId, !olderOpen)} />
-                ) : null}
-                {open && olderRows ? olderRows.shown.map((row) => <ThreadListRow key={row.thread.id} row={row} ctx={ctx} />) : null}
-                {open && olderRows && olderRows.hidden > 0 ? (
-                  <ShowMoreLink hidden={olderRows.hidden} onPress={() => setShowAll((value) => ({ ...value, [olderKey]: true }))} />
-                ) : null}
-              </View>
-            );
-          })}
-          {groups.length === 0 ? (
-            <Empty variant="inline" title={`${empty.title}.`} />
-          ) : null}
-        </ScrollView>
+        )}
         <View
           style={{
-            paddingHorizontal: ROW_INSET,
-            paddingTop: space.xs,
-            paddingBottom: Math.max(insets.bottom, space.sm),
-            borderTopWidth: StyleSheet.hairlineWidth,
-            borderTopColor: colors.line,
+            marginTop: 14,
+            paddingTop: 8,
+            paddingHorizontal: 4,
+            borderTopWidth: 0.5,
+            borderColor: colors.line,
           }}
         >
-          <SidebarNavRow title="Settings" icon="gearshape" selected={pathname === "/settings"} onPress={() => router.navigate("/settings")} />
+          <Row title="Tasks" icon="checklist" detail={taskActivity || undefined} onPress={() => router.navigate("/todo")} />
+          <Row title="Notes" icon="doc.text" onPress={() => router.navigate("/notes")} />
+          <Row title="Projects" icon="folder" onPress={() => router.navigate("/projects")} />
+          <Row title="Pull requests" icon="arrow.triangle.pull" onPress={() => router.navigate("/pulls")} />
+          <Row
+            title="Activity"
+            icon="waveform.path"
+            detail={app.approvals.length ? `${app.approvals.length} waiting for you` : undefined}
+            onPress={() => router.navigate("/activity")}
+          />
+          <Row title="Resume a session" icon="clock.arrow.circlepath" onPress={() => router.navigate("/sessions")} />
+          <Row title="Settings" icon="gearshape" onPress={() => router.navigate("/settings")} />
         </View>
-      </ListSurface>
+      </ScrollView>
     </View>
   );
 }

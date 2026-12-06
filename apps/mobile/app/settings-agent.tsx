@@ -47,7 +47,7 @@ export default function SettingsAgentScreen() {
       .finally(() => setBusy(false));
   };
   return (
-    <Page grouped>
+    <Page>
       <Stack.Screen options={{ title: name }} />
       <ErrorBanner error={error || updatesError} />
       <Section first footer={provider?.available ? update?.message || null : provider?.unavailable_reason ?? "Install this agent on your computer to use it."}>
