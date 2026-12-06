@@ -23,7 +23,7 @@ export default function ProjectSpaceScreen() {
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
-        contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 28, width: "100%", maxWidth: 760, alignSelf: "center" }}
+        contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: insets.bottom + 28, width: "100%", maxWidth: 760, alignSelf: "center" }}
       >
         <SheetTitle title={project?.name ?? "Project"} />
         {projectId && project ? (

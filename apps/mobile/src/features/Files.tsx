@@ -91,7 +91,7 @@ export function Files({
         .dampingRatio(1)
         .reduceMotion(ReduceMotion.System)}
       style={{ flex: 1 }}
-      contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }}
+      contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 40 }}
       data={rows}
       keyExtractor={(r) => r.item.path}
       keyboardShouldPersistTaps="handled"

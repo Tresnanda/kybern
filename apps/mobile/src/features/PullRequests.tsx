@@ -231,7 +231,7 @@ export function FilterChips<V extends string>({
       showsHorizontalScrollIndicator={false}
       accessibilityLabel={label}
       style={{ marginHorizontal: -24 }}
-      contentContainerStyle={{ paddingHorizontal: 20, gap: 2 }}
+      contentContainerStyle={{ paddingHorizontal: 24, gap: 2 }}
     >
       {options.map((item) => {
         const selected = item.value === value;

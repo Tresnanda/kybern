@@ -210,7 +210,7 @@ function Board({
       showsHorizontalScrollIndicator={false}
       snapToInterval={column + 20}
       decelerationRate="fast"
-      contentContainerStyle={{ paddingHorizontal: 20, gap: 20 }}
+      contentContainerStyle={{ paddingHorizontal: 24, gap: 20 }}
       style={{ flex: 1 }}
     >
       {groups.map((group) => (
@@ -267,7 +267,7 @@ function SelectionBar({
   onSend: () => void;
 }) {
   return (
-    <ChromeBar edge="bottom" style={{ paddingHorizontal: 20, paddingTop: 12 }}>
+    <ChromeBar edge="bottom" style={{ paddingHorizontal: 24, paddingTop: 12 }}>
       <View
         style={{
           width: "100%",
@@ -413,12 +413,12 @@ export default function Tasks() {
   const header = (
     <View>
       {loaded && !unsupported && (
-        <View style={view === "board" && visible.length ? { paddingHorizontal: 20 } : undefined}>
+        <View style={view === "board" && visible.length ? { paddingHorizontal: 24 } : undefined}>
           <ScopeBar inset={false} scope={scope} onChange={setScope} />
         </View>
       )}
       {(loaded || connected) && !unsupported && !selecting && (
-        <View style={view === "board" && visible.length ? { paddingHorizontal: 20 } : undefined}>
+        <View style={view === "board" && visible.length ? { paddingHorizontal: 24 } : undefined}>
           <QuickAdd
             where={where}
             onChooseDestination={scope === "all" ? chooseDestination : undefined}
@@ -462,7 +462,7 @@ export default function Tasks() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         contentContainerStyle={{
-          paddingHorizontal: 20,
+          paddingHorizontal: 24,
           paddingBottom: insets.bottom + 96 + (selecting ? 72 : 0) + (toast ? 72 : 0),
           maxWidth: 760,
           width: "100%",
