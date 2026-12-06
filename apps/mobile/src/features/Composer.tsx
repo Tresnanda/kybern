@@ -17,8 +17,6 @@ import {
   Keyboard,
   Platform,
   ScrollView,
-  TextInput,
-  Text,
   View,
   useWindowDimensions,
 } from "react-native";
@@ -94,6 +92,7 @@ import {
   MorphingMenu,
   type MenuOrigin,
 } from "../components/liquid/MorphingMenu";
+import { Text, TextInput } from "../ui/Text";
 
 const COMPOSER_REFLOW = LinearTransition.springify()
   .duration(300)

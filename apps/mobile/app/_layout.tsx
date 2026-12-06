@@ -38,6 +38,7 @@ import {
 } from "../src/navigation/AndroidStack";
 import { SendTransitionProvider } from "../src/components/liquid/SendTransition";
 import { DialogHost } from "../src/ui/Alert";
+import { FontGate } from "../src/ui/fonts";
 import { sheetOptions } from "../src/ui/Sheet";
 import { ToastHost } from "../src/ui/Toast";
 import { PreviewRequests } from "../src/features/Preview";
@@ -429,7 +430,7 @@ export default function RootLayout() {
       <KeyboardProvider>
         <ThemeProvider>
           <SendTransitionProvider>
-            <Navigation />
+            <FontGate><Navigation /></FontGate>
           </SendTransitionProvider>
         </ThemeProvider>
       </KeyboardProvider>

@@ -41,6 +41,19 @@ Icons, hit targets and bar heights do not scale.
 | `code` | 13/18 MONO | 400 | — | — | Commands, paths, branches in rows |
 | `mono` | 13/20 MONO | 400 | — | — | Code blocks |
 
+**Android font.** iOS draws the system SF font. Android draws Inter (SF Pro may
+not ship off Apple platforms): `@expo-google-fonts/inter` 400/500/600/700 and
+Inter Display Light/Medium (rsms/inter 4.1, OFL, `assets/fonts`) for 28 pt and
+up. Android doesn't choose a weight inside a custom family, so
+`src/ui/fontFamily.ts` maps each `fontWeight` + `fontSize` to its own family
+(400 and lighter at 28+ is Display Light, the September 40 pt style; Light
+never goes below 28) and sets size-specific tracking (0 below 20 pt, then
+−0.017 to −0.022 em, replacing the negative values tuned for SF). Import `Text`
+and `TextInput` from `src/ui/Text.tsx`, never from `react-native`
+(`tests/fonts.test.mjs`); a nested span keeps its parent's face unless it sets a
+weight, and MONO stays monospace. `src/ui/fonts.tsx` holds the splash screen
+until the faces load. No italic faces ship: Android slants Regular.
+
 `display` and `heading` are deprecated aliases of `largeTitle` and `headline`.
 `MONO` is SF Mono on iOS (`ui-monospace`) and `monospace` on Android. Numbers in
 rows use `fontVariant: ["tabular-nums"]`.

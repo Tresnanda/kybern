@@ -1,9 +1,10 @@
 // Search for list screens: September's in-content field on both platforms, a
 // raised 15 pt-rounded capsule with the magnifier and a clear button.
 import { useRef } from "react";
-import { TextInput, View } from "react-native";
+import { View } from "react-native";
 import { Icon, Tap } from "./primitives";
 import { maxScale, radius, space, useType, useTheme } from "./theme";
+import { TextInput } from "./Text";
 
 /** An in-content search field: magnifier, text, clear button. */
 export function SearchField({

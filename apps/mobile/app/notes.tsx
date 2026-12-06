@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, RefreshControl, TextInput, View } from "react-native";
+import { Platform, RefreshControl, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { noteMenuItems, attempt } from "../src/features/noteActions";
 import { ContextMenu } from "../src/ui/ActionMenu";
@@ -50,6 +50,7 @@ import {
   Tap,
 } from "../src/ui/primitives";
 import { space, useTheme, useType } from "../src/ui/theme";
+import { TextInput } from "../src/ui/Text";
 
 type Row =
   | { key: string; kind: "header"; title: string; subtitle?: string; count?: number; onAdd?: () => void; addLabel?: string; onToggle?: () => void; open?: boolean }

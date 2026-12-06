@@ -8,8 +8,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
   type GestureResponderEvent,
   type StyleProp,
@@ -34,6 +32,7 @@ import {
   useType,
 } from "./theme";
 import { scaleMetrics } from "./textScale";
+import { Text, TextInput } from "./Text";
 
 export type Tone = Extract<
   ColorToken,

@@ -5,7 +5,7 @@ import { router } from "expo-router";
 import { chatLink, kybernRef, splitKybernRefs, type KybernRef } from "../../../../packages/kybern-client/src/chatLinks";
 import { ChatFileContext } from "../state/chatFileContext";
 import { Alert } from "./Alert";
-import { Linking, ScrollView, Text, View, type ViewStyle } from "react-native";
+import { Linking, ScrollView, View, type ViewStyle } from "react-native";
 import { threadImageSource } from "../state/machineRequests";
 import { Lightbox } from "../features/Lightbox";
 import { Icon, IconButton, T, Tap, styles } from "./primitives";
@@ -26,6 +26,7 @@ import { TaskRef } from "./TaskRef";
 import { NoteRef } from "./NoteRef";
 import { AuthedImage } from "./AuthedImage";
 import { diffRuns, isDiffLanguage } from "../../../../packages/kybern-client/src/diffFence";
+import { Text } from "./Text";
 
 export function openLink(url: string) {
   if (/^(https?:|mailto:)/i.test(url))

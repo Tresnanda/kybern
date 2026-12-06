@@ -5,7 +5,6 @@ import {
   Platform,
   RefreshControl,
   ScrollView,
-  TextInput,
   View,
   useWindowDimensions,
 } from "react-native";
@@ -43,6 +42,7 @@ import {
 } from "../src/ui/primitives";
 import { StatusGlyph } from "../src/ui/TaskGlyphs";
 import { useType, useTheme } from "../src/ui/theme";
+import { TextInput } from "../src/ui/Text";
 
 type Row =
   | { key: string; kind: "header"; status: TaskStatus; count: number; collapsible: boolean; open: boolean }

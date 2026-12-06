@@ -6,7 +6,7 @@
 // own login, point at a page) say so and keep Decline; the phone never pretends.
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Linking, StyleSheet, Text, TextInput, View } from "react-native";
+import { Linking, StyleSheet, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import {
   loginCallbackPlaceholder,
@@ -49,6 +49,7 @@ import { ProblemRow } from "../ui/Problem";
 import { Button, ErrorBanner, Icon, T, Tap, styles, type IconName } from "../ui/primitives";
 import { haptics } from "../ui/haptics";
 import { MONO, radius, space, useType, useTheme } from "../ui/theme";
+import { Text, TextInput } from "../ui/Text";
 
 /** The harness's short name in card copy ("Decline and tell Claude …"). */
 const AGENT_NAMES: Record<string, string> = { "claude-code": "Claude", codex: "Codex", opencode: "OpenCode", pi: "Pi", omp: "Pi", cursor: "Cursor" };

@@ -22,7 +22,7 @@
 import { router } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Linking, Platform, TextInput, View } from "react-native";
+import { Linking, Platform, View } from "react-native";
 import { shortBranch } from "../../../../packages/kybern-client/src/delegations";
 import { isChildThread } from "../../../../packages/kybern-client/src/subagents";
 import { machineParity } from "../state/machineActions";
@@ -45,6 +45,7 @@ import { MachineGlyph } from "./MachineGlyph";
 import { effortLabel, pillModelName } from "./modelPickerModel";
 import { permissionLabel } from "./settings/labels";
 import { archiveThread, unarchiveThread } from "./threadActions";
+import { TextInput } from "../ui/Text";
 
 export function ThreadDetails({ thread, rename = false }: { thread: Thread; rename?: boolean }) {
   const threadId = thread.id;

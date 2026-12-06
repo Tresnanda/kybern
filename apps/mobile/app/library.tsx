@@ -24,7 +24,7 @@ import { DEFAULT_FILTER, emptyText, filterThreads, orderProjects, threadAgents, 
 import { useLayout } from "../src/state/layout";
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, RefreshControl, TextInput, View } from "react-native";
+import { Platform, RefreshControl, View } from "react-native";
 import { isFreeChatProject, providerDisplayName, type Thread } from "../src/state/protocol";
 import { errorText, loadMoreThreads, omittedThreads, prefetchThreads, refreshAll, threadHasActivity, useApp } from "../src/state/runtime";
 import { attentionSignals, dismissAttention, useListState } from "../src/state/listState";
@@ -40,6 +40,7 @@ import type { MenuItem } from "../src/ui/menuModel";
 import { Button, Empty, ErrorBanner, Icon, styles, T, Tap } from "../src/ui/primitives";
 import { destinationItems } from "../src/features/threadActions";
 import { radius, type, useTheme } from "../src/ui/theme";
+import { TextInput } from "../src/ui/Text";
 
 /** Home's status strip opens the inbox narrowed to a column (`?show=needs`); the chip under the title clears it. */
 const SHOWN: Record<HomeBucket, string> = { running: "Running", needs: "Needs you", review: "To review" };

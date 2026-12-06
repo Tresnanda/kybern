@@ -5,7 +5,7 @@ import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, TextInput, View, useWindowDimensions } from "react-native";
+import { ScrollView, View, useWindowDimensions } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChatFileContext } from "../src/state/chatFileContext";
@@ -28,6 +28,7 @@ import {
 } from "../src/ui/primitives";
 import { MONO, useTextScale, useTheme, useType } from "../src/ui/theme";
 import { Working } from "../src/ui/Working";
+import { TextInput } from "../src/ui/Text";
 
 /** Largest file the phone reads, and so the largest it can edit whole. */
 const MAX_BYTES = 128000;
@@ -151,7 +152,6 @@ export default function FileScreen() {
       },
     },
   ];
-
 
   return (
     <ChatFileContext value={fileContext}>
