@@ -197,6 +197,8 @@ function Navigation() {
   });
   // A short sheet (the composer's permissions, usage, a rename, the network check): as tall as its content (`FitSheet`).
   const smallSheet = sheetOptions({ detents: "fitToContents" });
+  // A thread's pull request: opens at half height (its header, status and actions) and grows to full.
+  const prSheet = sheetOptions({ detents: width >= SPLIT_MIN_WIDTH ? [1] : [0.5, 1] });
   useEffect(() => {
     void boot();
     hydrateLayout();
@@ -299,6 +301,7 @@ function Navigation() {
         <Stack.Screen name="pull" options={{ title: "" }} />
         <Stack.Screen name="pull-review" options={{ title: "Review", ...sheet }} />
         <Stack.Screen name="pull-send" options={{ title: "Send to agent", ...sheet }} />
+        <Stack.Screen name="pr-sheet" options={{ title: "Pull request", ...prSheet }} />
         <Stack.Screen name="preview" options={{ title: "Preview" }} />
         <Stack.Screen
           name="integrations"
