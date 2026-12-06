@@ -1,8 +1,8 @@
 diff --git a/android/src/main/java/expo/modules/camera/ExpoCameraView.kt b/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
-index 999a22c6a679042e144acb6caa764c9929103966..a5737674eebbf15daa4f49b4c0975f73af545575 100644
+index a676d64e853b96fc838ea27165cf265929df91a1..91c2fa5d28c3a0af46ad2309d2d62be22a0aec74 100644
 --- a/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
 +++ b/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
-@@ -135,6 +135,9 @@ class ExpoCameraView(
+@@ -136,6 +136,9 @@ class ExpoCameraView(
  
    private var previewView = PreviewView(context).apply {
      elevation = 0f
@@ -13,9 +13,10 @@ index 999a22c6a679042e144acb6caa764c9929103966..a5737674eebbf15daa4f49b4c0975f73
    private val scope = CoroutineScope(
      Dispatchers.Main + SupervisorJob() + CoroutineExceptionHandler { _, throwable ->
 diff --git a/ios/Current/CameraSessionManager.swift b/ios/Current/CameraSessionManager.swift
+index 9ac259afa1a6136e94883dfb8fd5624034aaa9aa..367215a379042a001af11f86eddd7f5dba4ee704 100644
 --- a/ios/Current/CameraSessionManager.swift
 +++ b/ios/Current/CameraSessionManager.swift
-@@ -404,6 +404,12 @@ class CameraSessionManager: NSObject, DeviceDiscoveryDelegate {
+@@ -415,6 +415,12 @@ class CameraSessionManager: NSObject, DeviceDiscoveryDelegate {
      let photoOutput = AVCapturePhotoOutput()
      photoOutput.isLivePhotoCaptureEnabled = false
      session.beginConfiguration()

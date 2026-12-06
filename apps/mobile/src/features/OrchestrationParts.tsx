@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 import { useState, type ReactNode } from "react";
-import { StyleSheet, View } from "react-native";
+import { View } from "react-native";
 import {
   delegationState,
   filesLabel,
@@ -12,25 +12,22 @@ import {
 } from "../../../../packages/kybern-client/src/delegations";
 import type { AgentResultItem, ThreadMessagePart } from "../state/protocol";
 import { count } from "../state/format";
-import { Icon, T, Tap } from "../ui/primitives";
+import { Icon, T, Tap, styles } from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
 import { StatusGlyph } from "../ui/TaskGlyphs";
-import { radius, space, useTheme } from "../ui/theme";
+import { useTheme } from "../ui/theme";
 
-/** Conversation cards lift off the page with the `card` fill and a hairline (ux-thread H12). */
+/** The September conversation card: a rounded surface, no border. */
 function Card({ children, padded = true }: { children: ReactNode; padded?: boolean }) {
   const { colors } = useTheme();
   return (
     <View
       style={{
-        borderRadius: radius.md,
-        borderCurve: "continuous",
-        backgroundColor: colors.card,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.line,
-        paddingHorizontal: space.md,
-        paddingVertical: padded ? space.md : space.xs,
-        gap: space.sm,
+        borderRadius: 14,
+        backgroundColor: colors.surface,
+        paddingHorizontal: 12,
+        paddingVertical: padded ? 10 : 6,
+        gap: 6,
       }}
     >
       {children}
@@ -46,18 +43,19 @@ export function ThreadMessageCard({ part }: { part: ThreadMessagePart }) {
   const sender = messageSenderName(part);
   return (
     <Card>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+      <View style={[styles.line, { gap: 8 }]}>
         <Icon name="text.bubble" size={14} color={colors.secondary} />
-        <T variant="footnote" tone="secondary" numberOfLines={1} style={{ flex: 1 }}>
+        <T variant="caption" tone="secondary" numberOfLines={1} style={{ flex: 1 }}>
           {`${purposeLabel(part.purpose)} from ${sender}`}
         </T>
         {!!part.from_thread_id && (
           <Tap
             label={`Open ${sender}`}
             onPress={() => router.push({ pathname: "/thread/[id]", params: { id: part.from_thread_id! } })}
+            hitSlop={12}
             style={{ alignItems: "center", justifyContent: "center" }}
           >
-            <T variant="footnote" tone="accent">
+            <T variant="caption" tone="accent">
               Open
             </T>
           </Tap>
@@ -70,9 +68,9 @@ export function ThreadMessageCard({ part }: { part: ThreadMessagePart }) {
         <Tap
           label={expanded ? "Show less" : "Show the full message"}
           onPress={() => setExpanded((value) => !value)}
-          style={{ alignSelf: "flex-start", minHeight: 36, justifyContent: "center" }}
+          style={{ alignSelf: "flex-start", minHeight: 44, justifyContent: "center" }}
         >
-          <T variant="footnote" tone="accent">
+          <T variant="caption" tone="accent">
             {expanded ? "Show less" : "Show more"}
           </T>
         </Tap>
@@ -91,37 +89,27 @@ function ResultRow({ item, first }: { item: AgentResultItem; first: boolean }) {
     <Tap
       label={`Open ${item.title}, ${state.word}`}
       onPress={() => router.push({ pathname: "/thread/[id]", params: { id: item.thread_id } })}
-      feedback="highlight"
-      style={{
-        flexDirection: "row",
-        alignItems: "flex-start",
-        gap: space.md,
-        paddingVertical: space.sm + 2,
-        marginHorizontal: -space.md,
-        paddingHorizontal: space.md,
-        borderTopWidth: first ? 0 : StyleSheet.hairlineWidth,
-        borderColor: colors.line,
-      }}
+      style={[styles.line, { alignItems: "flex-start", minHeight: 48, gap: 10, paddingVertical: 8 }]}
     >
       <View style={{ paddingTop: 2 }}>
-        <ProviderMark kind={item.provider} size={16} />
+        <ProviderMark kind={item.provider} size={15} />
       </View>
-      <View style={{ flex: 1, gap: space["2xs"] }}>
-        <T variant="subhead" style={{ fontWeight: "500" }} numberOfLines={1}>
+      <View style={{ flex: 1, gap: 2 }}>
+        <T variant="label" numberOfLines={1}>
           {item.title}
         </T>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs + 2 }}>
+        <View style={[styles.line, { gap: 6 }]}>
           <StatusGlyph phase={state.phase} size={12} />
-          <T variant="footnote" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
+          <T variant="caption" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
             {[state.word, where].filter(Boolean).join(" · ")}
           </T>
         </View>
-        <T variant="footnote" tone="secondary" numberOfLines={2}>
+        <T variant="caption" tone="secondary" numberOfLines={2}>
           {preview}
         </T>
       </View>
       <View style={{ paddingTop: 4 }}>
-        <Icon name="chevron.right" size={12} color={colors.muted} />
+        <Icon name="chevron.right" size={11} color={colors.muted} />
       </View>
     </Tap>
   );
@@ -132,9 +120,9 @@ export function AgentResultsList({ items }: { items: AgentResultItem[] }) {
   const { colors } = useTheme();
   return (
     <Card padded={false}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingTop: space.sm }}>
+      <View style={[styles.line, { gap: 8, paddingTop: 6 }]}>
         <Icon name="person.2" size={14} color={colors.secondary} />
-        <T variant="footnote" tone="secondary">
+        <T variant="caption" tone="secondary">
           {items.length === 1 ? "Agent result" : count(items.length, "agent result")}
         </T>
       </View>

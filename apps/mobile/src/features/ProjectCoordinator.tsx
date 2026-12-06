@@ -19,13 +19,13 @@ import {
 import type { CoordinatorOverrides, OrchestrationSettings } from "../state/protocol";
 import { errorText, rpc, useApp } from "../state/runtime";
 import { useSettings } from "../state/settings";
-import { confirm } from "../ui/Alert";
-import { InsetGroup, ListRow, SectionFooter, SectionHeader } from "../ui/List";
-import type { MenuItem } from "../ui/menuModel";
-import { ErrorBanner } from "../ui/primitives";
-import { ProviderMark } from "../ui/ProviderMark";
-import { Toggle } from "../ui/Toggle";
 import { useLists } from "../state/useLists";
+import { confirm } from "../ui/Alert";
+import { ErrorBanner, Icon, T, Tap, styles } from "../ui/primitives";
+import { ProviderMark } from "../ui/ProviderMark";
+import { Segmented } from "../ui/Segmented";
+import { Toggle } from "../ui/Toggle";
+import { useTheme } from "../ui/theme";
 
 /** The computer's global Coordinator defaults, live (`settings.changed`). */
 export function useOrchestrationDefaults(): OrchestrationSettings | null {
@@ -38,6 +38,7 @@ export function saveProjectCoordinator(projectId: string, next: CoordinatorOverr
 }
 
 export function ProjectCoordinatorSection({ projectId }: { projectId: string }) {
+  const { colors } = useTheme();
   const app = useApp();
   // Every machine's projects: the computer the phone is at may be away (#245).
   const lists = useLists(null);
@@ -76,67 +77,66 @@ export function ProjectCoordinatorSection({ projectId }: { projectId: string }) 
       confirm: COORDINATOR_SETTINGS_COPY.reset,
       onConfirm: () => write(null),
     });
-  const choice = <V extends string>(options: readonly { value: V; label: string }[], value: V, field: CoordinatorField): MenuItem[] =>
-    options.map((option) => ({
-      title: option.label,
-      checked: option.value === value,
-      onPress: () => setField(field, option.value as never),
-    }));
 
   return (
-    <View>
-      <SectionHeader
-        title={COORDINATOR_SETTINGS_COPY.section}
-        inset
-        action={{ title: COORDINATOR_SETTINGS_COPY.redo, onPress: redo }}
-      />
-      <InsetGroup>
-        <ListRow
-          title={COORDINATOR_SETTINGS_COPY.autonomy}
-          subtitle={autonomyHint(effective.lead_autonomy)}
-          value={AUTONOMY_OPTIONS.find((o) => o.value === effective.lead_autonomy)?.label}
-          valueMenu={choice(AUTONOMY_OPTIONS, effective.lead_autonomy, "lead_autonomy")}
-          disabled={!!pending}
-        />
-        <ListRow
-          title={COORDINATOR_SETTINGS_COPY.workspace}
-          value={WORKSPACE_OPTIONS.find((o) => o.value === effective.lead_workspace)?.label}
-          valueMenu={choice(WORKSPACE_OPTIONS, effective.lead_workspace, "lead_workspace")}
-          disabled={!!pending}
-        />
-        <ListRow
-          title={COORDINATOR_SETTINGS_COPY.push}
-          subtitle={COORDINATOR_SETTINGS_COPY.pushDetail}
-          trailing={
-            <Toggle
-              value={effective.lead_push_without_asking}
-              disabled={!!pending}
-              onValueChange={(value) => setField("lead_push_without_asking", value)}
-              accessibilityLabel={COORDINATOR_SETTINGS_COPY.push}
-            />
-          }
-        />
-      </InsetGroup>
-      <SectionHeader title={COORDINATOR_SETTINGS_COPY.models} inset />
-      <InsetGroup>
-        {COORDINATOR_ROLES.map(({ role, label }) => {
-          const chip = roleChip(role, global, overrides, app.providers, "project");
-          return (
-            <ListRow
-              key={role}
-              title={label}
-              leading={chip.kind !== "coordinator" && chip.provider ? <ProviderMark kind={chip.provider.kind} size={18} /> : undefined}
-              value={chip.label}
-              chevron
-              disabled={!!pending}
-              label={`${label} model: ${chip.label}. Change`}
-              onPress={() => router.push({ pathname: "/coordinator-model", params: { projectId, role } })}
-            />
-          );
-        })}
-        <ListRow title={COORDINATOR_SETTINGS_COPY.reset} destructive disabled={!overrides || !!pending} onPress={reset} />
-      </InsetGroup>
-      <SectionFooter inset>{COORDINATOR_SETTINGS_COPY.defaultsFrom}</SectionFooter>
+    <View style={{ marginTop: 12 }}>
+      <View style={[styles.spread, { minHeight: 44, paddingTop: 12 }]}>
+        <T variant="caption" tone="secondary" accessibilityRole="header">{COORDINATOR_SETTINGS_COPY.section}</T>
+        <Tap label={COORDINATOR_SETTINGS_COPY.redo} onPress={redo} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+          <T variant="caption" tone="accent">{COORDINATOR_SETTINGS_COPY.redo}</T>
+        </Tap>
+      </View>
+      <View style={{ gap: 20, paddingTop: 8 }}>
+        <View style={{ gap: 8 }}>
+          <T variant="label">{COORDINATOR_SETTINGS_COPY.autonomy}</T>
+          <Segmented label={COORDINATOR_SETTINGS_COPY.autonomy} options={AUTONOMY_OPTIONS} value={effective.lead_autonomy} disabled={!!pending} onChange={(value) => setField("lead_autonomy", value)} />
+          <T variant="caption" tone="secondary">{autonomyHint(effective.lead_autonomy)}</T>
+        </View>
+        <View style={{ gap: 8 }}>
+          <T variant="label">{COORDINATOR_SETTINGS_COPY.workspace}</T>
+          <Segmented label={COORDINATOR_SETTINGS_COPY.workspace} options={WORKSPACE_OPTIONS} value={effective.lead_workspace} disabled={!!pending} onChange={(value) => setField("lead_workspace", value)} />
+        </View>
+        <View style={[styles.line, { gap: 14 }]}>
+          <View style={{ flex: 1, gap: 3 }}>
+            <T variant="label">{COORDINATOR_SETTINGS_COPY.push}</T>
+            <T variant="caption" tone="secondary">{COORDINATOR_SETTINGS_COPY.pushDetail}</T>
+          </View>
+          <Toggle
+            value={effective.lead_push_without_asking}
+            disabled={!!pending}
+            onValueChange={(value) => setField("lead_push_without_asking", value)}
+            accessibilityLabel={COORDINATOR_SETTINGS_COPY.push}
+          />
+        </View>
+      </View>
+      <View style={[styles.spread, { minHeight: 44, paddingTop: 12 }]}>
+        <T variant="caption" tone="secondary" accessibilityRole="header">{COORDINATOR_SETTINGS_COPY.models}</T>
+      </View>
+      {COORDINATOR_ROLES.map(({ role, label }) => {
+        const chip = roleChip(role, global, overrides, app.providers, "project");
+        return (
+          <Tap
+            key={role}
+            label={`${label} model: ${chip.label}. Change`}
+            disabled={!!pending}
+            onPress={() => router.push({ pathname: "/coordinator-model", params: { projectId, role } })}
+            style={[styles.line, { paddingVertical: 15, gap: 10 }]}
+          >
+            <T variant="label" style={{ flex: 1 }}>{label}</T>
+            {chip.kind !== "coordinator" && chip.provider && <ProviderMark kind={chip.provider.kind} size={14} />}
+            <T variant="caption" tone={chip.kind === "set" ? "ink" : "secondary"} numberOfLines={1} style={{ flexShrink: 1, maxWidth: "60%" }}>
+              {chip.label}
+            </T>
+            <Icon name="chevron.right" size={13} color={colors.muted} />
+          </Tap>
+        );
+      })}
+      <View style={[styles.spread, { gap: 12, paddingTop: 8 }]}>
+        <T variant="caption" tone="muted" style={{ flex: 1 }}>{COORDINATOR_SETTINGS_COPY.defaultsFrom}</T>
+        <Tap label={COORDINATOR_SETTINGS_COPY.reset} disabled={!overrides || !!pending} onPress={reset} hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}>
+          <T variant="caption" tone="negative">{COORDINATOR_SETTINGS_COPY.reset}</T>
+        </Tap>
+      </View>
       <ErrorBanner error={error} />
     </View>
   );

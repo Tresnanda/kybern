@@ -8,11 +8,10 @@ import { activeEnvironment, currentClient, errorText } from "../../state/runtime
 import { settingsRpc, useSettingsChoice, useSettingsLive } from "../../state/machineChoice";
 import { limitCards, loadUsageLimits, useUsageLimits } from "../../state/usage";
 import { ListRow, SectionHeader } from "../../ui/List";
-import { Empty, ErrorBanner } from "../../ui/primitives";
+import { Empty, ErrorBanner, T, Tap } from "../../ui/primitives";
 import { ProviderMark } from "../../ui/ProviderMark";
-import { Segmented } from "../../ui/Segmented";
 import { View } from "react-native";
-import { space } from "../../ui/theme";
+import { useTheme } from "../../ui/theme";
 import { Section } from "./common";
 import { limitLabel, resetsLabel, staleLabel, usedPercent } from "./labels";
 import { UsageRing } from "./UsageRing";
@@ -50,13 +49,13 @@ export function UsageSettings() {
     <>
       <ErrorBanner error={error} onRetry={() => void loadUsageLimits(true)} />
       {cards.length === 0 ? (
-        <>
-          <SectionHeader title="Plan limits" inset first />
+        <View style={{ marginBottom: 26 }}>
+          <SectionHeader title="Plan limits" first />
           <Empty
             variant="inline"
             title={!online ? "Connect your computer to see plan limits." : loading ? "Reading plan limits…" : "No agent has reported plan limits yet."}
           />
-        </>
+        </View>
       ) : (
         cards.map((card, index) => (
           <Section key={`${card.provider}:${card.instance ?? ""}`} title={title(card)} first={index === 0} footer={footer(card)}>
@@ -86,6 +85,7 @@ export function UsageSettings() {
 function Cost() {
   const online = useSettingsLive();
   const machine = useSettingsChoice()?.machineId;
+  const { colors } = useTheme();
   const [group, setGroup] = useState<Group>("provider");
   const [usage, setUsage] = useState<UsageSummaryResult>();
   const [error, setError] = useState("");
@@ -108,37 +108,53 @@ function Cost() {
     count(row.usage.input_tokens + row.usage.output_tokens, "token");
   const rowTitle = (key: string) =>
     group === "provider" ? (providerDisplayName(key as keyof typeof PROVIDER_DISPLAY_NAME) ?? key) : key;
+  // September's Usage group: the total in heading size, text chips to group by, a row per group.
   return (
     <>
-      <SectionHeader title="Cost" inset />
-      <View style={{ marginBottom: space.md }}>
-        <Segmented
-          compact
-          label="Group cost by"
-          value={group}
-          onChange={setGroup}
-          options={[
-            { value: "provider", label: "Agent" },
-            { value: "model", label: "Model" },
-            { value: "day", label: "Day" },
-          ]}
-        />
-      </View>
       <ErrorBanner error={error} />
       {usage ? (
-        <Section footer="Estimated from each agent's reported tokens.">
+        <Section title="Cost" footer="Estimated from each agent's reported tokens.">
           <ListRow
-            title="Total"
+            title="Total cost"
             subtitle={`${count(usage.total.turns, "turn")} · ${tokens(usage.total)}`}
-            meta={`$${usage.total.cost_usd.toFixed(2)}`}
+            trailing={
+              <T variant="heading" style={{ fontVariant: ["tabular-nums"] }}>
+                ${usage.total.cost_usd.toFixed(2)}
+              </T>
+            }
           />
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            {(
+              [
+                ["provider", "Agent"],
+                ["model", "Model"],
+                ["day", "Day"],
+              ] as const
+            ).map(([value, label]) => (
+              <Tap
+                key={value}
+                label={`Group cost by ${label.toLowerCase()}`}
+                selected={group === value}
+                onPress={() => setGroup(value)}
+                style={{ paddingHorizontal: 12, borderRadius: 16, backgroundColor: group === value ? colors.raised : undefined }}
+              >
+                <T variant="caption" tone="secondary">
+                  {label}
+                </T>
+              </Tap>
+            ))}
+          </View>
           {usage.rows.map((row) => (
             <ListRow
               key={row.key}
               title={rowTitle(row.key)}
               leading={group === "provider" && row.key in PROVIDER_DISPLAY_NAME ? <ProviderMark kind={row.key as keyof typeof PROVIDER_DISPLAY_NAME} size={20} /> : undefined}
               subtitle={`${count(row.turns, "turn")} · ${tokens(row)}`}
-              meta={`$${row.cost_usd.toFixed(2)}`}
+              trailing={
+                <T variant="caption" style={{ fontVariant: ["tabular-nums"] }}>
+                  ${row.cost_usd.toFixed(2)}
+                </T>
+              }
             />
           ))}
         </Section>

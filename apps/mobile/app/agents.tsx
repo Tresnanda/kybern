@@ -1,15 +1,13 @@
-// The Agents sheet (ux-thread H2/H9): opened from the thread's bottom-bar capsule or a
+// The Agents sheet (ux-thread H2/H9): opened from the thread's Agents pill or a
 // transcript's "N processes running" row. Held messages wait at the top of Agents. `/tasks` shows the same list full screen.
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { ScrollView } from "react-native";
 import { AgentsList, useAgents, type AgentsSegment } from "../src/features/AgentsSheet";
 import { useApp, useThread } from "../src/state/runtime";
-import { space, useTheme } from "../src/ui/theme";
+import { Page } from "../src/ui/primitives";
 
 export default function AgentsSheet() {
   const { threadId = "", segment: requested } = useLocalSearchParams<{ threadId: string; segment?: string }>();
-  const { colors } = useTheme();
   const app = useApp();
   const snapshot = useThread(threadId);
   const thread = app.threads.find((t) => t.id === threadId) ?? snapshot.thread;
@@ -22,13 +20,7 @@ export default function AgentsSheet() {
         : "processes",
   );
   return (
-    <>
-      <Stack.Screen options={{ headerStyle: { backgroundColor: colors.grouped } }} />
-      <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        style={{ flex: 1, backgroundColor: colors.grouped }}
-        contentContainerStyle={{ padding: space.lg, paddingBottom: space["3xl"] }}
-      >
+    <Page>
         <AgentsList
           threadId={threadId}
           model={model}
@@ -42,7 +34,6 @@ export default function AgentsSheet() {
             else router.push({ pathname: "/tasks", params: { threadId, taskId: row.target.task } });
           }}
         />
-      </ScrollView>
-    </>
+    </Page>
   );
 }

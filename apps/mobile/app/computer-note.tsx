@@ -5,10 +5,7 @@ import { View } from "react-native";
 import { saveComputerNote, useComputerUse } from "../src/state/computerUse";
 import { errorText } from "../src/state/runtime";
 import { confirm } from "../src/ui/Alert";
-import { HeaderActions } from "../src/ui/ActionMenu";
-import { SectionFooter } from "../src/ui/List";
-import { Button, Empty, ErrorBanner, Field, Page } from "../src/ui/primitives";
-import { space } from "../src/ui/theme";
+import { Button, Empty, ErrorBanner, Field, Page, T } from "../src/ui/primitives";
 
 const MAX = 1500;
 
@@ -34,23 +31,13 @@ export default function ComputerNoteScreen() {
   };
   if (!note)
     return (
-      <Page grouped>
+      <Page>
         <Empty title="Note not found" detail="It may have been deleted on your computer." />
       </Page>
     );
   return (
-    <Page grouped>
+    <Page>
       <Stack.Screen options={{ title: note.app }} />
-      <HeaderActions
-        buttons={[
-          {
-            title: "Save",
-            prominent: true,
-            disabled: busy || text.trim() === note.text.trim() || text.length > MAX,
-            onPress: () => void save(text.trim()),
-          },
-        ]}
-      />
       <ErrorBanner error={error} />
       <Field
         label="Note"
@@ -61,8 +48,18 @@ export default function ComputerNoteScreen() {
         style={{ minHeight: 200, textAlignVertical: "top" }}
         error={text.length > MAX ? `Keep it under ${MAX} characters.` : undefined}
       />
-      <SectionFooter>{`${text.length} of ${MAX} characters. Agents read this as a hint the first time a session uses ${note.app}.`}</SectionFooter>
-      <View style={{ marginTop: space["2xl"] }}>
+      <T variant="caption" tone="secondary" style={{ marginTop: 8 }}>
+        {`${text.length} of ${MAX} characters. Agents read this as a hint the first time a session uses ${note.app}.`}
+      </T>
+      <View style={{ marginTop: 28, gap: 12 }}>
+        <Button
+          role="prominent"
+          busy={busy}
+          disabled={busy || text.trim() === note.text.trim() || text.length > MAX}
+          onPress={() => void save(text.trim())}
+        >
+          Save note
+        </Button>
         <Button
           role="destructive"
           onPress={() =>

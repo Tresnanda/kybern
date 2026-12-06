@@ -104,6 +104,16 @@ export const COMMIT = {
   overshootClamping: true,
   reduceMotion: ReduceMotion.System,
 };
+/**
+ * A selection moving between options after a tap (a segmented thumb, a list's
+ * checkmark): weighty but critically damped. A tap carries no energy, so it never
+ * recoils; a thumb that is grabbed mid-travel turns around on the same spring.
+ */
+export const SELECT = {
+  duration: 320,
+  dampingRatio: 1,
+  reduceMotion: ReduceMotion.System,
+};
 /** Gooey: liquid-gooey's MOVE spring, for an outline trailing its content. */
 export const TRAIL = {
   stiffness: 380,

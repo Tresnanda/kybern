@@ -1,72 +1,38 @@
-// ChromeBar: the contract for floating top and bottom chrome on custom screens
-// (the thread screen first). A bar owns its material, pads the safe area,
-// measures itself and publishes its height, so the list underneath insets its
-// content instead of guessing. Content scrolls under the material only;
-// interactive chrome always sits on it.
+// ChromeBar: the contract for floating top and bottom chrome on custom screens.
+// A bar owns its material, pads the safe area, measures itself and publishes
+// its height, so the list underneath insets its content instead of guessing.
+// Content scrolls under the material only; interactive chrome always sits on it.
 //
-// The material hugs the screen edge like iOS 26's scroll edge effect: it is
-// solid only at the very edge (the home indicator / status bar area) and
-// dissolves gradually across the rest of the bar, so it is densest where the
-// screen ends and content fades into it instead of hitting a block.
-//   bottom   clear at the bar's top edge, a long eased ramp across the bar,
-//            solid only over the bottom safe area.
-//   top      solid over the status bar, a long eased ramp across the header,
-//            dissolving TOP_FADE (20 pt) below it.
-//   iOS      system chrome blur + `chrome` tint through that mask (100 %
-//            `background` with Reduce Transparency). The top bar's material
-//            fades in over the first 8 pt of scroll, on the UI thread.
-//   Android  `background` through the same ramp (no blur to sample).
-import MaskedView from "@react-native-masked-view/masked-view";
-import { BlurView } from "expo-blur";
-import { LinearGradient } from "expo-linear-gradient";
+// The material is the glass kit's ProgressiveEdge (`ui/glass`): dense only at
+// the screen edge (the status bar / home indicator), dissolving across the rest
+// of the bar like iOS 26's scroll edge effect. A top bar's material stays clear
+// at rest and fills over the first 8 pt of scroll, on the UI thread. For the
+// Synara-style header with glass circles and a title pill use FloatingHeader.
 import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
   useState,
   type PropsWithChildren,
 } from "react";
 import {
-  AccessibilityInfo,
   Dimensions,
   Platform,
-  StyleSheet,
   View,
   useWindowDimensions,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import Animated, {
-  interpolate,
-  useAnimatedStyle,
-  type SharedValue,
-} from "react-native-reanimated";
+import type { SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useTheme } from "./theme";
+import { ProgressiveEdge } from "./glass/ProgressiveEdge";
+export { useReduceTransparency } from "./glass/useGlass";
 
 /** The least a bottom bar's ramp runs, when the bar itself is short. */
 export const EDGE_FADE = 48;
 /** How far below a top bar its material keeps dissolving. */
 export const TOP_FADE = 20;
-// Eased ramp (ease-in on density): long and nearly clear at the start, so text
-// is barely veiled until close to the edge.
-const RAMP_STOPS = [0, 0.3, 0.6, 0.85, 1] as const;
-const RAMP_ALPHA = ["00", "14", "4D", "B3", "FF"] as const;
-
-/** iOS "Reduce Transparency": draw bars opaque. */
-export function useReduceTransparency() {
-  const [reduced, setReduced] = useState(false);
-  useEffect(() => {
-    if (Platform.OS !== "ios") return;
-    void AccessibilityInfo.isReduceTransparencyEnabled().then(setReduced);
-    const sub = AccessibilityInfo.addEventListener("reduceTransparencyChanged", setReduced);
-    return () => sub.remove();
-  }, []);
-  return reduced;
-}
-
 /**
  * Leading space the iPadOS window controls (● ● ●) take in a custom header.
  * Native stack headers handle this themselves. Until a native module can read
@@ -105,6 +71,11 @@ export function useChromeInsets() {
   return useContext(ChromeContext).heights;
 }
 
+/** For chrome that measures itself (FloatingHeader): report a bar's height. */
+export function useChromePublish() {
+  return useContext(ChromeContext).publish;
+}
+
 export function ChromeBar({
   edge,
   scrollY,
@@ -125,71 +96,19 @@ export function ChromeBar({
   safeArea?: boolean;
   style?: StyleProp<ViewStyle>;
 }>) {
-  const { colors, dark } = useTheme();
   const insets = useSafeAreaInsets();
-  const reduceTransparency = useReduceTransparency();
   const windowControls = useWindowControlsInset();
   const { publish } = useContext(ChromeContext);
+  const [height, setHeight] = useState(0);
   const top = edge === "top";
-  const reveal = useAnimatedStyle(() => {
-    if (!top || !scrollY) return { opacity: 1 };
-    return { opacity: interpolate(scrollY.get(), [0, 8], [0, 1], "clamp") };
-  });
-  const ios = Platform.OS === "ios";
-  const fill = ios ? (
-    reduceTransparency ? (
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: colors[tone] }]} />
-    ) : (
-      <>
-        <BlurView
-          intensity={80}
-          tint={dark ? "systemChromeMaterialDark" : "systemChromeMaterialLight"}
-          style={StyleSheet.absoluteFill}
-        />
-        <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.chrome }]} />
-      </>
-    )
-  ) : null;
-  // One mask for both platforms: solid only over the safe area at the screen's
-  // edge, an eased ramp across the rest of the bar (inside a bottom bar; across
-  // and just past a top bar).
   const edgeInset = safeArea ? (top ? insets.top : insets.bottom) : 0;
-  const ramp = (color: string) => (
-    <LinearGradient
-      colors={RAMP_ALPHA.map((alpha) => `${color}${alpha}`) as unknown as [string, string, ...string[]]}
-      locations={RAMP_STOPS as unknown as [number, number, ...number[]]}
-      start={{ x: 0, y: top ? 1 : 0 }}
-      end={{ x: 0, y: top ? 0 : 1 }}
-      style={{ flex: 1, minHeight: top ? undefined : EDGE_FADE }}
-    />
-  );
-  const shape = (color: string) => (
-    <View style={{ flex: 1 }}>
-      {top && <View style={{ height: edgeInset, backgroundColor: color }} />}
-      {ramp(color)}
-      {!top && <View style={{ height: edgeInset, backgroundColor: color }} />}
-    </View>
-  );
-  const region = {
-    position: "absolute" as const,
-    start: 0,
-    end: 0,
-    top: 0,
-    bottom: top ? -TOP_FADE : 0,
-  };
-  const material = fill ? (
-    <MaskedView pointerEvents="none" style={region} maskElement={shape("#000000")}>
-      {fill}
-    </MaskedView>
-  ) : (
-    <View pointerEvents="none" style={region}>
-      {shape(colors[tone].slice(0, 7))}
-    </View>
-  );
   return (
     <View
       pointerEvents="box-none"
-      onLayout={(e) => publish(edge, e.nativeEvent.layout.height)}
+      onLayout={(e) => {
+        setHeight(Math.round(e.nativeEvent.layout.height));
+        publish(edge, e.nativeEvent.layout.height);
+      }}
       style={[
         {
           position: "absolute",
@@ -203,10 +122,17 @@ export function ChromeBar({
         style,
       ]}
     >
-      {/* Top bars start clear and fill as content scrolls under them. */}
-      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, top ? reveal : null]}>
-        {material}
-      </Animated.View>
+      {height > 0 && (
+        <ProgressiveEdge
+          edge={edge}
+          // A top bar keeps dissolving TOP_FADE below itself; a short bottom bar still ramps EDGE_FADE.
+          height={top ? height + TOP_FADE : Math.max(height, EDGE_FADE + edgeInset)}
+          solid={edgeInset}
+          scrollY={top ? scrollY : undefined}
+          tone={tone}
+          style={top ? { top: 0 } : { bottom: 0 }}
+        />
+      )}
       {children}
     </View>
   );
