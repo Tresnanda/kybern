@@ -23,7 +23,8 @@
 //
 // Strings are whole sentences picked by plural rules (`plural`).
 import type { AttentionSignals } from "../../../../packages/kybern-client/src/threadAttention.ts";
-import { providerDisplayName, type ProviderKind, type TaskItem, type Thread } from "../../../../packages/kybern-client/src/types.ts";
+import { isSubagentThread } from "../../../../packages/kybern-client/src/subagents.ts";
+import { providerDisplayName, type ProviderKind, type TaskItem, type Thread, type ThreadActivitySummary } from "../../../../packages/kybern-client/src/types.ts";
 import { count, plural } from "../state/format.ts";
 import { rowStatus } from "./inboxModel.ts";
 
@@ -55,12 +56,64 @@ export function homeCounts(threads: readonly Thread[], signals: AttentionSignals
   return counts;
 }
 
+// ---- the space's live threads and what is at work in them ----
+
+/**
+ * The active space's live top-level threads, newest first: no subagents,
+ * delegated children or archived ones. Home's bento, its project cards, "Pick
+ * up a thread" and the Activity page all count from these, so a number on Home
+ * and the list it opens never disagree.
+ */
+export function spaceThreads(threads: readonly Thread[], projects: readonly { id: string }[]): Thread[] {
+  const ids = new Set(projects.map((p) => p.id));
+  return threads
+    .filter((t) => ids.has(t.project_id) && !t.parent_thread_id && !isSubagentThread(t) && !t.delegation && t.status !== "archived")
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+}
+
+type Activity = Pick<ThreadActivitySummary, "thread_id" | "active_agents" | "active_processes" | "active_monitors">;
+
+/** One thread at work, as the Activity tile counts it and the Activity page lists it. */
+export type ActivityRow = { thread: Thread; agents: number; processes: number; monitors: number };
+
+/**
+ * What is at work in the space's threads (`spaceThreads`), newest first: every
+ * thread that is working or has live agents, processes or monitors, with those
+ * counts. The one selector behind the Activity tile and the Activity page, so
+ * "1 process" on Home is a row with that process on the page.
+ */
+export function activityRows(
+  live: readonly Thread[],
+  activity: readonly Activity[],
+  isWorking: (thread: Thread) => boolean,
+): ActivityRow[] {
+  const byThread = new Map<string, Activity>();
+  for (const a of activity) byThread.set(a.thread_id, a);
+  const rows: ActivityRow[] = [];
+  for (const thread of live) {
+    const a = byThread.get(thread.id);
+    const agents = a?.active_agents ?? 0;
+    const processes = a?.active_processes ?? 0;
+    const monitors = a?.active_monitors ?? 0;
+    if (!isWorking(thread) && !(agents + processes + monitors)) continue;
+    rows.push({ thread, agents, processes, monitors });
+  }
+  return rows;
+}
+
+/** "2 agents · 1 process · 1 monitor": the parts that are at work, in that order. */
+export function workParts(work: Pick<ActivityRow, "agents" | "processes" | "monitors">): string[] {
+  return [
+    work.agents ? count(work.agents, "agent") : null,
+    work.processes ? count(work.processes, "process", "processes") : null,
+    work.monitors ? count(work.monitors, "monitor") : null,
+  ].filter((part): part is string => part !== null);
+}
+
 // ---- the bento ----
 
 /** A Home tile: the three thread buckets and live activity. Each opens its list. */
 export type HomeTileKey = HomeBucket | "activity";
-
-type Activity = { thread_id: string; active_agents: number; active_processes: number; active_monitors: number };
 
 /** Harness logos a tile shows, front first. */
 export const TILE_MARKS = 3;
@@ -70,8 +123,12 @@ export type HomeBento = {
   needs: { count: number; marks: ProviderKind[]; top: string | null; spoken: string };
   running: { count: number; marks: ProviderKind[]; spoken: string };
   review: { count: number; spoken: string };
-  /** `line` is "2 agents · 1 process", or null when nothing is at work. */
-  activity: { count: number; line: string | null; spoken: string };
+  /**
+   * `line` is "2 agents · 1 process", "1 thread working" when a thread works
+   * with nothing else live, or null (Idle) exactly when the Activity page is
+   * empty. `threads` is the page's row count.
+   */
+  activity: { count: number; threads: number; line: string | null; spoken: string };
 };
 
 /** "a", "a and b", "a, b and c". */
@@ -82,9 +139,10 @@ function andList(all: readonly string[]): string {
 const names = (kinds: readonly ProviderKind[]) => andList(kinds.map(providerDisplayName));
 
 /**
- * Home's tiles from the space's live threads (newest first) and activity: the
- * same buckets as `homeCounts`, plus the distinct harnesses in a bucket (newest
- * first, up to three) and the newest waiting thread's title. Nothing else is
+ * Home's tiles from the space's live threads (`spaceThreads`) and activity:
+ * the same buckets as `homeCounts`, plus the distinct harnesses in a bucket
+ * (newest first, up to three) and the newest waiting thread's title. Activity
+ * is summed from `activityRows`, the Activity page's own list. Nothing else is
  * inferred. `spoken` is each tile's whole accessible name.
  */
 export function homeBento(
@@ -105,22 +163,17 @@ export function homeBento(
     const kind = thread.provider?.kind;
     if (kind && !marks[bucket].includes(kind) && marks[bucket].length < TILE_MARKS) marks[bucket].push(kind);
   }
-  const ids = new Set(threads.map((t) => t.id));
-  let agents = 0;
-  let processes = 0;
-  let monitors = 0;
-  for (const a of activity) {
-    if (!ids.has(a.thread_id)) continue;
-    agents += a.active_agents;
-    processes += a.active_processes;
-    monitors += a.active_monitors;
+  const rows = activityRows(threads, activity, isWorking);
+  const total = { agents: 0, processes: 0, monitors: 0 };
+  for (const row of rows) {
+    total.agents += row.agents;
+    total.processes += row.processes;
+    total.monitors += row.monitors;
   }
-  const parts = [
-    agents ? count(agents, "agent") : null,
-    processes ? count(processes, "process", "processes") : null,
-    monitors ? count(monitors, "monitor") : null,
-  ].filter((part): part is string => part !== null);
-  const line = parts.length ? parts.join(" · ") : null;
+  const parts = workParts(total);
+  // A thread can work with nothing else live (a turn mid-answer): the tile still names it, so it is never Idle over a row.
+  const working = rows.length ? plural(rows.length, { one: "{n} thread working", other: "{n} threads working" }) : null;
+  const line = parts.length ? parts.join(" · ") : working;
   const withNames = (sentence: string, kinds: readonly ProviderKind[]) => (kinds.length ? `${sentence}, ${names(kinds)}` : sentence);
   return {
     needs: {
@@ -144,9 +197,10 @@ export function homeBento(
       spoken: counts.review ? plural(counts.review, { one: "{n} thread to review", other: "{n} threads to review" }) : "Nothing to review",
     },
     activity: {
-      count: agents + processes + monitors,
+      count: total.agents + total.processes + total.monitors,
+      threads: rows.length,
       line,
-      spoken: line ? `Activity, ${andList(parts)} at work` : "Activity, idle",
+      spoken: parts.length ? `Activity, ${andList(parts)} at work` : working ? `Activity, ${working}` : "Activity, idle",
     },
   };
 }

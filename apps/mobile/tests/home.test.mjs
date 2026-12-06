@@ -57,7 +57,7 @@ test("the bento's quiet tiles say so, with nothing to name", () => {
   assert.deepEqual(bento.needs, { count: 0, marks: [], top: null, spoken: "Nothing needs you" });
   assert.equal(bento.running.spoken, "No threads running");
   assert.equal(bento.review.spoken, "Nothing to review");
-  assert.deepEqual(bento.activity, { count: 0, line: null, spoken: "Activity, idle" });
+  assert.deepEqual(bento.activity, { count: 0, threads: 0, line: null, spoken: "Activity, idle" });
 });
 
 test("Activity counts agents, processes and monitors in the space's threads only", () => {

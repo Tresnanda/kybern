@@ -1,5 +1,4 @@
-import { keepRestoredPlaces } from "../src/features/restoredPlaces";
-import { prefetchThreads, threadHasActivity } from "../src/state/runtime";
+import { prefetchThreads } from "../src/state/runtime";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
@@ -17,6 +16,7 @@ import { ComposerContextLine } from "../src/features/ComposerContext";
 import { composerContextParts } from "../src/features/composerContextModel";
 import { ThreadListRow, type ThreadRowContext } from "../src/features/ThreadRows";
 import { inboxOrder } from "../src/features/inboxModel";
+import { useSpaceLive } from "../src/features/useSpaceLive";
 import { greeting, homeBento, homeBucket, homeCaption, homeCounts, tasksToDo, type HomeCounts, type HomeTileKey } from "../src/features/homeModel";
 import { HomeBento, HomeProjectCards, type HomeProject } from "../src/features/HomeDashboard";
 import { useMinuteClock } from "../src/features/TaskRow";
@@ -26,20 +26,17 @@ import { attentionSignals, useListState } from "../src/state/listState";
 import type { AttentionSignals } from "../../../packages/kybern-client/src/threadAttention";
 import { SpaceTitle } from "../src/features/Spaces";
 import { setDraft, useDraft } from "../src/state/draft";
-import { plural } from "../src/state/format";
-import { isFreeChatProject, type Project, type Thread, type UserMessage } from "../src/state/protocol";
+import { isFreeChatProject, type Thread, type UserMessage } from "../src/state/protocol";
 import { activeEnvironment, ensureThread, refresh, rpc, startNewChat, supportsOptimisticCreate, useApp, useMachineView, usePrimaryPhase } from "../src/state/runtime";
 import { homeReach } from "../src/state/homeReach";
-import { useLists } from "../src/state/useLists";
 import { pickMachine, useMachineTarget } from "../src/state/machineTarget";
 import { useProviders } from "../src/state/machineProviders";
 import { queueNewChat } from "../src/state/outbox";
 import { newThreadId } from "../src/state/ids";
 import { groupCreateFields, supportsWorktree } from "../src/state/groups";
-import { loadSpacesThroughNetwork, useSpaceProjects } from "../src/state/spaces";
+import { loadSpacesThroughNetwork } from "../src/state/spaces";
 import { isGroupProject } from "../../../packages/kybern-client/src/groups";
 import { optimisticThread } from "../../../packages/kybern-client/src/newChat";
-import { isSubagentThread } from "../../../packages/kybern-client/src/subagents";
 import { useLayout } from "../src/state/layout";
 import { Brand } from "../src/ui/Brand";
 import { Button, Icon, T, Tap, styles } from "../src/ui/primitives";
@@ -49,25 +46,6 @@ import { useSendTransition } from "../src/components/liquid/SendTransition";
 import { TRANSCRIPT_INSET } from "../src/components/liquid/sendGeometry";
 import { DRAFT_SEND_THREAD, outgoingBlock } from "../src/state/sendTransition";
 import { UserMessageBubble } from "../src/features/UserMessageBubble";
-
-/**
- * The active space's live top-level threads, newest first: no subagents,
- * delegated children or archived ones. Home's bento, project cards and
- * "Pick up a thread" all count from these.
- */
-function spaceThreads(threads: readonly Thread[], projects: readonly Project[]) {
-  const ids = new Set(projects.map((p) => p.id));
-  return threads
-    .filter(
-      (t) =>
-        ids.has(t.project_id) &&
-        !t.parent_thread_id &&
-        !isSubagentThread(t) &&
-        !t.delegation &&
-        t.status !== "archived",
-    )
-    .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-}
 
 /**
  * The threads Home offers to pick up: the first three in the inbox's order
@@ -125,7 +103,8 @@ const BOTTOM_EDGE = 32;
 
 export default function Home() {
   const app = useApp();
-  const lists = useLists();
+  // Every linked machine's threads in the active space: the bento counts these, and Activity lists the same (`useSpaceLive`).
+  const { lists, spaceProjects, live, isWorking } = useSpaceLive();
   const draft = useDraft();
   const { colors } = useTheme();
   const { regular, sidebarOpen, toggleSidebar } = useLayout();
@@ -172,7 +151,6 @@ export default function Home() {
     if (!connected && reachable) loadSpacesThroughNetwork();
   }, [connected, reachable, view.version]);
   // Home works in the active space: a draft project from another space gives way to this one's first.
-  const spaceProjects = useSpaceProjects();
   const project =
     spaceProjects.find((p) => p.id === draft.projectId) ??
     spaceProjects.find((p) => !isFreeChatProject(p.id)) ??
@@ -185,8 +163,6 @@ export default function Home() {
   // The agents follow the machine: another machine's come from that machine.
   const providers = useProviders(chosenMachine ? { machineId: chosenMachine.machineId, reachable: target.reachable } : undefined);
   const listState = useListState();
-  const isWorking = useCallback((t: Thread) => threadHasActivity(t, lists.activity), [lists.activity]);
-  const live = useMemo(() => spaceThreads(keepRestoredPlaces(lists.threads), spaceProjects), [lists.threads, spaceProjects]);
   const signals = useMemo(() => attentionSignals(listState), [listState]);
   const recent = useMemo(() => recentThreads(live, signals, isWorking), [live, signals, isWorking]);
   // The dashboard (`homeModel.ts`): every number counted from the space's threads and tasks.
@@ -232,9 +208,6 @@ export default function Home() {
   useEffect(() => {
     if (focused) prefetchThreads(recent);
   }, [recent, focused]);
-  const active = lists.threads.filter((t) =>
-    threadHasActivity(t, lists.activity),
-  ).length;
   useEffect(() => {
     if (project && project.id !== draft.projectId)
       setDraft({ projectId: project.id });
@@ -269,7 +242,6 @@ export default function Home() {
     worktree: draft.worktree,
     branch: canWorktree ? draft.baseBranch : "",
   });
-  const busyCount = app.approvals.length;
   const context = useMemo(
     () => (
       <ComposerContextLine
@@ -281,22 +253,11 @@ export default function Home() {
             ? { projectId: project.id, worktree: draft.worktree, baseBranch: draft.baseBranch, onChange: setDraft }
             : undefined
         }
-        trailing={
-          active > 0 || busyCount > 0 ? (
-            <Tap label="View agent activity" hitSlop={{ top: 10, bottom: 10 }} style={{ minHeight: 24 }} onPress={() => router.push("/activity")}>
-              <T variant="footnote" tone="accent">
-                {busyCount
-                  ? plural(busyCount, { one: "{n} needs you", other: "{n} need you" })
-                  : `${active} working`}
-              </T>
-            </Tap>
-          ) : null
-        }
       />
     ),
     // The parts are rebuilt each render; their text is what changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [contextParts.map((part) => `${part.kind}:${part.text}`).join("|"), reachable, project?.id, canWorktree, draft.worktree, draft.baseBranch, target, active, busyCount],
+    [contextParts.map((part) => `${part.kind}:${part.text}`).join("|"), reachable, project?.id, canWorktree, draft.worktree, draft.baseBranch, target],
   );
   async function send(message: UserMessage) {
     if (!project) throw new Error("Add a project before starting a thread.");
