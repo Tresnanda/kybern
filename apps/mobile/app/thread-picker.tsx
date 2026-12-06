@@ -12,7 +12,6 @@ import { errorText, rpc, useApp } from "../src/state/runtime";
 import {
   Empty,
   ErrorBanner,
-  Field,
   Group,
   Icon,
   Page,
@@ -21,7 +20,8 @@ import {
   Tap,
   styles,
 } from "../src/ui/primitives";
-import { useTheme } from "../src/ui/theme";
+import { radius, useTheme } from "../src/ui/theme";
+import { SheetSearch } from "../src/ui/Search";
 import { Working } from "../src/ui/Working";
 import { useLists } from "../src/state/useLists";
 
@@ -142,45 +142,44 @@ export default function ThreadPicker() {
 
   return (
     <Page>
-      <View style={{ gap: 14, marginBottom: 22 }}>
-        <Field
-          label="Find a conversation"
-          placeholder="Title or message text"
+      <View style={{ gap: 8, marginBottom: 16 }}>
+        <SheetSearch
+          placeholder="Search titles and messages"
           value={query}
           onChangeText={setQuery}
-          autoCapitalize="none"
-          autoCorrect={false}
         />
         <View style={[styles.line, { gap: 8, flexWrap: "wrap" }]}>
           <T variant="caption" tone="secondary">
             Search in
           </T>
           <Tap
-            label={`Search in ${scopeName}`}
+            label={`Search in ${scopeName}. Switch`}
             onPress={() =>
               setScopeProjectId(scopeProjectId ? "" : initialProjectId)
             }
+            hitSlop={{ top: 6, bottom: 6 }}
             style={[
               styles.line,
               {
-                minHeight: 44,
-                paddingHorizontal: 13,
-                borderRadius: 22,
+                minHeight: 32,
+                height: 32,
+                paddingHorizontal: 11,
+                borderRadius: radius.full,
                 backgroundColor: colors.raised,
-                gap: 7,
+                gap: 6,
               },
             ]}
           >
-            <Icon name={scopeProjectId ? "folder" : "person.2"} size={15} />
+            <Icon name={scopeProjectId ? "folder" : "person.2"} size={14} />
             <T variant="caption">{scopeName}</T>
             <Icon
               name="arrow.triangle.swap"
-              size={12}
+              size={11}
               color={colors.secondary}
             />
           </Tap>
         </View>
-        <T variant="caption" tone="secondary">
+        <T variant="caption" tone="muted">
           The reference adds the conversation’s stable ID to your message. It
           does not start or wake that conversation.
         </T>
@@ -202,6 +201,7 @@ export default function ThreadPicker() {
             {items.map(({ thread, snippet, matched_at: matchedAt }) => (
               <Row
                 key={thread.id}
+                compact
                 title={thread.title || "Untitled conversation"}
                 detail={[
                   providerDisplayName(thread.provider.kind) ?? thread.provider.kind,
@@ -237,7 +237,7 @@ export default function ThreadPicker() {
             label="Load older conversations"
             disabled={loadingMore}
             onPress={() => void loadMore()}
-            style={{ minHeight: 48, alignItems: "center" }}
+            style={{ minHeight: 44, alignItems: "center" }}
           >
             <T variant="label" tone="accent">
               {loadingMore ? "Loading…" : "Load older conversations"}
