@@ -5,6 +5,7 @@ import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import ArchiveIcon from "@hugeicons/core-free-icons/ArchiveIcon";
 import ArrowDataTransferHorizontalIcon from "@hugeicons/core-free-icons/ArrowDataTransferHorizontalIcon";
 import ArrowDown01Icon from "@hugeicons/core-free-icons/ArrowDown01Icon";
+import ArrowExpandIcon from "@hugeicons/core-free-icons/ArrowExpandIcon";
 import ArrowDown02Icon from "@hugeicons/core-free-icons/ArrowDown02Icon";
 import ArrowLeft01Icon from "@hugeicons/core-free-icons/ArrowLeft01Icon";
 import ArrowLeft02Icon from "@hugeicons/core-free-icons/ArrowLeft02Icon";
@@ -141,6 +142,7 @@ export const androidIcons = {
   "arrow.down": ArrowDown02Icon,
   "arrow.down.circle": CircleArrowDown02Icon,
   "arrow.down.right.and.arrow.up.left": ArrowShrinkIcon,
+  "arrow.up.left.and.arrow.down.right": ArrowExpandIcon,
   "arrow.left": ArrowLeft02Icon,
   "arrow.right": ArrowRight02Icon,
   "arrow.triangle.branch": GitBranchIcon,
