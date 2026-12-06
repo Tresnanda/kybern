@@ -4,16 +4,16 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-// release.yml is `dist generate` output plus one hand edit: custom-desktop does
-// not wait for the release gate (see the comment in the file).
+// release.yml is `dist generate` output plus one hand edit: custom-desktop needs
+// only the plan and runs when the archives are built (see the comment in the file).
 // dist-workspace.toml's `allow-dirty = ["ci"]` permits that edit, but it also
 // stops dist from reporting a release.yml that no longer matches its config.
 // This regenerates the file in a scratch copy of the repository and fails on
-// any difference outside custom-desktop's comment and needs list. Needs `dist`
+// any difference outside custom-desktop's comment, needs list and `if`. Needs `dist`
 // on PATH, at the cargo-dist-version of dist-workspace.toml.
 const root = fileURLToPath(new URL('..', import.meta.url))
 const workflow = '.github/workflows/release.yml'
-const handEdit = /\n  custom-desktop:\n(?:    #.*\n)*    needs:\n(?:      - .*\n)+/
+const handEdit = /\n  custom-desktop:\n(?:    #.*\n)*    needs:\n(?:      - .*\n)+(?:    if: .*\n)?/
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'kybern-release-workflow-'))
 try {

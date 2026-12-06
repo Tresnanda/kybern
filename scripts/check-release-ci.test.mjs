@@ -70,6 +70,9 @@ test('desktop bundles start with the plan and wait for their own archive, and ho
   const needs = desktop.match(/    needs:\n((?:      - [\w-]+\n)+)/)[1].split('\n').map(line => line.replace('      - ', '')).filter(Boolean)
   // Each bundle sets up during the builds and waits for its own archive; the gate waits for CI.
   assert.deepEqual(needs, ['plan'])
+  // …and runs exactly when the archives are built, so a pull request's plan-only run starts no bundle.
+  const buildIf = workflow.split('\n  build-local-artifacts:\n')[1].match(/^    if: (.*)$/m)[1]
+  assert.equal(desktop.match(/^    if: (.*)$/m)?.[1], buildIf)
   assert.match(desktop, /uses: \.\/\.github\/workflows\/desktop\.yml/)
   assert.match(desktop, /"actions": "read"/)
   assert.match(host, /needs:[\s\S]*- build-local-artifacts[\s\S]*- custom-release-ci[\s\S]*- custom-desktop/)

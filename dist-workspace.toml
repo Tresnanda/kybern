@@ -22,7 +22,8 @@ ci = "github"
 local-artifacts-jobs = ["./release-ci"]
 # dist also makes the desktop bundles wait for the gate and for every target's
 # build, although only the publishing `host` job must. release.yml is
-# hand-edited so `custom-desktop` needs only `plan`: each bundle job prepares
+# hand-edited so `custom-desktop` needs only `plan` (and runs when
+# build-local-artifacts does): each bundle job prepares
 # its toolchain, addon and packaging tools while the daemons build, then waits
 # for its own target's archive (scripts/wait-artifact.mjs). After
 # `dist generate` (remove allow-dirty for it), reapply that edit; the release

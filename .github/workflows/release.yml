@@ -235,9 +235,11 @@ jobs:
     # list build-local-artifacts and custom-release-ci here. Each bundle job
     # sets up while the daemons build and waits for its own target's archive
     # (scripts/wait-artifact.mjs); `host` still waits for every build, the
-    # gate and the bundles before publishing.
+    # gate and the bundles before publishing. It runs exactly when
+    # build-local-artifacts does (never on a pull request's plan-only run).
     needs:
       - plan
+    if: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix.include != null && (needs.plan.outputs.publishing == 'true' || fromJson(needs.plan.outputs.val).ci.github.pr_run_mode == 'upload') }}
     uses: ./.github/workflows/desktop.yml
     with:
       plan: ${{ needs.plan.outputs.val }}
