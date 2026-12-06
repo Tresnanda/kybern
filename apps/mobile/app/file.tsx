@@ -1,7 +1,8 @@
-// One file: source or rendered Markdown, copy, add to the message, and a quick edit (parity
-// P2-9). Saving sends the version the edit started from, so a file that changed on the computer
-// is never overwritten silently: the user reloads it or keeps their own text.
+// One file: source or rendered Markdown, copy, add to the message, and a quick edit. Saving
+// sends the version the edit started from, so a file that changed on the computer is never
+// overwritten silently: the user reloads it or keeps their own text.
 import * as Clipboard from "expo-clipboard";
+import * as Haptics from "expo-haptics";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, TextInput, View, useWindowDimensions } from "react-native";
@@ -11,20 +12,54 @@ import { ChatFileContext } from "../src/state/chatFileContext";
 import type { FilesReadResult } from "../src/state/protocol";
 import { errorText, rawErrorMessage, rpc } from "../src/state/runtime";
 import { addContext } from "../src/state/draft";
-import { HeaderActions, type HeaderButton } from "../src/ui/ActionMenu";
 import { Alert, confirm } from "../src/ui/Alert";
 import { Markdown } from "../src/ui/Markdown";
 import { SourceCode } from "../src/ui/SourceCode";
-import { Segmented } from "../src/ui/Segmented";
 import { showToast } from "../src/ui/Toast";
-import { haptics } from "../src/ui/haptics";
-import { Button, Empty, ErrorBanner, T } from "../src/ui/primitives";
-import { MONO, gutter, space, useTextScale, useTheme, useType } from "../src/ui/theme";
+import {
+  Button,
+  Empty,
+  ErrorBanner,
+  IconButton,
+  T,
+  Tap,
+  styles,
+} from "../src/ui/primitives";
+import { MONO, useTextScale, useTheme, useType } from "../src/ui/theme";
 import { Working } from "../src/ui/Working";
 
 /** Largest file the phone reads, and so the largest it can edit whole. */
 const MAX_BYTES = 128000;
 const CONFLICT = -32004;
+
+/** A text action in the header ("Edit", "Save", "Cancel"), 44 pt tall. */
+function HeaderText({
+  children,
+  label,
+  disabled,
+  strong,
+  onPress,
+}: {
+  children: string;
+  label?: string;
+  disabled?: boolean;
+  strong?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Tap
+      label={label ?? children}
+      disabled={disabled}
+      onPress={onPress}
+      hitSlop={8}
+      style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 8 }}
+    >
+      <T variant="label" tone={disabled ? "muted" : "ink"} style={strong ? { fontWeight: "600" } : undefined}>
+        {children}
+      </T>
+    </Tap>
+  );
+}
 
 export default function FileScreen() {
   const { projectId, threadId, path, scope, line } = useLocalSearchParams<{
@@ -40,9 +75,9 @@ export default function FileScreen() {
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
   const scroll = useRef<ScrollView>(null);
-  const { fontScale, width } = useWindowDimensions();
-  const typography = useType();
+  const { fontScale } = useWindowDimensions();
   const { textScale } = useTextScale();
+  const type = useType();
   const insets = useSafeAreaInsets();
   const thread = scope === "thread" && !!threadId;
   const fileContext = useMemo(() => threadId ? { threadId, projectId, basePath: path, scope: scope === "thread" ? "thread" as const : "project" as const } : null, [threadId, projectId, path, scope]);
@@ -72,6 +107,7 @@ export default function FileScreen() {
     return () => {
       alive = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, threadId, scope, path, retry]);
 
   async function save(overwrite = false) {
@@ -85,7 +121,7 @@ export default function FileScreen() {
         : await rpc("files.write", { project_id: projectId, ...params });
       setFile({ ...file, content: text, version: saved.version, size: saved.size });
       setEditing(false);
-      haptics.success();
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       showToast(`Saved ${name}`);
     } catch (e) {
       if ((e as { code?: number }).code === CONFLICT || /changed on disk/.test(rawErrorMessage(e))) conflict();
@@ -121,92 +157,102 @@ export default function FileScreen() {
       onConfirm: () => setEditing(false),
     });
   }
-
-  const buttons: HeaderButton[] = editing
-    ? [
-        { title: "Save", prominent: true, disabled: !dirty || saving, onPress: () => void save() },
-      ]
-    : [
-        {
-          title: "Edit",
-          disabled: !editable,
-          onPress: () => {
-            setText(file!.content);
-            setRaw(true);
-            setEditing(true);
-          },
+  function fileMenu() {
+    Alert.alert(name, undefined, [
+      ...(file && !file.binary
+        ? [
+            {
+              text: "Copy contents",
+              onPress: () => {
+                void Clipboard.setStringAsync(file.content);
+                showToast("Contents copied");
+              },
+            },
+          ]
+        : []),
+      {
+        text: "Copy path",
+        onPress: () => {
+          void Clipboard.setStringAsync(path);
+          showToast("Path copied");
         },
-      ];
+      },
+      { text: "Cancel", style: "cancel" as const },
+    ]);
+  }
+
   return (
     <ChatFileContext value={fileContext}>
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: colors.background }}>
-        <Stack.Screen
-          options={{
-            title: name,
-            headerBackVisible: !editing,
-            gestureEnabled: !dirty,
-            headerLeft: editing
-              ? () => (
-                  <Button role="plain" size="medium" onPress={stopEditing}>
-                    Cancel
-                  </Button>
-                )
-              : undefined,
-          }}
-        />
-        <HeaderActions
-          buttons={buttons}
-          menu={
-            editing
-              ? undefined
-              : {
-                  label: "File actions",
-                  items: [
-                    {
-                      title: "Copy contents",
-                      icon: "doc.on.doc",
-                      disabled: !file || file.binary,
-                      onPress: () => {
-                        void Clipboard.setStringAsync(file?.content ?? "");
-                        showToast("Contents copied");
-                      },
-                    },
-                    {
-                      title: "Copy path",
-                      icon: "link",
-                      onPress: () => {
-                        void Clipboard.setStringAsync(path);
-                        showToast("Path copied");
-                      },
-                    },
-                  ],
-                }
-          }
-        />
-        <View style={{ paddingHorizontal: gutter(width), paddingTop: space.sm, paddingBottom: space.md, gap: space.md }}>
-          <T variant="code" tone="muted" numberOfLines={1} ellipsizeMode="middle" selectable>
-            {path}{line ? ` · Line ${line}` : ""}
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <Stack.Screen
+        options={{
+          title: name,
+          headerBackVisible: !editing,
+          gestureEnabled: !dirty,
+          headerLeft: editing
+            ? () => <HeaderText onPress={stopEditing}>Cancel</HeaderText>
+            : undefined,
+          headerRight: () =>
+            editing ? (
+              <HeaderText strong disabled={!dirty || saving} onPress={() => void save()}>
+                Save
+              </HeaderText>
+            ) : (
+              <View style={styles.line}>
+                <HeaderText
+                  label={`Edit ${name}`}
+                  disabled={!editable}
+                  onPress={() => {
+                    setText(file!.content);
+                    setRaw(true);
+                    setEditing(true);
+                  }}
+                >
+                  Edit
+                </HeaderText>
+                <IconButton name="ellipsis" label="File actions" onPress={fileMenu} />
+              </View>
+            ),
+        }}
+      />
+      <View style={{ paddingHorizontal: 20, paddingVertical: 10, gap: 12 }}>
+        <T variant="caption" tone="secondary" selectable>
+          {path}{line ? ` · Line ${line}` : ""}
+        </T>
+        {markdown && !editing && (
+          <View
+            style={[
+              styles.line,
+              { backgroundColor: colors.raised, padding: 3, borderRadius: 14 },
+            ]}
+          >
+            {[false, true].map((source) => (
+              <Tap
+                key={String(source)}
+                label={source ? "Show raw Markdown" : "Show rendered Markdown"}
+                selected={raw === source}
+                onPress={() => setRaw(source)}
+                style={{
+                  flex: 1,
+                  alignItems: "center",
+                  borderRadius: 11,
+                  backgroundColor: raw === source ? colors.surface : undefined,
+                }}
+              >
+                <T variant="caption">{source ? "Raw" : "Preview"}</T>
+              </Tap>
+            ))}
+          </View>
+        )}
+        {editing && dirty && (
+          <T variant="caption" tone="secondary">
+            Edited · not saved
           </T>
-          {markdown && !editing && (
-            <Segmented
-              compact
-              label="Show Markdown as"
-              options={[
-                { value: "preview", label: "Preview" },
-                { value: "raw", label: "Source" },
-              ]}
-              value={raw ? "raw" : "preview"}
-              onChange={(value) => setRaw(value === "raw")}
-            />
-          )}
-          {editing && dirty && (
-            <T variant="footnote" tone="secondary">
-              Edited · not saved
-            </T>
-          )}
-          <ErrorBanner error={error} onRetry={editing ? undefined : () => setRetry((n) => n + 1)} />
-        </View>
-        {editing ? (
+        )}
+      </View>
+      {editing ? (
+        <>
+          <ErrorBanner error={error} />
           <TextInput
             value={text}
             onChangeText={setText}
@@ -221,62 +267,72 @@ export default function FileScreen() {
             selectionColor={colors.accent}
             underlineColorAndroid="transparent"
             style={[
-              typography.mono,
+              type.code,
               {
                 flex: 1,
                 color: colors.ink,
                 fontFamily: MONO,
                 letterSpacing: 0,
-                paddingHorizontal: gutter(width),
-                paddingBottom: insets.bottom + space.lg,
+                paddingHorizontal: 20,
+                paddingBottom: insets.bottom + 20,
               },
             ]}
           />
-        ) : (
-          <>
-            <ScrollView
-              ref={scroll}
-              onContentSizeChange={() => {
-                const target = Number(line);
-                if (file && raw && Number.isSafeInteger(target) && target > 0) scroll.current?.scrollTo({ y: Math.max(0, (target - 1) * 21 * fontScale * textScale), animated: false });
-              }}
-              style={{ flex: 1 }}
-              contentContainerStyle={{ paddingBottom: space.xl }}
-            >
-              {!file && !error ? (
-                <Working label="Opening file" />
-              ) : file?.binary ? (
-                <Empty icon="doc" title="Binary file" detail="This file can't be shown as text." />
-              ) : file ? (
-                markdown && !raw ? (
-                  <View style={{ paddingHorizontal: gutter(width) }}>
-                    <Markdown text={file.content} />
-                  </View>
-                ) : (
-                  <SourceCode text={file.content} language={language} />
-                )
-              ) : null}
-              {file?.truncated && (
-                <T variant="footnote" tone="muted" style={{ padding: gutter(width) }}>
-                  Showing the first 128 KB. Edit larger files on your computer.
-                </T>
-              )}
-            </ScrollView>
-            <View style={{ paddingHorizontal: gutter(width), paddingTop: space.md, paddingBottom: Math.max(insets.bottom, space.lg) }}>
-              <Button
-                role="tinted"
-                icon="paperclip"
-                onPress={() => {
-                  addContext(threadId ?? "new", { type: "file_mention", path });
-                  if (threadId) router.dismissTo({ pathname: "/thread/[id]", params: { id: threadId } });
-                  else router.dismissTo("/");
-                }}
-              >
-                Add to message
-              </Button>
+        </>
+      ) : (
+        <>
+      <ScrollView
+        ref={scroll}
+        onContentSizeChange={() => {
+          const target = Number(line);
+          if (file && raw && Number.isSafeInteger(target) && target > 0) scroll.current?.scrollTo({ y: Math.max(0, (target - 1) * 21 * fontScale * textScale), animated: false });
+        }}
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingBottom: 24 }}
+      >
+        <ErrorBanner error={error} onRetry={() => setRetry((n) => n + 1)} />
+        {!file && !error ? (
+          <Working label="Opening file" />
+        ) : file?.binary ? (
+          <Empty
+            title="Binary file"
+            detail="This file can't be shown as text."
+          />
+        ) : file ? (
+          markdown && !raw ? (
+            <View style={{ paddingHorizontal: 20 }}>
+              <Markdown text={file.content} />
             </View>
-          </>
+          ) : (
+            <SourceCode text={file.content} language={language} />
+          )
+        ) : null}
+        {file?.truncated && (
+          <T variant="caption" tone="secondary" style={{ padding: 20 }}>
+            Showing the first 128 KB. Edit larger files on your computer.
+          </T>
         )}
+      </ScrollView>
+      <View
+        style={{ paddingHorizontal: 20, paddingTop: 10, paddingBottom: Math.max(insets.bottom, 30) }}
+      >
+        <Button
+          role="tinted"
+          onPress={() => {
+            addContext(threadId ?? "new", { type: "file_mention", path });
+            if (threadId)
+              router.dismissTo({
+                pathname: "/thread/[id]",
+                params: { id: threadId },
+              });
+            else router.dismissTo("/");
+          }}
+        >
+          Add to message
+        </Button>
+      </View>
+        </>
+      )}
       </KeyboardAvoidingView>
     </ChatFileContext>
   );
