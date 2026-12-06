@@ -20,18 +20,17 @@ import {
 } from "../state/sendTransition";
 import type { Block } from "../state/transcript";
 import { useTextScale, useTheme } from "../ui/theme";
-import { Button, T, Tap } from "../ui/primitives";
+import { T, Tap } from "../ui/primitives";
 import { ContextMenu, type MenuItem } from "../ui/ActionMenu";
 import { showToast } from "../ui/Toast";
-import { radius, space } from "../ui/theme";
 import { groupInlineParts, inlineTextRuns } from "../state/inlineMessage";
 import { createNote } from "../state/notes";
 import { errorText, getState } from "../state/runtime";
-import { Lightbox } from "./Lightbox";
-import { LongPressArea } from "./LongPressArea";
 import { editPending, retryPending, usePendingSend } from "../state/pendingSends";
 import { machineName } from "../state/outbox";
 import { waitingLabel } from "../../../../packages/kybern-client/src/pendingSends";
+import { Lightbox } from "./Lightbox";
+import { LongPressArea } from "./LongPressArea";
 import { MessagePart, imageSource } from "./MessagePart";
 
 /** The message as text: its words and mentions, in order. */
@@ -69,6 +68,7 @@ export function UserMessageBubble({
   const [viewing, setViewing] = useState<number | null>(null);
   const textSurface = useRef<View>(null);
   const { flight, outgoing, land } = useSendTransition();
+  // A follow-up that failed (or waits for its machine) keeps its bubble with what to do next.
   const failed = usePendingSend(threadId, block.id);
   const pending =
     outgoing?.key === block.id && outgoing.threadId === threadId
@@ -142,7 +142,9 @@ export function UserMessageBubble({
           alignSelf: "flex-end",
           maxWidth: "94%",
           width: images.length > 1 ? "100%" : undefined,
-          gap: space.sm,
+          marginTop: 22,
+          marginBottom: 24,
+          gap: 8,
           opacity: matching ? 0 : 1,
         }}
       >
@@ -172,7 +174,7 @@ export function UserMessageBubble({
                   style={{
                     width: tileSize,
                     height: tileSize,
-                    borderRadius: radius.lg,
+                    borderRadius: 24,
                     borderCurve: "continuous",
                     overflow: "hidden",
                     backgroundColor: colors.raised,
@@ -190,7 +192,7 @@ export function UserMessageBubble({
           </ScrollView>
         )}
         {body.length > 0 && (
-          <ContextMenu items={bubbleMenu(messageText(block.message.parts), threadId)} title="Your message" surface="transparent" radius={radius.lg} style={{ alignSelf: "flex-end", maxWidth: "100%" }}>
+          <ContextMenu items={bubbleMenu(messageText(block.message.parts), threadId)} title="Your message" surface="transparent" radius={22} style={{ alignSelf: "flex-end", maxWidth: "100%" }}>
             {({ onLongPress }) => (
           <LongPressArea onLongPress={onLongPress} hint="Long-press for Copy and Save to note">
           <View
@@ -199,11 +201,10 @@ export function UserMessageBubble({
             style={{
               alignSelf: "flex-end",
               maxWidth: "100%",
-              borderRadius: radius.lg,
-              borderBottomEndRadius: radius.xs,
-              borderCurve: "continuous",
-              paddingHorizontal: 14,
-              paddingVertical: 10,
+              borderRadius: 22,
+              borderBottomEndRadius: 7,
+              paddingHorizontal: 18,
+              paddingVertical: 12,
               backgroundColor: colors.raised,
               gap: 8,
             }}
@@ -251,36 +252,36 @@ export function UserMessageBubble({
           </ContextMenu>
         )}
         {failed?.state === "failed" && (
-          <View style={{ alignItems: "flex-end", gap: space.xs }} accessibilityLiveRegion="polite">
-            <T variant="footnote" tone="negative" style={{ textAlign: "right" }}>
+          <View style={{ alignItems: "flex-end", gap: 2 }} accessibilityLiveRegion="polite">
+            <T variant="caption" tone="negative" style={{ textAlign: "right" }}>
               {failed.error ?? "Couldn't send your message. Check the connection and try again."}
             </T>
-            <View style={{ flexDirection: "row", gap: space.sm }}>
-              <Button size="medium" role="plain" onPress={() => editPending(failed)}>
-                Edit
-              </Button>
-              <Button size="medium" onPress={() => void retryPending(failed)}>
-                Try again
-              </Button>
+            <View style={{ flexDirection: "row", gap: 4 }}>
+              <Tap label="Edit message" onPress={() => editPending(failed)} style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 8 }}>
+                <T variant="label" tone="secondary">Edit</T>
+              </Tap>
+              <Tap label="Try sending again" onPress={() => void retryPending(failed)} style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 8 }}>
+                <T variant="label">Try again</T>
+              </Tap>
             </View>
           </View>
         )}
-        {failed?.state === "waiting" && (
-          <T variant="caption" tone="muted" accessibilityLiveRegion="polite" style={{ alignSelf: "flex-end", marginTop: -space.xs }}>
-            {waitingLabel(machineName(failed.machineId))}
-          </T>
-        )}
-        {failed?.state === "sending" && (
-          <T variant="caption" tone="muted" accessibilityLiveRegion="polite" style={{ alignSelf: "flex-end", marginTop: -space.xs }}>
-            Sending…
-          </T>
-        )}
-        {pending && !pending.receipt && !matching && (
+        {(failed?.state === "waiting" || failed?.state === "sending") && (
           <T
             variant="caption"
             tone="muted"
             accessibilityLiveRegion="polite"
-            style={{ alignSelf: "flex-end", marginTop: -space.xs }}
+            style={{ position: "absolute", right: 0, bottom: -23 }}
+          >
+            {failed.state === "waiting" ? waitingLabel(machineName(failed.machineId)) : "Sending…"}
+          </T>
+        )}
+        {!failed && pending && !pending.receipt && !matching && (
+          <T
+            variant="caption"
+            tone="muted"
+            accessibilityLiveRegion="polite"
+            style={{ position: "absolute", right: 0, bottom: -23 }}
           >
             Sending…
           </T>

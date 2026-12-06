@@ -10,7 +10,7 @@ import { machineHub, useMachineView } from "../src/state/runtime";
 import { Busy } from "../src/ui/Busy";
 import { InsetGroup, ListRow } from "../src/ui/List";
 import { Button, Icon, T } from "../src/ui/primitives";
-import { space, useTheme } from "../src/ui/theme";
+import { useTheme } from "../src/ui/theme";
 
 const ICON = { good: "checkmark.circle", warn: "exclamationmark.triangle", bad: "xmark.circle" } as const;
 
@@ -34,14 +34,14 @@ export default function NetworkCheck() {
   const tone = { good: colors.positive, warn: colors.warning, bad: colors.negative } as const;
   return (
     <>
-      <Stack.Screen options={{ title: MACHINES_COPY.check, headerStyle: { backgroundColor: colors.grouped } }} />
-      <ScrollView style={{ flex: 1, backgroundColor: colors.grouped }} contentContainerStyle={{ padding: space.lg, gap: space.lg }}>
+      <Stack.Screen options={{ title: MACHINES_COPY.check }} />
+      <ScrollView style={{ flex: 1, backgroundColor: colors.background }} contentContainerStyle={{ padding: 24, gap: 16 }}>
         {failed ? (
-          <View style={{ gap: space.md, alignItems: "flex-start" }}>
-            <T variant="subhead" tone="secondary">
+          <View style={{ gap: 16, alignItems: "flex-start" }}>
+            <T tone="secondary">
               {MACHINES_COPY.checkError}
             </T>
-            <Button size="medium" icon="arrow.clockwise" onPress={() => setRun((n) => n + 1)}>
+            <Button icon="arrow.clockwise" onPress={() => setRun((n) => n + 1)}>
               Check again
             </Button>
           </View>
@@ -49,7 +49,7 @@ export default function NetworkCheck() {
           <Busy />
         ) : (
           <>
-            <T variant="subhead" tone="secondary">
+            <T tone="secondary">
               {doctorSummary(report)}
             </T>
             <InsetGroup>
@@ -60,7 +60,7 @@ export default function NetworkCheck() {
                   titleLines={3}
                   subtitle={row.next || undefined}
                   subtitleLines={4}
-                  leading={<Icon name={ICON[row.tone]} size={20} color={tone[row.tone]} />}
+                  leading={<Icon name={ICON[row.tone]} color={tone[row.tone]} />}
                   label={`${row.tone === "good" ? "Passed" : row.tone === "warn" ? "Needs a look" : "Failed"}: ${row.title}`}
                 />
               ))}

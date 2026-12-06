@@ -1,13 +1,12 @@
 // Rename a machine for the whole network (`network.rename`, asked of a member). A short sheet: one field.
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { Platform, ScrollView } from "react-native";
+import { ScrollView } from "react-native";
 import { MACHINES_COPY } from "../src/machines/settingsModel";
 import { renameMachine } from "../src/state/machineActions";
-import { HeaderActions } from "../src/ui/ActionMenu";
 import { haptics } from "../src/ui/haptics";
 import { Button, ErrorBanner, Field } from "../src/ui/primitives";
-import { space, useTheme } from "../src/ui/theme";
+import { useTheme } from "../src/ui/theme";
 
 export default function MachineRename() {
   const { id = "", name: current = "" } = useLocalSearchParams<{ id: string; name?: string }>();
@@ -32,9 +31,8 @@ export default function MachineRename() {
   };
   return (
     <>
-      <Stack.Screen options={{ title: MACHINES_COPY.renameTitle, headerStyle: { backgroundColor: colors.grouped } }} />
-      {Platform.OS === "ios" && <HeaderActions buttons={[{ title: MACHINES_COPY.renameAction, prominent: true, disabled: !ready, onPress: () => void save() }]} />}
-      <ScrollView style={{ flex: 1, backgroundColor: colors.grouped }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: space.lg, gap: space.lg }}>
+      <Stack.Screen options={{ title: MACHINES_COPY.renameTitle }} />
+      <ScrollView style={{ flex: 1, backgroundColor: colors.background }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 24, gap: 16 }}>
         <Field
           label={MACHINES_COPY.renameField}
           placeholder={MACHINES_COPY.renamePlaceholder}
@@ -47,11 +45,9 @@ export default function MachineRename() {
           onSubmitEditing={() => void save()}
         />
         <ErrorBanner error={error} />
-        {Platform.OS !== "ios" && (
-          <Button role="prominent" busy={busy} disabled={!ready} onPress={() => void save()}>
-            {MACHINES_COPY.renameAction}
-          </Button>
-        )}
+        <Button role="prominent" busy={busy} disabled={!ready} onPress={() => void save()}>
+          {MACHINES_COPY.renameAction}
+        </Button>
       </ScrollView>
     </>
   );

@@ -24,7 +24,6 @@ import Animated, {
   useSharedValue,
   useDerivedValue,
   useReducedMotion,
-  withSequence,
   withSpring,
   withTiming,
 } from "react-native-reanimated";
@@ -41,16 +40,9 @@ export type MenuOrigin = {
   height: number;
 };
 import { useOverlayOffset } from "../../ui/measure";
-import {
-  DURATION,
-  MENU_CORNER_MS,
-  MENU_DROPLET_MS,
-  MENU_LEAD,
-  MENU_MASS,
-  MENU_SIZE,
-} from "./motion";
-/** Final corner radius of a menu surface (`radius.lg`). Rows inside use `radius.md`. */
-const MENU_RADIUS = 20;
+import { CORNER, DURATION, MASS, SIZE } from "./motion";
+/** Final corner radius of a menu surface (the September menus' 28). */
+const MENU_RADIUS = 28;
 /** Space between a trigger and the menu it opens. */
 const MENU_GAP = 6;
 /** How far a covering menu reaches past its button's edge. */
@@ -66,8 +58,6 @@ function quicker<T extends { stiffness: number; damping: number }>(spring: T, op
     ? spring
     : { ...spring, energyThreshold: CLOSE_SETTLED };
 }
-/** liquid-gooey's cornerEase: the droplet resolves into the target corners. */
-const cornerEase = Easing.bezierFn(0.3, 1.05, 0.4, 1);
 const ATTACHMENT_EXIT = {
   duration: 220,
   easing: Easing.bezier(0.4, 0, 0.2, 1),
@@ -227,7 +217,7 @@ export function MorphingMenu({
   useEffect(() => {
     if (!menuHeight) return;
     destinationHeight.set(
-      measured.current ? withSpring(menuHeight, MENU_SIZE) : menuHeight,
+      measured.current ? withSpring(menuHeight, SIZE) : menuHeight,
     );
     measured.current = true;
   }, [menuHeight, destinationHeight]);
@@ -250,7 +240,7 @@ export function MorphingMenu({
   };
   const center = useSharedValue(0);
   const size = useSharedValue(0);
-  const morph = useSharedValue(1);
+  const corners = useSharedValue(0);
   const fade = useSharedValue(0);
   const dim = useSharedValue(0);
   /** 1 while opening, 0 while closing: which way the content and material fade. */
@@ -263,30 +253,24 @@ export function MorphingMenu({
     // Other menus retain their original leading-mass/following-size springs.
     const boundedExit = !open && attachmentExit;
     opening.set(open ? 1 : 0);
-    // The mass leaves first and carries momentum toward where it is going
-    // (liquid-gooey's travel lead); the size follows on a softer spring and
-    // overshoots; the corner timeline restarts with every morph.
+    // The mass leads, the size follows on a softer spring, and the corners
+    // settle on their own timeline.
     center.set(
       boundedExit
         ? withTiming(0, ATTACHMENT_EXIT)
-        : withSpring(open ? 1 : 0, { ...quicker(MENU_MASS, open), velocity: open ? MENU_LEAD : -MENU_LEAD }),
+        : withSpring(open ? 1 : 0, quicker(MASS, open)),
     );
-    morph.set(
-      withSequence(
-        withTiming(0, { duration: 0 }),
-        withTiming(1, {
-          duration: boundedExit ? ATTACHMENT_EXIT.duration : MENU_CORNER_MS,
-          easing: Easing.linear,
-          reduceMotion: ReduceMotion.System,
-        }),
-      ),
+    corners.set(
+      boundedExit
+        ? withTiming(0, ATTACHMENT_EXIT)
+        : withTiming(open ? 1 : 0, CORNER),
     );
     size.set(
       boundedExit
         ? withTiming(0, ATTACHMENT_EXIT, (finished) => {
             if (finished && !reduced) scheduleOnRN(finishAnimation);
           })
-        : withSpring(open ? 1 : 0, quicker(MENU_SIZE, open), (finished) => {
+        : withSpring(open ? 1 : 0, quicker(SIZE, open), (finished) => {
             if (finished && !open && !reduced) scheduleOnRN(finishAnimation);
           }),
     );
@@ -316,7 +300,7 @@ export function MorphingMenu({
     attachmentExit,
     center,
     size,
-    morph,
+    corners,
     fade,
     dim,
     opening,
@@ -338,18 +322,14 @@ export function MorphingMenu({
       seed.y +
       seed.height / 2 +
       (menuY + destinationHeight.get() / 2 - seed.y - seed.height / 2) * c;
-    // Corners: the seed's radius on the way out, the menu's on the way in, set
-    // by how far the size has travelled. On top, liquid-gooey's droplet: every
-    // morph rounds the body toward a pill as it starts (a short glide, never a
-    // step) and resolves back into its corners over the corner timeline.
-    const t = morph.get();
-    const settle = Math.max(0, Math.min(1, p));
-    const base = startRadius + (MENU_RADIUS - startRadius) * settle;
-    const droplet = reduced
-      ? 0
-      : Math.max(0, Math.min((t * MENU_CORNER_MS) / MENU_DROPLET_MS, 1 - cornerEase(t)));
-    const pill = Math.min(w, h) / 2;
-    const r = Math.min(pill, base + Math.max(0, pill - base) * droplet);
+    // Corners (the September menus): the seed's radius grows to the menu's on
+    // the corner timeline, with a bulge mid-travel so the surface reads as liquid.
+    const round = Math.sin(Math.PI * Math.max(0, Math.min(1, p)));
+    const r = Math.min(
+      w / 2,
+      h / 2,
+      startRadius + (MENU_RADIUS - startRadius) * (reduced ? 1 : corners.get()) + round * Math.min(w, h) * 0.22,
+    );
     return { width: w, height: h, radius: r, x: x - w / 2, y: y - h / 2 };
   });
   const shape = useAnimatedStyle(() => {

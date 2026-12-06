@@ -1,14 +1,14 @@
 import { useState, type ReactNode } from "react";
-import { limitPace } from "../../../../packages/kybern-client/src/limitPace";
-import { Keyboard, Pressable, ScrollView, View } from "react-native";
-import Animated, { useReducedMotion } from "react-native-reanimated";
-import { CSS_EASE_OUT, DURATION } from "../components/liquid/motion";
-import type { IconName } from "../ui/icons";
+import { Keyboard, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { router } from "expo-router";
-import { useComposerProviders } from "../state/machineProviders";
 import { setDraft, useDraft } from "../state/draft";
+import { useComposerProviders } from "../state/machineProviders";
 import { accountLabel } from "../state/accountLabel";
+import { limitPace } from "../../../../packages/kybern-client/src/limitPace";
+import { onlyFullAccess, permissionLockNote } from "../../../../packages/kybern-client/src/permissionModes";
+import { Toggle } from "../ui/Toggle";
+import { showToast } from "../ui/Toast";
 import type { CoordinatorSwitchHarnessParams, PermissionMode, ProviderStatus, Thread } from "../state/protocol";
 import { coordinatorEditsEnforced } from "../../../../packages/kybern-client/src/coordinator";
 import { providerDisplayName } from "../state/protocol";
@@ -19,15 +19,19 @@ import {
   rpc,
   useThreadValue,
 } from "../state/runtime";
-import { Icon, T, Tap, styles, ErrorBanner } from "../ui/primitives";
-import { InsetGroup, ListRow, SectionFooter, SectionHeader } from "../ui/List";
-import { SearchField } from "../ui/Search";
-import { Toggle } from "../ui/Toggle";
-import { showToast } from "../ui/Toast";
-import type { MenuItem } from "../ui/menuModel";
+import {
+  Icon,
+  T,
+  Tap,
+  styles,
+  ErrorBanner,
+  Page,
+  Group,
+  Field,
+} from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
 import { useLayout } from "../state/layout";
-import { radius, space, useTheme } from "../ui/theme";
+import { useTheme } from "../ui/theme";
 import type { ThreadState } from "../state/transcript";
 import {
   backendLabel,
@@ -41,7 +45,6 @@ import {
   traitValues,
   triggerTraits,
 } from "../../../../packages/kybern-client/src/models";
-import { onlyFullAccess, permissionLockNote } from "../../../../packages/kybern-client/src/permissionModes";
 const selectUsage = (state: ThreadState) => state.providerUsage;
 
 const modes: { value: PermissionMode; label: string; detail: string }[] = [
@@ -132,33 +135,42 @@ export function ComposerControls({
           color={mode === "full-access" ? colors.warning : colors.secondary}
         />
       </Tap>
-      {/* Context only when it matters (≥ 50 %), with its number: a bare ring at low
-          usage read as an activity spinner (ux-thread H10). */}
-      {thread && fraction >= 0.5 && (
+      <View style={{ width: 8 }} />
+      {thread && (
         <Tap
-          label={`Context ${Math.round(fraction * 100)} percent used. Open usage`}
+          label={
+            context
+              ? `Context usage: ${Math.round(fraction * 100)} percent`
+              : "Context usage unavailable"
+          }
           disabled={disabled}
           onPress={() => openOptions("usage")}
-          style={{ flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.xs }}
+          style={{ width: 44, alignItems: "center" }}
         >
-          <Svg width={18} height={18} viewBox="0 0 20 20">
-            <Circle cx={10} cy={10} r={7.5} stroke={colors.line} strokeWidth={2.5} fill="none" />
+          <Svg width={20} height={20} viewBox="0 0 20 20">
             <Circle
               cx={10}
               cy={10}
               r={7.5}
-              stroke={fraction >= 0.85 ? colors.warning : colors.secondary}
+              stroke={colors.line}
               strokeWidth={2.5}
               fill="none"
-              strokeLinecap="round"
-              strokeDasharray={`${fraction * 47.124} 47.124`}
-              rotation={-90}
-              origin="10, 10"
             />
+            {fraction > 0 && (
+              <Circle
+                cx={10}
+                cy={10}
+                r={7.5}
+                stroke={fraction >= 0.85 ? colors.warning : colors.ink}
+                strokeWidth={2.5}
+                fill="none"
+                strokeLinecap="round"
+                strokeDasharray={`${fraction * 47.124} 47.124`}
+                rotation={-90}
+                origin="10, 10"
+              />
+            )}
           </Svg>
-          <T variant="caption" tone={fraction >= 0.85 ? "warning" : "secondary"} style={{ fontVariant: ["tabular-nums"] }}>
-            {Math.round(fraction * 100)}%
-          </T>
         </Tap>
       )}
       {/* On tablet the model chip sits at the trailing edge next to Send; on the
@@ -179,10 +191,10 @@ export function ComposerControls({
         ]}
       >
         <ProviderMark kind={kind} size={16} />
-        <T variant="footnote" numberOfLines={1} style={{ flexShrink: 1 }}>
+        <T variant="caption" numberOfLines={1} style={{ flexShrink: 1 }}>
           {compactModel}
           {effortLabel || traitLabel ? (
-            <T variant="footnote" tone="secondary">
+            <T variant="caption" tone="secondary">
               {" "}
               {[effortLabel, traitLabel].filter(Boolean).join(" · ")}
             </T>
@@ -194,25 +206,12 @@ export function ComposerControls({
   );
 }
 
-const effortWord = (effort: string | null | undefined) =>
-  effort ? effort.charAt(0).toUpperCase() + effort.slice(1) : "Default";
-
-/**
- * The Agent & model sheet (user review: `user-screens/12.png`). A grouped sheet:
- * the agent, account, effort and model traits as value rows that open menus, then
- * the model list as selectable rows with descriptions and a checkmark, a search
- * field, and a custom model ID as the secondary last row. Permissions and Usage
- * use the same rows.
- */
 export function ComposerOptions({
   thread,
   section: open,
-  top,
 }: {
   thread?: Thread | null;
   section: "permissions" | "model" | "usage";
-  /** Drawn first inside the sheet's scroll view (the section control). */
-  top?: ReactNode;
 }) {
   const draft = useDraft();
   const usage = useThreadValue(thread?.id ?? "", selectUsage);
@@ -234,26 +233,31 @@ export function ComposerOptions({
       ? Math.min(1, context.used_tokens / context.window_tokens)
       : 0;
   const [busy, setBusy] = useState(false);
+  // Which inline list is open: the agent, the account, the effort, or one model trait (`trait:<id>`).
+  const [choosing, setChoosing] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [modelQuery, setModelQuery] = useState("");
   const coordinator = !!thread?.coordinator_project_id;
   const idle = !thread || thread.status === "idle" || thread.status === "failed";
   // A provider subagent's harness and model belong to its parent.
   const canSwitchAgent = !thread?.subagent && idle;
-  const { models: visibleModels, customId } = modelChoices(provider?.models ?? [], model, modelQuery);
+  const { models: visibleModels, customId } = modelChoices(
+    provider?.models ?? [],
+    model,
+    modelQuery,
+  );
   // One harness can route the same model name through several backends.
   const multiBackend = catalogBackends(provider?.models ?? []).length > 1;
+  const variant = selectedVariant(selectedModel, model);
   const efforts = [
     "",
-    ...((selectedVariant(selectedModel, model)?.efforts?.length
-      ? selectedVariant(selectedModel, model)!.efforts
-      : selectedModel?.efforts) ??
+    ...((variant?.efforts?.length ? variant.efforts : selectedModel?.efforts) ??
       provider?.supported_efforts ??
       []),
   ];
   const traits = selectedModel?.parameters ?? [];
   const values = traitValues(selectedModel, model);
-
+  const accounts = provider?.instances ?? [];
   async function act(work: () => Promise<unknown>) {
     setBusy(true);
     setError("");
@@ -272,11 +276,14 @@ export function ComposerOptions({
     await rpc("coordinator.switch_harness", { project_id: thread.coordinator_project_id, ...request });
     await Promise.all([refresh(), loadThread(thread.id)]);
   }
-  /** Agent or account for this thread or the next new chat (parity P1-10). */
+  /** Agent or account for this thread or the next new chat. */
   async function chooseTarget(next: ProviderStatus, nextInstance?: string) {
+    if (busy || !canSwitchAgent) return;
     const inst = nextInstance ?? (next.instances.includes("default") ? "default" : next.instances[0] ?? "default");
+    setChoosing(null);
     if (next.kind === kind && inst === instance) return;
-    const permission = next.supported_permission_modes.includes(mode) ? mode : next.supported_permission_modes[0] ?? "supervised";
+    const permission = next.supported_permission_modes.includes(mode)
+      ? mode : next.supported_permission_modes[0] ?? "supervised";
     if (!thread) {
       setDraft({ provider: next.kind, instance: inst, ...(next.kind !== kind ? { model: "", effort: "" } : {}), ...(onlyFullAccess(next) ? {} : { permission }) });
       setModelQuery("");
@@ -296,7 +303,12 @@ export function ComposerOptions({
     });
     setModelQuery("");
   }
-  async function update(patch: { model?: string; effort?: string; permission_mode?: PermissionMode }) {
+
+  async function update(patch: {
+    model?: string;
+    effort?: string;
+    permission_mode?: PermissionMode;
+  }) {
     if (!thread) {
       setDraft({
         ...(patch.model !== undefined ? { model: patch.model } : {}),
@@ -321,329 +333,435 @@ export function ComposerOptions({
       }
     });
   }
-  const chooseModel = (id: string, defaultEffort?: string | null, custom?: boolean) =>
-    void update({
-      model: id,
-      ...(!custom && (!thread || provider?.supports_effort_switch) ? { effort: defaultEffort ?? "" } : {}),
-    }).then((saved) => {
-      if (saved && custom) {
-        setModelQuery("");
-        Keyboard.dismiss();
-      }
-    });
-  const agentItems: MenuItem[] = providers
-    .filter((p) => p.available)
-    .map((p) => ({
-      title: p.display_name,
-      checked: p.kind === kind,
-      subtitle: coordinator
-        ? coordinatorEditsEnforced(p.kind)
-          ? "Can't edit files; delegates edits"
-          : `Edits not blocked on ${p.display_name}`
-        : undefined,
-      onPress: () => void chooseTarget(p),
-    }));
-  const accounts = provider?.instances ?? [];
-  const selectedModelId = selectedModel?.id ?? model ?? "";
-
-  if (open === "permissions")
-    return (
-      <Sheet top={top}>
-        <ErrorBanner error={error} />
-        <InsetGroup>
-          {permissionChoices(kind, thread?.provider_session_id)
-            .filter((m) => (kind === "cursor" && !!thread?.provider_session_id && !thread.provider_session_id.startsWith("cursor-sdk:")) || provider?.supported_permission_modes.includes(m.value))
-            .map((m) => (
-              <ListRow
-                key={m.value}
-                title={m.label}
-                subtitle={m.detail}
-                leading={m.value === "full-access" ? <Icon name="lock.open" size={20} color={colors.warning} /> : "lock.shield"}
-                checked={mode === m.value}
-                disabled={busy || locked}
-                onPress={() => void update({ permission_mode: m.value }).then((saved) => saved && router.back())}
-              />
-            ))}
-        </InsetGroup>
-        <SectionFooter inset>
+  const chooseTrait = (parameterId: string, next: string) => {
+    const changed = selectedModel ? changeTrait(selectedModel, model, parameterId, next) : undefined;
+    if (changed) void update({ model: changed.id }).then((saved) => saved && setChoosing(null));
+  };
+  return (
+    <Page>
+      <ErrorBanner error={error} />
+      {open === "permissions" &&
+        permissionChoices(kind, thread?.provider_session_id)
+          .filter((m) => (kind === "cursor" && !!thread?.provider_session_id && !thread.provider_session_id.startsWith("cursor-sdk:")) || provider?.supported_permission_modes.includes(m.value))
+          .map((m) => (
+            <Tap
+              key={m.value}
+              label={m.label}
+              selected={mode === m.value}
+              disabled={busy || locked}
+              onPress={() => {
+                void update({ permission_mode: m.value }).then((saved) => {
+                  if (saved) router.back();
+                });
+              }}
+              style={[
+                styles.spread,
+                {
+                  padding: 16,
+                  marginBottom: 8,
+                  borderRadius: 20,
+                  backgroundColor:
+                    mode === m.value ? colors.accentSoft : colors.raised,
+                },
+              ]}
+            >
+              <View style={{ flex: 1, gap: 5 }}>
+                <T variant="label">{m.label}</T>
+                <T variant="caption" tone="secondary">
+                  {m.detail}
+                </T>
+              </View>
+              {mode === m.value && <Icon name="checkmark" size={14} />}
+            </Tap>
+          ))}
+      {open === "permissions" && (
+        <T variant="caption" tone="secondary" style={{ marginTop: 4 }}>
           {permissionLockNote(provider ?? kind) ??
             (thread ? "Applies from the agent's next action in this thread." : "Applies to the next chat you start.")}
-        </SectionFooter>
-      </Sheet>
-    );
-
-  if (open === "usage")
-    return (
-      <Sheet top={top}>
-        <ErrorBanner error={error} />
-        <SectionHeader title="Context" inset first />
-        <InsetGroup>
-          <ListRow
-            title={context ? `${Math.round(fraction * 100)}% used` : "Not reported yet"}
-            subtitle={
-              context
-                ? `${context.used_tokens.toLocaleString()} of ${context.window_tokens.toLocaleString()} tokens`
-                : "The agent reports its context window after its first turn."
-            }
-          />
-          {thread ? (
-            <ListRow
-              title="Compact conversation"
-              subtitle="Summarize earlier turns to free context"
-              leading="arrow.down.right.and.arrow.up.left"
-              disabled={busy || !idle}
+        </T>
+      )}
+      {open === "model" && (
+        <>
+          <View
+            style={{
+              borderRadius: 18,
+              backgroundColor: colors.surface,
+              paddingHorizontal: 16,
+              marginBottom: 20,
+            }}
+          >
+            <Tap
+              label={`Agent: ${provider?.display_name ?? providerDisplayName(kind)}. Choose agent`}
+              disabled={busy || !canSwitchAgent}
+              onPress={() => setChoosing(choosing === "agent" ? null : "agent")}
+              style={[styles.line, { minHeight: 54 }]}
+            >
+              <ProviderMark kind={kind} size={22} />
+              <T style={{ flex: 1 }}>{provider?.display_name ?? providerDisplayName(kind)}</T>
+              {canSwitchAgent && <Icon name="chevron.down" size={12} />}
+            </Tap>
+            {accounts.length > 1 && (
+              <>
+                <View style={{ height: 1, backgroundColor: colors.line }} />
+                <Tap
+                  label={`Account: ${accountLabel(instance, ran)}. Choose account`}
+                  disabled={busy || !canSwitchAgent}
+                  onPress={() => setChoosing(choosing === "account" ? null : "account")}
+                  style={[styles.spread, { minHeight: 50 }]}
+                >
+                  <T variant="caption" tone="secondary">
+                    Account
+                  </T>
+                  <View style={styles.line}>
+                    <T variant="caption">{accountLabel(instance, ran)}</T>
+                    {canSwitchAgent && <Icon name="chevron.down" size={12} />}
+                  </View>
+                </Tap>
+              </>
+            )}
+            {efforts.length > 1 && <View style={{ height: 1, backgroundColor: colors.line }} />}
+            {efforts.length > 1 && <Tap
+              label={`Reasoning effort: ${effort || "Default"}`}
               onPress={() =>
-                void act(async () => {
-                  await rpc("threads.compact", { thread_id: thread.id });
-                  await loadThread(thread.id);
-                  showToast("Compacting the conversation");
-                })
+                setChoosing(choosing === "effort" ? null : "effort")
               }
-            />
-          ) : null}
-        </InsetGroup>
-        {usage?.limits?.length ? (
-          <>
-            <SectionHeader title="Plan limits" inset />
-            <InsetGroup>
-              {usage.limits.map((l) => (
-                <ListRow
-                  key={l.name}
-                  title={l.name}
-                  value={`${Math.round(l.used_percent)}%`}
-                  subtitle={
-                    [
-                      l.resets_at ? `Resets ${new Date(l.resets_at * 1000).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}` : null,
-                      limitPace(l, Date.now())?.label,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ") || undefined
-                  }
-                />
-              ))}
-            </InsetGroup>
-          </>
-        ) : null}
-      </Sheet>
-    );
-
-  return (
-    <Sheet top={top}>
-      <ErrorBanner error={error} />
-      <InsetGroup>
-        <ListRow
-          title="Agent"
-          leading={<ProviderMark kind={kind} size={22} />}
-          value={provider?.display_name ?? providerDisplayName(kind)}
-          valueMenu={canSwitchAgent && agentItems.length > 1 ? agentItems : undefined}
-          disabled={busy}
-        />
-        {accounts.length > 1 && (
-          <ListRow
-            title="Account"
-            leading="person.crop.circle"
-            value={accountLabel(instance, ran)}
-            valueMenu={
-              canSwitchAgent
-                ? accounts.map((item) => ({
-                    title: accountLabel(item, ran),
-                    checked: item === instance,
-                    onPress: () => void chooseTarget(provider!, item),
-                  }))
-                : undefined
-            }
-            disabled={busy}
-          />
-        )}
-        {efforts.length > 1 && (
-          <ListRow
-            title="Reasoning effort"
-            leading="sparkles"
-            value={effortWord(effort)}
-            valueMenu={efforts.map((e) => ({
-              title: effortWord(e),
-              checked: (effort ?? "") === e,
-              onPress: () => void update({ effort: e }),
-            }))}
-            disabled={busy}
-          />
-        )}
-        {traits.map((parameter) => {
-          const toggle = parameterSwitch(parameter);
-          const value = values[parameter.id] ?? parameter.default;
-          const choose = (next: string) => {
-            const variant = selectedModel ? changeTrait(selectedModel, model, parameter.id, next) : undefined;
-            if (variant) void update({ model: variant.id });
-          };
-          if (toggle) {
-            const reason = traitUnavailableReason(selectedModel!, model, parameter.id, value === toggle.on ? toggle.off : toggle.on);
+              style={[styles.spread, { minHeight: 50 }]}
+            >
+              <T variant="caption" tone="secondary">
+                Reasoning effort
+              </T>
+              <View style={styles.line}>
+                <T variant="caption" style={{ textTransform: "capitalize" }}>
+                  {effort || "Default"}
+                </T>
+                <Icon name="chevron.down" size={12} />
+              </View>
+            </Tap>}
+            {traits.map((parameter) => {
+              const toggle = parameterSwitch(parameter);
+              const value = values[parameter.id] ?? parameter.default;
+              if (toggle) {
+                const reason = traitUnavailableReason(selectedModel!, model, parameter.id, value === toggle.on ? toggle.off : toggle.on);
+                return (
+                  <View key={parameter.id}>
+                    <View style={{ height: 1, backgroundColor: colors.line }} />
+                    <View style={[styles.spread, { minHeight: 50, paddingVertical: 8 }]}>
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <T variant="caption" tone="secondary">
+                          {parameter.label}
+                        </T>
+                        {reason ? (
+                          <T variant="caption" tone="muted">
+                            {reason}
+                          </T>
+                        ) : null}
+                      </View>
+                      <Toggle
+                        value={value === toggle.on}
+                        disabled={busy || !!reason}
+                        accessibilityLabel={parameter.label}
+                        onValueChange={(on) => chooseTrait(parameter.id, on ? toggle.on : toggle.off)}
+                      />
+                    </View>
+                  </View>
+                );
+              }
+              return (
+                <View key={parameter.id}>
+                  <View style={{ height: 1, backgroundColor: colors.line }} />
+                  <Tap
+                    label={`${parameter.label}: ${parameter.values.find((item) => item.value === value)?.label ?? value}`}
+                    disabled={busy}
+                    onPress={() => setChoosing(choosing === `trait:${parameter.id}` ? null : `trait:${parameter.id}`)}
+                    style={[styles.spread, { minHeight: 50 }]}
+                  >
+                    <T variant="caption" tone="secondary">
+                      {parameter.label}
+                    </T>
+                    <View style={styles.line}>
+                      <T variant="caption">{parameter.values.find((item) => item.value === value)?.label ?? value}</T>
+                      <Icon name="chevron.down" size={12} />
+                    </View>
+                  </Tap>
+                </View>
+              );
+            })}
+          </View>
+          {choosing === "account" && provider && (
+            <Group title="Choose an account">
+              <View style={{ borderRadius: 18, backgroundColor: colors.surface }}>
+                {accounts.map((item) => (
+                  <Tap
+                    key={item}
+                    label={`Use ${accountLabel(item, ran)}`}
+                    selected={item === instance}
+                    disabled={busy}
+                    onPress={() => void chooseTarget(provider, item)}
+                    style={[styles.spread, { paddingHorizontal: 16, minHeight: 50 }]}
+                  >
+                    <T>{accountLabel(item, ran)}</T>
+                    {item === instance && <Icon name="checkmark" size={16} />}
+                  </Tap>
+                ))}
+              </View>
+            </Group>
+          )}
+          {traits.map((parameter) => {
+            if (choosing !== `trait:${parameter.id}` || parameterSwitch(parameter)) return null;
+            const value = values[parameter.id] ?? parameter.default;
             return (
-              <ListRow
-                key={parameter.id}
-                title={parameter.label}
-                subtitle={reason ?? undefined}
-                leading="square.stack.3d.up"
-                trailing={
-                  <Toggle
-                    value={value === toggle.on}
-                    disabled={busy || !!reason}
-                    accessibilityLabel={parameter.label}
-                    onValueChange={(on) => choose(on ? toggle.on : toggle.off)}
-                  />
-                }
-              />
+              <Group key={parameter.id} title={`Choose ${parameter.label.toLowerCase()}`}>
+                <View style={{ borderRadius: 18, backgroundColor: colors.surface }}>
+                  {parameter.values.map((item) => {
+                    const reason = traitUnavailableReason(selectedModel!, model, parameter.id, item.value);
+                    return (
+                      <Tap
+                        key={item.value}
+                        label={item.label}
+                        selected={item.value === value}
+                        disabled={busy || !!reason}
+                        onPress={() => chooseTrait(parameter.id, item.value)}
+                        style={[styles.spread, { paddingHorizontal: 16, minHeight: 50, paddingVertical: 8 }]}
+                      >
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <T>{item.label}</T>
+                          {reason ? (
+                            <T variant="caption" tone="secondary">
+                              {reason}
+                            </T>
+                          ) : null}
+                        </View>
+                        {item.value === value && <Icon name="checkmark" size={16} />}
+                      </Tap>
+                    );
+                  })}
+                </View>
+              </Group>
             );
-          }
-          return (
-            <ListRow
-              key={parameter.id}
-              title={parameter.label}
-              leading="square.stack.3d.up"
-              value={parameter.values.find((item) => item.value === value)?.label ?? value}
-              valueMenu={parameter.values.map((item) => {
-                const reason = traitUnavailableReason(selectedModel!, model, parameter.id, item.value);
-                return {
-                  title: item.label,
-                  checked: item.value === value,
-                  disabled: !!reason,
-                  subtitle: reason ?? undefined,
-                  onPress: () => choose(item.value),
-                };
-              })}
-              disabled={busy}
-            />
-          );
-        })}
-      </InsetGroup>
-      {(thread?.subagent || (thread && !idle)) && (
-        <SectionFooter inset>
-          {thread.subagent
-            ? "A subagent uses its parent's agent and account."
-            : "Finish or stop the current turn to switch agents or accounts."}
-        </SectionFooter>
+          })}
+          {choosing === "agent" && (
+            <Group title="Choose an agent">
+              <View
+                style={{ borderRadius: 18, backgroundColor: colors.surface }}
+              >
+                {providers
+                  .filter((p) => p.available)
+                  .map((p) => (
+                    <Tap
+                      key={p.kind}
+                      label={`Use ${p.display_name}`}
+                      selected={kind === p.kind}
+                      disabled={busy}
+                      onPress={() => void chooseTarget(p)}
+                      style={[
+                        styles.line,
+                        { paddingHorizontal: 16, minHeight: 54 },
+                      ]}
+                    >
+                      <ProviderMark kind={p.kind} size={22} />
+                      <View style={{ flex: 1, paddingVertical: 10 }}>
+                        <T>{p.display_name}</T>
+                        {coordinator && <T variant="caption" tone="secondary">
+                          {coordinatorEditsEnforced(p.kind) ? "Can't edit files; delegates edits" : `Edits not blocked on ${p.display_name}`}
+                        </T>}
+                      </View>
+                      {kind === p.kind && <Icon name="checkmark" size={16} />}
+                    </Tap>
+                  ))}
+              </View>
+            </Group>
+          )}
+          {(thread?.subagent || (thread && !idle && !coordinator)) && (
+            <T variant="caption" tone="secondary" style={{ marginBottom: 12 }}>
+              {thread.subagent
+                ? "A subagent uses its parent's agent and account."
+                : "Finish or stop the current turn to switch agents or accounts."}
+            </T>
+          )}
+          {coordinator && <T variant="caption" tone="secondary" style={{ marginVertical: 12 }}>
+            {idle ? "Changing harnesses keeps this conversation and its agents." : "Finish or stop the current turn before changing the Coordinator’s harness."}
+          </T>}
+          {choosing === "effort" && (
+            <Group title="Choose reasoning effort">
+              <View
+                style={{ borderRadius: 18, backgroundColor: colors.surface }}
+              >
+                {efforts.map((e) => (
+                  <Tap
+                    key={e}
+                    label={e || "Default effort"}
+                    selected={(effort ?? "") === e}
+                    disabled={busy}
+                    onPress={() =>
+                      void update({ effort: e }).then((saved) => {
+                        if (saved) setChoosing(null);
+                      })
+                    }
+                    style={[
+                      styles.spread,
+                      { paddingHorizontal: 16, minHeight: 50 },
+                    ]}
+                  >
+                    <T style={{ textTransform: "capitalize" }}>
+                      {e || "Default"}
+                    </T>
+                    {(effort ?? "") === e && (
+                      <Icon name="checkmark" size={16} />
+                    )}
+                  </Tap>
+                ))}
+              </View>
+            </Group>
+          )}
+          {!choosing && (
+            <View>
+              <Group title="Choose a model">
+                <Field
+                  label="Find or enter a model"
+                  placeholder="Search models or enter an exact ID"
+                  value={modelQuery}
+                  onChangeText={setModelQuery}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  clearButtonMode="while-editing"
+                  returnKeyType="search"
+                />
+                {!visibleModels.length && !customId && (
+                  <T
+                    variant="caption"
+                    tone="secondary"
+                    style={{ paddingVertical: 12 }}
+                  >
+                    No models match your search.
+                  </T>
+                )}
+                <View
+                  style={{
+                    backgroundColor: colors.surface,
+                    borderRadius: 18,
+                    overflow: "hidden",
+                  }}
+                >
+                  {visibleModels.map((m) => (
+                    <Tap
+                      key={m.id}
+                      label={multiBackend && m.provider ? `${m.display_name}, ${backendLabel(m.provider)}` : m.display_name}
+                      disabled={busy}
+                      selected={(selectedModel?.id ?? model ?? "") === m.id}
+                      onPress={() =>
+                        void update({
+                          model: m.id,
+                          ...(!m.custom &&
+                          (!thread || provider?.supports_effort_switch)
+                            ? { effort: m.default_effort ?? "" }
+                            : {}),
+                        })
+                      }
+                      style={[
+                        styles.spread,
+                        {
+                          paddingHorizontal: 16,
+                          paddingVertical: 12,
+                          minHeight: 52,
+                          borderBottomWidth: 0.5,
+                          borderColor: colors.line,
+                        },
+                      ]}
+                    >
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <T variant="label">{m.display_name}</T>
+                        {multiBackend && !!m.provider && (
+                          <T variant="caption" tone="secondary">
+                            {backendLabel(m.provider)}
+                          </T>
+                        )}
+                        {!!m.description && (
+                          <T variant="caption" tone="secondary" numberOfLines={2}>
+                            {m.description}
+                          </T>
+                        )}
+                      </View>
+                      {(selectedModel?.id ?? model ?? "") === m.id && (
+                        <Icon name="checkmark" size={12} />
+                      )}
+                    </Tap>
+                  ))}
+                  {customId && (
+                    <Tap
+                      label={`Use ${customId}`}
+                      disabled={busy}
+                      onPress={() => {
+                        void update({ model: customId }).then((saved) => {
+                          if (saved) {
+                            setModelQuery("");
+                            Keyboard.dismiss();
+                          }
+                        });
+                      }}
+                      style={[styles.spread, { padding: 16, minHeight: 52 }]}
+                    >
+                      <View style={{ flex: 1, gap: 3 }}>
+                        <T variant="label">Use “{customId}”</T>
+                        <T variant="caption" tone="secondary">
+                          Custom model ID
+                        </T>
+                      </View>
+                      <Icon name="plus" size={16} />
+                    </Tap>
+                  )}
+                </View>
+              </Group>
+            </View>
+          )}
+        </>
       )}
-      <SectionHeader title="Model" inset />
-      <View style={{ gap: space.sm }}>
-        <SearchField
-          value={modelQuery}
-          onChangeText={setModelQuery}
-          placeholder="Search models"
-          fill={colors.surface}
-          onSubmit={() => customId && !visibleModels.length && chooseModel(customId, null, true)}
-        />
-        {visibleModels.length > 0 && (
-          <InsetGroup>
-            {visibleModels.map((m) => (
-              <ListRow
-                key={m.id || "default"}
-                title={m.display_name}
-                subtitle={
-                  [multiBackend && m.provider ? backendLabel(m.provider) : null, m.id ? m.description : `${provider?.display_name ?? "The agent"} picks its own default`, m.custom ? "Custom model ID" : null]
+      {open === "usage" && (
+        <>
+          <T variant="caption" selectable>
+            {context
+              ? `${context.used_tokens.toLocaleString()} / ${context.window_tokens.toLocaleString()} tokens · ${Math.round(fraction * 100)}% used`
+              : "The agent has not reported its context window yet."}
+          </T>
+          {usage?.limits?.map((l) => (
+            <View key={l.name} style={{ paddingVertical: 6 }}>
+              <T variant="label">
+                {l.name} · {Math.round(l.used_percent)}% used
+              </T>
+              {(l.resets_at || limitPace(l, Date.now())) && (
+                <T variant="caption" tone="secondary">
+                  {[
+                    l.resets_at ? `Resets ${new Date(l.resets_at * 1000).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}` : null,
+                    limitPace(l, Date.now())?.label,
+                  ]
                     .filter(Boolean)
-                    .join(" · ") || undefined
-                }
-                checked={selectedModelId === m.id}
-                disabled={busy}
-                onPress={() => chooseModel(m.id, m.default_effort, m.custom)}
-              />
-            ))}
-          </InsetGroup>
-        )}
-        {customId && (
-          <InsetGroup>
-            <ListRow
-              title={`Use “${customId}”`}
-              mono
-              subtitle="Custom model ID"
-              leading="plus"
-              disabled={busy}
-              onPress={() => chooseModel(customId, null, true)}
-            />
-          </InsetGroup>
-        )}
-      </View>
-      <SectionFooter inset>
-        {customId || modelQuery ? "Enter an exact ID to use a model that isn't listed." : "Search, or type an exact model ID."}
-      </SectionFooter>
-      {coordinator && (
-        <SectionFooter inset>
-          {idle ? "Changing harnesses keeps this conversation and its agents." : "Finish or stop the current turn before changing the Coordinator’s harness."}
-        </SectionFooter>
+                    .join(" · ")}
+                </T>
+              )}
+            </View>
+          ))}
+          {thread && (
+            <Tap
+              label="Compact conversation"
+              disabled={
+                busy ||
+                thread.status === "running" ||
+                thread.status === "awaiting-approval"
+              }
+              onPress={() => {
+                setBusy(true);
+                void rpc("threads.compact", { thread_id: thread.id })
+                  .then(() => loadThread(thread.id))
+                  .catch((e) => setError(errorText(e, "compact the conversation")))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              <T variant="label" tone="accent">
+                Compact conversation
+              </T>
+            </Tap>
+          )}
+        </>
       )}
-    </Sheet>
-  );
-}
-
-/** The sheet body: a grouped page. */
-function Sheet({ children, top }: { children: ReactNode; top?: ReactNode }) {
-  const { colors } = useTheme();
-  return (
-    <ScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="interactive"
-      style={{ flex: 1, backgroundColor: colors.grouped }}
-      contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: space["3xl"] }}
-    >
-      {top ? <View style={{ marginBottom: space.lg }}>{top}</View> : null}
-      {children}
-    </ScrollView>
-  );
-}
-
-/**
- * The composer's send control (ux-thread M4). Empty: a quiet `raised` disc with a
- * muted arrow (it is not a dimmed primary). Ready: `ink` with an `inverse` arrow.
- * Running with nothing typed: Stop. The fill cross-fades in 120 ms.
- */
-export function SendButton({
-  state,
-  icon,
-  label,
-  onPress,
-  disabled,
-}: {
-  state: "empty" | "ready" | "stop";
-  icon: IconName;
-  label: string;
-  onPress: () => void;
-  disabled?: boolean;
-}) {
-  const { colors } = useTheme();
-  const reduced = useReducedMotion();
-  const on = state !== "empty";
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-    >
-      {({ pressed }) => (
-        <Animated.View
-          style={{
-            width: 34,
-            height: 34,
-            borderRadius: radius.full,
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: on ? colors.ink : colors.raised,
-            opacity: disabled && on ? 0.6 : 1,
-            transform: [{ scale: pressed && !reduced ? 0.94 : 1 }],
-            transitionProperty: ["backgroundColor", "transform", "opacity"],
-            transitionDuration: DURATION.press,
-            transitionTimingFunction: CSS_EASE_OUT,
-          }}
-        >
-          <Icon
-            name={state === "stop" ? "stop.fill" : icon}
-            size={state === "stop" ? 14 : 18}
-            color={on ? colors.inverse : colors.muted}
-          />
-        </Animated.View>
-      )}
-    </Pressable>
+    </Page>
   );
 }

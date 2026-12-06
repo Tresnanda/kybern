@@ -1,8 +1,7 @@
-import { router } from "expo-router";
+import { router, Stack } from "expo-router";
 import { useState } from "react";
-import { ScrollView, useWindowDimensions } from "react-native";
 import { count } from "../src/state/format";
-import { errorText, useApp } from "../src/state/runtime";
+import { errorText } from "../src/state/runtime";
 import {
   canDeleteSpace,
   currentSpaceId,
@@ -12,25 +11,20 @@ import {
   SPACE_COPY,
   useSpaces,
 } from "../src/state/spaces";
-import { HeaderActions } from "../src/ui/ActionMenu";
 import { confirm } from "../src/ui/Alert";
 import { InsetGroup, ListRow, SectionFooter, SectionHeader } from "../src/ui/List";
 import type { MenuItem } from "../src/ui/menuModel";
-import { Empty, ErrorBanner } from "../src/ui/primitives";
+import { Empty, ErrorBanner, IconButton, Page } from "../src/ui/primitives";
 import { SpaceTile } from "../src/ui/SpaceTile";
-import { CONTENT_MAX_WIDTH, gutter, space as spacing, useTheme } from "../src/ui/theme";
 import { showToast } from "../src/ui/Toast";
 import { deleteTarget } from "../../../packages/kybern-client/src/spaces";
 import { useLists } from "../src/state/useLists";
 
 // Spaces group projects. Tap a space to show it; long-press to edit, reorder or delete it.
 export default function SpacesScreen() {
-  const app = useApp();
   // Every machine's projects: the computer the phone is at may be away (#245).
   const lists = useLists(null);
   const s = useSpaces();
-  const { colors } = useTheme();
-  const { width } = useWindowDimensions();
   const [error, setError] = useState("");
   const active = currentSpaceId(s);
   const projectsIn = (id: string) => lists.projects.filter((p) => p.space_id === id);
@@ -59,19 +53,13 @@ export default function SpacesScreen() {
   };
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: colors.grouped }}
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{
-        paddingHorizontal: gutter(width),
-        paddingBottom: spacing["2xl"],
-        maxWidth: CONTENT_MAX_WIDTH,
-        width: "100%",
-        alignSelf: "center",
-      }}
-    >
-      <HeaderActions
-        buttons={[{ icon: "plus", label: SPACE_COPY.newSpaceTooltip, onPress: () => router.push("/space-edit") }]}
+    <Page>
+      <Stack.Screen
+        options={{
+          headerRight: () => (
+            <IconButton name="plus" label={SPACE_COPY.newSpaceTooltip} onPress={() => router.push("/space-edit")} />
+          ),
+        }}
       />
       <ErrorBanner error={error} />
       {s.supported === false ? (
@@ -82,7 +70,7 @@ export default function SpacesScreen() {
         />
       ) : (
         <>
-          <SectionHeader title="Spaces" inset />
+          <SectionHeader title="Spaces" first />
           <InsetGroup>
             {s.spaces.map((space, index) => {
               const projects = projectsIn(space.id);
@@ -126,11 +114,11 @@ export default function SpacesScreen() {
               );
             })}
           </InsetGroup>
-          <SectionFooter inset>
+          <SectionFooter>
             {"Projects, threads, notes and tasks show in their space. Move a project from its menu on the Projects page. Touch and hold a space to edit it."}
           </SectionFooter>
         </>
       )}
-    </ScrollView>
+    </Page>
   );
 }

@@ -1,7 +1,6 @@
-// Work in the transcript, one compact line each: a verb and its target in mono ("Ran cargo test",
-// "Edited src/…/Transcript.tsx"). Tool calls and runtime tasks share the anatomy (ux-thread S5):
-// a 14 pt glyph, `footnote` verb, `code` target on one line (paths cut in the middle, commands at
-// the end). Opened, a call shows what it did (the command and its output, the edit as a diff),
+// Work in the transcript, one quiet caption line each, the September tool row: a 14 pt glyph,
+// "Ran cargo test" / "Edited src/…/Transcript.tsx" in secondary caption text on one line (paths
+// cut in the middle, commands at the end) and a small chevron. Opened, a call shows what it did (the command and its output, the edit as a diff),
 // with the raw input one more tap away. Running processes never list here one by one: they
 // collapse into a single "3 processes running" row that opens the Agents sheet.
 import { router } from "expo-router";
@@ -29,13 +28,12 @@ import { runtimeStatus } from "../state/status";
 import type { Block } from "../state/transcript";
 import { Code } from "../ui/Markdown";
 import { toolDiff } from "./toolDiff";
-import { Button, Icon, T, Tap } from "../ui/primitives";
+import { Button, Icon, T, Tap, styles } from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
 import { StatusGlyph } from "../ui/TaskGlyphs";
 import { showToast } from "../ui/Toast";
-import { radius, space, useTheme } from "../ui/theme";
+import { useTheme } from "../ui/theme";
 import { openAgents } from "./AgentsSheet";
-import { CSS_EASE_OUT } from "../components/liquid/motion";
 
 type ToolBlock = Extract<Block, { kind: "tool" }>;
 
@@ -65,12 +63,11 @@ export function workTarget(call: ToolBlock["call"], complete: boolean) {
   };
 }
 
-/** The shared line: glyph, verb, mono target, trailing meta and chevron. */
+/** The shared line: glyph, verb and target, trailing meta and chevron. */
 function WorkLine({
   glyph,
   verb,
   target,
-  mono = true,
   path = false,
   meta,
   metaTone = "muted",
@@ -97,35 +94,27 @@ function WorkLine({
       label={label}
       expanded={expanded}
       onPress={onPress}
-      feedback="highlight"
-      hitSlop={{ top: 6, bottom: 6 }}
-      style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 32, borderRadius: 8, paddingHorizontal: space.xs, marginHorizontal: -space.xs }}
+      style={[styles.line, { gap: 10, paddingVertical: 6, minHeight: 32 }]}
     >
       <View style={{ width: 14, alignItems: "center" }}>{glyph}</View>
-      <T variant="footnote" tone="secondary" style={{ fontWeight: "500" }} numberOfLines={1}>
-        {verb}
+      <T
+        variant="caption"
+        tone="secondary"
+        numberOfLines={1}
+        ellipsizeMode={path ? "middle" : "tail"}
+        style={{ flex: 1 }}
+      >
+        {target ? `${verb} ${target}` : verb}
       </T>
-      {!!target && (
-        <T
-          variant={mono ? "code" : "footnote"}
-          tone="secondary"
-          numberOfLines={1}
-          ellipsizeMode={path ? "middle" : "tail"}
-          style={{ flex: 1, flexShrink: 1 }}
-        >
-          {target}
-        </T>
-      )}
-      {!target && <View style={{ flex: 1 }} />}
       {!!meta && (
-        <T variant="footnote" tone={metaTone} style={{ fontVariant: ["tabular-nums"] }} numberOfLines={1}>
+        <T variant="caption" tone={metaTone} style={{ fontVariant: ["tabular-nums"] }} numberOfLines={1}>
           {meta}
         </T>
       )}
       {chevron && (
         <Icon
           name={chevron === "right" ? "chevron.right" : expanded ? "chevron.up" : "chevron.down"}
-          size={12}
+          size={9}
           color={colors.muted}
         />
       )}
@@ -136,7 +125,7 @@ function WorkLine({
 function CutNote({ cut, where }: { cut: number; where: "start" | "end" }) {
   if (!cut) return null;
   return (
-    <T variant="footnote" tone="muted">
+    <T variant="caption" tone="muted">
       {where === "start" ? `${count(cut, "earlier line")} not shown` : `${count(cut, "more line")} not shown`}
     </T>
   );
@@ -188,13 +177,11 @@ export const ToolWorkRow = memo(function ToolWorkRow({
     <View>
       <WorkLine
         glyph={
-          block.isError ? (
-            <Icon name="xmark" size={13} color={colors.negative} />
-          ) : block.complete ? (
-            <Icon name="checkmark" size={13} color={colors.muted} />
-          ) : (
-            <StatusGlyph phase="working" size={14} animated />
-          )
+          <Icon
+            name={block.isError ? "exclamationmark.circle" : block.complete ? "checkmark" : "circle.dotted"}
+            size={14}
+            color={block.isError ? colors.negative : colors.muted}
+          />
         }
         verb={activity.verb}
         target={target}
@@ -208,7 +195,7 @@ export const ToolWorkRow = memo(function ToolWorkRow({
         onPress={() => onToggle(!expanded)}
       />
       {signIn && (
-        <View style={{ paddingStart: 22, paddingVertical: space.xs, alignItems: "flex-start" }}>
+        <View style={{ paddingStart: 24, paddingVertical: 4, alignItems: "flex-start" }}>
           <Button
             size="medium"
             icon="key"
@@ -228,14 +215,14 @@ export const ToolWorkRow = memo(function ToolWorkRow({
         </View>
       )}
       {expanded && (
-        <Animated.View entering={FadeIn.duration(160)} style={{ paddingStart: 22, gap: space.xs }}>
+        <Animated.View entering={FadeIn.duration(160)}>
           {!!command && <Code text={command} language="Command" />}
           {images.map((image) => (
             <AuthedImage
               key={image.source}
               source={image.source.startsWith("data:") ? { uri: image.source } : agentImageSource(threadId, image.source)}
               accessibilityLabel={image.label}
-              style={{ width: "100%", height: 200, borderRadius: radius.md, backgroundColor: colors.card }}
+              style={{ width: "100%", height: 200, borderRadius: 16, marginVertical: 6, backgroundColor: colors.raised }}
               resizeMode="contain"
             />
           ))}
@@ -260,7 +247,7 @@ export const ToolWorkRow = memo(function ToolWorkRow({
               );
             })()
           ) : (
-            <T variant="footnote" tone="muted" style={{ paddingVertical: space.xs }}>
+            <T variant="caption" tone="muted" style={{ paddingVertical: 4 }}>
               {loadError || (deferred && !fetched ? "Loading output…" : block.complete ? "No output" : "Waiting for output…")}
             </T>
           )}
@@ -268,9 +255,9 @@ export const ToolWorkRow = memo(function ToolWorkRow({
             label={input ? "Hide input" : "Show input"}
             onPress={() => setInput(!input)}
             expanded={input}
-            style={{ alignSelf: "flex-start", justifyContent: "center", minHeight: 36 }}
+            style={{ alignSelf: "flex-start", justifyContent: "center", minHeight: 44 }}
           >
-            <T variant="footnote" tone="accent">
+            <T variant="caption" tone="accent">
               {input ? "Hide input" : "Show input"}
             </T>
           </Tap>
@@ -461,7 +448,7 @@ export const ProcessesRow = memo(function ProcessesRow({
   );
 });
 
-/** The disclosure over a turn's folded work: "12 steps · 3m 43s", or a live run's summary. */
+/** The disclosure over a turn's folded work: "Worked for 3m 43s", or a live run's summary. */
 export const WorkSummaryRow = memo(function WorkSummaryRow({
   label,
   failed,
@@ -476,31 +463,22 @@ export const WorkSummaryRow = memo(function WorkSummaryRow({
   const { colors } = useTheme();
   return (
     <Tap
-      label={`${expanded ? "Hide" : "Show"} steps. ${label}${failed ? `, ${failed}` : ""}`}
+      label={`${expanded ? "Hide" : "Show"} work. ${label}${failed ? `, ${failed}` : ""}`}
       expanded={expanded}
       onPress={onPress}
-      feedback="highlight"
-      style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 36, borderRadius: 8, paddingHorizontal: space.xs, marginHorizontal: -space.xs }}
+      style={[styles.line, { gap: 8, paddingVertical: 8 }]}
     >
-      <T variant="footnote" tone="secondary" style={{ fontWeight: "500", flexShrink: 1 }} numberOfLines={1}>
+      <Icon name="hammer" size={14} color={colors.secondary} />
+      <T variant="caption" tone="secondary" style={{ flexShrink: 1 }} numberOfLines={1}>
         {label}
       </T>
       {!!failed && (
-        <T variant="footnote" tone="negative" numberOfLines={1}>
+        <T variant="caption" tone="negative" numberOfLines={1}>
           {failed}
         </T>
       )}
-      <Animated.View
-        style={{
-          transform: [{ rotate: expanded ? "90deg" : "0deg" }],
-          transitionProperty: "transform",
-          transitionDuration: 180,
-          transitionTimingFunction: CSS_EASE_OUT,
-        }}
-      >
-        <Icon name="chevron.right" size={12} color={colors.muted} />
-      </Animated.View>
       <View style={{ flex: 1 }} />
+      <Icon name={expanded ? "chevron.up" : "chevron.down"} size={11} color={colors.muted} />
     </Tap>
   );
 });

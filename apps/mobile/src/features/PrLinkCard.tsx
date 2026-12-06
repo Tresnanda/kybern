@@ -88,7 +88,7 @@ function Checks({ summary }: { summary: PrChecksSummary | undefined }) {
         ))}
       </View>
       <T
-        variant="footnote"
+        variant="caption"
         style={{ color: brief.outcome === "failed" ? colors.negative : brief.outcome === "pending" ? colors.warning : colors.secondary }}
       >
         {brief.label}
@@ -110,7 +110,7 @@ function Review({ decision }: { decision: string | undefined }) {
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space["2xs"] + 1, flexShrink: 1 }}>
       {review.icon ? <Icon name={review.icon} size={12} color={colors[review.tone]} /> : null}
-      <T variant="footnote" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
+      <T variant="caption" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
         {review.word}
       </T>
     </View>
@@ -144,32 +144,29 @@ export const PrLinkCard = memo(function PrLinkCard({ link, threadId }: { link: P
         paddingStart: space.sm + 2,
         paddingEnd: space.md,
         paddingVertical: space.sm + 2,
-        borderRadius: radius.md,
-        borderCurve: "continuous",
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.line,
-        backgroundColor: colors.card,
+        borderRadius: 20,
+        backgroundColor: colors.surface,
       }}
     >
       <StateTile kind={kind} />
       <View style={{ flex: 1, gap: 3 }}>
         <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.xs + 2 }}>
-          <T variant="subhead" style={{ fontWeight: "600", flexShrink: 1 }} numberOfLines={2}>
+          <T variant="label" style={{ flexShrink: 1 }} numberOfLines={2}>
             {title}
           </T>
-          <T variant="footnote" tone="muted">{`#${link.number}`}</T>
+          <T variant="caption" tone="muted">{`#${link.number}`}</T>
         </View>
         {pr && kind ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm + 2, overflow: "hidden" }}>
-            <T variant="footnote" style={{ color: prStateColor(kind, colors), fontWeight: "500" }}>
+            <T variant="caption" style={{ color: prStateColor(kind, colors), fontWeight: "500" }}>
               {PR_STATE_WORDS[kind]}
             </T>
             {open ? <Checks summary={pr.checks_summary} /> : null}
             {open && !pr.is_draft ? <Review decision={pr.review_decision} /> : null}
             {pr.additions != null && pr.deletions != null ? (
               <View style={{ flexDirection: "row", gap: space.xs }}>
-                <T variant="footnote" style={{ color: colors.positive }}>{`+${pr.additions.toLocaleString("en-US")}`}</T>
-                <T variant="footnote" style={{ color: colors.negative }}>{`−${pr.deletions.toLocaleString("en-US")}`}</T>
+                <T variant="caption" style={{ color: colors.positive }}>{`+${pr.additions.toLocaleString("en-US")}`}</T>
+                <T variant="caption" style={{ color: colors.negative }}>{`−${pr.deletions.toLocaleString("en-US")}`}</T>
               </View>
             ) : null}
           </View>

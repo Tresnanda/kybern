@@ -1,148 +1,86 @@
 // Toast: a short notice above the home indicator, with at most one action
-// ("Note deleted · Undo", "ADE-14 started · Open"). Replaces UndoBar and the
-// task toast. Use `showToast()` from anywhere; screens with their own toast
-// state render `<Toast>` directly.
+// ("Note deleted · Undo", "ADE-14 started · Open"), drawn as September's
+// UndoBar/TaskToast: an ink capsule with inverse text that fades in and out.
+// Use `showToast()` from anywhere; screens with their own toast state render
+// `<Toast>` directly. The surface lives in `toastSurface`, one place to restyle.
 import { useEffect, useSyncExternalStore } from "react";
-import { View } from "react-native";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, {
-  FadeIn,
-  FadeInDown,
-  FadeOut,
-  FadeOutDown,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withSpring,
-} from "react-native-reanimated";
+import { View, type ViewStyle } from "react-native";
+import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { scheduleOnRN } from "react-native-worklets";
-import {
-  COMMIT,
-  DURATION,
-  EASE_OUT,
-  RECOIL,
-  project,
-  rubberBand,
-  withMomentum,
-} from "../components/liquid/motion";
 import { Icon, T, Tap, type IconName } from "./primitives";
-import { radius, space, useTheme } from "./theme";
+import { useTheme, type Colors } from "./theme";
 
 export type ToastAction = { title: string; icon?: IconName; onPress: () => void };
 
-/**
- * The toast surface. Swipe it down or sideways to dismiss: a flick is enough
- * (the release is projected), anything short recoils home with its velocity.
- */
+/** The toast's capsule. */
+const toastSurface = (colors: Colors, action: boolean): ViewStyle => ({
+  width: "100%",
+  maxWidth: 520,
+  minHeight: 52,
+  flexDirection: "row",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: 12,
+  paddingStart: 18,
+  paddingEnd: action ? 6 : 18,
+  borderRadius: 18,
+  backgroundColor: colors.ink,
+});
+
+/** The toast surface. It leaves on its own, or when its action runs. */
 export function Toast({
   text,
   action,
-  onDismiss,
   bottom = 0,
 }: {
   text: string;
   action?: ToastAction;
-  onDismiss: () => void;
+  /** Kept for callers; the toast leaves on its timer or its action. */
+  onDismiss?: () => void;
   /** Extra space above the safe area (a bottom bar's height). */
   bottom?: number;
 }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const reduced = useReducedMotion();
-  const x = useSharedValue(0);
-  const y = useSharedValue(0);
-  const pan = Gesture.Pan()
-    .activeOffsetX([-12, 12])
-    .activeOffsetY([-12, 12])
-    .onUpdate((e) => {
-      x.set(e.translationX);
-      // Down is free; up resists.
-      y.set(e.translationY > 0 ? e.translationY : rubberBand(e.translationY, 120));
-    })
-    .onEnd((e) => {
-      const sideways = Math.abs(project(e.translationX, e.velocityX)) > 140;
-      const down = project(e.translationY, e.velocityY) > 60;
-      if (sideways || down) {
-        x.set(withSpring(sideways ? Math.sign(e.translationX || e.velocityX) * 600 : x.get(), withMomentum(COMMIT, e.velocityX)));
-        y.set(withSpring(down ? 200 : y.get(), withMomentum(COMMIT, e.velocityY)));
-        scheduleOnRN(onDismiss);
-      } else {
-        x.set(withSpring(0, withMomentum(RECOIL, e.velocityX)));
-        y.set(withSpring(0, withMomentum(RECOIL, e.velocityY)));
-      }
-    });
-  const drag = useAnimatedStyle(() => ({
-    transform: [{ translateX: x.get() }, { translateY: y.get() }],
-  }));
   return (
     <Animated.View
       pointerEvents="box-none"
-      entering={
-        reduced
-          ? FadeIn.duration(DURATION.enter)
-          : FadeInDown.duration(DURATION.enter).easing(EASE_OUT)
-      }
-      exiting={
-        reduced ? FadeOut.duration(DURATION.exit) : FadeOutDown.duration(DURATION.exit)
-      }
+      entering={FadeIn.duration(160)}
+      exiting={FadeOut.duration(120)}
       style={{
         position: "absolute",
-        start: space.lg,
-        end: space.lg,
-        bottom: insets.bottom + space.md + bottom,
+        start: 16,
+        end: 16,
+        bottom: insets.bottom + 12 + bottom,
         alignItems: "center",
       }}
     >
-      <GestureDetector gesture={pan}>
-        <Animated.View
-          accessibilityLiveRegion="polite"
-          accessibilityRole="alert"
-          style={[
-            {
-              width: "100%",
-              maxWidth: 520,
-              minHeight: 52,
-              flexDirection: "row",
-              alignItems: "center",
-              gap: space.md,
-              paddingStart: space.lg,
-              paddingEnd: action ? 6 : space.lg,
-              paddingVertical: 6,
-              borderRadius: radius.lg,
-              backgroundColor: colors.raised,
-              borderWidth: 1,
-              borderColor: colors.line,
-              boxShadow: "0 8px 24px #0000002E",
-            },
-            drag,
-          ]}
+      <View
+        accessibilityLiveRegion="polite"
+        accessibilityRole="alert"
+        style={toastSurface(colors, !!action)}
+      >
+        <T
+          variant="label"
+          tone="inverse"
+          numberOfLines={2}
+          style={{ flex: 1, fontVariant: ["tabular-nums"] }}
         >
-          <T variant="subhead" numberOfLines={2} style={{ flex: 1, fontVariant: ["tabular-nums"] }}>
-            {text}
-          </T>
-          {action && (
-            <Tap
-              label={action.title}
-              feedback="highlight"
-              onPress={action.onPress}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 6,
-                minHeight: 40,
-                paddingHorizontal: space.md,
-                borderRadius: radius.md,
-              }}
-            >
-              {action.icon && <Icon name={action.icon} size={15} color={colors.accent} />}
-              <T variant="label" tone="accent" style={{ fontWeight: "600" }}>
-                {action.title}
-              </T>
-            </Tap>
-          )}
-        </Animated.View>
-      </GestureDetector>
+          {text}
+        </T>
+        {action && (
+          <Tap
+            label={action.title}
+            onPress={action.onPress}
+            style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12 }}
+          >
+            {action.icon && <Icon name={action.icon} size={15} color={colors.inverse} />}
+            <T variant="label" tone="inverse">
+              {action.title}
+            </T>
+          </Tap>
+        )}
+      </View>
     </Animated.View>
   );
 }
