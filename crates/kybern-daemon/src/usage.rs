@@ -208,7 +208,8 @@ fn apply_got(entry: &mut Entry, kind: ProviderKind, read: Result<Got, UsageUnrea
     match read {
         Ok(Got::Here(limits, plan)) => {
             entry.limits = limits;
-            entry.plan = plan.or(entry.plan.take());
+            // `agy` gives no plan: drop the one an earlier version read from Google.
+            entry.plan = if kind == ProviderKind::Antigravity { plan } else { plan.or(entry.plan.take()) };
             entry.updated_at = Some(Utc::now());
             entry.source = Some(LimitsSource::Live);
             entry.stale = None;
@@ -842,13 +843,13 @@ impl UsageMonitor {
                 .flatten()
                 .map(|usage| (usage.limits, usage.plan))
                 .ok_or_else(|| unavailable("Cursor reported no usage")),
-            // The token `agy` keeps, renewed by `agy models` when it has expired; `agy /usage` only when no
-            // token can be read (no plan from it, so `apply_read` keeps the last one).
-            // 20 s: `agy models` (1-2 s), the HTTP reads, and `agy /usage` (2-3 s) as the last resort.
+            // `agy usage --json`, `agy`'s own answer (about 3 s, so 20 s is ample): no plan name, which `agy`
+            // does not give.
             ProviderKind::Antigravity => {
                 tokio::time::timeout(Duration::from_secs(20), kybern_drivers::antigravity::read_account_usage(home, binary.as_ref(), env))
                     .await
                     .unwrap_or_else(|_| Err(unavailable("the read timed out")))
+                    .map(|limits| (limits, None))
             }
             _ => Err(unavailable("no account limits to read")),
         };
@@ -1072,16 +1073,16 @@ mod tests {
     }
 
     #[test]
-    fn a_read_without_a_plan_keeps_the_last_known_plan_and_values_stay_when_signed_out() {
-        // `agy /usage` has no plan name: the plan from the earlier token read stays.
+    fn a_read_without_a_plan_keeps_the_last_known_plan_except_for_antigravity_and_values_stay_when_signed_out() {
         let mut entry = Entry::default();
-        apply_read(
-            &mut entry,
-            ProviderKind::Antigravity,
-            Ok((vec![limit("Gemini Models · 5-hour", 10.0, Some(300), None)], Some("Google AI Plus".into()))),
-        );
+        let first = (vec![limit("Current session", 10.0, Some(300), None)], Some("Max".into()));
+        apply_read(&mut entry, ProviderKind::ClaudeCode, Ok(first));
+        apply_read(&mut entry, ProviderKind::ClaudeCode, Ok((vec![limit("Current session", 15.0, Some(300), None)], None)));
+        assert_eq!(entry.plan.as_deref(), Some("Max"));
+        // `agy` has no plan name: a plan saved by an earlier version, read from Google, goes.
+        entry.plan = Some("Google AI Plus".into());
         apply_read(&mut entry, ProviderKind::Antigravity, Ok((vec![limit("Gemini Models · 5-hour", 20.0, Some(300), None)], None)));
-        assert_eq!(entry.plan.as_deref(), Some("Google AI Plus"));
+        assert_eq!(entry.plan, None);
         assert_eq!(entry.limits[0].used_percent, 20.0);
         let signed_out = UsageUnread { reason: LimitsStale::SignedOut, retry_at: None, detail: "signed out".into() };
         apply_read(&mut entry, ProviderKind::Antigravity, Err(signed_out));

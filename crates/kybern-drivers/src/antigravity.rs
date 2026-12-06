@@ -29,10 +29,7 @@ mod usage;
 
 pub use login::{LoginRead, SharedLoginMark, StoredLogin, parse_login, read_login, read_login_state};
 pub use stream::is_invalid_thinking_signature;
-pub use usage::{
-    ANTIGRAVITY_USER_AGENT_PREFIX, QuotaBucket, QuotaReading, forget_sign_in_waits, merge_buckets, parse_load_code_assist,
-    parse_quota_summary, plan_name, read_account_usage, to_limits,
-};
+pub use usage::{forget_sign_in_waits, read_account_usage};
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
