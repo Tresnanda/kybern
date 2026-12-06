@@ -74,6 +74,7 @@ function mountMenu(platform, reduced, closingMotion) {
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 24, bottom: 20 }) },
     "@react-native-masked-view/masked-view": { default: "MaskedView" },
     "../../ui/glass/GlassSurface": { GlassFill: "GlassFill" },
+    "../../ui/glass/EdgeScroll": { EdgeScroll: "EdgeScroll" },
     "../../ui/glass/useGlass": { useGlass: () => ({ mode: platform === "ios" ? "blur" : "solid" }) },
     "../../ui/primitives": { Icon: "Icon" },
     "../../ui/measure": { useOverlayOffset: () => 0 },
@@ -105,7 +106,8 @@ function mountMenu(platform, reduced, closingMotion) {
   };
   let modal = render();
   modal.props.onShow();
-  find(modal, "ScrollView").props.onContentSizeChange(224, 260);
+  // The menu scrolls in the kit's EdgeScroll, which forwards the content size.
+  find(modal, "EdgeScroll").props.onContentSizeChange(224, 260);
   render();
   animations.splice(0).forEach((done) => done(true));
   rn.splice(0).forEach((fn) => fn());
