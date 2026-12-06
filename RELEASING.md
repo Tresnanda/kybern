@@ -133,7 +133,12 @@ prebuild) runs on every `main` push, weekly and on dispatch, and builds every
 dist target's archive with `dist-archives.yml`, the same job a release runs:
 the same `dist build --tag=v<version> --print=linkage` arguments, runners,
 toolchain, profile and environment (RUSTFLAGS included, so Windows keeps its
-`/STACK` from `crates/kybern/build.rs`). Each target's archive, `.sha256`, dist
+`/STACK` from `crates/kybern/build.rs`). Both Mac archives build on arm64
+`macos-15` runners, one job each: the Intel one is cross-compiled
+(`--target x86_64-apple-darwin`, the same deployment target and system
+libraries as a native build), and its `--version` check runs the x86_64
+binaries under Rosetta. GitHub's free Intel image took 15 to 17 minutes for the
+same warm build. Each target's archive, `.sha256`, dist
 manifest and `prebuilt.json` (commit, target, tag, version, dist version,
 archive checksum) stay 14 days as the run's `prebuilt-<target>` artifact,
 enough for the days between merging a version bump and tagging it. Artifacts

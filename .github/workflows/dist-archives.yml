@@ -86,6 +86,8 @@ jobs:
         run: |
           # The lockfile, manifests, profile, toolchain and dist version, without
           # the workspace version: a version bump keeps every dependency warm.
+          # The runner's OS and arch are in the prefix, so the Intel Mac's
+          # dependencies cross-built on arm64 never restore a native Intel entry.
           prefix="dist-deps-v1-$ARCHIVE_TARGET-${{ runner.os }}-${{ runner.arch }}-"
           echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
           echo "key=$prefix$(node scripts/dist-prebuilt.mjs cache-key)" >> "$GITHUB_OUTPUT"
