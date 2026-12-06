@@ -34,6 +34,20 @@ type ScreenOptionsArgs = {
   navigation: { getState: () => { index: number; routes: { key: string }[] } | undefined };
 };
 
+// Declared before the interpolators that call it, and keep it that way: the
+// worklets Babel plugin turns a worklet function declaration into a `const`, so
+// it is no longer hoisted, and a worklet captures what it calls when it is
+// created. Below its callers it was captured as `undefined`, every interpolator
+// call threw, the library swallowed that ("screenStyleInterpolator must be a
+// worklet") and no page moved at all.
+function poseStyles(frame: ReturnType<typeof pagePose>) {
+  "worklet";
+  return {
+    content: { style: { opacity: frame.opacity, transform: [{ translateX: frame.x }] } },
+    backdrop: { style: { backgroundColor: "#000", opacity: frame.dim } },
+  };
+}
+
 /**
  * One interpolator for every route in the stack, Home and the sheets included.
  * It runs for the page itself and, while a push sits on top, for the page
@@ -52,14 +66,6 @@ const topPageMotion: ScreenStyleInterpolator = ({ current, next, layouts }) => {
   "worklet";
   return poseStyles(pagePose(layouts.screen.width, current as PageState, next as PageState | undefined, true));
 };
-
-function poseStyles(frame: ReturnType<typeof pagePose>) {
-  "worklet";
-  return {
-    content: { style: { opacity: frame.opacity, transform: [{ translateX: frame.x }] } },
-    backdrop: { style: { backgroundColor: "#000", opacity: frame.dim } },
-  };
-}
 
 function isTopRoute({ route, navigation }: ScreenOptionsArgs) {
   const state = navigation.getState();

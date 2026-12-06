@@ -6,7 +6,7 @@ settings:
 
 patchedDependencies:
   expo-camera@58.0.14: 0e4f4632378285ca6853a71ee102c2bf6c5fb5046f167cfa83cf970d3c8a565e
-  react-native-screen-transitions@4.2.0: 7a4cce333c57049cd2274a0371f072300465bb6cb3bb3d7af0e3765c1d901b96
+  react-native-screen-transitions@4.2.0: 273c2d53a6660827bbb81c68429653c9ffd8b58de46220980f36b38497f1711a
   react-native-webview@14.0.1: 9fcee3e3de753b09dd71132a0cb08f28f8e791ec9e5f1d169764a99212b2588c
 
 importers:
@@ -123,7 +123,7 @@ importers:
         version: 5.11.1(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       react-native-screen-transitions:
         specifier: 4.2.0
-        version: 4.2.0(patch_hash=7a4cce333c57049cd2274a0371f072300465bb6cb3bb3d7af0e3765c1d901b96)(e6c29cd21bb9619ab012013478c9cbbe)
+        version: 4.2.0(patch_hash=273c2d53a6660827bbb81c68429653c9ffd8b58de46220980f36b38497f1711a)(e6c29cd21bb9619ab012013478c9cbbe)
       react-native-screens:
         specifier: 4.30.1
         version: 4.30.1(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
@@ -5829,7 +5829,7 @@ snapshots:
       react: 19.3.0
       react-native: 0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1)
 
-  react-native-screen-transitions@4.2.0(patch_hash=7a4cce333c57049cd2274a0371f072300465bb6cb3bb3d7af0e3765c1d901b96)(e6c29cd21bb9619ab012013478c9cbbe):
+  react-native-screen-transitions@4.2.0(patch_hash=273c2d53a6660827bbb81c68429653c9ffd8b58de46220980f36b38497f1711a)(e6c29cd21bb9619ab012013478c9cbbe):
     dependencies:
       '@react-navigation/native': 7.5.2(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       '@types/react': 19.3.3
