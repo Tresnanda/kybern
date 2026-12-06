@@ -32,7 +32,7 @@ function write(next: readonly Favorite[]) {
   try {
     const f = file();
     if (!f.exists) f.create();
-    f.write(serializeFavorites(next));
+    f.writeSync(serializeFavorites(next));
   } catch {
     // A convenience: the next star tries again.
   }
