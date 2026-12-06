@@ -244,7 +244,11 @@ function Navigation() {
           headerTitleStyle: { fontSize: 17, fontWeight: "500" },
           contentStyle: { backgroundColor: colors.background },
           headerBackButtonDisplayMode: "minimal",
-          animation: reduced ? "fade" : "default",
+          // Pushes move like iOS on both platforms: on Android the new page slides in
+          // from the right over the old one, which shifts 30 % left (react-native-screens'
+          // `ios_from_right`); back reverses it. iOS keeps its native push. Sheets set
+          // their own presentation (`sheetOptions`). Reduce Motion / Remove animations: a fade.
+          animation: reduced ? "fade" : Platform.OS === "android" ? "ios_from_right" : "default",
         }}
       >
         <Stack.Screen name="index" options={{ headerShown: false }} />
