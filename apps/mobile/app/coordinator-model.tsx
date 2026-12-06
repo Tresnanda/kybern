@@ -7,7 +7,8 @@ import type { CoordinatorRole, RoleDefault } from "../src/state/protocol";
 import { errorText, useApp } from "../src/state/runtime";
 import { ErrorBanner, Page, T, Tap } from "../src/ui/primitives";
 import { OptionRow, OptionTile } from "../src/features/ModelPicker";
-import { ModelSheet } from "../src/features/ModelSheet";
+import { MODEL_SHEET_DETENT, ModelSheet } from "../src/features/ModelSheet";
+import { useLayout } from "../src/state/layout";
 import { useLists } from "../src/state/useLists";
 import { DonePill } from "../src/ui/glass";
 
@@ -23,6 +24,7 @@ export default function CoordinatorModelScreen() {
   const available = app.providers.filter((provider) => provider.available);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const { regular } = useLayout();
 
   const save = async (value: RoleDefault | null, close = true) => {
     if (!projectId || !known || busy) return;
@@ -49,7 +51,13 @@ export default function CoordinatorModelScreen() {
     );
   return (
     <>
-      <Stack.Screen options={{ title: "", ...(Platform.OS === "ios" ? { headerShown: false } : null) }} />
+      <Stack.Screen
+        options={{
+          title: "",
+          sheetAllowedDetents: regular ? [1] : [MODEL_SHEET_DETENT, 1],
+          ...(Platform.OS === "ios" ? { headerShown: false } : null),
+        }}
+      />
       <View
         style={{ flex: 1, paddingTop: Platform.OS === "ios" ? 8 : 0 }}
         accessibilityActions={[{ name: "escape" }]}

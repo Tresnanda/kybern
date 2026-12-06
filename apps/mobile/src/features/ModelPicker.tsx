@@ -134,11 +134,13 @@ export function SlimSearch({
   onChangeText,
   placeholder,
   onSubmit,
+  onFocus,
 }: {
   value: string;
   onChangeText: (text: string) => void;
   placeholder: string;
   onSubmit?: () => void;
+  onFocus?: () => void;
 }) {
   const { colors } = useTheme();
   const type = useType();
@@ -161,6 +163,7 @@ export function SlimSearch({
         value={value}
         onChangeText={onChangeText}
         onSubmitEditing={onSubmit}
+        onFocus={onFocus}
         placeholder={placeholder}
         placeholderTextColor={colors.muted}
         selectionColor={colors.accent}

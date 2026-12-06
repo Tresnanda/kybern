@@ -9,9 +9,12 @@
 //   │[✳]M  ││   GPT-6.2 Astra                ☆   │
 //   │[✳]W  ││   GPT-6.1 Sol                  ★   │
 //   └──────┘└────────────────────────────────────┘
-//   ──────────────────────────────────────────────  hairline
-//    (⚡)              High                   ↺      fast · effort · reset
-//   (●══●══◯──●──●)                                  the effort slider
+//   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  the list fades out (no hairline)
+//    (⚡)              High                   ↺      fast · effort · reset, one 32 pt line
+//   (●══●══◯──●──●)                                  the effort slider, 28 pt track
+//
+// A light picker, not a page: it opens at a medium detent (58 %), a 22 pt
+// title, 44–48 pt rows, and grows to full height when dragged or searched.
 //
 // The rail lists every agent account (one tile per account when an agent has
 // several, with the account's initial), under a Favourites tile. Tapping a tile
@@ -21,8 +24,16 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Keyboard, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
-import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from "react-native-reanimated";
+import Animated, {
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSheetExpand } from "../ui/AndroidNavigation";
+import { ProgressiveEdge } from "../ui/glass";
 import Svg, { Path } from "react-native-svg";
 import {
   backendLabel,
@@ -56,12 +67,17 @@ import { effortLabel, modelPickerRows } from "./modelPickerModel";
 
 export type SheetTarget = { kind: ProviderKind; instance: string };
 
-const RAIL = 68;
+/** The model sheet opens at this phone detent and grows to full height when dragged or searched. */
+export const MODEL_SHEET_DETENT = 0.58;
+
+const RAIL = 64;
 const TILE = 48;
 const RAIL_TOP = 8;
-/** The short divider under Favourites: a hairline with 12 pt above and below. */
-const RAIL_DIVIDER = 25;
-const RAIL_GAP = 12;
+/** The short divider under Favourites: a hairline with 10 pt above and below. */
+const RAIL_DIVIDER = 21;
+const RAIL_GAP = 10;
+/** Where the list meets the search above it and the bar below: it dissolves, never a hard line. */
+const LIST_EDGE = 12;
 const ANDROID = Platform.OS === "android";
 
 type RailTile = {
@@ -156,21 +172,21 @@ function ModelRow({
         flexDirection: "row",
         alignItems: "center",
         gap: space.md,
-        minHeight: 52,
-        paddingVertical: space.sm,
+        minHeight: 44,
+        paddingVertical: 4,
         paddingStart: 14,
-        paddingEnd: 4,
+        paddingEnd: 0,
         borderRadius: radius.md,
         backgroundColor: current ? colors.raised : undefined,
       }}
     >
       {leading}
-      <View style={{ flex: 1, gap: 2 }}>
-        <T variant="body" numberOfLines={1}>
+      <View style={{ flex: 1 }}>
+        <T variant="body" numberOfLines={1} style={{ lineHeight: 22 }}>
           {title}
         </T>
         {detail ? (
-          <T variant="footnote" tone="secondary" numberOfLines={1}>
+          <T variant="footnote" tone="secondary" numberOfLines={1} style={{ lineHeight: 17 }}>
             {detail}
           </T>
         ) : null}
@@ -300,6 +316,8 @@ export function ModelSheet({
 }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  // The colour the sheet is drawn in: Android's sheet is `surface`, iOS's form sheet and Thread setup the page.
+  const sheetTone = ANDROID && !embedded ? "surface" : "background";
   const favorites = useFavoriteModels();
   const { accounts, loaded } = useAccounts();
   useEffect(() => {
@@ -337,6 +355,23 @@ export function ModelSheet({
   }, [tiles, viewing, currentKey, firstKey]);
   const [query, setQuery] = useState("");
   useEffect(() => setQuery(""), [viewing]);
+  const expandSheet = useSheetExpand();
+  const listY = useSharedValue(0);
+  const onListScroll = useAnimatedScrollHandler((event) => {
+    listY.set(event.contentOffset.y);
+  });
+  // The tapped row takes the highlight at once; the committed model replaces it
+  // when the save lands (or the save ends without changing it).
+  const [picked, setPicked] = useState<string | null>(null);
+  const committed = current ? `${targetKey(current)}:${current.model ?? ""}` : null;
+  useEffect(() => setPicked(null), [committed]);
+  useEffect(() => {
+    if (!busy) setPicked(null);
+  }, [busy]);
+  const choose = (target: SheetTarget, model: ModelChoice) => {
+    setPicked(`${targetKey(target)}:${model.id}`);
+    onChoose(target, model);
+  };
   // The detent under the finger while the slider is dragged.
   const [previewEffort, setPreviewEffort] = useState<string | null>(null);
 
@@ -406,7 +441,7 @@ export function ModelSheet({
       return [model?.display_name, favorite.id, provider?.display_name].some((s) => s?.toLowerCase().includes(q));
     });
   const chooseFavorite = (favorite: Favorite, model: ProviderModel | undefined) => {
-    onChoose(
+    choose(
       { kind: favorite.kind as ProviderKind, instance: favorite.instance },
       model ?? { id: favorite.id, display_name: favorite.id, custom: true },
     );
@@ -432,9 +467,11 @@ export function ModelSheet({
           .join(" · ") || null;
 
   const list = (
-    <ScrollView
+    <Animated.ScrollView
+      onScroll={onListScroll}
+      scrollEventThrottle={16}
       style={{ flex: 1 }}
-      contentContainerStyle={{ paddingHorizontal: space.sm, paddingBottom: space.lg, gap: 2 }}
+      contentContainerStyle={{ paddingHorizontal: space.sm, paddingTop: space.xs, paddingBottom: space.lg, gap: 2 }}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
       nestedScrollEnabled
@@ -452,8 +489,9 @@ export function ModelSheet({
             const name = model?.display_name ?? favorite.id;
             const agent = provider?.display_name ?? providerDisplayName(favorite.kind as ProviderKind);
             const account = provider && provider.instances.length > 1 ? accountLabel(favorite.instance, ran) : null;
-            const isCurrent =
-              !!current &&
+            const isCurrent = picked
+              ? picked === `${favorite.kind}:${favorite.instance}:${model?.id ?? favorite.id}`
+              : !!current &&
               current.kind === favorite.kind &&
               current.instance === favorite.instance &&
               (model ? findModel(provider?.models ?? [], current.model)?.id === model.id : current.model === favorite.id);
@@ -493,7 +531,7 @@ export function ModelSheet({
           {picker.rows.map((model) => {
             const backend = multiBackend && model.provider ? backendLabel(model.provider) : null;
             const description = model.description && model.description !== model.display_name ? model.description : null;
-            const isCurrent = viewingCurrent && picker.selectedId === model.id;
+            const isCurrent = picked ? picked === `${tile.target.kind}:${tile.target.instance}:${model.id}` : viewingCurrent && picker.selectedId === model.id;
             return (
               <ModelRow
                 key={model.id || "agent-default"}
@@ -502,7 +540,7 @@ export function ModelSheet({
                 label={backend ? `${model.display_name}, ${backend}` : model.display_name}
                 current={isCurrent}
                 disabled={busy || locked(tile)}
-                onPress={() => onChoose(tile.target, model)}
+                onPress={() => choose(tile.target, model)}
                 trailing={
                   model.id ? (
                     <StarToggle
@@ -526,7 +564,7 @@ export function ModelSheet({
           )}
         </>
       ) : null}
-    </ScrollView>
+    </Animated.ScrollView>
   );
 
   const body = (
@@ -568,13 +606,18 @@ export function ModelSheet({
         </View>
         {/* The panel: the agent's name, the search and its models. */}
         <View style={{ flex: 1 }}>
-          <View style={{ paddingHorizontal: space.lg, paddingTop: embedded ? space.md : space.lg, paddingBottom: space.md, gap: space.md }}>
-            <View style={{ gap: 2 }}>
-              <T variant="title" accessibilityRole="header" numberOfLines={1} style={{ fontWeight: "700" }}>
+          <View style={{ paddingHorizontal: space.lg, paddingTop: embedded ? space.sm : space.md, paddingBottom: space.sm, gap: space.sm }}>
+            <View>
+              <T
+                variant="title"
+                accessibilityRole="header"
+                numberOfLines={1}
+                style={{ fontSize: 22, lineHeight: 28, letterSpacing: -0.4, fontWeight: "700" }}
+              >
                 {title}
               </T>
               {subtitle ? (
-                <T variant="footnote" tone="secondary" numberOfLines={2}>
+                <T variant="caption" tone="secondary" numberOfLines={2} style={{ fontSize: 12, lineHeight: 16 }}>
                   {subtitle}
                 </T>
               ) : null}
@@ -582,23 +625,26 @@ export function ModelSheet({
             <SlimSearch
               value={query}
               onChangeText={setQuery}
+              onFocus={expandSheet}
               placeholder="Search models"
               onSubmit={() => {
                 if (picker?.customId && !picker.rows.length) applyCustom(picker.customId);
               }}
             />
           </View>
-          {list}
+          <View style={{ flex: 1 }}>
+            {list}
+            <ProgressiveEdge edge="top" height={LIST_EDGE} tone={sheetTone} blur={false} scrollY={listY} />
+            {barShown && <ProgressiveEdge edge="bottom" height={LIST_EDGE * 2} tone={sheetTone} blur={false} />}
+          </View>
         </View>
       </View>
       {barShown && (
         <View
           style={{
-            borderTopWidth: StyleSheet.hairlineWidth,
-            borderColor: colors.line,
-            paddingHorizontal: 20,
-            paddingTop: space.sm,
-            paddingBottom: embedded || ANDROID ? space.md : Math.max(insets.bottom, space.md),
+            paddingHorizontal: space.lg,
+            paddingTop: space.xs,
+            paddingBottom: embedded || ANDROID ? space.sm : Math.max(insets.bottom, space.sm),
             gap: space.xs,
           }}
         >
@@ -638,7 +684,7 @@ export function ModelSheet({
               })}
             </View>
           )}
-          <View style={{ flexDirection: "row", alignItems: "center", minHeight: 44 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", height: 32 }}>
             {fastShown ? (
               <Tap
                 label={fastOn ? `${fastParameter!.label}, on. Turn off` : `${fastParameter!.label}, off. Turn on`}
@@ -648,18 +694,19 @@ export function ModelSheet({
                   haptics.select();
                   chooseTrait(fastParameter!.id, fastOn ? fastSwitch!.off : fastSwitch!.on);
                 }}
-                style={{ width: 44, height: 44, alignItems: "center" }}
+                hitSlop={6}
+                style={{ width: 32, height: 32, minHeight: 32, minWidth: 32, alignItems: "center" }}
               >
-                <View style={{ width: 40, height: 40, borderRadius: radius.full, alignItems: "center", justifyContent: "center", backgroundColor: fastOn ? colors.accent : colors.accentSoft }}>
-                  <Icon name={fastOn ? "bolt.fill" : "bolt"} size={18} color={fastOn ? colors.onAccent : colors.accent} />
+                <View style={{ width: 32, height: 32, borderRadius: radius.full, alignItems: "center", justifyContent: "center", backgroundColor: fastOn ? colors.accent : colors.accentSoft }}>
+                  <Icon name={fastOn ? "bolt.fill" : "bolt"} size={16} color={fastOn ? colors.onAccent : colors.accent} />
                 </View>
               </Tap>
             ) : (
-              <View style={{ width: 44 }} />
+              <View style={{ width: 32 }} />
             )}
             <View style={{ flex: 1, alignItems: "center" }}>
               {effortShown ? (
-                <T variant="headline" tone="accent" accessibilityElementsHidden importantForAccessibility="no">
+                <T variant="label" tone="accent" accessibilityElementsHidden importantForAccessibility="no" style={{ fontWeight: "600" }}>
                   {previewEffort ? effortLabel(previewEffort) : shown.isDefault ? "Default" : effortLabel(steps[shown.index]!)}
                 </T>
               ) : fastReason ? (
@@ -673,12 +720,13 @@ export function ModelSheet({
                 label="Reset effort to the default"
                 disabled={busy || shown.isDefault}
                 onPress={() => onEffort!("")}
-                style={{ width: 44, height: 44, alignItems: "center" }}
+                hitSlop={6}
+                style={{ width: 32, height: 32, minHeight: 32, minWidth: 32, alignItems: "center" }}
               >
-                <Icon name="arrow.counterclockwise" size={19} color={colors.secondary} />
+                <Icon name="arrow.counterclockwise" size={17} color={colors.secondary} />
               </Tap>
             ) : (
-              <View style={{ width: 44 }} />
+              <View style={{ width: 32 }} />
             )}
           </View>
           {effortShown && (

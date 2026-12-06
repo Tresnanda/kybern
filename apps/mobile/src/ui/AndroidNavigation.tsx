@@ -1,7 +1,9 @@
 import { Stack } from "expo-router";
 import { usePreventRemove } from "expo-router/react-navigation";
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -154,6 +156,16 @@ function SheetHandle({ expanded, onToggle }: { expanded: boolean; onToggle?: () 
 }
 
 /**
+ * Grows the sheet the content sits in to its full height (a search field that
+ * took focus). Android's sheet only; iOS's form sheet moves to its large detent
+ * itself when the keyboard comes up. A no-op outside a sheet.
+ */
+const SheetExpand = createContext<() => void>(() => {});
+export function useSheetExpand() {
+  return useContext(SheetExpand);
+}
+
+/**
  * A settle without energy behind it: critically damped, so a sheet let go at
  * rest (or a cancelled drag) lands without recoil.
  */
@@ -194,6 +206,7 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
     if (!expandedNow.current) haptics.threshold();
     setExpanded(true);
   }, []);
+  const expandToFull = useCallback(() => setExpanded(true), []);
   const dismiss = useCallback(
     () => props.navigation.goBack(),
     [props.navigation],
@@ -257,7 +270,10 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
     StyleSheet.flatten(props.options.headerStyle as StyleProp<ViewStyle>) as ViewStyle | undefined
   )?.backgroundColor as string | undefined;
   return (
-    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+    // A closing sheet takes no more touches, so a second tap can't fire a row
+    // (or Done) again while it slides away. The route itself still covers the
+    // page for that ~200 ms: react-native-screens' Screen is not box-none.
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }} pointerEvents={open ? "auto" : "none"}>
       <View
         importantForAccessibility={focused ? "auto" : "no-hide-descendants"}
         style={{
@@ -303,7 +319,7 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
                 {props.options.title === "" && !props.options.headerRight ? null : <AndroidHeader {...props} sheet />}
               </View>
             </GestureDetector>
-            {children}
+            <SheetExpand.Provider value={expandToFull}>{children}</SheetExpand.Provider>
           </MorphingSurface>
         </View>
       </View>

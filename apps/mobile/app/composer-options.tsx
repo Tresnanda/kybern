@@ -2,6 +2,7 @@ import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { Platform, View } from "react-native";
 import { ComposerOptions } from "../src/features/ComposerControls";
+import { MODEL_SHEET_DETENT } from "../src/features/ModelSheet";
 import { errorText, loadThread, useApp, useThread, useThreadLive } from "../src/state/runtime";
 import { useLayout } from "../src/state/layout";
 import { ErrorBanner, Page, T, Tap } from "../src/ui/primitives";
@@ -28,9 +29,10 @@ export default function ComposerOptionsScreen() {
       <Stack.Screen
         options={{
           title: "",
+          // A light picker on a phone: medium first, full when dragged or searched.
           // On tablet iOS centers a form sheet as a card; a full-height detent
           // fills the screen top-to-bottom so it reads as grounded, not floating.
-          sheetAllowedDetents: regular ? [1] : [0.75, 1],
+          sheetAllowedDetents: regular ? [1] : [MODEL_SHEET_DETENT, 1],
           ...(Platform.OS === "ios" ? { headerShown: false } : null),
         }}
       />

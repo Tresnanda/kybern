@@ -23,11 +23,13 @@ import { haptics } from "../ui/haptics";
 import { radius, useTheme } from "../ui/theme";
 import { nearestStep, projectedStep, stepPosition } from "./effortSliderModel";
 
-const TRACK = 30;
-const THUMB = 34;
+const TRACK = 28;
+const THUMB = 32;
 const DOT = 6;
-/** Room above and below the track so the thumb and its shadow aren't cut, and the target is 44 pt. */
-const HEIGHT = 44;
+/** Room above and below the track so the thumb and its shadow aren't cut. */
+const HEIGHT = 36;
+/** Grows the 36 pt row to a 44 pt target. */
+const SLOP = { top: 4, bottom: 4 };
 const ANDROID = Platform.OS === "android";
 
 function Dot({ index, count, span, x }: { index: number; count: number; span: number; x: SharedValue<number> }) {
@@ -93,6 +95,7 @@ export function EffortSlider({
 
   const pan = Gesture.Pan()
     .enabled(!disabled && count > 1)
+    .hitSlop(SLOP)
     .activeOffsetX([-4, 4])
     .failOffsetY([-12, 12])
     .onBegin((event) => {
@@ -128,6 +131,7 @@ export function EffortSlider({
     });
   const tap = Gesture.Tap()
     .enabled(!disabled && count > 1)
+    .hitSlop(SLOP)
     .onEnd((event) => {
       const target = nearestStep(event.x - THUMB / 2, count, span);
       x.set(withSpring(stepPosition(target, count, span), SELECT));
