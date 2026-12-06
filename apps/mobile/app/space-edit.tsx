@@ -1,6 +1,6 @@
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { Platform, ScrollView, View } from "react-native";
+import { View } from "react-native";
 import { SPACE_COLORS, SPACE_NAME_MAX } from "../../../packages/kybern-client/src/spaces";
 import type { SpaceColor } from "../src/state/protocol";
 import { errorText } from "../src/state/runtime";
@@ -12,12 +12,10 @@ import {
   updateSpace,
   useSpaces,
 } from "../src/state/spaces";
-import { HeaderActions } from "../src/ui/ActionMenu";
 import { haptics } from "../src/ui/haptics";
-import { SectionHeader } from "../src/ui/List";
-import { Button, ErrorBanner, Field, Icon, T, Tap } from "../src/ui/primitives";
+import { Button, ErrorBanner, Field, Group, Icon, Page, T, Tap } from "../src/ui/primitives";
 import { SpaceTile, SPACE_SWATCHES } from "../src/ui/SpaceTile";
-import { radius, space as spacing, useTheme } from "../src/ui/theme";
+import { radius, useTheme } from "../src/ui/theme";
 
 const COLOR_NAME: Record<SpaceColor, string> = {
   blue: "Blue",
@@ -62,77 +60,64 @@ export default function SpaceEdit() {
   };
 
   return (
-    <>
-      <Stack.Screen options={{ title, headerStyle: { backgroundColor: colors.grouped } }} />
-      {Platform.OS === "ios" && (
-        <HeaderActions buttons={[{ title: commit, prominent: true, disabled: !ready, onPress: () => void save() }]} />
-      )}
-    <ScrollView
-      style={{ flex: 1, backgroundColor: colors.grouped }}
-      keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}
-    >
-        <View style={{ alignItems: "center", paddingVertical: spacing.sm }}>
-          <SpaceTile space={{ name: trimmed || "?", color }} size={56} />
-        </View>
-        <Field
-          label={SPACE_COPY.nameLabel}
-          placeholder={SPACE_COPY.namePlaceholder}
-          value={name}
-          onChangeText={setName}
-          maxLength={SPACE_NAME_MAX}
-          returnKeyType="done"
-          onSubmitEditing={() => void save()}
-          error={clash ? `You already have a space named “${trimmed}”.` : undefined}
-        />
-        <View>
-          <SectionHeader title="Colour" first />
-          <View accessibilityRole="radiogroup" style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.md }}>
-            {SPACE_COLORS.map((value) => {
-              const selected = value === color;
-              return (
-                <Tap
-                  key={value}
-                  label={COLOR_NAME[value]}
-                  selected={selected}
-                  feedback="scale"
-                  onPress={() => {
-                    haptics.select();
-                    setColor(value);
+    <Page>
+      <Stack.Screen options={{ title }} />
+      <View style={{ alignItems: "flex-start", marginBottom: 24 }}>
+        <SpaceTile space={{ name: trimmed || "?", color }} size={56} />
+      </View>
+      <Field
+        label={SPACE_COPY.nameLabel}
+        placeholder={SPACE_COPY.namePlaceholder}
+        value={name}
+        onChangeText={setName}
+        maxLength={SPACE_NAME_MAX}
+        returnKeyType="done"
+        onSubmitEditing={() => void save()}
+        error={clash ? `You already have a space named “${trimmed}”.` : undefined}
+      />
+      <Group title="Colour">
+        <View accessibilityRole="radiogroup" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          {SPACE_COLORS.map((value) => {
+            const selected = value === color;
+            return (
+              <Tap
+                key={value}
+                label={COLOR_NAME[value]}
+                selected={selected}
+                onPress={() => {
+                  haptics.select();
+                  setColor(value);
+                }}
+                style={{ alignItems: "center", justifyContent: "center", minWidth: 44, minHeight: 44 }}
+              >
+                <View
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: radius.full,
+                    backgroundColor: SPACE_SWATCHES[value].fill,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    borderWidth: 2,
+                    borderColor: selected ? colors.ink : "transparent",
                   }}
-                  style={{ alignItems: "center" }}
                 >
-                  <View
-                    style={{
-                      width: 36,
-                      height: 36,
-                      borderRadius: radius.full,
-                      backgroundColor: SPACE_SWATCHES[value].fill,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      borderWidth: 2,
-                      borderColor: selected ? colors.ink : "transparent",
-                    }}
-                  >
-                    {selected ? <Icon name="checkmark" size={16} color={SPACE_SWATCHES[value].fg} /> : null}
-                  </View>
-                </Tap>
-              );
-            })}
-          </View>
+                  {selected ? <Icon name="checkmark" size={16} color={SPACE_SWATCHES[value].fg} /> : null}
+                </View>
+              </Tap>
+            );
+          })}
         </View>
-        <ErrorBanner error={error} />
-        {existing?.is_default ? (
-          <T variant="footnote" tone="muted">
-            {`${SPACE_COPY.defaultBadge}. ${SPACE_COPY.defaultCantDelete}`}
-          </T>
-        ) : null}
-        {Platform.OS !== "ios" && (
-          <Button role="prominent" busy={busy} disabled={!ready} onPress={() => void save()}>
-            {commit}
-          </Button>
-        )}
-    </ScrollView>
-    </>
+      </Group>
+      <ErrorBanner error={error} />
+      {existing?.is_default ? (
+        <T variant="caption" tone="muted" style={{ marginBottom: 20 }}>
+          {`${SPACE_COPY.defaultBadge}. ${SPACE_COPY.defaultCantDelete}`}
+        </T>
+      ) : null}
+      <Button role="prominent" busy={busy} disabled={!ready} onPress={() => void save()}>
+        {commit}
+      </Button>
+    </Page>
   );
 }

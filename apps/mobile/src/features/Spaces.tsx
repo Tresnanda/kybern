@@ -60,8 +60,9 @@ export function useSpaceMenuItems(): MenuItem[] {
 }
 
 /**
- * A value that opens a menu, as a capsule: optional mark, the value, ⌄. The
- * space chip and the Notes/Tasks project filter share it.
+ * A value that opens a menu, drawn like the September Home's project switcher:
+ * optional mark, the value as a quiet caption, a small ⌄. No fill. The space
+ * chip and the Notes/Tasks project filter share it.
  */
 export function ValueCapsule({
   leading,
@@ -78,19 +79,16 @@ export function ValueCapsule({
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: space.sm,
-        minHeight: compact ? 32 : 36,
-        paddingStart: leading ? space.xs + 2 : space.md,
-        paddingEnd: space.md,
-        borderRadius: radius.full,
-        backgroundColor: colors.raised,
+        gap: 7,
+        minHeight: compact ? 36 : 44,
+        paddingHorizontal: space.xs,
       }}
     >
       {leading}
-      <T variant="subhead" numberOfLines={1} style={{ fontWeight: "600", flexShrink: 1 }}>
+      <T variant="caption" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
         {label}
       </T>
-      <Icon name="chevron.up.chevron.down" size={12} color={colors.muted} />
+      <Icon name="chevron.down" size={9} color={colors.muted} />
     </View>
   );
 }
@@ -110,7 +108,7 @@ export function SpaceSwitcher({ compact = false, always = false }: { compact?: b
       <ValueCapsule
         compact={compact}
         label={active.name}
-        leading={<SpaceTile space={active} size={compact ? 20 : 22} />}
+        leading={<SpaceTile space={active} size={compact ? 16 : 18} />}
       />
     </MenuButton>
   );

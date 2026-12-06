@@ -82,7 +82,7 @@ export function ScopeBar({
           label={label}
           leading={
             scope === "all" ? undefined : (
-              <View style={{ width: 20, alignItems: "center" }}>
+              <View style={{ width: 16, alignItems: "center" }}>
                 <ProjectDot projectId={scope === "global" ? null : scope} />
               </View>
             )
