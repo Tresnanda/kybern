@@ -6,6 +6,7 @@ import { noteMenuItems, attempt } from "../src/features/noteActions";
 import { ContextMenu } from "../src/ui/ActionMenu";
 import { ScopeBar } from "../src/features/ScopeBar";
 import { ChromeList, PageChrome } from "../src/ui/glass/PageChrome";
+import { previewWithoutTitle } from "../src/features/noteText";
 import { Toast } from "../src/ui/Toast";
 import { confirm } from "../src/ui/Alert";
 import {
@@ -122,7 +123,8 @@ function NoteRow({
   const { colors } = useTheme();
   const badge = checklistBadge(note);
   const deleted = !!note.deleted_at;
-  const preview = snippet ?? note.preview;
+  // The preview starts with the body's first heading; when that is the title, it isn't repeated.
+  const preview = snippet ?? previewWithoutTitle(note.preview ?? "", note.title);
   const when = deleted
     ? `${daysLeft(note.deleted_at!)}d left`
     : relativeTime(note.updated_at);
@@ -259,19 +261,21 @@ function Header({ row }: { row: Extract<Row, { kind: "header" }> }) {
     </View>
   );
   return (
-    <View style={[styles.spread, { marginTop: 24, marginBottom: 4, gap: 4 }]}>
+    // Top-aligned with 12 pt above the heading, so the 44 pt "+" centres on the
+    // heading's line, not on the heading and its subtitle together.
+    <View style={[styles.spread, { alignItems: "flex-start", marginTop: 24, marginBottom: 4, gap: 4 }]}>
       {row.onToggle ? (
         <Tap
           label={`${row.title}, ${row.open ? "expanded" : "collapsed"}`}
           expanded={row.open}
           static
           onPress={row.onToggle}
-          style={{ flex: 1, justifyContent: "center" }}
+          style={{ flex: 1, paddingVertical: 12 }}
         >
           {body}
         </Tap>
       ) : (
-        <View style={{ flex: 1, minHeight: 44, justifyContent: "center" }}>{body}</View>
+        <View style={{ flex: 1, paddingVertical: 12 }}>{body}</View>
       )}
       {row.onAdd ? (
         <IconButton name="plus" label={row.addLabel ?? "New note"} onPress={row.onAdd} />

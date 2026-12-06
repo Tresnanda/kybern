@@ -5,6 +5,7 @@ import { restoreNote } from "../state/notes";
 import { saveStatusText } from "../state/notesModel";
 import type { useNoteSession } from "../state/useNoteSession";
 import { Markdown } from "../ui/Markdown";
+import { bodyWithoutTitle } from "./noteText";
 import { ErrorBanner, T, Tap } from "../ui/primitives";
 import { useType, useTheme } from "../ui/theme";
 import { attempt } from "./noteActions";
@@ -254,7 +255,8 @@ export function NoteView({
               Loading note…
             </T>
           ) : s.body.trim() ? (
-            <Markdown text={s.body} />
+            // The title is already shown: a first heading repeating it is left out.
+            <Markdown text={bodyWithoutTitle(s.body, s.title)} />
           ) : (
             <T tone="muted">
               {s.deleted ? "This note is empty." : emptyText ?? "Nothing here yet. Tap Edit to start writing."}
