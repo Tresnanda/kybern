@@ -148,30 +148,6 @@ export const ToolWorkRow = memo(function ToolWorkRow({
   const { colors } = useTheme();
   const { activity, target, path } = workTarget(block.call, block.complete);
   const counts = block.complete && (activity.kind === "edit" || activity.kind === "write") ? toolLineCounts(block.call) : null;
-  const [input, setInput] = useState(false);
-  const [fetched, setFetched] = useState<{ output: JsonValue; stream: string } | null>(null);
-  const [loadError, setLoadError] = useState("");
-  const [asked, setAsked] = useState(false);
-  const deferred = block.complete && (block.outputOmitted || block.streamOmitted);
-  useEffect(() => {
-    if (!expanded || !deferred || fetched) return;
-    let alive = true;
-    rpc("threads.tool_output", { thread_id: threadId, tool_call_id: block.call.id, include_tool_stream: true })
-      .then((result) => {
-        if (alive) setFetched({ output: result.output, stream: result.stream ?? "" });
-      })
-      .catch((e) => {
-        if (alive) setLoadError(errorText(e, "load the output"));
-      });
-    return () => {
-      alive = false;
-    };
-  }, [expanded, deferred, fetched, threadId, block.call.id]);
-  const output = fetched ? printedText(fetched.output, fetched.stream) : printedText(block.output, block.stream);
-  // Screenshots and images the tool returned: inline in older threads, stored on the thread's machine since 0.24.
-  const images = expanded ? responseImages(fetched ? fetched.output : block.output).slice(0, 4) : [];
-  const command = activity.kind === "command" ? unwrapShellCommand(commandOf(block.call.input)) : "";
-  const diff = toolDiff(activity.kind, block.call.input, fetched ? fetched.output : block.output);
   const status = block.isError ? "failed" : block.complete ? "done" : "running";
   return (
     <View>
@@ -194,79 +170,120 @@ export const ToolWorkRow = memo(function ToolWorkRow({
         expanded={expanded}
         onPress={() => onToggle(!expanded)}
       />
-      {signIn && (
-        <View style={{ paddingStart: 24, paddingVertical: 4, alignItems: "flex-start" }}>
-          <Button
-            size="medium"
-            icon="key"
-            disabled={asked}
-            onPress={() => {
-              setAsked(true);
-              void sendFollowUp(threadId, signInRequestMessage(signIn))
-                .then(() => showToast(`Asked to sign in to ${signIn.service}`))
-                .catch((e) => {
-                  setAsked(false);
-                  showToast(errorText(e, "ask for sign-in"));
-                });
-            }}
-          >
-            {`Sign in to ${signIn.service}`}
-          </Button>
-        </View>
-      )}
-      {expanded && (
-        <Animated.View entering={FadeIn.duration(160)}>
-          {!!command && <Code text={command} language="Command" />}
-          {images.map((image) => (
-            <AuthedImage
-              key={image.source}
-              source={image.source.startsWith("data:") ? { uri: image.source } : agentImageSource(threadId, image.source)}
-              accessibilityLabel={image.label}
-              style={{ width: "100%", height: 200, borderRadius: 16, marginVertical: 6, backgroundColor: colors.raised }}
-              resizeMode="contain"
-            />
-          ))}
-          {diff ? (
-            (() => {
-              const shown = head(diff);
-              return (
-                <>
-                  <Code text={shown.text} diff language={counts ? `Changes +${counts.additions} −${counts.deletions}` : "Changes"} />
-                  <CutNote cut={shown.cut} where="end" />
-                </>
-              );
-            })()
-          ) : output.trim() ? (
-            (() => {
-              const shown = tail(output);
-              return (
-                <>
-                  <CutNote cut={shown.cut} where="start" />
-                  <Code text={shown.text} language={block.isError ? "Error" : "Output"} />
-                </>
-              );
-            })()
-          ) : (
-            <T variant="caption" tone="muted" style={{ paddingVertical: 4 }}>
-              {loadError || (deferred && !fetched ? "Loading output…" : block.complete ? "No output" : "Waiting for output…")}
-            </T>
-          )}
-          <Tap
-            label={input ? "Hide input" : "Show input"}
-            onPress={() => setInput(!input)}
-            expanded={input}
-            style={{ alignSelf: "flex-start", justifyContent: "center", minHeight: 44 }}
-          >
-            <T variant="caption" tone="accent">
-              {input ? "Hide input" : "Show input"}
-            </T>
-          </Tap>
-          {input && <Code text={JSON.stringify(block.call.input, null, 2)} language={block.call.name} />}
-        </Animated.View>
-      )}
+      {signIn && <SignInButton signIn={signIn} threadId={threadId} />}
+      {expanded && <ToolDetails block={block} threadId={threadId} />}
     </View>
   );
 });
+
+/** A signed-out CLI in a command's output: ask the agent to sign in. */
+export function SignInButton({ signIn, threadId, inset = 24 }: { signIn: LoginRecipe; threadId: string; inset?: number }) {
+  const [asked, setAsked] = useState(false);
+  return (
+    <View style={{ paddingStart: inset, paddingVertical: 4, alignItems: "flex-start" }}>
+      <Button
+        size="medium"
+        icon="key"
+        disabled={asked}
+        onPress={() => {
+          setAsked(true);
+          void sendFollowUp(threadId, signInRequestMessage(signIn))
+            .then(() => showToast(`Asked to sign in to ${signIn.service}`))
+            .catch((e) => {
+              setAsked(false);
+              showToast(errorText(e, "ask for sign-in"));
+            });
+        }}
+      >
+        {`Sign in to ${signIn.service}`}
+      </Button>
+    </View>
+  );
+}
+
+/**
+ * What an opened call did: the command and its output, or the edit as a diff, and
+ * the raw input one more tap away. Mounted only while open; a stored output loads
+ * from the thread's machine on first open.
+ */
+export function ToolDetails({ block, threadId }: { block: ToolBlock; threadId: string }) {
+  const { colors } = useTheme();
+  const activity = toolLine(block.call, block.complete);
+  const counts = block.complete && (activity.kind === "edit" || activity.kind === "write") ? toolLineCounts(block.call) : null;
+  const [input, setInput] = useState(false);
+  const [fetched, setFetched] = useState<{ output: JsonValue; stream: string } | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const deferred = block.complete && (block.outputOmitted || block.streamOmitted);
+  useEffect(() => {
+    if (!deferred || fetched) return;
+    let alive = true;
+    rpc("threads.tool_output", { thread_id: threadId, tool_call_id: block.call.id, include_tool_stream: true })
+      .then((result) => {
+        if (alive) setFetched({ output: result.output, stream: result.stream ?? "" });
+      })
+      .catch((e) => {
+        if (alive) setLoadError(errorText(e, "load the output"));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [deferred, fetched, threadId, block.call.id]);
+  const output = fetched ? printedText(fetched.output, fetched.stream) : printedText(block.output, block.stream);
+  // Screenshots and images the tool returned: inline in older threads, stored on the thread's machine since 0.24.
+  const images = responseImages(fetched ? fetched.output : block.output).slice(0, 4);
+  const command = activity.kind === "command" ? unwrapShellCommand(commandOf(block.call.input)) : "";
+  const diff = toolDiff(activity.kind, block.call.input, fetched ? fetched.output : block.output);
+  return (
+    <Animated.View entering={FadeIn.duration(160)}>
+      {!!command && <Code text={command} language="Command" />}
+      {images.map((image) => (
+        <AuthedImage
+          key={image.source}
+          source={image.source.startsWith("data:") ? { uri: image.source } : agentImageSource(threadId, image.source)}
+          accessibilityLabel={image.label}
+          style={{ width: "100%", height: 200, borderRadius: 16, marginVertical: 6, backgroundColor: colors.raised }}
+          resizeMode="contain"
+        />
+      ))}
+      {diff ? (
+        (() => {
+          const shown = head(diff);
+          return (
+            <>
+              <Code text={shown.text} diff language={counts ? `Changes +${counts.additions} −${counts.deletions}` : "Changes"} />
+              <CutNote cut={shown.cut} where="end" />
+            </>
+          );
+        })()
+      ) : output.trim() ? (
+        (() => {
+          const shown = tail(output);
+          return (
+            <>
+              <CutNote cut={shown.cut} where="start" />
+              <Code text={shown.text} language={block.isError ? "Error" : "Output"} />
+            </>
+          );
+        })()
+      ) : (
+        <T variant="caption" tone="muted" style={{ paddingVertical: 4 }}>
+          {loadError || (deferred && !fetched ? "Loading output…" : block.complete ? "No output" : "Waiting for output…")}
+        </T>
+      )}
+      <Tap
+        label={input ? "Hide input" : "Show input"}
+        onPress={() => setInput(!input)}
+        expanded={input}
+        style={{ alignSelf: "flex-start", justifyContent: "center", minHeight: 44 }}
+      >
+        <T variant="caption" tone="accent">
+          {input ? "Hide input" : "Show input"}
+        </T>
+      </Tap>
+      {input && <Code text={JSON.stringify(block.call.input, null, 2)} language={block.call.name} />}
+    </Animated.View>
+  );
+}
 
 /** An agent task opens its own thread when the app has it; anything else opens its activity. */
 function openTask(task: RuntimeTask) {

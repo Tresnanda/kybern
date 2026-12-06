@@ -63,6 +63,7 @@ import { waitingLabel } from "../../../../packages/kybern-client/src/pendingSend
 import { moveBanner } from "../../../../packages/kybern-client/src/continueOn";
 import { newThreadId } from "../../src/state/ids";
 import { createTurnRows, type TurnRow } from "../../src/state/turnRows";
+import { createWorkTree, type ThreadRow } from "../../src/features/workTreeModel";
 import type { ContentPart, Thread, UserMessage } from "../../src/state/protocol";
 import { isInlinePart } from "../../src/state/inlineMessage";
 import {
@@ -81,9 +82,9 @@ import { createOutgoingProjection, type OutgoingSend } from "../../src/state/sen
 const followOptions = { animated: false };
 const anchorOptions = { data: true, size: true };
 const viewabilityConfig = { id: "transcript", itemVisiblePercentThreshold: 1 };
-const rowKey = (row: TurnRow) => row.key;
-const rowType = (row: TurnRow) =>
-  row.kind === "block" ? row.block.kind : row.kind;
+const rowKey = (row: ThreadRow) => row.key;
+const rowType = (row: ThreadRow) =>
+  row.kind === "block" ? row.block.kind : row.kind === "member" ? `member:${row.block.kind}` : row.kind;
 
 const messageText = (message: UserMessage) =>
   message.parts.filter((part) => part.type === "text" || isInlinePart(part)).map((part) => (part.type === "text" ? part.text : partToken(part) ?? "")).join("");
@@ -298,7 +299,9 @@ export default function ThreadScreen() {
     () => projectOutgoing(baseRows, outgoing),
     [projectOutgoing, baseRows, outgoing],
   );
-  const rows = outgoingRows.rows;
+  // The folded work as the desktop's tree: "Worked for", runs, steps (`workTreeModel.ts`).
+  const workTree = useMemo(() => createWorkTree(), [id]);
+  const rows = useMemo(() => workTree(outgoingRows.rows, expandedTurns), [workTree, outgoingRows.rows, expandedTurns]);
   useEffect(() => {
     if (outgoing && outgoingRows.received) sendMotion.received(outgoing.id);
   }, [outgoing?.id, outgoingRows.received, sendMotion.received]);
@@ -363,7 +366,7 @@ export default function ThreadScreen() {
     );
   }, [id]);
   const renderItem = useCallback(
-    ({ item }: { item: TurnRow }) => (
+    ({ item }: { item: ThreadRow }) => (
       <TranscriptRow
         row={item}
         threadId={id}
