@@ -120,12 +120,15 @@ export function GlassMenuButton({
   label,
   icon = "ellipsis",
   disabled,
+  onOpen,
 }: {
   items: readonly MenuItem[];
   title?: string;
   label: string;
   icon?: IconName;
   disabled?: boolean;
+  /** Called as the menu opens (refresh what its items show). */
+  onOpen?: () => void;
 }) {
   const anchor = useRef<View>(null);
   const menu = useMenuSurface();
@@ -139,11 +142,12 @@ export function GlassMenuButton({
           label={label}
           disabled={disabled}
           expanded={menu.active}
-          onPress={() =>
+          onPress={() => {
+            onOpen?.();
             measureTrigger(anchor.current, (origin) =>
               menu.show({ items, title, origin, sourceIcon: icon }),
-            )
-          }
+            );
+          }}
         />
       </View>
       {menu.element}

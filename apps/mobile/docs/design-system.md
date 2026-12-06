@@ -270,7 +270,7 @@ content that scrolls underneath. Screens never style glass themselves.
 | `GlassSurface` | The material. iOS 26: native Liquid Glass (`expo-glass-effect`); older iOS: chrome blur + tint; Android: opaque `surface` + soft shadow. Reduce Transparency / Increase Contrast: solid with a 1 pt `line` edge. `clip` for cards with content. |
 | `GlassGroup` | Sibling surfaces that merge and split as they move (iOS 26). |
 | `GlassCircleButton` | 44 pt icon circle, label required. `glass` (floating), `well` (inside a glass card), `prominent` (Send), `negative` (Stop). |
-| `GlassButtonGroup` | Several icon buttons on one capsule, 44 pt targets side by side (Home's Tasks · Notes · Settings; the thread's Files · Terminal · Agents at `height={40}`, Agents with a `badge` count). Never a row of separate circles. |
+| `GlassButtonGroup` | Several icon buttons on one capsule, 44 pt targets side by side (Home's Tasks · Notes · Settings; the thread's Files · Terminal · Agents at `height={40}`, Agents with its harness logos as `content` in place of an icon). Never a row of separate circles. |
 | `GlassPill` | Title pill, chips; `well` inside a glass card (the model pill). `DonePill` closes sheets: text only inside a native iOS 26 header, its own pill with `own` (PageChrome's Edit / Save / Cancel). |
 | `FloatingHeader` | Left / centre / right slots over content, safe-area aware, with its top edge; reports its height. |
 | `ProgressiveEdge` | Where content meets chrome: fully opaque page colour over `solid` points at the screen edge, then an ease-out ramp to clear, with a progressive blur under the ramp on iOS (`blur={false}` behind a glass card; never on Android). |

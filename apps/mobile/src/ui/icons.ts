@@ -1,4 +1,5 @@
 import type { IconSvgElement } from "@hugeicons/react-native";
+import AiBrain01Icon from "@hugeicons/core-free-icons/AiBrain01Icon";
 import Alert02Icon from "@hugeicons/core-free-icons/Alert02Icon";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import ArchiveIcon from "@hugeicons/core-free-icons/ArchiveIcon";
@@ -266,6 +267,8 @@ export const androidIcons = {
   "arrow.counterclockwise": RotateLeft01Icon,
   shield: Shield01Icon,
   creditcard: CreditCardIcon,
+  // An agent, where no harness logo applies (SF Symbols has no robot; both draw a head with a mind).
+  "brain.head.profile": AiBrain01Icon,
 } as const satisfies Record<string, IconSvgElement>;
 
 export type IconName = keyof typeof androidIcons;

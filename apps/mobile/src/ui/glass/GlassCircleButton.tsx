@@ -9,7 +9,7 @@
 //
 // Press feedback: Liquid Glass answers the finger natively (`interactive`);
 // every other variant and fallback scales to 0.96 in 120 ms (Tap).
-import type { Ref } from "react";
+import type { ReactNode, Ref } from "react";
 import { View } from "react-native";
 import { Icon, T, Tap, type IconName } from "../primitives";
 import { useTheme } from "../theme";
@@ -127,11 +127,25 @@ export function GlassCircleButton({
  * the capsule (the targets stay 44 through `hitSlop`); an item's `badge` is a
  * quiet accent count after its glyph.
  */
+/**
+ * One button of a GlassButtonGroup: an icon (`name`, with an optional `badge`),
+ * or your own `content` (a stack of harness logos) in its place. `padding` pads
+ * a wide content's sides; an icon button stays a 44 pt square.
+ */
+export type GlassGroupItem = {
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  badge?: number;
+  iconSize?: number;
+  padding?: number;
+} & ({ name: IconName; content?: undefined } | { content: ReactNode; name?: IconName });
+
 export function GlassButtonGroup({
   items,
   height = 44,
 }: {
-  items: readonly { name: IconName; label: string; onPress: () => void; disabled?: boolean; badge?: number; iconSize?: number }[];
+  items: readonly GlassGroupItem[];
   height?: number;
 }) {
   const { colors } = useTheme();
@@ -146,11 +160,16 @@ export function GlassButtonGroup({
           disabled={item.disabled}
           dimWhenDisabled={false}
           hitSlop={slop}
-          style={{ minWidth: 44, height, paddingHorizontal: item.badge ? 10 : 0, flexDirection: "row", gap: 5, alignItems: "center", justifyContent: "center" }}
+          style={{ minWidth: 44, height, paddingHorizontal: item.padding ?? (item.badge ? 10 : 0), flexDirection: "row", gap: item.content != null ? 4 : 5, alignItems: "center", justifyContent: "center" }}
         >
-          <View style={{ opacity: item.disabled ? 0.38 : 1 }}>
-            <Icon name={item.name} size={item.iconSize ?? 20} color={colors.ink} />
-          </View>
+          {/* Content sits in the button itself, so a badge it positions absolutely anchors to the button. */}
+          {item.content != null ? (
+            item.content
+          ) : (
+            <View style={{ opacity: item.disabled ? 0.38 : 1 }}>
+              <Icon name={item.name!} size={item.iconSize ?? 20} color={colors.ink} />
+            </View>
+          )}
           {item.badge ? (
             <T variant="caption" tone="accent" style={{ fontVariant: ["tabular-nums"] }}>
               {item.badge}

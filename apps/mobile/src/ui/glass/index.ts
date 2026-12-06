@@ -10,7 +10,7 @@
 // PageChrome (page and sheet headers, GlassMenuButton) is imported from
 // `./PageChrome` directly: it uses the menu kit, which uses this index.
 export { GlassSurface, GlassGroup, GlassFill, type GlassLift } from "./GlassSurface";
-export { GlassCircleButton, GlassButtonGroup, type GlassCircleVariant } from "./GlassCircleButton";
+export { GlassCircleButton, GlassButtonGroup, type GlassCircleVariant, type GlassGroupItem } from "./GlassCircleButton";
 export { GlassPill, DonePill } from "./GlassPill";
 export { FloatingHeader, HEADER_EDGE_SPILL, HEADER_ROW } from "./FloatingHeader";
 export { ProgressiveEdge } from "./ProgressiveEdge";

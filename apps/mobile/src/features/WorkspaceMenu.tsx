@@ -15,10 +15,10 @@ import type { GitStatus, ProviderKind, Thread } from "../state/protocol";
 import { refresh, rpc, threadMachine, useThreadConnection } from "../state/runtime";
 import { Alert, confirm } from "../ui/Alert";
 import { failedToast } from "../ui/failedToast";
-import { GlassCircleButton, GlassPill, GlassSurface, glassEntering, glassExiting, useGlass } from "../ui/glass";
+import { GlassButtonGroup, GlassCircleButton, GlassPill, glassEntering, glassExiting, useGlass } from "../ui/glass";
 import { GlassMenuButton } from "../ui/glass/PageChrome";
 import type { MenuItem } from "../ui/menuModel";
-import { Icon, T, Tap } from "../ui/primitives";
+import { Icon, T } from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
 import { useTheme } from "../ui/theme";
 import { showToast } from "../ui/Toast";
@@ -306,8 +306,6 @@ export function WorkspacePill({
       : router.push({ pathname: "/workspace", params: { threadId, tab } });
   const openAgentsPane = () => (regular ? openInspector("tasks") : openAgents(threadId, "agents"));
   const height = CAPSULE;
-  const slop = { top: (44 - height) / 2, bottom: (44 - height) / 2 };
-  const target = { minWidth: 44, height, alignItems: "center", justifyContent: "center" } as const;
   return (
     // A plain row, not a GlassGroup: the workspace capsule and "Latest" are
     // separate surfaces that must never merge at rest.
@@ -325,48 +323,47 @@ export function WorkspacePill({
       }}
     >
       {showPills && (
-        // The kit's GlassButtonGroup at the same size; its items take only icons, and
-        // the Agents button draws logos (see the lane report: a `content` slot for it).
-        <GlassSurface lift="small" style={{ height, borderRadius: height / 2, flexDirection: "row", alignItems: "center", paddingHorizontal: 2 }}>
-          <Tap label="Open files" onPress={() => openPane("Files")} hitSlop={slop} style={target}>
-            <Icon name="folder" size={17} color={colors.ink} />
-          </Tap>
-          <Tap label="Open terminal" onPress={() => openPane("Terminal")} hitSlop={slop} style={target}>
-            <Icon name="terminal" size={17} color={colors.ink} />
-          </Tap>
-          <Tap
-            label={agents.label}
-            onPress={openAgentsPane}
-            hitSlop={slop}
-            style={[target, { paddingHorizontal: agents.marks.length > 1 || agents.more ? 10 : 0, flexDirection: "row", gap: 4 }]}
-          >
-            <View>
-              {agents.marks.length ? <HarnessStack marks={agents.marks} /> : <Icon name="person.2" size={17} color={colors.ink} />}
-              {agents.running && (
-                <View
-                  pointerEvents="none"
-                  style={{
-                    position: "absolute",
-                    end: -3,
-                    bottom: -2,
-                    width: 8,
-                    height: 8,
-                    borderRadius: 4,
-                    backgroundColor: colors.accent,
-                    borderWidth: 1.5,
-                    borderColor: capsule,
-                  }}
-                />
-              )}
-            </View>
-            {agents.more > 0 && (
-              <T variant="caption" tone="secondary" style={{ fontVariant: ["tabular-nums"] }}>
-                {`+${agents.more}`}
-              </T>
-            )}
-            <WaitingBadge count={waiting} />
-          </Tap>
-        </GlassSurface>
+        <GlassButtonGroup
+          height={height}
+          items={[
+            { name: "folder", iconSize: 17, label: "Open files", onPress: () => openPane("Files") },
+            { name: "terminal", iconSize: 17, label: "Open terminal", onPress: () => openPane("Terminal") },
+            {
+              label: agents.label,
+              onPress: openAgentsPane,
+              padding: agents.marks.length > 1 || agents.more ? 10 : 0,
+              content: (
+                <>
+                  <View>
+                    {agents.marks.length ? <HarnessStack marks={agents.marks} /> : <Icon name="person.2" size={17} color={colors.ink} />}
+                    {agents.running && (
+                      <View
+                        pointerEvents="none"
+                        style={{
+                          position: "absolute",
+                          end: -3,
+                          bottom: -2,
+                          width: 8,
+                          height: 8,
+                          borderRadius: 4,
+                          backgroundColor: colors.accent,
+                          borderWidth: 1.5,
+                          borderColor: capsule,
+                        }}
+                      />
+                    )}
+                  </View>
+                  {agents.more > 0 && (
+                    <T variant="caption" tone="secondary" style={{ fontVariant: ["tabular-nums"] }}>
+                      {`+${agents.more}`}
+                    </T>
+                  )}
+                  <WaitingBadge count={waiting} />
+                </>
+              ),
+            },
+          ]}
+        />
       )}
       <View style={{ flex: 1 }} />
       {onJumpToLatest && (
