@@ -10,15 +10,18 @@ import { providerDisplayName } from "../../../../packages/kybern-client/src/type
 
 export const MAX_PILL_MARKS = 3;
 
-/** A delegated agent or subagent, as far as the pill cares. */
-export type PillChild = { kind: string | null | undefined; running: boolean };
+/** Where a child stands, as far as the pill cares: at work, waiting on the reader (needs you), or finished. */
+export type PillPhase = "working" | "waiting" | "finished";
+
+/** A delegated agent or subagent. */
+export type PillChild = { kind: string | null | undefined; phase: PillPhase };
 
 export type AgentsPill = {
-  /** Logos front to back; `null` is the generic agent mark. Empty: the plain agents icon. */
+  /** Logos of the active agents, front to back; `null` is the generic agent mark. Empty: the plain agents icon. */
   marks: (string | null)[];
-  /** Distinct harnesses beyond `marks`. */
+  /** Distinct active harnesses beyond `marks`. */
   more: number;
-  /** Something is working: a child agent or a background process. */
+  /** Something is working right now: a child agent or a background process. The running dot. */
   running: boolean;
   /** The button's accessible name. */
   label: string;
@@ -37,6 +40,13 @@ export function pillHarnesses(kinds: readonly (string | null | undefined)[], has
 const names = (items: readonly string[]) =>
   items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 
+/**
+ * Logos show only for agents still active (working or needing you). When every
+ * agent has finished the pill is the plain agents icon again: the finished ones
+ * live in the Agents sheet's Finished group, not on the capsule. The running dot
+ * shows only while something works; an agent waiting on the reader is not
+ * running (the held-message badge and the sheet's "Needs you" say that).
+ */
 export function agentsPill({
   children,
   activeTasks,
@@ -50,19 +60,22 @@ export function agentsPill({
   waiting: number;
   hasMark: (kind: string) => boolean;
 }): AgentsPill {
-  const all = pillHarnesses(children.map((child) => child.kind), hasMark);
+  const active = children.filter((child) => child.phase !== "finished");
+  const all = pillHarnesses(active.map((child) => child.kind), hasMark);
   const marks = all.slice(0, MAX_PILL_MARKS);
-  const runningChildren = children.filter((child) => child.running).length;
-  const running = runningChildren > 0 || activeTasks > 0;
-  const harnesses = pillHarnesses(children.map((child) => child.kind), () => true).map((kind) => (kind ? providerDisplayName(kind) : "other agents"));
+  const working = active.filter((child) => child.phase === "working").length;
+  const needsYou = active.length - working;
+  const finished = children.length - active.length;
+  const harnesses = pillHarnesses(active.map((child) => child.kind), () => true).map((kind) => (kind ? providerDisplayName(kind) : "other agents"));
   const parts = [
-    children.length
-      ? `${children.length} ${children.length === 1 ? "agent" : "agents"}, ${names(harnesses)}`
-      : "No agents yet",
-    runningChildren ? `${runningChildren} working` : activeTasks ? `${activeTasks} ${activeTasks === 1 ? "process" : "processes"} running` : "",
+    active.length ? `${active.length} active ${active.length === 1 ? "agent" : "agents"}, ${names(harnesses)}` : children.length ? "" : "No agents yet",
+    working ? `${working} working` : "",
+    needsYou ? `${needsYou} ${needsYou === 1 ? "needs" : "need"} you` : "",
+    activeTasks ? `${activeTasks} ${activeTasks === 1 ? "process" : "processes"} running` : "",
+    finished ? `${finished} finished` : "",
     waiting ? `${waiting} ${waiting === 1 ? "message" : "messages"} waiting for you` : "",
   ].filter(Boolean);
-  return { marks, more: all.length - marks.length, running, label: `Open agents. ${parts.join(". ")}` };
+  return { marks, more: all.length - marks.length, running: working > 0 || activeTasks > 0, label: `Open agents. ${parts.join(". ")}` };
 }
 
 /** The stack's geometry: 20 pt plates overlapping by 40 % (8 pt), each ringed in the capsule's colour. */
