@@ -3,6 +3,7 @@
 #
 # Usage: scripts/release.sh <version>        e.g. scripts/release.sh 0.2.0
 #        scripts/release.sh <version> --no-push   stop after the local commit and tag
+#        scripts/release.sh <version> --no-wait   push the tag right after main
 #        scripts/release.sh <version> --allow-unshipped   a stable version main has not shipped on Dev
 #
 # Two update tracks (RELEASING.md): a dev release `X.Y.Z-dev.N` goes to Dev
@@ -10,10 +11,12 @@
 # promotes what already shipped on Dev, so main must match the newest dev tag
 # apart from version lines and CHANGELOG.md.
 #
-# Pushing the tag starts .github/workflows/release.yml: dist builds kybernd and
-# kybern once for every target, desktop.yml bundles those binaries into
-# Kybern GPUIX and writes latest.json, and dist creates the GitHub Release with
-# all of it. See RELEASING.md.
+# It pushes the version bump to main first and waits for that commit's Dist
+# prebuild (dist-cache.yml builds kybernd and kybern for every target) and CI.
+# Pushing the tag then starts .github/workflows/release.yml, which publishes
+# those prebuilt archives instead of compiling them, desktop.yml bundles them
+# into Kybern GPUIX and writes latest.json, and dist creates the GitHub Release
+# with all of it within about ten minutes. See RELEASING.md.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -21,10 +24,12 @@ cd "$ROOT"
 
 VERSION="${1:-}"
 PUSH=1
+WAIT=1
 ALLOW_UNSHIPPED=0
 for arg in "${@:2}"; do
   case "$arg" in
     --no-push) PUSH=0 ;;
+    --no-wait) WAIT=0 ;;
     --allow-unshipped) ALLOW_UNSHIPPED=1 ;;
     *) echo "unknown option $arg" >&2; exit 2 ;;
   esac
@@ -92,9 +97,35 @@ git commit -q -m "release: $TAG"
 git tag -a "$TAG" -m "kybern $TAG"
 echo "==> committed and tagged $TAG"
 
+# Waits for main's run of a workflow on a commit; 0 when it succeeded.
+wait_for_run() {
+  local workflow="$1" sha="$2" deadline=$((SECONDS + 45 * 60)) line=""
+  while (( SECONDS < deadline )); do
+    line="$(gh run list --workflow "$workflow" --branch main --commit "$sha" --limit 1 \
+      --json status,conclusion,url --jq '.[0] | "\(.status) \(.conclusion) \(.url)"' 2>/dev/null || true)"
+    if [[ "$line" == completed\ success\ * ]]; then echo "    $workflow passed: ${line##* }"; return 0; fi
+    if [[ "$line" == completed\ * ]]; then echo "    $workflow ended ${line#completed }" >&2; return 1; fi
+    sleep 20
+  done
+  echo "    no finished $workflow run for $sha after 45 minutes" >&2
+  return 1
+}
+
 if [[ "$PUSH" == "1" ]]; then
-  git push origin main "$TAG"
+  git push origin main
+  if [[ "$WAIT" == "1" ]] && command -v gh >/dev/null; then
+    SHA="$(git rev-parse HEAD)"
+    echo "==> waiting for main's Dist prebuild and CI on ${SHA:0:12} before pushing $TAG"
+    if ! wait_for_run dist-cache.yml "$SHA"; then
+      echo "==> no prebuilt archives: the release builds them itself (slower, same result)" >&2
+    fi
+    if ! wait_for_run ci.yml "$SHA"; then
+      echo "CI did not pass on $SHA, so the release gate would refuse $TAG; fix main, then: git push origin $TAG" >&2
+      exit 1
+    fi
+  fi
+  git push origin "$TAG"
   echo "==> pushed; follow the release at https://github.com/Tresnanda/kybern/actions"
 else
-  echo "==> not pushed; run: git push origin main $TAG"
+  echo "==> not pushed; run: git push origin main, wait for its Dist prebuild and CI, then: git push origin $TAG"
 fi

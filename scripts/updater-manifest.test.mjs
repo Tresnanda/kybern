@@ -112,3 +112,21 @@ test('a stable release writes latest.json only', () => {
   assert.ok(files.includes('latest.json'))
   assert.ok(!files.includes('latest-dev.json'))
 })
+
+test('a late beta joins the published manifest: the macOS entries, notes and date stay', () => {
+  // desktop-beta-release.yml merges the Windows and Linux bundles into the release's latest.json.
+  const dist = mkdtempSync(join(tmpdir(), 'kybern-manifest-merge-'))
+  const published = { version, notes: 'Notes', pub_date: '2026-12-06T00:00:00.000Z', platforms: { 'darwin-aarch64-gpuix': { signature: 'mac', url: 'u' } } }
+  writeFileSync(join(dist, 'published.json'), JSON.stringify(published))
+  const win = `kybern-gpuix_${version}_x64-setup.exe`
+  writeFileSync(join(dist, win), 'x')
+  writeFileSync(join(dist, `${win}.sig`), 'win-sig\n')
+  const run = (file = 'published.json') => execFileSync('node', [join(root, 'scripts/updater-manifest.mjs'), '--dist', dist, '--tag', `v${version}`, '--repo', 'o/r', '--merge', join(dist, file)], { stdio: 'pipe' })
+  run()
+  const merged = JSON.parse(readFileSync(join(dist, readdirSync(dist).find(name => /^latest(-dev)?\.json$/.test(name))), 'utf8'))
+  assert.deepEqual({ ...merged, platforms: undefined }, { ...published, platforms: undefined })
+  assert.deepEqual(Object.keys(merged.platforms), ['darwin-aarch64-gpuix', 'windows-x86_64-gpuix'])
+  // Never into another version's manifest.
+  writeFileSync(join(dist, 'old.json'), JSON.stringify({ ...published, version: '0.0.1' }))
+  assert.throws(() => run('old.json'))
+})

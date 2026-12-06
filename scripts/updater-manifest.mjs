@@ -7,7 +7,12 @@
 // the rolling `dev-feed` release that Dev installs read (`devEndpoints`).
 //
 // Usage: node scripts/updater-manifest.mjs [--tag vX.Y.Z] [--repo owner/name]
-//        [--notes-file path/to/release-notes.md] [--dist dir]
+//        [--notes-file path/to/release-notes.md] [--dist dir] [--merge published.json]
+//
+// --merge adds the entries of the assets in --dist to a manifest the release
+// already published (its notes and date stay): the Windows and Linux betas
+// (.github/workflows/desktop-beta-release.yml) join latest.json after the
+// release went out with the macOS entries.
 //
 // scripts/bundle-gpuix.sh's kybern-gpuix_<version>_<arch>.app.tar.gz and its
 // .sig (arch aarch64 or x86_64) become a `darwin-<arch>-gpuix` entry (the
@@ -57,6 +62,12 @@ for (const [platform, gpuixAsset] of gpuixAssets) {
   }
 }
 
+const published = args.merge ? JSON.parse(readFileSync(args.merge, "utf8")) : undefined
+if (published && published.version !== version) {
+  console.error(`${args.merge} is the manifest of ${published.version}, not ${version}`)
+  process.exit(1)
+}
+
 if (Object.keys(platforms).length === 0) {
   console.error(`no signed kybern-gpuix_${version}_* assets in ${dist}; run the scripts/bundle-gpuix*.sh scripts first`)
   process.exit(1)
@@ -64,11 +75,13 @@ if (Object.keys(platforms).length === 0) {
 
 // A prerelease must never be served as the stable feed, even by a release whose assets someone renamed.
 const feed = /^\d+\.\d+\.\d+-/.test(version) ? "latest-dev.json" : "latest.json"
-const manifest = {
-  version,
-  notes: releaseNotes || `Release notes: https://github.com/${repo}/releases/tag/${tag}`,
-  pub_date: new Date().toISOString(),
-  platforms,
-}
+const manifest = published
+  ? { ...published, platforms: { ...published.platforms, ...platforms } }
+  : {
+      version,
+      notes: releaseNotes || `Release notes: https://github.com/${repo}/releases/tag/${tag}`,
+      pub_date: new Date().toISOString(),
+      platforms,
+    }
 writeFileSync(join(dist, feed), `${JSON.stringify(manifest, null, 2)}\n`)
-console.log(`wrote dist/${feed} for ${version}: ${Object.keys(platforms).join(", ")}`)
+console.log(`wrote dist/${feed} for ${version}: ${Object.keys(manifest.platforms).join(", ")}`)

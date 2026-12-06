@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { assessCI, isDevTag, qualifies, requiredJobs, verifyJobs } from './check-release-ci.mjs'
+import { normalizeLock, normalizeManifest, rejectReason, targetJobDone, trustedRuns } from './dist-prebuilt.mjs'
 const sha = 'a'.repeat(40)
 const run = { id: 1, head_sha: sha, head_branch: 'main', event: 'push', run_number: 1, run_attempt: 1, status: 'completed', conclusion: 'success' }
 test('only an exact main push, manual or nightly run qualifies', () => {
@@ -64,22 +65,48 @@ test('generated release host blocks a failed or cancelled gate', async () => {
   for (const result of ['failure', 'cancelled']) assert.equal(allowed('custom-release-ci', result), false)
 })
 
-test('desktop bundles start with the plan and wait for their own archive, and host waits for every build, them and the gate', async () => {
+test('archives come from dist-archives.yml, Mac bundles start once they exist, and host waits for every archive, them and the gate', async () => {
   const { workflow, host, allowed } = await releaseJobs()
-  const desktop = workflow.split('\n  custom-desktop:\n')[1].split('\n  # Determines if we should publish')[0]
-  const needs = desktop.match(/    needs:\n((?:      - [\w-]+\n)+)/)[1].split('\n').map(line => line.replace('      - ', '')).filter(Boolean)
-  // Each bundle sets up during the builds and waits for its own archive; the gate waits for CI.
-  assert.deepEqual(needs, ['plan'])
-  // …and runs exactly when the archives are built, so a pull request's plan-only run starts no bundle.
-  const buildIf = workflow.split('\n  build-local-artifacts:\n')[1].match(/^    if: (.*)$/m)[1]
-  assert.equal(desktop.match(/^    if: (.*)$/m)?.[1], buildIf)
+  const job = name => workflow.split(`\n  ${name}:\n`)[1].split(/\n\n  [\w#]/)[0]
+  const needs = text => text.match(/    needs:\n((?:      - [\w-]+\n)+)/)[1].split('\n').map(line => line.replace('      - ', '')).filter(Boolean)
+  // dist's own build job is off; the custom local-artifacts job restores main's prebuild or builds.
+  assert.doesNotMatch(workflow, /\n  build-local-artifacts:\n/)
+  assert.match(job('custom-dist-archives'), /uses: \.\/\.github\/workflows\/dist-archives\.yml/)
+  assert.match(job('custom-dist-archives'), /"actions": "read"/)
+  // The Mac bundles hold no runner while archives build, and do not wait for the gate.
+  const desktop = job('custom-desktop')
+  assert.deepEqual(needs(desktop), ['plan', 'custom-dist-archives'])
   assert.match(desktop, /uses: \.\/\.github\/workflows\/desktop\.yml/)
   assert.match(desktop, /"actions": "read"/)
-  assert.match(host, /needs:[\s\S]*- build-local-artifacts[\s\S]*- custom-release-ci[\s\S]*- custom-desktop/)
-  for (const result of ['failure', 'cancelled']) assert.equal(allowed('build-local-artifacts', result), false)
+  assert.match(host, /needs:[\s\S]*- custom-dist-archives[\s\S]*- custom-release-ci[\s\S]*- custom-desktop/)
+  for (const result of ['failure', 'cancelled']) {
+    assert.equal(allowed('custom-dist-archives', result), false)
+    assert.equal(allowed('custom-desktop', result), false)
+  }
   const bundles = (await import('node:fs')).readFileSync(new URL('../.github/workflows/desktop.yml', import.meta.url), 'utf8')
-  assert.equal(bundles.match(/run: node scripts\/wait-artifact\.mjs --target /g).length, 3)
-  for (const result of ['failure', 'cancelled']) assert.equal(allowed('custom-desktop', result), false)
+  const gpuix = bundles.split('\n  gpuix:\n')[1].split('\n  betas:')[0]
+  assert.match(gpuix, /\n    needs: binaries\n    if: \$\{\{ !cancelled\(\) && !failure\(\) \}\}\n/)
+  assert.doesNotMatch(bundles.replace(/#.*$/gm, ''), /wait-artifact/)
+})
+
+test('the prebuild on main and the release run the same archive job, and only main\'s prebuild can ship', async () => {
+  const { readFileSync } = await import('node:fs')
+  const read = file => readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), 'utf8')
+  const prebuild = read('dist-cache.yml')
+  assert.match(prebuild, /\n  push:\n    branches: \[main\]\n(?!    paths)/)
+  assert.match(prebuild, /uses: \.\/\.github\/workflows\/dist-archives\.yml\n    with:\n      plan: .*\n      prebuild: true\n/)
+  // Every commit keeps its own prebuild: a later push never cancels one.
+  assert.match(prebuild, /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/)
+  const archives = read('dist-archives.yml')
+  assert.match(archives, /dist build --tag=\$\{\{ fromJson\(inputs\.plan\)\.announcement_tag \}\} --print=linkage --output-format=json \$\{\{ matrix\.dist_args \}\}/)
+  assert.match(archives, /retention-days: 14\n/)
+  assert.match(archives, /dist-binaries\.mjs --target "\$ARCHIVE_TARGET" --from target\/distrib --out "\$RUNNER_TEMP\/kybern-version-check" --version "\$ARCHIVE_VERSION"/)
+  assert.doesNotMatch(archives.replace(/#.*$/gm, ''), /^\s+(CARGO|RUST|CC|CXX)\w*:/m)
+  // Only the prebuild saves the dependency cache, and never from a pull request.
+  assert.match(archives, /- name: Save the dependency cache\n\s+if: \$\{\{ inputs\.prebuild && github\.event_name != 'pull_request'/)
+  // The release's archive artifacts carry no prebuilt.json, which host would publish.
+  const upload = archives.split('- name: Upload artifacts')[1].split('- name:')[0]
+  assert.doesNotMatch(upload, /prebuilt\.json/)
 })
 
 test('every required job is a job of ci.yml, with manual full runs and tested path selection', async () => {
@@ -129,7 +156,7 @@ test('every required job is a job of ci.yml, with manual full runs and tested pa
 test('GPUIX bundles both macOS targets from dist binaries without compiling the daemon', async () => {
   const { readFileSync } = await import('node:fs')
   const workflow = readFileSync(new URL('../.github/workflows/desktop.yml', import.meta.url), 'utf8')
-  const gpuix = workflow.split('\n  gpuix:\n')[1].split('\n  gpuix-wpe:')[0]
+  const gpuix = workflow.split('\n  gpuix:\n')[1].split('\n  betas:')[0]
   assert.match(gpuix, /- target: aarch64-apple-darwin\n\s+os: macos-15/)
   assert.match(gpuix, /- target: x86_64-apple-darwin\n\s+os: macos-15/)
   // Linux and Windows are jobs of their own; nothing about them lives in the macOS matrix.
@@ -140,18 +167,17 @@ test('GPUIX bundles both macOS targets from dist binaries without compiling the 
   assert.match(gpuix, /name: desktop-gpuix-\$\{\{ matrix\.target \}\}/)
 })
 
-test('the release Mac builds and the desktop dry run use the same supported macOS runners', async () => {
+test('the Mac archives build on supported macOS runners', async () => {
   const { readFileSync, readdirSync } = await import('node:fs')
   const config = readFileSync(new URL('../dist-workspace.toml', import.meta.url), 'utf8')
   const runners = config.split('\n[dist.github-custom-runners]\n')[1].split('\n[')[0]
-  const binaries = readFileSync(new URL('../.github/workflows/desktop.yml', import.meta.url), 'utf8')
-    .split('\n  binaries:\n')[1].split('\n  gpuix:\n')[0]
   // Without an entry dist falls back to its own default runner, macos-14 in dist 0.32.
   for (const target of ['aarch64-apple-darwin', 'x86_64-apple-darwin']) {
-    const runner = runners.match(new RegExp(`^${target} = (?:"([\\w.-]+)"|\\{ runner = "([\\w.-]+)")`, 'm'))
-    assert.ok(runner, `dist-workspace.toml has no custom runner for ${target}`)
-    assert.match(binaries, new RegExp(`- target: ${target}\\n\\s+os: ${runner[1] ?? runner[2]}\\n`))
+    assert.match(runners, new RegExp(`^${target} = "macos-`, 'm'), `dist-workspace.toml has no custom runner for ${target}`)
   }
+  // The dry run builds from dist's own plan, so it uses the release's runners.
+  const desktop = readFileSync(new URL('../.github/workflows/desktop.yml', import.meta.url), 'utf8')
+  assert.match(desktop.split('\n  binaries:\n')[1], /^    uses: \.\/\.github\/workflows\/dist-archives\.yml$/m)
   // GitHub retired macos-13 and macos-14 (actions/runner-images#13518).
   const workflows = new URL('../.github/workflows/', import.meta.url)
   for (const [name, text] of [['dist-workspace.toml', config], ...readdirSync(workflows).map(file => [file, readFileSync(new URL(file, workflows), 'utf8')])]) {
@@ -161,7 +187,7 @@ test('the release Mac builds and the desktop dry run use the same supported macO
 
 test('the Linux GPUIX beta is its own job: dist\'s musl binaries on the ubuntu-22.04 glibc floor', async () => {
   const { readFileSync } = await import('node:fs')
-  const workflow = readFileSync(new URL('../.github/workflows/desktop.yml', import.meta.url), 'utf8')
+  const workflow = readFileSync(new URL('../.github/workflows/desktop-beta.yml', import.meta.url), 'utf8')
   const linux = workflow.split('\n  gpuix-linux:\n')[1].split('\n  gpuix-windows:')[0]
   assert.match(linux, /runs-on: ubuntu-22\.04/)
   assert.doesNotMatch(linux, /matrix\./)
@@ -177,8 +203,8 @@ test('the Linux GPUIX beta is its own job: dist\'s musl binaries on the ubuntu-2
 
 test('the Windows GPUIX beta is its own job, and its installer is checked before upload', async () => {
   const { readFileSync } = await import('node:fs')
-  const workflow = readFileSync(new URL('../.github/workflows/desktop.yml', import.meta.url), 'utf8')
-  const windows = workflow.split('\n  gpuix-windows:\n')[1].split('\n  manifest:')[0]
+  const workflow = readFileSync(new URL('../.github/workflows/desktop-beta.yml', import.meta.url), 'utf8')
+  const windows = workflow.split('\n  gpuix-windows:\n')[1]
   assert.match(windows, /runs-on: windows-2022/)
   assert.doesNotMatch(windows, /matrix\./)
   assert.match(windows, /scripts\/bundle-gpuix-windows\.sh/)
@@ -194,30 +220,41 @@ test('the Windows GPUIX beta is its own job, and its installer is checked before
   assert.doesNotMatch(windows.slice(0, upload), /^ {8}continue-on-error/m)
 })
 
-test('a Linux or Windows bundle failure only drops its latest.json entry: it cannot fail the desktop workflow that host waits for', async () => {
+test('the Linux and Windows betas never hold back a release: they run beside it and join latest.json later', async () => {
   const { readFileSync } = await import('node:fs')
   const read = file => readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), 'utf8')
-  const workflow = read('desktop.yml')
-  const jobs = Object.fromEntries(workflow.split('\njobs:\n')[1].split(/\n(?=  [\w-]+:\n)/).map(job => [job.match(/^  ([\w-]+):/)[1], job]))
-  assert.deepEqual(Object.keys(jobs), ['binaries', 'keychain-helper', 'gpuix', 'gpuix-wpe', 'gpuix-linux', 'gpuix-windows', 'manifest'])
-  const jobLevel = job => jobs[job].match(/^ {4}continue-on-error: (.*)$/m)?.[1]
-  // dist's generated host publishes only when custom-desktop (this whole workflow) succeeded.
-  const { allowed } = await releaseJobs()
-  assert.equal(allowed('custom-desktop', 'success'), true)
-  assert.equal(allowed('custom-desktop', 'failure'), false)
-  // So the betas must not fail it: job-level continue-on-error, and WPE through its `optional` input.
-  for (const job of ['gpuix-linux', 'gpuix-windows']) assert.equal(jobLevel(job), 'true', job)
-  assert.match(jobs['gpuix-wpe'], /uses: \.\/\.github\/workflows\/gpuix-wpe\.yml\n\s+with:\n\s+optional: true\n/)
+  const jobsOf = workflow => Object.fromEntries(workflow.split('\njobs:\n')[1].split(/\n(?=  [\w-]+:\n)/).map(job => [job.match(/^  ([\w-]+):/)[1], job]))
+  const desktop = jobsOf(read('desktop.yml'))
+  assert.deepEqual(Object.keys(desktop), ['plan', 'binaries', 'keychain-helper', 'gpuix', 'betas', 'manifest'])
+  // In a release (workflow_call) desktop.yml has no beta job and its manifest takes only the Macs.
+  assert.match(desktop.betas, /if: \$\{\{ github\.event_name == 'workflow_dispatch' && !cancelled\(\) && !failure\(\) \}\}/)
+  assert.match(desktop.manifest, /needs: \[gpuix, keychain-helper\]\n/)
+  assert.match(desktop.manifest, /pattern: desktop-gpuix-\*-apple-darwin\n/)
+  assert.match(desktop.manifest, /name: artifacts-desktop[\s\S]*if-no-files-found: error/)
+  for (const job of Object.keys(desktop)) assert.doesNotMatch(desktop[job], /^ {4}continue-on-error/m, job)
+  assert.doesNotMatch(read('release.yml'), /desktop-beta/)
+  // The betas wait for the release run's archives, keep continue-on-error, and WPE stays optional.
+  const beta = jobsOf(read('desktop-beta.yml'))
+  for (const job of ['gpuix-linux', 'gpuix-windows']) {
+    assert.match(beta[job], /^ {4}continue-on-error: true$/m, job)
+    assert.match(beta[job], /wait-artifact\.mjs --target "\$KYBERN_\w+_TARGET" --run "\$ARCHIVES_RUN"/, job)
+    assert.match(beta[job], /run-id: \$\{\{ inputs\.archives-run \|\| github\.run_id \}\}/, job)
+  }
+  assert.match(beta['gpuix-wpe'], /uses: \.\/\.github\/workflows\/gpuix-wpe\.yml\n\s+with:\n\s+optional: true\n/)
   const wpe = read('gpuix-wpe.yml')
   assert.match(wpe, /\n {6}optional:\n(?: {8}.*\n)*? {8}default: false\n/)
   assert.match(wpe, /\n {4}continue-on-error: \$\{\{ inputs\.optional == true \}\}\n/)
-  // The on-screen checks keep a failed WPE build fatal.
   assert.doesNotMatch(read('gpuix-platforms.yml'), /optional:/)
-  // Everything publication needs still fails it, and the manifest needs the Macs, whatever the betas did.
-  for (const job of ['binaries', 'keychain-helper', 'gpuix', 'manifest']) assert.equal(jobLevel(job), undefined, job)
-  assert.match(jobs.manifest, /needs: \[gpuix, gpuix-linux, gpuix-windows\]\n/)
-  assert.match(jobs.manifest, /\n {4}if: \$\{\{ !cancelled\(\) && needs\.gpuix\.result == 'success' \}\}\n/)
-  assert.match(jobs.manifest, /name: artifacts-desktop[\s\S]*if-no-files-found: error/)
+  // The tag push runs them beside release.yml; attach adds what succeeded once the release is out.
+  const late = read('desktop-beta-release.yml')
+  assert.match(late, /\non:\n  push:\n    tags:\n      - '\*\*\[0-9\]\+\.\[0-9\]\+\.\[0-9\]\+\*'\n/)
+  assert.equal(late.match(/tags:\n      - (.*)\n/)[1], read('release.yml').match(/tags:\n      - (.*)\n/)[1])
+  const lateJobs = jobsOf(late)
+  assert.match(lateJobs.bundles, /archives-run: \$\{\{ needs\.release-run\.outputs\.id \}\}/)
+  assert.match(lateJobs.attach, /if: \$\{\{ !cancelled\(\) && needs\.release-run\.result == 'success' \}\}/)
+  assert.match(lateJobs.attach, /updater-manifest\.mjs --tag "\$TAG" --dist dist --merge "published\/\$feed"/)
+  assert.ok(lateJobs.attach.indexOf('"${bundles[@]}" --clobber') < lateJobs.attach.indexOf('"dist/$feed" --clobber'), 'assets go up before the feed that names them')
+  assert.match(lateJobs['dev-feed'], /needs: attach[\s\S]*uses: \.\/\.github\/workflows\/dev-feed\.yml/)
 })
 
 test('every apt-get in CI and the release goes through the retrying helper', async () => {
@@ -268,4 +305,52 @@ test('a dev release publishes its feed to the rolling dev-feed release after the
   assert.match(daemon, /releases\/download\/dev-feed\/latest-dev\.json/)
   // desktop.yml hands either feed file to the release.
   assert.match(readFileSync(new URL('../.github/workflows/desktop.yml', import.meta.url), 'utf8'), /cp dist\/kybern-\* dist\/latest\*\.json release\//)
+})
+
+// scripts/dist-prebuilt.mjs: which prebuilt archives a release may publish.
+const prebuiltRepo = 'o/r'
+const prebuildRun = { id: 1, head_sha: sha, event: 'push', head_branch: 'main', created_at: '2026-12-06T10:00:00Z', head_repository: { full_name: prebuiltRepo }, repository: { full_name: prebuiltRepo } }
+
+test('only this repository\'s own prebuild of exactly this commit, on an allowed branch, can ship', () => {
+  const runs = [
+    prebuildRun,
+    { ...prebuildRun, id: 2, created_at: '2026-12-06T11:00:00Z', event: 'workflow_dispatch' },
+    { ...prebuildRun, id: 3, event: 'pull_request' },
+    { ...prebuildRun, id: 4, head_sha: 'b'.repeat(40) },
+    { ...prebuildRun, id: 5, head_branch: 'feature' },
+    { ...prebuildRun, id: 6, head_repository: { full_name: 'fork/r' } },
+  ]
+  assert.deepEqual(trustedRuns(runs, { sha, repo: prebuiltRepo, branches: ['main'] }).map(r => r.id), [2, 1])
+  assert.deepEqual(trustedRuns(runs, { sha, repo: prebuiltRepo, branches: ['main', 'feature'] }).map(r => r.id), [2, 1, 5])
+})
+
+test('a prebuilt archive ships only for the same commit, target, tag, version and dist version, intact', () => {
+  const want = { sha, target: 'x86_64-unknown-linux-musl', tag: 'v1.2.3', version: '1.2.3', dist_version: '0.32.0' }
+  const files = { archive: 'f00', checksum: 'f00', manifestTag: 'v1.2.3' }
+  const meta = { ...want, archive_sha256: 'f00' }
+  assert.equal(rejectReason(meta, want, files), '')
+  for (const field of Object.keys(want)) assert.match(rejectReason({ ...meta, [field]: 'other' }, want, files), new RegExp(field))
+  assert.match(rejectReason(undefined, want, files), /sha/)
+  assert.match(rejectReason(meta, want, { ...files, checksum: 'bad' }), /does not match its \.sha256/)
+  assert.match(rejectReason({ ...meta, archive_sha256: 'bad' }, want, files), /not the archive/)
+  assert.match(rejectReason(meta, want, { ...files, manifestTag: 'v1.2.2' }), /announces/)
+})
+
+test('a finished prebuild job means its run will upload nothing more for that target', () => {
+  const jobs = [{ name: 'prebuild / archive (x86_64-apple-darwin)', status: 'completed' }, { name: 'prebuild / archive (aarch64-apple-darwin)', status: 'in_progress' }]
+  assert.equal(targetJobDone(jobs, 'x86_64-apple-darwin'), true)
+  assert.equal(targetJobDone(jobs, 'aarch64-apple-darwin'), false)
+  assert.equal(targetJobDone(jobs, 'x86_64-pc-windows-msvc'), false)
+})
+
+test('the dependency cache key ignores a version bump but not a dependency or profile change', async () => {
+  const toml = (await import('node:fs')).readFileSync(new URL('../Cargo.toml', import.meta.url), 'utf8')
+  const lock = (await import('node:fs')).readFileSync(new URL('../Cargo.lock', import.meta.url), 'utf8')
+  const version = toml.match(/^version = "([^"]+)"/m)[1]
+  const bump = text => text.replaceAll(`version = "${version}"`, 'version = "99.0.0-dev.1"')
+  assert.notEqual(bump(lock), lock)
+  assert.equal(normalizeLock(bump(lock)), normalizeLock(lock))
+  assert.equal(normalizeManifest(bump(toml)), normalizeManifest(toml))
+  assert.notEqual(normalizeLock(lock.replace(/(name = "serde"\nversion = ")[^"]+/, '$19.9.9')), normalizeLock(lock))
+  assert.notEqual(normalizeManifest(toml.replace(/(\[profile\.dist\][^[]*codegen-units = )\d+/, '$11')), normalizeManifest(toml))
 })
