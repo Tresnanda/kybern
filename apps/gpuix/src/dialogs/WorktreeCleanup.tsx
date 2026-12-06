@@ -4,7 +4,7 @@ import { Dialog, DialogHeader } from '../nav/overlay.tsx'
 import { N } from '../nav/glyphs.ts'
 import { Button } from '../kit/Button.tsx'
 import { Checkbox } from '../kit/Checkbox.tsx'
-import { getClient, refreshLists, useApp } from '../state.ts'
+import { refreshLists, requireThreadClient, threadClient, useApp } from '../state.ts'
 import { asError, errorMessage } from '../../../../packages/kybern-client/src/problem.ts'
 import { ProblemRow } from '../kit/Problem.tsx'
 import { ProblemLine } from '../problems/Line.tsx'
@@ -12,10 +12,9 @@ import { worktreeLock, worktreeLockCopy } from './worktreeProblem.ts'
 import { FONT_MONO } from '../theme.ts'
 import { Label, useTheme } from '../ui.tsx'
 
-export function WorktreeCleanup({ threadId, close }: { threadId: string; close: () => void }) {
+export function WorktreeCleanup({ threadId, machineId, close }: { threadId: string; machineId?: string; close: () => void }) {
   const t = useTheme()
-  const thread = useApp((s) => s.threads.find((th) => th.id === threadId))
-  const [client] = useState(() => getClient()!)
+  const thread = useApp((s) => s.threads.find((th) => th.id === threadId && th.machineId === machineId))
   const [inspection, setInspection] = useState<WorktreeInspectResult | null>(null)
   const [error, setError] = useState<Error | null>(null)
   const failed = useRef<'inspect' | 'remove'>('inspect')
@@ -26,12 +25,15 @@ export function WorktreeCleanup({ threadId, close }: { threadId: string; close: 
   useEffect(() => {
     let live = true
     failed.current = 'inspect'; setError(null); setInspection(null); setForce(false); setDeleteBranch(false)
+    // The worktree is on the machine that owns the thread; a machine that is away fails with its own "is offline" problem.
+    let client
+    try { client = requireThreadClient(threadId, machineId) } catch (e) { setError(asError(e)); return }
     void client.call('threads.worktree.inspect', { thread_id: threadId }).then((next) => { if (live) setInspection(next) }, (e) => { if (live) setError(asError(e)) })
     return () => { live = false }
-  }, [client, threadId, reload])
+  }, [threadId, machineId, reload])
   const remove = async () => {
     setBusy(true); setError(null); failed.current = 'remove'
-    try { const next = await client.call('threads.worktree.remove', { thread_id: threadId, force, delete_branch: deleteBranch }); setInspection(next); setForce(false); if (getClient() === client) void refreshLists() }
+    try { const client = requireThreadClient(threadId, machineId); const next = await client.call('threads.worktree.remove', { thread_id: threadId, force, delete_branch: deleteBranch }); setInspection(next); setForce(false); if (threadClient(threadId, machineId) === client) void refreshLists() }
     catch (e) { setError(asError(e)) } finally { setBusy(false) }
   }
   const unsafe = inspection && (!inspection.clean || !inspection.merged)

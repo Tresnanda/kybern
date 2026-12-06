@@ -10,7 +10,7 @@ import { N } from '../nav/glyphs.ts'
 import { failure, ProblemLine, type Failure } from '../problems/Line.tsx'
 import { setNav } from '../nav/store.ts'
 import { chooseTab, setDock } from '../dock/store.ts'
-import { getClient, useApp } from '../state.ts'
+import { projectClient, requireProjectClient, requireThreadClient, useApp } from '../state.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { GlassEdge } from '../kit/GlassEdge.tsx'
 import { settingsCardStyle, useGlass } from '../platform/glass.ts'
@@ -45,9 +45,11 @@ export function Integrations() {
   const requestKey = `${projectId}:${provider}:${refresh}:${connected}`
   const loading = !!projectId && connected && loadedKey !== requestKey
   useEffect(() => {
-    const client = getClient()
-    if (!projectId || !connected || !client) return
+    if (!projectId || !connected) return
     let alive = true
+    let client
+    try { client = projectClient(projectId) } catch (e) { setError(failure(`load ${provider === 'codex' ? 'Codex' : 'Claude'} integrations`, e)); setLoadedKey(requestKey); return }
+    if (!client) return
     void client.call('integrations.list', { project_id: projectId, provider })
       .then((value) => { if (alive) { setCatalog(value); setError(null) } })
       .catch((e) => { if (alive) setError(failure(`load ${provider === 'codex' ? 'Codex' : 'Claude'} integrations`, e)) })
@@ -56,11 +58,9 @@ export function Integrations() {
   }, [projectId, provider, refresh, connected, requestKey])
   const matches = (loading ? [] : catalog.items).filter((item) => item.kind === category && `${item.name} ${item.id} ${item.description ?? ''}`.toLowerCase().includes(query.toLowerCase()))
   const change = async (item: Integration, action: IntegrationAction) => {
-    const client = getClient()
-    if (!client) return
     setBusy(item.id); setError(null); setNotice('')
     try {
-      const result = await client.call('integrations.change', { project_id: projectId, provider, id: item.id, kind: item.kind, scope: item.scope, action })
+      const result = await requireProjectClient(projectId).call('integrations.change', { project_id: projectId, provider, id: item.id, kind: item.kind, scope: item.scope, action })
       setNotice(result.message)
       if (result.connections.length) {
         setCategory('connector')
@@ -75,12 +75,11 @@ export function Integrations() {
   }
   const onThisProject = !!thread && thread.provider.kind === provider && thread.project_id === projectId
   const login = async (item: Integration) => {
-    const client = getClient()
-    if (!thread || !onThisProject || !client) return
+    if (!thread || !onThisProject) return
     setBusy(item.id); setError(null)
     try {
+      const client = requireThreadClient(thread.id, thread.machineId)
       await client.call('integrations.login', { thread_id: thread.id, name: item.id })
-      if (getClient() !== client) return
       // The sign-in runs in a terminal of the thread: open it beside the chat.
       const { terminals } = await client.call('terminals.list', { thread_id: thread.id })
       const latest = terminals.at(-1)

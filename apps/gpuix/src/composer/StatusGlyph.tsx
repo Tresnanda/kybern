@@ -12,7 +12,7 @@ import { clockTime } from '@/lib/format'
 import type { ProviderInstance, ProviderUsage } from '../../../../packages/kybern-client/src/types.ts'
 import { HoverScopeProvider, useHover } from '../kit/hover.tsx'
 import { isWindowVisible, onWindowVisibility } from '../native/visibility.ts'
-import { useApp, usePaneAccess } from '../state.ts'
+import { useApp, usePaneAccess, type StateThread } from '../state.ts'
 import { useNav } from '../nav/store.ts'
 import { useWindowWidth } from '../shell/layout.ts'
 import { ink, Label, useTheme } from '../ui.tsx'
@@ -159,7 +159,7 @@ export function StatusGlyph({ provider, running }: { provider: ProviderInstance;
           style={{ ...popoverStyle(t), borderRadius: RADIUS, boxShadow: shadowXl(t), width: WIDTH, maxWidth: Math.max(WIDTH / 2, windowWidth - 32), padding: PAD, display: 'flex', flexDirection: 'column' }}
         >
           <HoverScopeProvider ctl={ctl as never}>
-            <UsagePopover usage={usage} kind={kind} window={window} compactAt={compactAt} cache={cache} remaining={remaining} limits={limits} accountName={multi ? accountName : null} accountColor={account?.color ?? null} refresh={thread && refreshAt !== null ? { point: refreshAt, tick, disabled: !!running || rotating, onRefresh: () => void refreshContext(thread.id) } : undefined} />
+            <UsagePopover usage={usage} kind={kind} window={window} compactAt={compactAt} cache={cache} remaining={remaining} limits={limits} accountName={multi ? accountName : null} accountColor={account?.color ?? null} refresh={thread && refreshAt !== null ? { point: refreshAt, tick, disabled: !!running || rotating, onRefresh: () => void refreshContext(thread.id, (thread as StateThread).machineId) } : undefined} />
           </HoverScopeProvider>
         </PopupLayer>
       )}

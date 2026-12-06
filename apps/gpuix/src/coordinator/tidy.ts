@@ -2,13 +2,14 @@
 // notes change (an edit, a new claim, a checked-off stale flag). The card in the composer stack follows it.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { TidyOffer } from '../../../../packages/kybern-client/src/types.ts'
-import { getClient } from '../state.ts'
+import { projectClient } from '../state.ts'
 
 export function useTidyOffer(projectId: string | null | undefined): [TidyOffer | null, (offer: TidyOffer) => void] {
   const [offer, setOffer] = useState<{ projectId: string; offer: TidyOffer } | null>(null)
   const request = useRef(0)
   const read = useCallback(async () => {
-    const client = getClient()
+    let client
+    try { client = projectClient(projectId) } catch { return }
     if (!projectId || !client) return
     const mine = ++request.current
     try {
@@ -19,7 +20,8 @@ export function useTidyOffer(projectId: string | null | undefined): [TidyOffer |
   useEffect(() => {
     if (!projectId) return
     void read()
-    const off = getClient()?.onNotification('notes.changed', () => void read())
+    let off: (() => void) | undefined
+    try { off = projectClient(projectId)?.onNotification('notes.changed', () => void read()) } catch { /* The machine is away: the card keeps what it has. */ }
     return () => { request.current++; off?.() }
   }, [projectId, read])
   return [offer && offer.projectId === projectId ? offer.offer : null, (next) => setOffer(projectId ? { projectId, offer: next } : null)]

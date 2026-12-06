@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { problemSentence } from '../problems/sentence.ts'
 import type { Note } from '../../../../packages/kybern-client/src/types.ts'
-import { getClient } from '../state.ts'
+import { requireThreadClient, threadClient, useApp } from '../state.ts'
+import type { KybernClient } from '../../../../packages/kybern-client/src/client.ts'
 import { load, save } from '../shell/persist.ts'
 import { Button } from '../kit/Button.tsx'
 import { TextArea } from '../kit/TextArea.tsx'
@@ -17,23 +18,27 @@ export function ThreadNote({ threadId }: { threadId: string }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
+  const machineId = useApp((s) => s.selectedMachineId)
   useEffect(() => {
     let live = true
-    void getClient()!.call('notes.get', { thread_id: threadId }).then(({ note }) => {
+    let client: KybernClient
+    try { client = requireThreadClient(threadId, machineId) } catch (e) { setError(problemSentence(e, { action: 'load the note' })); return }
+    void client.call('notes.get', { thread_id: threadId }).then(({ note }) => {
       if (!live) return
       setNote(note ?? null)
       setBody(load<string | null>(key, null) ?? note?.body ?? '')
       setLoaded(true)
-    }, (e) => { if (live) setError(problemSentence(e, { action: 'save the note' })) })
+    }, (e) => { if (live) setError(problemSentence(e, { action: 'load the note' })) })
     return () => { live = false }
-  }, [threadId, key, reload])
+  }, [threadId, machineId, key, reload])
   const commit = async () => {
     if (busy || !loaded) return
     setBusy(true); setError('')
-    const client = getClient()!
+    let client: KybernClient | undefined
     try {
+      client = requireThreadClient(threadId, machineId)
       const next = await client.call('notes.update', { thread_id: threadId, expected_revision: note?.revision ?? 0, body })
-      if (getClient() !== client) return
+      if (threadClient(threadId, machineId) !== client) return
       setNote(next); save(key, undefined)
     } catch (e) { setError(problemSentence(e, { action: 'save the note' })) } finally { setBusy(false) }
   }

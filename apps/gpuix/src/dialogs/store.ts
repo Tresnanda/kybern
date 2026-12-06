@@ -8,7 +8,7 @@ type Dialog =
   | { kind: 'group'; path: string }
   /** The members of a group project (sidebar menu, palette, badge card). */
   | { kind: 'repositories'; projectId: string }
-  | { kind: 'worktree'; threadId: string }
+  | { kind: 'worktree'; threadId: string; machineId?: string }
   /** Fork a thread to another machine (`fork/ForkSheet.tsx`); `machineId` names the thread's machine when it is not this one. */
   | { kind: 'fork'; threadId: string; machineId?: string }
   /** Continue a thread on another machine (the same sheet, `mode="move"`): the thread moves and this one becomes read-only. */

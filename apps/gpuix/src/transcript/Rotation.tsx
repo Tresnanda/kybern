@@ -7,6 +7,7 @@ import { FencedMarkdown } from './markdown.tsx'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { handoffEditable, handoffMissing, missingHandoffText, parseHandoff, ROTATION_COPY, rotationLabel, rotationMeta, type HandoffSection } from '../../../../packages/kybern-client/src/rotation.ts'
 import { editHandoff, useLatestRotationId, type RotationBlock } from '../coordinator/rotation.ts'
+import { getState } from '../state.ts'
 import { Button } from '../kit/Button.tsx'
 import { useControls } from '../kit/controls.ts'
 import { TextArea } from '../kit/TextArea.tsx'
@@ -118,7 +119,7 @@ function HandoffCard({ block, threadId, latest, onSave }: { block: RotationBlock
   const save = async () => {
     if (!canSave) return
     setSaving(true); setError('')
-    const failure = await (onSave ?? ((text: string) => editHandoff(threadId, block.rotationId, text)))(draft.trim())
+    const failure = await (onSave ?? ((text: string) => editHandoff(threadId, block.rotationId, text, getState().selectedMachineId)))(draft.trim())
     setSaving(false)
     if (failure) setError(failure)
     else stopEdit()

@@ -7,7 +7,7 @@ import { effectiveCoordinatorSettings } from '../../../../packages/kybern-client
 import { effectiveRotationBudget, ROTATION_COPY } from '../../../../packages/kybern-client/src/rotation.ts'
 import type { Settings, Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { useComposer } from '../composer/store.ts'
-import { getClient, useApp } from '../state.ts'
+import { callThread, useApp } from '../state.ts'
 import { reportError } from '../transcript/store.ts'
 
 export type RotationBlock = Extract<Block, { kind: 'rotation' }>
@@ -31,9 +31,9 @@ const PENDING_WINDOW = 64
 export const useRotationPending = (enabled = true): boolean => useApp((s) => enabled && (latestRotation(s.open.blocks, PENDING_WINDOW)?.pending ?? false))
 
 /** Start a refresh now. The daemon refuses it while a turn runs; the refusal is shown as the transcript's action error. */
-export async function refreshContext(threadId: string): Promise<boolean> {
+export async function refreshContext(threadId: string, machineId?: string): Promise<boolean> {
   try {
-    await getClient()!.call('coordinator.refresh_context', { thread_id: threadId })
+    await callThread(threadId, 'coordinator.refresh_context', { thread_id: threadId }, machineId)
     return true
   } catch (error) {
     reportError(ROTATION_COPY.refreshFailed, error)
@@ -42,9 +42,9 @@ export async function refreshContext(threadId: string): Promise<boolean> {
 }
 
 /** Replace the latest rotation's handoff. Resolves false (with the error shown) when the daemon refuses. */
-export async function editHandoff(threadId: string, rotationId: string, text: string): Promise<string | null> {
+export async function editHandoff(threadId: string, rotationId: string, text: string, machineId?: string): Promise<string | null> {
   try {
-    await getClient()!.call('coordinator.edit_handoff', { thread_id: threadId, rotation_id: rotationId, text })
+    await callThread(threadId, 'coordinator.edit_handoff', { thread_id: threadId, rotation_id: rotationId, text }, machineId)
     return null
   } catch (error) {
     return problemSentence(error, { action: 'save the hand-off' })

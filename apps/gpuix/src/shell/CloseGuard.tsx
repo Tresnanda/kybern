@@ -7,7 +7,7 @@ import { Button } from '../kit/Button.tsx'
 import { Checkbox } from '../kit/Checkbox.tsx'
 import { Dialog } from '../nav/overlay.tsx'
 import { errorText } from '../nav/actions.ts'
-import { flushTranscriptCache, getClient, getState } from '../state.ts'
+import { callThread, flushTranscriptCache, getState, type StateThread } from '../state.ts'
 import { Label, ProviderMark, useTheme } from '../ui.tsx'
 import { load, save, flush } from './persist.ts'
 import { closeActiveTab } from '../tabs/open.ts'
@@ -94,11 +94,10 @@ export function CloseGuard() {
   if (!pending) return null
   const cancel = () => { if (!stopping) finish(false) }
   const stop = async () => {
-    const client = getClient()
-    if (!client) { setError('Reconnect to stop the threads, or close the window and keep them working.'); return }
     setStopping(true); setError('')
-    const results = await Promise.allSettled(pending.map((thread) => client.call('threads.interrupt', { thread_id: thread.id })))
-    if (getClient() !== client || !resolve.current) return
+    // The list holds other machines' threads too: each is stopped on the machine that runs it.
+    const results = await Promise.allSettled(pending.map((thread) => callThread(thread.id, 'threads.interrupt', { thread_id: thread.id }, (thread as StateThread).machineId)))
+    if (!resolve.current) return
     const failed = results.find((result) => result.status === 'rejected')
     if (failed?.status === 'rejected') { setStopping(false); setError(problemSentence(failed.reason, { action: 'stop every thread' })) }
     else finish(true)

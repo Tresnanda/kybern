@@ -36,7 +36,7 @@ import { Dialog, DialogHeader, Menu, MenuItem, MenuSeparator, useDialogClose } f
 import { activeEnvironment } from '../shell/environment.ts'
 import { toast } from '../shell/toasts.tsx'
 import { addProjectToCurrentSpace } from '../spaces/add.ts'
-import { getClient, useApp } from '../state.ts'
+import { projectClient, requireProjectClient, useApp } from '../state.ts'
 import { FONT_MONO } from '../theme.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { openQuietly, osLabels, revealQuietly } from '../platform/os.ts'
@@ -88,11 +88,10 @@ function MemberList({ project, close, onAdd }: { project: Project; close: () => 
   }, [adding, project.id])
   const [retrying, setRetrying] = useState(false)
   const retryPending = async (copyLarge: boolean) => {
-    const client = getClient()
-    if (!client || retrying) return
+    if (retrying) return
     setRetrying(true); setError('')
     try {
-      await client.call('projects.members.retry', { project_id: project.id, ...(copyLarge ? { copy_large: true } : {}) })
+      await requireProjectClient(project.id).call('projects.members.retry', { project_id: project.id, ...(copyLarge ? { copy_large: true } : {}) })
       await loadMemberStatus(project.id, true)
     } catch (e) { setError(problemLine(e, { action: 'add the repositories' })) } finally { setRetrying(false) }
   }
@@ -130,11 +129,10 @@ function MemberList({ project, close, onAdd }: { project: Project; close: () => 
     await save(paths.map((p) => (p === member.path ? relative : p))).catch(() => {})
   }
   const createFiles = async () => {
-    const client = getClient()
-    if (!client || creating) return
+    if (creating) return
     setCreating(true); setError('')
     try {
-      const result = await client.call('projects.instructions.create', { project_id: project.id })
+      const result = await requireProjectClient(project.id).call('projects.instructions.create', { project_id: project.id })
       toast(instructionsCreatedText(result.created, group))
       void loadMemberStatus(project.id, true)
     } catch (e) { setError(problemLine(e, { action: 'create the instruction files' })) } finally { setCreating(false) }
@@ -332,7 +330,7 @@ function AddRepositories({ project, onDone }: { project: Project; onDone: () => 
   const window = useWindowSize({ intervalMs: 250 })
   const { renderer } = useGpuix()
   const local = activeEnvironment().local
-  const [client] = useState(() => getClient())
+  const [client] = useState(() => { try { return projectClient(project.id) } catch { return null } })
   const members = (project.members ?? []).map((m) => m.path)
   const [candidates, setCandidates] = useState<RepoCandidate[]>([])
   const [includes, setIncludes] = useState<string[]>([])

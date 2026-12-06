@@ -13,7 +13,7 @@ import {
   type ThreadId,
   type ThreadsWorkspaceProgress,
 } from '../../../../packages/kybern-client/src/types.ts'
-import { getClient, getState, refreshLists, set } from '../state.ts'
+import { getState, localClient, projectClient, refreshLists, requireProjectClient, set } from '../state.ts'
 import { useNav } from '../nav/store.ts'
 
 /** Group projects need daemon 0.15.0 (L3 spec §0). `KYBERN_GROUPS=1` forces them on for fixtures and pre-release daemons. */
@@ -45,21 +45,25 @@ function setStatus(projectId: ProjectId, patch: Partial<Status>) {
 
 export const getMemberStatus = (projectId: ProjectId) => statuses[projectId]
 
+/** Whether `client` still serves the project's machine (a reconnect or a switch of machine hands out another). */
+const sameOwner = (projectId: ProjectId, client: unknown) => { try { return projectClient(projectId) === client } catch { return false } }
+
 /** Read `projects.members.status`, sharing one call per project; `force` skips the cache. */
 export function loadMemberStatus(projectId: ProjectId, force = false): Promise<ProjectsMembersStatusResult | null> {
   const cached = statuses[projectId]
   if (!force && cached?.result && Date.now() - cached.at < FRESH_MS) return Promise.resolve(cached.result)
   const running = inflight.get(projectId)
   if (running) return running
-  const client = getClient()
+  let client
+  try { client = projectClient(projectId) } catch (error) { setStatus(projectId, { error: problemSentence(error, { action: 'check the group' }) }); return Promise.resolve(null) }
   if (!client) return Promise.resolve(null)
   const call = client.call('projects.members.status', { project_id: projectId }).then(
     (result) => {
-      if (getClient() === client) setStatus(projectId, { result, error: null, at: Date.now() })
+      if (sameOwner(projectId, client)) setStatus(projectId, { result, error: null, at: Date.now() })
       return result
     },
     (error: unknown) => {
-      if (getClient() === client) setStatus(projectId, { error: problemSentence(error, { action: 'check the group' }) })
+      if (sameOwner(projectId, client)) setStatus(projectId, { error: problemSentence(error, { action: 'check the group' }) })
       return null
     },
   ).finally(() => inflight.delete(projectId))
@@ -83,10 +87,9 @@ export function useMemberStatus(projectId: ProjectId | null | undefined): Projec
 
 /** `projects.update` for a group, applied to the list at once so the sidebar and tray follow without waiting for the notification. */
 export async function updateGroup(projectId: ProjectId, patch: { members?: string[]; worktree_copy?: string[]; instructions_offer_dismissed?: boolean }): Promise<Project> {
-  const client = getClient()
-  if (!client) throw new Error('Reconnect and try again.')
+  const client = requireProjectClient(projectId)
   const project = await client.call('projects.update', { project_id: projectId, ...patch })
-  if (getClient() === client) {
+  if (sameOwner(projectId, client)) {
     set({ projects: getState().projects.map((p) => (p.id === project.id ? project : p)) })
     if (patch.members) void loadMemberStatus(projectId, true)
     void refreshLists()
@@ -106,10 +109,10 @@ export function applyWorkspaceProgress(next: ThreadsWorkspaceProgress) {
 
 /** Follow `threads.workspace_progress` on a fresh connection (`nav/live.ts`). */
 export function followWorkspaceProgress(): () => void {
-  const client = getClient()
+  const client = localClient()
   if (!client) return () => {}
   return client.onNotification(THREADS_WORKSPACE_PROGRESS_NOTIFICATION, (params) => {
-    if (getClient() !== client) return
+    if (localClient() !== client) return
     const value = params as ThreadsWorkspaceProgress | null
     if (value && typeof value.thread_id === 'string' && typeof value.total === 'number') applyWorkspaceProgress(value)
   })

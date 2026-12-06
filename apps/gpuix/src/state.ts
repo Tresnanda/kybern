@@ -247,6 +247,13 @@ export function projectClient(id: string | null | undefined, machineId?: Machine
   const machine = id ? machineOfProjectId(id, machineId) : machineId ? machineOfProjectId('', machineId) : undefined
   return machine ? machineHub().clientFor(machine) : client
 }
+/** `projectClient` for a call that must run now: throws the `OfflineError` naming the machine instead of handing back `null`. */
+export function requireProjectClient(id: string | null | undefined, machineId?: MachineId): KybernClient {
+  const found = projectClient(id, machineId)
+  if (found) return found
+  const owner = machineId ?? (id ? machineOfProjectId(id) : undefined)
+  throw new OfflineError(owner ?? '', false, `${machineNameOf(owner) ?? 'This computer'} is offline. Try again when it reconnects.`)
+}
 /** One call on the machine that owns a thread. Rejects (never throws) when that machine is offline or the app is not connected. */
 export async function callThread<M extends MethodName>(id: ThreadId | null | undefined, method: M, params: ParamsOf<M>, machineId?: MachineId): Promise<ResultOf<M>> {
   return requireThreadClient(id, machineId).call(method, params)
