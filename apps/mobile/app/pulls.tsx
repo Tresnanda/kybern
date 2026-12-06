@@ -14,7 +14,8 @@ import {
 import { FilterChips, PrRow, PrSection, SearchLine, isSetupProblem } from "../src/features/PullRequests";
 import type { ProblemModel } from "../src/state/problems";
 import type { Project, PullRequest } from "../src/state/protocol";
-import { problemFor, rpc, useApp } from "../src/state/runtime";
+import { listsAnswered, problemFor, rpc, useApp, useMachineView } from "../src/state/runtime";
+import { pullScope } from "../src/features/pullsModel";
 import { ChromeList, PageChrome } from "../src/ui/glass/PageChrome";
 import type { MenuItem } from "../src/ui/menuModel";
 import { ProblemState } from "../src/ui/Problem";
@@ -29,8 +30,6 @@ type ListRowItem =
   | { kind: "pr"; key: string; item: Item };
 
 const cache = new Map<string, { until: number; rows: PullRequest[]; errors: ProblemModel[] }>();
-/** A group project has pull requests in its member repositories, whatever its own folder is. */
-const hasPullRequests = (p: Project) => p.is_git || p.kind === "group";
 const memberName = (project: Project, repo?: string) =>
   repo ? (project.members?.find((m) => m.path === repo)?.name ?? repo) : undefined;
 
@@ -44,6 +43,7 @@ export default function PullRequestsScreen() {
   const app = useApp();
   // Every machine's projects: the computer the phone is at may be away (#245).
   const lists = useLists(null);
+  const view = useMachineView();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const [filter, setFilter] = useState<PrFilter>("open");
@@ -56,14 +56,18 @@ export default function PullRequestsScreen() {
     setRefreshing(true);
     setRevision((n) => n + 1);
   };
-  const githubProjects = useMemo(() => lists.projects.filter(hasPullRequests), [lists.projects]);
-  const targets = useMemo(
-    () => githubProjects.filter((p) => !projectId || p.id === projectId),
-    [githubProjects, projectId],
+  // The GitHub projects of every machine, a link's project id resolved to the one the lists show (`pullsModel.ts`).
+  const listed = listsAnswered();
+  const pick = useMemo(
+    () => pullScope({ projects: lists.projects, logical: view.projects, projectId, listed }),
+    [lists.projects, view.projects, projectId, listed],
   );
+  const githubProjects = pick.kind === "ready" ? pick.projects : [];
+  const targets = pick.kind === "ready" ? pick.targets : [];
+  const project = pick.kind === "ready" ? (pick.selected ?? undefined) : undefined;
   const scope = `${app.activeId}:${filter}:${targets.map((p) => p.id).join(",")}`;
   useEffect(() => {
-    if (app.status !== "open") return;
+    if (app.status !== "open" || pick.kind !== "ready") return;
     let canceled = false;
     void Promise.all(
       targets.map(async (project) => {
@@ -107,7 +111,7 @@ export default function PullRequestsScreen() {
     const out: ListRowItem[] = [];
     let first = true;
     for (const [id, items] of groups) {
-      if (groups.size > 1 || (!projectId && githubProjects.length > 1)) {
+      if (groups.size > 1 || (!project && githubProjects.length > 1)) {
         out.push({ kind: "header", key: `h:${id}`, title: items[0]!.project.name, count: items.length, first });
         first = false;
       }
@@ -115,10 +119,9 @@ export default function PullRequestsScreen() {
         out.push({ kind: "pr", key: `${id}${item.pr.repo ? `/${item.pr.repo}` : ""}:${item.pr.number}`, item });
     }
     return out;
-  }, [data, query, projectId, githubProjects.length]);
+  }, [data, query, project, githubProjects.length]);
   const failure = data?.errors.find(isSetupProblem);
   const otherErrors = data?.errors.filter((e) => !isSetupProblem(e)) ?? [];
-  const project = targets.length === 1 && projectId ? targets[0] : undefined;
 
   const header = (
     <View style={{ gap: 12, marginBottom: 4 }}>
@@ -133,7 +136,7 @@ export default function PullRequestsScreen() {
     {
       title: "All",
       inline: true,
-      children: [{ title: "All projects", icon: "square.grid.2x2", checked: !projectId, onPress: () => setProjectId(null) }],
+      children: [{ title: "All projects", icon: "square.grid.2x2", checked: !project, onPress: () => setProjectId(null) }],
     },
     {
       title: "Projects",
@@ -141,7 +144,7 @@ export default function PullRequestsScreen() {
       children: githubProjects.map<MenuItem>((p) => ({
         title: p.name,
         icon: "folder",
-        checked: projectId === p.id,
+        checked: project?.id === p.id,
         onPress: () => setProjectId(p.id),
       })),
     },
@@ -178,14 +181,14 @@ export default function PullRequestsScreen() {
         ListEmptyComponent={
           failure ? (
             <ProblemState problem={failure} onRetry={() => setRevision((n) => n + 1)} />
-          ) : !data ? (
-            app.status === "open" ? <Working label="Loading pull requests" /> : null
-          ) : !targets.length ? (
+          ) : pick.kind === "none" ? (
             <Empty
               icon="arrow.triangle.pull"
               title="No GitHub projects"
               detail="Add a project with a GitHub remote on your computer to review its pull requests here."
             />
+          ) : !data ? (
+            app.status === "open" || pick.kind === "loading" ? <Working label="Loading pull requests" /> : null
           ) : query.trim() ? (
             <Empty
               icon="magnifyingglass"

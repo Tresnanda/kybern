@@ -642,6 +642,17 @@ export function primaryPhase(): ReachPhase {
   return state.status === "failed" || state.status === "closed" || !state.activeId ? "offline" : "settling";
 }
 /** `primaryPhase`, live. */
+/**
+ * Whether the merged lists are a real read: the computer the phone is at has
+ * answered in this connection, or another linked machine is online with its
+ * lists. Until then an empty list means "not yet", not "none".
+ */
+export function listsAnswered(): boolean {
+  if (!hub) return state.status === "open" && (state.projects.length > 0 || state.threads.length > 0);
+  if (hub.primaryListed) return true;
+  return hub.view().machines.some((m) => m.machineId !== hub!.primaryMachineId && !m.offline);
+}
+
 export function usePrimaryPhase(): ReachPhase {
   return useSyncExternalStore(subscribeConnections, primaryPhase, primaryPhase);
 }
