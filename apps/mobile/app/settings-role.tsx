@@ -43,7 +43,7 @@ export default function SettingsRoleScreen() {
     void saveSettings({ ...settings, orchestration: withGlobalRoleDefault(settings.orchestration, known.role, value) });
   };
   return (
-    <Page grouped>
+    <Page>
       <Stack.Screen options={{ title: known ? `${known.label} model` : "Model" }} />
       <ErrorBanner error={error} />
       {!known || !settings ? (

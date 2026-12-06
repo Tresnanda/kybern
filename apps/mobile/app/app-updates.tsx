@@ -3,7 +3,7 @@ import { Page } from "../src/ui/primitives";
 
 export default function AppUpdatesScreen() {
   return (
-    <Page grouped>
+    <Page>
       <AppUpdatesSettings />
     </Page>
   );
