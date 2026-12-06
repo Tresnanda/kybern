@@ -122,3 +122,31 @@ export function useThreadMachineItems(thread: Thread | null | undefined): MenuIt
     ];
   }, [thread, view]);
 }
+
+/**
+ * The app's other places for a threads header's "…", after Start a thread. The phone's Home capsule already has
+ * Tasks, Notes and Settings, so the Threads screen lists the rest; the iPad sidebar (`everything`) is the one way
+ * there on a wide layout and lists them all.
+ */
+export function destinationItems({ approvals, everything = false }: { approvals: number; everything?: boolean }): MenuItem[] {
+  const go = (path: "/todo" | "/notes" | "/projects" | "/pulls" | "/activity" | "/sessions" | "/settings") => () =>
+    everything ? router.navigate(path) : router.push(path);
+  return [
+    ...(everything
+      ? [
+          { title: "Tasks", icon: "checklist" as const, onPress: go("/todo") },
+          { title: "Notes", icon: "doc.text" as const, onPress: go("/notes") },
+        ]
+      : []),
+    { title: "Projects", icon: "folder", onPress: go("/projects") },
+    { title: "Pull requests", icon: "arrow.triangle.pull", onPress: go("/pulls") },
+    {
+      title: "Activity",
+      icon: "waveform.path",
+      subtitle: approvals ? `${approvals} waiting for you` : undefined,
+      onPress: go("/activity"),
+    },
+    { title: "Resume a session", icon: "clock.arrow.circlepath", onPress: go("/sessions") },
+    ...(everything ? [{ title: "Settings", icon: "gearshape" as const, onPress: go("/settings") }] : []),
+  ];
+}

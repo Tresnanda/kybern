@@ -1,14 +1,16 @@
 // One thread row for the Threads inbox, the iPad sidebar and Home's "Pick up a thread", after the owner's reference
 // (Synara's Activity) and T3 Code's thread list:
 //
-//   [mark] Title, one line, label weight ……………………………  ●     full row, 60 pt
+//   [mark] Title, one line, label weight ………………………  ● Working     full row, 60 pt
 //          📁 project   💻 machine (two or more machines)
 //
-//   [mark] Older title, muted ……………………………………………  3d    slim row (Older), 44 pt
+//   [mark] Older title, muted ……………………………………………  3d          slim row (Recent's tail), 44 pt
 //
-// The trailing slot is the state: an accent dot when the thread needs the reader (a request, or unread), a red dot
-// when it failed, a pulsing dot while the agent works, else the time. No cards, no hairlines; the long-press lifts the
-// row and opens the thread menu (pin, read state, archive with undo); the phone list keeps its swipes.
+// The trailing slot is the status, a dot and a short label (`STATUS_LABEL`, in T3 Code's order: Approval, Needs
+// input, Working, Failed, Done): accent for a request or an unseen finish, red for a failure, a breathing accent dot
+// while the agent works; without a status, the time. The iPad sidebar's narrow column keeps the dot on the right and
+// puts the label under the title. No cards, no hairlines; the long-press lifts the row and opens the thread menu
+// (pin, read state, archive with undo); the phone list keeps its swipes.
 import { threadAttention } from "../../../../packages/kybern-client/src/threadAttention";
 import { childState, delegationRoleLabel } from "../../../../packages/kybern-client/src/delegations";
 import { router } from "expo-router";
@@ -27,16 +29,18 @@ import { ContextMenu } from "../ui/ActionMenu";
 import { Swipeable, type SwipeAction } from "../ui/List";
 import type { MenuItem } from "../ui/menuModel";
 import { Icon, styles, T, Tap } from "../ui/primitives";
+import type { IconName } from "../ui/icons";
 import { ProviderMark } from "../ui/ProviderMark";
 import { radius, useTheme } from "../ui/theme";
 import { useSettings } from "../state/settings";
 import { originLabel } from "../../../../packages/kybern-client/src/forkMachine";
 import { archiveThread, threadMenuItems } from "./threadActions";
+import { rowStatus, STATUS_LABEL, STATUS_SPOKEN, type RowStatus } from "./inboxModel";
+import { SectionHeader } from "../ui/List";
 
 const untitled = (thread: Thread) => thread.title.trim() || "Untitled thread";
 
-/** What the trailing slot shows, most urgent first: needs you, working, failed, unread, else the time. */
-type RowState = "needs" | "working" | "failed" | "unread" | null;
+type RowState = RowStatus | null;
 
 const DOT = 8;
 
@@ -76,11 +80,32 @@ function PulseDot({ color }: { color: string }) {
   );
 }
 
-function Trailing({ state, thread, slim, child }: { state: RowState; thread: Thread; slim: boolean; child: boolean }) {
+/** The status dot: breathing while the agent works, red for a failure, accent otherwise. */
+function StatusDot({ state }: { state: RowStatus }) {
   const { colors } = useTheme();
-  if (state === "needs" || state === "unread") return <Dot color={colors.accent} />;
-  if (state === "failed") return <Dot color={colors.negative} />;
   if (state === "working") return <PulseDot color={colors.accent} />;
+  return <Dot color={state === "failed" ? colors.negative : colors.accent} />;
+}
+
+/** The status label's tone: what asks for the reader is tinted, the rest stays quiet. */
+const labelTone = (state: RowStatus) => (state === "failed" ? "negative" : state === "approval" || state === "input" ? "accent" : "secondary");
+
+/** The status as a dot and its short label. */
+function StatusLabel({ state, dot = true }: { state: RowStatus; dot?: boolean }) {
+  return (
+    <View style={[styles.line, { gap: 6, flexShrink: 0 }]}>
+      {dot ? <StatusDot state={state} /> : null}
+      <T variant="caption" tone={labelTone(state)} numberOfLines={1}>
+        {STATUS_LABEL[state]}
+      </T>
+    </View>
+  );
+}
+
+function Trailing({ state, thread, slim, child, compact }: { state: RowState; thread: Thread; slim: boolean; child: boolean; compact: boolean }) {
+  const { colors } = useTheme();
+  // The narrow sidebar puts the label under the title; the dot stays in the column.
+  if (state) return compact && !slim ? <StatusDot state={state} /> : <StatusLabel state={state} />;
   if (child) return null;
   if (thread.pinned && !slim) return <Icon name="pin.fill" size={12} color={colors.muted} />;
   return (
@@ -196,10 +221,11 @@ function InboxRow({ thread, title, project, machine, detail, state, child, slim,
             >
               {title}
             </T>
-            <Trailing state={state} thread={thread} slim={slim} child={child} />
+            <Trailing state={state} thread={thread} slim={slim} child={child} compact={compact} />
           </View>
-          {!slim && (project || machine || detail) ? (
+          {!slim && (project || machine || detail || (compact && state)) ? (
             <View style={[styles.line, { gap: 12 }]}>
+              {compact && state ? <StatusLabel state={state} dot={false} /> : null}
               {detail ? (
                 <T variant="footnote" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
                   {detail}
@@ -248,32 +274,27 @@ function Disclosure({ title, open, onToggle, compact }: { title: string; open: b
 }
 
 /**
- * A shelf's heading in the inbox: "Pinned", or a folding "Working 3 ›" / "Older 24 ⌄" (T3 Code's shelves). The count
- * is what the fold hides, so it shows on folding shelves only.
+ * A shelf's heading in the inbox, in the September caption style: a 12 pt glyph, the name and its count
+ * ("⚡ Running 3"). Shelves don't fold: a thread that needs the reader is never hidden.
  */
-export function ShelfHeader({ title, count: n, open, onToggle, compact = false }: { title: string; count: number; open?: boolean; onToggle?: () => void; compact?: boolean }) {
+export function ShelfHeader({
+  title,
+  icon,
+  count: n,
+  first = false,
+  compact = false,
+}: {
+  title: string;
+  icon: IconName;
+  count: number;
+  first?: boolean;
+  compact?: boolean;
+}) {
   const { colors } = useTheme();
-  const text = (
-    <>
-      <T variant="sectionHeader" tone="secondary" accessibilityRole="header">
-        {title}
-      </T>
-      {onToggle ? (
-        <>
-          <T variant="sectionHeader" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
-            {n}
-          </T>
-          <Icon name={open ? "chevron.down" : "chevron.right"} size={11} color={colors.muted} />
-        </>
-      ) : null}
-    </>
-  );
-  const style = [styles.line, { gap: 6, minHeight: 44, paddingHorizontal: compact ? 10 : 12, paddingTop: 12 }];
-  if (!onToggle) return <View style={style}>{text}</View>;
   return (
-    <Tap label={`${title}, ${count(n, "thread")}, ${open ? "expanded" : "collapsed"}`} expanded={open} feedback="none" onPress={onToggle} style={style}>
-      {text}
-    </Tap>
+    <View style={{ paddingHorizontal: compact ? 10 : 12 }}>
+      <SectionHeader title={title} count={n} first={first} leading={<Icon name={icon} size={12} color={colors.secondary} />} />
+    </View>
   );
 }
 
@@ -356,14 +377,14 @@ function ThreadListRowView({ row, ctx, slim = false }: RowProps) {
     const phase = childState(thread, pending);
     const kind = thread.delegation ? delegationRoleLabel(thread.delegation.role) : "Subagent";
     detail = `${kind} · ${agent}`;
-    state = phase.phase === "working" ? "working" : phase.phase === "waiting" ? "needs" : phase.phase === "failed" ? "failed" : null;
+    state =
+      phase.phase === "working" ? "working" : phase.phase === "waiting" ? (pending === "question" ? "input" : "approval") : phase.phase === "failed" ? "failed" : null;
     label = `${untitled(thread)}, ${kind}, ${phase.word}`;
   } else {
     const attention = threadAttention(thread, attentionSignals(list));
     const running = threadHasActivity(thread, ctx.activity ?? app.activity);
-    const waiting = attention.kind === "blocked" || thread.status === "awaiting-approval" || !!attention.badge;
-    state = waiting ? "needs" : running ? "working" : attention.kind === "failed" ? "failed" : attention.unread ? "unread" : null;
-    stateWord = attention.badge ?? (waiting ? "Needs you" : running ? "Working" : attention.kind === "failed" ? "Failed" : attention.unread ? "Unread" : "");
+    state = rowStatus(thread, attentionSignals(list), running);
+    stateWord = state ? STATUS_SPOKEN[state] : "";
     project = ctx.projectName(thread.project_id);
     // With two or more machines every row names its machine; a fork or delegation from another one says so too.
     const from = originLabel(thread);

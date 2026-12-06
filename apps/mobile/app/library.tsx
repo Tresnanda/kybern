@@ -1,14 +1,18 @@
 // The Threads inbox (phone), after T3 Code's thread list and the owner's
 // reference (Synara's Activity):
 //
-//   (‹)            ( ■ Work ⌄ )            (⌕) (…)     space picker in the title
+//   (‹)        ( ▦ All spaces ⌄ )          (⌕) (…)     space picker in the title
 //   All projects ⌄
-//   Pinned
-//   [mark] Title ……………………………………………… ●
+//   📌 Pinned 1
+//   ⚡ Running 2
+//   [mark] Title ………………………………………… ● Working
 //          📁 project   💻 machine
-//   …                                                    the active list, newest first
-//   Working 3 ›                                          folds (T3's working shelf)
-//   Older 24 ⌄                                           slim rows, then "Show 25 more"
+//   ✋ Needs you 3                                       approval, input, failed, done
+//   🕘 Recent 40                                         full rows, slim rows, "Show 25 more"
+//
+// Shelf rules live in `inboxModel.ts`. The other places (Projects, Pull
+// requests, Activity, Resume a session) sit in "…" after Start a thread; Home's
+// capsule has Tasks, Notes and Settings.
 //
 // Every linked machine's threads, merged; the machine is a word on the row, not
 // a filter. Search and the archive are one flat list. Switching space or
@@ -26,19 +30,18 @@ import { errorText, loadMoreThreads, omittedThreads, prefetchThreads, refreshAll
 import { attentionSignals, dismissAttention, useListState } from "../src/state/listState";
 import { useLists } from "../src/state/useLists";
 import { currentSpaceId, useSpaces } from "../src/state/spaces";
-import { useTasks } from "../src/state/tasks";
-import { activitySummary } from "../src/state/tasksModel";
 import { SpaceTitle, useNewSpaceItems, ValueCapsule } from "../src/features/Spaces";
 import { inboxItems, type InboxItem } from "../src/features/inboxModel";
 import { ShelfHeader, ShowMoreRow, ThreadListRow, type ThreadRowContext } from "../src/features/ThreadRows";
 import { ChromeList, PageChrome } from "../src/ui/glass/PageChrome";
 import { MenuButton } from "../src/ui/ActionMenu";
 import type { MenuItem } from "../src/ui/menuModel";
-import { Button, Empty, ErrorBanner, Icon, Row, styles, T, Tap } from "../src/ui/primitives";
+import { Button, Empty, ErrorBanner, Icon, styles, T, Tap } from "../src/ui/primitives";
+import { destinationItems } from "../src/features/threadActions";
 import { radius, type, useTheme } from "../src/ui/theme";
 
-/** What the reader chose, kept while the app runs: the project filter and which shelves are open. */
-const kept = { project: "all" as string, working: false, older: true };
+/** What the reader chose, kept while the app runs: the project filter. */
+const kept = { project: "all" as string };
 
 /** "All projects ⌄": the project filter, the space's projects in the reader's order. */
 function projectMenu(projects: readonly { id: string; name: string }[], chosen: string, onChange: (id: string) => void): MenuItem[] {
@@ -59,14 +62,12 @@ export default function Library() {
   const spaces = useSpaces();
   const spaceId = currentSpaceId(spaces);
   const newSpace = useNewSpaceItems();
-  const taskActivity = activitySummary(useTasks().tasks);
   const { colors } = useTheme();
   const { regular } = useLayout();
   const [filter, setFilter] = useState<ThreadFilter>(DEFAULT_FILTER);
   const [searching, setSearching] = useState(false);
   const [projectChoice, setProjectChoice] = useState(kept.project);
-  const [shelves, setShelves] = useState({ working: kept.working, older: kept.older });
-  const [pages, setPages] = useState({ older: 0, flat: 0 });
+  const [pages, setPages] = useState({ recent: 0, flat: 0 });
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -85,14 +86,8 @@ export default function Library() {
   const chooseProject = (id: string) => {
     kept.project = id;
     setProjectChoice(id);
-    setPages({ older: 0, flat: 0 });
+    setPages({ recent: 0, flat: 0 });
   };
-  const toggleShelf = (shelf: "working" | "older") =>
-    setShelves((old) => {
-      const next = { ...old, [shelf]: !old[shelf] };
-      kept[shelf] = next[shelf];
-      return next;
-    });
 
   const isWorking = useCallback((t: Thread) => threadHasActivity(t, lists.activity), [lists.activity]);
   const inProject = useCallback((t: Thread) => !project || t.project_id === project.id, [project]);
@@ -113,15 +108,14 @@ export default function Library() {
         signals: attentionSignals(list),
         isWorking,
         flat,
-        open: shelves,
         pages,
         omitted,
         now: Date.now(),
       }),
-    [rows, list, expanded, isWorking, flat, shelves, pages, omitted],
+    [rows, list, expanded, isWorking, flat, pages, omitted],
   );
   const showMore = (item: Extract<InboxItem, { kind: "more" }>) => {
-    setPages((old) => (flat ? { ...old, flat: old.flat + 1 } : { ...old, older: old.older + 1 }));
+    setPages((old) => (flat ? { ...old, flat: old.flat + 1 } : { ...old, recent: old.recent + 1 }));
     if (!item.load) return;
     // One project's next page at a time: the runtime pages one request at once.
     void omittedIds
@@ -175,6 +169,7 @@ export default function Library() {
   };
   const menu: MenuItem[] = [
     { title: "Start a thread", icon: "square.and.pencil", onPress: () => router.dismissTo("/") },
+    { title: "Go to", inline: true, children: destinationItems({ approvals: app.approvals.length }) },
     {
       title: "Agent",
       icon: "sparkles",
@@ -306,12 +301,7 @@ export default function Library() {
           item.kind === "more" ? (
             <ShowMoreRow next={item.next} onPress={() => showMore(item)} />
           ) : item.kind === "header" ? (
-            <ShelfHeader
-              title={item.title}
-              count={item.count}
-              open={item.open}
-              onToggle={item.shelf === "working" || item.shelf === "older" ? () => toggleShelf(item.shelf as "working" | "older") : undefined}
-            />
+            <ShelfHeader title={item.title} icon={item.icon} count={item.count} first={item.first} />
           ) : (
             <ThreadListRow row={item.row} ctx={ctx} slim={item.slim} />
           )
@@ -336,22 +326,6 @@ export default function Library() {
               ) : undefined
             }
           />
-        }
-        ListFooterComponent={
-          <View style={{ paddingTop: 24, marginTop: 20, paddingHorizontal: 12 }}>
-            <Row title="Tasks" icon="checklist" detail={taskActivity || undefined} onPress={() => router.push("/todo")} />
-            <Row title="Notes" icon="doc.text" onPress={() => router.push("/notes")} />
-            <Row title="Projects" icon="folder" onPress={() => router.push("/projects")} />
-            <Row title="Pull requests" icon="arrow.triangle.pull" onPress={() => router.push("/pulls")} />
-            <Row
-              title="Activity"
-              icon="waveform.path"
-              detail={app.approvals.length ? `${app.approvals.length} waiting for you` : undefined}
-              onPress={() => router.push("/activity")}
-            />
-            <Row title="Resume a session" icon="clock.arrow.circlepath" onPress={() => router.push("/sessions")} />
-            <Row title="Settings" icon="gearshape" onPress={() => router.push("/settings")} />
-          </View>
         }
       />
     </PageChrome>

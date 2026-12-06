@@ -493,7 +493,8 @@ the agent.
 ### Scope bar (`src/features/ScopeBar.tsx`)
 
 Notes and Tasks open with one compact row under the search: the space chip
-(`SpaceSwitcher always`, so Manage spaces stays reachable with one space) and a
+(`SpaceSwitcher always`, so Manage spaces stays reachable with one space; it
+reads "All spaces" by default) and a
 project filter capsule (“All projects ⌄”, “Global ⌄”, “kybern ⌄” with the
 project's dot) opening a menu of All projects, then Global and the space's
 projects. Both are `ValueCapsule`s and open the same menus as the inbox's
@@ -512,21 +513,39 @@ design, after T3 Code's thread list. Every linked machine's threads, merged:
 no machine filter in lists (the composer picks the machine for a new thread).
 
 - Header: back, the **space picker** as the centre title (`SpaceTitle`: a glass
-  pill with the space's tile, name and ⌄; the menu lists the spaces with their
-  tiles and project counts, the active one checked, then New space and Manage
-  spaces). With one space the title is plain text and New space sits in "…".
-  Then search and "…" (Start a thread, Agent, Archived threads, Mark all as
-  read). Below: "All projects ⌄", the project filter.
-- Shelves (`inboxItems`): Pinned, the active list (newest first), a folding
-  Working shelf, and Older as slim rows (10, then "Show 25 more", then the
-  computers' unlisted threads). A thread that needs the reader never folds
-  away. Search and the archive are one flat list.
+  pill with the space's tile, name and ⌄; the menu lists **All spaces** (the
+  default, a grid mark), then the spaces with their tiles and project counts,
+  the active one checked, then New space and Manage spaces). With one space the
+  title is plain text and New space sits in "…". Then search and "…" (Start a
+  thread; Projects, Pull requests, Activity, Resume a session; Agent, Archived
+  threads, Mark all as read). Below: "All projects ⌄", the project filter. No
+  link list at the bottom: Home's capsule has Tasks, Notes and Settings.
+- Shelves (`inboxItems`), in this order, each with a caption-style
+  `SectionHeader` (12 pt glyph, name, count). None of them fold:
+  1. 📌 **Pinned**, only when something is pinned.
+  2. ⚡ **Running**: agents at work, newest first. (T3 folds its Working
+     shelf; the owner asked for running first and open.)
+  3. ✋ **Needs you**: approval, input, failed, finished-not-yet-seen, in that
+     order, then newest.
+  4. 🕘 **Recent**: everything else, newest first. 8 full rows, then slim rows
+     (also from the first daemon-Older thread on), 20 rows, then "Show 25
+     more", then the computers' unlisted threads. With no other shelf it has
+     no heading.
+  No segmented control: a segment would hide threads that need the reader.
+  Search and the archive are one flat list. Home's "Pick up a thread" shows the
+  first two in this order (`inboxOrder`).
 - Row: the agent's mark, the title in one line (`label` weight, 17 pt on the
   phone), then 📁 project and 💻 machine (two or more machines) in `footnote`.
-  Trailing: accent dot (needs you, unread), red dot (failed), a breathing
-  accent dot (working), else the time. 60 pt, 12 pt inside the list's 12 pt
-  edge, no hairlines. Long-press lifts the row as a card and opens the thread
-  menu; the phone keeps Pin and Archive swipes.
+  Trailing: the status as a dot and a `caption` label (`STATUS_LABEL`:
+  Approval, Needs input, Working, Failed, Done; accent for requests, red for
+  failed, a breathing dot while working), else the time. The iPad sidebar's
+  narrow column keeps the dot on the right and puts the label under the title.
+  60 pt, 12 pt inside the list's 12 pt edge, no hairlines. Long-press lifts the
+  row as a card and opens the thread menu; the phone keeps Pin and Archive
+  swipes.
+- iPad sidebar header: the space picker, New thread · Hide sidebar, and "…"
+  (the thread options plus Tasks, Notes, Projects, Pull requests, Activity,
+  Resume a session and Settings).
 - Switching space or project swaps the list without motion.
 
 ### Copy helpers

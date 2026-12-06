@@ -17,15 +17,15 @@ import { DEFAULT_FILTER, emptyText, filterThreads, orderProjects, threadAgents, 
 import { MenuButton } from "../ui/ActionMenu";
 import { useReduceTransparency, useWindowControlsInset } from "../ui/ChromeBar";
 import type { MenuItem } from "../ui/menuModel";
-import { Button, Empty, ErrorBanner, Icon, Row, styles, T, Tap } from "../ui/primitives";
+import { Button, Empty, ErrorBanner, Icon, styles, T, Tap } from "../ui/primitives";
 import { GlassButtonGroup } from "../ui/glass";
 import { radius, type, useTheme } from "../ui/theme";
-import { useTasks } from "../state/tasks";
-import { activitySummary } from "../state/tasksModel";
 import { SpaceTitle, useNewSpaceItems } from "./Spaces";
 import { inboxItems, type InboxItem } from "./inboxModel";
 import { ShelfHeader, ShowMoreRow, ThreadListRow, type ThreadRowContext } from "./ThreadRows";
 import { ValueCapsule } from "./Spaces";
+import { destinationItems } from "./threadActions";
+import { GlassMenuButton } from "../ui/glass/PageChrome";
 
 /** The sidebar's title: the space picker with two or more spaces, else the mark and the wordmark. */
 function SidebarTitle() {
@@ -55,8 +55,12 @@ function SidebarMaterial() {
   return <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]} />;
 }
 
-/** The sidebar's header: the title menu, New thread and Hide sidebar. A separate piece so its chrome can change alone. */
-function SidebarHeader() {
+/**
+ * The sidebar's header: the title menu, New thread and Hide sidebar, then "…" (the thread options and every other
+ * place: Tasks, Notes, Projects, Pull requests, Activity, Resume a session, Settings). A separate piece so its chrome
+ * can change alone.
+ */
+function SidebarHeader({ menu }: { menu: readonly MenuItem[] }) {
   const insets = useSafeAreaInsets();
   const { toggleSidebar } = useLayout();
   // iPadOS windowing puts the window controls over the sidebar's top-left corner.
@@ -72,22 +76,25 @@ function SidebarHeader() {
       }}
     >
       <SidebarTitle />
-      <GlassButtonGroup
-        items={[
-          { name: "square.and.pencil", label: "Start a thread", onPress: () => router.navigate("/") },
-          { name: "sidebar.left", label: "Hide sidebar", onPress: toggleSidebar },
-        ]}
-      />
+      <View style={[styles.line, { gap: 8 }]}>
+        <GlassButtonGroup
+          items={[
+            { name: "square.and.pencil", label: "Start a thread", onPress: () => router.navigate("/") },
+            { name: "sidebar.left", label: "Hide sidebar", onPress: toggleSidebar },
+          ]}
+        />
+        <GlassMenuButton items={menu} title="Threads" label="More" />
+      </View>
     </View>
   );
 }
 
-/** What the reader chose, kept while the app runs: the project filter and which shelves are open. */
-const kept = { project: "all" as string, working: false, older: true };
+/** What the reader chose, kept while the app runs: the project filter. */
+const kept = { project: "all" as string };
 
 // The persistent inbox shown beside the detail on wide layouts: the phone's
 // Threads inbox in a column (same shelves, rows and filters), with the search
-// field always open. The shell owns the collapse/resize animation; this always
+// field always open. No link list under the threads: the header's "…" has them. The shell owns the collapse/resize animation; this always
 // fills its column.
 export function Sidebar() {
   const app = useApp();
@@ -96,13 +103,11 @@ export function Sidebar() {
   const spaces = useSpaces();
   const spaceId = currentSpaceId(spaces);
   const newSpace = useNewSpaceItems();
-  const taskActivity = activitySummary(useTasks().tasks);
   const { colors } = useTheme();
   const activeId = useGlobalSearchParams<{ id?: string }>().id;
   const [filter, setFilter] = useState<ThreadFilter>(DEFAULT_FILTER);
   const [projectChoice, setProjectChoice] = useState(kept.project);
-  const [shelves, setShelves] = useState({ working: kept.working, older: kept.older });
-  const [pages, setPages] = useState({ older: 0, flat: 0 });
+  const [pages, setPages] = useState({ recent: 0, flat: 0 });
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [error, setError] = useState("");
 
@@ -114,14 +119,8 @@ export function Sidebar() {
   const chooseProject = (id: string) => {
     kept.project = id;
     setProjectChoice(id);
-    setPages({ older: 0, flat: 0 });
+    setPages({ recent: 0, flat: 0 });
   };
-  const toggleShelf = (shelf: "working" | "older") =>
-    setShelves((old) => {
-      const next = { ...old, [shelf]: !old[shelf] };
-      kept[shelf] = next[shelf];
-      return next;
-    });
 
   const isWorking = useCallback((t: Thread) => threadHasActivity(t, lists.activity), [lists.activity]);
   const inProject = useCallback((t: Thread) => !project || t.project_id === project.id, [project]);
@@ -141,16 +140,15 @@ export function Sidebar() {
         signals: attentionSignals(list),
         isWorking,
         flat,
-        open: shelves,
         pages,
         omitted,
         now: Date.now(),
         activeId,
       }),
-    [rows, list, expanded, isWorking, flat, shelves, pages, omitted, activeId],
+    [rows, list, expanded, isWorking, flat, pages, omitted, activeId],
   );
   const showMore = (item: Extract<InboxItem, { kind: "more" }>) => {
-    setPages((old) => (flat ? { ...old, flat: old.flat + 1 } : { ...old, older: old.older + 1 }));
+    setPages((old) => (flat ? { ...old, flat: old.flat + 1 } : { ...old, recent: old.recent + 1 }));
     if (!item.load) return;
     void omittedIds
       .reduce((chain, id) => chain.then(() => loadMoreThreads(id)), Promise.resolve())
@@ -197,6 +195,7 @@ export function Sidebar() {
     ...(attention.length
       ? [{ title: "Mark all as read", icon: "checkmark.circle" as const, onPress: () => dismissAttention(attention.map((i) => i.thread)) }]
       : []),
+    { title: "Go to", inline: true, children: destinationItems({ approvals: app.approvals.length, everything: true }) },
     ...(newSpace.length ? [{ title: "Spaces", inline: true, children: newSpace }] : []),
   ];
   const projectItems: MenuItem[] = [
@@ -208,7 +207,7 @@ export function Sidebar() {
   return (
     <View style={{ flex: 1, width: "100%" }}>
       <SidebarMaterial />
-      <SidebarHeader />
+      <SidebarHeader menu={menu} />
       <ScrollView
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -267,7 +266,6 @@ export function Sidebar() {
                 <Icon name="xmark.circle" size={14} color={colors.muted} />
               </Tap>
             ) : null}
-            <MenuButton items={menu} title="Threads" label="Thread options" />
           </View>
         </View>
         {filter.archived ? (
@@ -282,14 +280,7 @@ export function Sidebar() {
           item.kind === "more" ? (
             <ShowMoreRow key={item.key} compact next={item.next} onPress={() => showMore(item)} />
           ) : item.kind === "header" ? (
-            <ShelfHeader
-              key={item.key}
-              compact
-              title={item.title}
-              count={item.count}
-              open={item.open}
-              onToggle={item.shelf === "working" || item.shelf === "older" ? () => toggleShelf(item.shelf as "working" | "older") : undefined}
-            />
+            <ShelfHeader key={item.key} compact title={item.title} icon={item.icon} count={item.count} first={item.first} />
           ) : (
             <ThreadListRow key={item.key} row={item.row} ctx={ctx} slim={item.slim} />
           ),
@@ -302,20 +293,6 @@ export function Sidebar() {
             />
           </View>
         )}
-        <View style={{ marginTop: 20, paddingHorizontal: 4 }}>
-          <Row title="Tasks" icon="checklist" detail={taskActivity || undefined} onPress={() => router.navigate("/todo")} />
-          <Row title="Notes" icon="doc.text" onPress={() => router.navigate("/notes")} />
-          <Row title="Projects" icon="folder" onPress={() => router.navigate("/projects")} />
-          <Row title="Pull requests" icon="arrow.triangle.pull" onPress={() => router.navigate("/pulls")} />
-          <Row
-            title="Activity"
-            icon="waveform.path"
-            detail={app.approvals.length ? `${app.approvals.length} waiting for you` : undefined}
-            onPress={() => router.navigate("/activity")}
-          />
-          <Row title="Resume a session" icon="clock.arrow.circlepath" onPress={() => router.navigate("/sessions")} />
-          <Row title="Settings" icon="gearshape" onPress={() => router.navigate("/settings")} />
-        </View>
       </ScrollView>
     </View>
   );
