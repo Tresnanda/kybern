@@ -4,12 +4,14 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { motion } from '@gpuix/react'
 import { GitCommitIcon, GithubIcon, Edit02Icon, Copy01Icon, ArrowUpRight01Icon } from '@hugeicons/core-free-icons'
 import type { Diff, GitStatus, Thread } from '../../../../packages/kybern-client/src/types.ts'
+import type { ProblemView } from '../../../../packages/kybern-client/src/problems.ts'
 import { Icon, glyph } from '../icons.tsx'
 import { N } from '../nav/glyphs.ts'
 import { Menu, MenuItem, MenuLabel, MenuSeparator, muted } from '../nav/overlay.tsx'
 import { surfaceShadow } from '../composer/Menu.tsx'
 import { frostBackdrop, frostFill, useGlass } from '../platform/glass.ts'
-import { getClient, onOpenEvent, useApp } from '../state.ts'
+import { onOpenEvent, requireThreadClient, threadClient, useApp } from '../state.ts'
+import type { KybernClient } from '../../../../packages/kybern-client/src/client.ts'
 import { openTab } from '../tabs/open.ts'
 import { chooseTab, setDock, type DockTab } from '../dock/store.ts'
 import { openWeb } from '../dock/Diff.tsx'
@@ -81,6 +83,12 @@ function SectionTitle({ children }: { children: string }) {
   return <><div style={{ height: 1, backgroundColor: t.borderLight, marginTop: 4, marginBottom: 4 }} /><Label color={muted(t, 0.4)} size={13} lineHeight={16} style={{ paddingLeft: 8, paddingTop: 4, paddingBottom: 4 }}>{children}</Label></>
 }
 
+/** The words for a failed read of the branch. A "not found" that names nothing is a guess, so it says only what to do; a machine that is away says so. */
+function branchProblem(error: unknown): ProblemView {
+  const view = describe(error, { action: 'load this branch', goal: 'see this branch' })
+  return view.kind === 'not_found' && !view.subject ? { ...view, body: 'Try again. If it keeps failing, show details and report it.', action: { id: 'retry', label: 'Try again' } } : view
+}
+
 function EnvironmentPanel({ threadId }: { threadId: string }) {
   const t = useTheme()
   const thread = useApp((s) => s.open.thread ?? s.threads.find((th) => th.id === threadId)) as Thread | undefined
@@ -93,11 +101,13 @@ function EnvironmentPanel({ threadId }: { threadId: string }) {
   const [busy, setBusy] = useState(false)
   const [reload, setReload] = useState(0)
   const refresh = () => setReload((n) => n + 1)
+  // The thread may live on another machine than this one: its git status, diff and commits are that machine's.
+  const machineId = useApp((s) => s.selectedMachineId)
   useEffect(() => {
     let live = true
     setError(null)
-    const client = getClient()
-    if (!client) return
+    let client: KybernClient
+    try { client = requireThreadClient(threadId, machineId) } catch (e) { setGit(null); setDiff(null); setError(e); return }
     // A new thread has no checkpoint yet. Its diff failure must not hide valid
     // repository information (branch, remotes and working-tree status).
     void Promise.allSettled([client.call('git.status', { thread_id: threadId }), client.call('threads.diff', { thread_id: threadId, include_patch: false })]).then(([status, changes]) => {
@@ -109,7 +119,7 @@ function EnvironmentPanel({ threadId }: { threadId: string }) {
       setError(failures.length ? failures[0].reason ?? new Error('Unknown failure') : null)
     })
     return () => { live = false }
-  }, [threadId, reload])
+  }, [threadId, machineId, reload])
   useEffect(() => onOpenEvent((e) => { if (e.thread_id === threadId && (e.kind === 'turn_completed' || e.kind === 'turn_failed')) refresh() }), [threadId])
   const cwd = thread?.cwd ?? project?.path ?? ''
   const group = !!thread && isGroupThread(thread)
@@ -122,25 +132,27 @@ function EnvironmentPanel({ threadId }: { threadId: string }) {
   const run = async (kind: 'commit' | 'pr') => {
     if (busy) return
     setBusy(true)
-    const client = getClient()!
+    let client: KybernClient | undefined
+    const stale = () => { try { return threadClient(threadId, machineId) !== client } catch { return false } }
     try {
+      client = requireThreadClient(threadId, machineId)
       if (kind === 'commit') {
         const result = await client.call('git.commit', { thread_id: threadId })
-        if (getClient() !== client) return
+        if (stale()) return
         toast('Committed', { description: result.message })
       } else {
         const result = await client.call('github.pr.create', { thread_id: threadId })
-        if (getClient() !== client) return
+        if (stale()) return
         toast('Pull request opened', { description: result.title, action: { label: 'Open', onClick: () => openWeb(result.url) } })
       }
       refresh()
-    } catch (e) { if (getClient() !== client) return; toastProblem(e, kind === 'commit' ? { action: 'commit', projectId: thread?.project_id } : { action: 'create the pull request', goal: 'create pull requests', projectId: thread?.project_id }) } finally { setBusy(false) }
+    } catch (e) { if (client && stale()) return; toastProblem(e, kind === 'commit' ? { action: 'commit', projectId: thread?.project_id } : { action: 'create the pull request', goal: 'create pull requests', projectId: thread?.project_id }) } finally { setBusy(false) }
   }
   return <>
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 8 }}><Label color={muted(t, 0.4)} size={14} lineHeight={21}>Environment</Label>
       <Menu testId="environment-sections" align="end" width={192} trigger={() => <IconButton label="Sections" icon={N.settings} glyph={14} />}><MenuLabel>Sections</MenuLabel>{SECTIONS.map(([key, label]) => <MenuItem key={key} id={key} testId={`environment-section-${key}`} label={label} checked={!hidden[key]} keepOpen onSelect={() => { const next = { ...hidden, [key]: !hidden[key] }; setHidden(next); save('kybern.env.hidden', next) }} />)}</Menu>
     </div>
-    {error != null && <ProblemRow {...problemProps(describe(error, { action: 'read this branch', goal: 'see this branch' }), { retry: refresh, projectId: thread?.project_id }, 'environment-problem')} />}
+    {error != null && <ProblemRow flush {...problemProps(branchProblem(error), { retry: refresh, projectId: thread?.project_id }, 'environment-problem')} />}
     {!hidden.changes && <Row testId="environment-changes" icon={G.changes} label="Changes" disabled={!diff?.files.length} onClick={() => dock('changes')} trailing={(diff?.files.length ?? 0) > 0 && <><Label color={t.green} size={12}>{`+${diff?.files.reduce((n, f) => n + f.additions, 0) ?? 0}`}</Label><Label color={t.red} size={12}>{`−${diff?.files.reduce((n, f) => n + f.deletions, 0) ?? 0}`}</Label></>} />}
     <Menu testId="environment-running" width={260} trigger={() => <Row decorative icon={thread?.worktree ? N.worktree : N.laptop} label={thread?.worktree ? 'Worktree' : local ? 'Local' : 'Remote'} trailing={group ? <><Label color={t.textSecondary} size={12}>{repoBadge(included.length)}</Label>{chevron}</> : chevron} />}><MenuLabel>Running in</MenuLabel><MenuItem id="cwd" label={cwd || 'Local'} checked disabled={!local || !cwd} onSelect={() => revealQuietly(cwd)} /></Menu>
     {git?.is_git && <><Menu testId="environment-branch" width={260} trigger={() => <Row decorative icon={N.branch} label={(group ? thread?.worktree?.branch : null) ?? git.branch ?? 'detached'} trailing={group ? <><Label color={t.textSecondary} size={12}>{`in ${repoBadge(included.length)}`}</Label>{chevron}</> : chevron} />}><MenuLabel>Branch</MenuLabel><MenuItem id="branch" label={git.branch ?? 'detached'} detail={`${git.ahead ? `↑${git.ahead}` : ''}${git.behind ? ` ↓${git.behind}` : ''}`} disabled onSelect={() => {}} />{git.upstream && <MenuItem id="upstream" label={`Tracks ${git.upstream}`} disabled onSelect={() => {}} />}<MenuSeparator /><MenuItem id="copy" icon={G.copy} label="Copy branch name" onSelect={() => copyText(git.branch ?? '')} /></Menu>

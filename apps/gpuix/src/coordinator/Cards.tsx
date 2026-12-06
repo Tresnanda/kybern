@@ -18,7 +18,7 @@ import { respondApproval } from '../transcript/store.ts'
 import { T } from '../transcript/glyphs.ts'
 import { glyph, ICONS } from '../icons.tsx'
 import { NOTE_CATEGORIES } from '../../../../packages/kybern-client/src/notesHistory.ts'
-import { getClient } from '../state.ts'
+import { requireProjectClient } from '../state.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { isPrimary } from '../platform/keys.ts'
 
@@ -115,7 +115,7 @@ export function TidyNotesCard({ projectId, offer, onOffer }: { projectId: string
     if (busy) return
     setBusy(kind); setError('')
     try {
-      const client = getClient()!
+      const client = requireProjectClient(projectId)
       if (kind === 'snooze') onOffer(await client.call('notes.tidy_snooze', { project_id: projectId }))
       else { await client.call('notes.tidy_start', { project_id: projectId }); onOffer({ ...offer, offer: false }) }
     } catch (e) { setError(problemSentence(e, { action: kind === 'start' ? 'start tidying' : 'snooze this' })) } finally { setBusy(null) }

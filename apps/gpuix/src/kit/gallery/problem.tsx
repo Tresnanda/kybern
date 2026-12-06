@@ -4,6 +4,9 @@
 import { useEffect, useState, type ComponentType } from 'react'
 import { Label, useTheme } from '../../ui.tsx'
 import { toast, Toaster } from '../../shell/toasts.tsx'
+import { Edit02Icon } from '@hugeicons/core-free-icons'
+import { Icon, glyph } from '../../icons.tsx'
+import { N } from '../../nav/glyphs.ts'
 import { ProblemRow, ProblemState, type ProblemProps } from '../Problem.tsx'
 
 type Spec = Omit<ProblemProps, 'primary' | 'secondary' | 'testId'> & { primary?: string; secondary?: string }
@@ -59,4 +62,30 @@ function Problems() {
   )
 }
 
-export const sections: Record<string, ComponentType> = { problem: Problems }
+/** A row of the Environment panel (`environment/Panel.tsx` `Row`): 8 px inset, a 16 px icon, an 8 px gap, a 14/21 label. */
+function PanelRow({ icon, label }: { icon: string; label: string }) {
+  const t = useTheme()
+  return <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', minHeight: 29, paddingLeft: 8, paddingRight: 8, paddingTop: 4, paddingBottom: 4, borderRadius: 8 }}>
+    <Icon source={icon} size={16} color={t.text} /><Label color={t.text} size={14} lineHeight={21}>{label}</Label>
+  </div>
+}
+
+/** The Environment panel's failed read in a 288 px panel, on the card it had (left) and flush (right), between the rows it must line up with. */
+function ProblemPanels() {
+  const t = useTheme()
+  const frame = { display: 'flex', flexDirection: 'column', width: 288, padding: 6, gap: 2, borderRadius: 16, borderWidth: 1, borderColor: t.borderLight, backgroundColor: t.popover } as const
+  const panel = (testId: string, problem: ProblemProps) => <div testId={testId} style={frame}>
+    <Label color={t.textSecondary} size={14} lineHeight={21} style={{ paddingLeft: 8 }}>Environment</Label>
+    <ProblemRow {...problem} testId={`${testId}-problem`} />
+    <PanelRow icon={glyph(Edit02Icon)} label="Changes" />
+    <PanelRow icon={N.laptop} label="Local" />
+    <PanelRow icon={N.layoutSidebar} label="Editor view" />
+  </div>
+  return <div style={{ display: 'flex', flexDirection: 'row', gap: 48, padding: 48 }}>
+    {panel('panel-before', { title: 'Couldn’t read this branch', body: 'It may have been deleted or moved. Refresh, then try again.', primary: { label: 'Refresh', onClick: () => {} }, detail: 'not found: thread' })}
+    {panel('panel-after', { flush: true, title: 'Couldn’t load this branch', body: 'Try again. If it keeps failing, show details and report it.', primary: { label: 'Try again', onClick: () => {} }, detail: 'not found: thread' })}
+    {panel('panel-offline', { flush: true, tone: 'neutral', icon: 'offline', title: 'fedora is offline', body: 'Kybern keeps trying. Make sure that computer is awake and online.', primary: { label: 'Try again', onClick: () => {} } })}
+  </div>
+}
+
+export const sections: Record<string, ComponentType> = { problem: Problems, 'problem-panel': ProblemPanels }

@@ -7,8 +7,11 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 
 const root = path.resolve(import.meta.dir, '..')
-const FOLDERS = ['composer', 'transcript', 'dock', 'requests', 'terminal', 'preview', 'tabs', 'subagents', 'draft', 'pulls']
-const FILES = ['Composer.tsx', 'Transcript.tsx']
+const FOLDERS = ['composer', 'transcript', 'dock', 'requests', 'terminal', 'preview', 'tabs', 'subagents', 'draft', 'pulls', 'environment', 'live', 'groups']
+// Single files that sit among machine-wide ones: the thread's or project's own calls (git, worktree, rotation, sessions, integrations,
+// notes tidy, stopping threads on close) go to the machine that owns it. `AgentItem.tsx` (notes and tasks by id) and `nav/live.ts`
+// (the local daemon's event stream) are the local daemon's on purpose and stay out.
+const FILES = ['Composer.tsx', 'Transcript.tsx', 'dialogs/WorktreeCleanup.tsx', 'dialogs/Repositories.tsx', 'settings/Integrations.tsx', 'nav/Archived.tsx', 'nav/Sessions.tsx', 'coordinator/rotation.ts', 'coordinator/tidy.ts', 'coordinator/Cards.tsx', 'shell/CloseGuard.tsx']
 /** Tests, mocks and on-screen checks drive the real or a fake connection directly. */
 const exempt = (name: string) => /\.(test|verify)\.[tj]sx?$/.test(name) || /^verify[-.]/.test(name) || /\.fixture\.[tj]sx?$/.test(name) || /\.lab\.[tj]sx?$/.test(name)
 

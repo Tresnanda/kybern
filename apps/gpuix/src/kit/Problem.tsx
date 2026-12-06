@@ -43,6 +43,8 @@ export interface ProblemProps {
   /** Opens the review step of "Report a problem". Shown quietly inside the details, never as a button of its own. */
   onReport?: () => void
   testId?: string
+  /** `ProblemRow` only: drawn as a row of its panel (no card edge), for a list of 16 px icon rows with an 8 px inset (the Environment panel). */
+  flush?: boolean
 }
 
 const column = { display: 'flex', flexDirection: 'column', minWidth: 0 } as const
@@ -122,10 +124,29 @@ export function ProblemState({ tone: name = 'danger', icon = 'alert', title, bod
 }
 
 /** A failure inside a section: the `Card` in the tone, a leading glyph, the headline and one sentence, then the fix. */
-export function ProblemRow({ tone: name = 'danger', icon = 'alert', title, body, primary, secondary, detail, onReport, testId = 'problem' }: ProblemProps) {
+export function ProblemRow({ tone: name = 'danger', icon = 'alert', title, body, primary, secondary, detail, onReport, testId = 'problem', flush }: ProblemProps) {
   const t = useTheme()
   const details = useDetails(detail, testId, onReport)
   const c = toneOf(t, name)
+  // Flush: one of the panel's own rows. The row grid is an 8 px inset, a 16 px icon, an 8 px gap and the text column; the tint
+  // takes the row radius (8) and, with 4 px above and below, the rhythm of a section divider.
+  if (flush) return (
+    <div role="alert" testId={testId} style={{ display: 'flex', flexDirection: 'row', alignItems: 'flex-start', gap: 8, minWidth: 0, width: '100%', marginTop: 4, marginBottom: 4, paddingLeft: 8, paddingRight: 8, paddingTop: 4, paddingBottom: 6, borderRadius: 8, backgroundColor: c.fill(t.problem.rowFill) }}>
+      <Icon source={glyphSource(icon)} size={16} color={c.glyph} style={{ marginTop: 3 }} />
+      <div style={{ ...column, flexGrow: 1, flexShrink: 1, gap: 2 }}>
+        <Label color={t.text} size={14} lineHeight={21} weight={500}>{title}</Label>
+        {body && <Label color={t.problem.help} size={13} lineHeight={18}>{body}</Label>}
+        {(primary || secondary || details.toggle) && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 6 }}>
+            {primary && <Button testId={primary.testId ?? `${testId}-primary`} size="sm" variant="primary" busy={primary.busy} onClick={primary.onClick}>{primary.label}</Button>}
+            {secondary && <Button testId={secondary.testId ?? `${testId}-secondary`} size="sm" variant={primary ? 'secondary' : 'primary'} busy={secondary.busy} onClick={secondary.onClick}>{secondary.label}</Button>}
+            {details.toggle}
+          </div>
+        )}
+        {details.box && <div style={{ marginTop: 6 }}>{details.box}</div>}
+      </div>
+    </div>
+  )
   return (
     <Card testId={testId} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: c.fill(t.problem.rowFill), borderColor: c.edge(t.problem.rowEdge) }}>
       <Icon source={glyphSource(icon)} size={16} color={c.glyph} style={{ marginTop: 2 }} />

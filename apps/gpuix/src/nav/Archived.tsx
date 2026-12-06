@@ -12,7 +12,7 @@ import type { Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { MatrixLoader } from '../MatrixLoader.tsx'
 import { Button } from '../kit/Button.tsx'
 import { toastProblem } from '../problems/toast.ts'
-import { getClient, useApp } from '../state.ts'
+import { requireProjectClient, useApp } from '../state.ts'
 import { Label, ProviderMark, useTheme } from '../ui.tsx'
 import { unarchiveThread } from './actions.ts'
 import { openThread } from './history.ts'
@@ -41,8 +41,8 @@ function ArchivedList({ projectId }: { projectId: string }) {
   useEffect(() => {
     let live = true
     setLoad({ state: 'loading' })
-    const client = getClient()
-    if (!client) return
+    let client
+    try { client = requireProjectClient(projectId) } catch (error) { setLoad({ state: 'failed', error }); return }
     client
       .call('threads.list', { project_id: projectId, include_archived: true })
       .then((result) => {

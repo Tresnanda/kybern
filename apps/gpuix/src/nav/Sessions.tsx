@@ -10,7 +10,7 @@ import { relativeTime } from '@/lib/format'
 import type { ProviderKind, SavedSession } from '../../../../packages/kybern-client/src/types.ts'
 import { MatrixLoader } from '../MatrixLoader.tsx'
 import { Rise } from '../motion/kit.tsx'
-import { getClient, useApp } from '../state.ts'
+import { projectClient, requireClient, useApp } from '../state.ts'
 import { inSpace } from '../../../../packages/kybern-client/src/spaces.ts'
 import { useCurrentSpaceId } from '../spaces/current.ts'
 import { Label, ProviderMark, useTheme } from '../ui.tsx'
@@ -69,7 +69,7 @@ function SessionPicker({ projectId: initialProject }: { projectId: string | null
     async (kind: ProviderKind, cursor: string | null, current: number) => {
       setPages((prev) => ({ ...prev, [kind]: { sessions: cursor ? (prev[kind]?.sessions ?? []) : [], next_cursor: cursor, loading: true } }))
       try {
-        const result = await getClient()!.call('sessions.list', { provider: kind, project_id: projectId, query: query.trim(), cursor })
+        const result = await (projectId ? projectClient(projectId) ?? requireClient() : requireClient()).call('sessions.list', { provider: kind, project_id: projectId, query: query.trim(), cursor })
         if (generation.current !== current) return
         setPages((prev) => {
           const before = cursor ? (prev[kind]?.sessions ?? []) : []

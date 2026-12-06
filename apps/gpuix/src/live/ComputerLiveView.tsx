@@ -3,7 +3,7 @@ import { BACKDROP_ALLOWED } from '../native/backdrop-material.ts'
 import { motion, useGpuix, type ImgInstance } from '@gpuix/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ComputerFrame, Settings } from '../../../../packages/kybern-client/src/types.ts'
-import { getClient, useApp } from '../state.ts'
+import { callThread, threadClient, useApp } from '../state.ts'
 import { onWindowVisibility, isWindowVisible } from '../native/visibility.ts'
 import { useDock } from '../dock/store.ts'
 import { IconButton } from '../kit/IconButton.tsx'
@@ -20,20 +20,23 @@ import { FramePoller } from './poll.ts'
 const LIVE_CARD = { backgroundColor: '#000000', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', boxShadow: { offsetX: 0, offsetY: 16, blurRadius: 56, spreadRadius: -16, color: 'rgba(0,0,0,0.5)' } } as const
 export function ComputerLiveView({ insetBottom = 0 }: { insetBottom?: number } = {}) {
   const id = useApp(s => s.selectedId)
+  const machineId = useApp(s => s.selectedMachineId)
   const thread = useApp(s => s.open.thread)
   const connected = useApp(s => s.status === 'open')
   const [enabled, setEnabled] = useState(false)
   useEffect(() => {
-    const client = getClient()
+    // The computer-use setting that counts is the one of the machine the thread runs on.
+    let client: ReturnType<typeof threadClient>
+    try { client = threadClient(id, machineId) } catch { return }
     if (!client || !connected) return
     let alive = true, revision = 0
     const off = client.onNotification('settings.changed', payload => { const s = (payload as { settings?: Settings }).settings; if (s) { revision++; setEnabled(s.computer_use?.enabled ?? false) } })
     void client.call('settings.get', {}).then(s => { if (alive && !revision) setEnabled(s.computer_use?.enabled ?? false) }).catch(() => {})
     return () => { alive = false; off() }
-  }, [connected])
-  return enabled && id && thread?.id === id ? <Live key={id} insetBottom={insetBottom} threadId={id} running={thread.status === 'running' || thread.status === 'awaiting-approval'} /> : null
+  }, [connected, id, machineId])
+  return enabled && id && thread?.id === id ? <Live key={id} insetBottom={insetBottom} threadId={id} machineId={machineId} running={thread.status === 'running' || thread.status === 'awaiting-approval'} /> : null
 }
-function Live({ threadId, running, insetBottom }: { threadId: string; running: boolean; insetBottom: number }) {
+function Live({ threadId, machineId, running, insetBottom }: { threadId: string; machineId?: string; running: boolean; insetBottom: number }) {
   const t = useTheme()
   const dock = useDock(threadId)
   const [frame, setFrame] = useState<ComputerFrame | null>(null)
@@ -79,12 +82,12 @@ function Live({ threadId, running, insetBottom }: { threadId: string; running: b
   }, [frame?.seq])
   useEffect(() => {
     if (!running || dismissed || closing) return
-    const poll = new FramePoller(threadId, p => getClient()!.call('computer.frame', p), acceptFrame)
+    const poll = new FramePoller(threadId, p => callThread(threadId, 'computer.frame', p, machineId), acceptFrame)
     poll.onPaused = acceptPaused
     const off = onWindowVisibility(visible => poll.show(visible))
     poll.show(isWindowVisible())
     return () => { poll.stop(); off() }
-  }, [threadId, running, dismissed, !!closing])
+  }, [threadId, machineId, running, dismissed, !!closing])
   useEffect(() => { if (running || (!frame && !paused)) return; const timer = setTimeout(() => setClosing(current => current ?? 'idle'), 12_000); return () => clearTimeout(timer) }, [running, !!frame, !!paused])
   if ((!frame && !paused) || dismissed) return null
   const aspect = frame && frame.width > 0 && frame.height > 0 ? frame.width / frame.height : 1.6

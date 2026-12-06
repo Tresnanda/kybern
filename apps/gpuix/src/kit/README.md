@@ -161,7 +161,7 @@ dark, glass and increased contrast (`bun scripts/kit-problem-shots.ts <out> all`
 | Form | Where | Props |
 | --- | --- | --- |
 | `ProblemState` | a page or pane that couldn't load or run; built on `Empty`, fills its parent (give it a size) and centres | `tone`, `icon`, `title`, `body?`, `primary?`, `secondary?`, `detail?`, `testId` |
-| `ProblemRow` | a failure inside a section; the `Card` geometry in the tone, buttons `sm` | the same |
+| `ProblemRow` | a failure inside a section; the `Card` geometry in the tone, buttons `sm`. `flush` draws it as one of a panel's own icon rows instead (no edge; 8 px inset, 16 px icon, text on the row-label column, 8 px radius tint, 4 px above and below): the Environment panel | the same, plus `flush` |
 | `toast.problem(title, options)` | a failed command or background job | `ToastOptions` plus `tone`, `icon`; `action` is the fix, `secondary` the one ghost button ("Details" or "Copy"), which closes the toast |
 
 `tone` is `info` (a setup step), `warning` (sign in, allow), `danger` (a failure) or `neutral` (a machine that is away); `icon` is a kit
