@@ -5,8 +5,9 @@ import { restoreNote } from "../state/notes";
 import { saveStatusText } from "../state/notesModel";
 import type { useNoteSession } from "../state/useNoteSession";
 import { Markdown } from "../ui/Markdown";
-import { Button, ErrorBanner, T } from "../ui/primitives";
-import { radius, space, useType, useTheme } from "../ui/theme";
+import { bodyWithoutTitle } from "./noteText";
+import { ErrorBanner, T, Tap } from "../ui/primitives";
+import { useType, useTheme } from "../ui/theme";
 import { attempt } from "./noteActions";
 
 type Session = ReturnType<typeof useNoteSession>;
@@ -17,10 +18,7 @@ export function editedLabel(updatedAt?: string) {
   return ago === "Now" ? "Edited just now" : `Edited ${ago} ago`;
 }
 
-/**
- * @deprecated Use `Button` (`role="tinted"` for the primary choice, `"plain"`
- * otherwise). Kept for pages that still import it.
- */
+/** A compact filled or quiet pill used for the note's inline actions. */
 export function Pill({
   label,
   onPress,
@@ -32,14 +30,28 @@ export function Pill({
   primary?: boolean;
   disabled?: boolean;
 }) {
+  const { colors } = useTheme();
   return (
-    <Button role={primary ? "tinted" : "plain"} size="medium" disabled={disabled} onPress={onPress}>
-      {label}
-    </Button>
+    <Tap
+      label={label}
+      onPress={onPress}
+      disabled={disabled}
+      style={{
+        minHeight: 44,
+        paddingHorizontal: 18,
+        borderRadius: 22,
+        alignItems: "center",
+        backgroundColor: primary ? colors.ink : colors.raised,
+      }}
+    >
+      <T variant="label" tone={primary ? "inverse" : "ink"}>
+        {label}
+      </T>
+    </Tap>
   );
 }
 
-/** Switches between the rendered note and its Markdown text: a plain "Edit" / "Done". */
+/** Switches between the rendered note and its Markdown text. */
 export function ModeToggle({
   editing,
   onChange,
@@ -50,9 +62,12 @@ export function ModeToggle({
   disabled?: boolean;
 }) {
   return (
-    <Button role="plain" size="medium" disabled={disabled} onPress={() => onChange(!editing)}>
-      {editing ? "Done" : "Edit"}
-    </Button>
+    <Pill
+      label={editing ? "Done" : "Edit"}
+      primary={editing}
+      disabled={disabled}
+      onPress={() => onChange(!editing)}
+    />
   );
 }
 
@@ -70,22 +85,22 @@ function Banner({
     <View
       accessibilityLiveRegion="polite"
       style={{
-        padding: space.lg,
-        borderRadius: radius.md,
+        padding: 16,
+        borderRadius: 16,
         backgroundColor: colors.warningSoft,
-        gap: space.md,
-        marginBottom: space.lg,
+        gap: 12,
+        marginBottom: 16,
       }}
     >
-      <View style={{ gap: space.xs }}>
-        <T variant="headline" tone="warning">
+      <View style={{ gap: 4 }}>
+        <T variant="label" tone="warning">
           {title}
         </T>
-        <T variant="footnote" tone="warning">
+        <T variant="caption" tone="warning">
           {detail}
         </T>
       </View>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.lg, flexWrap: "wrap" }}>
+      <View style={{ flexDirection: "row", gap: 10, flexWrap: "wrap" }}>
         {children}
       </View>
     </View>
@@ -127,7 +142,8 @@ export function NoteView({
   const body = useRef<TextInput>(null);
   const editable = s.connected && s.loaded && !s.deleted;
   const readOnlyTitle = s.note?.scope === "thread";
-  const status = saveStatusText(s.status, !!(s.note as { pending_operation_id?: string } | null)?.pending_operation_id);
+  const pending = !!(s.note as { pending_operation_id?: string } | null)?.pending_operation_id;
+  const status = saveStatusText(s.status, pending);
   return (
     <View style={fill ? { flex: 1 } : undefined}>
       {s.loadError ? (
@@ -141,12 +157,8 @@ export function NoteView({
           title="Edited on another device"
           detail="Your changes are kept on this phone. Keep mine replaces the other version. Load theirs discards your changes."
         >
-          <Button size="medium" onPress={() => void s.session.keepMine()}>
-            Keep mine
-          </Button>
-          <Button role="plain" size="medium" onPress={() => void s.session.loadTheirs()}>
-            Load theirs
-          </Button>
+          <Pill primary label="Keep mine" onPress={() => void s.session.keepMine()} />
+          <Pill label="Load theirs" onPress={() => void s.session.loadTheirs()} />
         </Banner>
       )}
       {s.status === "error" && (
@@ -160,18 +172,16 @@ export function NoteView({
           title="In Recently deleted"
           detail="Restore this note to edit it. It is removed for good 30 days after deleting."
         >
-          <Button
-            size="medium"
-            icon="arrow.uturn.backward"
+          <Pill
+            primary
+            label="Restore note"
             onPress={() =>
               attempt(async () => {
                 await restoreNote(s.note!.id);
                 await s.session.sync();
               })
             }
-          >
-            Restore note
-          </Button>
+          />
         </Banner>
       )}
       {editing && !s.deleted ? (
@@ -196,7 +206,7 @@ export function NoteView({
                 onSubmitEditing={() => body.current?.focus()}
                 maxLength={300}
                 multiline
-                style={[type.title, { letterSpacing: 0, color: colors.ink, padding: 0 }]}
+                style={[type.title, { color: colors.ink, padding: 0 }]}
               />
             ))}
           <TextInput
@@ -215,7 +225,7 @@ export function NoteView({
             onChangeText={s.session.setBody.bind(s.session)}
             style={[
               type.body,
-              { letterSpacing: 0,
+              {
                 color: colors.ink,
                 padding: 0,
                 minHeight: fill ? undefined : 220,
@@ -225,35 +235,35 @@ export function NoteView({
             ]}
           />
           <T
-            variant="footnote"
+            variant="caption"
             tone={s.status === "saved" ? "positive" : "muted"}
             accessibilityLiveRegion="polite"
             style={{ minHeight: 19 }}
           >
-            {(s.note as { pending_operation_id?: string } | null)?.pending_operation_id ? status : !s.connected ? "Offline. Changes stay on this phone." : status}
+            {pending ? status : !s.connected ? "Offline. Changes stay on this phone." : status}
           </T>
         </View>
       ) : (
-        <View style={{ gap: space.md }}>
+        <View style={{ gap: 12 }}>
           {showTitle && (
-            <T variant="title" selectable>
+            <T variant="title" tone={s.title.trim() ? "ink" : "muted"}>
               {s.title.trim() || "Untitled"}
             </T>
           )}
           {!s.loaded && !s.loadError ? (
-            <T variant="footnote" tone="secondary">
+            <T variant="caption" tone="secondary">
               Loading note…
             </T>
           ) : s.body.trim() ? (
-            <Markdown text={s.body} />
+            // The title is already shown: a first heading repeating it is left out.
+            <Markdown text={bodyWithoutTitle(s.body, s.title)} />
           ) : (
             <T tone="muted">
               {s.deleted ? "This note is empty." : emptyText ?? "Nothing here yet. Tap Edit to start writing."}
             </T>
           )}
-          {/* A page with a title says when it was edited in its location line. */}
-          {s.note && !showTitle && (
-            <T variant="footnote" tone="muted">
+          {s.note && (
+            <T variant="caption" tone="muted">
               {editedLabel(s.note.updated_at)}
             </T>
           )}

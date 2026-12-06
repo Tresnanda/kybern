@@ -1,7 +1,7 @@
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { randomUUID } from "expo-crypto";
 import { useEffect, useRef, useState } from "react";
-import { Linking, ScrollView, useWindowDimensions, View } from "react-native";
+import { Linking, View } from "react-native";
 import { createCoordinatorStarter } from "../../../packages/kybern-client/src/coordinator";
 import { isGroupProject } from "../../../packages/kybern-client/src/groups";
 import { GroupRepositories } from "../src/features/GroupRepositories";
@@ -20,16 +20,15 @@ import {
   useApp,
 } from "../src/state/runtime";
 import { moveProjectToSpace, SPACE_COPY, useSpaces } from "../src/state/spaces";
-import { HeaderActions } from "../src/ui/ActionMenu";
-import { confirm } from "../src/ui/Alert";
-import { InsetGroup, ListRow, SectionFooter, SectionHeader } from "../src/ui/List";
-import type { MenuItem } from "../src/ui/menuModel";
-import { Busy } from "../src/ui/Busy";
-import { Empty, ErrorBanner, T } from "../src/ui/primitives";
-import { SpaceTile } from "../src/ui/SpaceTile";
-import { CONTENT_MAX_WIDTH, gutter, space, useTheme } from "../src/ui/theme";
-import { showToast } from "../src/ui/Toast";
 import { useLists } from "../src/state/useLists";
+import { MenuButton } from "../src/ui/ActionMenu";
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
+import { confirm } from "../src/ui/Alert";
+import type { MenuItem } from "../src/ui/menuModel";
+import { Button, Empty, ErrorBanner, Group, Icon, Row, T } from "../src/ui/primitives";
+import { SpaceTile } from "../src/ui/SpaceTile";
+import { useTheme } from "../src/ui/theme";
+import { showToast } from "../src/ui/Toast";
 
 // One project: start work in it, open its Coordinator, tasks, notes and files,
 // its repositories (groups), open pull requests, and where it lives.
@@ -40,8 +39,6 @@ export default function ProjectPage() {
   const lists = useLists(null);
   const draft = useDraft();
   const spaces = useSpaces();
-  const { colors } = useTheme();
-  const { width } = useWindowDimensions();
   const project = lists.projects.find((p) => p.id === id);
   const [error, setError] = useState("");
   const [coordinator, setCoordinator] = useState<Thread | null>();
@@ -65,9 +62,11 @@ export default function ProjectPage() {
 
   if (!project)
     return (
-      <View style={{ flex: 1, backgroundColor: colors.grouped }}>
-        <Empty icon="folder" title="Project not found" detail="It may have been removed on your computer." />
-      </View>
+      <PageChrome title="Project">
+        <ChromePage>
+          <Empty icon="folder" title="Project not found" detail="It may have been removed on your computer." />
+        </ChromePage>
+      </PageChrome>
     );
 
   /** Open the project's Coordinator, creating it with the draft's agent when the project has none. */
@@ -150,118 +149,120 @@ export default function ProjectPage() {
           .catch((e) => setError(errorText(e, "remove the project")));
       },
     });
+  // Rename and Move to space; Remove is its own row at the bottom.
+  const options = projectMenuItems(project, { spaces, onError: setError, onRemoved: () => router.back() }).filter((item) => !item.destructive);
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: colors.grouped }}
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{
-        paddingHorizontal: gutter(width),
-        paddingBottom: space["3xl"],
-        maxWidth: CONTENT_MAX_WIDTH,
-        width: "100%",
-        alignSelf: "center",
-      }}
+    <PageChrome
+      title={project.name}
+      titleAfter={40}
+      actions={[{ menu: options, title: project.name, label: "Project options" }]}
     >
-      <Stack.Screen options={{ title: project.name, headerStyle: { backgroundColor: colors.grouped } }} />
-      <HeaderActions
-        menu={{
-          label: "Project options",
-          title: project.name,
-          items: projectMenuItems(project, { spaces, onError: setError, onRemoved: () => router.back() }).filter(
-            (item) => !item.destructive,
-          ),
-        }}
-      />
-      <T variant="footnote" tone="secondary" selectable numberOfLines={2} ellipsizeMode="middle" style={{ paddingHorizontal: space.lg, paddingTop: space.sm }}>
-        {shortPath(project.path, home)}
-      </T>
-      <ErrorBanner error={error} />
-      <View style={{ height: space.lg }} />
-      <InsetGroup>
-        <ListRow
-          title="Start a thread"
-          leading="square.and.pencil"
-          onPress={() => {
-            setDraft({ projectId: project.id });
-            router.dismissTo("/");
-          }}
-        />
-        <ListRow
-          title={coordinator ? "Open Coordinator" : coordinator === null ? "Create Coordinator" : "Coordinator"}
-          subtitle={
-            coordinator === undefined
-              ? "Checking this project…"
-              : coordinator
-                ? coordinator.title
-                : "A persistent chat that plans the work and delegates it to other agents."
-          }
-          leading="person.2"
-          trailing={opening ? <Busy /> : undefined}
-          chevron={!!coordinator}
-          disabled={coordinator === undefined || opening}
-          onPress={() => void openCoordinator()}
-        />
-        <ListRow title="Tasks" leading="checklist" chevron onPress={() => router.push({ pathname: "/todo", params: { projectId: project.id } })} />
-        <ListRow title="Notes" leading="doc.text" chevron onPress={() => router.push({ pathname: "/notes", params: { projectId: project.id } })} />
-        <ListRow title="Pull requests" leading="arrow.triangle.pull" chevron onPress={() => router.push({ pathname: "/pulls", params: { projectId: project.id } })} />
-        <ListRow
-          title="Browse files"
-          leading="folder"
-          chevron
-          onPress={() => router.push({ pathname: "/workspace", params: { projectId: project.id, tab: "Files" } })}
-        />
-      </InsetGroup>
-
-      {spaces.supported && spaces.spaces.length ? (
-        <>
-          <SectionHeader title="Space" inset />
-          <InsetGroup>
-            <ListRow
-              title={projectSpace?.name ?? "No space"}
-              leading={projectSpace ? <SpaceTile space={projectSpace} size={24} /> : "square.stack.3d.up"}
-              value={spaces.spaces.length > 1 ? "Move" : undefined}
-              valueMenu={spaces.spaces.length > 1 ? spaceMenu : undefined}
-              meta={projectSpace?.is_default ? "Default" : undefined}
-            />
-          </InsetGroup>
-          <SectionFooter inset>{"Its threads, notes and tasks show in this space."}</SectionFooter>
-        </>
-      ) : null}
-
-      {isGroupProject(project) ? <GroupRepositories project={project} onChanged={() => void refresh()} /> : null}
-
-      <SectionHeader title="Open pull requests" inset count={prs?.length} />
-      <InsetGroup>
-        {prs === null ? (
-          <ListRow
-            title={loadingPrs ? "Loading pull requests…" : "Load pull requests"}
-            leading="arrow.triangle.pull"
-            trailing={loadingPrs ? <Busy /> : undefined}
-            disabled={loadingPrs}
-            onPress={() => void loadPullRequests()}
+      <ChromePage>
+        <ErrorBanner error={error} />
+        <T variant="title">{project.name}</T>
+        <T variant="caption" tone="secondary" selectable numberOfLines={2} ellipsizeMode="middle" style={{ marginVertical: 10 }}>
+          {shortPath(project.path, home)}
+        </T>
+        <Group>
+          <Row
+            title="Start a thread"
+            icon="square.and.pencil"
+            onPress={() => {
+              setDraft({ projectId: project.id });
+              router.dismissTo("/");
+            }}
           />
-        ) : prs.length ? (
-          prs.map((pr) => (
-            <ListRow
-              key={`${pr.repo ?? ""}:${pr.number}`}
-              title={pr.title}
-              subtitle={`${pr.repo ? `${project.members?.find((m) => m.path === pr.repo)?.name ?? pr.repo} · ` : ""}#${pr.number} · ${pr.head} → ${pr.base}${pr.is_draft ? " · Draft" : ""}`}
-              subtitleLines={1}
-              leading="arrow.triangle.pull"
-              onPress={() => void Linking.openURL(pr.url)}
-            />
-          ))
-        ) : (
-          <Empty variant="inline" title="No open pull requests." />
-        )}
-      </InsetGroup>
+          <Row
+            title={coordinator ? "Open Coordinator" : coordinator === null ? "Create Coordinator" : "Coordinator"}
+            detail={
+              coordinator === undefined
+                ? "Checking this project…"
+                : opening
+                  ? "Setting up the Coordinator…"
+                  : coordinator
+                    ? coordinator.title
+                    : "A persistent chat that plans the work and delegates it to other agents."
+            }
+            icon="person.2"
+            onPress={coordinator === undefined || opening ? undefined : () => void openCoordinator()}
+          />
+          <Row title="Tasks" icon="checklist" onPress={() => router.push({ pathname: "/todo", params: { projectId: project.id } })} />
+          <Row title="Notes" icon="doc.text" onPress={() => router.push({ pathname: "/notes", params: { projectId: project.id } })} />
+          <Row
+            title="Pull requests"
+            icon="arrow.triangle.pull"
+            onPress={() => router.push({ pathname: "/pulls", params: { projectId: project.id } })}
+          />
+          <Row
+            title="Browse files"
+            icon="folder"
+            onPress={() => router.push({ pathname: "/workspace", params: { projectId: project.id, tab: "Files" } })}
+          />
+        </Group>
 
-      <View style={{ height: space["2xl"] }} />
-      <InsetGroup>
-        <ListRow title="Remove project" leading="minus.circle" destructive onPress={remove} />
-      </InsetGroup>
-      <SectionFooter inset>{REMOVE_PROJECT_BODY}</SectionFooter>
-    </ScrollView>
+        {spaces.supported && spaces.spaces.length ? (
+          <Group title="Space">
+            {spaces.spaces.length > 1 ? (
+              <MenuButton items={spaceMenu} title="Move to space" label={`${projectSpace?.name ?? "No space"}. Move ${project.name} to another space`} radius={0}>
+                <SpaceLine name={projectSpace?.name ?? "No space"} tile={projectSpace ? <SpaceTile space={projectSpace} size={21} /> : undefined} movable />
+              </MenuButton>
+            ) : (
+              <SpaceLine name={projectSpace?.name ?? "No space"} tile={projectSpace ? <SpaceTile space={projectSpace} size={21} /> : undefined} />
+            )}
+            <T variant="caption" tone="muted">
+              Its threads, notes and tasks show in this space.
+            </T>
+          </Group>
+        ) : null}
+
+        {isGroupProject(project) ? <GroupRepositories project={project} onChanged={() => void refresh()} /> : null}
+
+        <Group title="Open pull requests">
+          {prs === null ? (
+            <Button busy={loadingPrs} onPress={() => void loadPullRequests()}>
+              Load pull requests
+            </Button>
+          ) : prs.length ? (
+            prs.map((pr) => (
+              <Row
+                key={`${pr.repo ?? ""}:${pr.number}`}
+                title={pr.title}
+                detail={`${pr.repo ? `${project.members?.find((m) => m.path === pr.repo)?.name ?? pr.repo} · ` : ""}#${pr.number} · ${pr.head} → ${pr.base}${pr.is_draft ? " · Draft" : ""}`}
+                detailLines={1}
+                icon="arrow.triangle.pull"
+                onPress={() => void Linking.openURL(pr.url)}
+              />
+            ))
+          ) : (
+            <T tone="secondary">No open pull requests.</T>
+          )}
+        </Group>
+
+        <Row title="Remove project" icon="minus.circle" danger onPress={remove} trailing={<View />} />
+        <T variant="caption" tone="muted" style={{ marginTop: -6 }}>
+          {REMOVE_PROJECT_BODY}
+        </T>
+      </ChromePage>
+    </PageChrome>
+  );
+}
+
+/** The space row: its tile, name and, with another space to go to, "Move". */
+function SpaceLine({ name, tile, movable }: { name: string; tile?: React.ReactNode; movable?: boolean }) {
+  const { colors } = useTheme();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 15 }}>
+      {tile ?? <Icon name="square.stack.3d.up" color={colors.secondary} />}
+      <T variant="label" style={{ flex: 1 }}>
+        {name}
+      </T>
+      {movable ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <T variant="caption" tone="secondary">Move</T>
+          <Icon name="chevron.up.chevron.down" size={11} color={colors.muted} />
+        </View>
+      ) : null}
+    </View>
   );
 }

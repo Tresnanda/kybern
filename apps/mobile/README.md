@@ -21,7 +21,7 @@ pnpm ios
 pnpm start --lan
 ```
 
-For Expo Go, install a version that supports SDK 57, then run `pnpm start:go --lan`
+For Expo Go, install a version that supports SDK 58, then run `pnpm start:go --lan`
 and scan its QR code. The normal `pnpm start` QR opens the Kybern development app.
 Expo Go does not list this app automatically; EAS registration does not publish it
 there. Config plugins and the Kybern URL scheme require a development build.
@@ -124,9 +124,13 @@ Provider capabilities and installed tools determine which actions are available.
 Handoff starts a new agent conversation from the source transcript in the project;
 it does not transfer a running agent process or an uncommitted worktree.
 
-The model picker accepts custom IDs as well as discovered models. Open **Model**,
-enter the exact ID in **Find or enter a model**, then choose **Use “…”**. The same
-choice is available in thread setup and handoff. Selected custom IDs remain visible
+The model sheet (tap the model pill in the composer) lists each agent account on
+a rail beside its models; choosing a model switches the agent, account and model
+together. Star a model to keep it under **Favourites** on this phone. The bar at
+the bottom sets fast mode and reasoning effort. The sheet accepts custom IDs as
+well as discovered models: type the exact ID in **Search models**, then choose
+**Use “…”**. The same sheet is used in thread setup and handoff. The composer's
+shield opens the permission choice and its context ring opens usage. Selected custom IDs remain visible
 even when the agent's catalog does not list them. Kybern sends the ID unchanged;
 the connected harness determines which models are available to its account.
 
@@ -230,8 +234,8 @@ install the two pinned packages into a scratch folder, then run:
 XTERM_PACKAGES=/path/to/scratch node apps/mobile/scripts/build-terminal.mjs
 ```
 
-`plugins/withSceneLifecycle.js` supplies the UIScene lifecycle needed by the iOS 27
-SDK until Expo provides its own scene delegate. Native `ios/` and `android/`
+Expo SDK 58's template supplies the UIScene lifecycle the iOS 27 SDK requires
+(`SceneDelegate: ExpoAppSceneDelegate`). Native `ios/` and `android/`
 directories are generated and ignored.
 
 ## Verify
@@ -476,7 +480,8 @@ Physical iOS development builds require Apple signing and registered devices.
 Store submission credentials are configured when preparing a release. Native changes, including Android
 system appearance, require a new development build; Metro reload is insufficient.
 
-Android uses bundled Material Symbols alongside iOS SF Symbols. Root surfaces and
+Android draws Hugeicons (`@hugeicons/react-native`, the free stroke-rounded set) where iOS
+draws SF Symbols; `src/ui/icons.ts` pairs them. Root surfaces and
 system bar content follow the selected appearance. The terminal empty state keeps
 its own responsive inset while an open shell retains the full canvas. Latest sits
 at the trailing edge of the Files, Terminal, and Tasks & agents row.

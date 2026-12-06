@@ -1,19 +1,19 @@
 import { isChildThread } from "../../../packages/kybern-client/src/subagents";
-import { Stack, router, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { ScrollView, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { confirm } from "../src/ui/Alert";
-import { InsetGroup, ListRow, SectionHeader } from "../src/ui/List";
-import { showToast } from "../src/ui/Toast";
+import { View } from "react-native";
+import { Alert } from "../src/ui/Alert";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { TaskRow } from "../src/features/Tasks";
 import { Changes } from "../src/features/Changes";
+import { ChromeInset, ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 import { Files } from "../src/features/Files";
 import { Terminal } from "../src/features/Terminal";
 import { Artifacts } from "../src/features/Artifacts";
 import { ThreadNotes } from "../src/features/ThreadNotes";
 import { showArchivedToast } from "../src/features/threadActions";
+import { showToast } from "../src/ui/Toast";
+import { useLists } from "../src/state/useLists";
 import { type Checkpoint, type RuntimeTask } from "../src/state/protocol";
 import {
   errorText,
@@ -25,9 +25,15 @@ import {
   useThread,
   useThreadLive,
 } from "../src/state/runtime";
-import { useLists } from "../src/state/useLists";
-import { Button, Empty, ErrorBanner, Field, Page } from "../src/ui/primitives";
-import { CONTENT_MAX_WIDTH, space, useTheme } from "../src/ui/theme";
+import {
+  Button,
+  ErrorBanner,
+  Field,
+  Group,
+  Row,
+  T,
+} from "../src/ui/primitives";
+import { useTheme } from "../src/ui/theme";
 
 export default function Workspace() {
   const {
@@ -49,8 +55,8 @@ export default function Workspace() {
   const app = useApp();
   const snapshot = useThread(threadId ?? "");
   const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
   const thread = app.threads.find((t) => t.id === threadId) ?? snapshot.thread;
+  // Every machine's projects: the computer the phone is at may be away (#245).
   const lists = useLists();
   const project = lists.projects.find(
     (p) => p.id === (projectId ?? thread?.project_id),
@@ -79,7 +85,7 @@ export default function Workspace() {
       alive = false;
     };
   }, [threadId, tab, live]);
-  async function run(work: () => Promise<unknown>, done?: string) {
+  async function run(work: () => Promise<unknown>, done?: string, failed = "update the thread") {
     setBusy(true);
     setError("");
     try {
@@ -88,194 +94,260 @@ export default function Workspace() {
       await refresh(threadMachine(threadId));
       if (threadId) await loadThread(threadId);
     } catch (e) {
-      setError(errorText(e, "refresh this workspace"));
+      setError(errorText(e, failed));
     } finally {
       setBusy(false);
     }
   }
+  // Where the work happens, under the title: "kybern / feature-branch".
+  const where = (
+    <T variant="caption" tone="secondary" style={tab === "Terminal" || tab === "Files" ? { paddingHorizontal: 24, paddingBottom: 16 } : undefined}>
+      {project?.name ?? "Workspace"}
+      {thread?.worktree ? ` / ${thread.worktree.branch}` : ""}
+    </T>
+  );
   return (
     <KeyboardAvoidingView
       behavior="padding"
       automaticOffset
       style={{ flex: 1, backgroundColor: colors.background }}
     >
-      <Stack.Screen
-        options={{
-          title: tab === "More" ? "Thread details" : tab,
-          headerStyle: { backgroundColor: tab === "Changes" || tab === "Artifacts" || tab === "More" ? colors.grouped : colors.background },
-        }}
-      />
-      {tab === "Changes" && threadId ? (
-        <ScrollView
-          contentInsetAdjustmentBehavior="automatic"
-          style={{ flex: 1, backgroundColor: colors.grouped }}
-          contentContainerStyle={{ paddingTop: space.sm, paddingBottom: insets.bottom + space["2xl"], width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center" }}
-          keyboardShouldPersistTaps="handled"
-        >
-          <Changes threadId={threadId} />
-        </ScrollView>
-      ) : tab === "Terminal" && threadId ? (
-        <View style={{ flex: 1 }}>
-          <Terminal key={`${app.activeId}:${threadId}:${terminalId ?? ""}`} threadId={threadId} initialTerminalId={terminalId} connectorLogin={login === "1"} />
-        </View>
-      ) : tab === "Files" && project ? (
-        <Files key={project.id} project={project} threadId={threadId} reveal={reveal} />
-      ) : (
-        <Page grouped={tab === "Artifacts" || tab === "More"}>
-          <ErrorBanner error={error} />
-          {tab === "Artifacts" && thread && <Artifacts key={`${app.activeId}:${threadId}`} thread={thread} />}
-          {tab === "Notes" && threadId && <ThreadNotes key={`${app.activeId}:${threadId}`} threadId={threadId} />}
-          {tab === "More" && thread && (
-            <>
-              <SectionHeader title="Title" first />
-              <View style={{ gap: space.md }}>
-                <Field label="Thread title" hideLabel value={title} onChangeText={setTitle} placeholder="Name this thread" />
-                <View style={{ alignSelf: "flex-start" }}>
-                  <Button
-                    size="medium"
-                    busy={busy}
-                    disabled={!title.trim() || title === thread.title}
-                    onPress={() => void run(() => rpc("threads.update", { thread_id: thread.id, title: title.trim() }), "Thread renamed")}
-                  >
-                    Rename
-                  </Button>
-                </View>
-              </View>
-              <SectionHeader title="Conversation" />
-              <InsetGroup>
-                <ListRow
-                  title={thread.pinned ? "Unpin thread" : "Pin thread"}
-                  leading="pin"
-                  onPress={() =>
-                    void run(
-                      () => rpc("threads.update", { thread_id: thread.id, pinned: !thread.pinned }),
-                      thread.pinned ? "Thread unpinned" : "Thread pinned",
-                    )
-                  }
-                />
-                <ListRow
-                  title="Agent, model and permissions"
-                  leading="slider.horizontal.3"
-                  chevron
-                  onPress={() => router.push({ pathname: "/configure", params: { threadId: thread.id } })}
-                />
-                <ListRow
-                  title="Hand off to another agent"
-                  leading="arrow.triangle.swap"
-                  chevron
-                  onPress={() => router.push({ pathname: "/configure", params: { threadId: thread.id, handoff: "1" } })}
-                />
-                <ListRow
-                  title="Skills, plugins and commands"
-                  leading="sparkles"
-                  chevron
-                  onPress={() => router.push({ pathname: "/capabilities", params: { threadId: thread.id } })}
-                />
-                <ListRow
-                  title="Compact conversation"
-                  subtitle="The agent summarizes its context to make room"
-                  leading="arrow.down.right.and.arrow.up.left"
-                  onPress={() => void run(() => rpc("threads.compact", { thread_id: thread.id }), "Compacting the conversation")}
-                />
-                <ListRow
-                  title="Release agent session"
-                  subtitle="Frees resources; your next message resumes it"
-                  leading="pause.circle"
-                  onPress={() => void run(() => rpc("threads.release", { thread_id: thread.id }), "Session released")}
-                />
-                {thread.status === "archived" ? (
-                  // Delegated and subagent children stay archived with their parent.
-                  isChildThread(thread) ? null : (
-                    <ListRow
-                      title="Unarchive thread"
-                      leading="tray.and.arrow.up"
-                      onPress={() => void run(() => rpc("threads.unarchive", { thread_id: thread.id }), "Thread unarchived")}
-                    />
-                  )
-                ) : (
-                  <ListRow
-                    title="Archive thread"
-                    leading="archivebox"
-                    onPress={() =>
-                      confirm({
-                        title: "Archive this thread?",
-                        message: "You can find it in the Archived filter in Threads.",
-                        confirm: "Archive",
-                        destructive: false,
-                        onConfirm: () =>
-                          void run(async () => {
-                            await rpc("threads.archive", { thread_id: thread.id });
-                            showArchivedToast(thread.id);
-                            router.dismissTo("/library");
+      <PageChrome title={tab === "More" ? "Thread details" : tab}>
+        {tab === "Terminal" && threadId ? (
+          <ChromeInset>
+            {where}
+            <Terminal key={`${app.activeId}:${threadId}:${terminalId ?? ""}`} threadId={threadId} initialTerminalId={terminalId} connectorLogin={login === "1"} />
+          </ChromeInset>
+        ) : tab === "Files" && project ? (
+          <ChromeInset>
+            {where}
+            <Files key={project.id} project={project} threadId={threadId} reveal={reveal} />
+          </ChromeInset>
+        ) : (
+          <ChromePage>
+            <View style={{ marginTop: -8, marginBottom: 16 }}>{where}</View>
+            <ErrorBanner error={error} />
+            {tab === "Artifacts" && thread && <Artifacts key={`${app.activeId}:${threadId}`} thread={thread} />}
+            {tab === "Notes" && threadId && <ThreadNotes key={`${app.activeId}:${threadId}`} threadId={threadId} />}
+            {tab === "Changes" && threadId && <Changes threadId={threadId} />}
+            {tab === "More" && thread && (
+              <>
+                <Group title="Conversation">
+                  <Field
+                    label="Thread title"
+                    value={title}
+                    onChangeText={setTitle}
+                  />
+                  <View style={{ marginTop: 12 }}>
+                    <Button
+                      role="tinted"
+                      busy={busy}
+                      disabled={!title.trim() || title === thread.title}
+                      onPress={() =>
+                        void run(() =>
+                          rpc("threads.update", {
+                            thread_id: thread.id,
+                            title: title.trim(),
                           }),
+                          "Thread renamed",
+                          "rename the thread",
+                        )
+                      }
+                    >
+                      Rename thread
+                    </Button>
+                  </View>
+                  <Row
+                    title={thread.pinned ? "Unpin thread" : "Pin thread"}
+                    icon="pin"
+                    onPress={() =>
+                      void run(() =>
+                        rpc("threads.update", {
+                          thread_id: thread.id,
+                          pinned: !thread.pinned,
+                        }),
+                        thread.pinned ? "Thread unpinned" : "Thread pinned",
+                        thread.pinned ? "unpin the thread" : "pin the thread",
+                      )
+                    }
+                  />
+                  <Row
+                    title="Agent, model, and permissions"
+                    icon="slider.horizontal.3"
+                    onPress={() =>
+                      router.push({
+                        pathname: "/configure",
+                        params: { threadId: thread.id },
                       })
                     }
                   />
-                )}
-              </InsetGroup>
-              <SectionHeader title="Agent limits" />
-              <InsetGroup>
-                {snapshot.providerUsage?.context && (
-                  <ListRow
-                    title="Context used"
-                    subtitle={`${snapshot.providerUsage.context.used_tokens.toLocaleString()} of ${snapshot.providerUsage.context.window_tokens.toLocaleString()} tokens`}
+                  <Row
+                    title="Hand off to another agent"
+                    icon="arrow.triangle.swap"
+                    onPress={() =>
+                      router.push({
+                        pathname: "/configure",
+                        params: { threadId: thread.id, handoff: "1" },
+                      })
+                    }
                   />
-                )}
-                {snapshot.providerUsage?.limits?.map((limit) => (
-                  <ListRow
-                    key={limit.name}
-                    title={limit.name}
-                    subtitle={limit.resets_at ? `Resets ${new Date(limit.resets_at * 1000).toLocaleString()}` : undefined}
-                    meta={`${Math.round(limit.used_percent)}% used`}
+                  <Row
+                    title="Compact conversation"
+                    detail="Let the agent summarize context to make room."
+                    icon="arrow.down.right.and.arrow.up.left"
+                    onPress={() =>
+                      void run(() =>
+                        rpc("threads.compact", { thread_id: thread.id }),
+                        "Compacting the conversation",
+                        "compact the conversation",
+                      )
+                    }
                   />
-                ))}
-                {!snapshot.providerUsage?.context && !snapshot.providerUsage?.limits?.length && (
-                  <Empty variant="inline" title="This agent has not reported its limits." />
-                )}
-              </InsetGroup>
-              <SectionHeader title="Agent activity" count={tasks.length || undefined} />
-              <InsetGroup>
-                {tasks.length ? (
-                  tasks.map((task) => (
-                    <View key={task.id} style={{ paddingHorizontal: space.lg }}>
-                      <TaskRow task={task} />
-                    </View>
-                  ))
-                ) : (
-                  <Empty variant="inline" title="No background agents or processes." />
-                )}
-              </InsetGroup>
-              <SectionHeader title="Checkpoints" count={checkpoints.length || undefined} />
-              <InsetGroup>
-                {checkpoints.length ? (
-                  checkpoints.map((checkpoint, i) => (
-                    <ListRow
-                      key={checkpoint.turn_id}
-                      title={`Checkpoint ${i + 1}`}
-                      subtitle={new Date(checkpoint.created_at).toLocaleString()}
-                      leading="clock.arrow.circlepath"
-                      onPress={() =>
-                        confirm({
-                          title: `Restore checkpoint ${i + 1}?`,
-                          message: "Workspace files and the conversation return to this point.",
-                          confirm: "Restore",
-                          onConfirm: () =>
-                            void run(
-                              () => rpc("threads.revert", { thread_id: thread.id, turn_id: checkpoint.turn_id }),
-                              "Checkpoint restored",
-                            ),
-                        })
+                  <Row
+                    title="Release agent session"
+                    detail="Free resources. Your next message resumes the session."
+                    icon="pause.circle"
+                    onPress={() =>
+                      void run(() =>
+                        rpc("threads.release", { thread_id: thread.id }),
+                        "Session released",
+                        "release the session",
+                      )
+                    }
+                  />
+                  {thread.status === "archived" ? (
+                    // Delegated and subagent children stay archived with their parent.
+                    isChildThread(thread) ? null : (
+                      <Row
+                        title="Unarchive thread"
+                        icon="tray.and.arrow.up"
+                        onPress={() =>
+                          void run(
+                            () => rpc("threads.unarchive", { thread_id: thread.id }),
+                            "Thread unarchived",
+                            "unarchive the thread",
+                          )
+                        }
+                      />
+                    )
+                  ) : (
+                  <Row
+                    title="Archive thread"
+                    icon="archivebox"
+                    onPress={() => Alert.alert(
+                        "Archive this thread?",
+                        "You can find it in the Archived filter in Threads.",
+                        [
+                          { text: "Cancel", style: "cancel" },
+                          {
+                            text: "Archive thread",
+                            onPress: () =>
+                              void run(async () => {
+                                await rpc("threads.archive", {
+                                  thread_id: thread.id,
+                                });
+                                showArchivedToast(thread.id, thread.updated_at);
+                                router.dismissTo("/library");
+                              }, undefined, "archive the thread"),
+                          },
+                        ],
+                      )
+                    }
+                  />
+                  )}
+                </Group>
+                <Group title="Agent activity">
+                  {tasks.length ? (
+                    tasks.map((task) => <TaskRow key={task.id} task={task} />)
+                  ) : (
+                    <T variant="caption" tone="secondary">
+                      No background agents or processes.
+                    </T>
+                  )}
+                </Group>
+                <Group title="Agent limits">
+                  {snapshot.providerUsage?.context && (
+                    <Row
+                      title="Context used"
+                      detail={`${snapshot.providerUsage.context.used_tokens.toLocaleString()} of ${snapshot.providerUsage.context.window_tokens.toLocaleString()} tokens`}
+                    />
+                  )}
+                  {snapshot.providerUsage?.limits?.map((limit) => (
+                    <Row
+                      key={limit.name}
+                      title={limit.name}
+                      detail={
+                        limit.resets_at
+                          ? `Resets ${new Date(limit.resets_at * 1000).toLocaleString()}`
+                          : undefined
+                      }
+                      trailing={
+                        <T variant="caption">
+                          {Math.round(limit.used_percent)}% used
+                        </T>
                       }
                     />
-                  ))
-                ) : (
-                  <Empty variant="inline" title="Checkpoints appear after completed turns." />
-                )}
-              </InsetGroup>
-            </>
-          )}
-        </Page>
-      )}
+                  ))}
+                  {!snapshot.providerUsage?.context &&
+                    !snapshot.providerUsage?.limits?.length && (
+                      <T variant="caption" tone="secondary">
+                        This agent has not reported its limits.
+                      </T>
+                    )}
+                </Group>
+                <Row
+                  title="Skills, plugins, and commands"
+                  icon="sparkles"
+                  onPress={() =>
+                    router.push({
+                      pathname: "/capabilities",
+                      params: { threadId: thread.id },
+                    })
+                  }
+                />
+                <Group title="Checkpoints">
+                  {checkpoints.map((checkpoint, i) => (
+                    <Row
+                      key={checkpoint.turn_id}
+                      title={`Checkpoint ${i + 1}`}
+                      detail={new Date(checkpoint.created_at).toLocaleString()}
+                      icon="clock.arrow.circlepath"
+                      onPress={() =>
+                        Alert.alert(
+                          `Restore checkpoint ${i + 1}?`,
+                          "Workspace files and the conversation will return to this point.",
+                          [
+                            { text: "Cancel", style: "cancel" },
+                            {
+                              text: "Restore checkpoint",
+                              style: "destructive",
+                              onPress: () =>
+                                void run(
+                                  () =>
+                                    rpc("threads.revert", {
+                                      thread_id: thread.id,
+                                      turn_id: checkpoint.turn_id,
+                                    }),
+                                  "Checkpoint restored",
+                                  "restore the checkpoint",
+                                ),
+                            },
+                          ],
+                        )
+                      }
+                    />
+                  ))}
+                  {!checkpoints.length && (
+                    <T variant="caption" tone="secondary">
+                      Checkpoints appear after completed turns.
+                    </T>
+                  )}
+                </Group>
+              </>
+            )}
+          </ChromePage>
+        )}
+      </PageChrome>
     </KeyboardAvoidingView>
   );
 }

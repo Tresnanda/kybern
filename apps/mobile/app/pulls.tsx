@@ -1,8 +1,9 @@
-// Pull requests across the computer's GitHub projects, or one project's (parity P1-2).
-// Native large title and search; a state filter; one section per project.
-import { router, Stack, useLocalSearchParams } from "expo-router";
+// Pull requests across the computer's GitHub projects, or one project's, drawn like the
+// September Tasks list: large title, a search line, filter chips, one section per project.
+import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { FlatList, RefreshControl, View } from "react-native";
+import { RefreshControl, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   PR_FILTERS,
   byUpdated,
@@ -10,24 +11,22 @@ import {
   matchesPrQuery,
   type PrFilter,
 } from "../../../packages/kybern-client/src/pullRequests";
-import { PrRow, isSetupProblem } from "../src/features/PullRequests";
+import { FilterChips, PrRow, PrSection, SearchLine, isSetupProblem } from "../src/features/PullRequests";
 import type { ProblemModel } from "../src/state/problems";
 import type { Project, PullRequest } from "../src/state/protocol";
 import { problemFor, rpc, useApp } from "../src/state/runtime";
-import { HeaderActions } from "../src/ui/ActionMenu";
-import { SectionHeader } from "../src/ui/List";
+import { ChromeList, PageChrome } from "../src/ui/glass/PageChrome";
+import type { MenuItem } from "../src/ui/menuModel";
 import { ProblemState } from "../src/ui/Problem";
 import { Button, Empty, ErrorBanner } from "../src/ui/primitives";
-import { SearchField } from "../src/ui/Search";
-import { Segmented } from "../src/ui/Segmented";
-import { space, useTheme } from "../src/ui/theme";
+import { useTheme } from "../src/ui/theme";
 import { Working } from "../src/ui/Working";
 import { useLists } from "../src/state/useLists";
 
 type Item = { project: Project; pr: PullRequest };
 type ListRowItem =
   | { kind: "header"; key: string; title: string; count: number; first: boolean }
-  | { kind: "pr"; key: string; item: Item; last: boolean };
+  | { kind: "pr"; key: string; item: Item };
 
 const cache = new Map<string, { until: number; rows: PullRequest[]; errors: ProblemModel[] }>();
 /** A group project has pull requests in its member repositories, whatever its own folder is. */
@@ -46,6 +45,7 @@ export default function PullRequestsScreen() {
   // Every machine's projects: the computer the phone is at may be away (#245).
   const lists = useLists(null);
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const [filter, setFilter] = useState<PrFilter>("open");
   const [projectId, setProjectId] = useState<string | null>(initialProject ?? null);
   const [query, setQuery] = useState("");
@@ -107,9 +107,8 @@ export default function PullRequestsScreen() {
         out.push({ kind: "header", key: `h:${id}`, title: items[0]!.project.name, count: items.length, first });
         first = false;
       }
-      items.forEach((item, i) =>
-        out.push({ kind: "pr", key: `${id}${item.pr.repo ? `/${item.pr.repo}` : ""}:${item.pr.number}`, item, last: i === items.length - 1 }),
-      );
+      for (const item of items)
+        out.push({ kind: "pr", key: `${id}${item.pr.repo ? `/${item.pr.repo}` : ""}:${item.pr.number}`, item });
     }
     return out;
   }, [data, query, projectId, githubProjects.length]);
@@ -118,37 +117,54 @@ export default function PullRequestsScreen() {
   const project = targets.length === 1 && projectId ? targets[0] : undefined;
 
   const header = (
-    <View style={{ gap: space.md, paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: space.sm }}>
-      <SearchField value={query} onChangeText={setQuery} placeholder="Title, branch or number" />
-      <Segmented compact label="Show pull requests" options={PR_FILTERS} value={filter} onChange={setFilter} />
+    <View style={{ gap: 12, marginBottom: 4 }}>
+      <SearchLine value={query} onChangeText={setQuery} placeholder="Title, branch or number" />
+      <FilterChips label="Show pull requests" options={PR_FILTERS} value={filter} onChange={setFilter} />
       {otherErrors.slice(0, 3).map((problem, index) => (
         <ErrorBanner key={index} error={problem} onRetry={() => setRevision((n) => n + 1)} />
       ))}
     </View>
   );
+  const projectMenu: MenuItem[] = [
+    {
+      title: "All",
+      inline: true,
+      children: [{ title: "All projects", icon: "square.grid.2x2", checked: !projectId, onPress: () => setProjectId(null) }],
+    },
+    {
+      title: "Projects",
+      inline: true,
+      children: githubProjects.map<MenuItem>((p) => ({
+        title: p.name,
+        icon: "folder",
+        checked: projectId === p.id,
+        onPress: () => setProjectId(p.id),
+      })),
+    },
+  ];
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <Stack.Screen options={{ title: project?.name ?? "Pull requests", headerLargeTitleEnabled: true }} />
-      {githubProjects.length > 1 && (
-        <HeaderActions
-          menu={{
-            label: "Filter by project",
-            title: "Show pull requests from",
-            items: [
-              { title: "All projects", checked: !projectId, onPress: () => setProjectId(null) },
-              ...githubProjects.map((p) => ({
-                title: p.name,
-                checked: projectId === p.id,
-                onPress: () => setProjectId(p.id),
-              })),
-            ],
-          }}
-        />
-      )}
-      <FlatList
-        contentInsetAdjustmentBehavior="automatic"
+    <PageChrome
+      title={project?.name ?? "Pull requests"}
+      variant="large"
+      actions={[
+        githubProjects.length > 1 && {
+          menu: projectMenu,
+          icon: "folder",
+          title: "Show pull requests from",
+          label: project ? `Showing ${project.name}. Change project` : "Showing all projects. Change project",
+        },
+      ]}
+    >
+      <ChromeList
         style={{ flex: 1, backgroundColor: colors.background }}
-        contentContainerStyle={{ flexGrow: 1, paddingBottom: space["3xl"] }}
+        contentContainerStyle={{
+          flexGrow: 1,
+          paddingHorizontal: 24,
+          paddingBottom: insets.bottom + 96,
+          maxWidth: 760,
+          width: "100%",
+          alignSelf: "center",
+        }}
         data={failure || !data ? [] : rows}
         keyExtractor={(row) => row.key}
         keyboardDismissMode="on-drag"
@@ -160,7 +176,7 @@ export default function PullRequestsScreen() {
               setRefreshing(true);
               setRevision((n) => n + 1);
             }}
-            tintColor={colors.secondary}
+            tintColor={colors.ink}
           />
         }
         ListEmptyComponent={
@@ -179,7 +195,7 @@ export default function PullRequestsScreen() {
               icon="magnifyingglass"
               title={`No pull requests match “${query.trim()}”`}
               action={
-                <Button role="plain" size="medium" onPress={() => setQuery("")}>
+                <Button role="tinted" onPress={() => setQuery("")}>
                   Clear search
                 </Button>
               }
@@ -191,7 +207,7 @@ export default function PullRequestsScreen() {
               detail={`Pull requests from ${project?.name ?? "your GitHub projects"} appear here.`}
               action={
                 filter !== "all" ? (
-                  <Button role="plain" size="medium" onPress={() => setFilter("all")}>
+                  <Button role="tinted" onPress={() => setFilter("all")}>
                     Show all pull requests
                   </Button>
                 ) : undefined
@@ -201,14 +217,11 @@ export default function PullRequestsScreen() {
         }
         renderItem={({ item: row }) =>
           row.kind === "header" ? (
-            <View style={{ paddingHorizontal: space.lg }}>
-              <SectionHeader title={row.title} count={row.count} first={row.first} />
-            </View>
+            <PrSection title={row.title} aside={String(row.count)} first={row.first} />
           ) : (
             <PrRow
               pr={row.item.pr}
               repoName={memberName(row.item.project, row.item.pr.repo)}
-              separator={!row.last}
               onPress={() =>
                 router.push({
                   pathname: "/pull",
@@ -223,6 +236,6 @@ export default function PullRequestsScreen() {
           )
         }
       />
-    </View>
+    </PageChrome>
   );
 }

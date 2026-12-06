@@ -1,6 +1,6 @@
+import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 import { Alert } from "../ui/Alert";
-import { haptics } from "../ui/haptics";
 import type { MenuItem } from "../ui/menuModel";
 import {
   deleteTask,
@@ -13,6 +13,7 @@ import {
   STATUS_LABEL,
   USER_STATUSES,
   latestRun,
+  taskTitle,
 } from "../state/tasksModel";
 import type { TaskItem, TaskPriority, TaskStatus } from "../state/protocol";
 import { problemFor } from "../state/runtime";
@@ -37,53 +38,49 @@ export function openThread(id: string) {
 }
 
 export function changeStatus(task: Pick<TaskItem, "id">, status: TaskStatus) {
-  haptics.select();
+  void Haptics.selectionAsync();
   attempt(() => setTaskStatus(task.id, status));
 }
 export function changePriority(
   task: Pick<TaskItem, "id">,
   priority: TaskPriority,
 ) {
-  haptics.select();
+  void Haptics.selectionAsync();
   attempt(() => setTaskPriority(task.id, priority));
 }
 
-/** Status choices with the current one checked (a submenu, or a property row's menu). */
+/** Status as a submenu: every status a person can set, the current one checked. */
 export function statusMenuItems(task: TaskItem): MenuItem[] {
   return USER_STATUSES.map((status) => ({
     title: STATUS_LABEL[status],
     checked: status === task.status,
-    onPress: () => {
-      if (status !== task.status) changeStatus(task, status);
-    },
+    onPress: status === task.status ? undefined : () => changeStatus(task, status),
   }));
 }
 
-/** Priority choices with the current one checked. */
+/** Priority as a submenu, the current one checked. */
 export function priorityMenuItems(task: TaskItem): MenuItem[] {
   return PRIORITY_MENU_ORDER.map((priority) => ({
     title: PRIORITY_LABEL[priority],
     checked: priority === task.priority,
-    onPress: () => {
-      if (priority !== task.priority) changePriority(task, priority);
-    },
+    onPress: priority === task.priority ? undefined : () => changePriority(task, priority),
   }));
 }
 
-/** The actions behind a task's long-press and its "…" button. */
-export function taskMenuItems(
-  task: TaskItem,
-  options: { afterDelete?: () => void } = {},
-): MenuItem[] {
+/**
+ * The themed menu behind a task's long-press and its "…" button (pass to
+ * `ContextMenu`, `MenuButton` or a PageChrome menu action).
+ */
+export function taskMenuItems(task: TaskItem, options: { afterDelete?: () => void } = {}): MenuItem[] {
   const run = latestRun(task);
   return [
     task.status !== "done"
       ? { title: "Mark done", icon: "checkmark.circle", onPress: () => changeStatus(task, "done") }
-      : { title: "Move to To do", icon: "circle", onPress: () => changeStatus(task, "todo") },
-    { title: "Status", icon: "circle.lefthalf.filled", children: statusMenuItems(task) },
-    { title: "Priority", icon: "chart.bar", children: priorityMenuItems(task) },
+      : { title: "Move to To do", icon: "arrow.uturn.backward", onPress: () => changeStatus(task, "todo") },
+    { title: "Status", subtitle: STATUS_LABEL[task.status], icon: "circle.dotted", children: statusMenuItems(task) },
+    { title: "Priority", subtitle: PRIORITY_LABEL[task.priority], icon: "chart.bar", children: priorityMenuItems(task) },
     run
-      ? { title: `Open run ${run.number}`, icon: "text.bubble", onPress: () => openThread(run.thread_id) }
+      ? { title: `Open run ${run.number}`, icon: "arrow.up.right", onPress: () => openThread(run.thread_id) }
       : { title: "Send to agent…", icon: "paperplane", onPress: () => openSend(task.id) },
     {
       title: "Delete task",

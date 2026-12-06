@@ -22,7 +22,7 @@ export function machineCacheFile(name = "kybern-machine-cache.json"): CacheStora
     try {
       const target = file();
       if (!target.exists) target.create();
-      target.write(text);
+      target.writeSync(text);
     } catch {
       // The next change writes again.
     }

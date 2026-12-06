@@ -1,7 +1,8 @@
-// Check a pull request out, or send its selected comments to an agent (parity P1-2). Both need
+// Check a pull request out, or send its selected comments to an agent, laid out like the
+// September Send to agent sheet. Both need
 // a conversation with its own worktree in the project: one that already exists, or a new one
 // started with the computer's default agent.
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { selectedReviewFindings } from "../../../packages/kybern-client/src/prReview";
@@ -10,11 +11,11 @@ import { count } from "../src/state/format";
 import { usePullRequest } from "../src/state/pulls";
 import { errorText, useApp } from "../src/state/runtime";
 import { threadStatus } from "../src/state/status";
-import { InsetGroup, ListRow, SectionFooter, SectionHeader } from "../src/ui/List";
-import { Button, Empty, ErrorBanner, T } from "../src/ui/primitives";
+import { Choice, ChoiceGroup, PrSection } from "../src/features/PullRequests";
+import { Button, ErrorBanner, T } from "../src/ui/primitives";
 import { showToast } from "../src/ui/Toast";
 import { haptics } from "../src/ui/haptics";
-import { space, useTheme } from "../src/ui/theme";
+import { SheetChrome, SheetTitle } from "../src/ui/glass/PageChrome";
 
 export default function PullSendSheet() {
   const { projectId = "", number: raw = "0", mode = "repair", repo } = useLocalSearchParams<{
@@ -25,7 +26,6 @@ export default function PullSendSheet() {
   }>();
   const number = Number(raw);
   const app = useApp();
-  const { colors } = useTheme();
   const pr = usePullRequest(projectId, number, repo);
   const choices = repairChoices(app.threads, projectId);
   const [choice, setChoice] = useState<string | null>(null);
@@ -51,76 +51,88 @@ export default function PullSendSheet() {
   }
   return (
     <>
-      <Stack.Screen
-        options={{
-          title: repair ? "Send to agent" : `Check out #${number}`,
-          headerStyle: { backgroundColor: colors.grouped },
-        }}
-      />
+      <SheetChrome title={repair ? "Send to agent" : `Check out #${number}`} done="Cancel" doneLabel={repair ? "Cancel sending" : "Cancel checkout"} />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
-        style={{ flex: 1, backgroundColor: colors.grouped }}
-        contentContainerStyle={{ padding: space.lg, paddingBottom: space["3xl"] }}
+        style={{ flex: 1 }}
+        contentContainerStyle={{
+          paddingHorizontal: 24,
+          paddingTop: 4,
+          paddingBottom: 40,
+          width: "100%",
+          maxWidth: 760,
+          alignSelf: "center",
+        }}
       >
-        <T variant="subhead" tone="secondary">
+        <SheetTitle title={repair ? "Send to agent" : `Check out #${number}`} style={{ marginBottom: 8 }} />
+        <T variant="caption" tone="secondary">
           {repair
             ? "The agent repairs this branch with your selected comments. You review and merge on GitHub."
             : "The pull request's branch is checked out in the conversation's worktree."}
         </T>
 
-        <SectionHeader title="Conversation" />
-        <InsetGroup>
-          <ListRow
-            title="New conversation"
-            subtitle="Default agent, own worktree"
-            leading="plus"
-            checked={chosen === "new"}
-            onPress={() => setChoice("new")}
-          />
-          {choices.map((thread) => {
-            const busy = repairBlocked(thread);
-            return (
-              <ListRow
-                key={thread.id}
-                title={thread.title || "Untitled"}
-                subtitle={busy ? `${threadStatus(thread.status).word} · finish it first` : thread.worktree?.branch}
-                subtitleLines={1}
-                leading="text.bubble"
-                checked={chosen === thread.id}
-                disabled={busy}
-                onPress={() => setChoice(thread.id)}
-              />
-            );
-          })}
-        </InsetGroup>
-        {!choices.length && <SectionFooter>No conversation in this project has its own worktree yet.</SectionFooter>}
+        <PrSection title="Conversation">
+          <ChoiceGroup>
+            <Choice
+              label="New conversation"
+              detail="Default agent, own worktree"
+              icon="plus"
+              selected={chosen === "new"}
+              onPress={() => setChoice("new")}
+            />
+            {choices.map((thread) => {
+              const busy = repairBlocked(thread);
+              return (
+                <Choice
+                  key={thread.id}
+                  label={thread.title || "Untitled"}
+                  detail={busy ? `${threadStatus(thread.status).word} · finish it first` : thread.worktree?.branch}
+                  icon="text.bubble"
+                  selected={chosen === thread.id}
+                  disabled={busy}
+                  onPress={() => setChoice(thread.id)}
+                />
+              );
+            })}
+          </ChoiceGroup>
+          {!choices.length && (
+            <T variant="caption" tone="muted" style={{ marginTop: 6 }}>
+              No conversation in this project has its own worktree yet.
+            </T>
+          )}
+        </PrSection>
 
         {repair && (
-          <>
-            <SectionHeader title="Comments" count={findings.length || undefined} />
+          <PrSection title="Comments" aside={findings.length ? String(findings.length) : undefined}>
             {findings.length ? (
-              <InsetGroup>
+              <View style={{ gap: 10 }}>
                 {findings.slice(0, 5).map((entry) => (
-                  <ListRow
-                    key={`${entry.id}`}
-                    title={entry.path ? `${entry.path}${entry.line ? `:${entry.line}` : ""}` : entry.author}
-                    mono={!!entry.path}
-                    subtitle={entry.body}
-                    subtitleLines={2}
-                  />
+                  <View key={`${entry.id}`} style={{ gap: 2 }}>
+                    <T variant={entry.path ? "code" : "label"} numberOfLines={1} ellipsizeMode="middle">
+                      {entry.path ? `${entry.path}${entry.line ? `:${entry.line}` : ""}` : entry.author}
+                    </T>
+                    <T variant="caption" tone="secondary" numberOfLines={2}>
+                      {entry.body}
+                    </T>
+                  </View>
                 ))}
-                {findings.length > 5 && <ListRow title={`${findings.length - 5} more`} />}
-              </InsetGroup>
+                {findings.length > 5 && (
+                  <T variant="caption" tone="muted">
+                    {`${findings.length - 5} more`}
+                  </T>
+                )}
+              </View>
             ) : (
-              <Empty variant="inline" title="Select comments on the pull request first." />
+              <T variant="caption" tone="muted">
+                Select comments on the pull request first.
+              </T>
             )}
-          </>
+          </PrSection>
         )}
 
         <ErrorBanner error={error || pr.error} />
-        <View style={{ marginTop: space.xl }}>
+        <View style={{ marginTop: 24 }}>
           <Button
-            role="prominent"
             busy={pr.busy === "repair" || pr.busy === "checkout"}
             disabled={disabled}
             onPress={() => void go()}

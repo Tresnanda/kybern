@@ -1,7 +1,6 @@
-// Work in the transcript, one compact line each: a verb and its target in mono ("Ran cargo test",
-// "Edited src/…/Transcript.tsx"). Tool calls and runtime tasks share the anatomy (ux-thread S5):
-// a 14 pt glyph, `footnote` verb, `code` target on one line (paths cut in the middle, commands at
-// the end). Opened, a call shows what it did (the command and its output, the edit as a diff),
+// Work in the transcript, one quiet caption line each, the September tool row: a 14 pt glyph,
+// "Ran cargo test" / "Edited src/…/Transcript.tsx" in secondary caption text on one line (paths
+// cut in the middle, commands at the end) and a small chevron. Opened, a call shows what it did (the command and its output, the edit as a diff),
 // with the raw input one more tap away. Running processes never list here one by one: they
 // collapse into a single "3 processes running" row that opens the Agents sheet.
 import { router } from "expo-router";
@@ -29,13 +28,12 @@ import { runtimeStatus } from "../state/status";
 import type { Block } from "../state/transcript";
 import { Code } from "../ui/Markdown";
 import { toolDiff } from "./toolDiff";
-import { Button, Icon, T, Tap } from "../ui/primitives";
+import { Button, Icon, T, Tap, styles } from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
 import { StatusGlyph } from "../ui/TaskGlyphs";
 import { showToast } from "../ui/Toast";
-import { radius, space, useTheme } from "../ui/theme";
+import { useTheme } from "../ui/theme";
 import { openAgents } from "./AgentsSheet";
-import { CSS_EASE_OUT } from "../components/liquid/motion";
 
 type ToolBlock = Extract<Block, { kind: "tool" }>;
 
@@ -65,12 +63,11 @@ export function workTarget(call: ToolBlock["call"], complete: boolean) {
   };
 }
 
-/** The shared line: glyph, verb, mono target, trailing meta and chevron. */
+/** The shared line: glyph, verb and target, trailing meta and chevron. */
 function WorkLine({
   glyph,
   verb,
   target,
-  mono = true,
   path = false,
   meta,
   metaTone = "muted",
@@ -97,35 +94,27 @@ function WorkLine({
       label={label}
       expanded={expanded}
       onPress={onPress}
-      feedback="highlight"
-      hitSlop={{ top: 6, bottom: 6 }}
-      style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 32, borderRadius: 8, paddingHorizontal: space.xs, marginHorizontal: -space.xs }}
+      style={[styles.line, { gap: 10, paddingVertical: 6, minHeight: 32 }]}
     >
       <View style={{ width: 14, alignItems: "center" }}>{glyph}</View>
-      <T variant="footnote" tone="secondary" style={{ fontWeight: "500" }} numberOfLines={1}>
-        {verb}
+      <T
+        variant="caption"
+        tone="secondary"
+        numberOfLines={1}
+        ellipsizeMode={path ? "middle" : "tail"}
+        style={{ flex: 1 }}
+      >
+        {target ? `${verb} ${target}` : verb}
       </T>
-      {!!target && (
-        <T
-          variant={mono ? "code" : "footnote"}
-          tone="secondary"
-          numberOfLines={1}
-          ellipsizeMode={path ? "middle" : "tail"}
-          style={{ flex: 1, flexShrink: 1 }}
-        >
-          {target}
-        </T>
-      )}
-      {!target && <View style={{ flex: 1 }} />}
       {!!meta && (
-        <T variant="footnote" tone={metaTone} style={{ fontVariant: ["tabular-nums"] }} numberOfLines={1}>
+        <T variant="caption" tone={metaTone} style={{ fontVariant: ["tabular-nums"] }} numberOfLines={1}>
           {meta}
         </T>
       )}
       {chevron && (
         <Icon
           name={chevron === "right" ? "chevron.right" : expanded ? "chevron.up" : "chevron.down"}
-          size={12}
+          size={9}
           color={colors.muted}
         />
       )}
@@ -136,7 +125,7 @@ function WorkLine({
 function CutNote({ cut, where }: { cut: number; where: "start" | "end" }) {
   if (!cut) return null;
   return (
-    <T variant="footnote" tone="muted">
+    <T variant="caption" tone="muted">
       {where === "start" ? `${count(cut, "earlier line")} not shown` : `${count(cut, "more line")} not shown`}
     </T>
   );
@@ -159,42 +148,16 @@ export const ToolWorkRow = memo(function ToolWorkRow({
   const { colors } = useTheme();
   const { activity, target, path } = workTarget(block.call, block.complete);
   const counts = block.complete && (activity.kind === "edit" || activity.kind === "write") ? toolLineCounts(block.call) : null;
-  const [input, setInput] = useState(false);
-  const [fetched, setFetched] = useState<{ output: JsonValue; stream: string } | null>(null);
-  const [loadError, setLoadError] = useState("");
-  const [asked, setAsked] = useState(false);
-  const deferred = block.complete && (block.outputOmitted || block.streamOmitted);
-  useEffect(() => {
-    if (!expanded || !deferred || fetched) return;
-    let alive = true;
-    rpc("threads.tool_output", { thread_id: threadId, tool_call_id: block.call.id, include_tool_stream: true })
-      .then((result) => {
-        if (alive) setFetched({ output: result.output, stream: result.stream ?? "" });
-      })
-      .catch((e) => {
-        if (alive) setLoadError(errorText(e, "load the output"));
-      });
-    return () => {
-      alive = false;
-    };
-  }, [expanded, deferred, fetched, threadId, block.call.id]);
-  const output = fetched ? printedText(fetched.output, fetched.stream) : printedText(block.output, block.stream);
-  // Screenshots and images the tool returned: inline in older threads, stored on the thread's machine since 0.24.
-  const images = expanded ? responseImages(fetched ? fetched.output : block.output).slice(0, 4) : [];
-  const command = activity.kind === "command" ? unwrapShellCommand(commandOf(block.call.input)) : "";
-  const diff = toolDiff(activity.kind, block.call.input, fetched ? fetched.output : block.output);
   const status = block.isError ? "failed" : block.complete ? "done" : "running";
   return (
     <View>
       <WorkLine
         glyph={
-          block.isError ? (
-            <Icon name="xmark" size={13} color={colors.negative} />
-          ) : block.complete ? (
-            <Icon name="checkmark" size={13} color={colors.muted} />
-          ) : (
-            <StatusGlyph phase="working" size={14} animated />
-          )
+          <Icon
+            name={block.isError ? "exclamationmark.circle" : block.complete ? "checkmark" : "circle.dotted"}
+            size={14}
+            color={block.isError ? colors.negative : colors.muted}
+          />
         }
         verb={activity.verb}
         target={target}
@@ -207,79 +170,120 @@ export const ToolWorkRow = memo(function ToolWorkRow({
         expanded={expanded}
         onPress={() => onToggle(!expanded)}
       />
-      {signIn && (
-        <View style={{ paddingStart: 22, paddingVertical: space.xs, alignItems: "flex-start" }}>
-          <Button
-            size="medium"
-            icon="key"
-            disabled={asked}
-            onPress={() => {
-              setAsked(true);
-              void sendFollowUp(threadId, signInRequestMessage(signIn))
-                .then(() => showToast(`Asked to sign in to ${signIn.service}`))
-                .catch((e) => {
-                  setAsked(false);
-                  showToast(errorText(e, "ask for sign-in"));
-                });
-            }}
-          >
-            {`Sign in to ${signIn.service}`}
-          </Button>
-        </View>
-      )}
-      {expanded && (
-        <Animated.View entering={FadeIn.duration(160)} style={{ paddingStart: 22, gap: space.xs }}>
-          {!!command && <Code text={command} language="Command" />}
-          {images.map((image) => (
-            <AuthedImage
-              key={image.source}
-              source={image.source.startsWith("data:") ? { uri: image.source } : agentImageSource(threadId, image.source)}
-              accessibilityLabel={image.label}
-              style={{ width: "100%", height: 200, borderRadius: radius.md, backgroundColor: colors.card }}
-              resizeMode="contain"
-            />
-          ))}
-          {diff ? (
-            (() => {
-              const shown = head(diff);
-              return (
-                <>
-                  <Code text={shown.text} diff language={counts ? `Changes +${counts.additions} −${counts.deletions}` : "Changes"} />
-                  <CutNote cut={shown.cut} where="end" />
-                </>
-              );
-            })()
-          ) : output.trim() ? (
-            (() => {
-              const shown = tail(output);
-              return (
-                <>
-                  <CutNote cut={shown.cut} where="start" />
-                  <Code text={shown.text} language={block.isError ? "Error" : "Output"} />
-                </>
-              );
-            })()
-          ) : (
-            <T variant="footnote" tone="muted" style={{ paddingVertical: space.xs }}>
-              {loadError || (deferred && !fetched ? "Loading output…" : block.complete ? "No output" : "Waiting for output…")}
-            </T>
-          )}
-          <Tap
-            label={input ? "Hide input" : "Show input"}
-            onPress={() => setInput(!input)}
-            expanded={input}
-            style={{ alignSelf: "flex-start", justifyContent: "center", minHeight: 36 }}
-          >
-            <T variant="footnote" tone="accent">
-              {input ? "Hide input" : "Show input"}
-            </T>
-          </Tap>
-          {input && <Code text={JSON.stringify(block.call.input, null, 2)} language={block.call.name} />}
-        </Animated.View>
-      )}
+      {signIn && <SignInButton signIn={signIn} threadId={threadId} />}
+      {expanded && <ToolDetails block={block} threadId={threadId} />}
     </View>
   );
 });
+
+/** A signed-out CLI in a command's output: ask the agent to sign in. */
+export function SignInButton({ signIn, threadId, inset = 24 }: { signIn: LoginRecipe; threadId: string; inset?: number }) {
+  const [asked, setAsked] = useState(false);
+  return (
+    <View style={{ paddingStart: inset, paddingVertical: 4, alignItems: "flex-start" }}>
+      <Button
+        size="medium"
+        icon="key"
+        disabled={asked}
+        onPress={() => {
+          setAsked(true);
+          void sendFollowUp(threadId, signInRequestMessage(signIn))
+            .then(() => showToast(`Asked to sign in to ${signIn.service}`))
+            .catch((e) => {
+              setAsked(false);
+              showToast(errorText(e, "ask for sign-in"));
+            });
+        }}
+      >
+        {`Sign in to ${signIn.service}`}
+      </Button>
+    </View>
+  );
+}
+
+/**
+ * What an opened call did: the command and its output, or the edit as a diff, and
+ * the raw input one more tap away. Mounted only while open; a stored output loads
+ * from the thread's machine on first open.
+ */
+export function ToolDetails({ block, threadId }: { block: ToolBlock; threadId: string }) {
+  const { colors } = useTheme();
+  const activity = toolLine(block.call, block.complete);
+  const counts = block.complete && (activity.kind === "edit" || activity.kind === "write") ? toolLineCounts(block.call) : null;
+  const [input, setInput] = useState(false);
+  const [fetched, setFetched] = useState<{ output: JsonValue; stream: string } | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const deferred = block.complete && (block.outputOmitted || block.streamOmitted);
+  useEffect(() => {
+    if (!deferred || fetched) return;
+    let alive = true;
+    rpc("threads.tool_output", { thread_id: threadId, tool_call_id: block.call.id, include_tool_stream: true })
+      .then((result) => {
+        if (alive) setFetched({ output: result.output, stream: result.stream ?? "" });
+      })
+      .catch((e) => {
+        if (alive) setLoadError(errorText(e, "load the output"));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [deferred, fetched, threadId, block.call.id]);
+  const output = fetched ? printedText(fetched.output, fetched.stream) : printedText(block.output, block.stream);
+  // Screenshots and images the tool returned: inline in older threads, stored on the thread's machine since 0.24.
+  const images = responseImages(fetched ? fetched.output : block.output).slice(0, 4);
+  const command = activity.kind === "command" ? unwrapShellCommand(commandOf(block.call.input)) : "";
+  const diff = toolDiff(activity.kind, block.call.input, fetched ? fetched.output : block.output);
+  return (
+    <Animated.View entering={FadeIn.duration(160)}>
+      {!!command && <Code text={command} language="Command" />}
+      {images.map((image) => (
+        <AuthedImage
+          key={image.source}
+          source={image.source.startsWith("data:") ? { uri: image.source } : agentImageSource(threadId, image.source)}
+          accessibilityLabel={image.label}
+          style={{ width: "100%", height: 200, borderRadius: 16, marginVertical: 6, backgroundColor: colors.raised }}
+          resizeMode="contain"
+        />
+      ))}
+      {diff ? (
+        (() => {
+          const shown = head(diff);
+          return (
+            <>
+              <Code text={shown.text} diff language={counts ? `Changes +${counts.additions} −${counts.deletions}` : "Changes"} />
+              <CutNote cut={shown.cut} where="end" />
+            </>
+          );
+        })()
+      ) : output.trim() ? (
+        (() => {
+          const shown = tail(output);
+          return (
+            <>
+              <CutNote cut={shown.cut} where="start" />
+              <Code text={shown.text} language={block.isError ? "Error" : "Output"} />
+            </>
+          );
+        })()
+      ) : (
+        <T variant="caption" tone="muted" style={{ paddingVertical: 4 }}>
+          {loadError || (deferred && !fetched ? "Loading output…" : block.complete ? "No output" : "Waiting for output…")}
+        </T>
+      )}
+      <Tap
+        label={input ? "Hide input" : "Show input"}
+        onPress={() => setInput(!input)}
+        expanded={input}
+        style={{ alignSelf: "flex-start", justifyContent: "center", minHeight: 44 }}
+      >
+        <T variant="caption" tone="accent">
+          {input ? "Hide input" : "Show input"}
+        </T>
+      </Tap>
+      {input && <Code text={JSON.stringify(block.call.input, null, 2)} language={block.call.name} />}
+    </Animated.View>
+  );
+}
 
 /** An agent task opens its own thread when the app has it; anything else opens its activity. */
 function openTask(task: RuntimeTask) {
@@ -461,7 +465,7 @@ export const ProcessesRow = memo(function ProcessesRow({
   );
 });
 
-/** The disclosure over a turn's folded work: "12 steps · 3m 43s", or a live run's summary. */
+/** The disclosure over a turn's folded work: "Worked for 3m 43s", or a live run's summary. */
 export const WorkSummaryRow = memo(function WorkSummaryRow({
   label,
   failed,
@@ -476,31 +480,22 @@ export const WorkSummaryRow = memo(function WorkSummaryRow({
   const { colors } = useTheme();
   return (
     <Tap
-      label={`${expanded ? "Hide" : "Show"} steps. ${label}${failed ? `, ${failed}` : ""}`}
+      label={`${expanded ? "Hide" : "Show"} work. ${label}${failed ? `, ${failed}` : ""}`}
       expanded={expanded}
       onPress={onPress}
-      feedback="highlight"
-      style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 36, borderRadius: 8, paddingHorizontal: space.xs, marginHorizontal: -space.xs }}
+      style={[styles.line, { gap: 8, paddingVertical: 8 }]}
     >
-      <T variant="footnote" tone="secondary" style={{ fontWeight: "500", flexShrink: 1 }} numberOfLines={1}>
+      <Icon name="hammer" size={14} color={colors.secondary} />
+      <T variant="caption" tone="secondary" style={{ flexShrink: 1 }} numberOfLines={1}>
         {label}
       </T>
       {!!failed && (
-        <T variant="footnote" tone="negative" numberOfLines={1}>
+        <T variant="caption" tone="negative" numberOfLines={1}>
           {failed}
         </T>
       )}
-      <Animated.View
-        style={{
-          transform: [{ rotate: expanded ? "90deg" : "0deg" }],
-          transitionProperty: "transform",
-          transitionDuration: 180,
-          transitionTimingFunction: CSS_EASE_OUT,
-        }}
-      >
-        <Icon name="chevron.right" size={12} color={colors.muted} />
-      </Animated.View>
       <View style={{ flex: 1 }} />
+      <Icon name={expanded ? "chevron.up" : "chevron.down"} size={11} color={colors.muted} />
     </Tap>
   );
 });

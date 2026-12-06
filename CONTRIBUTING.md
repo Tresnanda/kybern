@@ -16,7 +16,7 @@ repository read [AGENTS.md](AGENTS.md).
 | `crates/kybern-cli` | `kybern`. Command-line client and the integration harness for every driver. |
 | `crates/kybern-client` | Shared WebSocket client used by the CLI and the daemon. |
 | `apps/gpuix` | Kybern GPUIX, the desktop app: React on GPUI through Bun, for macOS, Windows and Linux. See [its README](apps/gpuix/README.md). |
-| `apps/mobile` | Expo SDK 57 companion for Android and iOS: pairing, streamed conversations, approvals, files, diffs, terminals, tasks, and settings. |
+| `apps/mobile` | Expo SDK 58 companion for Android and iOS: pairing, streamed conversations, approvals, files, diffs, terminals, tasks, and settings. |
 | `packages/kybern-client` | TypeScript transport, protocol types, transcript projection, and composer helpers shared by GPUIX and mobile. |
 
 The previous GPUI desktop client lives on the `gpui` branch and is no longer
@@ -66,7 +66,7 @@ For development and building from source:
 ```sh
 cd apps/mobile
 pnpm install --frozen-lockfile
-pnpm start:go --lan   # Expo Go with SDK 57 support
+pnpm start:go --lan   # Expo Go with SDK 58 support
 # Or compile and install the native development app:
 pnpm android         # pnpm ios on a Mac with Xcode
 pnpm start --lan     # Metro for an installed development app

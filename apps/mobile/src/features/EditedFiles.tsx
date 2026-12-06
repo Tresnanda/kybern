@@ -11,7 +11,7 @@ import type { ThreadState } from "../state/transcript";
 import { confirm } from "../ui/Alert";
 import { Button, Icon, T, Tap } from "../ui/primitives";
 import { showToast } from "../ui/Toast";
-import { radius, space, useTheme } from "../ui/theme";
+import { space, useTheme } from "../ui/theme";
 
 const diffs = new Map<string, Diff | null>();
 const VISIBLE = 5;
@@ -91,11 +91,8 @@ export const EditedFilesCard = memo(function EditedFilesCard({ threadId, turnId 
   return (
     <View
       style={{
-        borderRadius: radius.md,
-        borderCurve: "continuous",
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.line,
-        backgroundColor: colors.card,
+        borderRadius: 20,
+        backgroundColor: colors.surface,
         overflow: "hidden",
       }}
     >
@@ -106,11 +103,11 @@ export const EditedFilesCard = memo(function EditedFilesCard({ threadId, turnId 
           onPress={() => setOpen(!open)}
           style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.sm }}
         >
-          <T variant="subhead" style={{ fontWeight: "500" }} numberOfLines={1}>
+          <T variant="label" numberOfLines={1}>
             {`Edited ${count(diff.files.length, "file")}`}
           </T>
-          <T variant="footnote" tone="positive" style={{ fontVariant: ["tabular-nums"] }}>{`+${adds}`}</T>
-          <T variant="footnote" tone="negative" style={{ fontVariant: ["tabular-nums"] }}>{`−${dels}`}</T>
+          <T variant="caption" tone="positive" style={{ fontVariant: ["tabular-nums"] }}>{`+${adds}`}</T>
+          <T variant="caption" tone="negative" style={{ fontVariant: ["tabular-nums"] }}>{`−${dels}`}</T>
           <Icon name={open ? "chevron.up" : "chevron.down"} size={12} color={colors.muted} />
         </Tap>
         {canUndo && (
@@ -142,7 +139,7 @@ export const EditedFilesCard = memo(function EditedFilesCard({ threadId, turnId 
                   {slash > 0 ? file.path.slice(0, slash) : ""}
                 </T>
                 {!file.binary && (
-                  <T variant="footnote" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
+                  <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
                     {`+${file.additions} −${file.deletions}`}
                   </T>
                 )}
@@ -156,7 +153,7 @@ export const EditedFilesCard = memo(function EditedFilesCard({ threadId, turnId 
               feedback="highlight"
               style={{ paddingHorizontal: space.md, minHeight: 40, justifyContent: "center", borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}
             >
-              <T variant="footnote" tone="accent">
+              <T variant="caption" tone="accent">
                 {all ? "Show fewer" : `Show ${count(diff.files.length - VISIBLE, "more file")}`}
               </T>
             </Tap>

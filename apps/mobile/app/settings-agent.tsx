@@ -1,6 +1,6 @@
 // One agent's configuration on the computer: version and update, executable,
 // default model and environment variables.
-import { Stack, useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { useHarnessUpdates } from "../src/features/settings/Agents";
@@ -13,9 +13,10 @@ import { useSettingsProviders } from "../src/state/machineProviders";
 import { loadAccounts, useAccounts } from "../src/state/accounts";
 import { saveSettings, useSettings } from "../src/state/settings";
 import { ListRow, SectionFooter } from "../src/ui/List";
-import { Button, ErrorBanner, Field, Page } from "../src/ui/primitives";
+import { Button, ErrorBanner, Field } from "../src/ui/primitives";
 import { showToast } from "../src/ui/Toast";
 import { space } from "../src/ui/theme";
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 
 export default function SettingsAgentScreen() {
   const { kind } = useLocalSearchParams<{ kind: ProviderKind }>();
@@ -47,40 +48,41 @@ export default function SettingsAgentScreen() {
       .finally(() => setBusy(false));
   };
   return (
-    <Page grouped>
-      <Stack.Screen options={{ title: name }} />
-      <ErrorBanner error={error || updatesError} />
-      <Section first footer={provider?.available ? update?.message || null : provider?.unavailable_reason ?? "Install this agent on your computer to use it."}>
-        <ListRow title="Version" value={provider?.version ?? (provider?.available ? "Installed" : "Not installed")} />
-        {provider?.binary_path ? <ListRow title="Location" subtitle={provider.binary_path} subtitleLines={2} /> : null}
-        {update ? <ListRow title="Updates" value={harnessUpdateLabel(update.status)} /> : null}
-      </Section>
-      {kind === "antigravity" && provider?.available ? (
-        <Section footer="Sign in on your computer, in Settings › Agent providers.">
-          <ListRow
-            title="Account"
-            subtitle={account?.identity?.email}
-            value={account ? accountStatusLabel(account.status) : "Status unknown"}
-          />
-        </Section>
-      ) : null}
-      {provider?.available && kind !== "cursor" && !custom ? (
-        <View style={{ marginTop: space.lg }}>
-          <Button icon="arrow.clockwise" busy={busy || update?.status === "updating"} onPress={runUpdate}>
-            Update now
-          </Button>
-        </View>
-      ) : null}
-      {settings ? (
-        <Configuration
-          key={`${machine}:${kind}`}
-          value={settings.providers[kind]}
-          onSave={(value) =>
-            saveSettings({ ...settings, providers: { ...settings.providers, [kind]: value } })
-          }
-        />
-      ) : null}
-    </Page>
+    <PageChrome title={name}>
+        <ChromePage>
+          <ErrorBanner error={error || updatesError} />
+          <Section first footer={provider?.available ? update?.message || null : provider?.unavailable_reason ?? "Install this agent on your computer to use it."}>
+            <ListRow title="Version" value={provider?.version ?? (provider?.available ? "Installed" : "Not installed")} />
+            {provider?.binary_path ? <ListRow title="Location" subtitle={provider.binary_path} subtitleLines={2} /> : null}
+            {update ? <ListRow title="Updates" value={harnessUpdateLabel(update.status)} /> : null}
+          </Section>
+          {kind === "antigravity" && provider?.available ? (
+            <Section footer="Sign in on your computer, in Settings › Agent providers.">
+              <ListRow
+                title="Account"
+                subtitle={account?.identity?.email}
+                value={account ? accountStatusLabel(account.status) : "Status unknown"}
+              />
+            </Section>
+          ) : null}
+          {provider?.available && kind !== "cursor" && !custom ? (
+            <View style={{ marginTop: space.lg }}>
+              <Button icon="arrow.clockwise" busy={busy || update?.status === "updating"} onPress={runUpdate}>
+                Update now
+              </Button>
+            </View>
+          ) : null}
+          {settings ? (
+            <Configuration
+              key={`${machine}:${kind}`}
+              value={settings.providers[kind]}
+              onSave={(value) =>
+                saveSettings({ ...settings, providers: { ...settings.providers, [kind]: value } })
+              }
+            />
+          ) : null}
+        </ChromePage>
+    </PageChrome>
   );
 }
 

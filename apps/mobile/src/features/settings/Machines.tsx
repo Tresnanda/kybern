@@ -230,7 +230,7 @@ export function MachinesSettings() {
             <ListRow title={row.name} subtitle={row.phase === "failed" ? `Failed: ${row.text}` : row.text} subtitleLines={3}
               leading={row.phase === "updated" ? <Icon name="checkmark" size={18} /> : <UpdateDot busy={isUpdating(row)} failed={row.phase === "failed"} />}
               trailing={<View style={{ alignItems: "flex-end", gap: space.xs }}><T variant="footnote" tone="muted">{isUpdating(row) && row.targetVersion ? `${row.currentVersion} → ${row.targetVersion}` : row.currentVersion}</T>{row.phase === "failed" ? <Button size="small" role="plain" onPress={() => run(() => retryMachineUpdate(machine))}>Retry</Button> : null}</View>} />
-            {row.phase === "downloading" && row.progress !== undefined ? <View accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: row.progress }} style={{ marginHorizontal: space.lg, marginBottom: space.sm, height: 3, backgroundColor: colors.line }}><View style={{ height: 3, width: `${row.progress}%`, backgroundColor: colors.accent }} /></View> : null}
+            {row.phase === "downloading" && row.progress !== undefined ? <View accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: row.progress }} style={{ marginBottom: space.sm, height: 3, backgroundColor: colors.line }}><View style={{ height: 3, width: `${row.progress}%`, backgroundColor: colors.accent }} /></View> : null}
           </View>;
         })}
       </Section> : null}
@@ -339,7 +339,7 @@ function AddByCode({ onDone, onError }: { onDone: () => void; onError: (message:
   const [busy, setBusy] = useState(false);
   const ready = !!address.trim() && /^\d{6}$/.test(code.trim());
   return (
-    <View style={{ gap: space.lg, padding: space.lg }}>
+    <View style={{ gap: 16, paddingVertical: 12 }}>
       <Field label="Machine address" placeholder="100.64.0.2:4173" value={address} onChangeText={setAddress} autoCapitalize="none" autoCorrect={false} keyboardType="url" />
       <Field label="Code" variant="code" placeholder="000000" value={code} onChangeText={(text) => setCode(text.replace(/\D/g, ""))} maxLength={6} />
       <Button
