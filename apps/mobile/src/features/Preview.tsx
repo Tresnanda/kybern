@@ -271,6 +271,7 @@ export function PreviewRequests() {
         const thread = getState().threads.find((t) => t.id === request.thread_id);
         showToast(`${request.requested_by_agent ? "The agent" : "Kybern"} opened a preview${thread?.title ? ` in “${thread.title}”` : ""}`, {
           title: "Open",
+          label: "Open preview",
           onPress: () => router.push({ pathname: "/preview", params: { threadId: request.thread_id, target: request.target } }),
         });
       }),

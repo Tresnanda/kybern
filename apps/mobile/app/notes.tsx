@@ -1,16 +1,13 @@
-import { LinearGradient } from "expo-linear-gradient";
-import { router, Stack, useLocalSearchParams } from "expo-router";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, RefreshControl, View } from "react-native";
-import Animated, {
-  useAnimatedScrollHandler,
-  useSharedValue,
-} from "react-native-reanimated";
+import { router, useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Platform, RefreshControl, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { attempt, noteMenuItems } from "../src/features/noteActions";
+import { noteMenuItems, attempt } from "../src/features/noteActions";
+import { ContextMenu } from "../src/ui/ActionMenu";
 import { ScopeBar } from "../src/features/ScopeBar";
+import { ChromeList, PageChrome } from "../src/ui/glass/PageChrome";
+import { Toast } from "../src/ui/Toast";
 import { confirm } from "../src/ui/Alert";
-import { HeaderActions } from "../src/ui/ActionMenu";
 import {
   deleteNote,
   deleteNotes,
@@ -39,50 +36,30 @@ import { isFreeChatProject, type NoteSummary } from "../src/state/protocol";
 import { activeEnvironment, useApp, useNetworkLive } from "../src/state/runtime";
 import { useInSpace } from "../src/state/spaces";
 import { relativeTime } from "../src/state/threadList";
-import {
-  DisclosureRow,
-  ListRow,
-  SectionFooter,
-  SectionHeader,
-  type SwipeAction,
-} from "../src/ui/List";
-import { Button, Empty, ErrorBanner, T } from "../src/ui/primitives";
-import { PullRefresh } from "../src/ui/PullRefresh";
-import { ListSearch } from "../src/ui/Search";
-import { CONTENT_MAX_WIDTH, space, useTheme } from "../src/ui/theme";
-import { Toast } from "../src/ui/Toast";
 import { useLists } from "../src/state/useLists";
+import { Swipeable, type SwipeAction } from "../src/ui/List";
+import {
+  Button,
+  Empty,
+  ErrorBanner,
+  Icon,
+  IconButton,
+  styles,
+  T,
+  Tap,
+} from "../src/ui/primitives";
+import { space, useTheme, useType } from "../src/ui/theme";
 
 type Row =
-  | {
-      key: string;
-      kind: "header";
-      title: string;
-      count?: number;
-      first: boolean;
-      action?: { title: string; label: string; onPress: () => void };
-      open?: boolean;
-      onToggle?: () => void;
-    }
-  | {
-      key: string;
-      kind: "note";
-      note: NoteSummary;
-      /** Draw the inset hairline under it (not after a section's last row). */
-      separator: boolean;
-      context?: string;
-      snippet?: string;
-      /** A thread note inside its project's disclosure. */
-      nested?: boolean;
-    }
-  | { key: string; kind: "disclosure"; title: string; count: number; open: boolean; onToggle: () => void }
+  | { key: string; kind: "header"; title: string; subtitle?: string; count?: number; onAdd?: () => void; addLabel?: string; onToggle?: () => void; open?: boolean }
+  | { key: string; kind: "note"; note: NoteSummary; first: boolean; context?: string; snippet?: string }
+  | { key: string; kind: "disclosure"; label: string; open: boolean; onToggle: () => void }
+  | { key: string; kind: "footnote"; text: string }
   | { key: string; kind: "empty"; ids: string[] }
-  | { key: string; kind: "scopeEmpty"; text: string; project?: string }
-  | { key: string; kind: "footnote"; text: string };
+  | { key: string; kind: "scopeEmpty"; text: string; project: string };
 
-/** Swipes: Pin on the leading edge, Delete (full swipe) on the trailing one; Restore and Delete forever once deleted. */
+/** Swipes: Pin on the leading edge, Delete on the trailing one; Restore and Delete forever once deleted. */
 function swipeFor(note: NoteSummary): { leading: SwipeAction[]; trailing: SwipeAction[] } {
-  const title = noteTitle(note);
   if (note.deleted_at)
     return {
       leading: [
@@ -101,10 +78,9 @@ function swipeFor(note: NoteSummary): { leading: SwipeAction[]; trailing: SwipeA
           tone: "negative",
           onPress: () =>
             confirm({
-              title: `Delete “${title}” forever?`,
+              title: `Delete “${noteTitle(note)}” forever?`,
               message: "This can’t be undone.",
               confirm: "Delete forever",
-              destructive: true,
               onConfirm: () => attempt(() => purgeNote(note.id)),
             }),
         },
@@ -132,78 +108,191 @@ function swipeFor(note: NoteSummary): { leading: SwipeAction[]; trailing: SwipeA
   };
 }
 
-const NoteRow = memo(function NoteRow({
+function NoteRow({
   note,
-  separator,
+  first,
   context,
   snippet,
-  nested,
-}: Omit<Extract<Row, { kind: "note" }>, "key" | "kind">) {
+}: {
+  note: NoteSummary;
+  first: boolean;
+  context?: string;
+  snippet?: string;
+}) {
+  const { colors } = useTheme();
   const badge = checklistBadge(note);
   const deleted = !!note.deleted_at;
-  const preview = (snippet ?? note.preview).replace(/\s+/g, " ").trim();
-  const title = noteTitle(note);
-  // An untitled note borrows its first line as the title: don't repeat it underneath.
-  const body = note.title.trim() ? preview : "";
-  const where = deleted ? note.origin || context : context;
-  const subtitle = [where, badge ? `${badge} done` : "", body].filter(Boolean).join(" · ");
+  const preview = snippet ?? note.preview;
+  const when = deleted
+    ? `${daysLeft(note.deleted_at!)}d left`
+    : relativeTime(note.updated_at);
+  const detail = deleted ? note.origin || context : context;
+  const swipe = swipeFor(note);
   return (
-    <ListRow
-      title={title}
-      subtitle={subtitle || undefined}
-      subtitleLines={1}
-      leading={nested ? "text.bubble" : undefined}
-      meta={deleted ? `${daysLeft(note.deleted_at!)}d left` : relativeTime(note.updated_at)}
-      label={[title, subtitle, deleted ? "deleted" : note.pinned ? "pinned" : ""].filter(Boolean).join(", ")}
-      onPress={() => router.push({ pathname: "/note", params: { id: note.id } })}
-      menu={noteMenuItems(note)}
-      menuTitle={title}
-      swipe={swipeFor(note)}
-      separator={separator}
-    />
-  );
-});
-
-function EmptyNotes({ ids }: { ids: string[] }) {
-  return (
-    <View
+    <Swipeable leading={swipe.leading} trailing={swipe.trailing} background={colors.background}>
+    {/* Long-press opens the themed note menu; a deleted note opens it on tap. */}
+    <ContextMenu items={noteMenuItems(note)} title={noteTitle(note)}>
+    {({ open, onLongPress }) => (
+    <Tap
+      label={`${noteTitle(note)}${badge ? `, ${badge} done` : ""}${deleted ? ", deleted" : ""}`}
+      hint={deleted ? "Opens a menu" : undefined}
+      onPress={(event) =>
+        deleted
+          ? open(event)
+          : router.push({ pathname: "/note", params: { id: note.id } })
+      }
+      onLongPress={onLongPress}
       style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: space.md,
-        minHeight: 44,
-        paddingHorizontal: space.lg,
-        marginTop: space.lg,
+        paddingVertical: 14,
+        borderTopWidth: first ? 0 : 0.5,
+        borderColor: colors.line,
+        gap: 4,
+        opacity: deleted ? 0.8 : 1,
       }}
     >
-      <T variant="subhead" tone="secondary" style={{ flex: 1 }}>
-        {count(ids.length, "empty note")}
+      <View style={styles.spread}>
+        <T
+          variant="body"
+          numberOfLines={1}
+          tone={note.title.trim() ? "ink" : "muted"}
+          style={{ flex: 1, fontWeight: "500" }}
+        >
+          {noteTitle(note)}
+        </T>
+        <View style={[styles.line, { gap: 8 }]}>
+          {badge ? (
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+                backgroundColor: colors.raised,
+                borderRadius: 10,
+                paddingHorizontal: 8,
+                paddingVertical: 2,
+              }}
+            >
+              <Icon name="checkmark.square.fill" size={11} color={colors.secondary} />
+              <T variant="caption" tone="secondary" style={{ fontVariant: ["tabular-nums"] }}>
+                {badge}
+              </T>
+            </View>
+          ) : null}
+          {note.pinned && !deleted ? (
+            <Icon name="pin.fill" size={12} color={colors.secondary} />
+          ) : null}
+          <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
+            {when}
+          </T>
+        </View>
+      </View>
+      {preview ? (
+        <T variant="caption" tone="secondary" numberOfLines={1}>
+          {preview}
+        </T>
+      ) : (
+        <T variant="caption" tone="muted" numberOfLines={1}>
+          No text yet
+        </T>
+      )}
+      {detail ? (
+        <T variant="caption" tone="muted" numberOfLines={1}>
+          {detail}
+        </T>
+      ) : null}
+    </Tap>
+    )}
+    </ContextMenu>
+    </Swipeable>
+  );
+}
+
+/** Untitled notes with nothing in them fold into one line with a way to clear them. */
+function EmptyNotes({ ids }: { ids: string[] }) {
+  const { colors } = useTheme();
+  const label = count(ids.length, "empty note");
+  return (
+    <View style={[styles.spread, { minHeight: 44, borderTopWidth: 0.5, borderColor: colors.line }]}>
+      <T variant="caption" tone="secondary" style={{ flex: 1 }}>
+        {label}
       </T>
-      <Button
-        role="plain"
-        size="medium"
-        label={`Delete ${count(ids.length, "empty note")}`}
+      <Tap
+        label={`Delete ${label}`}
         onPress={() => attempt(() => deleteNotes(ids))}
+        hitSlop={8}
+        style={{ paddingVertical: 10, paddingStart: 12 }}
       >
-        Delete
-      </Button>
+        <T variant="label" tone="negative">
+          Delete
+        </T>
+      </Tap>
     </View>
   );
 }
 
-function UndoBar({ bottom }: { bottom: number }) {
+function Header({ row }: { row: Extract<Row, { kind: "header" }> }) {
+  const { colors } = useTheme();
+  const body = (
+    <View style={{ flex: 1, gap: 2 }}>
+      <View style={[styles.line, { gap: 8 }]}>
+        <T variant="label" tone="secondary" accessibilityRole="header">
+          {row.title}
+        </T>
+        {row.count ? (
+          <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
+            {row.count}
+          </T>
+        ) : null}
+        {row.onToggle ? (
+          <Icon
+            name={row.open ? "chevron.down" : "chevron.right"}
+            size={11}
+            color={colors.muted}
+          />
+        ) : null}
+      </View>
+      {row.subtitle ? (
+        <T variant="caption" tone="muted" numberOfLines={1}>
+          {row.subtitle}
+        </T>
+      ) : null}
+    </View>
+  );
+  return (
+    <View style={[styles.spread, { marginTop: 24, marginBottom: 4, gap: 4 }]}>
+      {row.onToggle ? (
+        <Tap
+          label={`${row.title}, ${row.open ? "expanded" : "collapsed"}`}
+          expanded={row.open}
+          static
+          onPress={row.onToggle}
+          style={{ flex: 1, justifyContent: "center" }}
+        >
+          {body}
+        </Tap>
+      ) : (
+        <View style={{ flex: 1, minHeight: 44, justifyContent: "center" }}>{body}</View>
+      )}
+      {row.onAdd ? (
+        <IconButton name="plus" label={row.addLabel ?? "New note"} onPress={row.onAdd} />
+      ) : null}
+    </View>
+  );
+}
+
+/** "Note deleted · Undo" on the kit's floating glass toast. */
+function UndoBar() {
   const { undo } = useNotes();
   if (!undo) return null;
   return (
     <Toast
       key={undo.ids.join(",")}
       text={undo.ids.length > 1 ? `${count(undo.ids.length, "note")} deleted` : "Note deleted"}
-      bottom={bottom}
-      onDismiss={dismissUndo}
       action={{
         title: "Undo",
+        label: "Undo delete",
         icon: "arrow.uturn.backward",
-        onPress: () => attempt(() => restoreNotes(undo.ids)),
+        onPress: () => attempt(() => restoreNotes(undo.ids), dismissUndo),
       }}
     />
   );
@@ -214,8 +303,9 @@ export default function Notes() {
   const app = useApp();
   // Every machine's projects: the computer the phone is at may be away (#245).
   const lists = useLists(null);
-  const { notes, loaded, unsupported, error, undo } = useNotes();
+  const { notes, loaded, unsupported, error } = useNotes();
   const { colors } = useTheme();
+  const type = useType();
   const insets = useSafeAreaInsets();
   // Notes read and write through the network: another member answers while this computer is away.
   const connected = useNetworkLive();
@@ -230,12 +320,6 @@ export default function Notes() {
   // A link from a project page opens on that project; the filter can widen it.
   const [scope, setScope] = useProjectScope("notes", projectId);
   const scopeProject = scope === "all" || scope === "global" ? undefined : scope;
-  const offset = useSharedValue(0);
-  const onScroll = useAnimatedScrollHandler({
-    onScroll: (event) => {
-      offset.set(event.contentOffset.y);
-    },
-  });
 
   // The daemon also searches note bodies; titles and previews match instantly.
   const lastQuery = useRef("");
@@ -280,55 +364,52 @@ export default function Notes() {
     const { notes: visible, snippets } = filterNotes(scopedNotes, query, hits);
     const groups = groupNotes(visible, lists.projects, isFreeChatProject);
     const out: Row[] = [];
-    const header = (row: Omit<Extract<Row, { kind: "header" }>, "kind" | "first">) =>
-      out.push({ ...row, kind: "header", first: out.length === 0 });
     const list = (
       prefix: string,
       items: NoteSummary[],
-      options: { context?: (n: NoteSummary) => string | undefined; nested?: boolean } = {},
+      context?: (n: NoteSummary) => string | undefined,
     ) =>
       items.forEach((note, i) =>
         out.push({
           key: `${prefix}:${note.id}`,
           kind: "note",
           note,
-          separator: i < items.length - 1,
-          context: options.context?.(note),
+          first: i === 0,
+          context: context?.(note),
           snippet: snippets.get(note.id),
-          nested: options.nested,
         }),
       );
     const placeOf = (n: NoteSummary) =>
       n.scope === "global"
-        ? "Global"
+        ? `Global · on ${computer}`
         : (lists.projects.find((p) => p.id === n.project_id)?.name ??
-          (n.project_id && isFreeChatProject(n.project_id) ? "Chats" : "Project"));
-    const add = (title: string, project?: string) =>
-      connected
-        ? { title: "New", label: `New note in ${title}`, onPress: () => newNote(project) }
-        : undefined;
+          (n.project_id && isFreeChatProject(n.project_id) ? "Chats" : "Project")) +
+          (n.scope === "thread" ? " · Thread note" : "");
     if (groups.pinned.length) {
-      header({ key: "h:pinned", title: "Pinned", count: groups.pinned.length });
-      list("pin", groups.pinned, { context: scope === "all" ? placeOf : undefined });
+      out.push({ key: "h:pinned", kind: "header", title: "Pinned", count: groups.pinned.length });
+      list("pin", groups.pinned, placeOf);
     }
-    // Always offer Global so there is somewhere obvious to add a note.
+    // Always offer Global (and the scoped project) so there is somewhere obvious to add a note.
     if (!scopeProject && (groups.global.length || !searching)) {
-      header({
+      out.push({
         key: "h:global",
+        kind: "header",
         title: "Global",
-        count: groups.global.length || undefined,
-        action: add("Global"),
+        subtitle: `On ${computer}`,
+        onAdd: connected ? () => newNote() : undefined,
+        addLabel: "New global note",
       });
       list("global", groups.global);
       if (!groups.global.length && !searching)
         out.push({ key: "e:global", kind: "footnote", text: "No global notes yet." });
     }
     for (const group of groups.projects) {
-      header({
+      out.push({
         key: `h:${group.projectId}`,
+        kind: "header",
         title: group.name,
-        count: group.notes.length || undefined,
-        action: add(group.name, group.projectId),
+        onAdd: connected ? () => newNote(group.projectId) : undefined,
+        addLabel: `New note in ${group.name}`,
       });
       list(`p:${group.projectId}`, group.notes);
       if (group.threadNotes.length) {
@@ -336,12 +417,12 @@ export default function Notes() {
         out.push({
           key: `d:${group.projectId}`,
           kind: "disclosure",
-          title: "Thread notes",
-          count: group.threadNotes.length,
+          label: `Thread notes (${group.threadNotes.length})`,
           open: expanded,
-          onToggle: () => setOpen((v) => ({ ...v, [`t:${group.projectId}`]: !expanded })),
+          onToggle: () =>
+            setOpen((v) => ({ ...v, [`t:${group.projectId}`]: !expanded })),
         });
-        if (expanded) list(`t:${group.projectId}`, group.threadNotes, { nested: true });
+        if (expanded) list(`t:${group.projectId}`, group.threadNotes);
       }
     }
     // A project with nothing filed under it yet still offers a way to start.
@@ -356,8 +437,9 @@ export default function Notes() {
       out.push({ key: "empty", kind: "empty", ids: groups.empty.map((n) => n.id) });
     if (groups.chats.length) {
       const expanded = searching || !!open.chats;
-      header({
+      out.push({
         key: "h:chats",
+        kind: "header",
         title: "Chats",
         count: groups.chats.length,
         open: expanded,
@@ -367,8 +449,9 @@ export default function Notes() {
     }
     if (groups.deleted.length) {
       const expanded = searching || !!open.deleted;
-      header({
+      out.push({
         key: "h:deleted",
+        kind: "header",
         title: "Recently deleted",
         count: groups.deleted.length,
         open: expanded,
@@ -379,184 +462,192 @@ export default function Notes() {
         out.push({
           key: "f:deleted",
           kind: "footnote",
-          text: "Deleted notes are removed for good after 30 days.",
+          text: "Deleted notes are removed for good after 30 days. Tap a note to restore it or delete it now.",
         });
       }
     }
     return out;
-  }, [notes, hits, query, open, lists.projects, scope, scopeProject, hasNotes, connected, searching, newNote, inSpace]);
+  }, [notes, hits, query, open, lists.projects, scope, scopeProject, hasNotes, computer, connected, searching, newNote, inSpace]);
 
   const nothing = loaded && !unsupported && !hasNotes;
   const noMatch = searching && !rows.some((r) => r.kind === "note");
-  // Android draws edge to edge: keep the last row clear of the gesture bar and fade what scrolls under it.
-  const edge = Platform.OS === "android" ? 24 : 0;
-  // iOS 26 puts the header search bar at the bottom: the toast sits above it.
-  const toastLift = Platform.OS === "ios" ? 56 : 0;
-
-  const scopeBar = loaded && !unsupported ? <ScopeBar scope={scope} onChange={setScope} /> : null;
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <Stack.Screen
-        options={{
-          title: "Notes",
-          headerLargeTitleEnabled: true,
+    <PageChrome
+      title="Notes"
+      variant="large"
+      actions={[
+        {
+          icon: "square.and.pencil",
+          label: "New note",
+          disabled: !connected || unsupported,
+          onPress: () => newNote(scopeProject),
+        },
+      ]}
+    >
+      <ChromeList
+        pull={{ refreshing, onRefresh: () => void reload(), label: "Refreshing notes" }}
+        data={rows}
+        keyExtractor={(row) => row.key}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={{
+          paddingHorizontal: 24,
+          paddingBottom: insets.bottom + 96,
+          maxWidth: 760,
+          width: "100%",
+          alignSelf: "center",
         }}
-      />
-      <HeaderActions
-        buttons={[
-          {
-            icon: "square.and.pencil",
-            label: "New note",
-            disabled: !connected || unsupported,
-            onPress: () => newNote(scopeProject),
-          },
-        ]}
-      />
-      {Platform.OS === "ios" ? (
-        <ListSearch value={query} onChangeText={setQuery} placeholder="Search notes" />
-      ) : (
-        <View>
-          {hasNotes && (
-            <View style={{ paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: space.xs }}>
-              <ListSearch value={query} onChangeText={setQuery} placeholder="Search notes" />
+        refreshControl={
+          Platform.OS === "ios" ? (
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void reload()}
+              tintColor={colors.ink}
+            />
+          ) : undefined
+        }
+        ListHeaderComponent={
+          <View>
+          <View
+            style={{
+              ...styles.line,
+              backgroundColor: colors.raised,
+              borderRadius: 15,
+              paddingHorizontal: 13,
+              marginBottom: 16,
+            }}
+          >
+            <Icon name="magnifyingglass" size={18} color={colors.secondary} />
+            <TextInput
+              underlineColorAndroid="transparent"
+              accessibilityLabel="Search notes"
+              placeholder="Search notes"
+              value={query}
+              onChangeText={setQuery}
+              placeholderTextColor={colors.muted}
+              selectionColor={colors.accent}
+              autoCorrect={false}
+              returnKeyType="search"
+              clearButtonMode="while-editing"
+              style={[type.body, { color: colors.ink, flex: 1, minHeight: 48 }]}
+            />
+          </View>
+          {loaded && !unsupported && (
+            <View style={{ marginBottom: space.sm }}>
+              <ScopeBar inset={false} scope={scope} onChange={setScope} />
             </View>
           )}
-          {scopeBar}
-        </View>
-      )}
-      <PullRefresh offset={offset} refreshing={refreshing} onRefresh={reload} label="Refreshing notes">
-        <Animated.FlatList
-          data={rows}
-          onScroll={onScroll}
-          scrollEventThrottle={16}
-          keyExtractor={(row) => row.key}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={{
-            paddingBottom: insets.bottom + space.xl + edge + (undo ? 72 : 0),
-            maxWidth: CONTENT_MAX_WIDTH,
-            width: "100%",
-            alignSelf: "center",
-          }}
-          refreshControl={
-            Platform.OS === "ios" ? (
-              <RefreshControl refreshing={refreshing} onRefresh={() => void reload()} />
-            ) : undefined
+          </View>
+        }
+        renderItem={({ item }) => {
+          switch (item.kind) {
+            case "header":
+              return <Header row={item} />;
+            case "note":
+              return (
+                <NoteRow
+                  note={item.note}
+                  first={item.first}
+                  context={item.context}
+                  snippet={item.snippet}
+                />
+              );
+            case "disclosure":
+              return (
+                <Tap
+                  label={item.label}
+                  expanded={item.open}
+                  static
+                  onPress={item.onToggle}
+                  style={[styles.line, { gap: 8, borderTopWidth: 0.5, borderColor: colors.line }]}
+                >
+                  <Icon
+                    name={item.open ? "chevron.down" : "chevron.right"}
+                    size={11}
+                    color={colors.muted}
+                  />
+                  <T variant="caption" tone="secondary">
+                    {item.label}
+                  </T>
+                </Tap>
+              );
+            case "footnote":
+              return (
+                <T variant="caption" tone="muted" style={{ paddingVertical: 10 }}>
+                  {item.text}
+                </T>
+              );
+            case "empty":
+              return <EmptyNotes ids={item.ids} />;
+            case "scopeEmpty":
+              return (
+                <View style={[styles.spread, { minHeight: 44, marginTop: 16 }]}>
+                  <T variant="caption" tone="muted" style={{ flex: 1 }}>
+                    {item.text}
+                  </T>
+                  {connected && (
+                    <Tap
+                      label="New note"
+                      onPress={() => newNote(item.project)}
+                      hitSlop={8}
+                      style={{ paddingVertical: 10, paddingStart: 12 }}
+                    >
+                      <T variant="label">New note</T>
+                    </Tap>
+                  )}
+                </View>
+              );
           }
-          // iOS keeps search in the navigation bar, so the bar leads the list.
-          ListHeaderComponent={Platform.OS === "ios" ? scopeBar : null}
-          renderItem={({ item }) => {
-            switch (item.kind) {
-              case "header":
-                return (
-                  <SectionHeader
-                    title={item.title}
-                    count={item.count}
-                    action={item.action}
-                    open={item.open}
-                    onToggle={item.onToggle}
-                    first={item.first}
-                    inset
-                  />
-                );
-              case "note":
-                return (
-                  <NoteRow
-                    note={item.note}
-                    separator={item.separator}
-                    context={item.context}
-                    snippet={item.snippet}
-                    nested={item.nested}
-                  />
-                );
-              case "disclosure":
-                return (
-                  <DisclosureRow
-                    title={item.title}
-                    count={item.count}
-                    open={item.open}
-                    onToggle={item.onToggle}
-                  />
-                );
-              case "empty":
-                return <EmptyNotes ids={item.ids} />;
-              case "footnote":
-                return <Empty variant="inline" title={item.text} />;
-              case "scopeEmpty":
-                return (
-                  <Empty
-                    variant="inline"
-                    title={item.text}
-                    action={
-                      connected ? (
-                        <Button role="plain" size="medium" onPress={() => newNote(item.project)}>
-                          New note
-                        </Button>
-                      ) : undefined
-                    }
-                  />
-                );
-            }
-          }}
-          ListEmptyComponent={
-            !connected && !loaded ? (
+        }}
+        ListEmptyComponent={
+          !connected && !loaded ? (
+            <Empty
+              icon="doc.text"
+              title="Connect your computer"
+              detail="Notes live on your computer and sync with this phone."
+              action={
+                <Button onPress={() => router.push(app.activeId ? "/settings" : "/connect")}>
+                  {app.activeId ? "Open connections" : "Connect your computer"}
+                </Button>
+              }
+            />
+          ) : unsupported ? (
+            <Empty
+              icon="doc.text"
+              title="Update Kybern on your computer"
+              detail="This computer’s Kybern is too old to keep notes. Update it, then open Notes again."
+            />
+          ) : !loaded ? (
+            <T variant="caption" tone="secondary" style={{ paddingVertical: 24 }}>
+              Loading notes…
+            </T>
+          ) : null
+        }
+        ListFooterComponent={
+          <View>
+            <ErrorBanner error={error} onRetry={() => void loadNotes()} />
+            {nothing && (
               <Empty
                 icon="doc.text"
-                title="Connect your computer"
-                detail="Notes live on your computer and sync with this phone."
+                title="Your notes, across every project"
+                detail="Jot down ideas, checklists and reminders. Start a line with - [ ] to make a checklist."
                 action={
-                  <Button onPress={() => router.push(app.activeId ? "/settings" : "/connect")}>
-                    {app.activeId ? "Open connections" : "Connect your computer"}
+                  <Button icon="plus" onPress={() => newNote(scopeProject)}>
+                    New note
                   </Button>
                 }
               />
-            ) : unsupported ? (
-              <Empty
-                icon="doc.text"
-                title="Update Kybern on your computer"
-                detail="This computer’s Kybern is too old to keep notes. Update it, then open Notes again."
-              />
-            ) : !loaded ? (
-              <Empty variant="inline" title="Loading notes…" />
-            ) : null
-          }
-          ListFooterComponent={
-            <View>
-              <ErrorBanner error={error} onRetry={() => void loadNotes()} />
-              {nothing && (
-                <Empty
-                  icon="doc.text"
-                  title="Your notes, across every project"
-                  detail="Jot down ideas, checklists and reminders. Start a line with - [ ] to make a checklist."
-                  action={
-                    <Button icon="plus" onPress={() => newNote(scopeProject)}>
-                      New note
-                    </Button>
-                  }
-                />
-              )}
-              {noMatch && !nothing && loaded && (
-                <Empty variant="inline" title={`No notes match “${query.trim()}”.`} />
-              )}
-              {hasNotes && !searching && (
-                <View style={{ marginTop: space.xl }}>
-                  <SectionFooter inset>{`Notes live on ${computer} and sync with this phone.`}</SectionFooter>
-                </View>
-              )}
-            </View>
-          }
-        />
-      </PullRefresh>
-      {edge > 0 && (
-        <LinearGradient
-          pointerEvents="none"
-          colors={[`${colors.background}00`, colors.background]}
-          style={{ position: "absolute", start: 0, end: 0, bottom: 0, height: insets.bottom + edge }}
-        />
-      )}
-      <UndoBar bottom={toastLift} />
-    </View>
+            )}
+            {noMatch && !nothing && loaded && (
+              <T tone="secondary" style={{ paddingVertical: 24 }}>
+                No notes match “{query.trim()}”. Try another word.
+              </T>
+            )}
+          </View>
+        }
+      />
+      <UndoBar />
+    </PageChrome>
   );
 }

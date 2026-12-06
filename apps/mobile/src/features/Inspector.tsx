@@ -12,19 +12,19 @@ import { scheduleOnRN } from "react-native-worklets";
 import { DURATION, PANE } from "../components/liquid/motion";
 import { type InspectorTab, useLayout } from "../state/layout";
 import { useApp, useThread } from "../state/runtime";
+import { useLists } from "../state/useLists";
+import { AgentsList, useAgents, type AgentsSegment } from "./AgentsSheet";
 import { Changes } from "./Changes";
 import { Files } from "./Files";
+import { PreviewPane } from "./Preview";
 import { Terminal } from "./Terminal";
-import { AgentsList, useAgents, type AgentsSegment } from "./AgentsSheet";
+import { ThreadNotes } from "./ThreadNotes";
 import { Empty, Icon, IconButton, styles, T, Tap } from "../ui/primitives";
 import type { IconName } from "../ui/icons";
-import { radius, space, useTheme } from "../ui/theme";
-import { PreviewPane } from "./Preview";
-import { ThreadNotes } from "./ThreadNotes";
-import { useLists } from "../state/useLists";
+import { useTheme } from "../ui/theme";
 
 const TABS: { key: InspectorTab; label: string; icon: IconName }[] = [
-  { key: "changes", label: "Changes", icon: "doc.badge.plus" },
+  { key: "changes", label: "Changes", icon: "arrow.triangle.branch" },
   { key: "files", label: "Files", icon: "folder" },
   { key: "terminal", label: "Terminal", icon: "terminal" },
   { key: "preview", label: "Preview", icon: "globe" },
@@ -34,8 +34,8 @@ const TABS: { key: InspectorTab; label: string; icon: IconName }[] = [
 /** Below this segment width the strip shows icons only (the active tab is named for VoiceOver). */
 const LABEL_MIN = 84;
 
-// The right dock, mirroring the desktop RightPanel: a tab strip over Changes / Files /
-// Terminal / Preview / Agents / Notes panes (P2-13). Panes are mounted lazily on first visit and
+// The right dock, mirroring the desktop RightPanel: a tab strip over Changes /
+// Files / Terminal / Preview / Agents / Notes panes. Panes are mounted lazily on first visit and
 // then kept mounted (toggled by opacity, never unmounted) so the terminal's
 // WebView session and each pane's scroll/selection survive tab switches.
 function Inspector({ threadId }: { threadId: string }) {
@@ -74,6 +74,7 @@ function Inspector({ threadId }: { threadId: string }) {
     transform: [{ translateX: pillX.value }],
   }));
 
+  // Delegated agents, subagents and processes: the Agents sheet's list.
   const agents = useAgents(thread, snapshot.tasks, { active: inspectorTab === "tasks", live: inspectorTab === "tasks" });
   const [segment, setSegment] = useState<AgentsSegment>("agents");
 
@@ -107,7 +108,7 @@ function Inspector({ threadId }: { threadId: string }) {
                   position: "absolute",
                   top: 0,
                   bottom: 0,
-                  borderRadius: radius.full,
+                  borderRadius: 11,
                   backgroundColor: colors.raised,
                 },
                 pill,
@@ -122,7 +123,7 @@ function Inspector({ threadId }: { threadId: string }) {
                   key={tab.key}
                   label={tab.label}
                   selected={active}
-                  feedback="none"
+                  static
                   onPress={() => setInspectorTab(tab.key)}
                   style={{
                     flex: 1,
@@ -139,7 +140,7 @@ function Inspector({ threadId }: { threadId: string }) {
                     color={active ? colors.ink : colors.secondary}
                   />
                   {labels && (
-                    <T variant="footnote" tone={active ? "ink" : "secondary"} numberOfLines={1}>
+                    <T variant="caption" tone={active ? "ink" : "secondary"} numberOfLines={1}>
                       {tab.label}
                     </T>
                   )}
@@ -176,8 +177,10 @@ function Inspector({ threadId }: { threadId: string }) {
             >
               {tab.key === "changes" && (
                 <ScrollView
-                  style={{ backgroundColor: colors.grouped }}
-                  contentContainerStyle={{ paddingTop: space.sm, paddingBottom: insets.bottom + space.xl }}
+                  contentContainerStyle={{
+                    padding: 16,
+                    paddingBottom: insets.bottom + 24,
+                  }}
                   keyboardShouldPersistTaps="handled"
                 >
                   <Changes threadId={threadId} />
@@ -190,7 +193,7 @@ function Inspector({ threadId }: { threadId: string }) {
               )}
               {tab.key === "notes" && (
                 <ScrollView
-                  contentContainerStyle={{ padding: space.lg, paddingBottom: insets.bottom + space.xl }}
+                  contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 24 }}
                   keyboardShouldPersistTaps="handled"
                   keyboardDismissMode="interactive"
                 >
@@ -230,12 +233,12 @@ function Inspector({ threadId }: { threadId: string }) {
   );
 }
 
-// The column on wide layouts (ux-thread M11). The inspector is an absolute layer that
-// slides with translateX on the PANE spring; the conversation's width changes once —
-// as the inspector starts to open, and after it has finished closing — so the
-// transcript and its Markdown never re-lay-out on every frame. The inspector is
-// mounted on first open and then kept mounted so reopening (and any running
-// terminal) is instant.
+// The column on wide layouts. The inspector is an absolute layer that slides with
+// translateX on the PANE spring; the conversation's width changes once (as the
+// inspector starts to open, and after it has finished closing) so the transcript
+// and its Markdown never re-lay-out on every frame. The inspector is mounted on
+// first open and then kept mounted so reopening (and any running terminal) is
+// instant. Reduce Motion fades instead.
 export function InspectorColumn({ threadId }: { threadId: string }) {
   const { regular, inspectorOpen, inspectorWidth } = useLayout();
   const reduced = useReducedMotion();

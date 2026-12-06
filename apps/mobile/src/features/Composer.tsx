@@ -4,7 +4,6 @@ import {
   partToken,
   structuredSegments,
 } from "../../../../packages/kybern-client/src/composerTokens";
-import { useLists } from "../state/useLists";
 import { threadReferenceLabel } from "../../../../packages/kybern-client/src/threadReferences";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
@@ -53,24 +52,25 @@ import {
 import type { ErrorValue } from "../ui/Problem";
 import { uploadAsset, type RequestOwner } from "../state/machineRequests";
 import { useMachineTarget } from "../state/machineTarget";
+import { useLists } from "../state/useLists";
+import { providerDisplayName } from "../state/protocol";
 import {
   ErrorBanner,
   Icon,
-  IconButton,
   styles,
   T,
   Tap,
 } from "../ui/primitives";
-import { gutter, radius, useTextScale, useTheme, useType } from "../ui/theme";
-import { MenuPanel, type MenuItem } from "../ui/ActionMenu";
-import { measureTrigger } from "../ui/measure";
-import { providerDisplayName } from "../state/protocol";
-import { SendButton } from "./ComposerControls";
+import { GlassCircleButton, GlassSurface } from "../ui/glass";
+import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useTextScale, useTheme, useType } from "../ui/theme";
 import type { ThreadState } from "../state/transcript";
 import Animated, {
   FadeIn,
   FadeOut,
   LinearTransition,
+  interpolate,
   useAnimatedStyle,
   useAnimatedRef,
   useReducedMotion,
@@ -80,6 +80,7 @@ import Animated, {
 } from "react-native-reanimated";
 import {
   measureSendView,
+  type SendAnchor,
   useSendTransition,
 } from "../components/liquid/SendTransition";
 import {
@@ -98,11 +99,59 @@ const COMPOSER_REFLOW = LinearTransition.springify()
   .duration(300)
   .dampingRatio(0.8);
 const ATTACH_ENTER = FadeIn.duration(140);
+/** The card's corners: concentric with the 32 pt controls inside its 6 pt padding. */
+const COMPOSER_RADIUS = 26;
 const ATTACH_EXIT = FadeOut.duration(120);
 const selectCommands = (state: ThreadState) => state.providerCommands;
 
 /** "Reply to Claude…": the agent's short name. */
 const agentName = (kind: Thread["provider"]["kind"]) => providerDisplayName(kind).replace(/ Code$/, "");
+
+/**
+ * Space under the floating composer card at rest: the card ends 8 pt above the
+ * home indicator (which sits in the bottom ~13 pt of the safe area), as in
+ * Synara, so it rests close to the bottom. Without a home indicator, 12 pt.
+ */
+const INDICATOR_ZONE = 13;
+const ABOVE_INDICATOR = 8;
+export function useComposerBottomGap() {
+  const insets = useSafeAreaInsets();
+  return insets.bottom > 0 ? Math.max(ABOVE_INDICATOR, insets.bottom - INDICATOR_ZONE + ABOVE_INDICATOR) : 12;
+}
+/** Space under the card while the keyboard is up: the card rides 8 pt above it. */
+const KEYBOARD_GAP = 8;
+
+/** The space under the floating composer card at rest. Its height never animates, so a measured footer stays still. */
+export function ComposerBottomSpace() {
+  return <View style={{ height: useComposerBottomGap() }} />;
+}
+
+/**
+ * For a screen whose whole column rides the keyboard (Home's
+ * KeyboardAvoidingView): the offset that ends the composer card 8 pt above the
+ * keyboard instead of a home indicator's height above it. One mechanism, so the
+ * content above the dock shrinks by exactly what the dock moves.
+ */
+export function useComposerKeyboardOffset() {
+  return -Math.max(0, useComposerBottomGap() - KEYBOARD_GAP);
+}
+
+/**
+ * Keyboard settle for the composer's dock (the footer that holds the card): as
+ * the keyboard rises, the dock slides down by the home-indicator gap, so the
+ * card ends 8 pt above the keyboard instead of a home indicator's height above
+ * it. Frame by frame on the UI thread (react-native-keyboard-controller), as a
+ * transform, so nothing re-lays out or re-renders while the keyboard moves.
+ */
+export function useKeyboardSettle() {
+  const rest = useComposerBottomGap();
+  const keyboard = useReanimatedKeyboardAnimation();
+  return useAnimatedStyle(() => ({
+    transform: [
+      { translateY: interpolate(keyboard.progress.get(), [0, 1], [0, Math.max(0, rest - KEYBOARD_GAP)], "clamp") },
+    ],
+  }));
+}
 
 function contextLabel(part: ContentPart) {
   if (part.type === "thread_reference") return threadReferenceLabel(part);
@@ -141,12 +190,20 @@ export const Composer = memo(function Composer({
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const reduced = useReducedMotion();
   const sendTransition = useSendTransition();
-  const inputBounds = useRef<View>(null);
+  const inputBounds = useAnimatedRef<View>();
   const attachmentViews = useRef(new Map<string, View>());
   const attachmentUris = useRef(new Map<string, string>());
   const inputContentHeight = useRef(22);
   const sendLock = useRef(false);
   const [departed, setDeparted] = useState(false);
+  // The send this composer launched, while its flight is in the air: the card
+  // keeps the height it had (so the rows above don't drop onto the lifting
+  // text) and shows no placeholder under it.
+  const [launched, setLaunched] = useState<{ id: number; height: number } | null>(null);
+  const flying = !!launched && sendTransition.flight?.id === launched.id;
+  useEffect(() => {
+    if (launched && sendTransition.flight?.id !== launched.id) setLaunched(null);
+  }, [launched, sendTransition.flight?.id]);
   const modeButton = useRef<View>(null);
   const [modeOrigin, setModeOrigin] = useState<SendRect | null>(null);
   const [modeOpen, setModeOpen] = useState(false);
@@ -229,7 +286,6 @@ export const Composer = memo(function Composer({
   const draft = useDraft();
   // Attachments are uploaded to the machine that will own the thread: the thread's own, or the one
   // the new chat is sent to (a send queued for an offline machine uploads to the member it queues on).
-  // Home's list (the same machine filter), so the draft's project is found while the paired computer is away.
   const { projects } = useLists();
   const machineTarget = useMachineTarget(
     thread ? undefined : projects.find((p) => p.id === draft.projectId),
@@ -382,9 +438,11 @@ export const Composer = memo(function Composer({
     let outgoingId: number | undefined;
     try {
       const sources: Record<string, SendSource> = {};
+      let anchor: SendAnchor | undefined;
       if (!reduced && !structured) {
         await Promise.all([
           measureSendView(inputBounds.current).then((rect) => {
+            if (rect) anchor = { ref: inputBounds, rect };
             if (rect && sentText.trim())
               sources.text = {
                 rect: {
@@ -421,7 +479,9 @@ export const Composer = memo(function Composer({
           thread?.last_seq ?? 0,
           visualMessage,
           sources,
+          anchor,
         );
+        if (anchor) setLaunched({ id: outgoingId, height: anchor.rect.height });
         // Snapshot first, then clear. The overlay owns the outgoing content
         // while the destination mounts and the keyboard begins closing.
         setDeparted(true);
@@ -558,6 +618,8 @@ export const Composer = memo(function Composer({
       setUploading(false);
     }
   }
+  /** Running, nothing typed: the send circle is the red Stop. */
+  const stopping = running && !!onStop && !text.trim() && !attachments.length;
   function openCapabilities(category = "Skills", fromTrigger = false) {
     replaceTrigger.current = fromTrigger;
     setAdding(false);
@@ -570,7 +632,7 @@ export const Composer = memo(function Composer({
   const canClear = !!thread && !thread.subagent && supportsSessionClear(thread.id);
   const canCompact =
     !!thread?.provider_session_id &&
-    (["codex", "pi", "omp", "opencode", "cursor", "claude-code"].includes(thread.provider.kind));
+    ["codex", "pi", "omp", "opencode", "cursor", "claude-code"].includes(thread.provider.kind);
   const actions = [
     { name: "resume", description: "Continue a saved session" },
     { name: "sessions", description: "Browse saved sessions" },
@@ -665,82 +727,11 @@ export const Composer = memo(function Composer({
       },
     });
   }
-  const projectFiles = () =>
-    router.push({
-      pathname: "/workspace",
-      params: thread ? { threadId: thread.id, tab: "Files" } : { projectId: draft.projectId, tab: "Files" },
-    });
-  const addItems: MenuItem[] = [
-    {
-      title: "Attach",
-      inline: true,
-      children: [
-        { title: "Camera", icon: "camera", onPress: () => void openCamera() },
-        { title: "Photos", icon: "photo", onPress: () => void attach(true) },
-        { title: "Files", icon: "paperclip", onPress: () => void attach() },
-      ],
-    },
-    {
-      title: "Workspace",
-      inline: true,
-      children: [
-        { title: "Project files", icon: "folder", onPress: projectFiles },
-        ...(thread
-          ? [
-              {
-                title: "Terminal",
-                icon: "terminal" as const,
-                onPress: () => router.push({ pathname: "/workspace", params: { threadId: thread.id, tab: "Terminal" } }),
-              },
-            ]
-          : []),
-      ],
-    },
-    {
-      title: "Reference",
-      inline: true,
-      children: [
-        {
-          title: "Conversation",
-          icon: "text.bubble",
-          onPress: () =>
-            router.push({
-              pathname: "/thread-picker",
-              params: thread ? { threadId: thread.id, projectId: thread.project_id } : { projectId: draft.projectId },
-            }),
-        },
-        { title: "Skills and plugins", icon: "puzzlepiece.extension", onPress: () => openCapabilities("Skills") },
-      ],
-    },
-  ];
-  const modeItems: MenuItem[] = [
-    ...(onSteer
-      ? [
-          {
-            title: "Steer now",
-            subtitle: "Guide the current turn",
-            icon: "arrow.up.right" as const,
-            checked: promptMode === "steer",
-            onPress: () => setPromptMode("steer"),
-          },
-        ]
-      : []),
-    {
-      title: "Queue follow-up",
-      subtitle: "Send when this turn ends",
-      icon: "arrow.turn.down.right",
-      checked: promptMode === "queue",
-      onPress: () => setPromptMode("queue"),
-    },
-    ...(onStop ? [{ title: "Stop agent", icon: "stop.fill" as const, destructive: true, onPress: onStop }] : []),
-  ];
-  const empty = !text.trim() && !attachments.length;
   return (
     <View
       style={{
-        paddingHorizontal: gutter(windowWidth),
+        paddingHorizontal: 12,
         paddingTop: 8,
-        paddingBottom: 8,
         width: "100%",
         maxWidth: 760,
         alignSelf: "center",
@@ -765,11 +756,95 @@ export const Composer = memo(function Composer({
           sourceIcon="plus"
           closingMotion="attachment"
           dismissLabel="Dismiss attachment menu"
-          scrim
           onClose={() => setAdding(false)}
           onClosed={finishAddClose}
         >
-          <MenuPanel items={addItems} onSelect={(item) => chooseAddAction(item.onPress ?? (() => {}))} />
+          {(
+            [
+              {
+                label: "Camera",
+                icon: "camera",
+                action: () => {
+                  void openCamera();
+                },
+              },
+              {
+                label: "Photos",
+                icon: "photo",
+                action: () => {
+                  void attach(true);
+                },
+              },
+              {
+                label: "Files",
+                icon: "paperclip",
+                action: () => {
+                  void attach();
+                },
+              },
+              {
+                label: "Skills and plugins",
+                icon: "puzzlepiece.extension",
+                action: () => openCapabilities("Skills"),
+              },
+              {
+                label: "Project files",
+                icon: "folder",
+                action: () =>
+                  router.push({
+                    pathname: "/workspace",
+                    params: thread
+                      ? { threadId: thread.id, tab: "Files" }
+                      : { projectId: draft.projectId, tab: "Files" },
+                  }),
+              },
+              ...(thread
+                ? [
+                    {
+                      label: "Terminal",
+                      icon: "terminal",
+                      action: () =>
+                        router.push({
+                          pathname: "/workspace",
+                          params: { threadId: thread.id, tab: "Terminal" },
+                        }),
+                    } as const,
+                  ]
+                : []),
+              {
+                label: "Conversation",
+                icon: "text.bubble",
+                action: () =>
+                  router.push({
+                    pathname: "/thread-picker",
+                    params: thread
+                      ? { threadId: thread.id, projectId: thread.project_id }
+                      : { projectId: draft.projectId },
+                  }),
+              },
+            ] as const
+          ).map((item) => (
+            <Tap
+              key={item.label}
+              label={item.label}
+              onPress={() => chooseAddAction(item.action)}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "flex-start",
+                gap: 16,
+                minHeight: 48,
+                paddingVertical: 10,
+                paddingHorizontal: 14,
+                borderRadius: 22,
+              }}
+            >
+              <Icon name={item.icon} size={20} />
+              <T variant="label" style={{ flexShrink: 1, fontWeight: "400" }}>
+                {item.label}
+              </T>
+            </Tap>
+          ))}
         </MorphingMenu>
       )}
       {modeOrigin && (
@@ -779,17 +854,52 @@ export const Composer = memo(function Composer({
           placement="above"
           sourceIcon="chevron.down"
           dismissLabel="Close send options"
-          scrim
           onClose={() => setModeOpen(false)}
           onClosed={() => setModeOrigin(null)}
         >
-          <MenuPanel
-            items={modeItems}
-            onSelect={(item) => {
-              setModeOpen(false);
-              item.onPress?.();
-            }}
-          />
+          {(onSteer ? (["queue", "steer"] as const) : (["queue"] as const)).map(
+            (mode) => (
+              <Tap
+                key={mode}
+                label={mode === "queue" ? "Queue follow-up" : "Steer now"}
+                selected={promptMode === mode}
+                onPress={() => {
+                  setPromptMode(mode);
+                  setModeOpen(false);
+                }}
+                style={[
+                  styles.line,
+                  {
+                    gap: 12,
+                    paddingHorizontal: 14,
+                    paddingVertical: 10,
+                    minHeight: 48,
+                  },
+                ]}
+              >
+                <T variant="label" style={{ flex: 1 }}>
+                  {mode === "queue" ? "Queue follow-up" : "Steer now"}
+                </T>
+                {promptMode === mode && <Icon name="checkmark" size={16} />}
+              </Tap>
+            ),
+          )}
+          {onStop && (
+            <Tap
+              label="Stop agent"
+              onPress={() => {
+                setModeOpen(false);
+                onStop();
+              }}
+              style={[
+                styles.line,
+                { gap: 12, paddingHorizontal: 14, minHeight: 48 },
+              ]}
+            >
+              <Icon name="stop.fill" size={16} />
+              <T variant="label">Stop agent</T>
+            </Tap>
+          )}
         </MorphingMenu>
       )}
       {trigger && triggerKey !== dismissed && !disabled && (
@@ -819,22 +929,11 @@ export const Composer = memo(function Composer({
         />
       )}
 
-      <Animated.View
-        ref={composerBounds}
-        collapsable={false}
-        style={[
-          composerMotion,
-          {
-            borderRadius: 24,
-            overflow: "hidden",
-            backgroundColor: colors.surface,
-            borderWidth: 1,
-            borderColor: colors.line,
-            padding: 6,
-            boxShadow: `0 3px 12px ${colors.backdrop.slice(0, 7)}08`,
-          },
-        ]}
-      >
+      {/* The floating glass card (ui/glass): Liquid Glass on iOS 26, blur on
+          older iOS, an opaque surface on Android. Controls inside use the
+          `well` fill, never a second glass layer. */}
+      <Animated.View ref={composerBounds} collapsable={false} style={composerMotion}>
+      <GlassSurface radius={COMPOSER_RADIUS} clip style={{ padding: 6 }}>
         {attachments.length > 0 && (
           <View>
             <ScrollView
@@ -940,7 +1039,7 @@ export const Composer = memo(function Composer({
                               size={14}
                             />
                             <T
-                              variant="footnote"
+                              variant="caption"
                               numberOfLines={1}
                               style={{ flexShrink: 1 }}
                             >
@@ -977,14 +1076,14 @@ export const Composer = memo(function Composer({
         <View
           ref={inputBounds}
           collapsable={false}
-          style={{ overflow: "hidden" }}
+          style={{ overflow: "hidden", minHeight: flying ? launched!.height : undefined }}
         >
           <TextInput
             underlineColorAndroid="transparent"
             ref={input}
             accessibilityLabel={running ? "Follow-up message" : "Message"}
             placeholder={
-              departed && sendTransition.flight
+              flying || (departed && sendTransition.flight)
                 ? ""
                 : (placeholderOverride ??
                   (steering
@@ -1027,7 +1126,7 @@ export const Composer = memo(function Composer({
             selectionColor={colors.accent}
             style={[
               type.body,
-              { letterSpacing: 0,
+              {
                 color: androidHighlight ? "transparent" : colors.ink,
                 textAlignVertical: "top",
                 minHeight: 44,
@@ -1066,17 +1165,23 @@ export const Composer = memo(function Composer({
           disabled={disabled}
           leading={
             <Animated.View ref={addButton} collapsable={false}>
-              <IconButton
+              <GlassCircleButton
+                variant="well"
+                size={34}
+                iconSize={17}
                 name="plus"
+                expanded={adding}
                 label={adding ? "Close attachment menu" : "Add to message"}
                 onPress={() => {
                   if (adding) {
                     setAdding(false);
                     return;
                   }
-                  measureTrigger(addButton.current, (rect) => {
-                    setAddOrigin(rect);
-                    setAdding(true);
+                  void measureSendView(addButton.current).then((rect) => {
+                    if (rect) {
+                      setAddOrigin(rect);
+                      setAdding(true);
+                    }
                   });
                 }}
                 disabled={disabled || uploading || busy}
@@ -1091,9 +1196,11 @@ export const Composer = memo(function Composer({
                     label={`${steering ? "Steer now" : "Queue follow-up"}. Change send mode`}
                     disabled={busy}
                     onPress={() => {
-                      measureTrigger(modeButton.current, (rect) => {
-                        setModeOrigin(rect);
-                        setModeOpen(true);
+                      void measureSendView(modeButton.current).then((rect) => {
+                        if (rect) {
+                          setModeOrigin(rect);
+                          setModeOpen(true);
+                        }
                       });
                     }}
                     style={{ width: 44, alignItems: "center" }}
@@ -1108,11 +1215,19 @@ export const Composer = memo(function Composer({
                   </Tap>
                 </View>
               )}
-              <SendButton
-                state={running && onStop && empty ? "stop" : empty ? "empty" : "ready"}
-                icon={running && !steering ? "arrow.turn.down.right" : "arrow.up"}
+              <GlassCircleButton
+                size={34}
+                iconSize={16}
+                variant={stopping ? "negative" : "prominent"}
+                name={
+                  stopping
+                    ? "stop.fill"
+                    : running && !steering
+                      ? "arrow.turn.down.right"
+                      : "arrow.up"
+                }
                 label={
-                  running && onStop && empty
+                  stopping
                     ? "Stop agent"
                     : steering
                       ? "Steer now"
@@ -1121,17 +1236,23 @@ export const Composer = memo(function Composer({
                         : "Send message"
                 }
                 onPress={() => {
-                  if (running && onStop && empty) onStop();
+                  if (stopping) onStop!();
                   else void send();
                 }}
-                disabled={disabled || busy || uploading || (empty && !(running && onStop))}
+                disabled={
+                  disabled ||
+                  busy ||
+                  uploading ||
+                  (!text.trim() && !attachments.length && !(running && onStop))
+                }
               />
             </View>
           }
         />
+      </GlassSurface>
       </Animated.View>
       {(uploading || (busy && running)) && (
-        <T variant="footnote" tone="secondary">
+        <T variant="caption" tone="secondary">
           {uploading
             ? "Attaching files…"
             : steering

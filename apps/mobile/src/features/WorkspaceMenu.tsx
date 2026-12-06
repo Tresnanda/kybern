@@ -1,31 +1,42 @@
-// The thread's "…" menu (ux-thread H5/M7, user decision: it stays a menu). At most
-// eight rows: a summary of where the thread works (branch · computer · +n −m), the git
-// actions, Files and Terminal, a Thread ▸ submenu for the rarer pages, and worktree
-// cleanup. Every action says what it did with a toast. Themed menu with a scrim on
-// both platforms (an in-page "…" has no native tap menu without a bar button).
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Linking, View } from "react-native";
-import { groupFilesByRepo, includedMembers, prButtonLabel } from "../../../../packages/kybern-client/src/groups";
-import { shortBranch } from "../../../../packages/kybern-client/src/delegations";
-import { useMenuSurface, type MenuItem } from "../ui/ActionMenu";
-import { measureTrigger } from "../ui/measure";
-import { openAgents } from "./AgentsSheet";
 import { Alert, confirm } from "../ui/Alert";
 import { showToast } from "../ui/Toast";
-import { IconButton } from "../ui/primitives";
-import { radius, useTheme } from "../ui/theme";
-import type { Diff, GitStatus, Thread } from "../state/protocol";
-import { activeEnvironment, errorText, refresh, rpc, threadMachine, useApp, useThreadConnection } from "../state/runtime";
-import type { PhoneContext } from "../state/problems";
 import { failedToast } from "../ui/failedToast";
+import {
+  MorphingMenu,
+  type MenuOrigin,
+} from "../components/liquid/MorphingMenu";
+import type { Diff, GitStatus, Thread } from "../state/protocol";
+import { errorText, refresh, rpc, threadMachine, useThreadConnection } from "../state/runtime";
 import { type InspectorTab, useLayout } from "../state/layout";
+import {
+  ErrorBanner,
+  Icon,
+  IconButton,
+  T,
+  Tap,
+  styles,
+  type IconName,
+} from "../ui/primitives";
+import { GLASS_HIDDEN, GlassButtonGroup, GlassCircleButton, GlassPill, glassEntering, glassExiting } from "../ui/glass";
+import Animated, {
+  ReduceMotion,
+  useReducedMotion,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
+import { DURATION, EASE_OUT } from "../components/liquid/motion";
+import { groupFilesByRepo, includedMembers, prButtonLabel } from "../../../../packages/kybern-client/src/groups";
 import { prPlan, repoPullRows } from "../state/groups";
+import { shortBranch } from "../../../../packages/kybern-client/src/delegations";
+import { openAgents } from "./AgentsSheet";
 import { useThreadMachineItems } from "./threadActions";
 
-// Tabs that have a live inspector pane on wide layouts, so the menu reveals them
-// in the dock instead of pushing a full-screen route.
+// Workspace menu tabs that have a live inspector pane on wide layouts, so the
+// menu can reveal them in the dock instead of pushing a full-screen route.
 const INSPECTOR_TAB: Record<string, InspectorTab> = {
   Changes: "changes",
   Files: "files",
@@ -34,22 +45,35 @@ const INSPECTOR_TAB: Record<string, InspectorTab> = {
   Notes: "notes",
 };
 
-const grouped = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-
-/** `+14,878 −539`; the minus is U+2212 like every diffstat. */
-export function diffLabel(adds: number, dels: number) {
-  return `+${grouped(adds)} −${grouped(dels)}`;
-}
-
-/** Git state behind the menu. Reloads when the thread settles, so the menu opens instantly. */
-function useWorkspaceState(thread?: Thread | null) {
-  // Git state comes from the thread's own machine, and reloads when that machine answers (#245).
-  const live = useThreadConnection(thread?.id).open;
+export function WorkspaceMenu({ thread }: { thread?: Thread | null }) {
+  const { regular, openInspector } = useLayout();
+  const trigger = useRef<View>(null);
+  const afterClose = useRef<(() => void) | null>(null);
+  const [origin, setOrigin] = useState<MenuOrigin | null>(null);
+  const [open, setOpen] = useState(false);
+  const openRef = useRef(false);
+  openRef.current = open;
+  const close = useCallback(() => setOpen(false), []);
+  const closed = useCallback(() => {
+    setOrigin(null);
+    afterClose.current?.();
+    afterClose.current = null;
+  }, []);
+  function show() {
+    trigger.current?.measureInWindow((x, y, width, height) => {
+      setOrigin({ x, y, width, height });
+      setOpen(true);
+    });
+  }
   const [git, setGit] = useState<GitStatus>();
   const [diff, setDiff] = useState<Diff>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const threadId = thread?.id;
-  const settled = thread?.status !== "running" && thread?.status !== "awaiting-approval";
-  const reload = useCallback(async () => {
+  const machineMoves = useThreadMachineItems(thread);
+  // Git state and the summary come from the thread's own machine (#245).
+  const connection = useThreadConnection(threadId);
+  async function reload() {
     if (!threadId) return;
     const [status, changes] = await Promise.all([
       rpc("git.status", { thread_id: threadId }),
@@ -57,97 +81,95 @@ function useWorkspaceState(thread?: Thread | null) {
     ]);
     setGit(status);
     setDiff(changes);
-  }, [threadId]);
+  }
   useEffect(() => {
-    setGit(undefined);
-    setDiff(undefined);
-  }, [threadId]);
-  useEffect(() => {
-    if (live && settled) void reload().catch(() => {});
-  }, [reload, settled, live]);
-  return { git, diff, reload };
-}
-
-export function WorkspaceMenu({ thread }: { thread?: Thread | null }) {
-  const { colors } = useTheme();
-  const { regular, openInspector } = useLayout();
-  const { git, diff, reload } = useWorkspaceState(thread);
-  const menu = useMenuSurface();
-  const anchor = useRef<View>(null);
-  const threadId = thread?.id;
-  const machineMoves = useThreadMachineItems(thread);
-  const connection = useThreadConnection(threadId);
-
+    if (open) {
+      setError("");
+      void reload().catch((e) => setError(errorText(e, "load the workspace")));
+    }
+  }, [open, threadId]);
+  const adds = diff?.files.reduce((n, f) => n + f.additions, 0);
+  const dels = diff?.files.reduce((n, f) => n + f.deletions, 0);
   function navigate(tab: string) {
     const inspectorTab = INSPECTOR_TAB[tab];
-    if (regular && inspectorTab) openInspector(inspectorTab);
-    else if (tab === "Preview") router.push({ pathname: "/preview", params: { threadId } });
-    else router.push({ pathname: "/workspace", params: { threadId, tab } });
+    afterClose.current =
+      regular && inspectorTab
+        ? () => openInspector(inspectorTab)
+        : tab === "Preview"
+          ? () => router.push({ pathname: "/preview", params: { threadId } })
+          : () => router.push({ pathname: "/workspace", params: { threadId, tab } });
+    close();
   }
-  async function run(action: () => Promise<unknown>, done: string, failed: string | PhoneContext) {
+  /** Close first, then go: the menu condenses back into its button before the next screen. */
+  function then(action: () => void) {
+    afterClose.current = action;
+    close();
+  }
+  async function run(action: () => Promise<unknown>, done: string, failed: string) {
+    setBusy(true);
+    setError("");
     try {
       await action();
       showToast(done);
-      await Promise.all([reload(), refresh(threadMachine(threadId))]);
+      await reload();
+      await refresh(threadMachine(threadId));
     } catch (e) {
-      failedToast(e, failed, { params: { thread_id: threadId }, retry: () => void run(action, done, failed) });
+      // Inside the open menu the error sits under its header; after it closed, a toast says it.
+      if (openRef.current) setError(errorText(e, failed));
+      else failedToast(e, failed, { params: { thread_id: threadId } });
+    } finally {
+      setBusy(false);
     }
   }
-
-  const adds = diff?.files.reduce((n, f) => n + f.additions, 0) ?? 0;
-  const dels = diff?.files.reduce((n, f) => n + f.deletions, 0) ?? 0;
-  const changes = diff ? (diff.files.length ? diffLabel(adds, dels) : "No changes") : undefined;
-  const repos = (git?.repos ?? []).filter((repo) => repo.included);
-  const group = repos.length > 0;
-  const changed = new Set(
-    diff && thread?.members?.length
-      ? groupFilesByRepo(diff, includedMembers(thread.members)).filter((g) => g.files.length).map((g) => g.repo.path)
-      : (diff?.repos ?? []).filter((repo) => repo.files > 0).map((repo) => repo.repo),
-  );
-  const pulls = repoPullRows(repos);
-  const plan = prPlan(repos, changed);
-  const remote = git?.remote_url?.replace(/^git@([^:]+):/, "https://$1/").replace(/\.git$/, "");
-  // The summary names the machine the thread runs on, not the computer the phone is at (#245).
-  const computer = thread?.worktree ? "Worktree" : connection.name || "Local";
-  const branch = group ? null : (git?.branch ?? thread?.worktree?.branch ?? null);
-  const dirty = group ? repos.some((repo) => repo.dirty_files > 0) : !!git?.dirty_files;
-
   function commit() {
-    confirm({
-      title: "Commit changes?",
-      message: "Commits every current change in this workspace with a generated message.",
-      confirm: "Commit",
-      destructive: false,
-      onConfirm: () => void run(() => rpc("git.commit", { thread_id: threadId! }), "Changes committed", "commit your changes"),
-    });
-  }
-  function createPr() {
-    confirm({
-      title: "Create pull request?",
-      message: "Commits current changes, pushes this branch and opens a pull request on GitHub.",
-      confirm: "Create",
-      destructive: false,
-      onConfirm: () =>
-        void (async () => {
-          try {
-            const pr = await rpc("github.pr.create", { thread_id: threadId!, commit_first: true });
-            showToast(`Opened pull request #${pr.number}`, { title: "View", onPress: () => void Linking.openURL(pr.url) });
-            await Promise.all([reload(), refresh(threadMachine(threadId))]);
-          } catch (e) {
-            failedToast(e, { action: "open the pull request", goal: "open a pull request" }, { params: { thread_id: threadId } });
-          }
-        })(),
-    });
+    Alert.alert(
+      "Commit changes?",
+      "Commit all current workspace changes with a generated commit message.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Commit changes",
+          onPress: () =>
+            void run(() => rpc("git.commit", { thread_id: threadId! }), "Changes committed", "commit your changes"),
+        },
+      ],
+    );
   }
   function createGroupPrs(count: number) {
-    confirm({
-      title: `${prButtonLabel(count)}?`,
-      message: "Commits current changes, pushes each repository's branch and opens a linked pull request in each.",
-      confirm: "Create",
-      destructive: false,
-      onConfirm: () =>
-        void run(() => rpc("github.pr.create_group", { thread_id: threadId!, commit_first: true }), "Pull requests opened", { action: "open the pull requests", goal: "open pull requests" }),
-    });
+    Alert.alert(
+      `${prButtonLabel(count)}?`,
+      "Commit current changes, push each repository's branch, and open a pull request in each, linked to the others.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: prButtonLabel(count),
+          onPress: () =>
+            void run(
+              () => rpc("github.pr.create_group", { thread_id: threadId!, commit_first: true }),
+              "Pull requests opened",
+              "open the pull requests",
+            ),
+        },
+      ],
+    );
+  }
+  function createPr() {
+    Alert.alert(
+      "Create pull request?",
+      "Commit current changes, push this branch, and open a pull request on GitHub.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Create pull request",
+          onPress: () =>
+            void run(
+              () => rpc("github.pr.create", { thread_id: threadId!, commit_first: true }),
+              "Pull request opened",
+              "open the pull request",
+            ),
+        },
+      ],
+    );
   }
   async function removeWorktree() {
     try {
@@ -175,128 +197,351 @@ export function WorkspaceMenu({ thread }: { thread?: Thread | null }) {
       failedToast(e, "check the worktree", { params: { thread_id: threadId } });
     }
   }
-
-  const pullItems: MenuItem[] = group
-    ? [
-        {
-          title: "Pull requests",
-          icon: "arrow.triangle.pull",
-          disabled: !pulls.length && !plan.create.length,
-          children: [
-            ...pulls.map((pull) => ({
-              title: `${pull.name} #${pull.pullRequest.number}`,
-              subtitle: pull.pullRequest.title,
-              icon: "arrow.up.right" as const,
-              onPress: () => void Linking.openURL(pull.pullRequest.url),
-            })),
-            ...(plan.create.length
-              ? [{ title: `${prButtonLabel(plan.create.length)}…`, icon: "arrow.triangle.pull" as const, onPress: () => createGroupPrs(plan.create.length) }]
-              : []),
-          ],
-        },
-      ]
-    : git?.is_git
-      ? [
-          git.pull_request
-            ? {
-                title: `Pull request #${git.pull_request.number}`,
-                subtitle: git.pull_request.title,
-                icon: "arrow.triangle.pull",
-                onPress: () =>
-                  thread?.project_id
-                    ? router.push({ pathname: "/pull", params: { projectId: thread.project_id, number: String(git.pull_request!.number) } })
-                    : void Linking.openURL(git.pull_request!.url),
-              }
-            : { title: "Create pull request…", icon: "arrow.triangle.pull", disabled: !remote, onPress: createPr },
-        ]
-      : [];
-
-  const items: MenuItem[] = [
-    {
-      title: branch ? shortBranch(branch) : computer,
-      subtitle: branch ? computer : undefined,
-      icon: branch ? "arrow.triangle.branch" : "laptopcomputer",
-      onPress: branch
-        ? () => {
-            void Clipboard.setStringAsync(branch);
-            showToast("Branch name copied");
-          }
-        : () => navigate("Files"),
-    },
-    { title: "Changes", subtitle: changes, icon: "doc.badge.plus", onPress: () => navigate("Changes") },
-    ...((git?.is_git || group)
-      ? [{ title: "Commit changes…", icon: "point.topleft.down.to.point.bottomright.curvepath" as const, disabled: !dirty, onPress: commit }]
-      : []),
-    ...pullItems,
-    { title: "Files", icon: "folder", onPress: () => navigate("Files") },
-    { title: "Terminal", icon: "terminal", onPress: () => navigate("Terminal") },
-    {
-      title: "Thread",
-      icon: "slider.horizontal.3",
-      children: [
-        {
-          title: thread?.pinned ? "Unpin" : "Pin",
-          icon: "pin",
-          onPress: () =>
-            void run(
-              () => rpc("threads.update", { thread_id: threadId!, pinned: !thread?.pinned }),
-              thread?.pinned ? "Thread unpinned" : "Thread pinned",
-              thread?.pinned ? "unpin the thread" : "pin the thread",
-            ),
-        },
-        ...machineMoves,
-        { title: "Details", icon: "slider.horizontal.3", onPress: () => navigate("More") },
-        { title: "Agents", subtitle: "Delegated agents and processes", icon: "person.2", onPress: () => openAgents(threadId!, "agents") },
-        { title: "Preview", subtitle: "Dev servers and pages", icon: "globe", onPress: () => navigate("Preview") },
-        { title: "Artifacts", icon: "doc", onPress: () => navigate("Artifacts") },
-        { title: "Notes", icon: "square.and.pencil", onPress: () => navigate("Notes") },
-        {
-          title: "Connectors and plugins",
-          icon: "puzzlepiece.extension",
-          onPress: () => router.push({ pathname: "/integrations", params: { threadId } }),
-        },
-        ...(!group && remote
-          ? [
-              {
-                title: "Open repository",
-                subtitle: remote.replace(/^https?:\/\/[^/]+\//, ""),
-                icon: "link" as const,
-                onPress: () => void Linking.openURL(remote),
-              },
-            ]
-          : []),
-      ],
-    },
-    ...(thread?.worktree && !thread.delegation
-      ? [{ title: "Remove worktree…", icon: "trash" as const, destructive: true, onPress: () => void removeWorktree() }]
-      : []),
-  ];
-
+  // The thread's own pull request opens in the app when it belongs to a project.
+  const openPull = (pr: { number: number; url: string }) =>
+    then(() =>
+      thread?.project_id
+        ? router.push({ pathname: "/pull", params: { projectId: thread.project_id, number: String(pr.number) } })
+        : void Linking.openURL(pr.url),
+    );
+  const row = (
+    title: string,
+    icon: IconName,
+    action: () => void,
+    disabled = false,
+    trailing?: React.ReactNode,
+  ) => (
+    <Tap
+      key={title}
+      label={title}
+      disabled={disabled || busy}
+      onPress={action}
+      style={[
+        styles.line,
+        { gap: 9, paddingHorizontal: 10, paddingVertical: 4 },
+      ]}
+    >
+      <Icon name={icon} size={17} />
+      <T
+        variant="label"
+        numberOfLines={1}
+        style={{ flex: 1, fontSize: 14, lineHeight: 20 }}
+      >
+        {title}
+      </T>
+      {trailing}
+    </Tap>
+  );
+  // Group threads: one row per repository for branches and pull requests.
+  const repos = (git?.repos ?? []).filter((repo) => repo.included);
+  const group = repos.length > 0;
+  const changed = new Set(
+    diff && thread?.members?.length
+      ? groupFilesByRepo(diff, includedMembers(thread.members)).filter((g) => g.files.length).map((g) => g.repo.path)
+      : (diff?.repos ?? []).filter((repo) => repo.files > 0).map((repo) => repo.repo),
+  );
+  const pulls = repoPullRows(repos);
+  const plan = prPlan(repos, changed);
+  const remote = git?.remote_url
+    ?.replace(/^git@([^:]+):/, "https://$1/")
+    .replace(/\.git$/, "");
   return (
     <>
-      {/* The thread's one header button sits on its own disc, as before the redesign;
-          the menu grows out of that disc and back, and the real one hides meanwhile. */}
-      <View
-        ref={anchor}
-        collapsable={false}
-        style={{
-          borderRadius: radius.full,
-          backgroundColor: colors.surface,
-          boxShadow: "0 3px 14px #00000012",
-          opacity: menu.active ? 0 : 1,
-        }}
-      >
-        <IconButton
-          name="ellipsis"
-          label="Thread actions"
-          disabled={!thread}
-          onPress={() => {
-            void reload().catch(() => {});
-            measureTrigger(anchor.current, (origin) => menu.show({ items, origin, sourceIcon: "ellipsis" }));
-          }}
-        />
+      {/* The glass "…" circle; the menu grows out of it and covers it, so the
+          circle hides while the menu is up (glass-safe: never opacity 0). */}
+      <View ref={trigger} collapsable={false} style={origin ? GLASS_HIDDEN : undefined}>
+        <GlassCircleButton name="ellipsis" label="Open thread menu" expanded={open} onPress={show} />
       </View>
-      {menu.element}
+      {origin && (
+        <MorphingMenu
+          origin={origin}
+          open={open}
+          onClose={close}
+          onClosed={closed}
+        >
+          <View style={[styles.spread, { paddingStart: 12 }]}>
+            <T variant="caption" tone="secondary">
+              Environment
+            </T>
+            <IconButton
+              name="xmark"
+              label="Close thread menu"
+              onPress={close}
+            />
+          </View>
+          <ErrorBanner
+            error={error}
+            onRetry={() => void reload().catch((e) => setError(errorText(e, "load the workspace")))}
+          />
+          {row(
+            "Changes",
+            "doc.badge.plus",
+            () => navigate("Changes"),
+            !diff,
+            <View style={[styles.line, { gap: 5 }]}>
+              <T variant="label" tone="positive">
+                {adds == null ? "" : `+${adds}`}
+              </T>
+              <T variant="label" tone="negative">
+                {dels == null ? "" : `−${dels}`}
+              </T>
+            </View>,
+          )}
+          {row(
+            thread?.worktree
+              ? "Worktree"
+              : connection.name || "Local",
+            "laptopcomputer",
+            () => navigate("Files"),
+          )}
+          {group &&
+            repos.map((repo) =>
+              row(
+                `${repo.name} · ${repo.branch ?? "no branch"}`,
+                "shippingbox",
+                () => void Clipboard.setStringAsync(repo.branch ?? ""),
+                !repo.branch,
+                <T variant="caption" tone="secondary">
+                  {repo.ahead ? `↑${repo.ahead}` : ""}
+                  {repo.behind ? ` ↓${repo.behind}` : ""}
+                </T>,
+              ),
+            )}
+          {!group && !!git?.branch &&
+            row(
+              shortBranch(git.branch),
+              "arrow.triangle.branch",
+              () => {
+                void Clipboard.setStringAsync(git.branch!);
+                showToast("Branch name copied");
+              },
+              false,
+              <T variant="caption" tone="secondary">
+                {git.ahead ? `↑${git.ahead}` : ""}
+                {git.behind ? ` ↓${git.behind}` : ""}
+              </T>,
+            )}
+          {(git?.is_git || group) &&
+            row(
+              "Commit changes",
+              "point.topleft.down.to.point.bottomright.curvepath",
+              commit,
+              group ? !repos.some((repo) => repo.dirty_files > 0) : !git?.dirty_files,
+            )}
+          {group && (
+            <>
+              <T
+                variant="caption"
+                tone="secondary"
+                style={{
+                  paddingHorizontal: 10,
+                  paddingTop: 10,
+                  paddingBottom: 4,
+                }}
+              >
+                Pull requests
+              </T>
+              {pulls.map((pull) =>
+                row(
+                  `${pull.name} · #${pull.pullRequest.number} ${pull.pullRequest.title}`,
+                  "arrow.up.right",
+                  () => void Linking.openURL(pull.pullRequest.url),
+                ),
+              )}
+              {!!plan.create.length &&
+                row(prButtonLabel(plan.create.length), "arrow.triangle.pull", () =>
+                  createGroupPrs(plan.create.length),
+                )}
+              {!pulls.length && !plan.create.length && (
+                <T variant="caption" tone="secondary" style={{ paddingHorizontal: 10, paddingBottom: 4 }}>
+                  {changed.size ? "No changed repository has a GitHub remote." : "No changes to open a pull request for."}
+                </T>
+              )}
+            </>
+          )}
+          {!group && !!remote && (
+            <>
+              <T
+                variant="caption"
+                tone="secondary"
+                style={{
+                  paddingHorizontal: 10,
+                  paddingTop: 10,
+                  paddingBottom: 4,
+                }}
+              >
+                Repository
+              </T>
+              {row(
+                remote.replace(/^https?:\/\/[^/]+\//, ""),
+                "link",
+                () => void Linking.openURL(remote),
+              )}
+            </>
+          )}
+          {!group && git?.is_git && (
+            <>
+              <T
+                variant="caption"
+                tone="secondary"
+                style={{
+                  paddingHorizontal: 10,
+                  paddingTop: 10,
+                  paddingBottom: 4,
+                }}
+              >
+                Pull request
+              </T>
+              {git.pull_request
+                ? row(
+                    `#${git.pull_request.number} ${git.pull_request.title}`,
+                    "arrow.up.right",
+                    () => openPull(git.pull_request!),
+                  )
+                : row(
+                    "Create pull request",
+                    "arrow.triangle.pull",
+                    createPr,
+                    !remote,
+                  )}
+            </>
+          )}
+          <T
+            variant="caption"
+            tone="secondary"
+            style={{ paddingHorizontal: 10, paddingTop: 10, paddingBottom: 4 }}
+          >
+            Thread
+          </T>
+          {row(
+            thread?.pinned ? "Unpin thread" : "Pin thread",
+            "pin",
+            () =>
+              void run(
+                () => rpc("threads.update", { thread_id: threadId!, pinned: !thread?.pinned }),
+                thread?.pinned ? "Thread unpinned" : "Thread pinned",
+                thread?.pinned ? "unpin the thread" : "pin the thread",
+              ),
+          )}
+          {machineMoves.map((item) => row(item.title, item.icon ?? "laptopcomputer", () => then(() => item.onPress?.())))}
+          {row("Thread details", "slider.horizontal.3", () => navigate("More"))}
+          {row("Agents and processes", "person.2", () => then(() => openAgents(threadId!, "agents")))}
+          {row("Preview", "globe", () => navigate("Preview"))}
+          {row("Artifacts", "doc", () => navigate("Artifacts"))}
+          {row("Connectors and plugins", "puzzlepiece.extension", () => then(() => router.push({ pathname: "/integrations", params: { threadId } })))}
+          {row("Notes", "square.and.pencil", () => navigate("Notes"))}
+          {thread?.worktree && !thread.delegation &&
+            row("Remove worktree", "trash", () => then(() => void removeWorktree()))}
+          {busy && (
+            <T variant="caption" tone="secondary" style={{ padding: 12 }}>
+              Updating workspace…
+            </T>
+          )}
+        </MorphingMenu>
+      )}
     </>
   );
+}
+/**
+ * The thread's floating workspace chrome just above the composer: Files,
+ * Terminal and Agents as icon buttons on one glass capsule (phone; on iPad they
+ * open the inspector and step aside while it is open) and "Latest" as its own
+ * pill while the reader is away from the end, with clear space between them.
+ * "Latest" grows in from 0.85 on a critically damped spring and fades out
+ * quickly; Reduce Motion cross-fades.
+ */
+export function WorkspacePill({
+  threadId,
+  activeTasks = 0,
+  onJumpToLatest,
+}: {
+  threadId: string;
+  activeTasks?: number;
+  onJumpToLatest?: () => void;
+}) {
+  const { regular, inspectorOpen, openInspector } = useLayout();
+  const reduced = useReducedMotion();
+  const pill = { paddingHorizontal: 14, gap: 7 } as const;
+  // Phone: the pills open the workspace screens. iPad: the same panes live in
+  // the inspector column, so the pills open it on that pane, and step aside
+  // while it is open (its own tabs are then on screen).
+  const showPills = !regular || !inspectorOpen;
+  const openPane = (tab: "Files" | "Terminal") =>
+    regular
+      ? openInspector(tab === "Files" ? "files" : "terminal")
+      : router.push({ pathname: "/workspace", params: { threadId, tab } });
+  const openAgentsPane = () =>
+    regular ? openInspector("tasks") : router.push({ pathname: "/tasks", params: { threadId } });
+  return (
+    // A plain row, not a GlassGroup: the workspace capsule and "Latest" are
+    // separate surfaces that must never merge at rest.
+    <View
+      pointerEvents="box-none"
+      style={{
+        width: "100%",
+        maxWidth: 760,
+        alignSelf: "center",
+        alignItems: "center",
+        flexDirection: "row",
+        paddingHorizontal: 16,
+        paddingBottom: 6,
+        gap: 12,
+      }}
+    >
+      {showPills && (
+        <GlassButtonGroup
+          height={40}
+          items={[
+            { name: "folder", iconSize: 17, label: "Open files", onPress: () => openPane("Files") },
+            { name: "terminal", iconSize: 17, label: "Open terminal", onPress: () => openPane("Terminal") },
+            {
+              name: "person.2",
+              iconSize: 17,
+              label: `Open agents and processes${activeTasks ? `, ${activeTasks} active` : ""}`,
+              onPress: openAgentsPane,
+              badge: activeTasks,
+            },
+          ]}
+        />
+      )}
+      <View style={{ flex: 1 }} />
+      {onJumpToLatest && (
+        <Animated.View
+          entering={reduced ? glassEntering({ reduced }) : pillIn}
+          exiting={reduced ? glassExiting({ reduced }) : pillOut}
+        >
+          <GlassPill height={40} label="Jump to latest message" onPress={onJumpToLatest} style={pill}>
+            <Icon name="arrow.down" size={14} />
+            <T variant="caption" numberOfLines={1}>
+              Latest
+            </T>
+          </GlassPill>
+        </Animated.View>
+      )}
+    </View>
+  );
+}
+
+/** A spring that settles without overshoot: the pill arrives, it was not thrown. */
+const PILL_SPRING = { duration: 320, dampingRatio: 1, reduceMotion: ReduceMotion.Never };
+// Never from scale 0 or full transparency on glass: start at 0.85 and 0.4.
+function pillIn() {
+  "worklet";
+  return {
+    initialValues: { opacity: 0.4, transform: [{ scale: 0.85 }] },
+    animations: {
+      opacity: withTiming(1, { duration: 120, easing: EASE_OUT }),
+      transform: [{ scale: withSpring(1, PILL_SPRING) }],
+    },
+  };
+}
+function pillOut() {
+  "worklet";
+  return {
+    initialValues: { opacity: 1, transform: [{ scale: 1 }] },
+    animations: {
+      opacity: withTiming(0, { duration: DURATION.exit, easing: EASE_OUT }),
+      transform: [{ scale: withTiming(0.9, { duration: DURATION.exit, easing: EASE_OUT }) }],
+    },
+  };
 }

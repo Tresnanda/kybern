@@ -3,77 +3,101 @@ import { useState } from "react";
 import { View } from "react-native";
 import type { RuntimeTask } from "../state/protocol";
 import {
-  errorText,
   loadThread,
+  problemFor,
   rpc,
   taskActive,
   useApp,
 } from "../state/runtime";
-import { Button, ErrorBanner, Icon, T, Tap } from "../ui/primitives";
-import { StatusGlyph } from "../ui/TaskGlyphs";
-import { radius, space, useTheme } from "../ui/theme";
-import { runtimeStatus } from "../state/status";
+import { Button, ErrorBanner, Icon, T, Tap, styles } from "../ui/primitives";
+import type { ErrorValue } from "../ui/Problem";
+import { useTheme } from "../ui/theme";
 import { workDuration } from "../state/turnRows";
 import { displayCommand } from "../../../../packages/kybern-client/src/displayCommand";
 import { runtimeTaskStatusWord } from "../../../../packages/kybern-client/src/statusWords";
+
 /** "1m 04s", "12s": how long a task ran, or has been running. */
-function elapsed(task: RuntimeTask) {
+export function taskElapsed(task: RuntimeTask) {
   const start = Date.parse(task.started_at);
   const end = task.completed_at ? Date.parse(task.completed_at) : Date.now();
   const ms = task.stats.duration_ms ?? (Number.isNaN(start) ? null : end - start);
   return ms == null ? "" : workDuration(ms);
 }
 
-/**
- * A runtime task in a list (ux-thread H6): status glyph, the cleaned command in mono on one line
- * (an agent's title in the reading font), then "Completed · 12s" or "Running · 1m 04s".
- */
+/** An agent's own title; a process's command without the wrapper noise (rtk, leading cd, | tail). */
+export const taskTitle = (task: RuntimeTask) =>
+  task.kind === "agent" ? task.title : displayCommand(task.title).text;
+
 export function TaskRow({ task }: { task: RuntimeTask }) {
   const { colors } = useTheme();
-  const info = runtimeStatus(task.status);
-  const agent = task.kind === "agent";
-  const title = agent ? task.title : displayCommand(task.title).text;
+  const title = taskTitle(task);
   const word = runtimeTaskStatusWord(task.status, task.backgrounded);
-  const meta = [word, elapsed(task), task.model, task.stats.token_count != null ? `${task.stats.token_count.toLocaleString()} tokens` : ""]
-    .filter(Boolean)
-    .join(" · ");
   return (
     <Tap
       label={`${title}, ${word}. Open activity`}
-      feedback="highlight"
       onPress={() =>
         router.push({
           pathname: "/tasks",
           params: { threadId: task.thread_id, taskId: task.id },
         })
       }
-      style={{ flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 56, paddingVertical: space.sm, borderRadius: radius.sm }}
+      style={[styles.line, { paddingVertical: 10 }]}
     >
-      <StatusGlyph phase={info.phase} size={18} animated={info.active} />
-      <View style={{ flex: 1, gap: space["2xs"] }}>
-        <T variant={agent ? "subhead" : "code"} numberOfLines={1} style={{ fontWeight: agent ? "500" : undefined }}>
+      <Icon
+        name={
+          task.kind === "agent"
+            ? "person.crop.circle"
+            : task.kind === "monitor"
+              ? "waveform.path"
+              : "terminal"
+        }
+        size={19}
+        color={
+          task.status === "failed"
+            ? colors.negative
+            : taskActive(task)
+              ? colors.accent
+              : colors.secondary
+        }
+      />
+      <View style={{ flex: 1 }}>
+        <T variant={task.kind === "agent" ? "label" : "code"} numberOfLines={1}>
           {title}
         </T>
-        <T variant="footnote" tone={info.phase === "failed" ? "negative" : "secondary"} numberOfLines={1} style={{ fontVariant: ["tabular-nums"] }}>
-          {meta}
+        <T
+          variant="caption"
+          tone={task.status === "failed" ? "negative" : "secondary"}
+          numberOfLines={1}
+          style={{ fontVariant: ["tabular-nums"] }}
+        >
+          {[
+            word,
+            taskElapsed(task),
+            task.model,
+            task.stats.token_count != null
+              ? `${task.stats.token_count.toLocaleString()} tokens`
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </T>
       </View>
-      <Icon name="chevron.right" size={12} color={colors.muted} />
+      <Icon name="chevron.right" size={10} />
     </Tap>
   );
 }
 export function TaskControls({ task }: { task: RuntimeTask }) {
   const app = useApp();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ErrorValue>(null);
   async function control(method: "tasks.stop" | "tasks.background") {
     setBusy(true);
-    setError("");
+    setError(null);
     try {
       await rpc(method, { thread_id: task.thread_id, task_id: task.id });
       await loadThread(task.thread_id);
     } catch (e) {
-      setError(errorText(e, "stop that task"));
+      setError(problemFor(e, task.kind === "agent" ? "stop that agent" : "stop that task"));
     } finally {
       setBusy(false);
     }
@@ -85,6 +109,7 @@ export function TaskControls({ task }: { task: RuntimeTask }) {
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
           {task.capabilities.background && !task.backgrounded && (
             <Button
+              role="tinted"
               busy={busy}
               disabled={app.status !== "open"}
               onPress={() => void control("tasks.background")}
@@ -94,6 +119,7 @@ export function TaskControls({ task }: { task: RuntimeTask }) {
           )}
           {task.capabilities.stop && (
             <Button
+              role="tinted"
               busy={busy}
               disabled={app.status !== "open"}
               onPress={() => void control("tasks.stop")}

@@ -5,7 +5,7 @@
 // A visual that asks (`await_answer`) gets the answer bar: the page drafts a value, the reader sends
 // it or skips. The receipt line stays under an answered visual.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Linking, StyleSheet, View } from "react-native";
+import { Linking, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import {
   visualFrameHeight,
@@ -30,7 +30,7 @@ import { machineSource, openMachinePage, ownerClient, type OwnedPage } from "../
 import type { Block, ThreadState } from "../state/transcript";
 import { haptics } from "../ui/haptics";
 import { Button, ErrorBanner, Icon, T, Tap } from "../ui/primitives";
-import { MONO, radius, space, useTheme, type Colors } from "../ui/theme";
+import { MONO, space, useTheme, type Colors } from "../ui/theme";
 import { agentFor, respondApproval } from "./RequestCards";
 import { AuthedImage } from "../ui/AuthedImage";
 
@@ -48,7 +48,7 @@ function visualTheme(colors: Colors, dark: boolean): VisualTheme {
       "--foreground": colors.ink,
       "--muted-foreground": colors.secondary,
       "--border": colors.line,
-      "--card": colors.card,
+      "--card": colors.surface,
       "--primary": colors.accent,
       "--accent": colors.accent,
       ...Object.fromEntries(charts.map((color, i) => [`--chart-${i + 1}`, color])),
@@ -176,12 +176,9 @@ export const InlineVisual = memo(function InlineVisual({ block, threadId }: { bl
       <View
         onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
         style={{
-          borderRadius: radius.md,
-          borderCurve: "continuous",
+          borderRadius: 16,
           overflow: "hidden",
-          borderWidth: StyleSheet.hairlineWidth,
-          borderColor: colors.line,
-          backgroundColor: colors.card,
+          backgroundColor: colors.surface,
         }}
       >
         {live ? (

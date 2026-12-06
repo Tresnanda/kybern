@@ -1,15 +1,21 @@
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { ScrollView } from "react-native";
+import { View } from "react-native";
 import { capabilityPart, commandText } from "../src/state/capabilities";
 import { addContext, useDraft } from "../src/state/draft";
 import type { SkillInfo } from "../src/state/protocol";
 import { errorText, rpc, useApp, useThread } from "../src/state/runtime";
-import { Button, Empty, ErrorBanner, T } from "../src/ui/primitives";
-import { InsetGroup, ListRow } from "../src/ui/List";
-import { SearchField } from "../src/ui/Search";
-import { Segmented } from "../src/ui/Segmented";
-import { space, useTheme } from "../src/ui/theme";
+import {
+  Empty,
+  ErrorBanner,
+  Field,
+  Page,
+  Row,
+  T,
+  Tap,
+} from "../src/ui/primitives";
+import { useTheme } from "../src/ui/theme";
+import { SheetChrome, SheetTitle } from "../src/ui/glass/PageChrome";
 export default function Capabilities() {
   const { threadId, category } = useLocalSearchParams<{
     threadId?: string;
@@ -62,88 +68,102 @@ export default function Capabilities() {
   const commands = (snapshot.providerCommands ?? []).filter((c) =>
     match(`${c.name} ${c.description}`),
   );
-  const empty = tab === "Commands" ? !commands.length : !items.length && !loading;
   return (
-    <ScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      keyboardShouldPersistTaps="handled"
-      style={{ flex: 1, backgroundColor: colors.grouped }}
-      contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: space["3xl"], gap: space.md }}
-    >
-      <Stack.Screen options={{ headerStyle: { backgroundColor: colors.grouped } }} />
-      <Segmented
-        label="Show"
-        value={tab}
-        onChange={(next) => {
-          setTab(next);
-          setQuery("");
-        }}
-        options={[
-          { value: "Skills", label: "Skills" },
-          { value: "Plugins", label: "Plugins" },
-          { value: "Commands", label: "Commands" },
-        ]}
-      />
-      <SearchField
+    <Page>
+      <SheetChrome title="Add to message" doneLabel="Close Add to message" />
+      <SheetTitle title="Add to message" />
+      <Row title="Manage connectors and plugins" icon="puzzlepiece.extension" onPress={() => router.push({ pathname: "/integrations", params: { threadId, projectId, provider } })} />
+      <Field
+        label="Search"
+        placeholder={
+          tab === "Commands" ? "Find a command" : `Find ${tab.toLowerCase()}`
+        }
         value={query}
         onChangeText={setQuery}
-        placeholder={tab === "Commands" ? "Search commands" : `Search ${tab.toLowerCase()}`}
-        fill={colors.surface}
+        autoCapitalize="none"
+        autoCorrect={false}
       />
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          gap: 8,
+          marginVertical: 18,
+        }}
+      >
+        {(["Skills", "Plugins", "Commands"] as const).map((name) => (
+          <Tap
+            key={name}
+            label={name}
+            selected={tab === name}
+            onPress={() => {
+              setTab(name);
+              setQuery("");
+            }}
+            style={{
+              paddingHorizontal: 14,
+              borderRadius: 22,
+              backgroundColor: tab === name ? colors.ink : colors.raised,
+            }}
+          >
+            <T variant="caption" tone={tab === name ? "inverse" : "ink"}>
+              {name}
+            </T>
+          </Tap>
+        ))}
+      </View>
       <ErrorBanner error={error} />
-      {!empty && (
-        <InsetGroup>
-          {tab === "Commands"
-            ? commands.map((c) => (
-                <ListRow
-                  key={c.name}
-                  title={commandText(c.name).trim()}
-                  mono
-                  subtitle={c.description}
-                  leading="command"
-                  onPress={() => {
-                    addContext(threadId ?? "new", { type: "text", text: commandText(c.name) });
-                    router.back();
-                  }}
-                />
-              ))
-            : items.map((s) => (
-                <ListRow
-                  key={`${s.scope}:${s.path}`}
-                  title={s.display_name || s.name}
-                  subtitle={s.description || s.scope}
-                  leading={tab === "Plugins" ? "puzzlepiece.extension" : "sparkles"}
-                  onPress={() => {
-                    addContext(threadId ?? "new", capabilityPart(s));
-                    router.back();
-                  }}
-                />
-              ))}
-        </InsetGroup>
-      )}
-      {loading && tab !== "Commands" && <T variant="footnote" tone="secondary">Loading…</T>}
-      {empty && (
+      <T variant="caption" tone="secondary" style={{ marginBottom: 12 }}>
+        {tab === "Commands"
+          ? "Choose a command to add it to your message before sending."
+          : "Choose an installed capability to include with your next message."}
+      </T>
+      {tab === "Commands"
+        ? commands.map((c) => (
+            <Row
+              key={c.name}
+              title={commandText(c.name).trim()}
+              detail={c.description}
+              detailLines={2}
+              icon="command"
+              onPress={() => {
+                addContext(threadId ?? "new", {
+                  type: "text",
+                  text: commandText(c.name),
+                });
+                router.back();
+              }}
+            />
+          ))
+        : items.map((s) => (
+            <Row
+              key={`${s.scope}:${s.path}`}
+              title={s.display_name || s.name}
+              detail={s.description || s.scope}
+              detailLines={2}
+              icon={tab === "Plugins" ? "puzzlepiece.extension" : "sparkles"}
+              onPress={() => {
+                addContext(threadId ?? "new", capabilityPart(s));
+                router.back();
+              }}
+            />
+          ))}
+      {(tab === "Commands" ? !commands.length : !items.length && !loading) && (
         <Empty
           icon={tab === "Commands" ? "command" : "sparkles"}
-          title={query ? `No ${tab.toLowerCase()} match “${query}”` : `No ${tab.toLowerCase()} yet`}
+          title={query ? `No ${tab.toLowerCase()} match “${query}”` : `No ${tab.toLowerCase()} available`}
           detail={
             query
-              ? undefined
+              ? "Try another name or description."
               : tab === "Commands"
                 ? "Commands appear once this agent starts a session, when its harness supports them."
                 : `Install ${tab.toLowerCase()} for this agent on your computer to use them here.`
           }
-          action={query ? <Button role="plain" onPress={() => setQuery("")}>Clear search</Button> : undefined}
         />
       )}
-      <InsetGroup>
-        <ListRow
-          title="Manage connectors and plugins"
-          leading="puzzlepiece.extension"
-          chevron
-          onPress={() => router.push({ pathname: "/integrations", params: { threadId, projectId, provider } })}
-        />
-      </InsetGroup>
-    </ScrollView>
+      {loading && tab !== "Commands" && (
+        <T tone="secondary">Loading capabilities…</T>
+      )}
+    </Page>
   );
 }

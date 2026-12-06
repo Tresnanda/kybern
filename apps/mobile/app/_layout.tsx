@@ -1,9 +1,9 @@
-import { Stack } from "expo-router";
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationTheme } from "expo-router";
 import { NavigationBar } from "expo-navigation-bar";
 import * as SystemUI from "expo-system-ui";
 import { Platform, useWindowDimensions, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import {
   Gesture,
   GestureDetector,
@@ -41,7 +41,6 @@ import { PreviewRequests } from "../src/features/Preview";
 
 // A sheet opened from a deep link still needs a destination to dismiss to.
 export const unstable_settings = { anchor: "index" };
-
 
 // The split shell. To keep the sidebar collapse/reveal buttery, the detail is a
 // FIXED-width layer that only ever slides (a transform) — never resizes — so the
@@ -146,7 +145,7 @@ function Shell({ children }: { children: ReactNode }) {
                 top: 0,
                 bottom: 0,
                 left: 0,
-                // The sidebar draws its own material.
+                backgroundColor: colors.background,
                 borderRightWidth: 0.5,
                 borderColor: colors.line,
               },
@@ -203,10 +202,28 @@ function Navigation() {
   useEffect(() => {
     void SystemUI.setBackgroundColorAsync(colors.background);
   }, [colors.background]);
+  // The native stack sets each header's interface style from the navigation
+  // theme's `dark`, not the app's: without this, iOS 26 drew the bar items'
+  // glass (back, "…", Done) light in dark mode.
+  const navigationTheme = useMemo(() => {
+    const base = dark ? DarkTheme : DefaultTheme;
+    return {
+      ...base,
+      colors: {
+        ...base.colors,
+        primary: colors.ink,
+        background: colors.background,
+        card: colors.background,
+        text: colors.ink,
+        border: colors.line,
+      },
+    };
+  }, [dark, colors]);
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <StatusBar style={dark ? "light" : "dark"} />
       <NavigationBar style={dark ? "light" : "dark"} />
+      <NavigationTheme value={navigationTheme}>
       <Shell>
       <Stack
         screenLayout={
@@ -220,6 +237,7 @@ function Navigation() {
               : undefined,
           headerStyle: { backgroundColor: colors.background },
           headerTintColor: colors.ink,
+          headerTitleStyle: { fontSize: 17, fontWeight: "500" },
           contentStyle: { backgroundColor: colors.background },
           headerBackButtonDisplayMode: "minimal",
           animation: reduced ? "fade" : "default",
@@ -235,10 +253,12 @@ function Navigation() {
           options={({ route }) => ({
             title: "",
             headerShown: false,
-            // The composer-to-message flight already supplies this transition.
+            // The composer-to-message flight already supplies this transition:
+            // the bubble lands where the thread draws it, so a short cross-fade
+            // swaps only the chrome around it instead of a hard cut.
             ...((route.params as { created?: string } | undefined)?.created ===
             "1"
-              ? { animation: "none" as const }
+              ? { animation: "fade" as const, animationDuration: 180 }
               : {}),
           })}
         />
@@ -314,7 +334,7 @@ function Navigation() {
         <Stack.Screen name="computer-note" options={{ title: "App note" }} />
         <Stack.Screen name="computer-live" options={{ title: "Live view" }} />
         <Stack.Screen name="app-updates" options={{ title: "App updates" }} />
-        <Stack.Screen name="projects" options={{ title: "Projects", headerLargeTitleEnabled: true }} />
+        <Stack.Screen name="projects" options={{ title: "Projects" }} />
         <Stack.Screen name="project" options={{ title: "Project" }} />
         <Stack.Screen name="spaces" options={{ title: "Spaces" }} />
         <Stack.Screen name="space-edit" options={{ title: "New space", ...sheet }} />
@@ -363,6 +383,7 @@ function Navigation() {
         <Stack.Screen name="dev-sheet" options={{ title: "Sheet", ...sheet }} />
       </Stack>
       </Shell>
+      </NavigationTheme>
       <PreviewRequests />
       <ToastHost />
       <DialogHost />
