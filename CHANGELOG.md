@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.28.6
+
+<!-- kybern-release-title: Chats that switch machines keep their account and images -->
+<!-- kybern-release-summary: A new chat moved to another computer brings its account and pasted images along, threads on other computers show their branch, and PR cards open in place. -->
+
+- **A new chat keeps its account when you switch computers.** Moving a draft to another computer picks the same account there, or that computer's default, and the model picker shows the account the message will really use.
+- **Pasted images follow the chat.** Images pasted before you switch a new chat to another computer upload there too. If one is still missing, Kybern says which file to attach again instead of sending only its name.
+- **Threads on other computers show their branch.** The Environment panel, Commit, Create pull request, thread notes, worktree cleanup and the live computer view now ask the computer the thread runs on. When it's away, the panel says it's offline.
+- **PR cards open in place.** Open on a pull request card opens the PR as a tab in that thread instead of starting a new chat.
+- **A tidier Environment panel.** Its icons line up with their labels, and a problem at the top reads like one of its rows.
+- **Antigravity limits come from `agy usage`.** Kybern reads Antigravity's limits only through the official command, and no longer shows a plan name Antigravity doesn't report.
+- **Windows: the daemon and CLI get their full 8 MB stack again.** 0.28.5 shipped them with the 1 MB default.
+- Releases publish in about ten minutes.
+
 ## 0.28.5
 
 <!-- kybern-release-title: Kybern 0.28.4 for Windows -->
