@@ -1,3 +1,4 @@
 patchedDependencies:
   expo-camera@58.0.14: patches/expo-camera@58.0.14.patch
+  react-native-screen-transitions@4.2.0: patches/react-native-screen-transitions@4.2.0.patch
   react-native-webview@14.0.1: patches/react-native-webview@14.0.1.patch

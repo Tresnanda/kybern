@@ -339,8 +339,10 @@ export default function ThreadScreen() {
   const [editPrompt, setEditPrompt] = useState("");
   const [editAttachments, setEditAttachments] = useState<ContentPart[] | undefined>(undefined);
   // The daemon made this chat under its own id (an older daemon ignores ours): follow it.
+  // `swap`: the replacement is the same conversation, so it appears in place (no push).
   useEffect(() => {
-    if (chat?.adoptedId) router.replace({ pathname: "/thread/[id]", params: { id: chat.adoptedId } });
+    if (chat?.adoptedId)
+      router.replace({ pathname: "/thread/[id]", params: { id: chat.adoptedId, swap: "1" } });
   }, [chat?.adoptedId]);
   const fileContext = useMemo(() => ({ threadId: id, projectId: thread?.project_id }), [id, thread?.project_id]);
   const queued = app.queue.filter((q) => q.thread_id === id);
