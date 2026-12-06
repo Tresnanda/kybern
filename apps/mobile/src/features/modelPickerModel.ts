@@ -1,29 +1,13 @@
-// What the shared model picker (ModelPicker.tsx) and the effort control show,
+// What the model sheet (ModelSheet.tsx) lists and how it names an effort,
 // kept pure so the rules are tested without a device (tests/model-picker.test.mjs).
 import { findModel, modelChoices, type ModelChoice } from "../../../../packages/kybern-client/src/models.ts";
 import type { ProviderModel } from "../../../../packages/kybern-client/src/types.ts";
 
-/** "high" → "High", "xhigh" → "Extra high": one effort as a short segment label. */
+/** "high" → "High", "xhigh" → "Extra high": one effort as the sheet's short label. */
 export function effortLabel(effort: string): string {
   if (!effort) return "Default";
   const special: Record<string, string> = { xhigh: "Extra high", "x-high": "Extra high", max: "Max" };
   return special[effort.toLowerCase()] ?? effort.charAt(0).toUpperCase() + effort.slice(1);
-}
-
-/**
- * The effort control's segments: "Default" (the agent decides) and then each
- * supported effort once, in the agent's own order. Empty when there is nothing to
- * choose, so the control is left out.
- */
-export function effortOptions(efforts: readonly (string | null | undefined)[] | null | undefined) {
-  const seen = new Set<string>();
-  const values = (efforts ?? []).filter((effort): effort is string => {
-    if (!effort || seen.has(effort)) return false;
-    seen.add(effort);
-    return true;
-  });
-  if (!values.length) return [];
-  return [{ value: "", label: "Default" }, ...values.map((value) => ({ value, label: effortLabel(value) }))];
 }
 
 /**

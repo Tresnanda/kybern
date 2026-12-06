@@ -1,13 +1,12 @@
 import * as Haptics from "expo-haptics";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { Toggle } from "../src/ui/Toggle";
 import { getDraft, setDraft, type DraftOptions } from "../src/state/draft";
 import {
   type BranchInfo,
   type PermissionMode,
-  type ProviderKind,
   type UserMessage,
 } from "../src/state/protocol";
 import {
@@ -36,13 +35,12 @@ import {
   Tap,
   styles,
 } from "../src/ui/primitives";
-import { ProviderMark } from "../src/ui/ProviderMark";
 import { useMachineTarget } from "../src/state/machineTarget";
 import { useProviders } from "../src/state/machineProviders";
 import { providerMachine, threadProviderMachine } from "../src/state/providerSource";
-import { useTheme } from "../src/ui/theme";
-import { EffortControl, ModelPicker } from "../src/features/ModelPicker";
-import { effortOptions } from "../src/features/modelPickerModel";
+import { radius, useTheme } from "../src/ui/theme";
+import { ModelSheet, type SheetTarget } from "../src/features/ModelSheet";
+import type { ModelChoice } from "../../../packages/kybern-client/src/models";
 import { useLists } from "../src/state/useLists";
 
 const permissions: { value: PermissionMode; title: string; detail: string }[] =
@@ -103,10 +101,6 @@ export default function Configure() {
   const connection = useThreadConnection(threadId);
   const providers = useProviders(threadId ? threadProviderMachine(connection) : providerMachine(target));
   const provider = providers.find((p) => p.kind === options.provider);
-  const efforts =
-    provider?.models?.find((m) => m.id === options.model)?.efforts ??
-    provider?.supported_efforts ??
-    [];
   const patch = (value: Partial<DraftOptions>) => {
     setOptions((p) => ({ ...p, ...value }));
   };
@@ -124,14 +118,16 @@ export default function Configure() {
       alive = false;
     };
   }, [options.projectId, threadId]);
-  function chooseProvider(kind: ProviderKind) {
-    const next = providers.find((p) => p.kind === kind);
+  /** Choosing a model commits the agent account and the model together. */
+  function chooseTarget(target: SheetTarget, m: ModelChoice) {
+    const next = providers.find((p) => p.kind === target.kind);
     if (!next?.available) return;
+    const effort = !m.custom && (!thread || handoff || target.kind !== options.provider || provider?.supports_effort_switch) ? (m.default_effort ?? "") : options.effort;
     patch({
-      provider: kind,
-      instance: next.instances[0] ?? "default",
-      model: "",
-      effort: "",
+      provider: target.kind,
+      instance: target.instance,
+      model: m.id,
+      effort: m.custom ? "" : effort,
       permission: next.supported_permission_modes.includes(options.permission)
         ? options.permission
         : (next.supported_permission_modes[0] ?? "supervised"),
@@ -289,86 +285,30 @@ export default function Configure() {
           )}
         </Group>
       )}
-      <Group title={handoff ? "Hand off to" : "Agent"}>
-        {providers.map((p) => (
-          <Tap
-            key={p.kind}
-            label={`${p.display_name}${p.available ? "" : ", unavailable"}`}
-            disabled={
-              !p.available ||
-              (!!threadId && !handoff && p.kind !== options.provider)
-            }
-            onPress={() => chooseProvider(p.kind)}
-            style={[
-              styles.spread,
-              {
-                padding: 14,
-                borderRadius: 15,
-                backgroundColor:
-                  p.kind === options.provider ? colors.raised : undefined,
-              },
-            ]}
-          >
-            <View style={[styles.line, { flex: 1 }]}>
-              <ProviderMark kind={p.kind} size={22} />
-              <View style={{ flex: 1 }}>
-                <T variant="label">{p.display_name}</T>
-                {!p.available && (
-                  <T variant="footnote" tone="secondary">
-                    Set up this agent on your computer.
-                  </T>
-                )}
-              </View>
-            </View>
-            {p.kind === options.provider && <Icon name="checkmark" size={16} />}
-          </Tap>
-        ))}
-      </Group>
-      {(provider?.instances.length ?? 0) > 1 && (
-        <Group title="Account">
-          {provider!.instances.map((instance) =>
-            choose(instance, instance, options.instance === instance, () =>
-              patch({ instance }),
-            ),
-          )}
-        </Group>
-      )}
-      <Group title="Model">
-        <Row
-          title={
-            provider?.models?.find((m) => m.id === options.model)
-              ?.display_name ??
-            (options.model || "Agent default")
-          }
-          onPress={() => setSection(section === "model" ? "" : "model")}
-        />
-        {section === "model" && (
-          <ModelPicker
-            kind={options.provider}
-            catalog={provider?.models ?? []}
-            selected={options.model}
-            onChoose={(m) =>
-              patch({
-                model: m.id,
-                ...(!m.custom &&
-                (!thread || handoff || provider?.supports_effort_switch)
-                  ? { effort: m.default_effort ?? "" }
-                  : {}),
-              })
-            }
-            onCustom={(id) => patch({ model: id })}
+      {/* The model sheet, inside the page: agent account, model, effort. */}
+      <Group title={handoff ? "Hand off to" : "Agent & model"}>
+        <View
+          style={{
+            height: 520,
+            borderRadius: radius.lg,
+            overflow: "hidden",
+            backgroundColor: colors.background,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: colors.line,
+          }}
+        >
+          <ModelSheet
+            embedded
+            providers={providers}
+            current={{ kind: options.provider, instance: options.instance, model: options.model, effort: options.effort }}
+            lockedReason={threadId && !handoff ? "This thread keeps its agent. Hand it off to use another." : null}
+            onChoose={(target, m) => chooseTarget(target, m)}
+            onCustom={(target, id) => chooseTarget(target, { id, display_name: id, custom: true })}
+            onEffort={(effort) => patch({ effort })}
+            onVariant={(model) => patch({ model })}
           />
-        )}
+        </View>
       </Group>
-      {effortOptions(efforts).length > 0 && (
-        <Group title="Reasoning effort">
-          <EffortControl
-            efforts={efforts}
-            value={options.effort}
-            onChange={(effort) => patch({ effort })}
-          />
-        </Group>
-      )}
       <Group title="Permissions">
         {permissions
           .filter((p) => provider?.supported_permission_modes.includes(p.value))

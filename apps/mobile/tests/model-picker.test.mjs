@@ -1,22 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { effortLabel, effortOptions, modelPickerRows } from "../src/features/modelPickerModel.ts";
+import { effortLabel, modelPickerRows } from "../src/features/modelPickerModel.ts";
 
 const catalog = [
   { id: "opus", display_name: "Claude Opus", description: "Most capable", efforts: ["low", "high"] },
   { id: "haiku", display_name: "Claude Haiku", description: "Fastest" },
 ];
 
-test("the effort control offers Default, then each effort once in the agent's order", () => {
-  assert.deepEqual(effortOptions(["low", "medium", "high", "xhigh", "medium", ""]), [
-    { value: "", label: "Default" },
-    { value: "low", label: "Low" },
-    { value: "medium", label: "Medium" },
-    { value: "high", label: "High" },
-    { value: "xhigh", label: "Extra high" },
-  ]);
-  assert.deepEqual(effortOptions([]), [], "nothing to choose hides the control");
-  assert.deepEqual(effortOptions(undefined), []);
+test("an effort reads as a short label", () => {
+  assert.equal(effortLabel("xhigh"), "Extra high");
+  assert.equal(effortLabel("high"), "High");
   assert.equal(effortLabel(""), "Default");
 });
 

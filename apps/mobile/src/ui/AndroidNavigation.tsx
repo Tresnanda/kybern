@@ -299,7 +299,8 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
                   expanded={expanded}
                   onToggle={compactHeight < 1 ? () => setExpanded((value) => !value) : undefined}
                 />
-                <AndroidHeader {...props} sheet />
+                {/* A sheet with an empty title and no trailing control draws no header: the grabber alone (the model sheet). */}
+                {props.options.title === "" && !props.options.headerRight ? null : <AndroidHeader {...props} sheet />}
               </View>
             </GestureDetector>
             {children}

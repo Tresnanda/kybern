@@ -1,26 +1,19 @@
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { useTheme } from "../src/ui/theme";
-import { ComposerOptions, type ComposerSection } from "../src/features/ComposerControls";
+import { Platform, View } from "react-native";
+import { ComposerOptions } from "../src/features/ComposerControls";
 import { errorText, loadThread, useApp, useThread, useThreadLive } from "../src/state/runtime";
 import { useLayout } from "../src/state/layout";
-import { ErrorBanner, Page, T } from "../src/ui/primitives";
-import { DonePill } from "../src/ui/glass";
+import { ErrorBanner, Page, T, Tap } from "../src/ui/primitives";
 
 /**
- * The Agent & model sheet. One title for every section: the segmented control
- * inside switches Model, Permissions and Usage in place (no navigation, no motion
- * beyond its thumb), so the sheet keeps its size while you switch.
+ * The Agent & model sheet (`ModelSheet`). No header bar: the platform sheet's
+ * grabber, drag and tap outside close it. VoiceOver closes it with the escape
+ * gesture or the Done button it finds first; sighted readers never see it.
  */
 export default function ComposerOptionsScreen() {
-  const { threadId, section: requested } = useLocalSearchParams<{
-    threadId?: string;
-    section?: string;
-  }>();
-  const { colors } = useTheme();
+  const { threadId } = useLocalSearchParams<{ threadId?: string }>();
   const { regular } = useLayout();
-  const section: ComposerSection =
-    requested === "permissions" || (requested === "usage" && threadId) ? requested : "model";
   const app = useApp();
   const snapshot = useThread(threadId ?? "");
   const live = useThreadLive(threadId);
@@ -34,29 +27,33 @@ export default function ComposerOptionsScreen() {
     <>
       <Stack.Screen
         options={{
-          title: "Agent & model",
+          title: "",
           // On tablet iOS centers a form sheet as a card; a full-height detent
           // fills the screen top-to-bottom so it reads as grounded, not floating.
           sheetAllowedDetents: regular ? [1] : [0.75, 1],
-          headerTransparent: false,
-          headerStyle: { backgroundColor: colors.background },
-          headerRight: () => (
-            <DonePill label="Close composer options" onPress={() => router.back()} />
-          ),
+          ...(Platform.OS === "ios" ? { headerShown: false } : null),
         }}
       />
-      {threadId && !thread ? (
-        <Page>
-          <ErrorBanner error={error} />
-          <T tone="secondary">Loading thread options…</T>
-        </Page>
-      ) : (
-        <ComposerOptions
-          thread={thread}
-          section={section}
-          onSection={(next) => router.setParams({ section: next })}
-        />
-      )}
+      <View
+        style={{ flex: 1, paddingTop: Platform.OS === "ios" ? 8 : 0 }}
+        accessibilityActions={[{ name: "escape" }]}
+        onAccessibilityEscape={() => router.back()}
+      >
+        {/* For VoiceOver and TalkBack: an explicit way out of a sheet without a header. */}
+        <View style={{ position: "absolute", top: 0, end: 0, zIndex: 1, opacity: 0.02 }}>
+          <Tap label="Done" hint="Closes the model sheet" feedback="none" onPress={() => router.back()}>
+            <View />
+          </Tap>
+        </View>
+        {threadId && !thread ? (
+          <Page>
+            <ErrorBanner error={error} />
+            <T tone="secondary">Loading thread options…</T>
+          </Page>
+        ) : (
+          <ComposerOptions thread={thread} />
+        )}
+      </View>
     </>
   );
 }

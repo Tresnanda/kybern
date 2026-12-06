@@ -1,13 +1,13 @@
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { COORDINATOR_ROLES, COORDINATOR_SETTINGS_COPY, cleanRoleDefault, withRoleOverride } from "../../../packages/kybern-client/src/coordinatorSettings";
-import { findModel } from "../../../packages/kybern-client/src/models";
 import { saveProjectCoordinator } from "../src/features/ProjectCoordinator";
-import type { CoordinatorRole, ProviderKind, RoleDefault } from "../src/state/protocol";
+import type { CoordinatorRole, RoleDefault } from "../src/state/protocol";
 import { errorText, useApp } from "../src/state/runtime";
-import { ErrorBanner, Group, Page, T } from "../src/ui/primitives";
-import { EffortControl, ModelPicker, OptionRow, OptionTile } from "../src/features/ModelPicker";
+import { ErrorBanner, Page, T, Tap } from "../src/ui/primitives";
+import { OptionRow, OptionTile } from "../src/features/ModelPicker";
+import { ModelSheet } from "../src/features/ModelSheet";
 import { useLists } from "../src/state/useLists";
 import { DonePill } from "../src/ui/glass";
 
@@ -21,13 +21,8 @@ export default function CoordinatorModelScreen() {
   const known = COORDINATOR_ROLES.find((item) => item.role === role);
   const current = known ? cleanRoleDefault(project?.coordinator?.role_defaults?.[known.role]) : null;
   const available = app.providers.filter((provider) => provider.available);
-  const [kind, setKind] = useState<ProviderKind | undefined>(current?.provider?.kind ?? available[0]?.kind);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const provider = app.providers.find((item) => item.kind === kind);
-  const sameAgent = current?.provider?.kind === kind;
-  const selected = sameAgent && current?.model ? findModel(provider?.models ?? [], current.model)?.id ?? current.model : null;
-  const efforts = (sameAgent && current?.model ? findModel(provider?.models ?? [], current.model)?.efforts : null) ?? [];
 
   const save = async (value: RoleDefault | null, close = true) => {
     if (!projectId || !known || busy) return;
@@ -42,26 +37,40 @@ export default function CoordinatorModelScreen() {
       setBusy(false);
     }
   };
-  const instance = (k: ProviderKind) => (app.providers.find((item) => item.kind === k)?.instances.includes("default") ? "default" : app.providers.find((item) => item.kind === k)?.instances[0] ?? "default");
 
+  if (!project || !known)
+    return (
+      <>
+        <Stack.Screen options={{ title: "Model", headerRight: () => <DonePill label="Close" onPress={() => router.back()} /> }} />
+        <Page>
+          <T tone="secondary">This project or kind of work is no longer available. Close this and open the Project sheet again.</T>
+        </Page>
+      </>
+    );
   return (
     <>
-      <Stack.Screen
-        options={{
-          title: known ? `${known.label} model` : "Model",
-          headerRight: () => <DonePill label="Close" onPress={() => router.back()} />,
-        }}
-      />
-      <Page>
-        <ErrorBanner error={error} />
-        {!project || !known ? (
-          <T tone="secondary">This project or kind of work is no longer available. Close this and open the Project sheet again.</T>
-        ) : (
-          <>
-            <View style={{ marginBottom: 20 }}>
+      <Stack.Screen options={{ title: "", ...(Platform.OS === "ios" ? { headerShown: false } : null) }} />
+      <View
+        style={{ flex: 1, paddingTop: Platform.OS === "ios" ? 8 : 0 }}
+        accessibilityActions={[{ name: "escape" }]}
+        onAccessibilityEscape={() => router.back()}
+      >
+        {/* For VoiceOver and TalkBack: an explicit way out of a sheet without a header. */}
+        <View style={{ position: "absolute", top: 0, end: 0, zIndex: 1, opacity: 0.02 }}>
+          <Tap label="Done" hint="Closes the model sheet" feedback="none" onPress={() => router.back()}>
+            <View />
+          </Tap>
+        </View>
+        <ModelSheet
+          providers={available}
+          current={current?.provider ? { ...current.provider, model: current.model, effort: current.effort } : null}
+          includeDefault={false}
+          busy={busy}
+          head={
+            <View style={{ marginBottom: 8 }}>
               <OptionRow
                 title={COORDINATOR_SETTINGS_COPY.useDefault}
-                detail="Follow the computer's Coordinator defaults for this kind of work."
+                detail={`Follow the computer's Coordinator defaults for ${known.label.toLowerCase()}.`}
                 detailLines={2}
                 leading={<OptionTile icon="sparkle" />}
                 checked={!current}
@@ -69,45 +78,14 @@ export default function CoordinatorModelScreen() {
                 onPress={() => void save(null)}
               />
             </View>
-            <Group title="Agent">
-              {available.map((item) => (
-                <OptionRow
-                  key={item.kind}
-                  title={item.display_name}
-                  label={`Use ${item.display_name}`}
-                  leading={<OptionTile kind={item.kind} />}
-                  checked={kind === item.kind}
-                  disabled={busy}
-                  onPress={() => setKind(item.kind)}
-                />
-              ))}
-            </Group>
-            {sameAgent && efforts.length > 0 && (
-              <Group title="Reasoning effort">
-                <EffortControl
-                  efforts={efforts}
-                  value={current?.effort ?? ""}
-                  disabled={busy}
-                  onChange={(effort) => void save({ ...current, effort: effort || null }, false)}
-                />
-              </Group>
-            )}
-            <Group title="Model">
-              <ModelPicker
-                kind={kind}
-                catalog={provider?.models ?? []}
-                selected={selected}
-                includeDefault={false}
-                disabled={busy || !kind}
-                onChoose={(model) => kind && void save({ provider: { kind, instance: instance(kind) }, model: model.id, effort: model.default_effort ?? null })}
-                onCustom={(id) => {
-                  if (kind) void save({ provider: { kind, instance: instance(kind) }, model: id });
-                }}
-              />
-            </Group>
-          </>
-        )}
-      </Page>
+          }
+          notice={error ? <ErrorBanner error={error} /> : null}
+          onChoose={(target, model) => void save({ provider: target, model: model.id || null, effort: model.default_effort ?? null })}
+          onCustom={(target, id) => save({ provider: target, model: id })}
+          onEffort={(effort) => current && void save({ ...current, effort: effort || null }, false)}
+          onVariant={(model) => current && void save({ ...current, model }, false)}
+        />
+      </View>
     </>
   );
 }

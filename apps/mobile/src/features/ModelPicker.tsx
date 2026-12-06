@@ -1,22 +1,15 @@
-// The one model picker: the composer's Agent & model sheet, Thread setup and a
-// Coordinator role's model all draw it.
+// Option rows and the slim search shared by the model sheet (ModelSheet.tsx), the
+// composer's permission choice and a Coordinator role's default row.
 //
-//   [ ⌕ Search or enter a model ID         ⓧ ]   slim field heading the list
-//   [logo] Agent default                    ✓
-//   [logo] Claude Opus 4.8                       one-line description under the name
-//          Most capable for complex work
-//   [ + ]  Use “claude-opus-4-8”                 when the query is an exact ID
-//          Custom model ID
+//   [tile] Title                              ✓   one quiet line under the name
+//          Detail
 //
-// Rows are flat on the page (the September look), each a 56 pt target with the
-// agent's mark on a small tile. The checkmark moves to the chosen row: it fades in
-// and settles from a little smaller on the `SELECT` spring (no recoil: a tap
-// carries no energy) and fades out of the old row. Reduce Motion keeps the fade.
-//
-// `EffortControl` is the inline effort choice (a compact Segmented), and
-// `SelectionCheck` the moving checkmark for other option lists in the same sheet.
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Keyboard, TextInput, View } from "react-native";
+// Rows are flat on the page (the September look), each a 56 pt target with a small
+// tile. The checkmark moves to the chosen row: it fades in and settles from a
+// little smaller on the `SELECT` spring (no recoil: a tap carries no energy) and
+// fades out of the old row. Reduce Motion keeps the fade.
+import { useRef, type ReactNode } from "react";
+import { TextInput, View } from "react-native";
 import Animated, {
   FadeOut,
   LayoutAnimationConfig,
@@ -25,14 +18,11 @@ import Animated, {
   withSpring,
   withTiming,
 } from "react-native-reanimated";
-import { backendLabel, type ModelChoice } from "../../../../packages/kybern-client/src/models";
 import { DURATION, EASE_OUT, SELECT } from "../components/liquid/motion";
-import type { ProviderKind, ProviderModel } from "../state/protocol";
+import type { ProviderKind } from "../state/protocol";
 import { Icon, T, Tap, type IconName } from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
-import { Segmented } from "../ui/Segmented";
 import { maxScale, radius, space, useTheme, useType } from "../ui/theme";
-import { effortOptions, modelPickerRows } from "./modelPickerModel";
 
 /** The checkmark's entrance: from 0.7 and transparent, settling without recoil. */
 function checkEntering(reduced: boolean) {
@@ -196,104 +186,6 @@ export function SlimSearch({
         </Tap>
       ) : (
         <View style={{ width: space.md }} />
-      )}
-    </View>
-  );
-}
-
-/** The inline effort choice: Default and each supported effort. Nothing when there's no choice. */
-export function EffortControl({
-  efforts,
-  value,
-  onChange,
-  disabled,
-}: {
-  efforts: readonly (string | null | undefined)[] | null | undefined;
-  value: string | null | undefined;
-  onChange: (effort: string) => void;
-  disabled?: boolean;
-}) {
-  const options = effortOptions(efforts);
-  if (!options.length) return null;
-  return <Segmented compact label="Reasoning effort" options={options} value={value ?? ""} onChange={onChange} disabled={disabled} />;
-}
-
-export function ModelPicker({
-  kind,
-  catalog,
-  selected,
-  onChoose,
-  onCustom,
-  disabled,
-  includeDefault = true,
-  showBackend = false,
-}: {
-  /** The agent whose mark heads each row. */
-  kind?: ProviderKind;
-  catalog: readonly ProviderModel[];
-  /** The chosen model id (an alias resolves to its row); empty for Agent default. */
-  selected?: string | null;
-  onChoose: (model: ModelChoice) => void;
-  /** An exact ID typed into the search. Resolve `false` to keep the query. */
-  onCustom: (id: string) => void | Promise<boolean | void>;
-  disabled?: boolean;
-  /** Off where the screen offers its own default above the list. */
-  includeDefault?: boolean;
-  /** One harness routes the same name through several backends: name each. */
-  showBackend?: boolean;
-}) {
-  const [query, setQuery] = useState("");
-  // Another agent, another catalog: start its list from the top.
-  useEffect(() => setQuery(""), [kind]);
-  const { rows, customId, selectedId } = modelPickerRows(catalog, selected, query, { includeDefault });
-  const applyCustom = (id: string) => {
-    void Promise.resolve(onCustom(id)).then((saved) => {
-      if (saved === false) return;
-      setQuery("");
-      Keyboard.dismiss();
-    });
-  };
-  return (
-    <View style={{ gap: space.xs }}>
-      <View style={{ marginBottom: space.xs }}>
-        <SlimSearch
-          value={query}
-          onChangeText={setQuery}
-          placeholder="Search or enter a model ID"
-          onSubmit={() => {
-            if (customId && !rows.length) applyCustom(customId);
-          }}
-        />
-      </View>
-      {!rows.length && !customId && (
-        <T variant="caption" tone="secondary" style={{ paddingVertical: space.md }}>
-          No models match your search.
-        </T>
-      )}
-      {rows.map((model) => {
-        const backend = showBackend && model.provider ? backendLabel(model.provider) : null;
-        return (
-          <OptionRow
-            key={model.id || "agent-default"}
-            title={model.display_name}
-            detail={[backend, model.description].filter(Boolean).join(" · ") || null}
-            label={backend ? `${model.display_name}, ${backend}` : model.display_name}
-            leading={<OptionTile kind={kind} />}
-            checked={selectedId === model.id}
-            disabled={disabled}
-            onPress={() => onChoose(model)}
-          />
-        );
-      })}
-      {customId && (
-        <OptionRow
-          title={`Use “${customId}”`}
-          detail="Custom model ID"
-          label={`Use ${customId}`}
-          leading={<OptionTile icon="plus" />}
-          disabled={disabled}
-          onPress={() => applyCustom(customId)}
-        />
       )}
     </View>
   );

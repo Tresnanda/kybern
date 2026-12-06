@@ -195,6 +195,10 @@ function Navigation() {
   const sheet = sheetOptions({
     detents: width >= SPLIT_MIN_WIDTH ? [1] : [0.75, 1],
   });
+  // A short choice (the composer's permissions, usage): half height, growing on drag.
+  const smallSheet = sheetOptions({
+    detents: width >= SPLIT_MIN_WIDTH ? [1] : [0.55, 1],
+  });
   useEffect(() => {
     void boot();
     hydrateLayout();
@@ -321,6 +325,8 @@ function Navigation() {
             ...sheet,
           }}
         />
+        <Stack.Screen name="composer-permissions" options={{ title: "Permissions", ...smallSheet }} />
+        <Stack.Screen name="composer-usage" options={{ title: "Usage", ...smallSheet }} />
         <Stack.Screen name="settings-detail" options={{ title: "Settings" }} />
         <Stack.Screen name="settings" options={{ title: "Settings" }} />
         <Stack.Screen name="machines" options={{ title: "Machines" }} />

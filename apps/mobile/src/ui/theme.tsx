@@ -45,6 +45,8 @@ const light = {
   negativeSoft: "#FCEBEA",
   warning: "#856014",
   warningSoft: "#FAF2DF",
+  /** A starred favourite (the model sheet's star). */
+  star: "#E8800C",
   code: "#F5F5F5",
   /** Dialog backdrop. Sheets use `scrim` (32 % light, 48 % dark), menus `scrimLight` (20 % / 36 %). */
   backdrop: "#00000066",
@@ -74,6 +76,7 @@ const dark: typeof light = {
   negativeSoft: "#3A2222",
   warning: "#DFBD7C",
   warningSoft: "#383024",
+  star: "#FF9F0A",
   code: "#222222",
   backdrop: "#00000088",
   // Black over a near-black page needs about twice the light theme's alpha to

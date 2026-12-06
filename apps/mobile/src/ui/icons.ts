@@ -129,6 +129,8 @@ export const androidIcons = {
   heart: "favorite",
   star: "star",
   bolt: "bolt",
+  "bolt.fill": "bolt",
+  "arrow.counterclockwise": "replay",
   shield: "shield",
   creditcard: "credit_card",
 } as const satisfies Record<
