@@ -214,8 +214,9 @@ export default function Home() {
   const contextParts = composerContextParts({
     project: project?.name,
     reachable,
-    // The machine is always named: a menu with a choice of machines, the lone computer otherwise.
+    // The machine is named only when there is a choice: one machine needs no capsule.
     machine: shortMachineName(target.chosen?.name ?? view.machines[0]?.name) || null,
+    machines: view.machines.length,
     canWorktree,
     worktree: draft.worktree,
     branch: canWorktree ? draft.baseBranch : "",

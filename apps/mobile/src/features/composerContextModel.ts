@@ -3,7 +3,7 @@
 // without a device (tests/composer-context.test.mjs).
 //
 //   project    always (or the way to choose one / connect)
-//   machine    always once there is a project and a computer to name
+//   machine    with two or more machines to choose from; one machine needs no choice
 //   workspace  for a git project: "This checkout" or "New worktree", with the
 //              base branch when a worktree starts from one that isn't current
 
@@ -19,6 +19,7 @@ export function composerContextParts({
   project,
   reachable,
   machine,
+  machines,
   canWorktree,
   worktree,
   branch,
@@ -29,6 +30,8 @@ export function composerContextParts({
   reachable: boolean;
   /** The name of the machine the thread runs on, when known. */
   machine?: string | null;
+  /** How many machines the phone knows; the machine part shows from two. */
+  machines: number;
   /** The project can take a worktree (a git project). */
   canWorktree: boolean;
   worktree: boolean;
@@ -45,7 +48,7 @@ export function composerContextParts({
     },
   ];
   if (!reachable || !project) return parts;
-  if (machine) parts.push({ kind: "machine", text: machine });
+  if (machine && machines >= 2) parts.push({ kind: "machine", text: machine });
   if (canWorktree)
     parts.push({
       kind: "workspace",
