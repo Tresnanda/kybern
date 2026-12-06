@@ -551,42 +551,47 @@ and `favoriteModelsModel.ts`.
 
 ### Home (`app/index.tsx`, `HomeDashboard.tsx`, `homeModel.ts`)
 
-After Synara's Inbox, in the September content language. Nothing animates in:
-Home opens many times a day. Flat and opaque on both platforms; only the header
-and the composer are glass.
+An overview, then what to pick up, in Kybern's September identity: the mark,
+the 40 pt display greeting, flat rows. Nothing animates in: Home opens many
+times a day. The status strip is the one card on the page; the header and the
+composer are glass.
 
 ```
-(≡)          ( ▦ Personal ⌄ )        (☑ 📄 ⚙)     floating glass header
-Personal                                            largeTitle (40): the space, else "Kybern"
-Good evening. Sunday, 6 December. 2 threads need you.
-[〰 Activity       ] [✋ Needs you 2     ]           2 × 2 `card` tiles, radius lg, 84 pt
-[◌ In progress 1  ] [✓ Ready for review 3]
-Today
-5 threads were active today, 2 of them new. Most of it went into 📁 kybern.
-✳ Claude Code ran 4 of them. 1 thread stopped on an error. You finished 3 tasks today, 2 to go.
-Pick up a thread                          View all  the inbox's first two rows
-Tasks 2                                    See all  `TaskRow`, three at most
-Projects 6                                 See all  52 pt rows, four at most
+(≡)          ( ▦ Personal ⌄ )        (☑ 📄 ⚙)     floating header; the space pill only with 2+ spaces
+◗                                                   the Kybern mark, 30 pt
+Good evening                                        largeTitle (40), the time of day
+Sunday, 6 December · 2 threads need you             footnote, secondary: the date and one count
+┌─────────────┬─────────────┬─────────────┬─────────────┐
+│ 2           │ 1           │ 0           │ 4           │  33 pt light tabular numerals
+│ • Needs you │ • Running   │ • To review │ • Activity  │  13 pt labels with status dots
+└─────────────┴─────────────┴─────────────┴─────────────┘  GlassSurface (opaque on Android), radius lg
+Pick up a thread                          View all  the inbox's first three rows
+Projects                                   See all
+[📁 kybern     ] [📁 site      ] [📁 docs …      →      148 pt `card` blocks, scroll sideways
+ • 2 running     • Idle          • 1 needs you
 ( composer card with the context capsules )        pinned at the bottom
 ```
 
-- Greeting: the time of day, the date through `Intl.DateTimeFormat`, and one
-  count: threads that need you, else tasks to do, else nothing.
-- Tiles count the space's live top-level threads by `homeBucket` (from the
+- Caption: the date through `Intl.DateTimeFormat` and one count: threads that
+  need you, else tasks to do, else the date alone.
+- Status strip: the space's live top-level threads by `homeBucket` (from the
   inbox's row status): **Needs you** a request, a question or a failed turn;
-  **In progress** an agent at work; **Ready for review** a finished turn not yet
-  opened. Each opens Threads narrowed to that bucket (`/library?show=needs`, a
-  "Needs you only ⓧ" chip clears it); on the wide layout, whose sidebar is the
-  inbox, it opens the bucket's most urgent thread. **Activity** opens Activity
-  and has no count.
-- Today: whole sentences (`plural`) with bold numbers, the project and the agent
-  inline with their marks, failures in red. Only what the phone has: threads'
-  `updated_at`/`created_at`, their projects and agents, failed last turns, task
-  runs' start and end, tasks' `status_changed_at`. Prompts and tokens aren't on
-  the phone, so it never mentions them; a quiet day drops the section. No "Full
-  recap": there is nowhere to go yet.
+  **Running** an agent at work; **To review** a finished turn not yet opened.
+  **Activity** counts agents, processes and monitors at work in those threads.
+  Dots: urgent, run, done (`taskColors`), secondary for Activity. A zero stays in
+  place in `muted` with a faint dot. Each column opens Threads narrowed to it
+  (`/library?show=needs`, a "Needs you only ⓧ" chip clears it); on the wide
+  layout, whose sidebar is the inbox, it opens that column's most urgent
+  thread. Activity opens Activity. Spoken: "3 threads need you".
+- Project cards: the folder (or a group's stack), the name and one state line,
+  most urgent first ("1 needs you", "2 running", "3 to review", "Idle"). A tap
+  makes it the composer's project and focuses the composer; the composer's
+  project has a 1 pt ink edge. Long-press, or the screen reader's "Open project"
+  action, opens the project page.
+- No task list: Tasks is one tap away in the header, and the caption names the
+  count of tasks to do when no thread needs you.
 - Never paired: the September welcome and Connect your computer. Offline or
-  reconnecting: the greeting line says so (with Check connection), and the rest
+  reconnecting: the caption says so (with Check connection), and the rest
   shows the phone's copies.
 
 ### Composer context line (`src/features/ComposerContext.tsx`)

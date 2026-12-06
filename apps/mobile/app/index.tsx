@@ -17,9 +17,9 @@ import { ComposerContextLine } from "../src/features/ComposerContext";
 import { composerContextParts } from "../src/features/composerContextModel";
 import { ThreadListRow, type ThreadRowContext } from "../src/features/ThreadRows";
 import { inboxOrder } from "../src/features/inboxModel";
-import { dateSentence, greeting, greetingCount, homeBucket, homeCounts, homeTasks, tasksToDo, todayRecap, type HomeBucket } from "../src/features/homeModel";
-import { HomeProjectRows, HomeTiles, TodayRecap, type HomeProject } from "../src/features/HomeDashboard";
-import { TaskRow, useMinuteClock } from "../src/features/TaskRow";
+import { activityCount, greeting, homeBucket, homeCaption, homeCounts, tasksToDo, type HomeCounts, type StripKey } from "../src/features/homeModel";
+import { HomeProjectCards, HomeStatusStrip, type HomeProject } from "../src/features/HomeDashboard";
+import { useMinuteClock } from "../src/features/TaskRow";
 import { useTasks } from "../src/state/tasks";
 import { SectionHeader } from "../src/ui/List";
 import { attentionSignals, useListState } from "../src/state/listState";
@@ -27,7 +27,7 @@ import type { AttentionSignals } from "../../../packages/kybern-client/src/threa
 import { SpaceTitle } from "../src/features/Spaces";
 import { setDraft, useDraft } from "../src/state/draft";
 import { plural } from "../src/state/format";
-import { isFreeChatProject, providerDisplayName, type Project, type Thread, type UserMessage } from "../src/state/protocol";
+import { isFreeChatProject, type Project, type Thread, type UserMessage } from "../src/state/protocol";
 import { activeEnvironment, ensureThread, refresh, rpc, startNewChat, supportsOptimisticCreate, useApp, useMachineView, usePrimaryPhase } from "../src/state/runtime";
 import { homeReach } from "../src/state/homeReach";
 import { useLists } from "../src/state/useLists";
@@ -36,7 +36,7 @@ import { useProviders } from "../src/state/machineProviders";
 import { queueNewChat } from "../src/state/outbox";
 import { newThreadId } from "../src/state/ids";
 import { groupCreateFields, supportsWorktree } from "../src/state/groups";
-import { loadSpacesThroughNetwork, useCurrentSpace, useSpaceProjects } from "../src/state/spaces";
+import { loadSpacesThroughNetwork, useSpaceProjects } from "../src/state/spaces";
 import { isGroupProject } from "../../../packages/kybern-client/src/groups";
 import { optimisticThread } from "../../../packages/kybern-client/src/newChat";
 import { isSubagentThread } from "../../../packages/kybern-client/src/subagents";
@@ -52,8 +52,8 @@ import { UserMessageBubble } from "../src/features/UserMessageBubble";
 
 /**
  * The active space's live top-level threads, newest first: no subagents,
- * delegated children or archived ones. Home's tiles, recap and "Pick up a
- * thread" all count from these.
+ * delegated children or archived ones. Home's status strip, project cards and
+ * "Pick up a thread" all count from these.
  */
 function spaceThreads(threads: readonly Thread[], projects: readonly Project[]) {
   const ids = new Set(projects.map((p) => p.id));
@@ -70,31 +70,22 @@ function spaceThreads(threads: readonly Thread[], projects: readonly Project[]) 
 }
 
 /**
- * The threads Home offers to pick up: the first two in the inbox's order
+ * The threads Home offers to pick up: the first three in the inbox's order
  * (pinned, running, needs you, recent; `inboxOrder`).
  */
 function recentThreads(live: readonly Thread[], signals: AttentionSignals, isWorking: (t: Thread) => boolean) {
-  return inboxOrder(live, signals, isWorking).slice(0, 2);
+  return inboxOrder(live, signals, isWorking).slice(0, 3);
 }
 
-/** Projects Home lists before "See all". */
-const HOME_PROJECTS = 4;
+/** Project cards on Home's row before "See all". */
+const HOME_PROJECTS = 8;
 
-/** Home's title with a single space: the mark and the wordmark, as in September. */
-function Wordmark() {
-  return (
-    <View accessibilityRole="header" accessibilityLabel="Kybern" style={[styles.line, { gap: 9, minHeight: 44 }]}>
-      <Brand size={21} />
-      <T variant="heading" numberOfLines={1} style={{ fontSize: 19, flexShrink: 1 }}>
-        kybern
-      </T>
-    </View>
-  );
-}
+/** Home's side padding: the September page edge. */
+const PAGE_EDGE = 24;
 
 /**
- * Home's header, floating glass chrome. Phone: a Threads circle, the title
- * (the space picker with two or more spaces, else the wordmark), and Tasks · Notes · Settings
+ * Home's header, floating glass chrome. Phone: a Threads circle, the space
+ * picker (with two or more spaces; the Kybern mark heads the page itself), and Tasks · Notes · Settings
  * on one glass capsule. Wide layout: the sidebar carries all that, so only a
  * way back to it when it is collapsed.
  */
@@ -115,7 +106,7 @@ function HomeHeader({ scrollY, onHeight }: { scrollY: SharedValue<number>; onHei
       scrollY={scrollY}
       onHeight={onHeight}
       left={<GlassCircleButton name="sidebar.left" label="Open threads" onPress={() => router.push("/library")} />}
-      center={<SpaceTitle fallback={<Wordmark />} />}
+      center={<SpaceTitle fallback={null} />}
       right={
         <GlassButtonGroup
           items={[
@@ -206,41 +197,36 @@ export default function Home() {
     return allTasks.filter((t) => t.scope === "global" || (!!t.project_id && ids.has(t.project_id)));
   }, [allTasks, spaceProjects]);
   const counts = useMemo(() => homeCounts(live, signals, isWorking), [live, signals, isWorking]);
-  const recap = useMemo(
-    () =>
-      todayRecap({
-        threads: live,
-        tasks: spaceTasks,
-        signals,
-        isWorking,
-        projectName: (id) => lists.projects.find((p) => p.id === id)?.name,
-        agentName: (kind) => providerDisplayName(kind) ?? kind,
-        now: new Date(now),
-      }),
-    [live, spaceTasks, signals, isWorking, lists.projects, now],
-  );
-  const shortTasks = useMemo(() => homeTasks(spaceTasks, new Date(now)), [spaceTasks, now]);
-  const projectRows = useMemo<HomeProject[]>(() => {
-    const latest = new Map<string, { count: number; at: string }>();
+  const working = useMemo(() => activityCount(lists.activity, new Set(live.map((t) => t.id))), [lists.activity, live]);
+  const projectCards = useMemo<HomeProject[]>(() => {
+    const byProject = new Map<string, { counts: HomeCounts; at: string }>();
     for (const t of live) {
-      const seen = latest.get(t.project_id);
-      latest.set(t.project_id, { count: (seen?.count ?? 0) + 1, at: seen && seen.at > t.updated_at ? seen.at : t.updated_at });
+      const seen = byProject.get(t.project_id) ?? { counts: { running: 0, needs: 0, review: 0 }, at: "" };
+      const bucket = homeBucket(t, signals, isWorking(t));
+      if (bucket) seen.counts[bucket]++;
+      if (t.updated_at > seen.at) seen.at = t.updated_at;
+      byProject.set(t.project_id, seen);
     }
     return spaceProjects
       .filter((p) => !isFreeChatProject(p.id))
-      .map((p) => ({ id: p.id, name: p.name, group: isGroupProject(p), threads: latest.get(p.id)?.count ?? 0, lastAt: latest.get(p.id)?.at ?? null }))
-      .sort((a, b) => (b.lastAt ?? "").localeCompare(a.lastAt ?? "") || a.name.localeCompare(b.name));
-  }, [live, spaceProjects]);
-  const space = useCurrentSpace();
-  const openTile = (key: HomeBucket | "activity") => {
+      .map((p) => ({ id: p.id, name: p.name, group: isGroupProject(p), counts: byProject.get(p.id)?.counts ?? { running: 0, needs: 0, review: 0 }, at: byProject.get(p.id)?.at ?? "" }))
+      .sort((a, b) => b.at.localeCompare(a.at) || a.name.localeCompare(b.name));
+  }, [live, spaceProjects, signals, isWorking]);
+  const openColumn = (key: StripKey) => {
     if (key === "activity") return router.push("/activity");
-    // The wide layout's sidebar is the inbox; there a tile opens its most urgent thread.
+    // The wide layout's sidebar is the inbox; there a column opens its most urgent thread.
     if (regular) {
       const first = inboxOrder(live, signals, isWorking).find((t) => homeBucket(t, signals, isWorking(t)) === key);
       if (first) router.navigate({ pathname: "/thread/[id]", params: { id: first.id } });
       return;
     }
     router.push({ pathname: "/library", params: { show: key } });
+  };
+  // A project card makes its project the composer's and puts the caret there.
+  const [focusKey, setFocusKey] = useState(0);
+  const pickProject = (id: string) => {
+    if (id !== draft.projectId) setDraft({ projectId: id, baseBranch: "" });
+    setFocusKey((k) => k + 1);
   };
   // The threads Home offers to pick up load ahead of a tap (#248).
   useEffect(() => {
@@ -410,7 +396,7 @@ export default function Home() {
           // The outgoing bubble sits where the thread's transcript puts its
           // first message, so the flight lands on the rect the thread screen
           // then draws, with no step at the switch.
-          paddingHorizontal: outgoing ? TRANSCRIPT_INSET.horizontal : 24,
+          paddingHorizontal: outgoing ? TRANSCRIPT_INSET.horizontal : PAGE_EDGE,
           paddingTop: headerHeight + (outgoing ? TRANSCRIPT_INSET.top : 12),
           paddingBottom: 28,
           width: "100%",
@@ -441,13 +427,16 @@ export default function Home() {
           </View>
         ) : (
           <View>
-            {/* The title and the greeting: Synara's "Inbox" line in September type. */}
-            <T variant="largeTitle" accessibilityRole="header" numberOfLines={1}>
-              {space?.name ?? "Kybern"}
+            {/* The mark, a light display greeting and one caption line (September). */}
+            <View accessible={false} style={{ marginBottom: 18 }}>
+              <Brand size={30} />
+            </View>
+            <T variant="largeTitle" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+              {greeting(new Date(now))}
             </T>
-            <T tone="secondary" style={{ marginTop: 4 }}>
+            <T variant="footnote" tone="secondary" style={{ marginTop: 6 }}>
               {reachable
-                ? [greeting(new Date(now)), dateSentence(new Date(now)), greetingCount(counts, tasksToDo(spaceTasks))].filter(Boolean).join(" ")
+                ? homeCaption(new Date(now), counts, tasksToDo(spaceTasks))
                 : reconnecting
                   ? `Reconnecting to ${activeEnvironment()?.name ?? "your computer"}…`
                   : `${activeEnvironment()?.name ?? "Your computer"} is offline. Your threads are safe; Kybern reconnects when it's back.`}
@@ -459,15 +448,9 @@ export default function Home() {
                 </Button>
               </View>
             ) : null}
-            <View style={{ marginTop: 20 }}>
-              <HomeTiles counts={counts} onOpen={openTile} />
+            <View style={{ marginTop: 24 }}>
+              <HomeStatusStrip counts={counts} activity={working} onOpen={openColumn} />
             </View>
-            {recap.runs.length ? (
-              <>
-                <SectionHeader title="Today" />
-                <TodayRecap recap={recap} />
-              </>
-            ) : null}
             <SectionHeader
               title="Pick up a thread"
               action={recent.length ? { title: "View all", label: "View all threads", onPress: () => router.push("/library") } : undefined}
@@ -509,42 +492,17 @@ export default function Home() {
                 ))}
               </View>
             )}
-            {shortTasks.length ? (
-              <>
-                <SectionHeader
-                  title="Tasks"
-                  count={tasksToDo(spaceTasks) || undefined}
-                  action={{ title: "See all", label: "See all tasks", onPress: () => router.push("/todo") }}
-                />
-                {/* Task rows draw their status glyph on the page edge, as on Tasks. */}
-                <View>
-                  {shortTasks.map((task) => (
-                    <TaskRow
-                      key={task.id}
-                      task={task}
-                      now={now}
-                      showProject
-                      projectName={lists.projects.find((p) => p.id === task.project_id)?.name}
-                      swipeable={false}
-                    />
-                  ))}
-                </View>
-              </>
-            ) : null}
-            {projectRows.length ? (
+            {projectCards.length ? (
               <>
                 <SectionHeader
                   title="Projects"
-                  count={projectRows.length}
-                  action={
-                    projectRows.length > HOME_PROJECTS
-                      ? { title: "See all", label: "See all projects", onPress: () => router.push("/projects") }
-                      : undefined
-                  }
+                  action={{ title: "See all", label: "See all projects", onPress: () => router.push("/projects") }}
                 />
-                <HomeProjectRows
-                  projects={projectRows.slice(0, HOME_PROJECTS)}
-                  now={now}
+                <HomeProjectCards
+                  projects={projectCards.slice(0, HOME_PROJECTS)}
+                  selectedId={project?.id}
+                  edge={PAGE_EDGE}
+                  onPick={pickProject}
                   onOpen={(id) => router.push({ pathname: "/project", params: { id } })}
                 />
               </>
@@ -566,6 +524,7 @@ export default function Home() {
         disabled={!reachable || !project}
         prompt={prompt}
         onPromptConsumed={() => setPrompt("")}
+        focusKey={focusKey}
       />
       </View>
       <ComposerBottomSpace />

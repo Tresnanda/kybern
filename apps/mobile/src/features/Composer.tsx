@@ -172,6 +172,7 @@ export const Composer = memo(function Composer({
   onPromptConsumed,
   placeholder: placeholderOverride,
   context,
+  focusKey,
 }: {
   thread?: Thread | null;
   onSend: (message: UserMessage) => Promise<SendReceipt | void>;
@@ -186,6 +187,8 @@ export const Composer = memo(function Composer({
   placeholder?: string;
   /** One quiet line above the input: where a new thread runs (Home's `ComposerContextLine`). */
   context?: ReactNode;
+  /** Focuses the input each time it changes (Home's project cards). */
+  focusKey?: number;
 }) {
   const { colors } = useTheme();
   const type = useType();
@@ -403,6 +406,9 @@ export const Composer = memo(function Composer({
       input.current?.focus();
     }
   }, [prompt]);
+  useEffect(() => {
+    if (focusKey) input.current?.focus();
+  }, [focusKey]);
   const lastPromptAttachments = useRef<ContentPart[] | undefined>(undefined);
   useEffect(() => {
     if (promptAttachments?.length && promptAttachments !== lastPromptAttachments.current) {
