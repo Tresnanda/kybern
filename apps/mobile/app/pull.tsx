@@ -45,6 +45,10 @@ export default function PullRequestScreen() {
   const reviews = usePrPage(projectId, number, "reviews", pr.revision, head, repo);
   const inline = usePrPage(projectId, number, "review_comments", pr.revision, head, repo);
   const [refreshing, setRefreshing] = useState(false);
+  const refresh = () => {
+    setRefreshing(true);
+    pr.reload();
+  };
 
   const entries = useMemo(() => {
     const tagged = [
@@ -112,16 +116,8 @@ export default function PullRequestScreen() {
     >
       <ChromePage
         contentStyle={{ paddingBottom: insets.bottom + (selected ? 120 : 40) }}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing && pr.loading}
-            onRefresh={() => {
-              setRefreshing(true);
-              pr.reload();
-            }}
-            tintColor={colors.ink}
-          />
-        }
+        pull={{ refreshing: refreshing && pr.loading, onRefresh: refresh, label: "Refreshing pull request" }}
+        refreshControl={<RefreshControl refreshing={refreshing && pr.loading} onRefresh={refresh} tintColor={colors.ink} />}
       >
         {!detail ? (
           pr.error ? (

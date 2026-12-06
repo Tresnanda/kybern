@@ -343,11 +343,14 @@ export function ChromePage({
   children,
   scroll = true,
   refreshControl,
+  pull,
   scrollRef,
   contentStyle,
 }: PropsWithChildren<{
   scroll?: boolean;
+  /** iOS's native refresh control. Android ignores it; pass `pull` for the app's own. */
   refreshControl?: ReactElement<any>;
+  pull?: { refreshing: boolean; onRefresh: () => void; label: string };
   scrollRef?: Ref<ScrollView>;
   contentStyle?: StyleProp<ViewStyle>;
 }>) {
@@ -368,12 +371,12 @@ export function ChromePage({
         {children}
       </View>
     );
-  return (
+  const page = (
     <Animated.ScrollView
       ref={scrollRef as Ref<Animated.ScrollView>}
       {...chrome.scrollProps}
       refreshControl={
-        isValidElement<RefreshControlProps>(refreshControl)
+        Platform.OS === "ios" && isValidElement<RefreshControlProps>(refreshControl)
           ? cloneElement(refreshControl, { progressViewOffset: chrome.refreshOffset })
           : undefined
       }
@@ -385,6 +388,12 @@ export function ChromePage({
       <PageTitle />
       {children}
     </Animated.ScrollView>
+  );
+  if (!pull || Platform.OS !== "android") return page;
+  return (
+    <PullRefresh offset={chrome.scrollY} refreshing={pull.refreshing} onRefresh={pull.onRefresh} label={pull.label}>
+      {page}
+    </PullRefresh>
   );
 }
 
@@ -429,7 +438,7 @@ export function ChromeList<T>({
       {...chrome.scrollProps}
       contentContainerStyle={[contentContainerStyle, { paddingTop: chrome.contentTop }]}
       refreshControl={
-        isValidElement<RefreshControlProps>(refreshControl)
+        Platform.OS === "ios" && isValidElement<RefreshControlProps>(refreshControl)
           ? cloneElement(refreshControl, { progressViewOffset: chrome.refreshOffset })
           : undefined
       }
