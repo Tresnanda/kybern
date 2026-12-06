@@ -3,10 +3,8 @@ import { prefetchThreads, threadHasActivity } from "../src/state/runtime";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
-import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import Animated, {
-  FadeIn,
-  ReduceMotion,
   useAnimatedScrollHandler,
   useSharedValue,
   type SharedValue,
@@ -19,12 +17,17 @@ import { ComposerContextLine } from "../src/features/ComposerContext";
 import { composerContextParts } from "../src/features/composerContextModel";
 import { ThreadListRow, type ThreadRowContext } from "../src/features/ThreadRows";
 import { inboxOrder } from "../src/features/inboxModel";
+import { dateSentence, greeting, greetingCount, homeBucket, homeCounts, homeTasks, tasksToDo, todayRecap, type HomeBucket } from "../src/features/homeModel";
+import { HomeProjectRows, HomeTiles, TodayRecap, type HomeProject } from "../src/features/HomeDashboard";
+import { TaskRow, useMinuteClock } from "../src/features/TaskRow";
+import { useTasks } from "../src/state/tasks";
+import { SectionHeader } from "../src/ui/List";
 import { attentionSignals, useListState } from "../src/state/listState";
 import type { AttentionSignals } from "../../../packages/kybern-client/src/threadAttention";
 import { SpaceTitle } from "../src/features/Spaces";
 import { setDraft, useDraft } from "../src/state/draft";
 import { plural } from "../src/state/format";
-import { isFreeChatProject, type Project, type Thread, type UserMessage } from "../src/state/protocol";
+import { isFreeChatProject, providerDisplayName, type Project, type Thread, type UserMessage } from "../src/state/protocol";
 import { activeEnvironment, ensureThread, refresh, rpc, startNewChat, supportsOptimisticCreate, useApp, useMachineView, usePrimaryPhase } from "../src/state/runtime";
 import { homeReach } from "../src/state/homeReach";
 import { useLists } from "../src/state/useLists";
@@ -33,7 +36,7 @@ import { useProviders } from "../src/state/machineProviders";
 import { queueNewChat } from "../src/state/outbox";
 import { newThreadId } from "../src/state/ids";
 import { groupCreateFields, supportsWorktree } from "../src/state/groups";
-import { loadSpacesThroughNetwork, useSpaceProjects } from "../src/state/spaces";
+import { loadSpacesThroughNetwork, useCurrentSpace, useSpaceProjects } from "../src/state/spaces";
 import { isGroupProject } from "../../../packages/kybern-client/src/groups";
 import { optimisticThread } from "../../../packages/kybern-client/src/newChat";
 import { isSubagentThread } from "../../../packages/kybern-client/src/subagents";
@@ -48,12 +51,13 @@ import { DRAFT_SEND_THREAD, outgoingBlock } from "../src/state/sendTransition";
 import { UserMessageBubble } from "../src/features/UserMessageBubble";
 
 /**
- * The threads Home offers to pick up: the first two top-level threads of the active space in the inbox's order
- * (pinned, running, needs you, recent; `inboxOrder`), without subagents, delegated children or archived ones.
+ * The active space's live top-level threads, newest first: no subagents,
+ * delegated children or archived ones. Home's tiles, recap and "Pick up a
+ * thread" all count from these.
  */
-function recentThreads(threads: readonly Thread[], projects: readonly Project[], signals: AttentionSignals, isWorking: (t: Thread) => boolean) {
+function spaceThreads(threads: readonly Thread[], projects: readonly Project[]) {
   const ids = new Set(projects.map((p) => p.id));
-  const live = threads
+  return threads
     .filter(
       (t) =>
         ids.has(t.project_id) &&
@@ -63,8 +67,18 @@ function recentThreads(threads: readonly Thread[], projects: readonly Project[],
         t.status !== "archived",
     )
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+}
+
+/**
+ * The threads Home offers to pick up: the first two in the inbox's order
+ * (pinned, running, needs you, recent; `inboxOrder`).
+ */
+function recentThreads(live: readonly Thread[], signals: AttentionSignals, isWorking: (t: Thread) => boolean) {
   return inboxOrder(live, signals, isWorking).slice(0, 2);
 }
+
+/** Projects Home lists before "See all". */
+const HOME_PROJECTS = 4;
 
 /** Home's title with a single space: the mark and the wordmark, as in September. */
 function Wordmark() {
@@ -131,9 +145,6 @@ export default function Home() {
     scrollY.set(event.contentOffset.y);
   });
   const keyboardOffset = useComposerKeyboardOffset();
-  // While typing, the hero keeps only its question: the column is short, and a
-  // clipped greeting ("buildi…" cut mid-word) reads as broken.
-  const typing = useKeyboardState((state) => state.isVisible);
   const sendMotion = useSendTransition();
   const [focused, setFocused] = useState(true);
   useFocusEffect(
@@ -183,17 +194,58 @@ export default function Home() {
   // The agents follow the machine: another machine's come from that machine.
   const providers = useProviders(chosenMachine ? { machineId: chosenMachine.machineId, reachable: target.reachable } : undefined);
   const listState = useListState();
-  const recent = useMemo(
-    () => recentThreads(keepRestoredPlaces(lists.threads), spaceProjects, attentionSignals(listState), (t) => threadHasActivity(t, lists.activity)),
-    [lists.threads, lists.activity, spaceProjects, listState],
+  const isWorking = useCallback((t: Thread) => threadHasActivity(t, lists.activity), [lists.activity]);
+  const live = useMemo(() => spaceThreads(keepRestoredPlaces(lists.threads), spaceProjects), [lists.threads, spaceProjects]);
+  const signals = useMemo(() => attentionSignals(listState), [listState]);
+  const recent = useMemo(() => recentThreads(live, signals, isWorking), [live, signals, isWorking]);
+  // The dashboard (`homeModel.ts`): every number counted from the space's threads and tasks.
+  const now = useMinuteClock();
+  const { tasks: allTasks } = useTasks();
+  const spaceTasks = useMemo(() => {
+    const ids = new Set(spaceProjects.map((p) => p.id));
+    return allTasks.filter((t) => t.scope === "global" || (!!t.project_id && ids.has(t.project_id)));
+  }, [allTasks, spaceProjects]);
+  const counts = useMemo(() => homeCounts(live, signals, isWorking), [live, signals, isWorking]);
+  const recap = useMemo(
+    () =>
+      todayRecap({
+        threads: live,
+        tasks: spaceTasks,
+        signals,
+        isWorking,
+        projectName: (id) => lists.projects.find((p) => p.id === id)?.name,
+        agentName: (kind) => providerDisplayName(kind) ?? kind,
+        now: new Date(now),
+      }),
+    [live, spaceTasks, signals, isWorking, lists.projects, now],
   );
+  const shortTasks = useMemo(() => homeTasks(spaceTasks, new Date(now)), [spaceTasks, now]);
+  const projectRows = useMemo<HomeProject[]>(() => {
+    const latest = new Map<string, { count: number; at: string }>();
+    for (const t of live) {
+      const seen = latest.get(t.project_id);
+      latest.set(t.project_id, { count: (seen?.count ?? 0) + 1, at: seen && seen.at > t.updated_at ? seen.at : t.updated_at });
+    }
+    return spaceProjects
+      .filter((p) => !isFreeChatProject(p.id))
+      .map((p) => ({ id: p.id, name: p.name, group: isGroupProject(p), threads: latest.get(p.id)?.count ?? 0, lastAt: latest.get(p.id)?.at ?? null }))
+      .sort((a, b) => (b.lastAt ?? "").localeCompare(a.lastAt ?? "") || a.name.localeCompare(b.name));
+  }, [live, spaceProjects]);
+  const space = useCurrentSpace();
+  const openTile = (key: HomeBucket | "activity") => {
+    if (key === "activity") return router.push("/activity");
+    // The wide layout's sidebar is the inbox; there a tile opens its most urgent thread.
+    if (regular) {
+      const first = inboxOrder(live, signals, isWorking).find((t) => homeBucket(t, signals, isWorking(t)) === key);
+      if (first) router.navigate({ pathname: "/thread/[id]", params: { id: first.id } });
+      return;
+    }
+    router.push({ pathname: "/library", params: { show: key } });
+  };
   // The threads Home offers to pick up load ahead of a tap (#248).
   useEffect(() => {
     if (focused) prefetchThreads(recent);
   }, [recent, focused]);
-  // With threads to pick up, they replace the suggestions under the greeting,
-  // which tightens so the heading and its rows show above the dock at rest.
-  const pickUp = reachable && recent.length > 0;
   const active = lists.threads.filter((t) =>
     threadHasActivity(t, lists.activity),
   ).length;
@@ -358,9 +410,9 @@ export default function Home() {
           // The outgoing bubble sits where the thread's transcript puts its
           // first message, so the flight lands on the rect the thread screen
           // then draws, with no step at the switch.
-          paddingHorizontal: outgoing ? TRANSCRIPT_INSET.horizontal : 28,
-          paddingTop: headerHeight + (outgoing ? TRANSCRIPT_INSET.top : 24),
-          paddingBottom: 20,
+          paddingHorizontal: outgoing ? TRANSCRIPT_INSET.horizontal : 24,
+          paddingTop: headerHeight + (outgoing ? TRANSCRIPT_INSET.top : 12),
+          paddingBottom: 28,
           width: "100%",
           maxWidth: 760,
           alignSelf: "center",
@@ -371,106 +423,133 @@ export default function Home() {
             block={outgoingBlock(outgoing)}
             threadId={outgoing.threadId}
           />
+        ) : !app.activeId ? (
+          // Never paired: the welcome, and the one way forward.
+          <View style={{ flex: 1, justifyContent: "center", paddingBottom: 16 }}>
+            <View style={{ marginBottom: 24 }}>
+              <Brand size={52} />
+            </View>
+            <T variant="display">What are we{`\n`}building?</T>
+            <T tone="secondary" style={{ marginTop: 18, maxWidth: 300 }}>
+              Work with your coding agents from anywhere.
+            </T>
+            <View style={{ marginTop: 30, alignSelf: "flex-start" }}>
+              <Button onPress={() => router.push("/connect")} icon="arrow.right">
+                Connect your computer
+              </Button>
+            </View>
+          </View>
         ) : (
-          <Animated.View
-            entering={FadeIn.duration(280).reduceMotion(ReduceMotion.System)}
-            style={{ flex: 1, justifyContent: "center", paddingBottom: pickUp ? 4 : 16 }}
-          >
-            {!typing && (
-              <View style={{ marginBottom: pickUp ? 16 : 24 }}>
-                <Brand size={pickUp ? 44 : 52} />
+          <View>
+            {/* The title and the greeting: Synara's "Inbox" line in September type. */}
+            <T variant="largeTitle" accessibilityRole="header" numberOfLines={1}>
+              {space?.name ?? "Kybern"}
+            </T>
+            <T tone="secondary" style={{ marginTop: 4 }}>
+              {reachable
+                ? [greeting(new Date(now)), dateSentence(new Date(now)), greetingCount(counts, tasksToDo(spaceTasks))].filter(Boolean).join(" ")
+                : reconnecting
+                  ? `Reconnecting to ${activeEnvironment()?.name ?? "your computer"}…`
+                  : `${activeEnvironment()?.name ?? "Your computer"} is offline. Your threads are safe; Kybern reconnects when it's back.`}
+            </T>
+            {!reachable && !reconnecting ? (
+              <View style={{ marginTop: 16, alignSelf: "flex-start" }}>
+                <Button size="medium" onPress={() => router.push("/settings")} icon="arrow.right">
+                  Check connection
+                </Button>
+              </View>
+            ) : null}
+            <View style={{ marginTop: 20 }}>
+              <HomeTiles counts={counts} onOpen={openTile} />
+            </View>
+            {recap.runs.length ? (
+              <>
+                <SectionHeader title="Today" />
+                <TodayRecap recap={recap} />
+              </>
+            ) : null}
+            <SectionHeader
+              title="Pick up a thread"
+              action={recent.length ? { title: "View all", label: "View all threads", onPress: () => router.push("/library") } : undefined}
+            />
+            {recent.length ? (
+              // The inbox's rows, their mark on the page edge.
+              <View style={{ marginHorizontal: -12 }}>
+                {recent.map((t) => (
+                  <ThreadListRow key={t.id} row={{ thread: t, depth: 0, childCount: 0, open: false, child: false }} ctx={rowContext} />
+                ))}
+              </View>
+            ) : (
+              // No threads yet: a few ways to start, each filling the composer.
+              <View style={{ alignItems: "flex-start", gap: 2 }}>
+                {(
+                  [
+                    { icon: "hammer", title: "Build something new", prompt: "Help me build " },
+                    { icon: "viewfinder", title: "Explore this project", prompt: "Explore this project and explain how it is organized." },
+                    {
+                      icon: "arrow.triangle.branch",
+                      title: "Review recent changes",
+                      prompt: "Review the recent changes in this project. Look for bugs and improvements.",
+                    },
+                  ] as const
+                ).map((item) => (
+                  <Tap
+                    key={item.title}
+                    label={item.title}
+                    disabled={!reachable}
+                    onPress={() => setPrompt(item.prompt)}
+                    style={[styles.line, { paddingVertical: 4, gap: 13 }]}
+                  >
+                    <Icon name={item.icon} size={18} color={colors.secondary} />
+                    <T variant="label" tone="secondary">
+                      {item.title}
+                    </T>
+                    <Icon name="arrow.up.left" size={11} color={colors.muted} />
+                  </Tap>
+                ))}
               </View>
             )}
-            <T variant="display">What are we{`\n`}building?</T>
-            {!typing && (
+            {shortTasks.length ? (
               <>
-              <T tone="secondary" style={{ marginTop: pickUp ? 12 : 18, maxWidth: 300 }}>
-                {reachable
-                  ? "Choose a project and start a conversation."
-                  : reconnecting
-                    ? `Reconnecting to ${activeEnvironment()?.name ?? "your computer"}…`
-                    : app.activeId
-                    ? `${activeEnvironment()?.name ?? "Your computer"} is offline. Your threads are safe; Kybern reconnects when it's back.`
-                    : "Work with your coding agents from anywhere."}
-              </T>
-              {reconnecting ? null : !reachable ? (
-                <View style={{ marginTop: 30, alignSelf: "flex-start" }}>
-                  <Button
-                    onPress={() =>
-                      app.activeId
-                        ? router.push("/settings")
-                        : router.push("/connect")
-                    }
-                    icon="arrow.right"
-                  >
-                    {app.activeId ? "Check connection" : "Connect your computer"}
-                  </Button>
-                </View>
-              ) : pickUp ? (
-                // Threads to pick up take the suggestions' place, so the heading
-                // always arrives with its rows above the dock at rest.
-                <View style={{ marginTop: 28, gap: 4 }}>
-                  <View style={styles.spread}>
-                    <T variant="sectionHeader" tone="secondary" accessibilityRole="header">
-                      Pick up a thread
-                    </T>
-                    <Tap
-                      label="View all threads"
-                      onPress={() => router.push("/library")}
-                    >
-                      <T variant="caption" tone="secondary">
-                        View all
-                      </T>
-                    </Tap>
-                  </View>
-                  {/* The inbox's rows, their mark on the greeting's edge. */}
-                  <View style={{ marginHorizontal: -12 }}>
-                    {recent.map((t) => (
-                      <ThreadListRow key={t.id} row={{ thread: t, depth: 0, childCount: 0, open: false, child: false }} ctx={rowContext} />
-                    ))}
-                  </View>
-                </View>
-              ) : (
-                <View style={{ marginTop: 28, alignItems: "flex-start", gap: 2 }}>
-                  {(
-                    [
-                      {
-                        icon: "hammer",
-                        title: "Build something new",
-                        prompt: "Help me build ",
-                      },
-                      {
-                        icon: "viewfinder",
-                        title: "Explore this project",
-                        prompt:
-                          "Explore this project and explain how it is organized.",
-                      },
-                      {
-                        icon: "arrow.triangle.branch",
-                        title: "Review recent changes",
-                        prompt:
-                          "Review the recent changes in this project. Look for bugs and improvements.",
-                      },
-                    ] as const
-                  ).map((item) => (
-                    <Tap
-                      key={item.title}
-                      label={item.title}
-                      onPress={() => setPrompt(item.prompt)}
-                      style={[styles.line, { paddingVertical: 4, gap: 13 }]}
-                    >
-                      <Icon name={item.icon} size={18} color={colors.secondary} />
-                      <T variant="label" tone="secondary">
-                        {item.title}
-                      </T>
-                      <Icon name="arrow.up.left" size={11} color={colors.muted} />
-                    </Tap>
+                <SectionHeader
+                  title="Tasks"
+                  count={tasksToDo(spaceTasks) || undefined}
+                  action={{ title: "See all", label: "See all tasks", onPress: () => router.push("/todo") }}
+                />
+                {/* Task rows draw their status glyph on the page edge, as on Tasks. */}
+                <View>
+                  {shortTasks.map((task) => (
+                    <TaskRow
+                      key={task.id}
+                      task={task}
+                      now={now}
+                      showProject
+                      projectName={lists.projects.find((p) => p.id === task.project_id)?.name}
+                      swipeable={false}
+                    />
                   ))}
                 </View>
-              )}
               </>
-            )}
-          </Animated.View>
+            ) : null}
+            {projectRows.length ? (
+              <>
+                <SectionHeader
+                  title="Projects"
+                  count={projectRows.length}
+                  action={
+                    projectRows.length > HOME_PROJECTS
+                      ? { title: "See all", label: "See all projects", onPress: () => router.push("/projects") }
+                      : undefined
+                  }
+                />
+                <HomeProjectRows
+                  projects={projectRows.slice(0, HOME_PROJECTS)}
+                  now={now}
+                  onOpen={(id) => router.push({ pathname: "/project", params: { id } })}
+                />
+              </>
+            ) : null}
+          </View>
         )}
       </Animated.ScrollView>
       {/* Content dissolves into the dock instead of being cut where the

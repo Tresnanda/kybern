@@ -82,7 +82,7 @@ export function MessagePart({
           part.type === "file_mention"
             ? "doc"
             : part.type === "skill"
-              ? "sparkles"
+              ? "book"
               : "paperclip"
         }
         size={15}

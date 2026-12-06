@@ -3,7 +3,6 @@ import {
   Alert as NativeAlert,
   Modal,
   Platform,
-  ScrollView,
   View,
 } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
@@ -18,6 +17,7 @@ import {
   type DialogRequest,
 } from "./dialogQueue";
 import { Button, Field, T } from "./primitives";
+import { EdgeScroll } from "./glass/EdgeScroll";
 
 /**
  * Ask before an irreversible action, and only then. The title names the object
@@ -163,8 +163,11 @@ function Dialog({ request }: { request: DialogRequest & { id: number } }) {
                 alignSelf: "center",
               }}
             >
-              <ScrollView
+              {/* A long message scrolls inside the dialog; its ends dissolve into the surface. */}
+              <EdgeScroll
                 keyboardShouldPersistTaps="handled"
+                tone="surface"
+                style={{ flexShrink: 1 }}
                 contentContainerStyle={{ padding: 24, gap: 16 }}
               >
                 <T variant="heading" accessibilityRole="header">
@@ -188,7 +191,7 @@ function Dialog({ request }: { request: DialogRequest & { id: number } }) {
                   disabled={!open}
                   onSelect={select}
                 />
-              </ScrollView>
+              </EdgeScroll>
             </MorphingSurface>
           </View>
         </KeyboardAvoidingView>

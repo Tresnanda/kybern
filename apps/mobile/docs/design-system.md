@@ -91,7 +91,10 @@ Status hues for glyphs come from `taskColors()` in `TaskGlyphs.tsx`.
   its Hugeicons glyph from `icons.ts` (stroke rounded, 1.5 units from 18 pt and
   heavier below so small glyphs keep a 1 pt line, drawn 8 % larger for optical
   parity, `.fill` symbols with a closed shape filled). Icons are decorative; the
-  control carries the label.
+  control carries the label. No sparkle, star or magic-wand glyphs, ever (owner
+  rule, 2026-12): skills are a book, pinned models a pin, the automatic
+  permission a checked shield, an agent the head (`brain.head.profile`);
+  `tests/banned-icons.test.mjs` fails on any of them.
 - `Tap` is the only pressable. `feedback`: `"scale"` (default, buttons: 0.96,
   no fade), `"highlight"` (rows: `raised` background, 80 ms in / 200 ms out),
   `"none"`. Column layouts are centered; `flexDirection: "row"` keeps its own
@@ -115,6 +118,13 @@ sheets and bottom bars, never mid-reading or in menus.
 - `Field`: label (`label` role), 48 pt input on `surface` with a hairline,
   `md` radius, error in `footnote negative`. `variant="code"` is the pairing
   code: MONO 28 pt tabular, `oneTimeCode`, no letter spacing.
+- `SheetSearch` (`Search.tsx`): the compact search at the top of a sheet or short
+  list, a 36 pt `raised` capsule (34 in the model sheet) with a 15 pt magnifier and
+  a clear button, no label above it (the placeholder is its spoken name).
+- `Row compact` (`primitives.tsx`): the sheet row, 48–52 pt: 20 pt glyph, 15 pt
+  title, 12 pt detail, a `raised` highlight that bleeds 12 pt past the text edge.
+  `accent` tints an action row ("+ Add project"). A choice shows its check; the
+  others show nothing (pass `trailing={<View />}`), never a chevron.
 - `ListSearch`: on iOS configures the native header search bar (render it in a
   screen with a native header and a `contentInsetAdjustmentBehavior="automatic"`
   scroll view; on iOS 26 it sits at the bottom toolbar). On Android it renders a
@@ -234,9 +244,13 @@ without a `SheetTitle` needs at least 16 pt of top padding. A sheet on a grouped
 colors.grouped }`; the Android sheet reads it as its surface colour. Lists of
 more than ~6 actions, or grouped actions, are sheets, not menus.
 
-A short sheet (permissions, usage, a rename, the network check) fits its
-content: `sheetOptions({ detents: "fitToContents" })` and `<FitSheet title
-doneLabel>` from `PageChrome`. The title sits in the header beside Done (17 pt
+A short sheet (permissions, usage, a rename, the network check, Choose project,
+Move note) fits its content: `<FitSheet title doneLabel>` from `PageChrome`
+asks for the `fitToContents` detent itself, so it also fits on a route
+registered with the ordinary sheet detents (no empty gap under Done). Inside it:
+a `SheetSearch` only when the list is long enough to need one (Choose project
+from six projects), `Row compact` rows, and an add action as one more accent row,
+not a 52 pt button. The title sits in the header beside Done (17 pt
 semibold, centred), not as a large heading. iOS: the form sheet's
 `fitToContents` detent with no native header; `FitSheet` draws the title row.
 Android: `AndroidSheet` sizes the surface to the content height `FitSheet`
@@ -284,6 +298,7 @@ content that scrolls underneath. Screens never style glass themselves.
 | `GlassButtonGroup` | Several icon buttons on one capsule, 44 pt targets side by side (Home's Tasks · Notes · Settings; the thread's Files · Terminal · Agents at `height={40}`, Agents with its harness logos as `content` in place of an icon). Never a row of separate circles. |
 | `GlassPill` | Title pill, chips; `well` inside a glass card (the model pill). `DonePill` closes sheets: text only inside a native iOS 26 header, its own pill with `own` (PageChrome's Edit / Save / Cancel). |
 | `FloatingHeader` | Left / centre / right slots over content, safe-area aware, with its top edge; reports its height. |
+| `EdgeScroll` | A capped scroller inside a card (the composer's suggestions, a tall menu, a dialog's message, queued follow-ups): each end dissolves only while there is content past it. A colour fade in the card's tone on opaque cards; `mask` (an alpha mask) on glass, where a colour fade would read as a band. Never a hard cut under a panel's header. |
 | `ProgressiveEdge` | Where content meets chrome: fully opaque page colour over `solid` points at the screen edge, then an ease-out ramp to clear, with a progressive blur under the ramp on iOS (`blur={false}` behind a glass card; never on Android). |
 | `glassEntering` / `glassExiting` | Layout animations for anything glass that appears or leaves (`entering={glassEntering({ from: "below" })}`): from 0.4 opacity, a few points of rise and a no-overshoot spring; `reduced` keeps the opacity step only. `from`: `below` for bottom chrome (toasts), `above` for top chrome, `center` in place. |
 
@@ -488,39 +503,41 @@ One sheet for the composer's Agent & model, Thread setup (embedded in the page,
 header; VoiceOver closes it with the escape gesture or a Done it finds first.
 
 ```
-┌ rail 68 ┐┌ panel ───────────────────────────┐
-│   ★     ││ Codex               (22 pt, 700)  │
-│  ────   ││ ( ⌕ Search models             )   │  SlimSearch, 36 pt
-▌ [◎]     ││ ░ GPT-6.2 Sol                ☆ ░ │  current: `raised`, radius md
-│ [✳]ᴹ    ││   GPT-6.1 Sol                ★   │  star: `colors.star`
+┌ rail 56 ┐┌ panel ───────────────────────────┐
+│   📌    ││ Codex               (20 pt, 700)  │
+│  ────   ││ ( ⌕ Search models             )   │  SlimSearch, 34 pt
+▌ [◎]     ││ ░ GPT-6.2 Sol                📍 ░ │  current: `raised`, radius sm
+│ [✳]ᴹ    ││   GPT-6.1 Sol                📌  │  pin: `accent` when pinned
 └─────────┘└───────────────────────────────────┘
  ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  the list dissolves
- (⚡)             High                     ↺      fast · effort · reset, 32 pt
- (●══●══◯──●──●)                                  EffortSlider
+ (⚡)             High                     ↺      fast · effort · reset, 28 pt
+ (●══●══◯──●──●)                                  EffortSlider, 26 pt thumb
 ```
 
-- Rail: Favourites, a short divider, then one 48 pt tile per agent account (an
-  agent with several accounts gets a tile each with a 22 pt initial badge in the
-  account's swatch). The selected tile has a 2 pt ink ring and a 4 × 24 bar on the
-  rail's edge that slides on `SELECT`. A tile only switches the list; choosing a
+- Rail: Pinned, a short divider, then one 40 pt tile per agent account (an
+  agent with several accounts gets a tile each with an 18 pt initial badge in the
+  account's swatch). The selected tile has a 2 pt ink ring and a 3 × 20 bar on the
+  rail's edge that slides on `SELECT`. Tiles keep 44 pt targets through hitSlop. A tile only switches the list; choosing a
   model commits the agent, account and model together. Unset-up agents are
   dimmed and say why when tapped; a locked target (a turn running, a subagent)
   is dimmed and its list says why.
 - List: "Agent default" first (`includeDefault`), the name and a description only
   when it adds something, "Use “id”" for an exact ID. No check marks or tiles.
-- Favourites: per device (`favoriteModels.ts`, keyed `<kind>:<account>:<model>`).
-  Starring: light haptic, the star pops 0.85 → 1 on `SELECT` (Android `RECOIL`).
+- Pinned models (stored as favourites, per device: `favoriteModels.ts`, keyed
+  `<kind>:<account>:<model>`): a pin, never a star (stars are banned). Pinning:
+  light haptic, the pin pops 0.85 → 1 on `SELECT` (Android `RECOIL`); a 36 pt
+  toggle with a 44 pt target.
 - Size: a light picker. It opens at `MODEL_SHEET_DETENT` (58 %) and grows to
   full height when dragged or when the search takes focus (Android's sheet through
-  `useSheetExpand`; iOS's form sheet moves up with the keyboard). Title 22/28 bold,
-  the account in a 12 pt caption, a 36 pt search, 44–48 pt rows, 48 pt tiles on a
-  64 pt rail. The list dissolves under the search and above the bar
+  `useSheetExpand`; iOS's form sheet moves up with the keyboard). Title 20/25 bold,
+  the account in a 12 pt caption, a 34 pt search, 40–44 pt rows (15 pt name, 12 pt
+  line), 40 pt tiles on a 56 pt rail. The list dissolves under the search and above the bar
   (`ProgressiveEdge`, no hairline).
 - Bar: hidden when the committed model has no effort, fast or other traits, and
-  while the keyboard is up. Fast · effort · reset share one 32 pt line (targets
-  grow to 44). Other traits are 32 pt value capsules with menus.
-- `EffortSlider`: 28 pt track (`line`), accent fill to the thumb, a dot per effort,
-  a 32 pt `surface` thumb in a 36 pt row (44 pt target). Drag (selection haptic per detent, live label), tap a
+  while the keyboard is up. Fast · effort · reset share one 28 pt line (targets
+  grow to 44). Other traits are 28 pt value capsules with menus.
+- `EffortSlider`: 22 pt track (`line`), accent fill to the thumb, a dot per effort,
+  a 26 pt `surface` thumb in a 30 pt row (44 pt target). Drag (selection haptic per detent, live label), tap a
   dot, or adjust with VoiceOver. Release projects the velocity to a detent
   (`projectedStep`) and springs there on `RECOIL` with that velocity; a tap uses
   `SELECT`. The thumb grows 8 % while held; on Android it also stretches with speed.
@@ -528,9 +545,49 @@ header; VoiceOver closes it with the escape gesture or a Done it finds first.
 Permissions and usage are their own short sheets (`composer-permissions`,
 `composer-usage`) from the composer's shield and context ring, sized to their
 content (`FitSheet`). `OptionRow`,
-`OptionTile`, `SlimSearch` and `SelectionCheck` (`ModelPicker.tsx`) remain for
-option lists. The rules are pure in `modelPickerModel.ts`, `effortSliderModel.ts`
+`OptionTile` (30 pt), `SlimSearch` (the kit's `SheetSearch`) and `SelectionCheck`
+(`ModelPicker.tsx`) remain for option lists; `OptionRow` is 48 pt. The rules are pure in `modelPickerModel.ts`, `effortSliderModel.ts`
 and `favoriteModelsModel.ts`.
+
+### Home (`app/index.tsx`, `HomeDashboard.tsx`, `homeModel.ts`)
+
+After Synara's Inbox, in the September content language. Nothing animates in:
+Home opens many times a day. Flat and opaque on both platforms; only the header
+and the composer are glass.
+
+```
+(≡)          ( ▦ Personal ⌄ )        (☑ 📄 ⚙)     floating glass header
+Personal                                            largeTitle (40): the space, else "Kybern"
+Good evening. Sunday, 6 December. 2 threads need you.
+[〰 Activity       ] [✋ Needs you 2     ]           2 × 2 `card` tiles, radius lg, 84 pt
+[◌ In progress 1  ] [✓ Ready for review 3]
+Today
+5 threads were active today, 2 of them new. Most of it went into 📁 kybern.
+✳ Claude Code ran 4 of them. 1 thread stopped on an error. You finished 3 tasks today, 2 to go.
+Pick up a thread                          View all  the inbox's first two rows
+Tasks 2                                    See all  `TaskRow`, three at most
+Projects 6                                 See all  52 pt rows, four at most
+( composer card with the context capsules )        pinned at the bottom
+```
+
+- Greeting: the time of day, the date through `Intl.DateTimeFormat`, and one
+  count: threads that need you, else tasks to do, else nothing.
+- Tiles count the space's live top-level threads by `homeBucket` (from the
+  inbox's row status): **Needs you** a request, a question or a failed turn;
+  **In progress** an agent at work; **Ready for review** a finished turn not yet
+  opened. Each opens Threads narrowed to that bucket (`/library?show=needs`, a
+  "Needs you only ⓧ" chip clears it); on the wide layout, whose sidebar is the
+  inbox, it opens the bucket's most urgent thread. **Activity** opens Activity
+  and has no count.
+- Today: whole sentences (`plural`) with bold numbers, the project and the agent
+  inline with their marks, failures in red. Only what the phone has: threads'
+  `updated_at`/`created_at`, their projects and agents, failed last turns, task
+  runs' start and end, tasks' `status_changed_at`. Prompts and tokens aren't on
+  the phone, so it never mentions them; a quiet day drops the section. No "Full
+  recap": there is nowhere to go yet.
+- Never paired: the September welcome and Connect your computer. Offline or
+  reconnecting: the greeting line says so (with Check connection), and the rest
+  shows the phone's copies.
 
 ### Composer context line (`src/features/ComposerContext.tsx`)
 

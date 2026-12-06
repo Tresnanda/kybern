@@ -45,7 +45,7 @@ const light = {
   negativeSoft: "#FCEBEA",
   warning: "#856014",
   warningSoft: "#FAF2DF",
-  /** A starred favourite (the model sheet's star). */
+  /** Kept for older callers: the model sheet pins with `accent` now (stars are banned). */
   star: "#E8800C",
   code: "#F5F5F5",
   /** Dialog backdrop. Sheets use `scrim` (32 % light, 48 % dark), menus `scrimLight` (20 % / 36 %). */

@@ -478,10 +478,12 @@ export function SheetChrome({
 }
 
 /**
- * A short sheet sized to its content (`sheetOptions({ detents: "fitToContents" })`):
- * the title sits in the header beside Done instead of as a large heading, and the
- * content doesn't scroll. Android's sheet draws that header and measures the
- * content (`useSheetFit`); iOS's form sheet has no header, so the row is drawn here.
+ * A short sheet sized to its content: the title sits in the header beside Done
+ * instead of as a large heading, and the content doesn't scroll. Android's sheet
+ * draws that header and measures the content (`useSheetFit`); iOS's form sheet
+ * has no header, so the row is drawn here. It asks for the `fitToContents` detent
+ * itself, so a route registered with the ordinary sheet detents fits too (no gap
+ * under Done on a short list); it scrolls only past the screen's height.
  */
 export function FitSheet({
   title,
@@ -496,9 +498,16 @@ export function FitSheet({
     <>
       {android ? (
         <Stack.Screen
-          options={{ title, headerShadowVisible: false, headerRight: () => <DonePill label={doneLabel} title={done} onPress={goBack} /> }}
+          options={{
+            title,
+            sheetAllowedDetents: "fitToContents",
+            headerShadowVisible: false,
+            headerRight: () => <DonePill label={doneLabel} title={done} onPress={goBack} />,
+          }}
         />
-      ) : null}
+      ) : (
+        <Stack.Screen options={{ title, sheetAllowedDetents: "fitToContents", headerShown: false }} />
+      )}
       {/* Sized by its content; it scrolls only if that is taller than the screen. */}
       <ScrollView
         style={{ flexGrow: 0, backgroundColor: android ? undefined : colors.background }}

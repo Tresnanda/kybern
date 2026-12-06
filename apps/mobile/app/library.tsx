@@ -22,7 +22,7 @@ import { attentionItems } from "../../../packages/kybern-client/src/threadAttent
 import { inSpace } from "../../../packages/kybern-client/src/spaces";
 import { DEFAULT_FILTER, emptyText, filterThreads, orderProjects, threadAgents, type ThreadFilter } from "../src/state/threadList";
 import { useLayout } from "../src/state/layout";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, RefreshControl, TextInput, View } from "react-native";
 import { isFreeChatProject, providerDisplayName, type Thread } from "../src/state/protocol";
@@ -32,6 +32,7 @@ import { useLists } from "../src/state/useLists";
 import { currentSpaceId, useSpaces } from "../src/state/spaces";
 import { SpaceTitle, useNewSpaceItems, ValueCapsule } from "../src/features/Spaces";
 import { inboxItems, type InboxItem } from "../src/features/inboxModel";
+import { homeBucket, type HomeBucket } from "../src/features/homeModel";
 import { ShelfHeader, ShowMoreRow, ThreadListRow, type ThreadRowContext } from "../src/features/ThreadRows";
 import { ChromeList, PageChrome } from "../src/ui/glass/PageChrome";
 import { MenuButton } from "../src/ui/ActionMenu";
@@ -39,6 +40,15 @@ import type { MenuItem } from "../src/ui/menuModel";
 import { Button, Empty, ErrorBanner, Icon, styles, T, Tap } from "../src/ui/primitives";
 import { destinationItems } from "../src/features/threadActions";
 import { radius, type, useTheme } from "../src/ui/theme";
+
+/** Home's tiles open the inbox narrowed to their bucket (`?show=needs`); the chip under the title clears it. */
+const SHOWN: Record<HomeBucket, string> = { running: "In progress", needs: "Needs you", review: "Ready for review" };
+const isBucket = (value: string | undefined): value is HomeBucket => !!value && value in SHOWN;
+const EMPTY_SHOWN: Record<HomeBucket, string> = {
+  running: "No agents are working",
+  needs: "Nothing needs you",
+  review: "Nothing to review",
+};
 
 /** What the reader chose, kept while the app runs: the project filter. */
 const kept = { project: "all" as string };
@@ -64,6 +74,8 @@ export default function Library() {
   const newSpace = useNewSpaceItems();
   const { colors } = useTheme();
   const { regular } = useLayout();
+  const params = useLocalSearchParams<{ show?: string }>();
+  const [show, setShow] = useState<HomeBucket | null>(isBucket(params.show) ? params.show : null);
   const [filter, setFilter] = useState<ThreadFilter>(DEFAULT_FILTER);
   const [searching, setSearching] = useState(false);
   const [projectChoice, setProjectChoice] = useState(kept.project);
@@ -91,9 +103,10 @@ export default function Library() {
 
   const isWorking = useCallback((t: Thread) => threadHasActivity(t, lists.activity), [lists.activity]);
   const inProject = useCallback((t: Thread) => !project || t.project_id === project.id, [project]);
+  const inBucket = useCallback((t: Thread) => !show || homeBucket(t, attentionSignals(list), isWorking(t)) === show, [show, list, isWorking]);
   const rows = useMemo(
-    () => filterThreads({ threads: keepRestoredPlaces(lists.threads), projects: lists.projects, spaceId, filter, isWorking }).filter(inProject),
-    [lists.threads, lists.projects, spaceId, filter, isWorking, inProject],
+    () => filterThreads({ threads: keepRestoredPlaces(lists.threads), projects: lists.projects, spaceId, filter, isWorking }).filter(inProject).filter(inBucket),
+    [lists.threads, lists.projects, spaceId, filter, isWorking, inProject, inBucket],
   );
   const flat = filter.archived || filter.query.trim() !== "";
   // Threads the computers have not listed yet: the oldest, paged in under Older.
@@ -172,7 +185,7 @@ export default function Library() {
     { title: "Go to", inline: true, children: destinationItems({ approvals: app.approvals.length }) },
     {
       title: "Agent",
-      icon: "sparkles",
+      icon: "brain.head.profile",
       subtitle: agentName ?? "All agents",
       children: [
         { title: "All agents", checked: !filter.agent, onPress: () => setFilter((f) => ({ ...f, agent: null })) },
@@ -283,6 +296,13 @@ export default function Library() {
                 <Button role="plain" size="small" onPress={() => setFilter((f) => ({ ...f, archived: false }))}>
                   Done
                 </Button>
+              ) : show ? (
+                <Tap label={`${SHOWN[show]} only. Show every thread`} feedback="none" onPress={() => setShow(null)} style={[styles.line, { gap: 6 }]}>
+                  <T variant="caption" tone="secondary">
+                    {SHOWN[show]} only
+                  </T>
+                  <Icon name="xmark.circle" size={14} color={colors.muted} />
+                </Tap>
               ) : agentName ? (
                 <Tap label={`${agentName} only. Show every agent`} feedback="none" onPress={() => setFilter((f) => ({ ...f, agent: null }))} style={[styles.line, { gap: 6 }]}>
                   <T variant="caption" tone="secondary">
@@ -312,15 +332,16 @@ export default function Library() {
         ListEmptyComponent={
           <Empty
             icon={filter.query ? "magnifyingglass" : filter.archived ? "archivebox" : "text.bubble"}
-            title={project && !filter.query ? `No threads in ${project.name}` : empty.title}
-            detail={project && !filter.query ? "Choose another project or show all projects." : empty.detail}
+            title={show && !filter.query ? EMPTY_SHOWN[show] : project && !filter.query ? `No threads in ${project.name}` : empty.title}
+            detail={show && !filter.query ? "Threads show up here when that changes." : project && !filter.query ? "Choose another project or show all projects." : empty.detail}
             action={
-              filter.agent || project ? (
+              filter.agent || project || show ? (
                 <Button
                   role="plain"
                   size="medium"
                   onPress={() => {
                     setFilter((f) => ({ ...f, agent: null }));
+                    setShow(null);
                     chooseProject("all");
                   }}
                 >

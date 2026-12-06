@@ -431,7 +431,11 @@ export function Field({
   );
 }
 
-/** A flat row on the page: icon, title, detail, chevron. */
+/**
+ * A flat row on the page: icon, title, detail, chevron. `compact` is the sheet
+ * row (48–52 pt: 20 pt icon, 15 pt title, 12 pt detail); `accent` tints an
+ * action row ("+ Add project").
+ */
 export function Row({
   title,
   label,
@@ -441,6 +445,9 @@ export function Row({
   onPress,
   trailing,
   danger,
+  compact,
+  accent,
+  disabled,
 }: {
   title: string;
   /** Accessible name when the title alone says too little. */
@@ -451,26 +458,35 @@ export function Row({
   onPress?: () => void;
   trailing?: ReactNode;
   danger?: boolean;
+  compact?: boolean;
+  accent?: boolean;
+  disabled?: boolean;
 }) {
   const { colors } = useTheme();
+  const tone = danger ? "negative" : accent ? "accent" : "ink";
   const inner = (
     <View
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 14,
-        paddingVertical: 15,
+        gap: compact ? 12 : 14,
+        paddingVertical: compact ? 6 : 15,
+        minHeight: compact ? 48 : undefined,
       }}
     >
       {icon && (
-        <Icon name={icon} color={danger ? colors.negative : colors.secondary} />
+        <Icon
+          name={icon}
+          size={compact ? 20 : undefined}
+          color={danger ? colors.negative : accent ? colors.accent : colors.secondary}
+        />
       )}
-      <View style={{ flex: 1, gap: 3 }}>
-        <T variant="label" tone={danger ? "negative" : "ink"}>
+      <View style={{ flex: 1, gap: compact ? 1 : 3 }}>
+        <T variant="label" tone={tone} numberOfLines={compact ? 1 : undefined}>
           {title}
         </T>
         {detail && (
-          <T variant="caption" tone="secondary" numberOfLines={detailLines}>
+          <T variant="caption" tone="secondary" numberOfLines={detailLines} style={compact ? { fontSize: 12, lineHeight: 16 } : undefined}>
             {detail}
           </T>
         )}
@@ -482,7 +498,7 @@ export function Row({
     </View>
   );
   return onPress ? (
-    <Tap onPress={onPress} label={label ?? title}>
+    <Tap onPress={onPress} label={label ?? title} disabled={disabled} feedback={compact ? "highlight" : undefined} style={compact ? { marginHorizontal: -12, paddingHorizontal: 12, borderRadius: radius.md } : undefined}>
       {inner}
     </Tap>
   ) : (
@@ -553,7 +569,7 @@ export function Page({
  * an action, left-aligned. `inline`: an empty group; one quiet caption line.
  */
 export function Empty({
-  icon = "sparkle",
+  icon = "tray",
   title,
   detail,
   action,

@@ -370,7 +370,7 @@ function Reasoning({ text, thinking, expanded, onToggle }: { text: string; think
         hitSlop={{ top: 12, bottom: 12 }}
         style={[styles.line, { gap: 7, alignSelf: "flex-start" }]}
       >
-        <Icon name="sparkle" size={14} color={colors.muted} />
+        <Icon name="lightbulb" size={14} color={colors.muted} />
         <T variant="caption" tone="secondary">
           {thinking ? "Thinking" : "Thought process"}
         </T>

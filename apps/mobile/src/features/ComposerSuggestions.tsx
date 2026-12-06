@@ -4,7 +4,8 @@ import { providerDisplayName } from "../../../../packages/kybern-client/src/type
 // `@` threads, notes, tasks, files and plugins, with a filter at the top and typed
 // prefixes (`@note:login`, `@task:ADE-12`, `@thread:`) as on the desktop (parity P2-6).
 import { useEffect, useMemo, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
+import { EdgeScroll } from "../ui/glass";
 import { threadReferencePart } from "../../../../packages/kybern-client/src/threadReferences";
 import { noteMentionPart, taskMentionPart } from "../../../../packages/kybern-client/src/userInput";
 import { isChildThread } from "../../../../packages/kybern-client/src/subagents";
@@ -69,7 +70,7 @@ type Row = {
 const ICONS: Record<Row["kind"], IconName> = {
   action: "command",
   command: "command",
-  skill: "sparkles",
+  skill: "book",
   plugin: "puzzlepiece.extension",
   thread: "text.bubble",
   note: "square.and.pencil",
@@ -279,7 +280,8 @@ export function ComposerSuggestions({
           <Icon name="xmark" size={12} />
         </Tap>
       </View>
-      <ScrollView keyboardShouldPersistTaps="always" style={{ maxHeight: 210 }}>
+      {/* The rows dissolve under the header and at the panel's end instead of being cut there. */}
+      <EdgeScroll keyboardShouldPersistTaps="always" style={{ maxHeight: 210 }}>
         {rows.map((row) => (
           <Tap
             key={row.id}
@@ -309,7 +311,7 @@ export function ComposerSuggestions({
                   : "No matches. Try another name.")}
           </T>
         )}
-      </ScrollView>
+      </EdgeScroll>
     </View>
   );
 }

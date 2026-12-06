@@ -1040,7 +1040,7 @@ export const Composer = memo(function Composer({
                                 part.type === "thread_reference"
                                   ? "text.bubble"
                                   : part.type === "skill"
-                                  ? "sparkles"
+                                  ? "book"
                                   : part.type === "file_mention"
                                     ? "doc.text"
                                     : "paperclip"

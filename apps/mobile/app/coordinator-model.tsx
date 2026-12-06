@@ -80,7 +80,7 @@ export default function CoordinatorModelScreen() {
                 title={COORDINATOR_SETTINGS_COPY.useDefault}
                 detail={`Follow the computer's Coordinator defaults for ${known.label.toLowerCase()}.`}
                 detailLines={2}
-                leading={<OptionTile icon="sparkle" />}
+                leading={<OptionTile icon="brain.head.profile" />}
                 checked={!current}
                 disabled={busy}
                 onPress={() => void save(null)}
