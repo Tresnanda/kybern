@@ -646,12 +646,17 @@ carry momentum, inertia and recoil, pressed pills and circles scale to 0.96,
 glass entrances settle without overshoot. Header actions are the same on both
 (Android refreshes lists by pulling, never with an extra header button).
 
-- Pages push like iOS on both platforms. Android uses react-native-screens'
-  `ios_from_right` (the new page slides in from the right over the old one,
-  which shifts 30 % left; back reverses it). The Android native stack has no
-  interactive edge swipe: the system back gesture plays the pop once released.
-  Sheets keep their own presentation; in-page tabs never slide. Reduce Motion /
-  Remove animations: a fade.
+- Pages push like iOS on both platforms. iOS keeps the native push. Android
+  pages opt in with `page(...)` in `app/_layout.tsx` (`src/navigation/
+  AndroidStack.tsx`, react-native-screen-transitions' native-stack adapter):
+  the new page slides in from the right over the old one, which drifts 30 %
+  left under a 12 % veil, on a critically damped spring (380 ms); back
+  reverses it. A swipe from the left 64 pt follows the finger, and the release
+  (position plus velocity) decides whether it goes back; the spring carries the
+  finger's speed. Hardware and system back play the same pop once released. A
+  `router.replace` never plays a close; a thread taking its real id (`swap`)
+  appears in place. Sheets keep their own presentation and never move the page
+  under them; in-page tabs never slide. Reduce Motion / Remove animations: a fade.
 - Fingers → springs carrying velocity. No finger → `EASE_OUT` (`CSS_EASE_OUT`
   for Reanimated CSS transitions), `EASE_IN_OUT` for in-place morphs.
   Durations in `DURATION`; nothing without a finger runs past 300 ms.
