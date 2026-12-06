@@ -41,8 +41,8 @@ import { Button, Empty, ErrorBanner, Icon, styles, T, Tap } from "../src/ui/prim
 import { destinationItems } from "../src/features/threadActions";
 import { radius, type, useTheme } from "../src/ui/theme";
 
-/** Home's tiles open the inbox narrowed to their bucket (`?show=needs`); the chip under the title clears it. */
-const SHOWN: Record<HomeBucket, string> = { running: "In progress", needs: "Needs you", review: "Ready for review" };
+/** Home's status strip opens the inbox narrowed to a column (`?show=needs`); the chip under the title clears it. */
+const SHOWN: Record<HomeBucket, string> = { running: "Running", needs: "Needs you", review: "To review" };
 const isBucket = (value: string | undefined): value is HomeBucket => !!value && value in SHOWN;
 const EMPTY_SHOWN: Record<HomeBucket, string> = {
   running: "No agents are working",
