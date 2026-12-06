@@ -9,11 +9,12 @@ import {
   useSyncExternalStore,
   type ComponentProps,
 } from "react";
-import { View, useWindowDimensions } from "react-native";
+import { StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import {
+  ReduceMotion,
   cancelAnimation,
   useSharedValue,
   withSpring,
@@ -23,9 +24,11 @@ import {
   MorphingBackdrop,
   MorphingSurface,
 } from "../components/liquid/MorphingSurface";
-import { IconButton, T } from "./primitives";
+import { IconButton, T, Tap } from "./primitives";
+import { DonePill } from "./glass/GlassPill";
+import { haptics } from "./haptics";
 import { useTheme } from "./theme";
-import { SHEET } from "../components/liquid/motion";
+import { RECOIL, project, withMomentum } from "../components/liquid/motion";
 import { boundRemoval } from "./sheetRemoval";
 
 type ScreenLayoutProps = Parameters<
@@ -34,7 +37,7 @@ type ScreenLayoutProps = Parameters<
 type HeaderProps = Pick<
   ScreenLayoutProps,
   "options" | "navigation" | "route"
-> & { sheet?: boolean; expanded?: boolean; onExpand?: () => void };
+> & { sheet?: boolean };
 
 function useRouteFocused({
   navigation,
@@ -51,13 +54,16 @@ function useRouteFocused({
   return useSyncExternalStore(subscribe, snapshot);
 }
 
+/**
+ * The Android header, laid out like the iOS one: leading control, a centred
+ * 17 pt title, trailing controls (a sheet's glass Done pill). Pages draw on the
+ * page colour; a sheet's header sits on the sheet's own surface.
+ */
 export function AndroidHeader({
   options,
   navigation,
   route,
   sheet = false,
-  expanded,
-  onExpand,
 }: HeaderProps) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -72,56 +78,88 @@ export function AndroidHeader({
     <View
       importantForAccessibility={focused ? "auto" : "no-hide-descendants"}
       style={{
-        paddingTop: sheet ? 8 : insets.top,
+        paddingTop: sheet ? 0 : insets.top,
         paddingHorizontal: 16,
         backgroundColor: sheet ? "transparent" : colors.background,
       }}
     >
       <View
         style={{
-          minHeight: 60,
+          minHeight: sheet ? 52 : 56,
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
         }}
       >
-        {options.headerLeft ? (
-          options.headerLeft(itemProps)
-        ) : canGoBack && !sheet ? (
-          <IconButton
-            name="arrow.left"
-            label="Go back"
-            onPress={() => navigation.goBack()}
-          />
-        ) : null}
-        <View style={{ flex: 1, paddingVertical: 12 }}>
+        <View style={{ flex: 1, flexDirection: "row", alignItems: "center" }}>
+          {options.headerLeft ? (
+            options.headerLeft(itemProps)
+          ) : canGoBack && !sheet ? (
+            <IconButton
+              name="arrow.left"
+              label="Go back"
+              onPress={() => navigation.goBack()}
+            />
+          ) : null}
+        </View>
+        <View style={{ flexShrink: 1, maxWidth: "62%", paddingVertical: 12, alignItems: "center" }}>
           {typeof options.headerTitle === "function" ? (
             options.headerTitle({ children: title, tintColor: colors.ink })
-          ) : (
-            <T variant="heading" accessibilityRole="header" numberOfLines={1}>
+          ) : title ? (
+            <T
+              variant="body"
+              accessibilityRole="header"
+              numberOfLines={1}
+              style={{ fontWeight: "500", textAlign: "center" }}
+            >
               {title}
             </T>
+          ) : null}
+        </View>
+        <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "flex-end" }}>
+          {options.headerRight?.(itemProps)}
+          {sheet && !options.headerRight && (
+            <DonePill label="Close sheet" onPress={() => navigation.goBack()} />
           )}
         </View>
-        {onExpand && (
-          <IconButton
-            name={expanded ? "chevron.down" : "chevron.up"}
-            label={expanded ? "Make sheet smaller" : "Expand sheet"}
-            onPress={onExpand}
-          />
-        )}
-        {options.headerRight?.(itemProps)}
-        {sheet && !options.headerRight && (
-          <IconButton
-            name="xmark"
-            label="Close sheet"
-            onPress={() => navigation.goBack()}
-          />
-        )}
       </View>
     </View>
   );
 }
+
+/**
+ * The sheet's grabber, as on iOS: a 32 × 4 bar that also answers a tap (and
+ * TalkBack) by growing or shrinking the sheet between its two heights.
+ */
+function SheetHandle({ expanded, onToggle }: { expanded: boolean; onToggle?: () => void }) {
+  const { colors } = useTheme();
+  const bar = <View style={{ width: 32, height: 4, borderRadius: 2, backgroundColor: colors.line }} />;
+  if (!onToggle)
+    return (
+      <View accessible={false} style={{ alignItems: "center", paddingTop: 8, paddingBottom: 4 }}>
+        {bar}
+      </View>
+    );
+  return (
+    <Tap
+      label={expanded ? "Make sheet smaller" : "Expand sheet"}
+      feedback="none"
+      onPress={onToggle}
+      hitSlop={{ top: 8, bottom: 8, left: 24, right: 24 }}
+      style={{ minHeight: 16, alignSelf: "center", alignItems: "center", paddingTop: 8, paddingBottom: 4, paddingHorizontal: 16 }}
+    >
+      {bar}
+    </Tap>
+  );
+}
+
+/**
+ * A settle without energy behind it: critically damped, so a sheet let go at
+ * rest (or a cancelled drag) lands without recoil.
+ */
+const SETTLE = { duration: 400, dampingRatio: 1, reduceMotion: ReduceMotion.System };
+/** Release speed (pt/s) above which the finger carried energy into the settle. */
+const ENERGY = 300;
 
 export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
   const insets = useSafeAreaInsets();
@@ -129,7 +167,7 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
   const [open, setOpen] = useState(true);
   const [allowRemove, setAllowRemove] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const drag = useSharedValue(0);
   const touchBias = useSharedValue(0);
   const dragStart = useSharedValue(0);
@@ -147,10 +185,28 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
     setOpen(false);
   });
   const closed = useCallback(() => setAllowRemove(true), []);
-  const expand = useCallback(() => setExpanded(true), []);
+  const expandedNow = useRef(expanded);
+  useEffect(() => {
+    expandedNow.current = expanded;
+  }, [expanded]);
+  // A flick up catches the full height with a light tick (once, not again when already full).
+  const expand = useCallback(() => {
+    if (!expandedNow.current) haptics.threshold();
+    setExpanded(true);
+  }, []);
   const dismiss = useCallback(
     () => props.navigation.goBack(),
     [props.navigation],
+  );
+  const detents = props.options.sheetAllowedDetents;
+  const compactHeight =
+    Array.isArray(detents) && typeof detents[0] === "number" ? detents[0] : 0.9;
+  // Where a released sheet would come to rest decides (inertia): past about a
+  // third of its height it closes, so a short fast flick commits and a slow
+  // drag of the same distance comes back.
+  const dismissAt = Math.max(
+    120,
+    (height - insets.top - 24) * (expanded ? 1 : compactHeight) * 0.33,
   );
   const gesture = useMemo(
     () =>
@@ -170,41 +226,36 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
           drag.set(next >= 0 ? next : next / (3 + Math.abs(next) / 100));
         })
         .onEnd((event) => {
-          releaseVelocity.set(event.velocityY);
-          if (event.translationY < -80 || event.velocityY < -900) {
+          const velocity = event.velocityY;
+          // Momentum: the spring (or the close) starts at the finger's speed.
+          releaseVelocity.set(velocity);
+          const landing = project(drag.get(), velocity);
+          // A settle carries the finger's energy: a fast release recoils a
+          // little, a slow one lands without overshoot.
+          const settle = withMomentum(Math.abs(velocity) > ENERGY ? RECOIL : SETTLE, velocity);
+          if (event.translationY < -80 || project(event.translationY, velocity) < -160) {
             scheduleOnRN(expand);
-            drag.set(
-              withSpring(0, {
-                ...SHEET,
-                velocity: event.velocityY,
-              }),
-            );
-          } else if (
-            drag.get() > 120 ||
-            (drag.get() > 12 && event.velocityY > 900)
-          ) {
+            drag.set(withSpring(0, settle));
+          } else if (drag.get() > 8 && landing > dismissAt) {
             scheduleOnRN(dismiss);
           } else {
-            drag.set(
-              withSpring(0, {
-                ...SHEET,
-                velocity: event.velocityY,
-              }),
-            );
+            drag.set(withSpring(0, settle));
           }
         })
         .onFinalize((_event, success) => {
-          if (!success) drag.set(withSpring(0, SHEET));
+          if (!success) drag.set(withSpring(0, SETTLE));
         }),
-    [open, width, touchBias, drag, dragStart, releaseVelocity, dismiss, expand],
+    [open, width, dismissAt, touchBias, drag, dragStart, releaseVelocity, dismiss, expand],
   );
   useEffect(() => {
     if (allowRemove && pending.current)
       props.navigation.dispatch(pending.current);
   }, [allowRemove, props.navigation]);
-  const detents = props.options.sheetAllowedDetents;
-  const compactHeight =
-    Array.isArray(detents) && typeof detents[0] === "number" ? detents[0] : 0.9;
+  // A sheet over a grouped page names its colour on the header; the sheet's one
+  // surface uses it, so header and body never read as two colours.
+  const background = (
+    StyleSheet.flatten(props.options.headerStyle as StyleProp<ViewStyle>) as ViewStyle | undefined
+  )?.backgroundColor as string | undefined;
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <View
@@ -218,7 +269,7 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
         }}
         accessibilityViewIsModal
       >
-        <MorphingBackdrop open={open} onPress={dismiss} label="Dismiss sheet" />
+        <MorphingBackdrop open={open} onPress={dismiss} label="Dismiss sheet" tone="scrim" />
         <View
           pointerEvents="box-none"
           style={[
@@ -239,16 +290,16 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
             offset={drag}
             touchBias={touchBias}
             releaseVelocity={releaseVelocity}
+            background={background}
             style={{ flex: 1 }}
           >
             <GestureDetector gesture={gesture}>
               <View collapsable={false}>
-                <AndroidHeader
-                  {...props}
-                  sheet
+                <SheetHandle
                   expanded={expanded}
-                  onExpand={() => setExpanded((value) => !value)}
+                  onToggle={compactHeight < 1 ? () => setExpanded((value) => !value) : undefined}
                 />
+                <AndroidHeader {...props} sheet />
               </View>
             </GestureDetector>
             {children}
