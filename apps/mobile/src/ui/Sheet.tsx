@@ -22,8 +22,10 @@ export function sheetOptions({
   detents = [0.75, 1],
 }: {
   title?: string;
-  detents?: number[];
+  /** `"fitToContents"`: as tall as the content (a short choice); render it in `FitSheet`. */
+  detents?: number[] | "fitToContents";
 } = {}) {
+  const fit = detents === "fitToContents";
   return Platform.OS === "android"
     ? {
         ...(title != null ? { title } : null),
@@ -38,6 +40,8 @@ export function sheetOptions({
         presentation: "formSheet" as const,
         sheetAllowedDetents: detents,
         sheetGrabberVisible: true,
+        // A fitting form sheet measures its content alone; `FitSheet` draws the title and Done in it.
+        ...(fit ? { headerShown: false } : null),
       };
 }
 
