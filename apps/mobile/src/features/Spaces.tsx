@@ -1,24 +1,29 @@
 // Spaces are the lists' one scope control. The space picker is a glass title
 // pill in the header of the Threads inbox, Home and the iPad sidebar:
 //
-//   ( ■ Work ⌄ )   →   ┌ Spaces ───────────────┐
-//                      │ ■ Personal   4 projects│
-//                      │ ■ Work     ✓ 7 projects│
-//                      │───────────────────────│
-//                      │ + New space…           │
-//                      │ ▤ Manage spaces…       │
-//                      └───────────────────────┘
+//   ( ▦ All spaces ⌄ ) → ┌ Spaces ─────────────────┐
+//                        │ ▦ All spaces ✓ 11 projects│
+//                        │ ■ Personal     4 projects │
+//                        │ ■ Work         7 projects │
+//                        │─────────────────────────│
+//                        │ + New space…             │
+//                        │ ▤ Manage spaces…         │
+//                        └─────────────────────────┘
 //
-// With one space there is nothing to pick: the title is plain text and New
-// space lives in the screen's "…" menu (`useNewSpaceItems`). Switching swaps
-// the lists in place without motion; the menu grows out of the pill.
+// All spaces is the default: every project's threads, notes and tasks. The
+// choice is remembered per computer (`state/spaces.ts`); a space that no longer
+// exists falls back to All spaces. With one space there is nothing to pick: the
+// title is plain text and New space lives in the screen's "…" menu
+// (`useNewSpaceItems`). Switching swaps the lists in place without motion; the
+// menu grows out of the pill.
 import { router } from "expo-router";
 import { useRef, type ReactNode } from "react";
 import type { SFSymbol } from "sf-symbols-typescript";
 import { spaceInitials } from "../../../../packages/kybern-client/src/spaces";
 import { View } from "react-native";
 import { count } from "../state/format";
-import { currentSpaceId, setCurrentSpace, SPACE_COPY, useSpaces } from "../state/spaces";
+import { ALL_SPACES, currentSpaceId, setCurrentSpace, SPACE_COPY, useSpaces } from "../state/spaces";
+import { isFreeChatProject, type Space } from "../state/protocol";
 import { useLists } from "../state/useLists";
 import { MenuButton, useMenuSurface } from "../ui/ActionMenu";
 import { GlassPill, GLASS_HIDDEN } from "../ui/glass";
@@ -37,13 +42,25 @@ function spaceSymbol(name: string): SFSymbol {
   return (/^[a-z]$/.test(letter) ? `${letter}.square.fill` : "square.fill") as SFSymbol;
 }
 
+/** The mark of All spaces: a grid where a space has its tile. */
+export function AllSpacesMark({ size }: { size: number }) {
+  const { colors } = useTheme();
+  return (
+    <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
+      <Icon name="square.grid.2x2" size={size - 2} color={colors.secondary} />
+    </View>
+  );
+}
+
+export const ALL_SPACES_TITLE = "All spaces";
+
 const NEW_SPACE: MenuItem = { title: SPACE_COPY.newSpaceMenu, icon: "plus", onPress: () => router.push("/space-edit") };
 const MANAGE_SPACES: MenuItem = { title: "Manage spaces…", icon: "square.stack.3d.up", onPress: () => router.push("/spaces") };
 
 /**
- * The picker's menu: every space with its tile and project count, the active
- * one checked, then New space and Manage spaces. Empty when the computer has no
- * spaces (an older daemon).
+ * The picker's menu: All spaces, then every space with its tile and project
+ * count, the active one checked, then New space and Manage spaces. Empty when
+ * the computer has no spaces (an older daemon).
  */
 export function useSpaceMenuItems(): MenuItem[] {
   const s = useSpaces();
@@ -52,13 +69,23 @@ export function useSpaceMenuItems(): MenuItem[] {
   if (s.supported !== true) return [];
   const active = currentSpaceId(s);
   const projectCount = (id: string) => projects.filter((p) => p.space_id === id).length;
+  const all = projects.filter((p) => !isFreeChatProject(p.id)).length;
   return [
     ...(s.spaces.length > 1
       ? [
           {
             title: "Spaces",
             inline: true,
-            children: s.spaces.map<MenuItem>((space) => ({
+            children: [
+              {
+                title: ALL_SPACES_TITLE,
+                subtitle: count(all, "project"),
+                leading: <AllSpacesMark size={20} />,
+                nativeIcon: "square.grid.2x2" as SFSymbol,
+                checked: active === null,
+                onPress: () => setCurrentSpace(ALL_SPACES),
+              },
+              ...s.spaces.map<MenuItem>((space) => ({
               title: space.name,
               subtitle: count(projectCount(space.id), "project"),
               leading: <SpaceTile space={space} size={20} />,
@@ -66,6 +93,7 @@ export function useSpaceMenuItems(): MenuItem[] {
               checked: space.id === active,
               onPress: () => setCurrentSpace(space.id),
             })),
+            ],
           },
         ]
       : []),
@@ -83,11 +111,18 @@ export function useNewSpaceItems(): MenuItem[] {
   return [NEW_SPACE];
 }
 
-/** The active space when there is a choice of two or more; null otherwise. */
-function usePickableSpace() {
+/** With a choice of two or more spaces, what is shown: one space, or null for All spaces. Undefined otherwise. */
+function usePickableSpace(): { space: Space | null } | undefined {
   const s = useSpaces();
-  const active = s.spaces.find((x) => x.id === currentSpaceId(s));
-  return s.supported === true && s.spaces.length > 1 ? (active ?? null) : null;
+  if (s.supported !== true || s.spaces.length < 2) return undefined;
+  return { space: s.spaces.find((x) => x.id === currentSpaceId(s)) ?? null };
+}
+
+/** A space's name and tile, or All spaces and its grid. */
+function shown(space: Space | null, size: number) {
+  return space
+    ? { name: space.name, tile: <SpaceTile space={space} size={size} /> }
+    : { name: ALL_SPACES_TITLE, tile: <AllSpacesMark size={size} /> };
 }
 
 /** The pill's row: tile, name, ⌄. Also what the menu grows out of. */
@@ -106,16 +141,17 @@ function PickerLabel({ name, tile }: { name: string; tile: ReactNode }) {
 
 /**
  * A header's centre title. With two or more spaces: a glass pill with the
- * active space's tile and name and a ⌄ that opens the space picker. Otherwise
- * `fallback` (the page's plain title, Home's wordmark).
+ * active space's tile and name (or All spaces) and a ⌄ that opens the space
+ * picker. Otherwise `fallback` (the page's plain title, Home's wordmark).
  */
 export function SpaceTitle({ fallback }: { fallback: ReactNode }) {
-  const active = usePickableSpace();
+  const pickable = usePickableSpace();
   const items = useSpaceMenuItems();
   const anchor = useRef<View>(null);
   const menu = useMenuSurface();
-  if (!active) return <>{fallback}</>;
-  const label = <PickerLabel name={active.name} tile={<SpaceTile space={active} size={18} />} />;
+  if (!pickable) return <>{fallback}</>;
+  const active = shown(pickable.space, 18);
+  const label = <PickerLabel name={active.name} tile={active.tile} />;
   return (
     <>
       {/* The menu redraws the pill's row where it sits while it grows out of it, so the pill steps aside (no fade). */}
@@ -183,23 +219,21 @@ export function ValueCapsule({
 }
 
 /**
- * The active space as a quiet chip that opens the same picker, for screens
- * whose header title is their own (Notes, Tasks, Projects). Shown only with two
- * or more spaces unless `always`, which keeps New space and Manage spaces
- * reachable on screens without another way there.
+ * The active space (or All spaces) as a quiet chip that opens the same picker,
+ * for screens whose header title is their own (Notes, Tasks, Projects). Shown
+ * only with two or more spaces unless `always`, which keeps New space and
+ * Manage spaces reachable on screens without another way there; a lone space is
+ * named, as before All spaces.
  */
 export function SpaceSwitcher({ compact = false, always = false }: { compact?: boolean; always?: boolean }) {
   const s = useSpaces();
   const items = useSpaceMenuItems();
-  const active = s.spaces.find((space) => space.id === currentSpaceId(s));
-  if (!active || !items.length || (s.spaces.length < 2 && !always)) return null;
+  if (!items.length || !s.spaces.length || (s.spaces.length < 2 && !always)) return null;
+  const space = s.spaces.length < 2 ? s.spaces[0]! : (s.spaces.find((x) => x.id === currentSpaceId(s)) ?? null);
+  const active = shown(space, compact ? 16 : 18);
   return (
     <MenuButton items={items} title="Spaces" label={`Space: ${active.name}. Switch space`} radius={radius.full}>
-      <ValueCapsule
-        compact={compact}
-        label={active.name}
-        leading={<SpaceTile space={active} size={compact ? 16 : 18} />}
-      />
+      <ValueCapsule compact={compact} label={active.name} leading={active.tile} />
     </MenuButton>
   );
 }

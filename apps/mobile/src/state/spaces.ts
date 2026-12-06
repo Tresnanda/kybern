@@ -44,14 +44,19 @@ type SpacesState = {
   /** null until the first `spaces.list` answers; false on daemons without spaces. */
   supported: boolean | null;
   spaces: Space[];
-  /** The space this phone shows, as saved. `currentSpaceId()` resolves a stale one. */
-  savedId: SpaceId | null;
+  /** The space this phone shows, as saved, or `ALL_SPACES`. `currentSpaceId()` resolves a missing or stale one to all. */
+  savedId: SpaceChoice | null;
   /**
    * The member the spaces were read from while the computer the phone is at was away; undefined when they came from it.
    * An image logo is loaded from the same machine: every member installs the logo under its own asset id (#245).
    */
   from?: MachineId;
 };
+
+/** The saved choice that shows every space's projects, the default. */
+export const ALL_SPACES = "all";
+/** What the phone remembers per computer: one space, or every space. */
+export type SpaceChoice = SpaceId | typeof ALL_SPACES;
 
 let state: SpacesState = { supported: null, spaces: [], savedId: null };
 const listeners = new Set<() => void>();
@@ -140,34 +145,36 @@ export async function loadSpaces() {
   }
 }
 
-/** The active space's id; null when the daemon has no spaces (show everything). */
-export function currentSpaceId(s: SpacesState = state): SpaceId | null {
-  if (s.supported === false) return null;
+/**
+ * The active space's id; null shows every space: All spaces (the default), a remembered space that no longer exists,
+ * and a daemon without spaces. Until the spaces load, a saved space is trusted.
+ */
+export function currentSpaceId(s: Pick<SpacesState, "supported" | "spaces" | "savedId"> = state): SpaceId | null {
+  if (s.supported === false || !s.savedId || s.savedId === ALL_SPACES) return null;
   if (s.supported === null) return s.savedId;
-  if (s.savedId && s.spaces.some((space) => space.id === s.savedId)) return s.savedId;
-  return s.spaces.find((space) => space.is_default)?.id ?? s.spaces[0]?.id ?? null;
+  return s.spaces.some((space) => space.id === s.savedId) ? s.savedId : null;
 }
 
 export function useSpaces() {
   return useSyncExternalStore(subscribe, read, read);
 }
 
-/** The active space, or null when the daemon has none. */
+/** The active space, or null for All spaces or when the daemon has none. */
 export function useCurrentSpace(): Space | null {
   const s = useSpaces();
   const id = currentSpaceId(s);
   return s.spaces.find((space) => space.id === id) ?? null;
 }
 
-/** Switch the space this phone shows. Nothing animates: lists simply show the other space. */
-export function setCurrentSpace(id: SpaceId) {
-  if (id === currentSpaceId()) return;
+/** Switch the space this phone shows, or `ALL_SPACES`. Nothing animates: lists simply show the other space. */
+export function setCurrentSpace(id: SpaceChoice) {
+  if ((id === ALL_SPACES ? null : id) === currentSpaceId()) return;
   publish({ savedId: id });
   const key = savedKey();
   if (key && Platform.OS !== "web") void SecureStore.setItemAsync(key, id).catch(() => {});
 }
 
-/** The projects of the active space (every project when the daemon has no spaces). */
+/** The projects of the active space (every project for All spaces or when the daemon has no spaces). */
 export function useSpaceProjects(): Project[] {
   const { projects } = useLists();
   const s = useSpaces();
@@ -222,7 +229,8 @@ export async function deleteSpace(id: SpaceId) {
   const result = await spacesRpc("spaces.delete", { space_id: id });
   publish({
     spaces: state.spaces.filter((s) => s.id !== id),
-    ...(state.savedId === id ? { savedId: result.moved_to } : {}),
+    // The space shown is gone: show every space.
+    ...(state.savedId === id ? { savedId: ALL_SPACES } : {}),
   });
   return result;
 }

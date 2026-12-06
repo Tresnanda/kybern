@@ -48,7 +48,7 @@ function ProjectRow({ project, detail, menu }: { project: Project; detail: strin
   );
 }
 
-// Projects of the active space, in the reader's order. Tap for the project
+// Projects of the active space (every project with All spaces), in the reader's order. Tap for the project
 // page; touch and hold to reorder, move to another space, rename or remove.
 export default function Projects() {
   const app = useApp();
@@ -73,7 +73,7 @@ export default function Projects() {
     setProjectOrder([...moveInOrder(ids, id, offset), ...others]);
   };
   const activeSpace = spaces.spaces.find((s) => s.id === currentSpaceId(spaces));
-  const manySpaces = !!activeSpace && spaces.spaces.length > 1;
+  const manySpaces = spaces.supported === true && spaces.spaces.length > 1;
 
   return (
     <PageChrome title="Projects" variant="large">
@@ -87,7 +87,7 @@ export default function Projects() {
           {ordered.length ? (
             <T tone="secondary" style={{ marginBottom: 24 }}>
               {manySpaces
-                ? `Projects in ${activeSpace.name}. Touch and hold one to reorder it or move it to another space.`
+                ? `${activeSpace ? `Projects in ${activeSpace.name}` : "Projects in every space"}. Touch and hold one to reorder it or move it to another space.`
                 : "Projects on your computer. Touch and hold one to reorder, rename or remove it."}
             </T>
           ) : null}
@@ -109,7 +109,7 @@ export default function Projects() {
           {!ordered.length && (
             <Empty
               icon="folder"
-              title={manySpaces ? `No projects in ${activeSpace.name}` : SPACE_COPY.emptyTitle}
+              title={manySpaces && activeSpace ? `No projects in ${activeSpace.name}` : SPACE_COPY.emptyTitle}
               detail="Choose a folder on your computer to start working with an agent."
             />
           )}
