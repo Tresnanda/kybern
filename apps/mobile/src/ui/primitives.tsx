@@ -1,5 +1,6 @@
 // Base primitives. Rules and examples: apps/mobile/docs/design-system.md.
 import { Busy } from "./Busy";
+import { HugeiconsIcon } from "@hugeicons/react-native";
 import { SymbolView } from "expo-symbols";
 import { useState, type PropsWithChildren, type ReactNode } from "react";
 import {
@@ -10,7 +11,6 @@ import {
   Text,
   TextInput,
   View,
-  useWindowDimensions,
   type GestureResponderEvent,
   type StyleProp,
   type TextInputProps,
@@ -76,9 +76,25 @@ export function T({
   );
 }
 export type { IconName } from "./icons";
-import { androidIcons, type IconName } from "./icons";
+import { ANDROID_FILLED, androidIcons, type IconName } from "./icons";
 /** Icons default to 21 pt, as they always were. */
 export const ICON_SIZE = 21;
+/**
+ * Hugeicons are drawn on a 24-unit grid with ~2 units of padding, where an SF
+ * Symbol fills its point size: the glyph grows by this much so the two read at
+ * the same optical size beside text.
+ */
+const HUGEICONS_OPTICAL = 1.08;
+/**
+ * Hugeicons' stroke, in its 24-unit grid: 1.5 from 18 pt up (the weight that sits
+ * beside SF Symbols' regular), a little heavier below so a 12 pt glyph keeps a
+ * 1 pt line, as small SF Symbols do.
+ */
+const hugeiconsStroke = (size: number) => (size >= 18 ? 1.5 : Math.min(2, (1.5 * 18) / size));
+/**
+ * One icon: the SF Symbol on iOS, its Hugeicons glyph on Android (`ui/icons.ts`).
+ * Always decorative: the control around it carries the label.
+ */
 export function Icon({
   name,
   size = ICON_SIZE,
@@ -89,15 +105,31 @@ export function Icon({
   color?: string;
 }) {
   const { colors } = useTheme();
-  const { fontScale } = useWindowDimensions();
-  // Android SymbolView renders scalable Text inside fixed icon bounds.
-  // Keep the glyph at its requested size while surrounding labels scale.
-  const symbolSize = Platform.OS === "android" ? size / fontScale : size;
+  const tint = color ?? colors.ink;
+  if (Platform.OS === "android") {
+    const glyph = Math.round(size * HUGEICONS_OPTICAL);
+    return (
+      <View
+        accessible={false}
+        importantForAccessibility="no-hide-descendants"
+        pointerEvents="none"
+        style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}
+      >
+        <HugeiconsIcon
+          icon={androidIcons[name]}
+          size={glyph}
+          color={tint}
+          strokeWidth={hugeiconsStroke(size)}
+          {...(ANDROID_FILLED.has(name) ? { fill: tint } : null)}
+        />
+      </View>
+    );
+  }
   return (
     <SymbolView
-      name={{ ios: name, android: androidIcons[name], web: androidIcons[name] }}
-      size={symbolSize}
-      tintColor={color ?? colors.ink}
+      name={name}
+      size={size}
+      tintColor={tint}
       weight="regular"
       style={{ width: size, height: size }}
     />

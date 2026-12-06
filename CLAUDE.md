@@ -62,7 +62,7 @@ cached views, layout cost) and the GPUIX reports in `apps/gpuix/perf/`.
 The Android/iOS app is in `apps/mobile`; read its README and the Mobile app
 section of `AGENTS.md` before editing it. Share protocol, transport, transcript,
 and composer logic through `packages/kybern-client`; use the mobile primitives,
-Ink tokens, and paired SF/Material icon map for native UI.
+Ink tokens, and paired SF/Hugeicons icon map for native UI.
 Android uses custom themed components and liquid-gooey-style animation; keep
 menus opaque and avoid stock Android controls. iOS may use native Liquid Glass.
 

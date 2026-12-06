@@ -1,141 +1,274 @@
-import type { SymbolViewProps } from "expo-symbols";
+import type { IconSvgElement } from "@hugeicons/react-native";
+import Alert02Icon from "@hugeicons/core-free-icons/Alert02Icon";
+import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
+import ArchiveIcon from "@hugeicons/core-free-icons/ArchiveIcon";
+import ArrowDataTransferHorizontalIcon from "@hugeicons/core-free-icons/ArrowDataTransferHorizontalIcon";
+import ArrowDown01Icon from "@hugeicons/core-free-icons/ArrowDown01Icon";
+import ArrowDown02Icon from "@hugeicons/core-free-icons/ArrowDown02Icon";
+import ArrowLeft01Icon from "@hugeicons/core-free-icons/ArrowLeft01Icon";
+import ArrowLeft02Icon from "@hugeicons/core-free-icons/ArrowLeft02Icon";
+import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
+import ArrowRight02Icon from "@hugeicons/core-free-icons/ArrowRight02Icon";
+import ArrowShrinkIcon from "@hugeicons/core-free-icons/ArrowShrinkIcon";
+import ArrowTurnBackwardIcon from "@hugeicons/core-free-icons/ArrowTurnBackwardIcon";
+import ArrowTurnDownIcon from "@hugeicons/core-free-icons/ArrowTurnDownIcon";
+import ArrowUp01Icon from "@hugeicons/core-free-icons/ArrowUp01Icon";
+import ArrowUp02Icon from "@hugeicons/core-free-icons/ArrowUp02Icon";
+import ArrowUpLeft01Icon from "@hugeicons/core-free-icons/ArrowUpLeft01Icon";
+import ArrowUpRight01Icon from "@hugeicons/core-free-icons/ArrowUpRight01Icon";
+import Atom02Icon from "@hugeicons/core-free-icons/Atom02Icon";
+import Attachment01Icon from "@hugeicons/core-free-icons/Attachment01Icon";
+import Book02Icon from "@hugeicons/core-free-icons/Book02Icon";
+import Briefcase01Icon from "@hugeicons/core-free-icons/Briefcase01Icon";
+import BubbleChatIcon from "@hugeicons/core-free-icons/BubbleChatIcon";
+import Building03Icon from "@hugeicons/core-free-icons/Building03Icon";
+import BulbIcon from "@hugeicons/core-free-icons/BulbIcon";
+import Camera01Icon from "@hugeicons/core-free-icons/Camera01Icon";
+import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
+import CancelCircleIcon from "@hugeicons/core-free-icons/CancelCircleIcon";
+import ChartColumnIcon from "@hugeicons/core-free-icons/ChartColumnIcon";
+import CheckListIcon from "@hugeicons/core-free-icons/CheckListIcon";
+import CheckmarkBadge01Icon from "@hugeicons/core-free-icons/CheckmarkBadge01Icon";
+import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02Icon";
+import CheckmarkSquare02Icon from "@hugeicons/core-free-icons/CheckmarkSquare02Icon";
+import CircleArrowDown02Icon from "@hugeicons/core-free-icons/CircleArrowDown02Icon";
+import CircleIcon from "@hugeicons/core-free-icons/CircleIcon";
+import Clock01Icon from "@hugeicons/core-free-icons/Clock01Icon";
+import Coffee01Icon from "@hugeicons/core-free-icons/Coffee01Icon";
+import CommandIcon from "@hugeicons/core-free-icons/CommandIcon";
+import ComputerIcon from "@hugeicons/core-free-icons/ComputerIcon";
+import ComputerTerminal01Icon from "@hugeicons/core-free-icons/ComputerTerminal01Icon";
+import ContrastIcon from "@hugeicons/core-free-icons/ContrastIcon";
+import Copy01Icon from "@hugeicons/core-free-icons/Copy01Icon";
+import CpuIcon from "@hugeicons/core-free-icons/CpuIcon";
+import CreditCardIcon from "@hugeicons/core-free-icons/CreditCardIcon";
+import DashedLineCircleIcon from "@hugeicons/core-free-icons/DashedLineCircleIcon";
+import DatabaseIcon from "@hugeicons/core-free-icons/DatabaseIcon";
+import Delete02Icon from "@hugeicons/core-free-icons/Delete02Icon";
+import FavouriteIcon from "@hugeicons/core-free-icons/FavouriteIcon";
+import File01Icon from "@hugeicons/core-free-icons/File01Icon";
+import File02Icon from "@hugeicons/core-free-icons/File02Icon";
+import FileAddIcon from "@hugeicons/core-free-icons/FileAddIcon";
+import FlashIcon from "@hugeicons/core-free-icons/FlashIcon";
+import FlaskConicalIcon from "@hugeicons/core-free-icons/FlaskConicalIcon";
+import Folder01Icon from "@hugeicons/core-free-icons/Folder01Icon";
+import FolderAddIcon from "@hugeicons/core-free-icons/FolderAddIcon";
+import GameController01Icon from "@hugeicons/core-free-icons/GameController01Icon";
+import GitBranchIcon from "@hugeicons/core-free-icons/GitBranchIcon";
+import GitMergeIcon from "@hugeicons/core-free-icons/GitMergeIcon";
+import GitPullRequestIcon from "@hugeicons/core-free-icons/GitPullRequestIcon";
+import Globe02Icon from "@hugeicons/core-free-icons/Globe02Icon";
+import GridViewIcon from "@hugeicons/core-free-icons/GridViewIcon";
+import Hammer01Icon from "@hugeicons/core-free-icons/Hammer01Icon";
+import HandIcon from "@hugeicons/core-free-icons/HandIcon";
+import HashtagIcon from "@hugeicons/core-free-icons/HashtagIcon";
+import HelpCircleIcon from "@hugeicons/core-free-icons/HelpCircleIcon";
+import HistoryIcon from "@hugeicons/core-free-icons/HistoryIcon";
+import Image01Icon from "@hugeicons/core-free-icons/Image01Icon";
+import InboxUploadIcon from "@hugeicons/core-free-icons/InboxUploadIcon";
+import Key01Icon from "@hugeicons/core-free-icons/Key01Icon";
+import KeyboardIcon from "@hugeicons/core-free-icons/KeyboardIcon";
+import KeyboardOffIcon from "@hugeicons/core-free-icons/KeyboardOffIcon";
+import LaptopIcon from "@hugeicons/core-free-icons/LaptopIcon";
+import Layers01Icon from "@hugeicons/core-free-icons/Layers01Icon";
+import Layout3ColumnIcon from "@hugeicons/core-free-icons/Layout3ColumnIcon";
+import Leaf01Icon from "@hugeicons/core-free-icons/Leaf01Icon";
+import LeftToRightListBulletIcon from "@hugeicons/core-free-icons/LeftToRightListBulletIcon";
+import Link01Icon from "@hugeicons/core-free-icons/Link01Icon";
+import LockKeyholeIcon from "@hugeicons/core-free-icons/LockKeyholeIcon";
+import LockKeyholeOpenIcon from "@hugeicons/core-free-icons/LockKeyholeOpenIcon";
+import MinusSignCircleIcon from "@hugeicons/core-free-icons/MinusSignCircleIcon";
+import MoreHorizontalIcon from "@hugeicons/core-free-icons/MoreHorizontalIcon";
+import MusicNote01Icon from "@hugeicons/core-free-icons/MusicNote01Icon";
+import NoteEditIcon from "@hugeicons/core-free-icons/NoteEditIcon";
+import PackageIcon from "@hugeicons/core-free-icons/PackageIcon";
+import PaintBrush01Icon from "@hugeicons/core-free-icons/PaintBrush01Icon";
+import PauseCircleIcon from "@hugeicons/core-free-icons/PauseCircleIcon";
+import PencilEdit01Icon from "@hugeicons/core-free-icons/PencilEdit01Icon";
+import PinIcon from "@hugeicons/core-free-icons/PinIcon";
+import PinOffIcon from "@hugeicons/core-free-icons/PinOffIcon";
+import PlusSignCircleIcon from "@hugeicons/core-free-icons/PlusSignCircleIcon";
+import PlusSignIcon from "@hugeicons/core-free-icons/PlusSignIcon";
+import Pulse01Icon from "@hugeicons/core-free-icons/Pulse01Icon";
+import PuzzleIcon from "@hugeicons/core-free-icons/PuzzleIcon";
+import QrCodeScanIcon from "@hugeicons/core-free-icons/QrCodeScanIcon";
+import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
+import RotateLeft01Icon from "@hugeicons/core-free-icons/RotateLeft01Icon";
+import Route01Icon from "@hugeicons/core-free-icons/Route01Icon";
+import ScanIcon from "@hugeicons/core-free-icons/ScanIcon";
+import Search01Icon from "@hugeicons/core-free-icons/Search01Icon";
+import SecurityLockIcon from "@hugeicons/core-free-icons/SecurityLockIcon";
+import SentIcon from "@hugeicons/core-free-icons/SentIcon";
+import ServerStack01Icon from "@hugeicons/core-free-icons/ServerStack01Icon";
+import Settings02Icon from "@hugeicons/core-free-icons/Settings02Icon";
+import Share03Icon from "@hugeicons/core-free-icons/Share03Icon";
+import Shield01Icon from "@hugeicons/core-free-icons/Shield01Icon";
+import SidebarLeftIcon from "@hugeicons/core-free-icons/SidebarLeftIcon";
+import SidebarRightIcon from "@hugeicons/core-free-icons/SidebarRightIcon";
+import SlidersHorizontalIcon from "@hugeicons/core-free-icons/SlidersHorizontalIcon";
+import SmartphoneIcon from "@hugeicons/core-free-icons/SmartphoneIcon";
+import SourceCodeIcon from "@hugeicons/core-free-icons/SourceCodeIcon";
+import SparkleIcon from "@hugeicons/core-free-icons/SparkleIcon";
+import SparklesIcon from "@hugeicons/core-free-icons/SparklesIcon";
+import SquareIcon from "@hugeicons/core-free-icons/SquareIcon";
+import StarIcon from "@hugeicons/core-free-icons/StarIcon";
+import StopIcon from "@hugeicons/core-free-icons/StopIcon";
+import Target02Icon from "@hugeicons/core-free-icons/Target02Icon";
+import TextItalicIcon from "@hugeicons/core-free-icons/TextItalicIcon";
+import TextUnderlineIcon from "@hugeicons/core-free-icons/TextUnderlineIcon";
+import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon";
+import TimerOffIcon from "@hugeicons/core-free-icons/TimerOffIcon";
+import UndoIcon from "@hugeicons/core-free-icons/UndoIcon";
+import UnfoldMoreIcon from "@hugeicons/core-free-icons/UnfoldMoreIcon";
+import UserCircleIcon from "@hugeicons/core-free-icons/UserCircleIcon";
+import UserGroupIcon from "@hugeicons/core-free-icons/UserGroupIcon";
+import UserIcon from "@hugeicons/core-free-icons/UserIcon";
+import UserMultiple02Icon from "@hugeicons/core-free-icons/UserMultiple02Icon";
+import WifiOff01Icon from "@hugeicons/core-free-icons/WifiOff01Icon";
 
-// Every app icon has a native SF Symbol and a bundled Material Symbol.
+// Every app icon has two drawings: the key is the iOS SF Symbol (drawn by
+// SymbolView), the value the Android Hugeicons glyph (stroke rounded, drawn by
+// HugeiconsIcon in `Icon`, ui/primitives.tsx). Add both for a new icon. Import
+// each Hugeicons glyph by its own path, never from the package index: Metro
+// doesn't tree-shake, and the index pulls in all ~6,000 icons.
+//
+// Hugeicons' free set is outline only. A `.fill` symbol with a closed shape
+// fills it on Android (`ANDROID_FILLED`); the rest share the outline glyph.
 export const androidIcons = {
-  archivebox: "archive",
-  "arrow.clockwise": "refresh",
-  "arrow.down": "arrow_downward",
-  "arrow.down.circle": "download",
-  "arrow.down.right.and.arrow.up.left": "close_fullscreen",
-  "arrow.left": "arrow_back",
-  "arrow.right": "arrow_forward",
-  "arrow.triangle.branch": "fork_right",
-  "arrow.triangle.merge": "call_merge",
-  "arrow.triangle.pull": "merge",
-  "arrow.triangle.swap": "swap_horiz",
-  "arrow.turn.down.right": "subdirectory_arrow_right",
-  "arrow.turn.up.left": "subdirectory_arrow_left",
-  "arrow.uturn.backward": "undo",
-  "arrow.up": "arrow_upward",
-  "arrow.up.left": "north_west",
-  "arrow.up.right": "north_east",
-  camera: "photo_camera",
-  "chart.bar": "bar_chart",
-  checkmark: "check",
-  "checkmark.circle": "check_circle",
-  "checkmark.circle.fill": "check_circle",
-  "checkmark.seal": "verified",
-  "checkmark.square.fill": "check_box",
-  checklist: "checklist",
-  "chevron.down": "expand_more",
-  "chevron.left": "chevron_left",
-  "chevron.right": "chevron_right",
-  "chevron.up": "expand_less",
-  "chevron.up.chevron.down": "unfold_more",
-  circle: "circle",
-  "circle.dotted": "pending",
-  "circle.lefthalf.filled": "contrast",
-  clock: "schedule",
-  "clock.arrow.circlepath": "history",
-  "clock.badge.xmark": "timer_off",
-  command: "keyboard_command_key",
-  display: "desktop_windows",
-  doc: "description",
-  "doc.badge.plus": "note_add",
-  "doc.on.doc": "content_copy",
-  "doc.text": "description",
-  ellipsis: "more_horiz",
-  "exclamationmark.circle": "error",
-  "exclamationmark.triangle": "warning",
-  folder: "folder",
-  "folder.badge.plus": "create_new_folder",
-  "folder.fill": "folder_open",
-  gearshape: "settings",
-  globe: "language",
-  hammer: "construction",
-  "hand.raised": "pan_tool",
-  iphone: "smartphone",
-  italic: "format_italic",
-  key: "key",
-  keyboard: "keyboard",
-  "keyboard.chevron.compact.down": "keyboard_hide",
-  laptopcomputer: "laptop_mac",
-  link: "link",
-  lock: "lock",
-  "lock.open": "lock_open",
-  "lock.shield": "shield_lock",
-  magnifyingglass: "search",
-  "minus.circle": "remove_circle",
-  number: "tag",
-  paperclip: "attach_file",
-  "pause.circle": "pause_circle",
-  pencil: "edit",
-  "person.2": "group",
-  "person.crop.circle": "account_circle",
-  photo: "image",
-  pin: "push_pin",
-  "pin.fill": "push_pin",
-  plus: "add",
-  paperplane: "send",
-  "point.topleft.down.to.point.bottomright.curvepath": "route",
-  "puzzlepiece.extension": "extension",
-  shippingbox: "inventory_2",
-  "qrcode.viewfinder": "qr_code_scanner",
-  "sidebar.left": "left_panel_open",
-  "sidebar.right": "right_panel_open",
-  "slider.horizontal.3": "tune",
-  sparkle: "auto_awesome",
-  sparkles: "auto_awesome",
-  square: "check_box_outline_blank",
-  "square.and.arrow.up": "ios_share",
-  "square.and.pencil": "edit_square",
-  "square.grid.2x2": "grid_view",
-  "square.stack.3d.up": "stacks",
-  stop: "stop",
-  "stop.fill": "stop",
-  terminal: "terminal",
-  trash: "delete",
-  "tray.and.arrow.up": "unarchive",
-  "text.bubble": "chat_bubble",
-  underline: "format_underlined",
-  viewfinder: "center_focus_strong",
-  "waveform.path": "monitoring",
-  "wifi.slash": "wifi_off",
-  "questionmark.circle": "help",
-  xmark: "close",
-  "xmark.circle": "cancel",
-  "rectangle.split.3x1": "view_column",
-  "plus.circle.fill": "add_circle",
-  "pin.slash": "keep_off",
-  "list.bullet": "format_list_bulleted",
-  briefcase: "work",
-  "building.2": "apartment",
-  "person.3": "groups",
-  person: "person",
-  target: "track_changes",
-  lightbulb: "lightbulb",
-  "chevron.left.forwardslash.chevron.right": "code",
-  cpu: "memory",
-  "server.rack": "dns",
-  "cylinder.split.1x2": "database",
-  atom: "science",
-  flask: "science",
-  book: "menu_book",
-  paintbrush: "brush",
-  "music.note": "music_note",
-  gamecontroller: "sports_esports",
-  leaf: "eco",
-  "cup.and.saucer": "coffee",
-  heart: "favorite",
-  star: "star",
-  bolt: "bolt",
-  "bolt.fill": "bolt",
-  "arrow.counterclockwise": "replay",
-  shield: "shield",
-  creditcard: "credit_card",
-} as const satisfies Record<
-  string,
-  NonNullable<Exclude<SymbolViewProps["name"], string>["android"]>
->;
+  archivebox: ArchiveIcon,
+  "arrow.clockwise": RefreshIcon,
+  "arrow.down": ArrowDown02Icon,
+  "arrow.down.circle": CircleArrowDown02Icon,
+  "arrow.down.right.and.arrow.up.left": ArrowShrinkIcon,
+  "arrow.left": ArrowLeft02Icon,
+  "arrow.right": ArrowRight02Icon,
+  "arrow.triangle.branch": GitBranchIcon,
+  "arrow.triangle.merge": GitMergeIcon,
+  "arrow.triangle.pull": GitPullRequestIcon,
+  "arrow.triangle.swap": ArrowDataTransferHorizontalIcon,
+  "arrow.turn.down.right": ArrowTurnDownIcon,
+  "arrow.turn.up.left": ArrowTurnBackwardIcon,
+  "arrow.uturn.backward": UndoIcon,
+  "arrow.up": ArrowUp02Icon,
+  "arrow.up.left": ArrowUpLeft01Icon,
+  "arrow.up.right": ArrowUpRight01Icon,
+  camera: Camera01Icon,
+  "chart.bar": ChartColumnIcon,
+  checkmark: Tick02Icon,
+  "checkmark.circle": CheckmarkCircle02Icon,
+  "checkmark.circle.fill": CheckmarkCircle02Icon,
+  "checkmark.seal": CheckmarkBadge01Icon,
+  "checkmark.square.fill": CheckmarkSquare02Icon,
+  checklist: CheckListIcon,
+  "chevron.down": ArrowDown01Icon,
+  "chevron.left": ArrowLeft01Icon,
+  "chevron.right": ArrowRight01Icon,
+  "chevron.up": ArrowUp01Icon,
+  "chevron.up.chevron.down": UnfoldMoreIcon,
+  circle: CircleIcon,
+  "circle.dotted": DashedLineCircleIcon,
+  "circle.lefthalf.filled": ContrastIcon,
+  clock: Clock01Icon,
+  "clock.arrow.circlepath": HistoryIcon,
+  "clock.badge.xmark": TimerOffIcon,
+  command: CommandIcon,
+  display: ComputerIcon,
+  doc: File01Icon,
+  "doc.badge.plus": FileAddIcon,
+  "doc.on.doc": Copy01Icon,
+  "doc.text": File02Icon,
+  ellipsis: MoreHorizontalIcon,
+  "exclamationmark.circle": AlertCircleIcon,
+  "exclamationmark.triangle": Alert02Icon,
+  folder: Folder01Icon,
+  "folder.badge.plus": FolderAddIcon,
+  "folder.fill": Folder01Icon,
+  gearshape: Settings02Icon,
+  globe: Globe02Icon,
+  hammer: Hammer01Icon,
+  "hand.raised": HandIcon,
+  iphone: SmartphoneIcon,
+  italic: TextItalicIcon,
+  key: Key01Icon,
+  keyboard: KeyboardIcon,
+  "keyboard.chevron.compact.down": KeyboardOffIcon,
+  laptopcomputer: LaptopIcon,
+  link: Link01Icon,
+  lock: LockKeyholeIcon,
+  "lock.open": LockKeyholeOpenIcon,
+  "lock.shield": SecurityLockIcon,
+  magnifyingglass: Search01Icon,
+  "minus.circle": MinusSignCircleIcon,
+  number: HashtagIcon,
+  paperclip: Attachment01Icon,
+  "pause.circle": PauseCircleIcon,
+  pencil: PencilEdit01Icon,
+  "person.2": UserGroupIcon,
+  "person.crop.circle": UserCircleIcon,
+  photo: Image01Icon,
+  pin: PinIcon,
+  "pin.fill": PinIcon,
+  plus: PlusSignIcon,
+  paperplane: SentIcon,
+  "point.topleft.down.to.point.bottomright.curvepath": Route01Icon,
+  "puzzlepiece.extension": PuzzleIcon,
+  shippingbox: PackageIcon,
+  "qrcode.viewfinder": QrCodeScanIcon,
+  "sidebar.left": SidebarLeftIcon,
+  "sidebar.right": SidebarRightIcon,
+  "slider.horizontal.3": SlidersHorizontalIcon,
+  sparkle: SparkleIcon,
+  sparkles: SparklesIcon,
+  square: SquareIcon,
+  "square.and.arrow.up": Share03Icon,
+  "square.and.pencil": NoteEditIcon,
+  "square.grid.2x2": GridViewIcon,
+  "square.stack.3d.up": Layers01Icon,
+  stop: StopIcon,
+  "stop.fill": StopIcon,
+  terminal: ComputerTerminal01Icon,
+  trash: Delete02Icon,
+  "tray.and.arrow.up": InboxUploadIcon,
+  "text.bubble": BubbleChatIcon,
+  underline: TextUnderlineIcon,
+  viewfinder: ScanIcon,
+  "waveform.path": Pulse01Icon,
+  "wifi.slash": WifiOff01Icon,
+  "questionmark.circle": HelpCircleIcon,
+  xmark: Cancel01Icon,
+  "xmark.circle": CancelCircleIcon,
+  "rectangle.split.3x1": Layout3ColumnIcon,
+  "plus.circle.fill": PlusSignCircleIcon,
+  "pin.slash": PinOffIcon,
+  "list.bullet": LeftToRightListBulletIcon,
+  briefcase: Briefcase01Icon,
+  "building.2": Building03Icon,
+  "person.3": UserMultiple02Icon,
+  person: UserIcon,
+  target: Target02Icon,
+  lightbulb: BulbIcon,
+  "chevron.left.forwardslash.chevron.right": SourceCodeIcon,
+  cpu: CpuIcon,
+  "server.rack": ServerStack01Icon,
+  "cylinder.split.1x2": DatabaseIcon,
+  atom: Atom02Icon,
+  flask: FlaskConicalIcon,
+  book: Book02Icon,
+  paintbrush: PaintBrush01Icon,
+  "music.note": MusicNote01Icon,
+  gamecontroller: GameController01Icon,
+  leaf: Leaf01Icon,
+  "cup.and.saucer": Coffee01Icon,
+  heart: FavouriteIcon,
+  star: StarIcon,
+  bolt: FlashIcon,
+  "bolt.fill": FlashIcon,
+  "arrow.counterclockwise": RotateLeft01Icon,
+  shield: Shield01Icon,
+  creditcard: CreditCardIcon,
+} as const satisfies Record<string, IconSvgElement>;
 
 export type IconName = keyof typeof androidIcons;
+
+/** SF `.fill` symbols whose Hugeicons outline is a closed shape: Android fills it with the icon's colour. */
+export const ANDROID_FILLED: ReadonlySet<IconName> = new Set<IconName>(["stop.fill", "bolt.fill", "pin.fill", "folder.fill"]);

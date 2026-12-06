@@ -480,7 +480,8 @@ Physical iOS development builds require Apple signing and registered devices.
 Store submission credentials are configured when preparing a release. Native changes, including Android
 system appearance, require a new development build; Metro reload is insufficient.
 
-Android uses bundled Material Symbols alongside iOS SF Symbols. Root surfaces and
+Android draws Hugeicons (`@hugeicons/react-native`, the free stroke-rounded set) where iOS
+draws SF Symbols; `src/ui/icons.ts` pairs them. Root surfaces and
 system bar content follow the selected appearance. The terminal empty state keeps
 its own responsive inset while an open shell retains the full canvas. Latest sits
 at the trailing edge of the Files, Terminal, and Tasks & agents row.

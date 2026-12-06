@@ -87,7 +87,11 @@ Status hues for glyphs come from `taskColors()` in `TaskGlyphs.tsx`.
 
 ### `T`, `Icon`, `Tap`, `IconButton` (`primitives.tsx`)
 
-- `Icon` defaults to 22 pt on iOS and 24 dp on Android; row icons use 20.
+- `Icon` defaults to 21 pt; row icons use 20. iOS draws the SF Symbol, Android
+  its Hugeicons glyph from `icons.ts` (stroke rounded, 1.5 units from 18 pt and
+  heavier below so small glyphs keep a 1 pt line, drawn 8 % larger for optical
+  parity, `.fill` symbols with a closed shape filled). Icons are decorative; the
+  control carries the label.
 - `Tap` is the only pressable. `feedback`: `"scale"` (default, buttons: 0.96,
   no fade), `"highlight"` (rows: `raised` background, 80 ms in / 200 ms out),
   `"none"`. Column layouts are centered; `flexDirection: "row"` keeps its own

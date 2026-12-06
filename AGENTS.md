@@ -187,7 +187,8 @@ native module" in `apps/gpuix/native/README.md` first.
 
 - Read `apps/mobile/README.md` before working on the companion. Reuse
   `src/ui/primitives.tsx`, `src/ui/theme.tsx`, and existing feature components.
-  Icons need both an SF Symbol and a Material Symbol in `src/ui/icons.ts`.
+  Icons need both an SF Symbol (iOS) and a Hugeicons glyph (Android, stroke
+  rounded, imported by its own path) in `src/ui/icons.ts`.
 - Android uses custom themed components and liquid-gooey-style motion, not stock
   native Android controls. Menus must have opaque readable surfaces. iOS may use
   native Liquid Glass. Preserve this platform distinction when adding UI.
