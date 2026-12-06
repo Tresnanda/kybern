@@ -448,17 +448,21 @@ function ActionTile({
       onPress={onPress}
       style={{
         flex: 1,
-        minHeight: 64,
-        gap: space.xs,
+        minHeight: 72,
+        // Icon over label, centred in the tile with real inner padding (the label used to sit on the tile's edge).
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 6,
         paddingVertical: space.md,
+        paddingHorizontal: space.sm,
         borderRadius: radius.md,
         borderCurve: "continuous",
         backgroundColor: colors.card,
         opacity: disabled ? 0.45 : 1,
       }}
     >
-      <Icon name={icon} size={20} color={colors.ink} />
-      <T variant="footnote" numberOfLines={1}>
+      <Icon name={icon} size={22} color={colors.ink} />
+      <T variant="footnote" numberOfLines={1} style={{ textAlign: "center" }}>
         {title}
       </T>
     </Tap>
