@@ -1,4 +1,5 @@
-import { Stack, router, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
+import { ChromePage, PageChrome } from "../src/features/PageChrome";
 import { useEffect, useRef, useState } from "react";
 import { TextInput, View } from "react-native";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
@@ -21,7 +22,7 @@ import type { MachineId } from "../src/state/protocol";
 import { useLists } from "../src/state/useLists";
 import { MenuButton } from "../src/ui/ActionMenu";
 import { CheckRow } from "../src/ui/CheckRow";
-import { Button, ErrorBanner, Field, Icon, Page, Row, T, Tap, styles } from "../src/ui/primitives";
+import { Button, ErrorBanner, Field, Icon, Row, T, Tap, styles } from "../src/ui/primitives";
 import { Segmented } from "../src/ui/Segmented";
 import { MONO, useTheme } from "../src/ui/theme";
 
@@ -109,16 +110,15 @@ export default function AddProject() {
   const groups = supportsGroupProjects();
   if (projectId)
     return (
-      <>
-        <Stack.Screen options={{ title: GROUP_COPY.addRepositories.replace("…", "") }} />
+      <PageChrome title={GROUP_COPY.addRepositories.replace("…", "")}>
         {group ? (
           <GroupForm existing={group} target={machineHub().routeFor({ project_id: group.id })} />
         ) : (
-          <Page>
+          <ChromePage>
             <T tone="secondary">This project is no longer on your computer.</T>
-          </Page>
+          </ChromePage>
         )}
-      </>
+      </PageChrome>
     );
   const picker = groups ? (
     <Segmented
@@ -131,7 +131,11 @@ export default function AddProject() {
       ]}
     />
   ) : null;
-  return <NewProject kind={kind} picker={picker} />;
+  return (
+    <PageChrome title="Add project">
+      <NewProject kind={kind} picker={picker} />
+    </PageChrome>
+  );
 }
 
 /** A new project goes on the machine picked here: the computer the phone is at, or another live one while it is away. */
@@ -194,7 +198,7 @@ function SingleForm({ header, target, where }: { header: React.ReactNode; target
     }
   }
   return (
-    <Page>
+    <ChromePage>
       {header}
       <Animated.View entering={header ? swap : undefined}>
         <T tone="secondary" style={{ marginTop: header ? 14 : 0, marginBottom: 24 }}>
@@ -226,7 +230,7 @@ function SingleForm({ header, target, where }: { header: React.ReactNode; target
           </View>
         )}
       </Animated.View>
-    </Page>
+    </ChromePage>
   );
 }
 
@@ -332,7 +336,7 @@ function GroupForm({
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <Page>
+      <ChromePage>
         {header}
         <Animated.View entering={header ? swap : undefined}>
           <T variant="caption" tone="secondary" style={{ marginTop: header ? 14 : 0 }}>
@@ -510,7 +514,7 @@ function GroupForm({
             </View>
           )}
         </Animated.View>
-      </Page>
+      </ChromePage>
       {scan && (
         <View style={{ paddingHorizontal: 24, paddingTop: 10, paddingBottom: insets.bottom + 12, backgroundColor: colors.background, gap: 10 }}>
           <T variant="caption" tone={blocked && selected.length ? "warning" : "secondary"} style={{ textAlign: "center" }} accessibilityLiveRegion="polite">

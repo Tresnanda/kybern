@@ -1,5 +1,5 @@
 // One machine: how it is doing, what it is made of and which agents it runs, with the same actions as its row's menu.
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { harnessChips, machineSpecs } from "../../../../packages/kybern-client/src/machineSpecs";
@@ -12,7 +12,8 @@ import { specRows } from "../../src/machines/settingsModel";
 import { canManageNetwork, networkStatus, readMachineInfo } from "../../src/state/machineActions";
 import { errorText, machineHub, useApp, useMachineView } from "../../src/state/runtime";
 import { ListRow, SectionFooter } from "../../src/ui/List";
-import { Empty, ErrorBanner, Group, Page, T } from "../../src/ui/primitives";
+import { Empty, ErrorBanner, Group, T } from "../../src/ui/primitives";
+import { ChromePage, PageChrome } from "../../src/features/PageChrome";
 import { useTheme } from "../../src/ui/theme";
 
 // What each machine last said about itself, so an offline machine still shows its specs.
@@ -53,10 +54,11 @@ export default function MachineDetail() {
   }, [id, live, view.version]);
   if (!connection) {
     return (
-      <Page>
-        <Stack.Screen options={{ title: "Machine" }} />
-        <Empty icon="laptopcomputer" title="Machine not found" detail="It may have been removed from this phone." />
-      </Page>
+      <PageChrome title="Machine">
+        <ChromePage>
+          <Empty icon="laptopcomputer" title="Machine not found" detail="It may have been removed from this phone." />
+        </ChromePage>
+      </PageChrome>
     );
   }
   const relayName = connection.relayVia ? machineHub().connections().find((c) => c.record.machineId === connection.relayVia)?.record.name : undefined;
@@ -71,9 +73,8 @@ export default function MachineDetail() {
   const rows = specRows(connection.info?.os, machineSpecs(info));
   const chips = harnessChips(info?.harnesses);
   return (
-    <>
-      <Stack.Screen options={{ title: connection.record.name }} />
-      <Page>
+    <PageChrome title={connection.record.name}>
+      <ChromePage>
         <ErrorBanner error={error} />
         <Section first>
           <ListRow
@@ -128,7 +129,7 @@ export default function MachineDetail() {
             setError,
           )}
         </Section>
-      </Page>
-    </>
+      </ChromePage>
+    </PageChrome>
   );
 }

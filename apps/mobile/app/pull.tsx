@@ -3,9 +3,9 @@
 // Check out and Send to agent pick a worktree conversation in a sheet; comments can be
 // selected and sent to an agent that repairs the branch.
 import * as Clipboard from "expo-clipboard";
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
-import { Linking, RefreshControl, ScrollView, View } from "react-native";
+import { Linking, RefreshControl, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   PR_STATE_WORDS,
@@ -25,9 +25,12 @@ import { usePrPage, usePullRequest } from "../src/state/pulls";
 import { errorText } from "../src/state/runtime";
 import { relativeTime } from "../src/state/threadList";
 import { Alert, confirm } from "../src/ui/Alert";
+import { ChromeBar } from "../src/ui/ChromeBar";
+import type { MenuItem } from "../src/ui/menuModel";
+import { ChromePage, PageChrome } from "../src/features/PageChrome";
 import { Check } from "../src/ui/CheckRow";
 import { Markdown } from "../src/ui/Markdown";
-import { Button, ErrorBanner, Icon, IconButton, styles, T, Tap } from "../src/ui/primitives";
+import { Button, ErrorBanner, Icon, styles, T, Tap } from "../src/ui/primitives";
 import { StatusGlyph } from "../src/ui/TaskGlyphs";
 import { showToast } from "../src/ui/Toast";
 import { useTheme } from "../src/ui/theme";
@@ -97,59 +100,32 @@ export default function PullRequestScreen() {
     });
   // Send to agent and Check out work in the project's own repository, not a group member's.
   const local = open && !repo;
-  const menu = () =>
-    Alert.alert(p ? `#${number} ${p.title}` : `#${number}`, undefined, [
-      ...(local
-        ? [
-            { text: "Send to agent…", onPress: () => openSheet("repair") },
-            { text: "Check out…", onPress: () => openSheet("checkout") },
-          ]
-        : []),
-      ...(p
-        ? [
-            { text: "Open on GitHub", onPress: () => void Linking.openURL(p.url) },
-            { text: "Copy link", onPress: copyLink },
-          ]
-        : []),
-      ...(open ? [{ text: "Close pull request…", style: "destructive" as const, onPress: close }] : []),
-      { text: "Cancel", style: "cancel" as const },
-    ]);
+  const menu: MenuItem[] = [
+    ...(local
+      ? [
+          { title: "Send to agent…", icon: "paperplane" as const, onPress: () => openSheet("repair") },
+          { title: "Check out…", icon: "arrow.triangle.branch" as const, onPress: () => openSheet("checkout") },
+        ]
+      : []),
+    ...(p
+      ? [
+          { title: "Open on GitHub", icon: "arrow.up.right" as const, onPress: () => void Linking.openURL(p.url) },
+          { title: "Copy link", icon: "link" as const, onPress: copyLink },
+        ]
+      : []),
+    ...(open ? [{ title: "Close pull request…", icon: "xmark.circle" as const, destructive: true, onPress: close }] : []),
+  ];
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <Stack.Screen
-        options={{
-          title: `#${number}`,
-          headerRight: () => (
-            <View style={styles.line}>
-              {open && (
-                <Tap
-                  label="Review this pull request"
-                  disabled={!detail}
-                  onPress={() => openSheet("review")}
-                  hitSlop={8}
-                  style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 8 }}
-                >
-                  <T variant="label" tone={detail ? "ink" : "muted"}>
-                    Review
-                  </T>
-                </Tap>
-              )}
-              <IconButton name="ellipsis" label="Pull request actions" onPress={menu} />
-            </View>
-          ),
-        }}
-      />
-      <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{
-          paddingHorizontal: 24,
-          paddingTop: 8,
-          paddingBottom: insets.bottom + (selected ? 120 : 40),
-          width: "100%",
-          maxWidth: 760,
-          alignSelf: "center",
-        }}
+    <PageChrome
+      title={`#${number}`}
+      actions={[
+        open && { text: "Review", label: "Review this pull request", disabled: !detail, onPress: () => openSheet("review") },
+        { menu, title: p ? `#${number} ${p.title}` : `#${number}`, label: "Pull request actions" },
+      ]}
+    >
+      <ChromePage
+        contentStyle={{ paddingBottom: insets.bottom + (selected ? 120 : 40) }}
         refreshControl={
           <RefreshControl
             refreshing={refreshing && pr.loading}
@@ -321,28 +297,17 @@ export default function PullRequestScreen() {
             </PrSection>
           </>
         )}
-      </ScrollView>
+      </ChromePage>
       {selected > 0 && open && (
-        <View
-          style={{
-            position: "absolute",
-            start: 0,
-            end: 0,
-            bottom: 0,
-            paddingHorizontal: 24,
-            paddingTop: 12,
-            paddingBottom: Math.max(insets.bottom, 16),
-            backgroundColor: colors.background,
-          }}
-        >
-          <View style={{ width: "100%", maxWidth: 760, alignSelf: "center" }}>
+        <ChromeBar edge="bottom" style={{ paddingHorizontal: 24, paddingTop: 12 }}>
+          <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", paddingBottom: 16 }}>
             <Button icon="paperplane" onPress={() => openSheet("repair")}>
               {`Send ${count(selected, "comment")} to agent`}
             </Button>
           </View>
-        </View>
+        </ChromeBar>
       )}
-    </View>
+    </PageChrome>
   );
 }
 

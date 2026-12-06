@@ -1,10 +1,10 @@
 import * as Haptics from "expo-haptics";
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ScrollView, TextInput, View } from "react-native";
+import { TextInput, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ModeToggle } from "../src/features/NoteView";
+import { ChromeInset, ChromePage, PageChrome } from "../src/features/PageChrome";
 import {
   attempt,
   changePriority,
@@ -432,21 +432,22 @@ export default function TaskScreen() {
 
   if (!task)
     return (
-      <View style={{ flex: 1, backgroundColor: colors.background, paddingHorizontal: 24 }}>
-        <Stack.Screen options={{ title: "" }} />
-        {missing ? (
-          <Empty
-            icon="checklist"
-            title="This task is gone"
-            detail="It was deleted, or it belongs to another computer."
-            action={<Button onPress={() => router.back()}>Go back</Button>}
-          />
-        ) : (
-          <T variant="caption" tone="secondary" style={{ paddingVertical: 24 }}>
-            {connected ? "Loading task…" : "Connect your computer to open this task."}
-          </T>
-        )}
-      </View>
+      <PageChrome title="Task">
+        <ChromeInset style={{ paddingHorizontal: 24 }}>
+          {missing ? (
+            <Empty
+              icon="checklist"
+              title="This task is gone"
+              detail="It was deleted, or it belongs to another computer."
+              action={<Button onPress={() => router.back()}>Go back</Button>}
+            />
+          ) : (
+            <T variant="caption" tone="secondary" style={{ paddingVertical: 24 }}>
+              {connected ? "Loading task…" : "Connect your computer to open this task."}
+            </T>
+          )}
+        </ChromeInset>
+      </PageChrome>
     );
 
   const run = latestRun(task);
@@ -521,38 +522,20 @@ export default function TaskScreen() {
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: colors.background }}>
-      <Stack.Screen
-        options={{
-          title: task.key,
-          headerRight: () => (
-            <View style={styles.line}>
-              <ModeToggle
-                editing={editing}
-                onChange={setMode}
-                disabled={!connected || saving}
-              />
-              <IconButton
-                name="ellipsis"
-                label="Task options"
-                onPress={() => taskMenu(task, { afterDelete: () => router.back() })}
-              />
-            </View>
-          ),
-        }}
-      />
-      <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="interactive"
-        contentContainerStyle={{
-          paddingHorizontal: 24,
-          paddingTop: 8,
-          paddingBottom: insets.bottom + 96,
-          width: "100%",
-          maxWidth: 760,
-          alignSelf: "center",
-        }}
+      <PageChrome
+        title={task.key}
+        actions={[
+          {
+            text: editing ? "Done" : "Edit",
+            label: editing ? "Done editing" : "Edit task",
+            prominent: editing,
+            disabled: !connected || saving,
+            onPress: () => setMode(!editing),
+          },
+          { icon: "ellipsis", label: "Task options", onPress: () => taskMenu(task, { afterDelete: () => router.back() }) },
+        ]}
       >
+      <ChromePage contentStyle={{ paddingBottom: insets.bottom + 96 }}>
         {editing ? (
           <View style={{ gap: 14 }}>
             <TextInput
@@ -752,8 +735,9 @@ export default function TaskScreen() {
             </T>
           </>
         )}
-      </ScrollView>
+      </ChromePage>
       <TaskToast />
+      </PageChrome>
     </KeyboardAvoidingView>
   );
 }

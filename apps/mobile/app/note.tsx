@@ -1,15 +1,17 @@
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
+import Animated from "react-native-reanimated";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ModeToggle, NoteView } from "../src/features/NoteView";
+import { NoteView } from "../src/features/NoteView";
+import { ChromeInset, PageChrome, useChromeScroll } from "../src/features/PageChrome";
 import { noteMenu } from "../src/features/noteActions";
 import { noteMarkdown } from "../src/state/notesModel";
 import type { NoteTarget } from "../src/state/noteSession";
 import { useNoteSession } from "../src/state/useNoteSession";
 import { activeEnvironment } from "../src/state/runtime";
-import { IconButton, Icon, styles, T, Tap } from "../src/ui/primitives";
+import { Icon, styles, T, Tap } from "../src/ui/primitives";
 import { useTheme } from "../src/ui/theme";
 import { useLists } from "../src/state/useLists";
 
@@ -71,7 +73,6 @@ export default function NoteScreen() {
   );
   const content = {
     paddingHorizontal: 24,
-    paddingTop: 8,
     width: "100%" as const,
     maxWidth: 760,
     alignSelf: "center" as const,
@@ -81,59 +82,62 @@ export default function NoteScreen() {
       behavior="padding"
       style={{ flex: 1, backgroundColor: colors.background }}
     >
-      <Stack.Screen
-        options={{
-          title: "",
-          headerRight: () => (
-            <View style={styles.line}>
-              <ModeToggle
-                editing={editing}
-                onChange={setMode}
-                disabled={!s.loaded || s.deleted}
-              />
-              {note && (
-                <IconButton
-                  name="ellipsis"
-                  label="Note options"
-                  onPress={() =>
-                    noteMenu(
-                      { ...note, title: s.title || note.title, deleted_at: note.deleted_at },
-                      {
-                        markdown: () => noteMarkdown(s.title, s.body),
-                        afterDelete: () => router.back(),
-                      },
-                    )
-                  }
-                />
-              )}
-            </View>
-          ),
-        }}
-      />
+      <PageChrome
+        title={s.title.trim() || "Note"}
+        titleAfter={48}
+        actions={[
+          {
+            text: editing ? "Done" : "Edit",
+            label: editing ? "Done editing" : "Edit note",
+            prominent: editing,
+            disabled: !s.loaded || s.deleted,
+            onPress: () => setMode(!editing),
+          },
+          note && {
+            icon: "ellipsis",
+            label: "Note options",
+            onPress: () =>
+              noteMenu(
+                { ...note, title: s.title || note.title, deleted_at: note.deleted_at },
+                {
+                  markdown: () => noteMarkdown(s.title, s.body),
+                  afterDelete: () => router.back(),
+                },
+              ),
+          },
+        ]}
+      >
       {editing && !s.deleted ? (
-        <View
+        <ChromeInset
           style={{
-            flex: 1,
             ...content,
             paddingBottom: Math.max(insets.bottom, 16),
           }}
         >
           {meta}
           <NoteView s={s} editing showTitle fill autoFocusBody={fresh === "1"} />
-        </View>
+        </ChromeInset>
       ) : (
-        <ScrollView
-          contentInsetAdjustmentBehavior="automatic"
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{
-            ...content,
-            paddingBottom: insets.bottom + 40,
-          }}
-        >
+        <NoteScroll contentStyle={{ ...content, paddingBottom: insets.bottom + 40 }}>
           {meta}
           <NoteView s={s} editing={false} showTitle />
-        </ScrollView>
+        </NoteScroll>
       )}
+      </PageChrome>
     </KeyboardAvoidingView>
+  );
+}
+
+/** The read view scrolls under the chrome; its own title fades into the header. */
+function NoteScroll({ contentStyle, children }: { contentStyle: object; children: React.ReactNode }) {
+  const chrome = useChromeScroll();
+  return (
+    <Animated.ScrollView
+      {...chrome.scrollProps}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={[contentStyle, { paddingTop: chrome.contentTop - 8 }]}
+    >
+      {children}
+    </Animated.ScrollView>
   );
 }
