@@ -29,7 +29,8 @@ export function moveNoteTo(note: NoteSummary) {
 }
 
 /**
- * The actions behind a note's long-press and its "…" button. `markdown` gives
+ * The themed menu behind a note's long-press and its "…" button (pass to
+ * `ContextMenu`, `MenuButton` or a PageChrome menu action). `markdown` gives
  * the live text of an open note; the list fetches the saved body instead.
  */
 export function noteMenuItems(
@@ -39,11 +40,7 @@ export function noteMenuItems(
   const title = noteTitle(note);
   if (note.deleted_at)
     return [
-      {
-        title: "Restore",
-        icon: "arrow.uturn.backward",
-        onPress: () => attempt(() => restoreNote(note.id)),
-      },
+      { title: "Restore", icon: "arrow.uturn.backward", onPress: () => attempt(() => restoreNote(note.id)) },
       {
         title: "Delete forever",
         icon: "trash",
@@ -53,6 +50,7 @@ export function noteMenuItems(
             title: `Delete “${title}” forever?`,
             message: "This can’t be undone.",
             confirm: "Delete forever",
+            destructive: true,
             onConfirm: () => attempt(() => purgeNote(note.id), options.afterDelete),
           }),
       },
@@ -60,12 +58,10 @@ export function noteMenuItems(
   return [
     {
       title: note.pinned ? "Unpin" : "Pin",
-      icon: note.pinned ? "pin.fill" : "pin",
+      icon: note.pinned ? "pin.slash" : "pin",
       onPress: () => attempt(() => pinNote(note.id, !note.pinned)),
     },
-    ...(note.scope === "thread"
-      ? []
-      : [{ title: "Move to…", icon: "folder" as const, onPress: () => moveNoteTo(note) }]),
+    ...(note.scope === "thread" ? [] : [{ title: "Move to…", icon: "folder" as const, onPress: () => moveNoteTo(note) }]),
     {
       title: "Copy as Markdown",
       icon: "doc.on.doc",
@@ -80,10 +76,7 @@ export function noteMenuItems(
       icon: "square.and.arrow.up",
       onPress: () =>
         attempt(async () => {
-          await Share.share({
-            title,
-            message: await markdownOf(note, options.markdown),
-          });
+          await Share.share({ title, message: await markdownOf(note, options.markdown) });
         }),
     },
     {

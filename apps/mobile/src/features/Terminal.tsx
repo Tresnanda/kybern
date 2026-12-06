@@ -4,7 +4,7 @@ import { connectorLoginOutput } from "../../../../packages/kybern-client/src/con
 import { Alert } from "../ui/Alert";
 import { WebView } from "react-native-webview";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useTheme } from "../ui/theme";
+import { useTheme, useType } from "../ui/theme";
 import { terminalEdit } from "../lib/terminalInput";
 import terminalHtml from "../generated/terminal.json";
 import {
@@ -16,6 +16,7 @@ import { useProviders } from "../state/machineProviders";
 import { ownerClient } from "../state/machineRequests";
 import {
   Button,
+  Empty,
   ErrorBanner,
   Field,
   Icon,
@@ -24,10 +25,6 @@ import {
   Tap,
   styles,
 } from "../ui/primitives";
-import { MenuButton, type MenuItem } from "../ui/ActionMenu";
-import { ProviderMark } from "../ui/ProviderMark";
-import { SearchField } from "../ui/Search";
-import { radius, space } from "../ui/theme";
 
 function base64(text: string) {
   const bytes = new TextEncoder().encode(text);
@@ -45,6 +42,7 @@ export function Terminal({ threadId, initialTerminalId, connectorLogin = false, 
   const [loginUrl, setLoginUrl] = useState<string | null>(null);
   const [redirect, setRedirect] = useState("");
   const { colors, dark } = useTheme();
+  const type = useType();
   const insets = useSafeAreaInsets();
   const [keyboard, setKeyboard] = useState(false);
   const [control, setControl] = useState(false);
@@ -70,15 +68,14 @@ export function Terminal({ threadId, initialTerminalId, connectorLogin = false, 
   const [hit, setHit] = useState({ index: 0, total: 0 });
   // Agent CLIs installed on the computer open as their own terminal tab (desktop parity).
   const clis = providers.filter((p) => p.available && p.binary_path);
-  const launchItems: MenuItem[] = [
-    { title: "Shell", icon: "terminal", onPress: () => void create() },
-    ...clis.map((p) => ({
-      title: p.display_name,
-      subtitle: "Agent CLI",
-      icon: "sparkle" as const,
-      onPress: () => void create([p.binary_path!]),
-    })),
-  ];
+  const launch = () =>
+    clis.length
+      ? Alert.alert("Open in a new tab", undefined, [
+          { text: "Shell", onPress: () => void create() },
+          ...clis.map((p) => ({ text: p.display_name, onPress: () => void create([p.binary_path!]) })),
+          { text: "Cancel", style: "cancel" as const },
+        ])
+      : void create();
   const find = (text: string, step: number) =>
     web.current?.injectJavaScript(`window.findInTerminal(${JSON.stringify(text)}, ${step}); true;`);
   const endSearch = () => {
@@ -233,23 +230,19 @@ export function Terminal({ threadId, initialTerminalId, connectorLogin = false, 
   }
   return (
     <View style={{ flex: 1, gap: 4 }}>
-      {!!error && (
-        <View style={{ paddingHorizontal: space.lg }}>
-          <ErrorBanner error={error} onRetry={() => void reload().catch((e) => setError(errorText(e, "reload the terminals")))} />
-        </View>
-      )}
+      <ErrorBanner error={error} onRetry={() => void reload().catch((e) => setError(errorText(e, "reload the terminals")))} />
       {connectorLogin && selected === initialTerminalId && <View style={{ paddingHorizontal: 16, gap: 8 }}>
-        {loginUrl && <Button onPress={() => void Linking.openURL(loginUrl).catch(e => setError(errorText(e, "open the sign-in page")))}>Sign in on {new URL(loginUrl).hostname}</Button>}
-        <T variant="footnote" tone="secondary">After signing in, paste the full redirect URL when Claude asks for it.</T>
+        {loginUrl && <Button role="tinted" onPress={() => void Linking.openURL(loginUrl).catch(e => setError(errorText(e, "open the sign-in page")))}>Sign in on {new URL(loginUrl).hostname}</Button>}
+        <T variant="caption" tone="secondary">After signing in, paste the full redirect URL when Claude asks for it.</T>
         <Field label="Sign-in redirect URL" hideLabel secureTextEntry autoCapitalize="none" autoCorrect={false} value={redirect} onChangeText={setRedirect} placeholder="Paste the redirect URL" />
-        <Button busy={busy} disabled={!ready || !redirect.trim() || !online} onPress={() => void completeLogin()}>Complete sign-in</Button>
+        <Button role="tinted" busy={busy} disabled={!ready || !redirect.trim() || !online} onPress={() => void completeLogin()}>Complete sign-in</Button>
       </View>}
       {terminals.length > 0 && (
-        <View style={[styles.spread, { gap: space.xs, paddingStart: space.lg, paddingEnd: space.xs }]}>
+        <View style={[styles.spread, { paddingHorizontal: 16 }]}>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: space.xs }}
+            contentContainerStyle={{ gap: 6 }}
             keyboardShouldPersistTaps="always"
           >
             {terminals.map((t) => (
@@ -257,15 +250,18 @@ export function Terminal({ threadId, initialTerminalId, connectorLogin = false, 
                 key={t.id}
                 label={`${t.title || "Shell"}${t.alive ? "" : ", exited"}`}
                 selected={t.id === selected}
-                feedback="highlight"
                 onPress={() => setSelected(t.id)}
                 style={{
-                  paddingHorizontal: space.md,
-                  borderRadius: radius.full,
-                  backgroundColor: selected === t.id ? colors.raised : "transparent",
+                  paddingHorizontal: 12,
+                  borderRadius: 18,
+                  backgroundColor:
+                    selected === t.id ? colors.raised : "transparent",
                 }}
               >
-                <T variant="code" tone={selected === t.id ? "ink" : "secondary"} numberOfLines={1}>
+                <T
+                  variant="caption"
+                  tone={selected === t.id ? "ink" : "secondary"}
+                >
                   {t.title || "Shell"}
                   {!t.alive ? " · Exited" : ""}
                 </T>
@@ -279,56 +275,99 @@ export function Terminal({ threadId, initialTerminalId, connectorLogin = false, 
               onPress={() => (searching ? endSearch() : setSearching(true))}
             />
           )}
-          <MenuButton icon="plus" label="New terminal" title="Open in a new tab" items={launchItems} disabled={busy || !online} />
-          {!!selected && <IconButton name="xmark" label="Close terminal" onPress={close} />}
+          {!!selected && (
+            <IconButton name="xmark" label="Close terminal" onPress={close} />
+          )}
+          <IconButton
+            name="plus"
+            label="New terminal"
+            onPress={launch}
+            disabled={busy || !online}
+          />
         </View>
       )}
       {searching && !!selected && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, paddingStart: space.lg, paddingEnd: space.xs }}>
-          <View style={{ flex: 1 }}>
-            <SearchField
+        <View style={[styles.line, { gap: 4, paddingHorizontal: 16 }]}>
+          <View
+            style={{
+              ...styles.line,
+              flex: 1,
+              backgroundColor: colors.raised,
+              borderRadius: 15,
+              paddingHorizontal: 13,
+            }}
+          >
+            <Icon name="magnifyingglass" size={16} color={colors.secondary} />
+            <TextInput
+              underlineColorAndroid="transparent"
+              accessibilityLabel="Search scrollback"
               placeholder="Search scrollback"
               value={query}
               autoFocus
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
               onChangeText={(text) => {
                 setQuery(text);
                 find(text, 0);
               }}
-              onSubmit={() => find(query, -1)}
+              onSubmitEditing={() => find(query, -1)}
+              placeholderTextColor={colors.muted}
+              selectionColor={colors.accent}
+              style={[type.body, { color: colors.ink, flex: 1, minHeight: 44 }]}
             />
+            <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
+              {query ? (hit.total ? `${hit.index} of ${hit.total}` : "None") : ""}
+            </T>
           </View>
-          <T variant="footnote" tone="muted" style={{ fontVariant: ["tabular-nums"], minWidth: 44, textAlign: "center" }}>
-            {query ? (hit.total ? `${hit.index} of ${hit.total}` : "None") : ""}
-          </T>
           <IconButton name="chevron.up" label="Previous match" disabled={!hit.total} onPress={() => find(query, -1)} />
           <IconButton name="chevron.down" label="Next match" disabled={!hit.total} onPress={() => find(query, 1)} />
         </View>
       )}
       {!selected ? (
         <ScrollView
-          contentContainerStyle={{ paddingHorizontal: space.xl, paddingTop: 40, paddingBottom: space["2xl"] }}
+          contentContainerStyle={{
+            flexGrow: 1,
+            justifyContent: "center",
+            paddingHorizontal: 24,
+            paddingBottom: 40,
+          }}
         >
-          <View style={{ width: "100%", maxWidth: 480, alignSelf: "center", alignItems: "center", gap: space.sm }}>
-            <Icon name="terminal" size={34} color={colors.muted} />
-            <T variant="headline" accessibilityRole="header" style={{ textAlign: "center", marginTop: space.xs }}>
-              No terminal open
-            </T>
-            <T variant="subhead" tone="secondary" style={{ textAlign: "center", maxWidth: 300 }}>
-              Run commands or an agent CLI in this thread’s workspace.
-            </T>
-            <View style={{ marginTop: space.md, flexDirection: "row", gap: space.sm }}>
-              <Button busy={busy} disabled={!online} size="medium" onPress={() => void create()}>
-                Open terminal
-              </Button>
-              {clis.length > 0 && (
-                <MenuButton items={launchItems.slice(1)} title="Agent CLIs on your computer" label="Open an agent CLI" radius={radius.full} disabled={!online}>
-                  <View style={{ minHeight: 36, paddingHorizontal: space.md, flexDirection: "row", alignItems: "center", gap: space.xs }}>
-                    <T variant="label" tone="accent">Agent CLI</T>
-                    <Icon name="chevron.down" size={13} color={colors.accent} />
-                  </View>
-                </MenuButton>
-              )}
-            </View>
+          <View style={{ width: "100%", maxWidth: 480, alignSelf: "center" }}>
+            <Empty
+              icon="terminal"
+              title="Your shell, on hand."
+              detail={
+                clis.length
+                  ? "Run commands or an agent CLI in this thread’s workspace."
+                  : "Run commands in this thread’s workspace."
+              }
+              action={
+                <View style={{ gap: 10, alignSelf: "stretch" }}>
+                  <Button
+                    busy={busy}
+                    disabled={!online}
+                    onPress={() => void create()}
+                  >
+                    Open a terminal
+                  </Button>
+                  {clis.length > 0 && (
+                    <Button
+                      role="tinted"
+                      disabled={!online || busy}
+                      onPress={() =>
+                        Alert.alert("Open an agent CLI", undefined, [
+                          ...clis.map((p) => ({ text: p.display_name, onPress: () => void create([p.binary_path!]) })),
+                          { text: "Cancel", style: "cancel" as const },
+                        ])
+                      }
+                    >
+                      Open an agent CLI
+                    </Button>
+                  )}
+                </View>
+              }
+            />
           </View>
         </ScrollView>
       ) : (
@@ -415,7 +454,7 @@ export function Terminal({ threadId, initialTerminalId, connectorLogin = false, 
                 style={{
                   flexDirection: "row",
                   backgroundColor: colors.raised,
-                  borderRadius: radius.full,
+                  borderRadius: 22,
                 }}
               >
                 <Tap
@@ -423,7 +462,7 @@ export function Terminal({ threadId, initialTerminalId, connectorLogin = false, 
                   onPress={() => void send("\x1b")}
                   style={{ width: 44, alignItems: "center" }}
                 >
-                  <T variant="code">esc</T>
+                  <T variant="caption">esc</T>
                 </Tap>
                 <Tap
                   label="Control modifier"
@@ -432,11 +471,11 @@ export function Terminal({ threadId, initialTerminalId, connectorLogin = false, 
                   style={{
                     width: 48,
                     alignItems: "center",
-                    borderRadius: radius.full,
+                    borderRadius: 22,
                     backgroundColor: control ? colors.accentSoft : undefined,
                   }}
                 >
-                  <T variant="code" tone={control ? "accent" : "ink"}>
+                  <T variant="caption" tone={control ? "accent" : "ink"}>
                     ctrl
                   </T>
                 </Tap>
@@ -445,14 +484,14 @@ export function Terminal({ threadId, initialTerminalId, connectorLogin = false, 
                   onPress={() => void send("\t")}
                   style={{ width: 44, alignItems: "center" }}
                 >
-                  <T variant="code">tab</T>
+                  <T variant="caption">tab</T>
                 </Tap>
               </View>
               <View
                 style={{
                   flexDirection: "row",
                   backgroundColor: colors.raised,
-                  borderRadius: radius.full,
+                  borderRadius: 22,
                 }}
               >
                 {["~", "|", "/", "-"].map((value) => (
@@ -470,7 +509,7 @@ export function Terminal({ threadId, initialTerminalId, connectorLogin = false, 
                 style={{
                   flexDirection: "row",
                   backgroundColor: colors.raised,
-                  borderRadius: radius.full,
+                  borderRadius: 22,
                 }}
               >
                 {[
@@ -490,7 +529,7 @@ export function Terminal({ threadId, initialTerminalId, connectorLogin = false, 
                 ))}
               </View>
             </ScrollView>
-            <View style={{ backgroundColor: colors.raised, borderRadius: radius.full }}>
+            <View style={{ backgroundColor: colors.raised, borderRadius: 22 }}>
               <TextInput
                 underlineColorAndroid="transparent"
                 ref={input}

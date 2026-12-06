@@ -56,3 +56,85 @@ test("one status vocabulary across runtime tasks, children and tasks", () => {
   assert.equal(taskStatus("needs_review").tone, "warning");
   assert.equal(taskStatus("done").active, false);
 });
+
+import { glassNeedsEdge, glassTokens, resolveGlassMode } from "../src/ui/glass/mode.ts";
+
+test("glass falls back by platform and accessibility setting", () => {
+  const ios = { platform: "ios", liquidAvailable: true, reduceTransparency: false, increaseContrast: false };
+  assert.equal(resolveGlassMode(ios), "liquid");
+  assert.equal(resolveGlassMode({ ...ios, liquidAvailable: false }), "blur");
+  // Reduce Transparency and Increase Contrast always get a solid surface with an edge.
+  assert.equal(resolveGlassMode({ ...ios, reduceTransparency: true }), "solid");
+  assert.equal(resolveGlassMode({ ...ios, increaseContrast: true }), "solid");
+  assert.equal(glassNeedsEdge({ ...ios, increaseContrast: true }), true);
+  assert.equal(glassNeedsEdge(ios), false);
+  // Android never draws real-time blur: an opaque surface with a soft shadow.
+  const android = { ...ios, platform: "android" };
+  assert.equal(resolveGlassMode(android), "solid");
+  assert.equal(glassNeedsEdge(android), false);
+});
+
+test("glass tokens differ per appearance", () => {
+  assert.notEqual(glassTokens(true).well, glassTokens(false).well);
+  assert.match(glassTokens(false).shadow, /^0 \d+px \d+px #[0-9A-F]{8}$/);
+});
+
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { GLASS_ENTER_FROM, GLASS_HIDDEN } from "../src/ui/glass/mode.ts";
+
+test("glass entrances start where Liquid Glass still draws", () => {
+  assert.ok(GLASS_ENTER_FROM.opacity >= 0.4);
+  assert.ok(GLASS_ENTER_FROM.scale >= 0.9 && GLASS_ENTER_FROM.scale < 1);
+});
+
+test("a hidden menu trigger stays above the alpha UIKit treats as gone", () => {
+  assert.ok(GLASS_HIDDEN.opacity > 0.01 && GLASS_HIDDEN.opacity < 0.1);
+});
+
+test("no glass surface fades in from transparent", () => {
+  const root = new URL("../", import.meta.url);
+  const files = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(new URL(dir, root))) {
+      const path = `${dir}/${name}`;
+      if (statSync(new URL(path, root)).isDirectory()) walk(path);
+      else if (path.endsWith(".tsx")) files.push(path);
+    }
+  };
+  walk("src");
+  walk("app");
+  const offenders = [];
+  for (const path of files) {
+    const lines = readFileSync(new URL(path, root), "utf8").split("\n");
+    lines.forEach((line, i) => {
+      if (!/(entering|exiting)=\{[^}]*Fade(In|Out)/.test(line)) return;
+      if (lines.slice(i, i + 16).some((next) => /<Glass(Surface|Pill|CircleButton|ButtonGroup)\b/.test(next)))
+        offenders.push(`${path}:${i + 1}`);
+    });
+  }
+  assert.deepEqual(offenders, [], "use glassEntering/glassExiting from src/ui/glass around glass surfaces");
+});
+
+const luminance = (hex) => {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a, b) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+test("a gauge track on glass holds 3:1 and stays apart from the ink arc", () => {
+  // Typical glass behind the composer: a dark card on #181818, a light one on white.
+  for (const [dark, glassFill, ink] of [
+    [true, "#2A2A2A", "#FFFFFF"],
+    [false, "#FFFFFF", "#1A1C1F"],
+  ]) {
+    const track = glassTokens(dark).track;
+    assert.ok(contrast(track, glassFill) >= 3, `${track} on ${glassFill}`);
+    assert.ok(contrast(track, ink) >= 3, `${track} against ${ink}`);
+  }
+});

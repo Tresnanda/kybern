@@ -1,7 +1,6 @@
-// The "All machines" filter (design §5.3) and the connection dot, in place of the
-// old computer switcher. Every machine is connected at once, so there is nothing
-// to switch: the filter only narrows the lists. It exists once there are two or
-// more machines; with one the title shows that computer and its connection.
+// The "All machines" filter (design §5.3). Every machine is connected at once, so
+// there is nothing to switch: the filter only narrows the lists. It exists once
+// there are two or more machines; with one, Home's title is the plain wordmark.
 import { router } from "expo-router";
 import { View } from "react-native";
 import { setMachineFilter, useMachineFilter } from "../state/machineFilter";
@@ -10,10 +9,8 @@ import { sameNameAddresses } from "../machines/labels";
 import { MenuButton } from "../ui/ActionMenu";
 import { Brand } from "../ui/Brand";
 import type { MenuItem } from "../ui/menuModel";
-import { Icon, T, Tap } from "../ui/primitives";
-import { radius, space, useTheme } from "../ui/theme";
-import { StatusDot } from "./MachineGlyph";
-import { connectionLabel } from "./settings/labels";
+import { Icon, styles, T } from "../ui/primitives";
+import { radius, useTheme } from "../ui/theme";
 
 /** "All machines ✓ / MacBook / satyamas · Offline / Machines…" as menu sections; empty with one machine. */
 export function useMachineMenuItems(): MenuItem[] {
@@ -71,57 +68,29 @@ export function useMachineMenuItems(): MenuItem[] {
   ];
 }
 
-/** The connection as a 7 pt dot: green when connected, amber while connecting, grey otherwise. */
-export function ConnectionDot({ status }: { status: string }) {
-  const { colors } = useTheme();
-  const color =
-    status === "open" ? colors.positive : status === "connecting" || status === "reconnecting" ? colors.warning : colors.muted;
-  return <View accessible={false} style={{ width: 7, height: 7, borderRadius: radius.full, backgroundColor: color }} />;
-}
-
 /**
- * Home's title. One computer: its name and connection, opening Machines. Two or
- * more: the machine filter with a chevron. Before any computer is saved: the wordmark.
+ * Home's title, as in September: the mark and the wordmark. With two or more machines it is also the machine filter:
+ * a chosen machine's name takes the wordmark's place, and a small chevron says it opens a menu.
  */
 export function MachineTitle() {
   const { colors } = useTheme();
-  const app = useApp();
   const view = useMachineView();
   const chosen = useMachineFilter();
   const items = useMachineMenuItems();
-  const active = app.environments.find((env) => env.id === app.activeId);
-  if (!active)
-    return (
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-        <Brand size={20} />
-        <T variant="headline">kybern</T>
-      </View>
-    );
-  const row = (name: string, dot: React.ReactNode, chevron: boolean) => (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: space.md }}>
-      {dot}
-      <T variant="headline" numberOfLines={1} style={{ flexShrink: 1 }}>
-        {name}
+  const picked = chosen ? view.machines.find((m) => m.machineId === chosen) : undefined;
+  const content = (
+    <View style={[styles.line, { gap: 9, minHeight: 44 }]}>
+      <Brand size={21} />
+      <T variant="heading" numberOfLines={1} style={{ fontSize: 19, flexShrink: 1 }}>
+        {picked ? picked.name : "kybern"}
       </T>
-      {chevron ? <Icon name="chevron.down" size={10} color={colors.muted} /> : null}
+      {items.length ? <Icon name="chevron.down" size={10} color={colors.muted} /> : null}
     </View>
   );
-  if (!items.length)
-    return (
-      <Tap
-        label={`Machine: ${active.name}, ${connectionLabel(app.status)}. Open machines`}
-        feedback="highlight"
-        onPress={() => router.push("/machines")}
-        style={{ borderRadius: radius.full, flexShrink: 1 }}
-      >
-        {row(active.name, <ConnectionDot status={app.status} />, false)}
-      </Tap>
-    );
-  const picked = chosen && view.machines.find((m) => m.machineId === chosen);
-  const name = picked ? picked.name : "All machines";
+  if (!items.length) return content;
   return (
-    <MenuButton items={items} label={`${name}. Filter threads by machine`} radius={radius.full} style={{ flexShrink: 1 }}>
-      {row(name, picked ? <StatusDot status={picked.status} /> : <ConnectionDot status={app.status} />, true)}
+    <MenuButton items={items} label={`${picked ? picked.name : "All machines"}. Filter threads by machine`} radius={radius.sm} style={{ flexShrink: 1 }}>
+      {content}
     </MenuButton>
   );
 }

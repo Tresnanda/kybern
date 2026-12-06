@@ -217,9 +217,10 @@ more than ~6 actions, or grouped actions, are sheets, not menus.
 
 `showToast(text, action?)` from anywhere (host mounted in `_layout.tsx`), or
 `<Toast text action onDismiss bottom>` for screen-owned state (tasks, notes).
-`raised` surface, hairline, shadow, radius 20, one action in `accent`. Swipe it
-down or sideways (flicks count) to dismiss. Pass `bottom` when a bottom bar or
-the iOS 26 bottom search bar is present so it sits above them.
+A floating glass capsule (`GlassSurface`) with ink text and one action as a
+`well` pill. The action's `label` is its spoken name when the short title
+loses detail (`{ title: "Undo", label: "Undo delete" }`, "Open" → "Open run"). Pass `bottom` when a bottom bar or the iOS 26 bottom search bar is
+present so it sits above them.
 
 ### Empty states
 
@@ -240,15 +241,85 @@ The phone never installs, signs in or updates on a computer: a fix there is a se
 then check again.”) and the button checks again. Pass the `action` as a verb phrase (“load the changes”) and say when work is safe with
 `note`. Test text that decides behaviour with `rawErrorMessage`, never with `errorText`.
 
+### Glass kit (`src/ui/glass/`)
+
+Floating chrome in the Liquid Glass style: no bars, glass circles and pills over
+content that scrolls underneath. Screens never style glass themselves.
+
+| Piece | Use |
+|---|---|
+| `GlassSurface` | The material. iOS 26: native Liquid Glass (`expo-glass-effect`); older iOS: chrome blur + tint; Android: opaque `surface` + soft shadow. Reduce Transparency / Increase Contrast: solid with a 1 pt `line` edge. `clip` for cards with content. |
+| `GlassGroup` | Sibling surfaces that merge and split as they move (iOS 26). |
+| `GlassCircleButton` | 44 pt icon circle, label required. `glass` (floating), `well` (inside a glass card), `prominent` (Send), `negative` (Stop). |
+| `GlassButtonGroup` | Several icon buttons on one capsule, 44 pt targets side by side (Home's Tasks · Notes · Settings; the thread's Files · Terminal · Agents at `height={40}`, Agents with a `badge` count). Never a row of separate circles. |
+| `GlassPill` | Title pill, chips; `well` inside a glass card (the model pill). `DonePill` closes sheets: text only inside a native iOS 26 header, its own pill with `own` (PageChrome's Edit / Save / Cancel). |
+| `FloatingHeader` | Left / centre / right slots over content, safe-area aware, with its top edge; reports its height. |
+| `ProgressiveEdge` | Where content meets chrome: fully opaque page colour over `solid` points at the screen edge, then an ease-out ramp to clear, with a progressive blur under the ramp on iOS (`blur={false}` behind a glass card; never on Android). |
+| `glassEntering` / `glassExiting` | Layout animations for anything glass that appears or leaves (`entering={glassEntering({ from: "below" })}`): from 0.4 opacity, a few points of rise and a no-overshoot spring; `reduced` keeps the opacity step only. `from`: `below` for bottom chrome (toasts), `above` for top chrome, `center` in place. |
+
+Tokens from `useGlass().tokens`: `well` is the fill of a control inside a glass
+card (the composer's "+", the model pill); `track` is the unfilled part of a
+small gauge or ring drawn on glass (the context ring), at least 3:1 against it.
+Text on glass stays `ink` / `secondary`.
+
+Rules: one glass layer per floating surface, never glass on glass (controls in
+the composer card use the `well` fill). Never wrap glass in `FadeIn` / `FadeOut`
+or fade it toward 0: Liquid Glass stops drawing below about 0.1 opacity and the
+surface arrives as bare text (`tests/design-system.test.mjs` fails on a `Fade`
+around a `<Glass…>` element). Use `glassEntering` / `glassExiting`, or scale or
+move it. A trigger hidden under its open menu uses `GLASS_HIDDEN` (opacity
+0.02), never 0, so the circle redraws when the menu closes. Don't clip a
+Liquid Glass view (`overflow: hidden` cuts its rim into a second outline);
+`GlassSurface clip` clips an inner view instead. Separate glass pills sit at
+least 12 pt apart in a plain row, not a `GlassGroup`, so they never merge at
+rest. Liquid Glass answers touches itself (`interactive`); the fallbacks
+scale to 0.96.
+
+### Page chrome (`src/ui/glass/PageChrome.tsx`)
+
+Every page and sheet header, built from the kit, with `GlassMenuButton` (the
+header's menu circle). Import it from `ui/glass/PageChrome` directly, not the
+kit index (it uses the menu kit, which uses the index). No native header on
+pages: their bar items would draw their own glass.
+
+| Page | Variant | Title |
+|---|---|---|
+| Top level, from Home or the sidebar: Threads, Notes, Tasks, Projects, Settings, Machines, Pull requests, Activity | `variant="large"` | September `largeTitle` (40 light) at the top of the content; a small centred title fades in once it has passed under the chrome. Pulled past the top it grows up to 8 % from its leading edge. |
+| Inside a thread or item: workspace tabs, file, note, task, project, pull request, settings pages, machine | `inline` (default) | Small centred title from the start; `titleAfter={n}` keeps it hidden until the page's own title (a note's, a project's) scrolls n points. |
+| Sheets | `SheetChrome` + `SheetTitle` | The platform sheet keeps its grabber and drag. A glass Done pill closes it ("Cancel" on forms that commit with their own button); on iOS the title is a `title` heading first in the content, Android's sheet header shows it. Sheet content stays a root ScrollView. |
+
+```tsx
+<PageChrome title="Notes" variant="large" actions={[{ icon: "square.and.pencil", label: "New note", onPress }]}>
+  <ChromePage>…</ChromePage>              // a Page that scrolls under the chrome
+</PageChrome>
+
+<PageChrome title="Tasks" variant="large" actions={[{ menu: items, label: "Task list options" }]}>
+  <ChromeList data={rows} renderItem={…} pull={{ refreshing, onRefresh, label }} />
+</PageChrome>
+```
+
+- `actions`: icon circles `{ icon, label, onPress }`, text pills `{ text, onPress, prominent }`
+  (Edit, Save, Done) and menu circles `{ menu, label }` that the themed menu grows
+  out of. Falsy entries are skipped. 8 pt apart.
+- `left` replaces the back circle (`null` for none); the default is `BackCircle`
+  (chevron on iOS, arrow on Android) whenever the stack can go back.
+- Scrollers: `ChromePage` (the September 24 pt page), `ChromeList` (FlatList; the
+  large title heads the list, the refresh spinner sits below the chrome, `pull`
+  adds Android's pull-to-refresh), `ChromeInset` for content that doesn't scroll
+  vertically (the task board, the terminal), or `useChromeScroll()` for a custom
+  `Animated` scroller (`scrollProps`, `contentTop`, `refreshOffset`).
+- Floating bottom bars on these pages (a selection bar, "Send 3 comments") are a
+  bottom `ChromeBar`; undo notices use the kit `Toast`.
+
 ### ChromeBar (`ChromeBar.tsx`)
 
 For custom floating chrome (the thread screen). Wrap the screen in
 `ChromeProvider`; render `<ChromeBar edge="top" scrollY={…}>` and
 `<ChromeBar edge="bottom">`; read `useChromeInsets()` for the list's content
 insets. The bar pads the safe area, measures itself and publishes its height.
-iOS: system chrome blur + `chrome` tint (opaque with Reduce Transparency).
-Android: `background` (or `tone="grouped"`). The top material fades in over the
-first 8 pt of scroll.
+The material is the glass kit's `ProgressiveEdge`: progressive blur and a fade
+into `background` on iOS, the fade alone on Android and with Reduce
+Transparency. The top material fades in over the first 8 pt of scroll.
 
 **Edge rule** (iOS 26's scroll edge effect): the material hugs the screen edge
 and the bar, never a fixed or percentage height.
@@ -257,7 +328,14 @@ and the bar, never a fixed or percentage height.
   (24 pt) into the bar, on an eased ramp. Content stays sharp right up to the
   bar and dissolves under its first row (chips, capsules), never above it.
 - Top bars: solid over the status bar and header, dissolving over `TOP_FADE`
-  (12 pt) just below the header.
+  (12 pt) just below the header. `FloatingHeader` pages (every `PageChrome`
+  page, the thread, Home): solid over the status bar, an ease-out ramp through
+  the pills, clear `HEADER_EDGE_SPILL` (32 pt) below them.
+- The thread's dock: the edge sits behind the composer alone (solid at the
+  screen edge, clear at the card's top, no blur), riding the keyboard. The
+  card ends 8 pt above the home indicator (`useComposerBottomGap`) and 8 pt
+  above the keyboard. The Files · Terminal · Agents capsule and Latest above it
+  stand on their own glass, over the transcript.
 - No hairline, no tinted slab. Anything stacked on a bar (chips, capsules) sits
   on that material without a box of its own. Solid footers over scrolling
   content are ChromeBars too (the pull request “Send to agent” bar). Interactive chrome always sits on the bar; when a bar grows, shift the list
@@ -313,6 +391,9 @@ control as Home's space chip. `useProjectScope(screen, linkedProjectId)`
 remembers the filter per screen per computer in SecureStore; a `projectId` link
 preselects without overwriting it; switching to a space without the chosen
 project resets it to All projects. Switching filters swaps the list, no motion.
+The bar pads itself for edge-to-edge use; inside a page that already pads its
+content (Notes, Tasks) pass `inset={false}` instead of cancelling the padding
+with negative margins.
 
 ### Copy helpers
 

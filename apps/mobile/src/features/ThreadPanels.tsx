@@ -3,13 +3,13 @@
 // to end (stop and apply now). Both read `threads.target.get`, refreshed when the thread's status changes.
 import { randomUUID } from "expo-crypto";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { StyleSheet, View } from "react-native";
+import { View } from "react-native";
 import type { AccountSummary, Thread, ThreadTargetState } from "../state/protocol";
 import { hasSignIn } from "../../../../packages/kybern-client/src/machineAgents";
 import { errorText, loadThread, rpc, threadMachine } from "../state/runtime";
 import { MenuButton } from "../ui/ActionMenu";
 import { Button, ErrorBanner, Icon, T } from "../ui/primitives";
-import { radius, space, useTheme } from "../ui/theme";
+import { space, useTheme } from "../ui/theme";
 
 const PERMISSION_NAMES: Record<string, string> = {
   supervised: "Ask before acting",
@@ -23,13 +23,11 @@ function Panel({ children }: { children: ReactNode }) {
   return (
     <View
       style={{
-        padding: space.md,
-        gap: space.sm,
-        borderRadius: radius.md,
-        borderCurve: "continuous",
-        backgroundColor: colors.card,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.line,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        gap: 6,
+        borderRadius: 14,
+        backgroundColor: colors.surface,
       }}
     >
       {children}

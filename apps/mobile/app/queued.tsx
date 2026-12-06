@@ -1,15 +1,12 @@
-// Queued messages for a running thread, opened from the bottom bar's "N queued" capsule.
-import { router, Stack, useLocalSearchParams } from "expo-router";
+// Queued messages for a running thread, on their own page.
+import { router, useLocalSearchParams } from "expo-router";
 import { useEffect } from "react";
-import { ScrollView } from "react-native";
 import { QueuedPrompts } from "../src/features/QueuedPrompts";
 import { useApp } from "../src/state/runtime";
-import { SectionFooter } from "../src/ui/List";
-import { space, useTheme } from "../src/ui/theme";
+import { Page, T } from "../src/ui/primitives";
 
 export default function QueuedSheet() {
   const { threadId = "" } = useLocalSearchParams<{ threadId: string }>();
-  const { colors } = useTheme();
   const app = useApp();
   const items = app.queue.filter((item) => item.thread_id === threadId);
   // The queue drained (the turn picked them up): nothing left to show.
@@ -17,17 +14,11 @@ export default function QueuedSheet() {
     if (!items.length && router.canGoBack()) router.back();
   }, [items.length]);
   return (
-    <>
-      <Stack.Screen options={{ headerStyle: { backgroundColor: colors.grouped } }} />
-      <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        keyboardShouldPersistTaps="handled"
-        style={{ flex: 1, backgroundColor: colors.grouped }}
-        contentContainerStyle={{ padding: space.lg, paddingBottom: space["3xl"] }}
-      >
-        <QueuedPrompts items={items} />
-        <SectionFooter inset>These send in order when the current turn ends.</SectionFooter>
-      </ScrollView>
-    </>
+    <Page>
+      <QueuedPrompts items={items} inline={false} />
+      <T variant="caption" tone="secondary" style={{ marginTop: 12 }}>
+        These send in order when the current turn ends.
+      </T>
+    </Page>
   );
 }
