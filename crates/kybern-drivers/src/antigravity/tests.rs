@@ -1,7 +1,7 @@
 use super::login::parse_login;
 use super::stream::{TurnMapper, friendly_error};
 use super::tools::{exited_nonzero, find_in_transcript, normalize};
-use super::usage::{merge_buckets, parse_agy_usage, parse_load_code_assist, parse_quota_summary, plan_name, to_limits, user_agent};
+use super::usage::{parse_agy_usage, to_limits};
 use super::*;
 use crate::{NativeToolBridge, NativeToolRestrictions};
 use base64::Engine;
@@ -637,66 +637,6 @@ fn the_stored_login_yields_an_email_and_an_expiry_and_hides_the_token() {
 }
 
 #[test]
-fn quota_buckets_merge_by_id_and_map_the_windows() {
-    let daily = json!({"groups": [
-        {"displayName": "Gemini", "buckets": [
-            {"bucketId": "3p-5h", "displayName": "Gemini", "window": "5h", "resetTime": "2026-11-01T12:00:00Z", "remainingFraction": 0.75},
-            {"bucketId": "3p-weekly", "window": "weekly", "resetTime": "2026-11-05T00:00:00Z", "remainingFraction": 1}]},
-        {"displayName": "Off", "buckets": [{"bucketId": "off", "window": "5h", "remainingFraction": 0.1, "disabled": true}]}]});
-    let production = json!({"groups": [
-        {"displayName": "Gemini", "buckets": [{"bucketId": "3p-5h", "window": "5h", "resetTime": "2026-11-01T12:00:00Z", "remainingFraction": 0.5}]},
-        {"displayName": "Claude", "buckets": [{"bucketId": "claude-weekly", "window": "weekly", "resetTime": "2026-11-05T00:00:00Z", "remainingFraction": 0.9},
-                                              {"bucketId": "odd", "window": "monthly", "remainingFraction": 0.5}]}]});
-    let merged = merge_buckets([parse_quota_summary(&daily), parse_quota_summary(&production)]);
-    assert_eq!(merged.len(), 3, "disabled and unknown windows are skipped: {merged:?}");
-    let limits = to_limits(&merged);
-    assert_eq!(limits[0].name, "Gemini · 5-hour");
-    assert_eq!(limits[0].used_percent, 25.0, "the metered (first) host reading wins even when less used");
-    assert_eq!(limits[0].window_minutes, Some(300));
-    assert_eq!(limits[0].resets_at, Some(1_793_534_400));
-    assert_eq!(limits[1].name, "Gemini · Weekly");
-    assert_eq!(limits[1].used_percent, 0.0);
-    assert_eq!(limits[2].name, "Claude · Weekly");
-    assert_eq!(limits[2].used_percent, 10.0);
-    // Reversing the host order (Workspace/business accounts billed on prod) makes production win.
-    let business = to_limits(&merge_buckets([parse_quota_summary(&production), parse_quota_summary(&daily)]));
-    assert_eq!(business[0].used_percent, 50.0);
-}
-
-#[test]
-fn an_unstarted_window_has_no_reset_time() {
-    // Recorded 2026-11-19T14:58:55Z (Google AI Pro, nothing used): an untouched window's
-    // `resetTime` is the read time plus the window, so every read moved it again.
-    let recorded = json!({"groups": [{"buckets": [
-        {"bucketId": "3p-weekly", "displayName": "Weekly Limit Remaining", "window": "weekly", "resetTime": "2026-11-26T14:58:55Z", "remainingFraction": 1},
-        {"bucketId": "3p-5h", "displayName": "Five Hour Limit Remaining", "window": "5h", "resetTime": "2026-11-19T19:58:55Z", "remainingFraction": 1}],
-        "displayName": "Claude and GPT models",
-        "description": "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5, GPT-OSS 120B"}]});
-    let limits = to_limits(&parse_quota_summary(&recorded));
-    assert_eq!(limits.len(), 2);
-    assert_eq!(limits[0].name, "Claude and GPT models · 5-hour", "the row names the models it covers");
-    assert!(limits.iter().all(|limit| limit.used_percent == 0.0 && limit.resets_at.is_none()), "{limits:?}");
-    // Once something is used the window has started, and its reset time is real.
-    let started = json!({"groups": [{"displayName": "Claude and GPT models", "buckets": [
-        {"bucketId": "3p-5h", "window": "5h", "resetTime": "2026-11-19T19:58:55Z", "remainingFraction": 0.96}]}]});
-    assert_eq!(to_limits(&parse_quota_summary(&started))[0].resets_at, Some(1_795_118_335));
-}
-
-#[test]
-fn the_project_and_plan_come_from_load_code_assist() {
-    let (project, plan) = parse_load_code_assist(
-        &json!({"cloudaicompanionProject": "proj-123", "paidTier": {"id": "g1-plus-tier"}, "currentTier": {"id": "free-tier"}}),
-    );
-    assert_eq!((project.as_deref(), plan.as_deref()), (Some("proj-123"), Some("Google AI Plus")));
-    let (project, plan) = parse_load_code_assist(&json!({"cloudaicompanionProject": {"id": "p2"}, "currentTier": {"id": "standard-tier"}}));
-    assert_eq!((project.as_deref(), plan.as_deref()), (Some("p2"), Some("Google AI Free")));
-    assert_eq!(parse_load_code_assist(&json!({})), (None, None));
-    assert_eq!(plan_name("g1-pro-tier"), "Google AI Pro");
-    assert_eq!(plan_name("g1-ultra-tier"), "Google AI Ultra");
-    assert_eq!(plan_name("enterprise-tier"), "Enterprise");
-}
-
-#[test]
 fn agy_is_found_where_its_installer_puts_it() {
     let home = Path::new("/home/me");
     let local = Path::new("C:/Users/me/AppData/Local");
@@ -1244,20 +1184,6 @@ printf '%s\n\n' '{{"event":"result","result":{{"conversation_id":"conv-fresh","s
     }
 }
 
-/// Recorded 2026-11-19 from the daily host with the CLI User-Agent (Google AI Pro).
-fn three_group_summary() -> serde_json::Value {
-    json!({"groups": [
-        {"displayName": "Gemini Models", "description": "Models within this group: Gemini 4 Neon, Gemini 4 Hydrogen, Gemini 3.8 Flash",
-         "buckets": [
-            {"bucketId": "gemini-weekly", "displayName": "Weekly Limit Remaining", "window": "weekly", "resetTime": "2026-11-26T14:43:26Z", "remainingFraction": 0.915},
-            {"bucketId": "gemini-5h", "displayName": "Five Hour Limit Remaining", "window": "5h", "resetTime": "2026-11-19T19:43:26Z", "remainingFraction": 0.769}]},
-        {"displayName": "Claude and GPT models", "buckets": [
-            {"bucketId": "3p-weekly", "window": "weekly", "resetTime": "2026-11-26T16:10:27Z", "remainingFraction": 1},
-            {"bucketId": "3p-5h", "window": "5h", "resetTime": "2026-11-19T21:10:27Z", "remainingFraction": 1}]},
-        {"displayName": "Gemini 4 Argon", "description": "For paid Pro plans, Argon quota is separate.",
-         "buckets": [{"bucketId": "gemini-argon-wtu-weekly", "displayName": "Gemini 4 Argon Weekly Limit", "window": "weekly", "resetTime": "2026-11-26T16:10:27Z", "remainingFraction": 1}]}]})
-}
-
 /// The same account through `agy -p "/usage" --output-format json` (trimmed to the parts Kybern reads).
 fn agy_usage_json() -> serde_json::Value {
     json!({"conversation_id": "", "status": "SUCCESS", "num_turns": 0, "command": {"name": "usage", "data": {"groups": [
@@ -1269,25 +1195,6 @@ fn agy_usage_json() -> serde_json::Value {
             {"id": "3p-5h", "name": "Five Hour Limit Remaining", "window": "5h", "remaining_fraction": 1, "reset_time": "2026-11-19T21:10:27Z"}]},
         {"name": "Gemini 4 Argon", "buckets": [
             {"id": "gemini-argon-wtu-weekly", "name": "Gemini 4 Argon Weekly Limit", "window": "weekly", "remaining_fraction": 1, "reset_time": "2026-11-26T16:10:27Z"}]}]}}})
-}
-
-#[test]
-fn every_group_becomes_rows_gemini_first() {
-    let limits = to_limits(&parse_quota_summary(&three_group_summary()));
-    let rows: Vec<_> = limits.iter().map(|limit| (limit.name.as_str(), limit.used_percent, limit.window_minutes)).collect();
-    assert_eq!(
-        rows,
-        [
-            ("Gemini Models · 5-hour", 23.1, Some(300)),
-            ("Gemini Models · Weekly", 8.5, Some(10080)),
-            ("Gemini 4 Argon · Weekly", 0.0, Some(10080)),
-            ("Claude and GPT models · 5-hour", 0.0, Some(300)),
-            ("Claude and GPT models · Weekly", 0.0, Some(10080)),
-        ]
-    );
-    // Used windows keep Google's reset time; untouched ones have none (the next test).
-    assert_eq!(limits[0].resets_at, Some(1_795_117_406));
-    assert!(limits[2..].iter().all(|limit| limit.resets_at.is_none()), "{limits:?}");
 }
 
 #[test]
@@ -1310,71 +1217,6 @@ fn agy_usage_json_parses_into_the_same_rows() {
     assert!(parse_agy_usage(&json!({"response": "no command data"})).is_empty());
 }
 
-#[test]
-fn the_old_claude_only_summary_has_no_gemini_row_and_agy_fills_it_in() {
-    let claude_only = json!({"groups": [{"displayName": "Claude and GPT models", "buckets": [
-        {"bucketId": "3p-5h", "window": "5h", "resetTime": "2026-11-19T21:10:27Z", "remainingFraction": 0.96},
-        {"bucketId": "3p-weekly", "window": "weekly", "resetTime": "2026-11-26T16:10:27Z", "remainingFraction": 1}]}]});
-    let summary = parse_quota_summary(&claude_only);
-    assert!(!to_limits(&summary).iter().any(|limit| limit.name.starts_with("Gemini")));
-    // Merged by bucket id: the summary's Claude rows stay (the most-used reading wins) and Gemini arrives.
-    let merged = to_limits(&merge_buckets([summary, parse_agy_usage(&agy_usage_json())]));
-    let names: Vec<_> = merged.iter().map(|limit| (limit.name.as_str(), limit.used_percent)).collect();
-    assert_eq!(names[0], ("Gemini Models · 5-hour", 24.6));
-    assert!(names.contains(&("Claude and GPT models · 5-hour", 4.0)), "{names:?}");
-    assert_eq!(merged.len(), 5);
-}
-
-#[test]
-fn the_user_agent_names_the_cli_and_its_platform() {
-    let agent = user_agent("1.5.12");
-    let expected_os = if cfg!(target_os = "macos") { "darwin" } else { std::env::consts::OS };
-    let expected_arch = match std::env::consts::ARCH {
-        "aarch64" => "arm64",
-        "x86_64" => "amd64",
-        other => other,
-    };
-    assert_eq!(agent, format!("antigravity/cli/1.5.12 {expected_os}/{expected_arch}"));
-    assert!(agent.starts_with("antigravity/cli/"), "the plain `antigravity/<version>` name gets no Gemini group");
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn agy_usage_runs_once_without_a_turn_and_is_reused() {
-    use super::usage::read_agy_usage;
-    let dir = tempfile::tempdir().unwrap();
-    let binary = dir.path().join("agy");
-    let calls = dir.path().join("calls");
-    let answer = dir.path().join("answer.json");
-    std::fs::write(&answer, agy_usage_json().to_string()).unwrap();
-    kybern_protocol::process::write_executable(
-        &binary,
-        format!(
-            "#!/bin/sh\necho \"$*\" >> '{}'\n[ \"$*\" = '-p /usage --output-format json' ] || exit 3\ncat '{}'\n",
-            calls.display(),
-            answer.display()
-        ),
-    )
-    .unwrap();
-    let env = std::collections::BTreeMap::new();
-    let first = read_agy_usage(Some(&binary), &env, dir.path(), None).await;
-    assert_eq!(first.len(), 5);
-    let second = read_agy_usage(Some(&binary), &env, dir.path(), None).await;
-    assert_eq!(second.len(), 5);
-    let log = std::fs::read_to_string(&calls).unwrap();
-    assert_eq!(log.lines().collect::<Vec<_>>(), ["-p /usage --output-format json"], "one call, then the cached answer");
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn a_failing_agy_usage_reads_as_nothing() {
-    use super::usage::read_agy_usage;
-    let dir = tempfile::tempdir().unwrap();
-    let binary = dir.path().join("agy");
-    kybern_protocol::process::write_executable(&binary, "#!/bin/sh\necho 'not json'\nexit 1\n").unwrap();
-    assert!(read_agy_usage(Some(&binary), &std::collections::BTreeMap::new(), dir.path(), None).await.is_empty());
-}
-
 /// What a signed-out `agy 1.5.13 -p /usage --output-format json` writes (sign-in URL cut short).
 const AGY_SIGNED_OUT_STDERR: &str = "Authentication required. Please visit the URL to log in:\n  https://accounts.google.com/o/oauth2/auth?access_type=offline&state=x\n\nWaiting for authentication (timeout 60s)...\nOr, paste the authorization code here and press Enter:\n";
 const AGY_SIGNED_OUT_STDOUT: &str = r#"{"conversation_id":"","status":"ERROR","response":"","error":"authentication failed or timed out","duration_seconds":0,"num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"finished_reason":"error"}"#;
@@ -1387,178 +1229,120 @@ fn a_signed_out_agy_is_told_from_its_output() {
     assert!(agy_signed_out(AGY_SIGNED_OUT_STDOUT.as_bytes(), b""));
     assert!(!agy_signed_out(agy_usage_json().to_string().as_bytes(), b""));
     assert!(!agy_signed_out(b"", b"dial tcp: lookup failed"));
+    // `agy usage` (1.5.25) answers a signed-out account with a line and exits.
+    assert!(agy_signed_out(b"", b"Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\n"));
 }
 
-/// A home with `agy`'s token file, expiring `hours` from now (negative: already expired).
-#[cfg(all(unix, not(target_os = "macos")))]
-fn home_with_token(hours: i64) -> tempfile::TempDir {
-    let home = tempfile::tempdir().unwrap();
-    let dir = home.path().join(".gemini/antigravity-cli");
-    std::fs::create_dir_all(&dir).unwrap();
-    let expiry = (chrono::Utc::now() + chrono::Duration::hours(hours)).to_rfc3339();
-    std::fs::write(dir.join("oauth_creds.json"), json!({"access_token": "ya29.test", "expiry": expiry}).to_string()).unwrap();
-    home
+#[test]
+fn an_unused_third_party_bucket_has_no_reset_not_a_date_in_1970() {
+    // Recorded from `agy usage --json` 1.5.25: the Claude and GPT buckets answer the Unix epoch.
+    let used = json!({"command": {"data": {"groups": [{"name": "Claude and GPT models", "buckets": [
+        {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z"},
+        {"id": "3p-5h", "window": "5h", "remaining_fraction": 0.4, "reset_time": "1970-01-01T00:00:00Z"}]}]}}});
+    let limits = to_limits(&parse_agy_usage(&used));
+    assert_eq!(limits.iter().map(|limit| limit.used_percent).collect::<Vec<_>>(), [60.0, 0.0]);
+    assert!(limits.iter().all(|limit| limit.resets_at.is_none()), "{limits:?}");
+    // A group with a single window (a named account's Gemini weekly) still reads.
+    let weekly_only = json!({"command": {"data": {"groups": [{"name": "Gemini Models", "buckets": [
+        {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.5, "reset_time": "2026-12-13T05:59:06Z"}]}]}}});
+    assert_eq!(to_limits(&parse_agy_usage(&weekly_only)).len(), 1);
 }
 
-/// A fake `agy` that logs each call and answers `/usage` from `$HOME/answer.json`, or
-/// with the signed-out prompt (and then waits, as the real one does) while `$HOME/signed-out` exists.
-/// `agy models` lists a model, or says to sign in while `$HOME/signed-out` exists.
-#[cfg(all(unix, not(target_os = "macos")))]
+/// A fake `agy` that logs each call (`$HOME` and arguments). `agy usage --json` waits a moment, then answers
+/// from `$HOME/answer.json`; with `$HOME/signed-out` it says to sign in, and with `$HOME/old` it doesn't know
+/// the command, as before 1.5.25. `-p /usage ...` answers the same way, except that a signed-out one tries to
+/// open a browser and waits, as the real one does.
+#[cfg(unix)]
 fn fake_agy(dir: &std::path::Path, calls: &std::path::Path) -> std::path::PathBuf {
     let binary = dir.join("agy");
     kybern_protocol::process::write_executable(
         &binary,
         format!(
-            "#!/bin/sh\necho \"$HOME $*\" >> '{}'\n\
-             if [ \"$*\" = 'models' ]; then echo 'Fetching available models...'; \
-             if [ -e \"$HOME/signed-out\" ]; then echo 'Error: Please sign in to view available models.'; \
-             else printf 'gemini-4-neon-high\\tGemini 4 Neon\\n'; fi; exit 0; fi\n\
+            "#!/bin/sh\necho \"$HOME $*\" >> '{calls}'\n\
+             if [ \"$*\" = 'usage --json' ]; then\n\
+               if [ -e \"$HOME/old\" ]; then echo 'Error: unexpected argument \"usage\"' >&2; exit 2; fi\n\
+               if [ -e \"$HOME/signed-out\" ]; then echo 'Error: Please sign in to view account usage.' >&2; exit 1; fi\n\
+               sleep 0.3; cat \"$HOME/answer.json\"; exit 0\n\
+             fi\n\
              [ \"$*\" = '-p /usage --output-format json' ] || exit 3\n\
-             if [ -e \"$HOME/signed-out\" ]; then printf '%s' '{}' >&2; exec sleep 30; fi\ncat \"$HOME/answer.json\"\n",
-            calls.display(),
-            AGY_SIGNED_OUT_STDERR.replace('\'', "")
+             if [ -e \"$HOME/signed-out\" ]; then\n\
+               xdg-open 'https://accounts.google.com/o/oauth2/auth' || open 'https://accounts.google.com/o/oauth2/auth'\n\
+               printf '%s' '{signed_out}' >&2; exec sleep 30\n\
+             fi\n\
+             cat \"$HOME/answer.json\"\n",
+            calls = calls.display(),
+            signed_out = AGY_SIGNED_OUT_STDERR.replace('\'', "")
         ),
     )
     .unwrap();
     binary
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(unix)]
+fn account_home(answer: Option<&serde_json::Value>) -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    if let Some(answer) = answer {
+        std::fs::write(home.path().join("answer.json"), answer.to_string()).unwrap();
+    }
+    home
+}
+
+#[cfg(unix)]
 fn env_for(home: &std::path::Path) -> std::collections::BTreeMap<String, String> {
     std::collections::BTreeMap::from([("HOME".to_string(), home.display().to_string())])
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
-/// How many times `agy -p /usage` ran.
-fn call_count(calls: &std::path::Path) -> usize {
-    std::fs::read_to_string(calls).map(|log| log.lines().filter(|line| line.contains("/usage")).count()).unwrap_or(0)
+/// The calls the fake `agy` logged, as `<arguments>` lines.
+#[cfg(unix)]
+fn logged_calls(calls: &std::path::Path) -> Vec<String> {
+    let log = std::fs::read_to_string(calls).unwrap_or_default();
+    log.lines().map(|line| line.split_once(' ').map_or(String::new(), |(_, args)| args.to_string())).collect()
 }
 
-/// How many times `agy models` ran.
-#[cfg(all(unix, not(target_os = "macos")))]
-fn models_count(calls: &std::path::Path) -> usize {
-    std::fs::read_to_string(calls).map(|log| log.lines().filter(|line| line.ends_with(" models")).count()).unwrap_or(0)
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(unix)]
 #[tokio::test]
-async fn an_expired_token_reads_the_limits_from_agy_instead_of_going_stale() {
+async fn limits_come_from_agy_usage_and_reads_that_arrive_together_share_one_process() {
     use super::usage::read_account_usage;
     let tools = tempfile::tempdir().unwrap();
     let calls = tools.path().join("calls");
     let binary = fake_agy(tools.path(), &calls);
-    let home = home_with_token(-1);
-    std::fs::write(home.path().join("answer.json"), agy_usage_json().to_string()).unwrap();
-    let (limits, plan) = read_account_usage(home.path(), Some(&binary), &env_for(home.path())).await.unwrap();
-    assert_eq!(limits.len(), 5);
-    assert_eq!(limits[0].name, "Gemini Models · 5-hour");
-    // `/usage` has no plan: the daemon keeps the last known one when this is `None`.
-    assert_eq!(plan, None);
-    assert_eq!(call_count(&calls), 1);
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-#[tokio::test]
-async fn a_token_kybern_cannot_find_reads_the_limits_from_agy_too() {
-    use super::usage::read_account_usage;
-    let tools = tempfile::tempdir().unwrap();
-    let calls = tools.path().join("calls");
-    let binary = fake_agy(tools.path(), &calls);
-    // The login lives in a keyring Kybern doesn't read: no token file at all.
-    let home = tempfile::tempdir().unwrap();
-    std::fs::write(home.path().join("answer.json"), agy_usage_json().to_string()).unwrap();
-    let (limits, _) = read_account_usage(home.path(), Some(&binary), &env_for(home.path())).await.unwrap();
-    assert_eq!(limits.len(), 5);
-    assert_eq!(call_count(&calls), 1);
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-#[tokio::test]
-async fn accounts_keep_their_own_agy_answers_and_pauses() {
-    use super::usage::read_account_usage;
-    use kybern_protocol::methods::LimitsStale;
-    let tools = tempfile::tempdir().unwrap();
-    let calls = tools.path().join("calls");
-    let binary = fake_agy(tools.path(), &calls);
-    let (first, second) = (home_with_token(-1), home_with_token(-1));
-    let mut one = agy_usage_json();
-    one.pointer_mut("/command/data/groups/0/buckets/1/remaining_fraction").unwrap().clone_from(&json!(0.5));
-    std::fs::write(first.path().join("answer.json"), one.to_string()).unwrap();
-    std::fs::write(second.path().join("answer.json"), agy_usage_json().to_string()).unwrap();
-    let (a, _) = read_account_usage(first.path(), Some(&binary), &env_for(first.path())).await.unwrap();
-    let (b, _) = read_account_usage(second.path(), Some(&binary), &env_for(second.path())).await.unwrap();
-    assert_ne!(a[0].used_percent, b[0].used_percent, "one account's cached answer must not serve the other");
-    assert_eq!(call_count(&calls), 2);
-    // A repeat inside a minute is served from the account's own cache.
-    read_account_usage(first.path(), Some(&binary), &env_for(first.path())).await.unwrap();
-    assert_eq!(call_count(&calls), 2);
-    // One account failing must not pause the other: `fake_agy` exits 3 for any other arguments,
-    // so a third account with no answer file fails, and the first two still read.
-    let third = tempfile::tempdir().unwrap();
-    let failed = read_account_usage(third.path(), Some(&binary), &env_for(third.path())).await.unwrap_err();
-    assert_eq!(failed.reason, LimitsStale::Unavailable);
-    let paused = read_account_usage(third.path(), Some(&binary), &env_for(third.path())).await.unwrap_err();
-    assert_eq!(paused.reason, LimitsStale::Throttled);
-    std::fs::remove_file(second.path().join("answer.json")).unwrap();
-    assert!(
-        read_account_usage(second.path(), Some(&binary), &env_for(second.path())).await.is_ok(),
-        "cached, and not paused by the third account"
+    let home = account_home(Some(&agy_usage_json()));
+    let env = env_for(home.path());
+    let (a, b, c) = tokio::join!(
+        read_account_usage(home.path(), Some(&binary), &env),
+        read_account_usage(home.path(), Some(&binary), &env),
+        read_account_usage(home.path(), Some(&binary), &env)
     );
+    assert_eq!(a.unwrap().len(), 5);
+    assert!(b.is_ok() && c.is_ok());
+    // A repeat inside the minute is served from the account's cache too.
+    assert!(read_account_usage(home.path(), Some(&binary), &env).await.is_ok());
+    assert_eq!(logged_calls(&calls), ["usage --json"]);
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(unix)]
 #[tokio::test]
-async fn a_signed_out_agy_is_asked_once_and_remembered_until_a_login_appears() {
+async fn an_agy_older_than_the_usage_command_is_read_through_the_prompt_command() {
     use super::usage::read_account_usage;
-    use kybern_protocol::methods::LimitsStale;
     let tools = tempfile::tempdir().unwrap();
     let calls = tools.path().join("calls");
     let binary = fake_agy(tools.path(), &calls);
-    let home = tempfile::tempdir().unwrap();
-    std::fs::write(home.path().join("signed-out"), "").unwrap();
-    std::fs::write(home.path().join("answer.json"), agy_usage_json().to_string()).unwrap();
-    let first = read_account_usage(home.path(), Some(&binary), &env_for(home.path())).await.unwrap_err();
-    assert_eq!(first.reason, LimitsStale::SignedOut);
-    // A signed-out `/usage` opens a browser sign-in: `agy models` said so first, so `/usage` never ran.
-    assert_eq!(models_count(&calls), 1);
-    assert_eq!(call_count(&calls), 0);
-    let again = read_account_usage(home.path(), Some(&binary), &env_for(home.path())).await.unwrap_err();
-    assert_eq!(again.reason, LimitsStale::SignedOut);
-    assert_eq!(models_count(&calls), 1, "remembered: not asked again right away");
-    // Signing in leaves a token file (expired here, so `agy` is asked once more): the pause lifts.
-    std::fs::remove_file(home.path().join("signed-out")).unwrap();
-    let dir = home.path().join(".gemini/antigravity-cli");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("oauth_creds.json"), json!({"access_token": "ya29.test", "expiry": "2020-01-01T00:00:00Z"}).to_string())
-        .unwrap();
-    let (limits, _) = read_account_usage(home.path(), Some(&binary), &env_for(home.path())).await.unwrap();
+    let home = account_home(Some(&agy_usage_json()));
+    std::fs::write(home.path().join("old"), "").unwrap();
+    let limits = read_account_usage(home.path(), Some(&binary), &env_for(home.path())).await.unwrap();
     assert_eq!(limits.len(), 5);
-    assert_eq!(call_count(&calls), 1);
+    assert_eq!(logged_calls(&calls), ["usage --json", "-p /usage --output-format json"]);
 }
 
-#[test]
-fn a_signed_out_agy_models_is_told_from_its_output() {
-    use super::usage::models_signed_out;
-    assert!(models_signed_out(
-        b"Fetching available models...\nError: Please sign in to view available models. Launch the CLI without arguments to sign in.\n",
-        b""
-    ));
-    assert!(!models_signed_out(b"Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon\n", b""));
-    assert!(!models_signed_out(b"", b"dial tcp: lookup failed"));
-}
-
-/// What happened to a friend on macOS: `agy` keeps a login that `agy models` accepts, but the
-/// `/usage` Kybern starts in the background can't renew it and opens Google's sign-in page each
-/// time. Kybern read the limits again every couple of minutes and left ten sign-in tabs, and said
-/// "signed out" while `agy` in a terminal was signed in.
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(unix)]
 #[tokio::test]
-async fn a_usage_that_asks_to_sign_in_opens_no_browser_and_is_not_repeated_for_the_same_login() {
-    use super::usage::{read_account_usage, read_agy_usage};
+async fn a_signed_out_agy_is_not_asked_again_right_away_and_opens_no_browser() {
+    use super::usage::read_account_usage;
     use kybern_protocol::methods::LimitsStale;
     crate::no_browser::set_test_root();
     let tools = tempfile::tempdir().unwrap();
     let calls = tools.path().join("calls");
+    let binary = fake_agy(tools.path(), &calls);
     // The person's real browser, found through PATH the way Go's browser helpers find it.
     let browser = tools.path().join("browser");
     std::fs::create_dir_all(&browser).unwrap();
@@ -1567,150 +1351,30 @@ async fn a_usage_that_asks_to_sign_in_opens_no_browser_and_is_not_repeated_for_t
         kybern_protocol::process::write_executable(&browser.join(name), format!("#!/bin/sh\necho \"$*\" >> '{}'\n", opened.display()))
             .unwrap();
     }
-    let binary = tools.path().join("agy");
-    kybern_protocol::process::write_executable(
-        &binary,
-        format!(
-            "#!/bin/sh\necho \"$HOME $*\" >> '{}'\n\
-             if [ \"$*\" = 'models' ]; then echo 'Fetching available models...'; printf 'gemini-4-neon-high\\tGemini 4 Neon\\n'; exit 0; fi\n\
-             [ \"$*\" = '-p /usage --output-format json' ] || exit 3\n\
-             xdg-open 'https://accounts.google.com/o/oauth2/auth' || open 'https://accounts.google.com/o/oauth2/auth'\n\
-             printf '%s' '{}' >&2; exec sleep 30\n",
-            calls.display(),
-            AGY_SIGNED_OUT_STDERR.replace('\'', "")
-        ),
-    )
-    .unwrap();
-    let home = home_with_token(-1);
+    let home = account_home(Some(&agy_usage_json()));
+    std::fs::write(home.path().join("signed-out"), "").unwrap();
     let mut env = env_for(home.path());
     env.insert("PATH".into(), format!("{}:/usr/bin:/bin", browser.display()));
 
     let first = read_account_usage(home.path(), Some(&binary), &env).await.unwrap_err();
-    assert_eq!(first.reason, LimitsStale::Throttled, "`agy models` is signed in, so this is not a sign-out: {first:?}");
-    assert!(first.retry_at.is_some(), "the caption says when the next check is");
-    assert_eq!(call_count(&calls), 1);
-    assert!(!opened.exists(), "no browser opened: {:?}", std::fs::read_to_string(&opened).ok());
-
-    // The next reads, and the Gemini top-up a working token would run, don't start `/usage` again.
+    assert_eq!(first.reason, LimitsStale::SignedOut);
     let again = read_account_usage(home.path(), Some(&binary), &env).await.unwrap_err();
-    assert_eq!(again.reason, LimitsStale::Throttled);
-    assert!(read_agy_usage(Some(&binary), &env, home.path(), None).await.is_empty());
-    let login = crate::antigravity::read_login(Some(home.path())).await.unwrap();
-    assert!(read_agy_usage(Some(&binary), &env, home.path(), Some(login.fingerprint())).await.is_empty());
-    assert_eq!(call_count(&calls), 1, "asked once for this login");
+    assert_eq!(again.reason, LimitsStale::SignedOut);
+    assert_eq!(logged_calls(&calls), ["usage --json"], "remembered: not asked again right away");
 
-    // `agy` stored a new login (signed in again, or renewed in a terminal): read at once.
-    let dir = home.path().join(".gemini/antigravity-cli");
-    std::fs::write(dir.join("oauth_creds.json"), json!({"access_token": "ya29.renewed", "expiry": "2020-01-01T00:00:00Z"}).to_string())
-        .unwrap();
-    std::fs::write(home.path().join("answer.json"), agy_usage_json().to_string()).unwrap();
-    let after = read_account_usage(home.path(), Some(&binary), &env).await.unwrap_err();
-    assert_eq!(call_count(&calls), 2, "the new login gets `/usage` back: {after:?}");
-    assert!(!opened.exists());
-}
-
-/// A stand-in for Google's quota hosts: `loadCodeAssist` and `retrieveUserQuotaSummary` for the token
-/// `accepted`, 401 for any other.
-#[cfg(all(unix, not(target_os = "macos")))]
-async fn quota_host(accepted: &'static str) -> String {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        while let Ok((mut socket, _)) = listener.accept().await {
-            tokio::spawn(async move {
-                let mut request = Vec::new();
-                let mut chunk = [0u8; 4096];
-                loop {
-                    let Ok(read) = socket.read(&mut chunk).await else { return };
-                    if read == 0 {
-                        break;
-                    }
-                    request.extend_from_slice(&chunk[..read]);
-                    let text = String::from_utf8_lossy(&request).to_lowercase();
-                    if let Some(end) = text.find("\r\n\r\n") {
-                        let length = text[..end]
-                            .lines()
-                            .find_map(|line| line.strip_prefix("content-length:").and_then(|value| value.trim().parse::<usize>().ok()))
-                            .unwrap_or(0);
-                        if request.len() >= end + 4 + length {
-                            break;
-                        }
-                    }
-                }
-                let text = String::from_utf8_lossy(&request).to_string();
-                let (status, body) = if !text.to_lowercase().contains(&format!("authorization: bearer {accepted}")) {
-                    ("401 Unauthorized", json!({"error": {"code": 401}}))
-                } else if text.starts_with("POST /v1internal:loadCodeAssist") {
-                    ("200 OK", json!({"cloudaicompanionProject": "project-1", "paidTier": {"id": "g1-pro-tier"}}))
-                } else {
-                    (
-                        "200 OK",
-                        json!({"groups": [
-                            {"displayName": "Gemini Models", "buckets": [
-                                {"bucketId": "gemini-5h", "window": "5h", "resetTime": "2026-11-22T05:00:00Z", "remainingFraction": 0.75},
-                                {"bucketId": "gemini-weekly", "window": "weekly", "resetTime": "2026-11-28T05:00:00Z", "remainingFraction": 0.9}]},
-                            {"displayName": "Claude and GPT models", "buckets": [
-                                {"bucketId": "3p-5h", "window": "5h", "resetTime": "2026-11-22T05:00:00Z", "remainingFraction": 0.5}]}]}),
-                    )
-                };
-                let body = body.to_string();
-                let response = format!(
-                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = socket.write_all(response.as_bytes()).await;
-                let _ = socket.shutdown().await;
-            });
-        }
-    });
-    format!("http://{address}")
-}
-
-/// The reliable path: an expired (or refused) login is renewed by `agy models`, which never opens a
-/// browser, and Kybern then asks Google itself. `agy -p /usage` never runs.
-#[cfg(all(unix, not(target_os = "macos")))]
-#[tokio::test]
-async fn an_expired_login_is_renewed_by_agy_models_and_read_without_usage() {
-    use super::usage::{TEST_HOST, read_account_usage};
-    *TEST_HOST.lock().unwrap() = Some(quota_host("ya29.fresh").await);
-    let tools = tempfile::tempdir().unwrap();
-    let calls = tools.path().join("calls");
-    let binary = tools.path().join("agy");
-    // Like the real `agy`: any start renews an expired saved login and saves it. `/usage` must not run.
-    kybern_protocol::process::write_executable(
-        &binary,
-        format!(
-            "#!/bin/sh\necho \"$HOME $*\" >> '{}'\n\
-             [ \"$*\" = 'models' ] || exit 3\n\
-             printf '{{\"access_token\":\"ya29.fresh\",\"expiry\":\"2099-01-01T00:00:00Z\"}}' > \"$HOME/.gemini/antigravity-cli/oauth_creds.json\"\n\
-             echo 'Fetching available models...'; printf 'gemini-4-neon-high\\tGemini 4 Neon\\n'\n",
-            calls.display()
-        ),
-    )
-    .unwrap();
-    let home = home_with_token(-1);
-    let env = env_for(home.path());
-
-    let (limits, plan) = read_account_usage(home.path(), Some(&binary), &env).await.unwrap();
-    assert_eq!(limits[0].name, "Gemini Models · 5-hour");
-    assert_eq!(limits[0].used_percent, 25.0);
-    assert_eq!(limits.len(), 3);
-    assert_eq!(plan.as_deref(), Some("Google AI Pro"), "asked of Google directly, so the plan comes too");
-    assert_eq!(models_count(&calls), 1, "one `agy models` renewed the login");
-    assert_eq!(call_count(&calls), 0, "`/usage` never ran");
-
-    // The renewed login is good for its hour: the next reads start no process for the limits.
-    read_account_usage(home.path(), Some(&binary), &env).await.unwrap();
-    assert_eq!(models_count(&calls), 1);
-
-    // A login Google refuses before it expires is renewed the same way.
-    let token = home.path().join(".gemini/antigravity-cli/oauth_creds.json");
-    std::fs::write(&token, json!({"access_token": "ya29.revoked", "expiry": "2099-01-01T00:00:00Z"}).to_string()).unwrap();
-    let (limits, _) = read_account_usage(home.path(), Some(&binary), &env).await.unwrap();
-    assert_eq!(limits.len(), 3);
-    assert_eq!(models_count(&calls), 2);
-    assert_eq!(call_count(&calls), 0);
+    // An older `agy` opens a browser sign-in from `/usage`: it must not get to.
+    let old = account_home(Some(&agy_usage_json()));
+    std::fs::write(old.path().join("old"), "").unwrap();
+    std::fs::write(old.path().join("signed-out"), "").unwrap();
+    let mut env = env_for(old.path());
+    env.insert("PATH".into(), format!("{}:/usr/bin:/bin", browser.display()));
+    let first = read_account_usage(old.path(), Some(&binary), &env).await.unwrap_err();
+    assert_eq!(first.reason, LimitsStale::SignedOut);
+    assert!(!opened.exists(), "no browser opened: {:?}", std::fs::read_to_string(&opened).ok());
+    let calls_before = logged_calls(&calls).len();
+    let again = read_account_usage(old.path(), Some(&binary), &env).await.unwrap_err();
+    assert_eq!(again.reason, LimitsStale::SignedOut);
+    assert_eq!(logged_calls(&calls).len(), calls_before, "asked once");
 }
 
 #[test]
@@ -1723,105 +1387,4 @@ fn a_keyring_value_is_read_in_each_of_go_keyrings_wrappers() {
     }
     assert!(parse_login("go-keyring-encoded:zz").is_none());
     assert!(parse_login("go-keyring-encoded:abc").is_none());
-}
-
-#[test]
-fn business_and_consumer_accounts_are_distinguished_for_quota_host_order() {
-    use super::usage::is_business_account;
-    assert!(!is_business_account(Some("consumer"), &json!({})));
-    assert!(!is_business_account(Some("oauth-personal"), &json!({"paidTier": {"id": "enterprise-tier"}})));
-    assert!(is_business_account(Some("oauth-business"), &json!({"paidTier": {"id": "g1-pro-tier"}})));
-    assert!(is_business_account(Some("workspace"), &json!({})));
-    assert!(!is_business_account(Some("oauth"), &json!({"paidTier": {"id": "g1-pro-tier"}, "currentTier": {"id": "free-tier"}})));
-    assert!(!is_business_account(None, &json!({"currentTier": {"id": "standard-tier"}})));
-    assert!(is_business_account(Some("oauth"), &json!({"paidTier": {"id": "enterprise-tier"}})));
-    assert!(is_business_account(None, &json!({"currentTier": {"id": "standard-tier", "userDefinedCloudaicompanionProject": true}})));
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-#[tokio::test]
-async fn workspace_and_personal_accounts_read_their_own_metered_quota_host() {
-    use super::usage::{TEST_HOSTS, read_account_usage};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    async fn mock_host(load_body: Value, summary_body: Value) -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            while let Ok((mut socket, _)) = listener.accept().await {
-                let (load_body, summary_body) = (load_body.clone(), summary_body.clone());
-                tokio::spawn(async move {
-                    let mut request = Vec::new();
-                    let mut chunk = [0u8; 4096];
-                    loop {
-                        let Ok(read) = socket.read(&mut chunk).await else { return };
-                        if read == 0 {
-                            break;
-                        }
-                        request.extend_from_slice(&chunk[..read]);
-                        let text = String::from_utf8_lossy(&request).to_lowercase();
-                        if let Some(end) = text.find("\r\n\r\n") {
-                            let length = text[..end]
-                                .lines()
-                                .find_map(|line| line.strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok()))
-                                .unwrap_or(0);
-                            if request.len() >= end + 4 + length {
-                                break;
-                            }
-                        }
-                    }
-                    let text = String::from_utf8_lossy(&request);
-                    let body = if text.starts_with("POST /v1internal:loadCodeAssist") { load_body } else { summary_body }.to_string();
-                    let response = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    );
-                    let _ = socket.write_all(response.as_bytes()).await;
-                    let _ = socket.shutdown().await;
-                });
-            }
-        });
-        format!("http://{address}")
-    }
-
-    let daily_summary = json!({"groups": [
-        {"displayName": "Gemini Models", "buckets": [
-            {"bucketId": "gemini-5h", "window": "5h", "resetTime": "2099-01-01T05:00:00Z", "remainingFraction": 0.8},
-            {"bucketId": "gemini-weekly", "window": "weekly", "resetTime": "2099-01-07T00:00:00Z", "remainingFraction": 0.2}
-        ]}
-    ]});
-    let prod_summary = json!({"groups": [
-        {"displayName": "Gemini Models", "buckets": [
-            {"bucketId": "gemini-5h", "window": "5h", "resetTime": "2099-01-01T05:00:00Z", "remainingFraction": 0.4},
-            {"bucketId": "gemini-weekly", "window": "weekly", "resetTime": "2099-01-07T00:00:00Z", "remainingFraction": 0.9}
-        ]},
-        {"displayName": "Claude and GPT models", "buckets": [
-            {"bucketId": "3p-5h", "window": "5h", "resetTime": "2099-01-01T05:00:00Z", "remainingFraction": 0.6}
-        ]}
-    ]});
-
-    // Business account: production host wins even when daily shows more usage (weekly 80% vs 10%).
-    let daily_url = mock_host(json!({}), daily_summary.clone()).await;
-    let prod_url =
-        mock_host(json!({"cloudaicompanionProject": "proj-biz", "paidTier": {"id": "enterprise-tier"}}), prod_summary.clone()).await;
-    *TEST_HOSTS.lock().unwrap() = Some((daily_url, prod_url));
-    let biz_home = home_with_token(2);
-    let (biz_limits, biz_plan) = read_account_usage(biz_home.path(), None, &env_for(biz_home.path())).await.unwrap();
-    assert_eq!(biz_plan.as_deref(), Some("Enterprise"));
-    assert_eq!(biz_limits[0].used_percent, 60.0, "production 5h wins for business account");
-    assert_eq!(biz_limits[1].used_percent, 10.0, "production weekly wins even though daily is higher");
-    assert_eq!(biz_limits[2].used_percent, 40.0);
-
-    // Consumer account: daily host wins even when production shows more usage (5h 20% vs 60%),
-    // while production still fills in groups daily omitted (`Claude and GPT models`).
-    let daily_url = mock_host(json!({}), daily_summary).await;
-    let prod_url = mock_host(json!({"cloudaicompanionProject": "proj-personal", "paidTier": {"id": "g1-pro-tier"}}), prod_summary).await;
-    *TEST_HOSTS.lock().unwrap() = Some((daily_url, prod_url));
-    let personal_home = home_with_token(2);
-    let (personal_limits, personal_plan) = read_account_usage(personal_home.path(), None, &env_for(personal_home.path())).await.unwrap();
-    *TEST_HOSTS.lock().unwrap() = None;
-    assert_eq!(personal_plan.as_deref(), Some("Google AI Pro"));
-    assert_eq!(personal_limits[0].used_percent, 20.0, "daily 5h wins even though production is higher");
-    assert_eq!(personal_limits[1].used_percent, 80.0, "daily weekly wins for personal account");
-    assert_eq!(personal_limits[2].used_percent, 40.0, "missing group is still filled in from fallback host");
 }

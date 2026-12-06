@@ -3,11 +3,10 @@
 //! `agy` keeps its OAuth token in the OS keyring through go-keyring, service `gemini` and
 //! account `antigravity` (the macOS Keychain, the Linux Secret Service, the Windows Credential
 //! Manager under the target `gemini:antigravity`), or in a token file where no keyring is
-//! reachable. Kybern reads it to learn who is signed in and when the access token expires, and
-//! to call the quota endpoints with the token `agy` already refreshed. It never refreshes the
-//! token, never writes to `agy`'s storage, never unlocks a locked keyring, and never lets the
-//! token leave this module's callers: [`StoredLogin`] redacts it from `Debug`. When the token
-//! has expired, `usage.rs` has `agy models` renew it and reads it again.
+//! reachable. Kybern reads it to learn who is signed in and when the access token expires. It
+//! never refreshes the token, never writes to `agy`'s storage, never unlocks a locked keyring,
+//! never sends the token to Google (limits come from `agy usage`, see `usage.rs`), and does not
+//! keep it: [`StoredLogin`] holds only who is signed in and when the token expires.
 //!
 //! The keyring belongs to the person, not to a home folder, so it is read only for their own
 //! home: a test or a tool that points `agy` at another folder gets that folder's token file.
@@ -29,44 +28,18 @@ fn decode_hex(text: &str) -> Option<Vec<u8>> {
     (0..text.len()).step_by(2).map(|at| u8::from_str_radix(&text[at..at + 2], 16).ok()).collect()
 }
 
+/// Who is signed in. The access token itself is checked for and dropped: nothing uses it.
+#[derive(Debug)]
 pub struct StoredLogin {
-    access_token: String,
     pub email: Option<String>,
     pub expiry: Option<DateTime<Utc>>,
     pub auth_method: Option<String>,
 }
 
-impl std::fmt::Debug for StoredLogin {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("StoredLogin")
-            .field("access_token", &"<redacted>")
-            .field("email", &self.email)
-            .field("expiry", &self.expiry)
-            .field("auth_method", &self.auth_method)
-            .finish()
-    }
-}
-
 impl StoredLogin {
-    /// The bearer token, for the quota calls only.
-    pub(crate) fn access_token(&self) -> &str {
-        &self.access_token
-    }
-
     /// The token is expired, or will be within `margin`.
     pub fn expires_within(&self, margin: chrono::Duration) -> bool {
         self.expiry.is_some_and(|expiry| expiry <= Utc::now() + margin)
-    }
-
-    /// Changes whenever `agy` stores a new token (a renewal or a new sign-in), so a
-    /// decision taken for one login can be dropped when the next one arrives.
-    pub(crate) fn fingerprint(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        self.access_token.hash(&mut hasher);
-        self.expiry.map(|expiry| expiry.timestamp()).hash(&mut hasher);
-        hasher.finish()
     }
 }
 
@@ -104,7 +77,7 @@ pub fn parse_login(text: &str) -> Option<StoredLogin> {
         serde_json::from_str(text).ok()?
     };
     let token = json.get("token").filter(|token| token.is_object()).unwrap_or(&json);
-    let access_token = token.get("access_token").and_then(Value::as_str).filter(|token| !token.is_empty())?.to_string();
+    token.get("access_token").and_then(Value::as_str).filter(|token| !token.is_empty())?;
     let expiry = token
         .get("expiry")
         .and_then(Value::as_str)
@@ -113,7 +86,7 @@ pub fn parse_login(text: &str) -> Option<StoredLogin> {
     let email = json.get("id_token_email").and_then(Value::as_str).map(str::trim).filter(|email| !email.is_empty()).map(str::to_string);
     let auth_method =
         json.get("auth_method").and_then(Value::as_str).map(str::trim).filter(|method| !method.is_empty()).map(str::to_string);
-    Some(StoredLogin { access_token, email, expiry, auth_method })
+    Some(StoredLogin { email, expiry, auth_method })
 }
 
 fn token_files(home: &Path) -> [PathBuf; 2] {
