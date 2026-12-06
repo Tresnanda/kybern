@@ -17,7 +17,13 @@ import { useGlass } from "./glass/useGlass";
 import { Icon, T, Tap, type IconName } from "./primitives";
 import { useTheme } from "./theme";
 
-export type ToastAction = { title: string; icon?: IconName; onPress: () => void };
+export type ToastAction = {
+  title: string;
+  /** The spoken name when the title alone loses detail ("Undo" → "Undo delete"). */
+  label?: string;
+  icon?: IconName;
+  onPress: () => void;
+};
 
 /** The toast capsule's layout; the material is the kit's GlassSurface. */
 const toastSurface = (action: boolean): ViewStyle => ({
@@ -76,7 +82,7 @@ export function Toast({
         </T>
         {action && (
           <Tap
-            label={action.title}
+            label={action.label ?? action.title}
             onPress={action.onPress}
             style={{
               flexDirection: "row",

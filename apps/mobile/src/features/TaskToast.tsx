@@ -19,12 +19,14 @@ export function TaskToast({ bottom = 0 }: { bottom?: number }) {
         action?.kind === "undo"
           ? {
               title: "Undo",
+              label: "Undo delete",
               icon: "arrow.uturn.backward",
               onPress: () => attempt(() => restoreTask(action.taskId), dismissToast),
             }
           : action?.kind === "open"
             ? {
                 title: "Open",
+                label: "Open run",
                 onPress: () => {
                   dismissToast();
                   openThread(action.threadId);

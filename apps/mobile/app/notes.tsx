@@ -290,6 +290,7 @@ function UndoBar() {
       text={undo.ids.length > 1 ? `${count(undo.ids.length, "note")} deleted` : "Note deleted"}
       action={{
         title: "Undo",
+        label: "Undo delete",
         icon: "arrow.uturn.backward",
         onPress: () => attempt(() => restoreNotes(undo.ids), dismissUndo),
       }}

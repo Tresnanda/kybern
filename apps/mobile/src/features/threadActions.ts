@@ -19,7 +19,7 @@ export async function archiveThread(threadId: string) {
 
 /** "Thread archived · Undo": Undo brings the thread back. */
 export function showArchivedToast(threadId: string) {
-  showToast("Thread archived", { title: "Undo", icon: "arrow.uturn.backward", onPress: () => void unarchiveThread(threadId) }, 5000);
+  showToast("Thread archived", { title: "Undo", label: "Undo archive", icon: "arrow.uturn.backward", onPress: () => void unarchiveThread(threadId) }, 5000);
 }
 
 /** Bring an archived thread back as idle. A failure is a toast with Try again; resolves false then. */

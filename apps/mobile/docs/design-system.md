@@ -218,7 +218,8 @@ more than ~6 actions, or grouped actions, are sheets, not menus.
 `showToast(text, action?)` from anywhere (host mounted in `_layout.tsx`), or
 `<Toast text action onDismiss bottom>` for screen-owned state (tasks, notes).
 A floating glass capsule (`GlassSurface`) with ink text and one action as a
-`well` pill. Pass `bottom` when a bottom bar or the iOS 26 bottom search bar is
+`well` pill. The action's `label` is its spoken name when the short title
+loses detail (`{ title: "Undo", label: "Undo delete" }`, "Open" → "Open run"). Pass `bottom` when a bottom bar or the iOS 26 bottom search bar is
 present so it sits above them.
 
 ### Empty states

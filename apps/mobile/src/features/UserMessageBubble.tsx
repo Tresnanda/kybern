@@ -48,7 +48,7 @@ function bubbleMenu(text: string, threadId: string): MenuItem[] {
       onPress: () => {
         const projectId = getState().threads.find((thread) => thread.id === threadId)?.project_id ?? null;
         void createNote({ projectId, body: text })
-          .then((note) => showToast("Saved to a new note", { title: "Open", onPress: () => router.push({ pathname: "/note", params: { id: note.id } }) }))
+          .then((note) => showToast("Saved to a new note", { title: "Open", label: "Open note", onPress: () => router.push({ pathname: "/note", params: { id: note.id } }) }))
           .catch((e) => showToast(errorText(e, "save the note")));
       },
     },
