@@ -187,10 +187,7 @@ function ThreadHeader({
           label={`${title}. ${where}`}
           hint="Opens thread details"
           onPress={() =>
-            router.push({
-              pathname: "/workspace",
-              params: { threadId, tab: "More" },
-            })
+            router.push({ pathname: "/thread-details", params: { threadId } })
           }
           style={{ maxWidth: "100%", paddingHorizontal: 14 }}
         >
