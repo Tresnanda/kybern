@@ -221,3 +221,17 @@ export function showProblemToast(problem: ProblemModel, retry?: () => void) {
   haptics.error();
   showToast(problemText(problem), action, 6000);
 }
+
+/**
+ * A machine that dropped is on its way back (`ReachPhase` "reconnecting"): one quiet line, no card, no button. The
+ * content above and below stays as it was; the offline problem takes its place only if the machine does not return.
+ */
+export function ReconnectingLine({ name }: { name: string }) {
+  return (
+    <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(120)} accessibilityLiveRegion="polite" style={{ paddingVertical: 6 }}>
+      <T variant="footnote" tone="muted" numberOfLines={1}>
+        Reconnecting to {name}…
+      </T>
+    </Animated.View>
+  );
+}

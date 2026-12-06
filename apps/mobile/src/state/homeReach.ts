@@ -5,16 +5,28 @@
 import type { ConnectionStatus } from "../../../../packages/kybern-client/src/client";
 import { machineReachable } from "../../../../packages/kybern-client/src/machineTarget";
 import type { MachineSummary } from "../../../../packages/kybern-client/src/machines";
+import type { ReachPhase } from "./reconnectGrace";
 
 export interface HomeReach {
   /** The computer the phone is at answers. */
   connected: boolean;
-  /** Home works: that computer answers, or another machine of the network does. */
+  /** Home works: that computer answers, or another machine of the network does, or it dropped a moment ago. */
   reachable: boolean;
+  /** Set while it is on its way back after the grace: Home says "Reconnecting…" quietly instead of "offline". */
+  reconnecting?: true;
 }
 
-export function homeReach(status: ConnectionStatus, machines: readonly Pick<MachineSummary, "status" | "isLocal">[]): HomeReach {
+/**
+ * `phase` is how the computer's connection reads (`reconnectGrace.ts`). Right after a drop or a return to the app
+ * (`settling`) Home stays as it was; while it is `reconnecting` Home says so instead of calling it offline.
+ */
+export function homeReach(
+  status: ConnectionStatus,
+  machines: readonly Pick<MachineSummary, "status" | "isLocal">[],
+  phase?: ReachPhase,
+): HomeReach {
   const connected = status === "open";
   const network = machines.length > 1 && machines.some((machine) => !machine.isLocal && machineReachable(machine.status));
-  return { connected, reachable: connected || network };
+  const reachable = connected || network || (phase === "settling" && status !== "idle");
+  return !reachable && phase === "reconnecting" ? { connected, reachable, reconnecting: true } : { connected, reachable };
 }

@@ -34,6 +34,7 @@ import {
 import { NETWORK_FEATURES, type MachineId, type Route, type Project, type Thread, type ThreadActivitySummary } from "../../../../packages/kybern-client/src/types";
 import { verifyMachineProof } from "./proof";
 import { isLegacyMachineId, routeUrl } from "./records";
+import { createReconnectGrace, type ReachPhase, type ReconnectGrace } from "../state/reconnectGrace";
 
 export interface PrimaryProfile {
   /** The machine id the phone saved the computer under (a stand-in until the daemon answers). */
@@ -74,6 +75,8 @@ export interface MachineHubOptions {
   ingestDelayMs?: number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
+  /** How dropped connections read while they come back (tests pass one with a fake clock). */
+  grace?: ReconnectGrace;
 }
 
 interface Primary {
@@ -177,10 +180,17 @@ export class MachineHub {
   private dirty = false;
   private connecting: Promise<void> | undefined;
   private disposed = false;
+  /** Every machine's phase on its way back (`reconnectGrace.ts`); the primary's is read from its own client. */
+  readonly grace: ReconnectGrace;
+  private graceTimer: unknown;
+  private graceAt: number | undefined;
 
   constructor(options: MachineHubOptions) {
     this.options = options;
+    const clock = options.clock;
+    this.grace = options.grace ?? createReconnectGrace(clock ? { now: () => clock.now() } : {});
     this.set = new MachineSet({
+      holdLive: (id) => this.grace.holding(id),
       store: options.store,
       credentials: options.credentials,
       deviceId: options.deviceId,
@@ -462,14 +472,45 @@ export class MachineHub {
     await Promise.all(ids.map((id) => this.refreshOne(id).catch(() => {})));
   }
 
-  /** The app came back to the foreground: reconnect what dropped and look for better routes. */
+  /**
+   * The app came back to the foreground. Sockets usually died while it was suspended: every machine gets a fresh
+   * grace (its last lists stay, nothing says offline), connections that look open are probed at once and replaced
+   * if dead, and the ones that dropped reconnect now instead of after their backoff.
+   */
   async foreground(): Promise<void> {
-    if (!this.disposed) await this.set.networkChanged();
+    if (this.disposed) return;
+    this.grace.resumed();
+    this.observeAll();
+    this.set.presentationChanged();
+    for (const connection of this.set.connections()) {
+      const id = connection.record.machineId;
+      if (id === this.primary?.machineId || !LIVE.has(connection.status)) continue;
+      void this.set.handleFor(id).checkConnection({ resume: true }).catch(() => {});
+    }
+    await this.set.networkChanged();
+  }
+
+  /** Where a machine is on its way back: `live`, `settling` (show nothing), `reconnecting` or `offline`. */
+  phase(machineId: MachineId): ReachPhase {
+    return this.grace.phase(machineId);
+  }
+
+  /**
+   * The primary's own client changed status (`runtime.ts` owns it). Revoked or closed connections cannot come back
+   * on their own, so they skip the grace.
+   */
+  observePrimary(): void {
+    const primary = this.primary;
+    if (!primary) return;
+    const status = primary.client.status;
+    this.grace.observe(primary.machineId, { live: status === "open", final: status === "failed" || status === "closed" });
+    this.scheduleGrace();
   }
 
   dispose() {
     this.disposed = true;
     this.cancelFlush();
+    if (this.graceTimer !== undefined) (this.options.clearTimer ?? clearTimeout)(this.graceTimer as ReturnType<typeof setTimeout>);
     this.set.dispose();
     this.listeners.clear();
   }
@@ -495,11 +536,44 @@ export class MachineHub {
   }
 
   private onSetChange(event: MachineSetEvent) {
+    if (event.type === "status" || event.type === "records") this.observeAll();
     if (event.type === "records" || event.type === "status") {
       this.watchOthers();
       this.scheduleFlush();
     }
     for (const listener of [...this.listeners]) listener();
+  }
+
+  /** Feed every machine's real status to the grace; the next phase change re-reads the merged view. */
+  private observeAll() {
+    for (const connection of this.set.connections()) {
+      const id = connection.record.machineId;
+      if (id === this.primary?.machineId) continue;
+      this.grace.observe(id, { live: LIVE.has(connection.status), final: connection.status === "paused" || connection.status === "unpaired" });
+    }
+    if (this.primary) {
+      const status = this.primary.client.status;
+      this.grace.observe(this.primary.machineId, { live: status === "open", final: status === "failed" || status === "closed" });
+    }
+    this.scheduleGrace();
+  }
+
+  private scheduleGrace() {
+    const at = this.grace.nextChange();
+    if (at === this.graceAt || this.disposed) return;
+    const clear = this.options.clearTimer ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+    if (this.graceTimer !== undefined) clear(this.graceTimer);
+    this.graceTimer = undefined;
+    this.graceAt = at;
+    if (at === undefined) return;
+    const now = this.options.clock?.now() ?? Date.now();
+    const set = this.options.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
+    this.graceTimer = set(() => {
+      this.graceTimer = undefined;
+      this.graceAt = undefined;
+      // The phases moved on: lists that were held read as they really are now.
+      this.set.presentationChanged();
+    }, Math.max(0, at - now + 1));
   }
 
   /** Connect every other saved machine, learn the network from a member and read their lists. One run at a time. */

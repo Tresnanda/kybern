@@ -11,6 +11,7 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 const { MachineHub } = await import("../src/machines/hub.ts");
+const { RECONNECT_WINDOW_MS } = await import("../src/state/reconnectGrace.ts");
 const { LEGACY_PREFIX, computerOfRecord, recordOfComputer, recordsFromComputers, routeUrl } = await import("../src/machines/records.ts");
 const { OfflineError } = await import("../../../packages/kybern-client/src/machines.ts");
 const { wellKnownProofMessage } = await import("../../../packages/kybern-client/src/machineRoutes.ts");
@@ -178,7 +179,7 @@ test("a fresh connection's empty lists never replace the cached ones before its 
 });
 
 test("other machines are the set's own: dialed with their saved token, merged, and requests route by thread and project", async () => {
-  const { hub, world, runTimers } = setup({ records: [rec("mac"), rec("vps")], credentials: { mac: "tok-mac", vps: "tok-vps" } });
+  const { hub, world, runTimers, clock } = setup({ records: [rec("mac"), rec("vps")], credentials: { mac: "tok-mac", vps: "tok-vps" } });
   const vpsHost = world.host("http://vps.tail.ts.net:4173", "vps", { features: [] });
   world.lists("vps", [project("p9", "kybern", "r1"), project("p10", "site", "r2")], [thread("t-v", "p9", "2026-10-03T00:00:00Z"), thread("t-same", "p9", "2026-10-01T00:00:00Z")]);
   const mac = app(world, "mac");
@@ -200,12 +201,25 @@ test("other machines are the set's own: dialed with their saved token, merged, a
   assert.equal(hub.clientForProject("p10"), hub.clientFor("vps"));
   assert.equal(hub.machineOfThread("new-chat"), "mac");
   assert.deepEqual(mac.calls, []);
-  // A machine going away keeps its cached lists, greyed.
+  // A machine going away keeps its cached lists: as they were while it may be on its way back, then greyed.
   vpsHost.online = false;
   world.clients[0].client.setStatus("closed");
   await settle();
+  assert.throws(() => hub.clientFor("vps"), OfflineError, "requests see the real status at once");
+  assert.equal(hub.view().threads.byKey.get("vps\u0001t-v").offline, false, "a drop a moment ago is not offline yet");
+  assert.equal(hub.phase("vps"), "settling");
+  await clock.advance(RECONNECT_WINDOW_MS);
+  runTimers();
+  assert.equal(hub.phase("vps"), "offline");
   assert.equal(hub.view().threads.byKey.get("vps\u0001t-v").offline, true);
-  assert.throws(() => hub.clientFor("vps"), OfflineError);
+  // Coming back to the app gives every machine, not only the paired one, a fresh grace while it reconnects.
+  const probed = [];
+  mac.checkConnection = async (options) => { probed.push(options); };
+  void hub.foreground();
+  await settle();
+  assert.equal(hub.phase("vps"), "settling");
+  assert.equal(hub.view().threads.byKey.get("vps\u0001t-v").offline, false);
+  assert.deepEqual(probed, [], "the paired computer's own client is probed by runtime.ts, not twice");
 });
 
 test("one pairing reaches every machine: a member mints this device's token for the others", async () => {

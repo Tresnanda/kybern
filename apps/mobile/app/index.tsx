@@ -22,7 +22,7 @@ import { SpaceTitle } from "../src/features/Spaces";
 import { setDraft, useDraft } from "../src/state/draft";
 import { plural } from "../src/state/format";
 import { isFreeChatProject, type Project, type Thread, type UserMessage } from "../src/state/protocol";
-import { activeEnvironment, ensureThread, refresh, rpc, startNewChat, supportsOptimisticCreate, useApp, useMachineView } from "../src/state/runtime";
+import { activeEnvironment, ensureThread, refresh, rpc, startNewChat, supportsOptimisticCreate, useApp, useMachineView, usePrimaryPhase } from "../src/state/runtime";
 import { homeReach } from "../src/state/homeReach";
 import { useLists } from "../src/state/useLists";
 import { pickMachine, useMachineTarget } from "../src/state/machineTarget";
@@ -159,7 +159,7 @@ export default function Home() {
   // The computer the phone is at answers (`connected`), or another machine of the network does (`reachable`): Home
   // works either way, and only shows the way to Connections when nothing answers.
   const view = useMachineView();
-  const { connected, reachable } = homeReach(app.status, view.machines);
+  const { connected, reachable, reconnecting } = homeReach(app.status, view.machines, usePrimaryPhase());
   useEffect(() => {
     if (!connected && reachable) loadSpacesThroughNetwork();
   }, [connected, reachable, view.version]);
@@ -376,11 +376,13 @@ export default function Home() {
               <T tone="secondary" style={{ marginTop: pickUp ? 12 : 18, maxWidth: 300 }}>
                 {reachable
                   ? "Choose a project and start a conversation."
-                  : app.activeId
+                  : reconnecting
+                    ? `Reconnecting to ${activeEnvironment()?.name ?? "your computer"}…`
+                    : app.activeId
                     ? `${activeEnvironment()?.name ?? "Your computer"} is offline. Your threads are safe; Kybern reconnects when it's back.`
                     : "Work with your coding agents from anywhere."}
               </T>
-              {!reachable ? (
+              {reconnecting ? null : !reachable ? (
                 <View style={{ marginTop: 30, alignSelf: "flex-start" }}>
                   <Button
                     onPress={() =>

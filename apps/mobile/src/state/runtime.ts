@@ -79,6 +79,7 @@ import {
 
 import { versionAtLeast } from "./groups";
 import { shouldTryOtherAddresses } from "./addressFailover";
+import type { ReachPhase } from "./reconnectGrace";
 
 export type Environment = Endpoint & { id: string; name: string };
 interface State {
@@ -502,6 +503,11 @@ export interface MachineConnectionState {
   status: ConnectionStatus;
   /** Requests reach it now. */
   open: boolean;
+  /**
+   * How to show it: `settling` right after a drop or a return to the app (show nothing), `reconnecting` (a quiet
+   * line), `offline` only when it did not come back (`reconnectGrace.ts`).
+   */
+  phase: ReachPhase;
   /** It is not the computer the phone is at. */
   remote: boolean;
 }
@@ -511,7 +517,7 @@ export function machineConnection(machineId?: MachineId): MachineConnectionState
   const primaryId = hub?.primaryMachineId;
   if (!machineId || !hub || machineId === primaryId) {
     const name = (primaryId && hub ? hub.set.displayName(primaryId) : undefined) || activeEnvironment()?.name || "your computer";
-    return { ...(primaryId ? { machineId: primaryId } : {}), name, status: state.status, open: state.status === "open", remote: false };
+    return { ...(primaryId ? { machineId: primaryId } : {}), name, status: state.status, open: state.status === "open", remote: false, phase: primaryPhase() };
   }
   const connection = hub.set.connection(machineId);
   const live = !!connection && LIVE_MACHINE.has(connection.status);
@@ -522,7 +528,19 @@ export function machineConnection(machineId?: MachineId): MachineConnectionState
       : connection?.connecting
         ? "reconnecting"
         : "closed";
-  return { machineId, name: hub.set.displayName(machineId), status, open: live, remote: true };
+  return { machineId, name: hub.set.displayName(machineId), status, open: live, remote: true, phase: hub.phase(machineId) };
+}
+
+/** How the connection to the computer the phone is at reads now (see `MachineConnectionState.phase`). */
+export function primaryPhase(): ReachPhase {
+  if (state.status === "open") return "live";
+  const id = hub?.primaryMachineId;
+  if (id && hub) return hub.phase(id);
+  return state.status === "failed" || state.status === "closed" || !state.activeId ? "offline" : "settling";
+}
+/** `primaryPhase`, live. */
+export function usePrimaryPhase(): ReachPhase {
+  return useSyncExternalStore(subscribeConnections, primaryPhase, primaryPhase);
 }
 
 /** The connection of the machine a thread lives on. */
@@ -540,7 +558,7 @@ function subscribeConnections(fn: () => void) {
 }
 const connectionMemo = new Map<string, MachineConnectionState>();
 function memoConnection(value: MachineConnectionState): MachineConnectionState {
-  const key = [value.machineId ?? "", value.name, value.status].join("\u0001");
+  const key = [value.machineId ?? "", value.name, value.status, value.phase].join("\u0001");
   const old = connectionMemo.get(key);
   if (old) return old;
   if (connectionMemo.size > 64) connectionMemo.clear();
@@ -739,8 +757,10 @@ export async function boot() {
   }
   AppState.addEventListener("change", (next) => {
     if (next === "active") {
-      void client?.checkConnection();
+      // Sockets rarely survive a trip to the background. Reconnect at once and keep everything on screen; the
+      // grace (`reconnectGrace.ts`) keeps "offline" away unless the machine really does not come back.
       void hub?.foreground().catch(() => {});
+      void client?.checkConnection({ resume: true });
     } else {
       cacheFile?.flush();
       listCache().flush();
@@ -977,6 +997,7 @@ export function connect(id: string | null) {
   });
   next.onStatus((status, detail) => {
     if (generation !== thisGeneration) return;
+    hub?.observePrimary();
     publish({ status, error: status === "open" ? null : (detail ?? null) });
     if (status === "open") failover.downSince = undefined;
     else failover.downSince ??= Date.now();

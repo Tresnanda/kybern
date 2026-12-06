@@ -147,10 +147,12 @@ test("with the computer the phone is at away, a thread on another machine works 
   assert.ok(methods(other).includes("settings.update"));
   assert.equal(host.sent.filter(r => r.method === "settings.update").length, 0);
 
-  // The away computer's lists stay as cached copies, greyed.
+  // The away computer's lists stay as cached copies; it dropped a moment ago, so they are not greyed yet
+  // (machines.test.mjs follows them past the reconnect window).
   const lists = runtime.listsOf(hub.view(), null);
   assert.deepEqual(lists.threads.map(x => x.id).sort(), ["t-other", "thread"]);
-  assert.equal(lists.machineOfThread("thread").offline, true);
+  assert.notEqual(runtime.primaryPhase(), "live");
+  assert.equal(lists.machineOfThread("thread").offline, runtime.primaryPhase() === "offline");
   assert.equal(lists.machineOfThread("t-other").offline, false);
   assert.ok(lists.projects.some(p => p.id === "project"), "its projects still count in their space");
   unwatch();

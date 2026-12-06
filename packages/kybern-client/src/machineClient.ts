@@ -178,8 +178,8 @@ export class MachineClientProxy extends KybernClient {
     return new OfflineError(this.machineId, this.routedIsCached(), `${this.routedName()} is offline. Try again when it reconnects.`);
   }
 
-  override async checkConnection(): Promise<void> {
-    await this.inner?.checkConnection();
+  override async checkConnection(options?: { resume?: boolean }): Promise<void> {
+    await this.inner?.checkConnection(options);
   }
 
   override subscribeEvents(
