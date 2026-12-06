@@ -4,7 +4,6 @@ import {
   partToken,
   structuredSegments,
 } from "../../../../packages/kybern-client/src/composerTokens";
-import { useLists } from "../state/useLists";
 import { threadReferenceLabel } from "../../../../packages/kybern-client/src/threadReferences";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
@@ -53,6 +52,8 @@ import {
 import type { ErrorValue } from "../ui/Problem";
 import { uploadAsset, type RequestOwner } from "../state/machineRequests";
 import { useMachineTarget } from "../state/machineTarget";
+import { useLists } from "../state/useLists";
+import { providerDisplayName } from "../state/protocol";
 import {
   ErrorBanner,
   Icon,
@@ -61,11 +62,7 @@ import {
   T,
   Tap,
 } from "../ui/primitives";
-import { gutter, radius, useTextScale, useTheme, useType } from "../ui/theme";
-import { MenuPanel, type MenuItem } from "../ui/ActionMenu";
-import { measureTrigger } from "../ui/measure";
-import { providerDisplayName } from "../state/protocol";
-import { SendButton } from "./ComposerControls";
+import { useTextScale, useTheme, useType } from "../ui/theme";
 import type { ThreadState } from "../state/transcript";
 import Animated, {
   FadeIn,
@@ -229,7 +226,6 @@ export const Composer = memo(function Composer({
   const draft = useDraft();
   // Attachments are uploaded to the machine that will own the thread: the thread's own, or the one
   // the new chat is sent to (a send queued for an offline machine uploads to the member it queues on).
-  // Home's list (the same machine filter), so the draft's project is found while the paired computer is away.
   const { projects } = useLists();
   const machineTarget = useMachineTarget(
     thread ? undefined : projects.find((p) => p.id === draft.projectId),
@@ -570,7 +566,7 @@ export const Composer = memo(function Composer({
   const canClear = !!thread && !thread.subagent && supportsSessionClear(thread.id);
   const canCompact =
     !!thread?.provider_session_id &&
-    (["codex", "pi", "omp", "opencode", "cursor", "claude-code"].includes(thread.provider.kind));
+    ["codex", "pi", "omp", "opencode", "cursor", "claude-code"].includes(thread.provider.kind);
   const actions = [
     { name: "resume", description: "Continue a saved session" },
     { name: "sessions", description: "Browse saved sessions" },
@@ -665,80 +661,10 @@ export const Composer = memo(function Composer({
       },
     });
   }
-  const projectFiles = () =>
-    router.push({
-      pathname: "/workspace",
-      params: thread ? { threadId: thread.id, tab: "Files" } : { projectId: draft.projectId, tab: "Files" },
-    });
-  const addItems: MenuItem[] = [
-    {
-      title: "Attach",
-      inline: true,
-      children: [
-        { title: "Camera", icon: "camera", onPress: () => void openCamera() },
-        { title: "Photos", icon: "photo", onPress: () => void attach(true) },
-        { title: "Files", icon: "paperclip", onPress: () => void attach() },
-      ],
-    },
-    {
-      title: "Workspace",
-      inline: true,
-      children: [
-        { title: "Project files", icon: "folder", onPress: projectFiles },
-        ...(thread
-          ? [
-              {
-                title: "Terminal",
-                icon: "terminal" as const,
-                onPress: () => router.push({ pathname: "/workspace", params: { threadId: thread.id, tab: "Terminal" } }),
-              },
-            ]
-          : []),
-      ],
-    },
-    {
-      title: "Reference",
-      inline: true,
-      children: [
-        {
-          title: "Conversation",
-          icon: "text.bubble",
-          onPress: () =>
-            router.push({
-              pathname: "/thread-picker",
-              params: thread ? { threadId: thread.id, projectId: thread.project_id } : { projectId: draft.projectId },
-            }),
-        },
-        { title: "Skills and plugins", icon: "puzzlepiece.extension", onPress: () => openCapabilities("Skills") },
-      ],
-    },
-  ];
-  const modeItems: MenuItem[] = [
-    ...(onSteer
-      ? [
-          {
-            title: "Steer now",
-            subtitle: "Guide the current turn",
-            icon: "arrow.up.right" as const,
-            checked: promptMode === "steer",
-            onPress: () => setPromptMode("steer"),
-          },
-        ]
-      : []),
-    {
-      title: "Queue follow-up",
-      subtitle: "Send when this turn ends",
-      icon: "arrow.turn.down.right",
-      checked: promptMode === "queue",
-      onPress: () => setPromptMode("queue"),
-    },
-    ...(onStop ? [{ title: "Stop agent", icon: "stop.fill" as const, destructive: true, onPress: onStop }] : []),
-  ];
-  const empty = !text.trim() && !attachments.length;
   return (
     <View
       style={{
-        paddingHorizontal: gutter(windowWidth),
+        paddingHorizontal: 20,
         paddingTop: 8,
         paddingBottom: 8,
         width: "100%",
@@ -765,11 +691,95 @@ export const Composer = memo(function Composer({
           sourceIcon="plus"
           closingMotion="attachment"
           dismissLabel="Dismiss attachment menu"
-          scrim
           onClose={() => setAdding(false)}
           onClosed={finishAddClose}
         >
-          <MenuPanel items={addItems} onSelect={(item) => chooseAddAction(item.onPress ?? (() => {}))} />
+          {(
+            [
+              {
+                label: "Camera",
+                icon: "camera",
+                action: () => {
+                  void openCamera();
+                },
+              },
+              {
+                label: "Photos",
+                icon: "photo",
+                action: () => {
+                  void attach(true);
+                },
+              },
+              {
+                label: "Files",
+                icon: "paperclip",
+                action: () => {
+                  void attach();
+                },
+              },
+              {
+                label: "Skills and plugins",
+                icon: "puzzlepiece.extension",
+                action: () => openCapabilities("Skills"),
+              },
+              {
+                label: "Project files",
+                icon: "folder",
+                action: () =>
+                  router.push({
+                    pathname: "/workspace",
+                    params: thread
+                      ? { threadId: thread.id, tab: "Files" }
+                      : { projectId: draft.projectId, tab: "Files" },
+                  }),
+              },
+              ...(thread
+                ? [
+                    {
+                      label: "Terminal",
+                      icon: "terminal",
+                      action: () =>
+                        router.push({
+                          pathname: "/workspace",
+                          params: { threadId: thread.id, tab: "Terminal" },
+                        }),
+                    } as const,
+                  ]
+                : []),
+              {
+                label: "Conversation",
+                icon: "text.bubble",
+                action: () =>
+                  router.push({
+                    pathname: "/thread-picker",
+                    params: thread
+                      ? { threadId: thread.id, projectId: thread.project_id }
+                      : { projectId: draft.projectId },
+                  }),
+              },
+            ] as const
+          ).map((item) => (
+            <Tap
+              key={item.label}
+              label={item.label}
+              onPress={() => chooseAddAction(item.action)}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "flex-start",
+                gap: 16,
+                minHeight: 48,
+                paddingVertical: 10,
+                paddingHorizontal: 14,
+                borderRadius: 22,
+              }}
+            >
+              <Icon name={item.icon} size={20} />
+              <T variant="label" style={{ flexShrink: 1, fontWeight: "400" }}>
+                {item.label}
+              </T>
+            </Tap>
+          ))}
         </MorphingMenu>
       )}
       {modeOrigin && (
@@ -779,17 +789,52 @@ export const Composer = memo(function Composer({
           placement="above"
           sourceIcon="chevron.down"
           dismissLabel="Close send options"
-          scrim
           onClose={() => setModeOpen(false)}
           onClosed={() => setModeOrigin(null)}
         >
-          <MenuPanel
-            items={modeItems}
-            onSelect={(item) => {
-              setModeOpen(false);
-              item.onPress?.();
-            }}
-          />
+          {(onSteer ? (["queue", "steer"] as const) : (["queue"] as const)).map(
+            (mode) => (
+              <Tap
+                key={mode}
+                label={mode === "queue" ? "Queue follow-up" : "Steer now"}
+                selected={promptMode === mode}
+                onPress={() => {
+                  setPromptMode(mode);
+                  setModeOpen(false);
+                }}
+                style={[
+                  styles.line,
+                  {
+                    gap: 12,
+                    paddingHorizontal: 14,
+                    paddingVertical: 10,
+                    minHeight: 48,
+                  },
+                ]}
+              >
+                <T variant="label" style={{ flex: 1 }}>
+                  {mode === "queue" ? "Queue follow-up" : "Steer now"}
+                </T>
+                {promptMode === mode && <Icon name="checkmark" size={16} />}
+              </Tap>
+            ),
+          )}
+          {onStop && (
+            <Tap
+              label="Stop agent"
+              onPress={() => {
+                setModeOpen(false);
+                onStop();
+              }}
+              style={[
+                styles.line,
+                { gap: 12, paddingHorizontal: 14, minHeight: 48 },
+              ]}
+            >
+              <Icon name="stop.fill" size={16} />
+              <T variant="label">Stop agent</T>
+            </Tap>
+          )}
         </MorphingMenu>
       )}
       {trigger && triggerKey !== dismissed && !disabled && (
@@ -940,7 +985,7 @@ export const Composer = memo(function Composer({
                               size={14}
                             />
                             <T
-                              variant="footnote"
+                              variant="caption"
                               numberOfLines={1}
                               style={{ flexShrink: 1 }}
                             >
@@ -1027,7 +1072,7 @@ export const Composer = memo(function Composer({
             selectionColor={colors.accent}
             style={[
               type.body,
-              { letterSpacing: 0,
+              {
                 color: androidHighlight ? "transparent" : colors.ink,
                 textAlignVertical: "top",
                 minHeight: 44,
@@ -1074,9 +1119,11 @@ export const Composer = memo(function Composer({
                     setAdding(false);
                     return;
                   }
-                  measureTrigger(addButton.current, (rect) => {
-                    setAddOrigin(rect);
-                    setAdding(true);
+                  void measureSendView(addButton.current).then((rect) => {
+                    if (rect) {
+                      setAddOrigin(rect);
+                      setAdding(true);
+                    }
                   });
                 }}
                 disabled={disabled || uploading || busy}
@@ -1091,9 +1138,11 @@ export const Composer = memo(function Composer({
                     label={`${steering ? "Steer now" : "Queue follow-up"}. Change send mode`}
                     disabled={busy}
                     onPress={() => {
-                      measureTrigger(modeButton.current, (rect) => {
-                        setModeOrigin(rect);
-                        setModeOpen(true);
+                      void measureSendView(modeButton.current).then((rect) => {
+                        if (rect) {
+                          setModeOrigin(rect);
+                          setModeOpen(true);
+                        }
                       });
                     }}
                     style={{ width: 44, alignItems: "center" }}
@@ -1108,11 +1157,16 @@ export const Composer = memo(function Composer({
                   </Tap>
                 </View>
               )}
-              <SendButton
-                state={running && onStop && empty ? "stop" : empty ? "empty" : "ready"}
-                icon={running && !steering ? "arrow.turn.down.right" : "arrow.up"}
+              <IconButton
+                name={
+                  running && onStop && !text.trim() && !attachments.length
+                    ? "stop.fill"
+                    : running && !steering
+                      ? "arrow.turn.down.right"
+                      : "arrow.up"
+                }
                 label={
-                  running && onStop && empty
+                  running && onStop && !text.trim() && !attachments.length
                     ? "Stop agent"
                     : steering
                       ? "Steer now"
@@ -1120,18 +1174,25 @@ export const Composer = memo(function Composer({
                         ? "Queue follow-up"
                         : "Send message"
                 }
+                filled
                 onPress={() => {
-                  if (running && onStop && empty) onStop();
+                  if (running && onStop && !text.trim() && !attachments.length)
+                    onStop();
                   else void send();
                 }}
-                disabled={disabled || busy || uploading || (empty && !(running && onStop))}
+                disabled={
+                  disabled ||
+                  busy ||
+                  uploading ||
+                  (!text.trim() && !attachments.length && !(running && onStop))
+                }
               />
             </View>
           }
         />
       </Animated.View>
       {(uploading || (busy && running)) && (
-        <T variant="footnote" tone="secondary">
+        <T variant="caption" tone="secondary">
           {uploading
             ? "Attaching files…"
             : steering
