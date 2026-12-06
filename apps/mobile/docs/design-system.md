@@ -448,14 +448,38 @@ Notes and Tasks open with one compact row under the search: the space chip
 (`SpaceSwitcher always`, so Manage spaces stays reachable with one space) and a
 project filter capsule (“All projects ⌄”, “Global ⌄”, “kybern ⌄” with the
 project's dot) opening a menu of All projects, then Global and the space's
-projects. Both are `ValueCapsule`s (32 pt, `raised`, full radius), the same
-control as Home's space chip. `useProjectScope(screen, linkedProjectId)`
+projects. Both are `ValueCapsule`s and open the same menus as the inbox's
+space picker and project filter. `useProjectScope(screen, linkedProjectId)`
 remembers the filter per screen per computer in SecureStore; a `projectId` link
 preselects without overwriting it; switching to a space without the chosen
 project resets it to All projects. Switching filters swaps the list, no motion.
 The bar pads itself for edge-to-edge use; inside a page that already pads its
 content (Notes, Tasks) pass `inset={false}` instead of cancelling the padding
 with negative margins.
+
+### Thread inbox (`app/library.tsx`, `Sidebar.tsx`, `ThreadRows.tsx`, `inboxModel.ts`)
+
+The Threads screen, the iPad sidebar and Home's "Pick up a thread" are one
+design, after T3 Code's thread list. Every linked machine's threads, merged:
+no machine filter in lists (the composer picks the machine for a new thread).
+
+- Header: back, the **space picker** as the centre title (`SpaceTitle`: a glass
+  pill with the space's tile, name and ⌄; the menu lists the spaces with their
+  tiles and project counts, the active one checked, then New space and Manage
+  spaces). With one space the title is plain text and New space sits in "…".
+  Then search and "…" (Start a thread, Agent, Archived threads, Mark all as
+  read). Below: "All projects ⌄", the project filter.
+- Shelves (`inboxItems`): Pinned, the active list (newest first), a folding
+  Working shelf, and Older as slim rows (10, then "Show 25 more", then the
+  computers' unlisted threads). A thread that needs the reader never folds
+  away. Search and the archive are one flat list.
+- Row: the agent's mark, the title in one line (`label` weight, 17 pt on the
+  phone), then 📁 project and 💻 machine (two or more machines) in `footnote`.
+  Trailing: accent dot (needs you, unread), red dot (failed), a breathing
+  accent dot (working), else the time. 60 pt, 12 pt inside the list's 12 pt
+  edge, no hairlines. Long-press lifts the row as a card and opens the thread
+  menu; the phone keeps Pin and Archive swipes.
+- Switching space or project swaps the list without motion.
 
 ### Copy helpers
 
