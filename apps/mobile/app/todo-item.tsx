@@ -1,7 +1,7 @@
 import * as Haptics from "expo-haptics";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { TextInput, View } from "react-native";
+import { View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChromeInset, ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
@@ -61,6 +61,7 @@ import {
 } from "../src/ui/primitives";
 import { PriorityGlyph, ProjectDot, StatusGlyph } from "../src/ui/TaskGlyphs";
 import { useType, useTheme } from "../src/ui/theme";
+import { TextInput } from "../src/ui/Text";
 
 const AGENT_NAMES: Record<string, string> = {
   "claude-code": "Claude Code",
@@ -439,7 +440,7 @@ export default function TaskScreen() {
               icon="checklist"
               title="This task is gone"
               detail="It was deleted, or it belongs to another computer."
-              action={<Button onPress={() => router.back()}>Go back</Button>}
+              action={{ title: "Go back", onPress: () => router.back() }}
             />
           ) : (
             <T variant="caption" tone="secondary" style={{ paddingVertical: 24 }}>

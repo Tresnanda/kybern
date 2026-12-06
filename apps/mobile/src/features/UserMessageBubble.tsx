@@ -3,7 +3,6 @@ import { router } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ScrollView,
-  Text,
   View,
   useWindowDimensions,
 } from "react-native";
@@ -32,6 +31,7 @@ import { AuthedImage } from "../ui/AuthedImage";
 import { Lightbox } from "./Lightbox";
 import { LongPressArea } from "./LongPressArea";
 import { MessagePart, imageSource } from "./MessagePart";
+import { Text } from "../ui/Text";
 
 type Part = Extract<Block, { kind: "user" }>["message"]["parts"][number];
 

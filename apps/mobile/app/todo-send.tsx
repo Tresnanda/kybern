@@ -1,7 +1,7 @@
 import * as Haptics from "expo-haptics";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ScrollView, TextInput, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { openThread } from "../src/features/taskActions";
 import { getDraft } from "../src/state/draft";
@@ -31,6 +31,7 @@ import { useType, useTheme } from "../src/ui/theme";
 import { findModel } from "../../../packages/kybern-client/src/models";
 import { supportsWorktree } from "../src/state/groups";
 import { SheetChrome, SheetTitle } from "../src/ui/glass/PageChrome";
+import { TextInput } from "../src/ui/Text";
 
 function Choice({
   label,

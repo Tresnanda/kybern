@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 import { useEffect, useRef, useState } from "react";
-import { TextInput, View } from "react-native";
+import { View } from "react-native";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -25,6 +25,7 @@ import { CheckRow } from "../src/ui/CheckRow";
 import { Button, ErrorBanner, Field, Icon, Row, T, Tap, styles } from "../src/ui/primitives";
 import { Segmented } from "../src/ui/Segmented";
 import { MONO, useTheme } from "../src/ui/theme";
+import { TextInput } from "../src/ui/Text";
 
 type Kind = "single" | "group";
 

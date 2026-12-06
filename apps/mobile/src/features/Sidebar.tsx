@@ -3,7 +3,7 @@ import { attentionItems } from "../../../../packages/kybern-client/src/threadAtt
 import { BlurView } from "expo-blur";
 import { router, useGlobalSearchParams } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
-import { Platform, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { Platform, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Brand } from "../ui/Brand";
 import { useLayout } from "../state/layout";
@@ -26,6 +26,7 @@ import { ShelfHeader, ShowMoreRow, ThreadListRow, type ThreadRowContext } from "
 import { ValueCapsule } from "./Spaces";
 import { destinationItems } from "./threadActions";
 import { GlassMenuButton } from "../ui/glass/PageChrome";
+import { TextInput } from "../ui/Text";
 
 /** The sidebar's title: the space picker with two or more spaces, else the mark and the wordmark. */
 function SidebarTitle() {

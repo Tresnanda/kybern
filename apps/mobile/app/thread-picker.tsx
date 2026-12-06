@@ -220,9 +220,9 @@ export default function ThreadPicker() {
         ))
       ) : (
         <Empty
-          icon="text.bubble"
+          icon={query.trim() ? "magnifyingglass" : "text.bubble"}
           title={
-            query.trim() ? `No conversations match “${query.trim()}”` : "No other conversations"
+            query.trim() ? `No results for “${query.trim()}”` : "No other conversations"
           }
           detail={
             scopeProjectId

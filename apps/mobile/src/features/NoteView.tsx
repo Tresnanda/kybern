@@ -1,5 +1,5 @@
 import { useRef, type ReactNode } from "react";
-import { TextInput, View } from "react-native";
+import { View } from "react-native";
 import { relativeTime } from "../state/threadList";
 import { restoreNote } from "../state/notes";
 import { saveStatusText } from "../state/notesModel";
@@ -9,6 +9,7 @@ import { bodyWithoutTitle } from "./noteText";
 import { ErrorBanner, T, Tap } from "../ui/primitives";
 import { useType, useTheme } from "../ui/theme";
 import { attempt } from "./noteActions";
+import { TextInput } from "../ui/Text";
 
 type Session = ReturnType<typeof useNoteSession>;
 

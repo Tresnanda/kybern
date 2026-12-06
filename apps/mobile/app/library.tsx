@@ -24,7 +24,7 @@ import { DEFAULT_FILTER, emptyText, filterThreads, orderProjects, threadAgents, 
 import { useLayout } from "../src/state/layout";
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, RefreshControl, TextInput, View } from "react-native";
+import { Platform, RefreshControl, View } from "react-native";
 import { isFreeChatProject, providerDisplayName, type Thread } from "../src/state/protocol";
 import { errorText, loadMoreThreads, omittedThreads, prefetchThreads, refreshAll, threadHasActivity, useApp } from "../src/state/runtime";
 import { attentionSignals, dismissAttention, useListState } from "../src/state/listState";
@@ -40,8 +40,9 @@ import type { MenuItem } from "../src/ui/menuModel";
 import { Button, Empty, ErrorBanner, Icon, styles, T, Tap } from "../src/ui/primitives";
 import { destinationItems } from "../src/features/threadActions";
 import { radius, type, useTheme } from "../src/ui/theme";
+import { TextInput } from "../src/ui/Text";
 
-/** Home's status strip opens the inbox narrowed to a column (`?show=needs`); the chip under the title clears it. */
+/** Home's bento opens the inbox narrowed to a tile's threads (`?show=needs`); the chip under the title clears it. */
 const SHOWN: Record<HomeBucket, string> = { running: "Running", needs: "Needs you", review: "To review" };
 const isBucket = (value: string | undefined): value is HomeBucket => !!value && value in SHOWN;
 const EMPTY_SHOWN: Record<HomeBucket, string> = {
@@ -236,7 +237,7 @@ export default function Library() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         // The rows pad 12 inside, so their text sits on the 24 pt page edge and a lifted row has room around it.
-        contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 40, maxWidth: 760, width: "100%", alignSelf: "center" }}
+        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 12, paddingBottom: 40, maxWidth: 760, width: "100%", alignSelf: "center" }}
         refreshControl={
           Platform.OS === "ios" ? <RefreshControl refreshing={refreshing} onRefresh={() => void reload()} tintColor={colors.ink} /> : undefined
         }
@@ -330,26 +331,32 @@ export default function Library() {
           )
         }
         ListEmptyComponent={
-          <Empty
-            icon={filter.query ? "magnifyingglass" : filter.archived ? "archivebox" : "text.bubble"}
-            title={show && !filter.query ? EMPTY_SHOWN[show] : project && !filter.query ? `No threads in ${project.name}` : empty.title}
-            detail={show && !filter.query ? "Threads show up here when that changes." : project && !filter.query ? "Choose another project or show all projects." : empty.detail}
-            action={
-              filter.agent || project || show ? (
-                <Button
-                  role="plain"
-                  size="medium"
-                  onPress={() => {
-                    setFilter((f) => ({ ...f, agent: null }));
-                    setShow(null);
-                    chooseProject("all");
-                  }}
-                >
-                  Clear filters
-                </Button>
-              ) : undefined
-            }
-          />
+          filter.query.trim() ? (
+            <Empty
+              icon="magnifyingglass"
+              title={`No results for “${filter.query.trim()}”`}
+              detail="Check the spelling or try another word."
+              action={{ title: "Clear search", onPress: () => setFilter((f) => ({ ...f, query: "" })) }}
+            />
+          ) : (
+            <Empty
+              icon={filter.archived ? "archivebox" : "text.bubble"}
+              title={show ? EMPTY_SHOWN[show] : project ? `No threads in ${project.name}` : empty.title}
+              detail={show ? "Threads show up here when that changes." : project ? "Choose another project, or show all of them." : empty.detail}
+              action={
+                filter.agent || project || show
+                  ? {
+                      title: "Clear filters",
+                      onPress: () => {
+                        setFilter((f) => ({ ...f, agent: null }));
+                        setShow(null);
+                        chooseProject("all");
+                      },
+                    }
+                  : undefined
+              }
+            />
+          )
         }
       />
     </PageChrome>

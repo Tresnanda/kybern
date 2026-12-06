@@ -1,11 +1,12 @@
 // Appearance, as September drew it: the System / Light / Dark track and the
 // palette's one line, then the text size on this phone.
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { SectionFooter } from "../../ui/List";
 import { Group, T, Tap } from "../../ui/primitives";
 import { StepSlider } from "../../ui/StepSlider";
 import { TEXT_SCALES, textScaleLabel } from "../../ui/textScale";
 import { useTextScale, useTheme, type Appearance } from "../../ui/theme";
+import { Text } from "../../ui/Text";
 
 export const APPEARANCE_LABELS: Record<Appearance, string> = {
   system: "Match device",

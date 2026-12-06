@@ -17,8 +17,8 @@ import { ComposerContextLine } from "../src/features/ComposerContext";
 import { composerContextParts } from "../src/features/composerContextModel";
 import { ThreadListRow, type ThreadRowContext } from "../src/features/ThreadRows";
 import { inboxOrder } from "../src/features/inboxModel";
-import { activityCount, greeting, homeBucket, homeCaption, homeCounts, tasksToDo, type HomeCounts, type StripKey } from "../src/features/homeModel";
-import { HomeProjectCards, HomeStatusStrip, type HomeProject } from "../src/features/HomeDashboard";
+import { greeting, homeBento, homeBucket, homeCaption, homeCounts, tasksToDo, type HomeCounts, type HomeTileKey } from "../src/features/homeModel";
+import { HomeBento, HomeProjectCards, type HomeProject } from "../src/features/HomeDashboard";
 import { useMinuteClock } from "../src/features/TaskRow";
 import { useTasks } from "../src/state/tasks";
 import { SectionHeader } from "../src/ui/List";
@@ -52,7 +52,7 @@ import { UserMessageBubble } from "../src/features/UserMessageBubble";
 
 /**
  * The active space's live top-level threads, newest first: no subagents,
- * delegated children or archived ones. Home's status strip, project cards and
+ * delegated children or archived ones. Home's bento, project cards and
  * "Pick up a thread" all count from these.
  */
 function spaceThreads(threads: readonly Thread[], projects: readonly Project[]) {
@@ -197,7 +197,7 @@ export default function Home() {
     return allTasks.filter((t) => t.scope === "global" || (!!t.project_id && ids.has(t.project_id)));
   }, [allTasks, spaceProjects]);
   const counts = useMemo(() => homeCounts(live, signals, isWorking), [live, signals, isWorking]);
-  const working = useMemo(() => activityCount(lists.activity, new Set(live.map((t) => t.id))), [lists.activity, live]);
+  const bento = useMemo(() => homeBento(live, signals, isWorking, lists.activity), [live, signals, isWorking, lists.activity]);
   const projectCards = useMemo<HomeProject[]>(() => {
     const byProject = new Map<string, { counts: HomeCounts; at: string }>();
     for (const t of live) {
@@ -212,9 +212,9 @@ export default function Home() {
       .map((p) => ({ id: p.id, name: p.name, group: isGroupProject(p), counts: byProject.get(p.id)?.counts ?? { running: 0, needs: 0, review: 0 }, at: byProject.get(p.id)?.at ?? "" }))
       .sort((a, b) => b.at.localeCompare(a.at) || a.name.localeCompare(b.name));
   }, [live, spaceProjects, signals, isWorking]);
-  const openColumn = (key: StripKey) => {
+  const openColumn = (key: HomeTileKey) => {
     if (key === "activity") return router.push("/activity");
-    // The wide layout's sidebar is the inbox; there a column opens its most urgent thread.
+    // The wide layout's sidebar is the inbox; there a tile opens its most urgent thread.
     if (regular) {
       const first = inboxOrder(live, signals, isWorking).find((t) => homeBucket(t, signals, isWorking(t)) === key);
       if (first) router.navigate({ pathname: "/thread/[id]", params: { id: first.id } });
@@ -449,7 +449,7 @@ export default function Home() {
               </View>
             ) : null}
             <View style={{ marginTop: 24 }}>
-              <HomeStatusStrip counts={counts} activity={working} onOpen={openColumn} />
+              <HomeBento bento={bento} onOpen={openColumn} />
             </View>
             <SectionHeader
               title="Pick up a thread"

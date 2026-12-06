@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, RefreshControl, TextInput, View } from "react-native";
+import { Platform, RefreshControl, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { noteMenuItems, attempt } from "../src/features/noteActions";
 import { ContextMenu } from "../src/ui/ActionMenu";
@@ -50,6 +50,7 @@ import {
   Tap,
 } from "../src/ui/primitives";
 import { space, useTheme, useType } from "../src/ui/theme";
+import { TextInput } from "../src/ui/Text";
 
 type Row =
   | { key: string; kind: "header"; title: string; subtitle?: string; count?: number; onAdd?: () => void; addLabel?: string; onToggle?: () => void; open?: boolean }
@@ -430,7 +431,8 @@ export default function Notes() {
       }
     }
     // A project with nothing filed under it yet still offers a way to start.
-    if (scopeProject && !searching && !visible.some((n) => !n.deleted_at))
+    // With no notes at all, the page's one empty state says it instead.
+    if (scopeProject && hasNotes && !searching && !visible.some((n) => !n.deleted_at))
       out.push({
         key: "e:scope",
         kind: "scopeEmpty",
@@ -496,6 +498,7 @@ export default function Notes() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         contentContainerStyle={{
+          flexGrow: 1,
           paddingHorizontal: 24,
           paddingBottom: insets.bottom + 96,
           maxWidth: 760,
@@ -610,17 +613,17 @@ export default function Notes() {
               icon="doc.text"
               title="Connect your computer"
               detail="Notes live on your computer and sync with this phone."
-              action={
-                <Button onPress={() => router.push(app.activeId ? "/settings" : "/connect")}>
-                  {app.activeId ? "Open connections" : "Connect your computer"}
-                </Button>
-              }
+              action={{
+                title: app.activeId ? "Open connections" : "Connect",
+                label: app.activeId ? "Open connections" : "Connect your computer",
+                onPress: () => router.push(app.activeId ? "/settings" : "/connect"),
+              }}
             />
           ) : unsupported ? (
             <Empty
               icon="doc.text"
-              title="Update Kybern on your computer"
-              detail="This computer’s Kybern is too old to keep notes. Update it, then open Notes again."
+              title="Update Kybern to use notes"
+              detail="This computer’s Kybern is too old for notes. Update it, then open Notes again."
             />
           ) : !loaded ? (
             <T variant="caption" tone="secondary" style={{ paddingVertical: 24 }}>
@@ -628,25 +631,25 @@ export default function Notes() {
             </T>
           ) : null
         }
+        ListFooterComponentStyle={nothing || (noMatch && loaded) ? { flexGrow: 1 } : undefined}
         ListFooterComponent={
-          <View>
+          <View style={{ flexGrow: 1 }}>
             <ErrorBanner error={error} onRetry={() => void loadNotes()} />
             {nothing && (
               <Empty
                 icon="doc.text"
-                title="Your notes, across every project"
-                detail="Jot down ideas, checklists and reminders. Start a line with - [ ] to make a checklist."
-                action={
-                  <Button icon="plus" onPress={() => newNote(scopeProject)}>
-                    New note
-                  </Button>
-                }
+                title="No notes yet"
+                detail="Write down ideas and checklists. They sync with your computer."
+                action={{ title: "New note", icon: "plus", onPress: () => newNote(scopeProject) }}
               />
             )}
             {noMatch && !nothing && loaded && (
-              <T tone="secondary" style={{ paddingVertical: 24 }}>
-                No notes match “{query.trim()}”. Try another word.
-              </T>
+              <Empty
+                icon="magnifyingglass"
+                title={`No results for “${query.trim()}”`}
+                detail="Check the spelling or try another word."
+                action={{ title: "Clear search", onPress: () => setQuery("") }}
+              />
             )}
           </View>
         }

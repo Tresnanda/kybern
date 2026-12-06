@@ -610,8 +610,9 @@ export default function ThreadScreen() {
               }
               ListEmptyComponent={
                 <Empty
-                  title="A clean slate."
-                  detail="Tell your agent what you want to work on."
+                  icon="text.bubble"
+                  title="New thread"
+                  detail="Tell your agent what to work on."
                 />
               }
               ListFooterComponent={

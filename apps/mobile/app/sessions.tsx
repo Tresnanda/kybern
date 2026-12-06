@@ -175,11 +175,11 @@ export default function Sessions() {
           ) : !busy && !sessions.length ? (
             <Empty
               icon="clock"
-              title={query ? `No sessions match “${query}”` : "No sessions here yet."}
+              title={query ? `No results for “${query}”` : "No saved sessions"}
               detail={
                 query
                   ? "Try another title or project."
-                  : `Sessions ${agent?.display_name ?? "this agent"} saves on your computer will appear here.`
+                  : `Sessions ${agent?.display_name ?? "this agent"} saves on your computer show up here.`
               }
             />
           ) : null}

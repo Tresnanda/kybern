@@ -52,6 +52,10 @@ export default function PullRequestsScreen() {
   const [revision, setRevision] = useState(0);
   const [loaded, setLoaded] = useState<{ scope: string; items: Item[]; errors: ProblemModel[] } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const refresh = () => {
+    setRefreshing(true);
+    setRevision((n) => n + 1);
+  };
   const githubProjects = useMemo(() => lists.projects.filter(hasPullRequests), [lists.projects]);
   const targets = useMemo(
     () => githubProjects.filter((p) => !projectId || p.id === projectId),
@@ -169,16 +173,8 @@ export default function PullRequestsScreen() {
         keyExtractor={(row) => row.key}
         keyboardDismissMode="on-drag"
         ListHeaderComponent={header}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => {
-              setRefreshing(true);
-              setRevision((n) => n + 1);
-            }}
-            tintColor={colors.ink}
-          />
-        }
+        pull={{ refreshing, onRefresh: refresh, label: "Refreshing pull requests" }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.ink} />}
         ListEmptyComponent={
           failure ? (
             <ProblemState problem={failure} onRetry={() => setRevision((n) => n + 1)} />
@@ -193,25 +189,16 @@ export default function PullRequestsScreen() {
           ) : query.trim() ? (
             <Empty
               icon="magnifyingglass"
-              title={`No pull requests match “${query.trim()}”`}
-              action={
-                <Button role="tinted" onPress={() => setQuery("")}>
-                  Clear search
-                </Button>
-              }
+              title={`No results for “${query.trim()}”`}
+              detail="Check the spelling or try another word."
+              action={{ title: "Clear search", onPress: () => setQuery("") }}
             />
           ) : (
             <Empty
               icon="arrow.triangle.pull"
               title={emptyPrTitle(filter)}
               detail={`Pull requests from ${project?.name ?? "your GitHub projects"} appear here.`}
-              action={
-                filter !== "all" ? (
-                  <Button role="tinted" onPress={() => setFilter("all")}>
-                    Show all pull requests
-                  </Button>
-                ) : undefined
-              }
+              action={filter !== "all" ? { title: "Show all", label: "Show all pull requests", onPress: () => setFilter("all") } : undefined}
             />
           )
         }

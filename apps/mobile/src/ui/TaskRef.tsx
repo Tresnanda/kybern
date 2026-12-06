@@ -1,9 +1,10 @@
 import { router } from "expo-router";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { useTask, useTasksKnown } from "../state/tasks";
 import { STATUS_LABEL } from "../state/tasksModel";
 import { StatusGlyph } from "./TaskGlyphs";
 import { useTheme } from "./theme";
+import { Text } from "./Text";
 
 /** A link that is just its own `kybern://` URI says nothing more than "a task" or "a note". */
 export function writtenRefLabel(label: string) {

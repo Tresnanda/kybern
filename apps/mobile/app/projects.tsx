@@ -77,7 +77,7 @@ export default function Projects() {
 
   return (
     <PageChrome title="Projects" variant="large">
-        <ChromePage>
+        <ChromePage contentStyle={ordered.length ? undefined : { flexGrow: 1 }}>
           {manySpaces ? (
             <View style={{ alignSelf: "flex-start", marginBottom: 12 }}>
               <SpaceSwitcher />
@@ -106,18 +106,20 @@ export default function Projects() {
               })}
             />
           ))}
-          {!ordered.length && (
+          {ordered.length ? (
+            <View style={{ marginTop: 24 }}>
+              <Button icon="plus" disabled={app.status !== "open"} onPress={() => router.push("/add-project")}>
+                Add project
+              </Button>
+            </View>
+          ) : (
             <Empty
               icon="folder"
               title={manySpaces && activeSpace ? `No projects in ${activeSpace.name}` : SPACE_COPY.emptyTitle}
-              detail="Choose a folder on your computer to start working with an agent."
+              detail="Add a folder on your computer to start a thread in it."
+              action={{ title: "Add project", icon: "plus", disabled: app.status !== "open", onPress: () => router.push("/add-project") }}
             />
           )}
-          <View style={{ marginTop: 24 }}>
-            <Button icon="plus" disabled={app.status !== "open"} onPress={() => router.push("/add-project")}>
-              Add project
-            </Button>
-          </View>
         </ChromePage>
     </PageChrome>
   );

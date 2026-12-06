@@ -8,7 +8,7 @@ import { idleCompactionMeta, idleCompactionRowLabel } from "../../../../packages
 import type { IdleCompactionBlock } from "../../../../packages/kybern-client/src/transcript";
 import { router } from "expo-router";
 import { useState } from "react";
-import { Text, TextInput, View } from "react-native";
+import { View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import {
   COORDINATOR_CARD_COPY,
@@ -21,6 +21,7 @@ import {
 } from "../../../../packages/kybern-client/src/coordinatorCards";
 import { rotationLabel } from "../../../../packages/kybern-client/src/rotation";
 import type { Block } from "../../../../packages/kybern-client/src/transcript";
+import { Text, TextInput } from "../ui/Text";
 
 type RotationBlock = Extract<Block, { kind: "rotation" }>;
 import { settingValueLabel } from "../../../../packages/kybern-client/src/coordinatorSettings";

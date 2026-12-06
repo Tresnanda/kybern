@@ -4,7 +4,7 @@
 // and Kybern (not the agent) writes it to the file.
 import * as Haptics from "expo-haptics";
 import { useRef, useState } from "react";
-import { Text, TextInput, View } from "react-native";
+import { View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import {
   SECRET_REQUEST_COPY,
@@ -18,6 +18,7 @@ import type { ApprovalDecision, ApprovalRequest, SecretRequestInput } from "../s
 import { errorText, respondApproval } from "../state/runtime";
 import { Button, ErrorBanner, Icon, T, Tap, styles } from "../ui/primitives";
 import { MONO, useType, useTheme } from "../ui/theme";
+import { Text, TextInput } from "../ui/Text";
 
 /** Text with the file and key set as code. */
 function SecretText({ parts, tone = "secondary" }: { parts: readonly SecretTextPart[]; tone?: "secondary" | "ink" }) {

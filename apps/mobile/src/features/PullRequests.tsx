@@ -4,7 +4,7 @@
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import type { ReactNode } from "react";
-import { Linking, ScrollView, TextInput, View } from "react-native";
+import { Linking, ScrollView, View } from "react-native";
 import {
   PR_STATE_WORDS,
   checksDotLabel,
@@ -22,6 +22,7 @@ import { Icon, styles, T, Tap, type IconName } from "../ui/primitives";
 import { StatusGlyph } from "../ui/TaskGlyphs";
 import { showToast } from "../ui/Toast";
 import { useTheme, useType, type Colors } from "../ui/theme";
+import { TextInput } from "../ui/Text";
 
 /** Open green, merged the accent (GitHub's purple has no token), closed and conflicts red, a draft quiet grey. */
 export function prStateColor(kind: PrStateKind, colors: Colors) {

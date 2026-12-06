@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Keyboard, Linking, ScrollView, TextInput, View } from "react-native";
+import { Keyboard, Linking, ScrollView, View } from "react-native";
 import { connectorLoginOutput } from "../../../../packages/kybern-client/src/connectorLogin";
 import { Alert } from "../ui/Alert";
 import { WebView } from "react-native-webview";
@@ -25,6 +25,7 @@ import {
   Tap,
   styles,
 } from "../ui/primitives";
+import { TextInput } from "../ui/Text";
 
 function base64(text: string) {
   const bytes = new TextEncoder().encode(text);
@@ -336,7 +337,7 @@ export function Terminal({ threadId, initialTerminalId, connectorLogin = false, 
           <View style={{ width: "100%", maxWidth: 480, alignSelf: "center" }}>
             <Empty
               icon="terminal"
-              title="Your shell, on hand."
+              title="No terminals open"
               detail={
                 clis.length
                   ? "Run commands or an agent CLI in this thread’s workspace."

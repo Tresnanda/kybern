@@ -41,6 +41,19 @@ Icons, hit targets and bar heights do not scale.
 | `code` | 13/18 MONO | 400 | — | — | Commands, paths, branches in rows |
 | `mono` | 13/20 MONO | 400 | — | — | Code blocks |
 
+**Android font.** iOS draws the system SF font. Android draws Inter (SF Pro may
+not ship off Apple platforms): `@expo-google-fonts/inter` 400/500/600/700 and
+Inter Display Light/Medium (rsms/inter 4.1, OFL, `assets/fonts`) for 28 pt and
+up. Android doesn't choose a weight inside a custom family, so
+`src/ui/fontFamily.ts` maps each `fontWeight` + `fontSize` to its own family
+(400 and lighter at 28+ is Display Light, the September 40 pt style; Light
+never goes below 28) and sets size-specific tracking (0 below 20 pt, then
+−0.017 to −0.022 em, replacing the negative values tuned for SF). Import `Text`
+and `TextInput` from `src/ui/Text.tsx`, never from `react-native`
+(`tests/fonts.test.mjs`); a nested span keeps its parent's face unless it sets a
+weight, and MONO stays monospace. `src/ui/fonts.tsx` holds the splash screen
+until the faces load. No italic faces ship: Android slants Regular.
+
 `display` and `heading` are deprecated aliases of `largeTitle` and `headline`.
 `MONO` is SF Mono on iOS (`ui-monospace`) and `monospace` on Android. Numbers in
 rows use `fontVariant: ["tabular-nums"]`.
@@ -268,12 +281,24 @@ present so it sits above them.
 
 ### Empty states
 
-`<Empty title detail action />` is the screen-level state: centred 34 pt icon,
-`headline`, one `subhead` line, at most one tinted button, placed at 38 % of the
-free height. `variant="inline"` is one `footnote muted` line for an empty group.
-Filtered empty: “No notes match “quarterly”.” + a plain “Clear search”.
-An inline `Empty` with an `action` puts one plain button at the row's end
-(“No notes in kybern yet.” + New note).
+`<Empty icon title detail action />` is the screen-level state, Apple's
+"content unavailable": centred in the free space (give the scroller or page
+`flexGrow: 1`, a list's footer `ListFooterComponentStyle={{ flexGrow: 1 }}`), a
+36 pt glyph in `secondary` with no tile behind it, a `headline` (20 pt
+semibold) title with no period, one `subhead` line in `secondary`, and at most
+one action, `{ title, onPress, icon?, label? }`, drawn as a small tinted pill.
+
+- One per screen. When every section is empty, show only this: no section
+  headers, no intro sentence (Activity idle: "Nothing needs you" / "Approvals
+  and running agents show up here.").
+- The title says what is missing ("No notes yet", "No tasks in kybern"); the
+  line says how it fills or what to do. Use the action only for the one next
+  step (New note, Add project, Clear filters).
+- Search with no results, everywhere: `magnifyingglass`, “No results for
+  “quarterly””, “Check the spelling or try another word.”, Clear search.
+- `variant="inline"` is one empty group inside a screen that has content: a
+  single `footnote muted` line, with an optional plain action at its end
+  (“No notes in kybern yet.” + New note).
 
 ### Failures (`Problem.tsx`, `state/problems.ts`)
 
@@ -553,7 +578,7 @@ and `favoriteModelsModel.ts`.
 
 An overview, then what to pick up, in Kybern's September identity: the mark,
 the 40 pt display greeting, flat rows. Nothing animates in: Home opens many
-times a day. The status strip is the one card on the page; the header and the
+times a day. The bento's tiles are the cards on the page; the header and the
 composer are glass.
 
 ```
@@ -561,10 +586,17 @@ composer are glass.
 ◗                                                   the Kybern mark, 30 pt
 Good evening                                        largeTitle (40), the time of day
 Sunday, 6 December · 2 threads need you             footnote, secondary: the date and one count
-┌─────────────┬─────────────┬─────────────┬─────────────┐
-│ 2           │ 1           │ 0           │ 4           │  33 pt light tabular numerals
-│ • Needs you │ • Running   │ • To review │ • Activity  │  13 pt labels with status dots
-└─────────────┴─────────────┴─────────────┴─────────────┘  GlassSurface (opaque on Android), radius lg
+┌──────────────────┐ ┌──────────────┐
+│ 3          ◎◎    │ │ 1        ◎   │              hero: 40 pt light numeral, harness logos
+│                  │ │ • Running    │              small: 28 pt light numerals
+│ • Needs you      │ └──────────────┘
+│ Fix the login    │ ┌──────────────┐
+│ redirect         │ │ 2            │
+└──────────────────┘ │ • To review  │
+                     └──────────────┘
+┌────────────────────────────────────┐
+│ • Activity       2 agents · 1 process│              the live line, or "Idle"
+└────────────────────────────────────┘              GlassSurface tiles (opaque on Android), radius lg, 12 pt gaps
 Pick up a thread                          View all  the inbox's first three rows
 Projects                                   See all
 [📁 kybern     ] [📁 site      ] [📁 docs …      →      148 pt `card` blocks, scroll sideways
@@ -574,15 +606,20 @@ Projects                                   See all
 
 - Caption: the date through `Intl.DateTimeFormat` and one count: threads that
   need you, else tasks to do, else the date alone.
-- Status strip: the space's live top-level threads by `homeBucket` (from the
-  inbox's row status): **Needs you** a request, a question or a failed turn;
-  **Running** an agent at work; **To review** a finished turn not yet opened.
-  **Activity** counts agents, processes and monitors at work in those threads.
-  Dots: urgent, run, done (`taskColors`), secondary for Activity. A zero stays in
-  place in `muted` with a faint dot. Each column opens Threads narrowed to it
+- Bento (`homeBento`): the space's live top-level threads by `homeBucket` (from
+  the inbox's row status). The hero, **Needs you** (a request, a question or a
+  failed turn), is the tall tile: its count, up to three harness logos
+  (distinct, newest first, `HarnessStack`) and the newest waiting thread's
+  title in two lines, or "All clear". **Running** (an agent at work; count and
+  logos) and **To review** (a finished turn not yet opened) stack beside it.
+  **Activity** runs the full width: "2 agents · 1 process · 1 monitor" at work
+  in those threads, or "Idle". Dots: urgent, run, done (`taskColors`),
+  secondary for Activity; a zero stays in place in `muted` with a faint dot, so
+  nothing shifts. Tiles press to 0.97. Each opens Threads narrowed to it
   (`/library?show=needs`, a "Needs you only ⓧ" chip clears it); on the wide
-  layout, whose sidebar is the inbox, it opens that column's most urgent
-  thread. Activity opens Activity. Spoken: "3 threads need you".
+  layout, whose sidebar is the inbox, its most urgent thread. Activity opens
+  Activity. Spoken: "3 threads need you, Claude Code and Codex. Newest: Fix
+  the login redirect".
 - Project cards: the folder (or a group's stack), the name and one state line,
   most urgent first ("1 needs you", "2 running", "3 to review", "Idle"). A tap
   makes it the composer's project and focuses the composer; the composer's

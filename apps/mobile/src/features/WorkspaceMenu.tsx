@@ -404,7 +404,7 @@ function useCapsuleColor() {
  * behind. The first harness is in front. A harness without a logo is the plain
  * agents glyph.
  */
-function HarnessStack({ marks }: { marks: readonly (string | null)[] }) {
+export function HarnessStack({ marks }: { marks: readonly (string | null)[] }) {
   const { colors } = useTheme();
   const ring = useCapsuleColor();
   const outer = PILL_MARK.plate + PILL_MARK.ring * 2;
