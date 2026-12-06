@@ -7,7 +7,7 @@ import { isFreeChatProject } from "../src/state/protocol";
 import { activeEnvironment } from "../src/state/runtime";
 import { useLists } from "../src/state/useLists";
 import { Empty, Icon, Page, Row, T } from "../src/ui/primitives";
-import { SheetChrome } from "../src/ui/glass/PageChrome";
+import { SheetChrome, SheetTitle } from "../src/ui/glass/PageChrome";
 
 /** Choose where a note lives: Global, or one of the computer's projects. */
 export default function MoveNote() {
@@ -31,6 +31,7 @@ export default function MoveNote() {
     return (
       <Page>
         <SheetChrome title="Move note" doneLabel="Close" />
+        <SheetTitle title="Move note" />
         <Empty
           icon="doc.text"
           title="Note not found"
@@ -43,6 +44,7 @@ export default function MoveNote() {
   return (
     <Page>
       <SheetChrome title="Move note" done="Cancel" doneLabel="Keep the note where it is" />
+      <SheetTitle title="Move note" />
       <T variant="heading" style={{ marginBottom: 4 }}>
         Move “{noteTitle(note)}”
       </T>

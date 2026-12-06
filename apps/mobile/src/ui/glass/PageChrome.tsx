@@ -440,9 +440,9 @@ export function ChromeList<T>({
 
 /**
  * A sheet's header: the platform sheet keeps its grabber and drag, the close is
- * a glass Done pill, and on iOS the title is a heading at the top of the
- * content (render `<SheetTitle>` first in the sheet's ScrollView). Android's
- * sheet header shows the title itself.
+ * a glass Done pill, and the title is a heading at the top of the content on
+ * both platforms (render `<SheetTitle>` first in the sheet's ScrollView), so an
+ * Android sheet has the same layout as the iOS one.
  */
 export function SheetChrome({
   title,
@@ -462,7 +462,7 @@ export function SheetChrome({
     <Stack.Screen
       options={{
         title,
-        headerTitle: Platform.OS === "ios" ? "" : title,
+        headerTitle: "",
         headerShadowVisible: false,
         ...(left ? { headerLeft: left } : null),
         headerRight: () => <DonePill label={doneLabel} title={done} onPress={onDone} />,
@@ -471,9 +471,8 @@ export function SheetChrome({
   );
 }
 
-/** The sheet's title on iOS (Android draws it in the sheet header). */
+/** The sheet's title: a `title` heading first in the content, on both platforms. */
 export function SheetTitle({ title, style }: { title: string; style?: StyleProp<TextStyle> }) {
-  if (Platform.OS !== "ios") return null;
   return (
     <T variant="title" accessibilityRole="header" numberOfLines={2} style={[{ marginBottom: 16 }, style]}>
       {title}
