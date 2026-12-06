@@ -346,11 +346,14 @@ and the bar, never a fixed or percentage height.
   (12 pt) just below the header. `FloatingHeader` pages (every `PageChrome`
   page, the thread, Home): solid over the status bar, an ease-out ramp through
   the pills, clear `HEADER_EDGE_SPILL` (32 pt) below them.
-- The thread's dock: the edge is solid from the screen edge to just under the
-  Files · Terminal · Agents capsule and ramps to clear 16 pt above it (no blur),
-  riding the keyboard, so no transcript line peeks between capsule and composer.
-  The card ends 8 pt above the home indicator (`useComposerBottomGap`) and 8 pt
-  above the keyboard.
+- The thread's dock: the edge sits **behind the composer card**, solid from the
+  screen edge to the card's bottom and clear by the card's vertical middle
+  (progressive blur under the ramp on iOS, the fade alone on Android), riding
+  the keyboard. It never reaches the Files · Terminal · Agents capsule: the
+  capsule and every strip above the card (back to main, a child's status,
+  queued follow-ups, a move notice) float on their own surface (a `lg` glass
+  card for the strips), with no band behind them. The card ends 8 pt above the
+  home indicator (`useComposerBottomGap`) and 8 pt above the keyboard.
 - No hairline, no tinted slab. Anything stacked on a bar (chips, capsules) sits
   on that material without a box of its own. Solid footers over scrolling
   content are ChromeBars too (the pull request “Send to agent” bar). Interactive chrome always sits on the bar; when a bar grows, shift the list
@@ -374,11 +377,31 @@ fans them out oldest first (staggered, `SIZE` spring); Show less folds them.
 Delivering lifts a bubble away on `MASS`; dismissing sinks and fades while the
 rest close the gap. Reduce Motion: fades.
 
-The Agents capsule carries the only count (`WaitingBadge`: accent fill,
-`onAccent` tabular number, 19 pt with a background ring, top-trailing); its label
-never repeats it (“24 agents”, or “Waiting” when it has nothing else to say).
+The Agents button on the capsule is the thread's one entry to what it started
+(`agentsPillModel.ts`): the plain agents glyph until something is delegated,
+then the agents' harness logos overlapped like the desktop's badge (20 pt
+plates, 40 % overlap, ringed in the capsule's colour, first harness in front, at
+most three plus “+N”), a static 8 pt accent dot bottom-trailing while anything
+works, and the held-message count (`WaitingBadge`: accent fill, `onAccent`
+tabular number, 19 pt with a background ring, top-trailing). It opens the Agents
+sheet. Its spoken label says how many agents, which harnesses, and what works or
+waits. The transcript has no list of child threads of its own.
 The Agents list opens with a “Waiting for you” group of the same messages
 (`HeldSection`).
+
+### Work tree (`src/features/WorkTree.tsx`, `workTreeModel.ts`)
+
+A turn's folded work reads like the desktop's: a `hammer` row "Worked for 2m 4s"
+opens a tree of runs ("› Ran 6 commands · read 1 file", words from the shared
+`runSummary`) separated by narration; a run opens to its steps: "Ran" + the
+command in a MONO chip on `raised` (`$ cd /home/…`, one line), "Read" + a file
+chip, "Thought". Every step opens in place (output, diff, reasoning). A live
+turn's folded runs use the same run row. Lines are 1 pt `line`, levels 22 pt
+apart, each stem hanging from the 14 pt glyph slot above it; a last child ends
+its stem in a 6 pt rounded elbow. Lines are 40 pt with 44 pt targets, `footnote`
+text. Only the chevron moves (0° → 90°, `DURATION.state`, EASE_OUT; none under
+Reduce Motion); rows come and go without layout animation and closed details
+unmount.
 
 ### Status (`src/state/status.ts`, `StatusGlyph`)
 
@@ -469,14 +492,38 @@ Notes and Tasks open with one compact row under the search: the space chip
 (`SpaceSwitcher always`, so Manage spaces stays reachable with one space) and a
 project filter capsule (“All projects ⌄”, “Global ⌄”, “kybern ⌄” with the
 project's dot) opening a menu of All projects, then Global and the space's
-projects. Both are `ValueCapsule`s (32 pt, `raised`, full radius), the same
-control as Home's space chip. `useProjectScope(screen, linkedProjectId)`
+projects. Both are `ValueCapsule`s and open the same menus as the inbox's
+space picker and project filter. `useProjectScope(screen, linkedProjectId)`
 remembers the filter per screen per computer in SecureStore; a `projectId` link
 preselects without overwriting it; switching to a space without the chosen
 project resets it to All projects. Switching filters swaps the list, no motion.
 The bar pads itself for edge-to-edge use; inside a page that already pads its
 content (Notes, Tasks) pass `inset={false}` instead of cancelling the padding
 with negative margins.
+
+### Thread inbox (`app/library.tsx`, `Sidebar.tsx`, `ThreadRows.tsx`, `inboxModel.ts`)
+
+The Threads screen, the iPad sidebar and Home's "Pick up a thread" are one
+design, after T3 Code's thread list. Every linked machine's threads, merged:
+no machine filter in lists (the composer picks the machine for a new thread).
+
+- Header: back, the **space picker** as the centre title (`SpaceTitle`: a glass
+  pill with the space's tile, name and ⌄; the menu lists the spaces with their
+  tiles and project counts, the active one checked, then New space and Manage
+  spaces). With one space the title is plain text and New space sits in "…".
+  Then search and "…" (Start a thread, Agent, Archived threads, Mark all as
+  read). Below: "All projects ⌄", the project filter.
+- Shelves (`inboxItems`): Pinned, the active list (newest first), a folding
+  Working shelf, and Older as slim rows (10, then "Show 25 more", then the
+  computers' unlisted threads). A thread that needs the reader never folds
+  away. Search and the archive are one flat list.
+- Row: the agent's mark, the title in one line (`label` weight, 17 pt on the
+  phone), then 📁 project and 💻 machine (two or more machines) in `footnote`.
+  Trailing: accent dot (needs you, unread), red dot (failed), a breathing
+  accent dot (working), else the time. 60 pt, 12 pt inside the list's 12 pt
+  edge, no hairlines. Long-press lifts the row as a card and opens the thread
+  menu; the phone keeps Pin and Archive swipes.
+- Switching space or project swaps the list without motion.
 
 ### Copy helpers
 

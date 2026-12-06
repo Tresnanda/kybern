@@ -33,7 +33,9 @@ import { type ApprovalDecision, type ApprovalRequest } from "../state/protocol";
 import { errorText, getState, problemFor, rpc, threadSupports } from "../state/runtime";
 import { agentImageSource } from "../state/machineRequests";
 import { type Block } from "../state/transcript";
-import type { TurnRow } from "../state/turnRows";
+import type { ThreadRow, TreeRow } from "./workTreeModel";
+import { isThought } from "./workTreeModel";
+import { NarrationRow, RunRow, ThoughtRow, ToolChipRow, TreeRail, WorkedRow, memberAnchor } from "./WorkTree";
 import { turnFooterText } from "../state/format";
 import { workDuration } from "../state/turnRows";
 import { Markdown } from "../ui/Markdown";
@@ -172,7 +174,7 @@ export const TranscriptRow = memo(function TranscriptRow({
   expansions,
   onToggleWork,
 }: {
-  row: TurnRow;
+  row: ThreadRow;
   threadId: string;
   focused: boolean;
   expansions: Map<string, boolean>;
@@ -184,6 +186,10 @@ export const TranscriptRow = memo(function TranscriptRow({
     useCallback((token) => setVisible(token.isViewable), []),
     "transcript",
   );
+  if (row.kind === "worked") return <WorkedRow row={row} onToggle={() => onToggleWork(row.turnId)} />;
+  if (row.kind === "run") return <RunRow row={row} onToggle={() => onToggleWork(row.toggle)} />;
+  if (row.kind === "member")
+    return <TreeMember row={row} threadId={threadId} active={focused && visible} expansions={expansions} />;
   if (row.kind === "work")
     return (
       <View style={{ marginBottom: 12 }}>
@@ -234,6 +240,40 @@ export const TranscriptRow = memo(function TranscriptRow({
     </View>
   );
 });
+
+/** One step on the work tree: a call, a process, reasoning, narration, or any other settled block. */
+function TreeMember({
+  row,
+  threadId,
+  active,
+  expansions,
+}: {
+  row: Extract<TreeRow, { kind: "member" }>;
+  threadId: string;
+  active: boolean;
+  expansions: Map<string, boolean>;
+}) {
+  const key = `tree:${row.key}`;
+  const [expanded, setExpandedValue] = useState(() => expansions.get(key) ?? false);
+  const toggle = () => {
+    expansions.set(key, !expanded);
+    setExpandedValue(!expanded);
+  };
+  const block = row.block;
+  let content: React.ReactNode;
+  if (block.kind === "assistant" && isThought(row))
+    content = <ThoughtRow block={block} thinking={row.thinking} expanded={expanded} onToggle={toggle} />;
+  else if (block.kind === "assistant" && row.part === "text") content = <NarrationRow text={block.text} />;
+  else if (block.kind === "tool")
+    content = <ToolChipRow block={block} threadId={threadId} signIn={row.signIn} expanded={expanded} onToggle={toggle} />;
+  else if (block.kind === "runtime_task") content = <TaskWorkRow task={block.task} />;
+  else content = <TranscriptBlock block={block} threadId={threadId} active={active} expansions={expansions} grouped thinking={row.thinking} />;
+  return (
+    <TreeRail place={row} anchor={memberAnchor(row)}>
+      {content}
+    </TreeRail>
+  );
+}
 
 /** "12:51 · 3m 43s · $3.52" in the phone's own clock convention; see `turnFooterText`. */
 const clockTime = (date: Date) => date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
