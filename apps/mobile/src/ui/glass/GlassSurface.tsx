@@ -53,19 +53,24 @@ export function GlassSurface({
   const glass = useGlass();
   const { colors } = useTheme();
   const shape: ViewStyle = { borderRadius: radius, ...(clip ? { overflow: "hidden" } : null) };
-  if (glass.mode === "liquid")
+  // Liquid Glass draws its own edge and light; clipping the GlassView
+  // (`overflow: hidden`) cuts that rim into a second, harder outline. Its
+  // content is clipped by an inner view instead.
+  if (glass.mode === "liquid") {
+    const pad = Number((StyleSheet.flatten(style) ?? {}).padding ?? 0);
     return (
       <GlassView
         ref={ref}
         glassEffectStyle="regular"
         isInteractive={interactive}
         colorScheme={glass.dark ? "dark" : "light"}
-        style={[shape, style]}
+        style={[{ borderRadius: radius }, style]}
         {...view}
       >
-        {children}
+        {clip ? <View style={{ borderRadius: Math.max(0, radius - pad), overflow: "hidden" }}>{children}</View> : children}
       </GlassView>
     );
+  }
   const shadow =
     lift === "none" ? undefined : lift === "small" ? glass.tokens.shadowSmall : glass.tokens.shadow;
   return (

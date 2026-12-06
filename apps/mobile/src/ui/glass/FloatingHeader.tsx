@@ -5,7 +5,7 @@
 //   ┌ safe area ───────────────────────────────────────────┐
 //   │ (‹)        ( ✳ Thread title… )              (…)      │  52 pt row, 16 pt sides
 //   │ children: banners that belong to the header          │
-//   └ edge: dense at the status bar, clear 24 pt below ────┘
+//   └ edge: solid at the status bar, clear 32 pt below ────┘
 //
 // The header measures itself and reports its height (`onHeight`, and the
 // ChromeProvider when there is one), so the list insets its content by the
@@ -22,7 +22,7 @@ import { useChromePublish, useWindowControlsInset } from "../ChromeBar";
 import { ProgressiveEdge } from "./ProgressiveEdge";
 
 /** How far the edge reaches below the header. */
-export const HEADER_EDGE_SPILL = 24;
+export const HEADER_EDGE_SPILL = 32;
 /** The header row: 44 pt controls with 4 pt above and below. */
 export const HEADER_ROW = 52;
 /** Room between the centre slot and the nearest side control. */

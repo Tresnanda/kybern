@@ -21,7 +21,7 @@ import {
   styles,
   type IconName,
 } from "../ui/primitives";
-import { GlassCircleButton, GlassGroup, GlassPill, glassEntering, glassExiting } from "../ui/glass";
+import { GLASS_HIDDEN, GlassButtonGroup, GlassCircleButton, GlassPill, glassEntering, glassExiting } from "../ui/glass";
 import Animated, {
   ReduceMotion,
   useReducedMotion,
@@ -248,8 +248,8 @@ export function WorkspaceMenu({ thread }: { thread?: Thread | null }) {
   return (
     <>
       {/* The glass "…" circle; the menu grows out of it and covers it, so the
-          circle hides while the menu is up. */}
-      <View ref={trigger} collapsable={false} style={{ opacity: origin ? 0 : 1 }}>
+          circle hides while the menu is up (glass-safe: never opacity 0). */}
+      <View ref={trigger} collapsable={false} style={origin ? GLASS_HIDDEN : undefined}>
         <GlassCircleButton name="ellipsis" label="Open thread menu" expanded={open} onPress={show} />
       </View>
       {origin && (
@@ -443,10 +443,10 @@ export function WorkspaceMenu({ thread }: { thread?: Thread | null }) {
   );
 }
 /**
- * The thread's floating workspace pills over the transcript's bottom edge:
- * Files, Terminal, Agents (phone only; the inspector dock has them on wide
- * layouts) and "Latest" while the reader is away from the end. All sit in one
- * GlassGroup, so on iOS 26 a pill that arrives near another flows out of it.
+ * The thread's floating workspace chrome just above the composer: Files,
+ * Terminal and Agents as icon buttons on one glass capsule (phone; on iPad they
+ * open the inspector and step aside while it is open) and "Latest" as its own
+ * pill while the reader is away from the end, with clear space between them.
  * "Latest" grows in from 0.85 on a critically damped spring and fades out
  * quickly; Reduce Motion cross-fades.
  */
@@ -473,8 +473,10 @@ export function WorkspacePill({
   const openAgentsPane = () =>
     regular ? openInspector("tasks") : router.push({ pathname: "/tasks", params: { threadId } });
   return (
-    <GlassGroup
-      spacing={12}
+    // A plain row, not a GlassGroup: the workspace capsule and "Latest" are
+    // separate surfaces that must never merge at rest.
+    <View
+      pointerEvents="box-none"
       style={{
         width: "100%",
         maxWidth: 760,
@@ -482,42 +484,25 @@ export function WorkspacePill({
         alignItems: "center",
         flexDirection: "row",
         paddingHorizontal: 16,
-        paddingBottom: 2,
-        gap: 8,
+        paddingBottom: 6,
+        gap: 12,
       }}
     >
       {showPills && (
-        <>
-          {(
-            [
-              ["Files", "folder"],
-              ["Terminal", "terminal"],
-            ] as const
-          ).map(([tab, icon]) => (
-            <GlassPill
-              key={tab}
-              height={40}
-              label={`Open ${tab.toLowerCase()}`}
-              onPress={() => openPane(tab)}
-              style={pill}
-            >
-              <Icon name={icon} size={16} />
-            </GlassPill>
-          ))}
-          <GlassPill
-            height={40}
-            label={`Open agents and processes${activeTasks ? `, ${activeTasks} active` : ""}`}
-            onPress={openAgentsPane}
-            style={pill}
-          >
-            <Icon name="person.2" size={16} />
-            {activeTasks > 0 && (
-              <T variant="caption" tone="accent">
-                {activeTasks}
-              </T>
-            )}
-          </GlassPill>
-        </>
+        <GlassButtonGroup
+          height={40}
+          items={[
+            { name: "folder", iconSize: 17, label: "Open files", onPress: () => openPane("Files") },
+            { name: "terminal", iconSize: 17, label: "Open terminal", onPress: () => openPane("Terminal") },
+            {
+              name: "person.2",
+              iconSize: 17,
+              label: `Open agents and processes${activeTasks ? `, ${activeTasks} active` : ""}`,
+              onPress: openAgentsPane,
+              badge: activeTasks,
+            },
+          ]}
+        />
       )}
       <View style={{ flex: 1 }} />
       {onJumpToLatest && (
@@ -533,7 +518,7 @@ export function WorkspacePill({
           </GlassPill>
         </Animated.View>
       )}
-    </GlassGroup>
+    </View>
   );
 }
 

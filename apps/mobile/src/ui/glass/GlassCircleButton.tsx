@@ -11,7 +11,7 @@
 // every other variant and fallback scales to 0.96 in 120 ms (Tap).
 import type { Ref } from "react";
 import { View } from "react-native";
-import { Icon, Tap, type IconName } from "../primitives";
+import { Icon, T, Tap, type IconName } from "../primitives";
 import { useTheme } from "../theme";
 import { GlassSurface } from "./GlassSurface";
 import { useGlass } from "./useGlass";
@@ -122,16 +122,22 @@ export function GlassCircleButton({
 
 /**
  * Several icon buttons on one glass capsule (Home's Tasks · Notes · Settings,
- * the thread's trailing actions): one surface, 44 pt targets, no gaps.
+ * the thread's Files · Terminal · Agents): one surface, 44 pt targets side by
+ * side with no gaps, so it never reads as separate circles. `height` shrinks
+ * the capsule (the targets stay 44 through `hitSlop`); an item's `badge` is a
+ * quiet accent count after its glyph.
  */
 export function GlassButtonGroup({
   items,
+  height = 44,
 }: {
-  items: readonly { name: IconName; label: string; onPress: () => void; disabled?: boolean }[];
+  items: readonly { name: IconName; label: string; onPress: () => void; disabled?: boolean; badge?: number; iconSize?: number }[];
+  height?: number;
 }) {
   const { colors } = useTheme();
+  const slop = height < 44 ? { top: (44 - height) / 2, bottom: (44 - height) / 2 } : undefined;
   return (
-    <GlassSurface lift="small" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 2 }}>
+    <GlassSurface lift="small" style={{ height, borderRadius: height / 2, flexDirection: "row", alignItems: "center", paddingHorizontal: 2 }}>
       {items.map((item) => (
         <Tap
           key={item.label}
@@ -139,11 +145,17 @@ export function GlassButtonGroup({
           onPress={item.onPress}
           disabled={item.disabled}
           dimWhenDisabled={false}
-          style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+          hitSlop={slop}
+          style={{ minWidth: 44, height, paddingHorizontal: item.badge ? 10 : 0, flexDirection: "row", gap: 5, alignItems: "center", justifyContent: "center" }}
         >
           <View style={{ opacity: item.disabled ? 0.38 : 1 }}>
-            <Icon name={item.name} size={20} color={colors.ink} />
+            <Icon name={item.name} size={item.iconSize ?? 20} color={colors.ink} />
           </View>
+          {item.badge ? (
+            <T variant="caption" tone="accent" style={{ fontVariant: ["tabular-nums"] }}>
+              {item.badge}
+            </T>
+          ) : null}
         </Tap>
       ))}
     </GlassSurface>

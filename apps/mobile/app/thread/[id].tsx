@@ -17,7 +17,7 @@ import { Platform, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ApprovalPanel, AsyncQuestions } from "../../src/features/Approvals";
-import { Composer, ComposerBottomSpace, useComposerBottomGap, useKeyboardSettle } from "../../src/features/Composer";
+import { Composer, ComposerBottomSpace, useKeyboardSettle } from "../../src/features/Composer";
 import Animated from "react-native-reanimated";
 import { ArchivedBar } from "../../src/features/ArchivedBar";
 import { InspectorColumn } from "../../src/features/Inspector";
@@ -244,10 +244,9 @@ export default function ThreadScreen() {
     sendMotion.outgoing?.threadId === id ? sendMotion.outgoing : null;
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const bottomGap = useComposerBottomGap();
   const keyboardSettle = useKeyboardSettle();
   const [footerHeight, setFooterHeight] = useState(230);
-  const [composerHeight, setComposerHeight] = useState(150);
+  const [dockHeight, setDockHeight] = useState(0);
   // The floating header's own first guess (Home uses the same), so a thread opened
   // from a send lays out its first message where the flight landed it.
   const [headerHeight, setHeaderHeight] = useState(insets.top + HEADER_ROW);
@@ -637,14 +636,6 @@ export default function ThreadScreen() {
             />
           )}
         </View>
-        {/* Under the composer and the workspace pills: dense at the home
-            indicator, dissolving above the pills, so no transcript text shows
-            through the gaps between them. */}
-        <ProgressiveEdge
-          edge="bottom"
-          height={footerHeight + 20}
-          solid={bottomGap + composerHeight * 0.5}
-        />
         <ThreadHeader thread={thread} threadId={id} onHeight={setHeaderHeight}>
           {!connection.open && (
             <View style={{ paddingHorizontal: 24, paddingTop: 4 }}>
@@ -685,9 +676,14 @@ export default function ThreadScreen() {
               <MoveBanner thread={thread} />
             </View>
           )}
-          <View
-            onLayout={(e) => setComposerHeight(e.nativeEvent.layout.height)}
-          >
+          {/* The dock: the composer and the space under it. The bottom edge
+              lives behind it alone (solid at the screen edge, clear at the
+              card's top), riding the keyboard with it, and fades without a
+              blur so the card stays the one glass layer; the pills above
+              stand on their own glass. */}
+          <View onLayout={(e) => setDockHeight(Math.round(e.nativeEvent.layout.height))}>
+          {dockHeight > 0 && <ProgressiveEdge edge="bottom" blur={false} height={dockHeight} solid={Math.round(dockHeight * 0.55)} />}
+          <View>
             {thread?.status === "archived" && !isChildThread(thread) && !thread.moved ? (
               <ArchivedBar threadId={id} disabled={!connection.open} />
             ) : (
@@ -719,6 +715,7 @@ export default function ThreadScreen() {
             )}
           </View>
           <ComposerBottomSpace />
+          </View>
         </Animated.View>
       </View>
       <InspectorColumn threadId={id} />

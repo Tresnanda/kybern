@@ -107,10 +107,16 @@ const selectCommands = (state: ThreadState) => state.providerCommands;
 /** "Reply to Claude…": the agent's short name. */
 const agentName = (kind: Thread["provider"]["kind"]) => providerDisplayName(kind).replace(/ Code$/, "");
 
-/** Space under the floating composer card at rest: just above the home indicator. */
+/**
+ * Space under the floating composer card at rest: the card ends 8 pt above the
+ * home indicator (which sits in the bottom ~13 pt of the safe area), as in
+ * Synara, so it rests close to the bottom. Without a home indicator, 12 pt.
+ */
+const INDICATOR_ZONE = 13;
+const ABOVE_INDICATOR = 8;
 export function useComposerBottomGap() {
   const insets = useSafeAreaInsets();
-  return Math.max(12, insets.bottom - 4);
+  return insets.bottom > 0 ? Math.max(ABOVE_INDICATOR, insets.bottom - INDICATOR_ZONE + ABOVE_INDICATOR) : 12;
 }
 /** Space under the card while the keyboard is up: the card rides 8 pt above it. */
 const KEYBOARD_GAP = 8;
