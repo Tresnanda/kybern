@@ -178,6 +178,10 @@ Anchoring and motion:
   `measureInWindow` while the menu's Modal draws from the screen top, which put
   every menu one status bar too high. MorphingMenu adds `useOverlayOffset()`
   itself.
+- A long-pressed row (`ContextMenu`) dims the screen (`scrimLight`) and is
+  redrawn above the dim, highlighted, at its own place (`lifted`), so it reads
+  as lifted over the list like iOS; the copy fades with the dim and hands back
+  to the real row as the menu closes.
 - A button's menu drops 6 pt below it (above when there is less room), aligned
   to the trigger's edge on its side of the screen, clamped inside the safe area.
   A long-pressed row opens at the finger. The trigger stays visible.

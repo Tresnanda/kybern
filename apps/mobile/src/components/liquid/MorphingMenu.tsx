@@ -81,6 +81,7 @@ export function MorphingMenu({
   originRadius,
   scrim = false,
   source,
+  lifted,
 }: {
   origin: MenuOrigin;
   anchorRef?: AnimatedRef<View>;
@@ -105,6 +106,12 @@ export function MorphingMenu({
   originRadius?: number;
   /** Dim the screen behind the menu (20 %). */
   scrim?: boolean;
+  /**
+   * A long-pressed row, redrawn at the origin above the dim layer so it stays
+   * lifted over the dimmed list (iOS's context menu). It fades with the dim, so
+   * it hands back to the real row exactly as the dim clears.
+   */
+  lifted?: ReactNode;
   dismissLabel?: string;
   preferredWidth?: number;
   closingMotion?: "spring" | "attachment";
@@ -538,6 +545,27 @@ export function MorphingMenu({
           pointerEvents="box-none"
           style={[StyleSheet.absoluteFill, anchorStyle]}
         >
+          {lifted != null && (
+            <Animated.View
+              pointerEvents="none"
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              style={[
+                {
+                  position: "absolute",
+                  left: origin.x,
+                  top: origin.y,
+                  width: origin.width,
+                  height: origin.height,
+                  borderRadius: originRadius ?? 0,
+                  overflow: "hidden",
+                },
+                scrimStyle,
+              ]}
+            >
+              {lifted}
+            </Animated.View>
+          )}
           <Animated.View
             pointerEvents="none"
             style={[StyleSheet.absoluteFill, materialStyle, outlineStyle]}

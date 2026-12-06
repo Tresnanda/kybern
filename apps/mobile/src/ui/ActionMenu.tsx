@@ -200,6 +200,8 @@ type SurfaceRequest = {
   origin: MenuOrigin;
   point?: { x: number; y: number };
   sourceIcon?: IconName | null;
+  /** A long-pressed row, redrawn above the dim layer while the menu is open. */
+  lifted?: ReactNode;
   /** A custom trigger's content, redrawn at the origin while the menu grows out of it. */
   source?: ReactNode;
   originRadius?: number;
@@ -240,6 +242,8 @@ export function useMenuSurface() {
       sourceIcon={request.sourceIcon ?? null}
       source={request.source}
       originRadius={request.originRadius}
+      lifted={request.lifted}
+      scrim={request.lifted != null}
       dismissLabel="Close menu"
       open={open}
       onClose={close}
@@ -294,7 +298,15 @@ export function ContextMenu({
       ? { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY }
       : undefined;
     measureTrigger(anchor.current, (origin) =>
-      menu.show({ items, title, origin, point, originRadius: rowRadius }),
+      menu.show({
+        items,
+        title,
+        origin,
+        point,
+        originRadius: rowRadius,
+        // The row lifts above the dimmed screen, highlighted, as iOS keeps the pressed cell on top.
+        lifted: <View style={[{ width: origin.width, height: origin.height }, style]}>{children({ open: () => {}, active: true })}</View>,
+      }),
     );
   };
   return (
