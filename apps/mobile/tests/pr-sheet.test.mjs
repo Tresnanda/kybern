@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkSections, mergeConfirmCopy, prSpokenSummary, sheetPrimary } from "../src/features/prSheetModel.ts";
+import { checkSections, checksFact, commentsFact, mergeConfirmCopy, mergeMethods, prSpokenSummary, reviewsFact, sheetPrimary } from "../src/features/prSheetModel.ts";
 
 const pr = (over = {}) => ({
   number: 123,
@@ -77,4 +77,21 @@ test("the card speaks its number, title, state, checks and review", () => {
   );
   assert.equal(prSpokenSummary(7, "acme/app", null), "Pull request 7, acme/app");
   assert.equal(prSpokenSummary(8, "Done", pr({ state: "MERGED", checks_summary: summary })), "Pull request 8, Done, merged");
+});
+
+test("the merge menu lists only the methods the repository allows, in GitHub's order", () => {
+  assert.deepEqual(mergeMethods(detail({ viewer: viewer({ merge_methods: ["rebase", "squash"] }) }), "squash"), ["squash", "rebase"]);
+  assert.deepEqual(mergeMethods(detail({ viewer: undefined }), "merge"), ["merge"]);
+});
+
+test("the facts block words checks, reviews and comments", () => {
+  assert.deepEqual(checksFact({ total: 25, passed: 23, failed: 2, pending: 0, skipped: 0 }), { text: "2 failing", tone: "negative", bucket: "failed" });
+  assert.equal(checksFact({ total: 23, passed: 23, failed: 0, pending: 0, skipped: 0 }).text, "23 successful");
+  assert.equal(checksFact({ total: 0, passed: 0, failed: 0, pending: 0, skipped: 0 }), null);
+  const review = (state) => ({ login: state, state });
+  assert.equal(reviewsFact(detail({ reviews: [review("APPROVED"), review("APPROVED")] })).text, "2 approved");
+  assert.equal(reviewsFact(detail({ reviews: [review("APPROVED"), review("CHANGES_REQUESTED")] })).text, "Changes requested");
+  assert.equal(reviewsFact(detail({ reviews: [] }, { review_decision: undefined })).text, "No reviews");
+  assert.equal(commentsFact(0), "No comments");
+  assert.equal(commentsFact(undefined), null);
 });
