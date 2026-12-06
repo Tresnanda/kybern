@@ -1597,7 +1597,7 @@ export async function loadThread(id: string, options: { prefetch?: boolean } = {
   // the legacy full snapshot instead of dropping the user's reading position.
   const requested = Math.max(RECENT_ENTRIES, previous?.blocks.length ?? 0);
   const machineId = cacheMachine(id);
-  const request = rpc("threads.get", {
+  const request = threadsGetAnywhere({
     thread_id: id,
     // Settled tool output streams load when a step is opened (`threads.tool_output`).
     defer_tool_stream: true,
@@ -1637,6 +1637,35 @@ export async function loadThread(id: string, options: { prefetch?: boolean } = {
   loads.set(id, request);
   return request;
 }
+/**
+ * `threads.get` at the thread's machine. A thread no machine lists (a delegated agent, a subagent) is routed to the
+ * computer the phone is at; when that one has never heard of it, ask the other live machines in turn and remember
+ * the one that answers, so every later call for the thread (paging, sends, events) goes there.
+ */
+async function threadsGetAnywhere(params: ParamsOf<"threads.get">): Promise<ResultOf<"threads.get">> {
+  try {
+    return await rpc("threads.get", params);
+  } catch (error) {
+    if (!hub || !isThreadNotFound(error)) throw error;
+    const tried = hub.routeFor(params) ?? hub.primaryMachineId;
+    for (const machine of hub.otherLiveMachines(tried)) {
+      try {
+        const result = await rpc("threads.get", params, machine);
+        hub.rememberThreadOwner(params.thread_id, machine);
+        return result;
+      } catch (next) {
+        if (!isThreadNotFound(next)) throw next;
+      }
+    }
+    throw error;
+  }
+}
+
+function isThreadNotFound(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  return /^not found: thread\b/i.test(text);
+}
+
 export async function ensureThread(id: string, options: { prefetch?: boolean } = {}) {
   // A new chat the daemon has not made yet: its seeded record stands until the create answers.
   if (newChats.uncreated(id)) return;

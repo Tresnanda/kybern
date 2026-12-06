@@ -407,8 +407,31 @@ export class MachineHub {
     return this.set.clientFor(machineId ?? this.set.machineOfProject(projectId) ?? this.requireLocal());
   }
 
+  /**
+   * Threads no machine lists (delegated agents, subagents) but whose owner the phone has found by asking around.
+   * Bounded; the newest win. Routing reads it after the lists and before the machine the phone is at.
+   */
+  private readonly threadOwners = new Map<string, MachineId>();
+
+  /** Remember which machine answered for a thread the lists don't carry. */
+  rememberThreadOwner(threadId: string, machineId: MachineId) {
+    this.threadOwners.delete(threadId);
+    this.threadOwners.set(threadId, machineId);
+    if (this.threadOwners.size > 500) this.threadOwners.delete(this.threadOwners.keys().next().value!);
+  }
+
+  /** Live machines other than `except`, the primary first: where to ask for a thread nobody lists. */
+  otherLiveMachines(except: MachineId | undefined): MachineId[] {
+    const primary = this.primary?.machineId;
+    return this.set
+      .connections()
+      .filter((c) => c.record.machineId !== except && LIVE.has(c.status))
+      .map((c) => c.record.machineId)
+      .sort((a, b) => (a === primary ? -1 : b === primary ? 1 : 0));
+  }
+
   machineOfThread(threadId: string, hint?: MachineId): MachineId | undefined {
-    return this.set.machineOfThread(threadId, hint) ?? this.set.localMachineId;
+    return this.set.machineOfThread(threadId, hint) ?? this.threadOwners.get(threadId) ?? this.set.localMachineId;
   }
 
   /**
@@ -419,7 +442,7 @@ export class MachineHub {
     if (this.set.connections().length < 2) return undefined;
     const ids = params as { thread_id?: unknown; project_id?: unknown } | null;
     if (typeof ids?.thread_id === "string") {
-      const owner = this.set.machineOfThread(ids.thread_id);
+      const owner = this.set.machineOfThread(ids.thread_id) ?? this.threadOwners.get(ids.thread_id);
       if (owner) return owner;
     }
     if (typeof ids?.project_id === "string") return this.set.machineOfProject(ids.project_id);
