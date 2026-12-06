@@ -1,9 +1,9 @@
-import * as Haptics from "expo-haptics";
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, RefreshControl, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { noteMenu, attempt } from "../src/features/noteActions";
+import { noteMenuItems, attempt } from "../src/features/noteActions";
+import { ContextMenu } from "../src/ui/ActionMenu";
 import { ScopeBar } from "../src/features/ScopeBar";
 import { ChromeList, PageChrome } from "../src/ui/glass/PageChrome";
 import { Toast } from "../src/ui/Toast";
@@ -130,17 +130,18 @@ function NoteRow({
   const swipe = swipeFor(note);
   return (
     <Swipeable leading={swipe.leading} trailing={swipe.trailing} background={colors.background}>
+    {/* Long-press opens the themed note menu; a deleted note opens it on tap. */}
+    <ContextMenu items={noteMenuItems(note)} title={noteTitle(note)}>
+    {({ open, onLongPress }) => (
     <Tap
       label={`${noteTitle(note)}${badge ? `, ${badge} done` : ""}${deleted ? ", deleted" : ""}`}
-      onPress={() =>
+      hint={deleted ? "Opens a menu" : undefined}
+      onPress={(event) =>
         deleted
-          ? noteMenu(note)
+          ? open(event)
           : router.push({ pathname: "/note", params: { id: note.id } })
       }
-      onLongPress={() => {
-        void Haptics.selectionAsync();
-        noteMenu(note);
-      }}
+      onLongPress={onLongPress}
       style={{
         paddingVertical: 14,
         borderTopWidth: first ? 0 : 0.5,
@@ -200,6 +201,8 @@ function NoteRow({
         </T>
       ) : null}
     </Tap>
+    )}
+    </ContextMenu>
     </Swipeable>
   );
 }

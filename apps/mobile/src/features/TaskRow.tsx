@@ -1,6 +1,5 @@
-import * as Haptics from "expo-haptics";
 import { memo, useEffect, useState } from "react";
-import { View } from "react-native";
+import { View, type GestureResponderEvent } from "react-native";
 import type { TaskItem } from "../state/protocol";
 import { deleteTask } from "../state/tasks";
 import {
@@ -15,13 +14,14 @@ import {
   shortDuration,
   taskTitle,
 } from "../state/tasksModel";
+import { ContextMenu } from "../ui/ActionMenu";
 import { Check } from "../ui/CheckRow";
 import { Swipeable, type SwipeAction } from "../ui/List";
 import { ProviderMark } from "../ui/ProviderMark";
 import { T, Tap } from "../ui/primitives";
 import { PriorityGlyph, ProjectDot, StatusGlyph } from "../ui/TaskGlyphs";
 import { useTheme } from "../ui/theme";
-import { attempt, changeStatus, openTask, taskMenu } from "./taskActions";
+import { attempt, changeStatus, openTask, taskMenuItems } from "./taskActions";
 
 /** A clock for elapsed times and ages; ticks once a minute while mounted. */
 export function useMinuteClock() {
@@ -97,20 +97,13 @@ export const TaskRow = memo(function TaskRow({
       onPress: () => attempt(() => deleteTask(task.id)),
     },
   ];
-  const row = (
+  const content = (onLongPress?: (event: GestureResponderEvent) => void) => (
     <Tap
       label={label}
       static
       selected={selecting ? selected : undefined}
       onPress={selecting ? () => onToggleSelect?.(task.id) : () => openTask(task.id)}
-      onLongPress={
-        selecting
-          ? undefined
-          : () => {
-              void Haptics.selectionAsync();
-              taskMenu(task);
-            }
-      }
+      onLongPress={onLongPress}
       style={{
         flexDirection: "row",
         alignItems: "flex-start",
@@ -176,6 +169,14 @@ export const TaskRow = memo(function TaskRow({
         {ageLabel(task.updated_at, now)}
       </T>
     </Tap>
+  );
+  // Long-press opens the themed task menu (not while selecting).
+  const row = selecting ? (
+    content()
+  ) : (
+    <ContextMenu items={taskMenuItems(task)} title={`${task.key} · ${taskTitle(task)}`}>
+      {({ onLongPress }) => content(onLongPress)}
+    </ContextMenu>
   );
   if (selecting || !swipeable) return row;
   return (

@@ -6,7 +6,7 @@ import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { NoteView } from "../src/features/NoteView";
 import { ChromeInset, PageChrome, useChromeScroll } from "../src/ui/glass/PageChrome";
-import { noteMenu } from "../src/features/noteActions";
+import { noteMenuItems } from "../src/features/noteActions";
 import { noteMarkdown } from "../src/state/notesModel";
 import type { NoteTarget } from "../src/state/noteSession";
 import { useNoteSession } from "../src/state/useNoteSession";
@@ -94,16 +94,14 @@ export default function NoteScreen() {
             onPress: () => setMode(!editing),
           },
           note && {
-            icon: "ellipsis",
             label: "Note options",
-            onPress: () =>
-              noteMenu(
-                { ...note, title: s.title || note.title, deleted_at: note.deleted_at },
-                {
-                  markdown: () => noteMarkdown(s.title, s.body),
-                  afterDelete: () => router.back(),
-                },
-              ),
+            menu: noteMenuItems(
+              { ...note, title: s.title || note.title, deleted_at: note.deleted_at },
+              {
+                markdown: () => noteMarkdown(s.title, s.body),
+                afterDelete: () => router.back(),
+              },
+            ),
           },
         ]}
       >

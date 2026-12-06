@@ -11,7 +11,7 @@ import {
   changeStatus,
   openSend,
   openThread,
-  taskMenu,
+  taskMenuItems,
 } from "../src/features/taskActions";
 import { useMinuteClock } from "../src/features/TaskRow";
 import { TaskToast } from "../src/features/TaskToast";
@@ -532,7 +532,7 @@ export default function TaskScreen() {
             disabled: !connected || saving,
             onPress: () => setMode(!editing),
           },
-          { icon: "ellipsis", label: "Task options", onPress: () => taskMenu(task, { afterDelete: () => router.back() }) },
+          { menu: taskMenuItems(task, { afterDelete: () => router.back() }), label: "Task options", title: `${task.key} · ${taskTitle(task)}` },
         ]}
       >
       <ChromePage contentStyle={{ paddingBottom: insets.bottom + 96 }}>
