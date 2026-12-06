@@ -16,7 +16,8 @@ import { machineParity } from "../state/machineActions";
 import { useMachineView } from "../state/runtime";
 import { machineMenuRows } from "../state/threadMachineModel";
 import { MachineGlyph } from "./MachineGlyph";
-import { CAPSULE_SLOP, ContextCapsule } from "./ComposerContext";
+import { CAPSULE_MAX, CAPSULE_SLOP, ContextCapsule } from "./ComposerContext";
+import { capsuleMachineName } from "./composerContextModel";
 
 export function MachineChip({
   target,
@@ -63,7 +64,7 @@ export function MachineChip({
       }))}
     >
       {layout === "inline" ? (
-        <ContextCapsule icon="laptopcomputer" text={shortMachineName(chosen.name)} />
+        <ContextCapsule icon="laptopcomputer" text={capsuleMachineName(chosen.name)} maxWidth={CAPSULE_MAX.machine} />
       ) : layout === "row" ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 32, borderRadius: 16, paddingHorizontal: 12, backgroundColor: colors.raised }}>
           <MachineGlyph glyph={machineGlyph({ machineId: chosen.machineId, name: chosen.name })} size={14} />

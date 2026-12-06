@@ -1,17 +1,19 @@
 // Where a new thread runs, as a row of small capsules at the top of Home's
 // composer card, above the input. Each capsule is its own picker:
 //
-//   (📁 demo ⌄) (💻 SatyaMas ⌄) (⑂ New worktree · feature ⌄)        3 working
+//   (📁 camera-app ⌄) (💻 MacBook ⌄) (⑂ Local ⌄)
 //
 //   project    the project picker sheet (or Connect)
 //   machine    the machine menu (MachineChip), only with two or more machines
 //   workspace  a menu: This checkout / New worktree, and a worktree's base branch
 //
 // Capsules match the model pill below: 28 pt, the `well` fill, a 14 pt icon, a
-// caption label and a small chevron; 6 pt apart. One row that never wraps: when
-// the capsules overflow it scrolls sideways and its ends dissolve (a mask, so it
-// works on glass too). Long names truncate in the middle. Each target reaches
-// 44 pt through hitSlop.
+// caption label and a small chevron; 6 pt apart. Each capsule has a cap (the
+// project 120 pt, the machine and the workspace 96) and short faces ("MacBook",
+// "Local", "Worktree"), so all three fit a 360 pt phone at once; full names stay
+// in the menus and the spoken labels. One row that never wraps: if it still
+// overflows (large text) it scrolls sideways and its ends dissolve (a mask, so
+// it works on glass too). Each target reaches 44 pt through hitSlop.
 import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
@@ -30,8 +32,8 @@ export const CAPSULE_SLOP = { top: 8, bottom: 8 };
 const TARGET = 44;
 /** How far each end dissolves when the line scrolls. */
 const FADE = 20;
-/** Long names stop here and truncate in their middle. */
-export const NAME_MAX = 168;
+/** A capsule's widest, icon and chevron included: the project, then the machine and the workspace. */
+export const CAPSULE_MAX = { project: 120, machine: 96, workspace: 96 } as const;
 
 export type WorkspaceChoice = {
   projectId: string;
@@ -46,7 +48,18 @@ export type WorkspaceChoice = {
  * `well` fill the model pill uses. The pressable around it (a Tap or a
  * MenuButton) owns the target; `MachineChip layout="inline"` draws one too.
  */
-export function ContextCapsule({ icon, text, detail, strong = false }: { icon: IconName; text: string; detail?: string | null; strong?: boolean }) {
+export function ContextCapsule({
+  icon,
+  text,
+  strong = false,
+  maxWidth,
+}: {
+  icon: IconName;
+  text: string;
+  strong?: boolean;
+  /** The capsule's widest (`CAPSULE_MAX`); a longer label ends in an ellipsis. */
+  maxWidth: number;
+}) {
   const { colors } = useTheme();
   const glass = useGlass();
   return (
@@ -60,6 +73,7 @@ export function ContextCapsule({ icon, text, detail, strong = false }: { icon: I
         borderRadius: radius.full,
         backgroundColor: glass.tokens.well,
         minWidth: 0,
+        maxWidth,
       }}
     >
       <Icon name={icon} size={14} color={strong ? colors.ink : colors.secondary} />
@@ -67,16 +81,10 @@ export function ContextCapsule({ icon, text, detail, strong = false }: { icon: I
         variant="caption"
         tone={strong ? "ink" : "secondary"}
         numberOfLines={1}
-        ellipsizeMode="middle"
-        style={{ flexShrink: 1, maxWidth: NAME_MAX, fontWeight: strong ? "600" : "500" }}
+        style={{ flexShrink: 1, fontWeight: strong ? "600" : "500" }}
       >
         {text}
       </T>
-      {detail ? (
-        <T variant="caption" tone="muted" numberOfLines={1} ellipsizeMode="middle" style={{ flexShrink: 1, maxWidth: NAME_MAX }}>
-          {`· ${detail}`}
-        </T>
-      ) : null}
       <Icon name="chevron.down" size={9} color={colors.muted} />
     </View>
   );
@@ -103,6 +111,7 @@ function WorkspacePart({ part, choice }: { part: Extract<ContextPart, { kind: "w
   return (
     <MenuButton
       label={`Workspace: ${part.text}${part.branch ? ` from ${part.branch}` : ""}. Change`}
+      style={{ flexShrink: 1, minWidth: 0 }}
       title="Workspace"
       radius={radius.full}
       hitSlop={CAPSULE_SLOP}
@@ -135,7 +144,7 @@ function WorkspacePart({ part, choice }: { part: Extract<ContextPart, { kind: "w
           : []),
       ]}
     >
-      <ContextCapsule icon="arrow.triangle.branch" text={part.text} detail={part.branch} />
+      <ContextCapsule icon="arrow.triangle.branch" text={part.short} maxWidth={CAPSULE_MAX.workspace} />
     </MenuButton>
   );
 }
@@ -145,7 +154,6 @@ export function ComposerContextLine({
   onProject,
   machine,
   workspace,
-  trailing,
 }: {
   parts: readonly ContextPart[];
   /** The project part: the project picker, or Connect. */
@@ -154,8 +162,6 @@ export function ComposerContextLine({
   machine?: ReactNode;
   /** The workspace part's choice; without it the part isn't drawn. */
   workspace?: WorkspaceChoice;
-  /** Right-aligned, outside the line's parts (agent activity). */
-  trailing?: ReactNode;
 }) {
   const [width, setWidth] = useState(0);
   const [contentWidth, setContentWidth] = useState(0);
@@ -181,7 +187,8 @@ export function ComposerContextLine({
         if (start !== atStart) setAtStart(start);
         if (end !== atEnd) setAtEnd(end);
       }}
-      contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10 }}
+      // 4 pt sides: the first capsule lines up with the + below it, and three capsules fit a 360 pt phone.
+      contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 4 }}
     >
       {parts.map((part) => (
         <Fragment key={part.kind}>
@@ -192,12 +199,12 @@ export function ComposerContextLine({
               onPress={onProject}
               style={{ minHeight: CAPSULE, borderRadius: radius.full }}
             >
-              <ContextCapsule icon="folder" text={part.text} strong />
+              <ContextCapsule icon="folder" text={part.text} strong maxWidth={CAPSULE_MAX.project} />
             </Tap>
           ) : part.kind === "machine" ? (
             (machine ?? (
               <View accessible accessibilityLabel={`Runs on ${part.text}`}>
-                <ContextCapsule icon="laptopcomputer" text={part.text} />
+                <ContextCapsule icon="laptopcomputer" text={part.short} maxWidth={CAPSULE_MAX.machine} />
               </View>
             ))
           ) : workspace ? (
@@ -209,7 +216,7 @@ export function ComposerContextLine({
   );
   const start = width ? FADE / width : 0;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", height: CAPSULE, marginTop: 2, gap: 4 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", height: CAPSULE, marginTop: 2 }}>
       {/* The 44 pt row overhangs the capsules so the scroller never clips their targets. */}
       <View style={{ flex: 1, minWidth: 0, height: TARGET, marginVertical: -(TARGET - CAPSULE) / 2 }}>
         {overflows ? (
@@ -231,7 +238,6 @@ export function ComposerContextLine({
           row
         )}
       </View>
-      {trailing ? <View style={{ paddingStart: 4, paddingEnd: 10 }}>{trailing}</View> : null}
     </View>
   );
 }

@@ -41,3 +41,14 @@ test("without a project or a computer the line leads to choosing one", () => {
   assert.deepEqual(kinds(composerContextParts({ ...base, project: null, reachable: false })), ["project:Connect your computer"]);
   assert.equal(composerContextParts({ ...base, project: null }).at(0).set, false);
 });
+
+test("capsules show short faces so all three fit a phone; the full names stay for menus and the screen reader", async () => {
+  const { capsuleMachineName } = await import("../src/features/composerContextModel.ts");
+  const parts = composerContextParts({ ...base, machine: "Treshnandas-MacBook-Pro" });
+  assert.deepEqual(parts.slice(1).map((p) => [p.text, p.short]), [["Treshnandas-MacBook-Pro", "MacBook"], ["This checkout", "Local"]]);
+  assert.equal(composerContextParts({ ...base, worktree: true }).at(-1).short, "Worktree");
+  assert.equal(capsuleMachineName("Treshnandas-Macbook"), "Macbook");
+  assert.equal(capsuleMachineName("Sam's Mac mini"), "Mac");
+  assert.equal(capsuleMachineName("satyamas.tail1.ts.net"), "satyamas");
+  assert.equal(capsuleMachineName("fedora"), "fedora");
+});
