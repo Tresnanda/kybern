@@ -142,7 +142,7 @@ export default function SettingsScreen() {
       key={item.id}
       title={item.title}
       detail={item.subtitle}
-      detailLines={1}
+      detailLines={2}
       icon={item.icon}
       onPress={() => openCategory(item.id)}
     />

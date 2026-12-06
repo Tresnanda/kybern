@@ -58,6 +58,7 @@ export function ToggleRow({
       title={title}
       subtitle={subtitle}
       subtitleLines={3}
+      titleLines={2}
       leading={leading}
       label={`${title}, ${value ? "on" : "off"}`}
       trailing={

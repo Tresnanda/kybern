@@ -188,6 +188,7 @@ export function Changes({ threadId }: { threadId: string }) {
             title="Back to changed files"
             icon="arrow.left"
             onPress={() => setSelected("")}
+            trailing={false}
           />
           <T variant="label" selectable>
             {selected}

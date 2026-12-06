@@ -317,16 +317,14 @@ export function Sidebar() {
             </Tap>
           ) : null}
         </View>
-        <View
+        <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 14 }}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
           accessibilityRole="tablist"
           accessibilityLabel="Show threads"
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 6,
-            marginBottom: 14,
-            flexWrap: "wrap",
-          }}
+          style={{ flex: 1 }}
+          contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: 6 }}
         >
           {chips.map((chip) => (
             <Tap
@@ -348,6 +346,7 @@ export function Sidebar() {
               </T>
             </Tap>
           ))}
+        </ScrollView>
           <MenuButton items={menu} title="Threads" label="More thread filters" />
         </View>
         {agentName && !filter.archived ? (

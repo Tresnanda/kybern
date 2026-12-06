@@ -14,7 +14,7 @@ import { useSpaceMenuItems } from "../src/features/Spaces";
 import { setDraft, useDraft } from "../src/state/draft";
 import { plural } from "../src/state/format";
 import { isFreeChatProject, type Project, type Thread, type UserMessage } from "../src/state/protocol";
-import { ensureThread, refresh, rpc, startNewChat, supportsOptimisticCreate, useApp, useMachineView } from "../src/state/runtime";
+import { activeEnvironment, ensureThread, refresh, rpc, startNewChat, supportsOptimisticCreate, useApp, useMachineView } from "../src/state/runtime";
 import { homeReach } from "../src/state/homeReach";
 import { useLists } from "../src/state/useLists";
 import { pickMachine, useMachineTarget } from "../src/state/machineTarget";
@@ -334,7 +334,9 @@ export default function Home() {
             <T tone="secondary" style={{ marginTop: 18, maxWidth: 300 }}>
               {reachable
                 ? "Choose a project and start a conversation."
-                : "Work with your coding agents from anywhere."}
+                : app.activeId
+                  ? `${activeEnvironment()?.name ?? "Your computer"} is offline. Your threads are safe; Kybern reconnects when it's back.`
+                  : "Work with your coding agents from anywhere."}
             </T>
             {reachable && <SpaceLine />}
             {!reachable ? (
@@ -347,7 +349,7 @@ export default function Home() {
                   }
                   icon="arrow.right"
                 >
-                  {app.activeId ? "Open connections" : "Connect your computer"}
+                  {app.activeId ? "Check connection" : "Connect your computer"}
                 </Button>
               </View>
             ) : (

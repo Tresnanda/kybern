@@ -464,7 +464,7 @@ export const TranscriptBlock = memo(function TranscriptBlock({
         <View style={{ paddingBottom: 18, gap: 10 }}>
           {!!block.thinking && <Reasoning text={block.thinking} thinking={thinking} expanded={expanded} onToggle={setExpanded} />}
           {!!block.text && <StreamedMarkdown text={block.text} complete={block.complete} active={active} />}
-          {block.complete && !!block.text && <AnswerActions text={block.text} threadId={threadId} />}
+          {block.complete && !grouped && !!block.text && <AnswerActions text={block.text} threadId={threadId} />}
         </View>
       );
     case "tool":

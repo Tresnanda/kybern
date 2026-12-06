@@ -46,6 +46,9 @@ export default function ComposerOptionsScreen() {
               : section === "permissions"
                 ? [0.65, 1]
                 : [0.5, 0.75, 1],
+          // An opaque header: the tab strip below must start under it, not behind it.
+          headerTransparent: false,
+          headerStyle: { backgroundColor: colors.background },
           headerRight: () => (
             <IconButton
               name="xmark"
