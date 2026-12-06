@@ -9,10 +9,11 @@
 //
 // The header measures itself and reports its height (`onHeight`, and the
 // ChromeProvider when there is one), so the list insets its content by the
-// real height. The centre slot is centred on the header itself (the content
-// column on iPad), not on the room left between uneven sides: it is inset
-// equally from both edges by the wider side plus CENTER_GAP, so a long title
-// pill hugs, truncates and keeps breathing room from the circles.
+// real height. The centre slot lives in the room between the side groups (plus
+// CENTER_GAP each side) and is nudged toward the header's true centre as far as
+// that room allows: centred on the screen when it fits, never squeezed by the
+// wider side on both edges (Home's wordmark beside a three-button capsule), and a
+// long title pill still hugs, truncates and keeps breathing room from the circles.
 // iPad windows keep clear of the window controls.
 import { useState, type PropsWithChildren, type ReactNode } from "react";
 import { View } from "react-native";
@@ -59,7 +60,13 @@ export function FloatingHeader({
   const [rightWidth, setRightWidth] = useState(44);
   const leading = (avoidWindowControls ? windowControls : 0) + SIDE + (left ? leftWidth : 0);
   const trailing = SIDE + (right ? rightWidth : 0);
-  const centerInset = Math.max(leading, trailing) + CENTER_GAP;
+  // The free room's width and the centre content's natural width (it truncates past the room).
+  const [room, setRoom] = useState(0);
+  const [content, setContent] = useState(0);
+  // Shift from the room's centre to the header's centre, clamped so the content stays in the room.
+  const want = (trailing - leading) / 2;
+  const slack = Math.max(0, (room - content) / 2);
+  const shift = Math.max(-slack, Math.min(slack, want));
   return (
     <>
       {edge && (
@@ -117,14 +124,20 @@ export function FloatingHeader({
                 top: 0,
                 bottom: 4,
                 // The row starts after the window-controls padding; measure from the header's edges.
-                start: -(avoidWindowControls ? windowControls : 0),
-                end: 0,
-                paddingHorizontal: centerInset,
+                start: -(avoidWindowControls ? windowControls : 0) + leading + CENTER_GAP,
+                end: trailing + CENTER_GAP,
                 alignItems: "center",
                 justifyContent: "center",
               }}
+              onLayout={(e) => setRoom(Math.round(e.nativeEvent.layout.width))}
             >
-              {center}
+              <View
+                pointerEvents="box-none"
+                style={{ maxWidth: "100%", opacity: room ? 1 : 0, transform: [{ translateX: shift }] }}
+                onLayout={(e) => setContent(Math.round(e.nativeEvent.layout.width))}
+              >
+                {center}
+              </View>
             </View>
           ) : null}
         </View>
