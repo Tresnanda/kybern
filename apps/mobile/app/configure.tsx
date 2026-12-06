@@ -28,7 +28,6 @@ import { GroupWorkspace } from "../src/features/GroupWorkspace";
 import {
   Button,
   ErrorBanner,
-  Field,
   Group,
   Icon,
   Page,
@@ -42,7 +41,8 @@ import { useMachineTarget } from "../src/state/machineTarget";
 import { useProviders } from "../src/state/machineProviders";
 import { providerMachine, threadProviderMachine } from "../src/state/providerSource";
 import { useTheme } from "../src/ui/theme";
-import { modelChoices } from "../../../packages/kybern-client/src/models";
+import { EffortControl, ModelPicker } from "../src/features/ModelPicker";
+import { effortOptions } from "../src/features/modelPickerModel";
 import { useLists } from "../src/state/useLists";
 
 const permissions: { value: PermissionMode; title: string; detail: string }[] =
@@ -97,18 +97,16 @@ export default function Configure() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [section, setSection] = useState("");
-  const [modelQuery, setModelQuery] = useState("");
   const project = lists.projects.find((p) => p.id === options.projectId);
   // A new thread's agents are those of the machine it will run on (`state/machineTarget.ts`); an open thread keeps its own.
   const target = useMachineTarget(threadId ? undefined : project);
   const connection = useThreadConnection(threadId);
   const providers = useProviders(threadId ? threadProviderMachine(connection) : providerMachine(target));
   const provider = providers.find((p) => p.kind === options.provider);
-  const { models: visibleModels, customId } = modelChoices(
-    provider?.models ?? [],
-    options.model,
-    modelQuery,
-  );
+  const efforts =
+    provider?.models?.find((m) => m.id === options.model)?.efforts ??
+    provider?.supported_efforts ??
+    [];
   const patch = (value: Partial<DraftOptions>) => {
     setOptions((p) => ({ ...p, ...value }));
   };
@@ -129,7 +127,6 @@ export default function Configure() {
   function chooseProvider(kind: ProviderKind) {
     const next = providers.find((p) => p.kind === kind);
     if (!next?.available) return;
-    setModelQuery("");
     patch({
       provider: kind,
       instance: next.instances[0] ?? "default",
@@ -346,64 +343,32 @@ export default function Configure() {
           onPress={() => setSection(section === "model" ? "" : "model")}
         />
         {section === "model" && (
-          <>
-            <Field
-              label="Find or enter a model"
-              placeholder="Search models or enter an exact ID"
-              value={modelQuery}
-              onChangeText={setModelQuery}
-              autoCapitalize="none"
-              autoCorrect={false}
-              clearButtonMode="while-editing"
-              returnKeyType="search"
-            />
-            {!visibleModels.length && !customId && (
-              <T variant="footnote" tone="secondary">
-                No models match your search.
-              </T>
-            )}
-            {visibleModels.map((m) =>
-              choose(m.display_name, m.id, options.model === m.id, () =>
-                patch({
-                  model: m.id,
-                  ...(!m.custom &&
-                  (!thread || handoff || provider?.supports_effort_switch)
-                    ? { effort: m.default_effort ?? "" }
-                    : {}),
-                }),
-              ),
-            )}
-            {customId &&
-              choose(
-                `Use “${customId}”`,
-                "custom-model",
-                false,
-                () => {
-                  patch({ model: customId });
-                  setModelQuery("");
-                },
-                "Custom model ID",
-              )}
-          </>
+          <ModelPicker
+            kind={options.provider}
+            catalog={provider?.models ?? []}
+            selected={options.model}
+            onChoose={(m) =>
+              patch({
+                model: m.id,
+                ...(!m.custom &&
+                (!thread || handoff || provider?.supports_effort_switch)
+                  ? { effort: m.default_effort ?? "" }
+                  : {}),
+              })
+            }
+            onCustom={(id) => patch({ model: id })}
+          />
         )}
       </Group>
-      <Group title="Reasoning effort">
-        {choose("Agent default", "default-effort", !options.effort, () =>
-          patch({ effort: "" }),
-        )}
-        {(
-          provider?.models?.find((m) => m.id === options.model)?.efforts ??
-          provider?.supported_efforts ??
-          []
-        ).map((e) =>
-          choose(
-            e.charAt(0).toUpperCase() + e.slice(1),
-            e,
-            options.effort === e,
-            () => patch({ effort: e }),
-          ),
-        )}
-      </Group>
+      {effortOptions(efforts).length > 0 && (
+        <Group title="Reasoning effort">
+          <EffortControl
+            efforts={efforts}
+            value={options.effort}
+            onChange={(effort) => patch({ effort })}
+          />
+        </Group>
+      )}
       <Group title="Permissions">
         {permissions
           .filter((p) => provider?.supported_permission_modes.includes(p.value))
