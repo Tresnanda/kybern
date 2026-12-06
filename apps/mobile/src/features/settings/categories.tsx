@@ -89,7 +89,7 @@ export function useCategories(): { phone: Category[]; computer: Category[]; comp
   const computerUse = live && settings ? (settings.computer_use.enabled ? "On" : "Off") : null;
   const computer: Category[] = [
     { id: "general", title: TITLES.general, icon: "slider.horizontal.3", subtitle: "Permissions, worktrees, notifications" },
-    { id: "agents", title: TITLES.agents, icon: "sparkles", subtitle: "Models and configuration" },
+    { id: "agents", title: TITLES.agents, icon: "brain.head.profile", subtitle: "Models and configuration" },
     {
       id: "accounts",
       title: TITLES.accounts,

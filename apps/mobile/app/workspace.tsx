@@ -297,7 +297,7 @@ export default function Workspace() {
                 </Group>
                 <Row
                   title="Skills, plugins, and commands"
-                  icon="sparkles"
+                  icon="book"
                   onPress={() =>
                     router.push({
                       pathname: "/capabilities",

@@ -141,7 +141,7 @@ export default function Capabilities() {
               title={s.display_name || s.name}
               detail={s.description || s.scope}
               detailLines={2}
-              icon={tab === "Plugins" ? "puzzlepiece.extension" : "sparkles"}
+              icon={tab === "Plugins" ? "puzzlepiece.extension" : "book"}
               onPress={() => {
                 addContext(threadId ?? "new", capabilityPart(s));
                 router.back();
@@ -150,7 +150,7 @@ export default function Capabilities() {
           ))}
       {(tab === "Commands" ? !commands.length : !items.length && !loading) && (
         <Empty
-          icon={tab === "Commands" ? "command" : "sparkles"}
+          icon={tab === "Commands" ? "command" : "book"}
           title={query ? `No ${tab.toLowerCase()} match “${query}”` : `No ${tab.toLowerCase()} available`}
           detail={
             query

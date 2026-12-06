@@ -183,7 +183,7 @@ export function ComposerControls({
 const MODE_ICON: Record<PermissionMode, IconName> = {
   supervised: "hand.raised",
   "accept-edits": "pencil",
-  auto: "sparkle",
+  auto: "checkmark.shield",
   "full-access": "lock.open",
 };
 
@@ -350,7 +350,7 @@ function useComposerTarget(thread?: Thread | null) {
 
 /**
  * The Agent & model sheet (`ModelSheet`): the rail of agent accounts, the models
- * of the one in view with favourites, and the fast · effort bar. The permission
+ * of the one in view with pinned models, and the fast · effort bar. The permission
  * choice and usage are their own small sheets, opened from the shield and the ring.
  */
 export function ComposerOptions({ thread }: { thread?: Thread | null }) {

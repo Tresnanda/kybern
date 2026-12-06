@@ -178,7 +178,7 @@ export function Sidebar() {
   const menu: MenuItem[] = [
     {
       title: "Agent",
-      icon: "sparkles",
+      icon: "brain.head.profile",
       subtitle: agentName ?? "All agents",
       children: [
         { title: "All agents", checked: !filter.agent, onPress: () => setFilter((f) => ({ ...f, agent: null })) },

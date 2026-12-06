@@ -69,7 +69,7 @@ type Row = {
 const ICONS: Record<Row["kind"], IconName> = {
   action: "command",
   command: "command",
-  skill: "sparkles",
+  skill: "book",
   plugin: "puzzlepiece.extension",
   thread: "text.bubble",
   note: "square.and.pencil",

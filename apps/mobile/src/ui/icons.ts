@@ -22,6 +22,9 @@ import Attachment01Icon from "@hugeicons/core-free-icons/Attachment01Icon";
 import Book02Icon from "@hugeicons/core-free-icons/Book02Icon";
 import Briefcase01Icon from "@hugeicons/core-free-icons/Briefcase01Icon";
 import BubbleChatIcon from "@hugeicons/core-free-icons/BubbleChatIcon";
+import InboxIcon from "@hugeicons/core-free-icons/InboxIcon";
+import Notification01Icon from "@hugeicons/core-free-icons/Notification01Icon";
+import SecurityCheckIcon from "@hugeicons/core-free-icons/SecurityCheckIcon";
 import Building03Icon from "@hugeicons/core-free-icons/Building03Icon";
 import BulbIcon from "@hugeicons/core-free-icons/BulbIcon";
 import Camera01Icon from "@hugeicons/core-free-icons/Camera01Icon";
@@ -109,10 +112,7 @@ import SidebarRightIcon from "@hugeicons/core-free-icons/SidebarRightIcon";
 import SlidersHorizontalIcon from "@hugeicons/core-free-icons/SlidersHorizontalIcon";
 import SmartphoneIcon from "@hugeicons/core-free-icons/SmartphoneIcon";
 import SourceCodeIcon from "@hugeicons/core-free-icons/SourceCodeIcon";
-import SparkleIcon from "@hugeicons/core-free-icons/SparkleIcon";
-import SparklesIcon from "@hugeicons/core-free-icons/SparklesIcon";
 import SquareIcon from "@hugeicons/core-free-icons/SquareIcon";
-import StarIcon from "@hugeicons/core-free-icons/StarIcon";
 import StopIcon from "@hugeicons/core-free-icons/StopIcon";
 import Target02Icon from "@hugeicons/core-free-icons/Target02Icon";
 import TextItalicIcon from "@hugeicons/core-free-icons/TextItalicIcon";
@@ -132,6 +132,9 @@ import WifiOff01Icon from "@hugeicons/core-free-icons/WifiOff01Icon";
 // HugeiconsIcon in `Icon`, ui/primitives.tsx). Add both for a new icon. Import
 // each Hugeicons glyph by its own path, never from the package index: Metro
 // doesn't tree-shake, and the index pulls in all ~6,000 icons.
+//
+// No sparkle, star or "magic" glyphs (owner rule, 2026-12): every icon names
+// what it stands for. `tests/banned-icons.test.mjs` enforces it.
 //
 // Hugeicons' free set is outline only. A `.fill` symbol with a closed shape
 // fills it on Android (`ANDROID_FILLED`); the rest share the outline glyph.
@@ -218,8 +221,6 @@ export const androidIcons = {
   "sidebar.left": SidebarLeftIcon,
   "sidebar.right": SidebarRightIcon,
   "slider.horizontal.3": SlidersHorizontalIcon,
-  sparkle: SparkleIcon,
-  sparkles: SparklesIcon,
   square: SquareIcon,
   "square.and.arrow.up": Share03Icon,
   "square.and.pencil": NoteEditIcon,
@@ -261,8 +262,10 @@ export const androidIcons = {
   leaf: Leaf01Icon,
   "cup.and.saucer": Coffee01Icon,
   heart: FavouriteIcon,
-  star: StarIcon,
   bolt: FlashIcon,
+  bell: Notification01Icon,
+  tray: InboxIcon,
+  "checkmark.shield": SecurityCheckIcon,
   "bolt.fill": FlashIcon,
   "arrow.counterclockwise": RotateLeft01Icon,
   shield: Shield01Icon,
