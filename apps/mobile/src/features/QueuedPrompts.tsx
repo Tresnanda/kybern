@@ -1,7 +1,8 @@
 // Follow-ups queued behind a running turn, listed above the composer: tap one to read it
 // whole, edit its words, or remove it. They send in order when the current turn ends.
 import { useState } from "react";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
+import { EdgeScroll } from "../ui/glass";
 import { promptText, replacePromptText } from "../../../../packages/kybern-client/src/prompts";
 import type { QueuedMessage } from "../state/protocol";
 import { orchestrationLabel } from "../state/orchestration";
@@ -18,9 +19,10 @@ export function QueuedPrompts({ items, inline = true }: { items: QueuedMessage[]
   if (!inline) return <View>{list}</View>;
   return (
     <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", paddingHorizontal: 20 }}>
-      <ScrollView style={{ maxHeight: 200 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 8 }}>
+      {/* Several queued follow-ups scroll; their ends dissolve (a mask, so it works on the glass card). */}
+      <EdgeScroll mask style={{ maxHeight: 200 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 8 }}>
         {list}
-      </ScrollView>
+      </EdgeScroll>
     </View>
   );
 }

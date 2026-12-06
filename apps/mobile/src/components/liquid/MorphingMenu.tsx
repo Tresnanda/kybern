@@ -2,12 +2,12 @@
 // a roundness envelope, and content painted separately from the silhouette.
 // https://github.com/Jakubantalik/Libraries.dev/tree/main/packages/liquid-gooey
 import MaskedView from "@react-native-masked-view/masked-view";
+import { EdgeScroll } from "../../ui/glass/EdgeScroll";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Modal,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   View,
   useWindowDimensions,
@@ -495,15 +495,20 @@ export function MorphingMenu({
           contentStyle,
         ]}
       >
-        <ScrollView
+        {/* A menu taller than the screen scrolls; its ends dissolve instead of
+            being cut by the surface's edge (a mask on glass, a fade on the
+            opaque Android surface). */}
+        <EdgeScroll
           keyboardShouldPersistTaps="handled"
           bounces={false}
+          mask={Platform.OS === "ios"}
+          tone="surface"
           style={{ maxHeight }}
           onContentSizeChange={(_, h) => setContentHeight(h)}
           contentContainerStyle={{ padding: 6 }}
         >
           {children}
-        </ScrollView>
+        </EdgeScroll>
       </Animated.View>
     </>
   );
