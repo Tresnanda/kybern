@@ -30,7 +30,7 @@ import {
   Field,
 } from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
-import { GlassPill } from "../ui/glass";
+import { GlassPill, useGlass } from "../ui/glass";
 import { useLayout } from "../state/layout";
 import { useTheme } from "../ui/theme";
 import type { ThreadState } from "../state/transcript";
@@ -90,6 +90,7 @@ export function ComposerControls({
   const draft = useDraft();
   const usage = useThreadValue(thread?.id ?? "", selectUsage);
   const { colors } = useTheme();
+  const glass = useGlass();
   const kind = thread?.provider.kind ?? draft.provider;
   const providers = useComposerProviders(thread);
   const provider = providers.find((p) => p.kind === kind);
@@ -111,7 +112,10 @@ export function ComposerControls({
     : "";
   const traits = triggerTraits(selectedModel, model);
   const traitLabel = [traits.fast ? "Fast" : null, ...traits.labels].filter(Boolean).join(" · ");
-  const compactModel = modelLabel.replace(/^GPT[- ]?/i, "");
+  // The provider's mark sits beside the name, so the pill drops the brand word
+  // ("Claude Haiku 5.5" → "Haiku 5.5", "GPT-5.5" → "5.5") and the name and
+  // effort fit while a turn runs and Stop takes room.
+  const compactModel = modelLabel.replace(/^(?:claude|gpt|gemini)(?:[- ](?=\S)|(?=\d))/i, "") || modelLabel;
   const permissionLabel =
     permissionChoices(kind, thread?.provider_session_id).find((item) => item.value === mode)?.label ?? mode;
   function openOptions(section: "model" | "permissions" | "usage") {
@@ -174,7 +178,7 @@ export function ComposerControls({
               cx={10}
               cy={10}
               r={7.5}
-              stroke={colors.line}
+              stroke={glass.tokens.track}
               strokeWidth={2.5}
               fill="none"
             />

@@ -41,12 +41,50 @@ export function sendEndpointOffset(
   destinationY: number,
 ) {
   "worklet";
+  return sendEndpointShift(
+    progress,
+    Math.abs(keyboardAtSend) - Math.abs(keyboardNow),
+    destinationX,
+    destinationY,
+  );
+}
+
+/**
+ * The same, with the source's own measured displacement since the send (the
+ * composer card moving with its dock) instead of one derived from the keyboard:
+ * a dock that rides the keyboard less a home-indicator gap moves by less than
+ * the keyboard does.
+ */
+export function sendEndpointShift(
+  progress: number,
+  sourceY: number,
+  destinationX: number,
+  destinationY: number,
+) {
+  "worklet";
   const travel = sendTravel(progress);
-  const sourceY = Math.abs(keyboardAtSend) - Math.abs(keyboardNow);
   // Move both ends of the curve with their layout. A fixed screen source and
   // descending destination bend an otherwise right-first curve the wrong way.
   return {
     x: destinationX * travel.x,
     y: sourceY * (1 - travel.y) + destinationY * travel.y,
   };
+}
+
+/**
+ * Where the first message of a transcript sits: the thread list's padding.
+ * Home lays out its outgoing bubble with the same insets, so the flight lands
+ * on the rect the thread screen then draws and the switch has no step.
+ */
+export const TRANSCRIPT_INSET = { horizontal: 24, top: 16 } as const;
+
+/**
+ * The bubble surface condensing around the flying text: visible from the first
+ * frame (never a blank frame between the text and its bubble), opaque early,
+ * and growing from a tight hug to the bubble's own padding.
+ */
+export function sendSurfaceOpacity(progress: number) {
+  "worklet";
+  const p = Math.max(0, Math.min(1, progress));
+  return p >= 0.2 ? 1 : 0.55 + (0.45 * p) / 0.2;
 }

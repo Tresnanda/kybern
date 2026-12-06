@@ -4,7 +4,7 @@ import { canSteer } from "../../../../packages/kybern-client/src/steering";
 import { isChildThread, isSubagentThread, subagentThreadPhase } from "../../../../packages/kybern-client/src/subagents";
 import { ChatFileContext } from "../../src/state/chatFileContext";
 import { QueuedPrompts } from "../../src/features/QueuedPrompts";
-import { FloatingHeader, GlassCircleButton, GlassPill, ProgressiveEdge } from "../../src/ui/glass";
+import { FloatingHeader, GlassCircleButton, GlassPill, HEADER_ROW, ProgressiveEdge } from "../../src/ui/glass";
 import { ProviderMark } from "../../src/ui/ProviderMark";
 import { randomUUID } from "expo-crypto";
 import {
@@ -76,6 +76,7 @@ import {
 import { useTheme } from "../../src/ui/theme";
 import { Working } from "../../src/ui/Working";
 import { useSendTransition } from "../../src/components/liquid/SendTransition";
+import { TRANSCRIPT_INSET } from "../../src/components/liquid/sendGeometry";
 import { createOutgoingProjection, type OutgoingSend } from "../../src/state/sendTransition";
 
 const followOptions = { animated: false };
@@ -247,7 +248,9 @@ export default function ThreadScreen() {
   const keyboardSettle = useKeyboardSettle();
   const [footerHeight, setFooterHeight] = useState(230);
   const [composerHeight, setComposerHeight] = useState(150);
-  const [headerHeight, setHeaderHeight] = useState(insets.top + 64);
+  // The floating header's own first guess (Home uses the same), so a thread opened
+  // from a send lays out its first message where the flight landed it.
+  const [headerHeight, setHeaderHeight] = useState(insets.top + HEADER_ROW);
   const [error, setError] = useState<ProblemModel | "">("");
   const [away, setAway] = useState(false);
   const [focused, setFocused] = useState(true);
@@ -466,9 +469,9 @@ export default function ThreadScreen() {
   // hand the list new style objects and reset its scroll offset.
   const listContentStyle = useMemo(
     () => ({
-      paddingHorizontal: 24,
+      paddingHorizontal: TRANSCRIPT_INSET.horizontal,
       paddingBottom: footerHeight + 16,
-      paddingTop: headerHeight + 16,
+      paddingTop: headerHeight + TRANSCRIPT_INSET.top,
       width: "100%" as const,
       maxWidth: 760,
       alignSelf: "center" as const,

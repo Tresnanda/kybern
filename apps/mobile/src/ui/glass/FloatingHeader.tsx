@@ -9,8 +9,10 @@
 //
 // The header measures itself and reports its height (`onHeight`, and the
 // ChromeProvider when there is one), so the list insets its content by the
-// real height. The centre slot takes the room between the sides and centres
-// its content there; a pill in it truncates instead of overlapping a button.
+// real height. The centre slot is centred on the header itself (the content
+// column on iPad), not on the room left between uneven sides: it is inset
+// equally from both edges by the wider side plus CENTER_GAP, so a long title
+// pill hugs, truncates and keeps breathing room from the circles.
 // iPad windows keep clear of the window controls.
 import { useState, type PropsWithChildren, type ReactNode } from "react";
 import { View } from "react-native";
@@ -23,6 +25,10 @@ import { ProgressiveEdge } from "./ProgressiveEdge";
 export const HEADER_EDGE_SPILL = 24;
 /** The header row: 44 pt controls with 4 pt above and below. */
 export const HEADER_ROW = 52;
+/** Room between the centre slot and the nearest side control. */
+const CENTER_GAP = 16;
+/** Side padding of the header row. */
+const SIDE = 16;
 
 export function FloatingHeader({
   left,
@@ -48,6 +54,12 @@ export function FloatingHeader({
   const windowControls = useWindowControlsInset();
   const publish = useChromePublish();
   const [height, setHeight] = useState(insets.top + HEADER_ROW);
+  // Measured side widths; a first guess of one 44 pt circle until they report.
+  const [leftWidth, setLeftWidth] = useState(44);
+  const [rightWidth, setRightWidth] = useState(44);
+  const leading = (avoidWindowControls ? windowControls : 0) + SIDE + (left ? leftWidth : 0);
+  const trailing = SIDE + (right ? rightWidth : 0);
+  const centerInset = Math.max(leading, trailing) + CENTER_GAP;
   return (
     <>
       {edge && (
@@ -82,15 +94,39 @@ export function FloatingHeader({
             alignItems: "center",
             minHeight: HEADER_ROW - 4,
             paddingBottom: 4,
-            paddingHorizontal: 16,
+            paddingHorizontal: SIDE,
             gap: 8,
           }}
         >
-          {left}
-          <View pointerEvents="box-none" style={{ flex: 1, minWidth: 0, alignItems: "center" }}>
-            {center}
-          </View>
-          {right}
+          {left ? (
+            <View pointerEvents="box-none" onLayout={(e) => setLeftWidth(Math.round(e.nativeEvent.layout.width))}>
+              {left}
+            </View>
+          ) : null}
+          <View pointerEvents="none" style={{ flex: 1 }} />
+          {right ? (
+            <View pointerEvents="box-none" onLayout={(e) => setRightWidth(Math.round(e.nativeEvent.layout.width))}>
+              {right}
+            </View>
+          ) : null}
+          {center ? (
+            <View
+              pointerEvents="box-none"
+              style={{
+                position: "absolute",
+                top: 0,
+                bottom: 4,
+                // The row starts after the window-controls padding; measure from the header's edges.
+                start: -(avoidWindowControls ? windowControls : 0),
+                end: 0,
+                paddingHorizontal: centerInset,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              {center}
+            </View>
+          ) : null}
         </View>
         {children}
       </View>

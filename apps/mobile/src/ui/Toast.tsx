@@ -2,14 +2,17 @@
 // ("Note deleted · Undo", "ADE-14 started · Open"): a floating glass capsule
 // (`ui/glass` GlassSurface: Liquid Glass on iOS 26, blur on older iOS, an
 // opaque surface on Android and with Reduce Transparency) with ink text and the
-// action as a well pill. It fades in and out; it is shown too often for travel.
+// action as a well pill. It rises a few points from the bottom edge as it
+// arrives and sinks back as it leaves (`glassEntering`): Liquid Glass does not
+// draw near opacity 0, so a plain fade left the capsule invisible.
 // Use `showToast()` from anywhere; screens with their own toast state render
 // `<Toast>` directly. The capsule's layout lives in `toastSurface`.
 import { useEffect, useSyncExternalStore } from "react";
 import { View, type ViewStyle } from "react-native";
-import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
+import Animated, { useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GlassSurface } from "./glass/GlassSurface";
+import { glassEntering, glassExiting } from "./glass/motion";
 import { useGlass } from "./glass/useGlass";
 import { Icon, T, Tap, type IconName } from "./primitives";
 import { useTheme } from "./theme";
@@ -45,11 +48,12 @@ export function Toast({
   const { colors } = useTheme();
   const glass = useGlass();
   const insets = useSafeAreaInsets();
+  const reduced = useReducedMotion();
   return (
     <Animated.View
       pointerEvents="box-none"
-      entering={FadeIn.duration(160)}
-      exiting={FadeOut.duration(120)}
+      entering={glassEntering({ from: "below", reduced })}
+      exiting={glassExiting({ from: "below", reduced })}
       style={{
         position: "absolute",
         start: 16,

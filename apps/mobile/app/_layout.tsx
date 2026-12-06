@@ -1,9 +1,9 @@
-import { Stack } from "expo-router";
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationTheme } from "expo-router";
 import { NavigationBar } from "expo-navigation-bar";
 import * as SystemUI from "expo-system-ui";
 import { Platform, useWindowDimensions, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import {
   Gesture,
   GestureDetector,
@@ -202,10 +202,28 @@ function Navigation() {
   useEffect(() => {
     void SystemUI.setBackgroundColorAsync(colors.background);
   }, [colors.background]);
+  // The native stack sets each header's interface style from the navigation
+  // theme's `dark`, not the app's: without this, iOS 26 drew the bar items'
+  // glass (back, "…", Done) light in dark mode.
+  const navigationTheme = useMemo(() => {
+    const base = dark ? DarkTheme : DefaultTheme;
+    return {
+      ...base,
+      colors: {
+        ...base.colors,
+        primary: colors.ink,
+        background: colors.background,
+        card: colors.background,
+        text: colors.ink,
+        border: colors.line,
+      },
+    };
+  }, [dark, colors]);
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <StatusBar style={dark ? "light" : "dark"} />
       <NavigationBar style={dark ? "light" : "dark"} />
+      <NavigationTheme value={navigationTheme}>
       <Shell>
       <Stack
         screenLayout={
@@ -235,10 +253,12 @@ function Navigation() {
           options={({ route }) => ({
             title: "",
             headerShown: false,
-            // The composer-to-message flight already supplies this transition.
+            // The composer-to-message flight already supplies this transition:
+            // the bubble lands where the thread draws it, so a short cross-fade
+            // swaps only the chrome around it instead of a hard cut.
             ...((route.params as { created?: string } | undefined)?.created ===
             "1"
-              ? { animation: "none" as const }
+              ? { animation: "fade" as const, animationDuration: 180 }
               : {}),
           })}
         />
@@ -363,6 +383,7 @@ function Navigation() {
         <Stack.Screen name="dev-sheet" options={{ title: "Sheet", ...sheet }} />
       </Stack>
       </Shell>
+      </NavigationTheme>
       <PreviewRequests />
       <ToastHost />
       <DialogHost />

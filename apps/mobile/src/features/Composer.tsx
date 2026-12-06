@@ -80,6 +80,7 @@ import Animated, {
 } from "react-native-reanimated";
 import {
   measureSendView,
+  type SendAnchor,
   useSendTransition,
 } from "../components/liquid/SendTransition";
 import {
@@ -117,6 +118,16 @@ const KEYBOARD_GAP = 8;
 /** The space under the floating composer card at rest. Its height never animates, so a measured footer stays still. */
 export function ComposerBottomSpace() {
   return <View style={{ height: useComposerBottomGap() }} />;
+}
+
+/**
+ * For a screen whose whole column rides the keyboard (Home's
+ * KeyboardAvoidingView): the offset that ends the composer card 8 pt above the
+ * keyboard instead of a home indicator's height above it. One mechanism, so the
+ * content above the dock shrinks by exactly what the dock moves.
+ */
+export function useComposerKeyboardOffset() {
+  return -Math.max(0, useComposerBottomGap() - KEYBOARD_GAP);
 }
 
 /**
@@ -173,12 +184,20 @@ export const Composer = memo(function Composer({
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const reduced = useReducedMotion();
   const sendTransition = useSendTransition();
-  const inputBounds = useRef<View>(null);
+  const inputBounds = useAnimatedRef<View>();
   const attachmentViews = useRef(new Map<string, View>());
   const attachmentUris = useRef(new Map<string, string>());
   const inputContentHeight = useRef(22);
   const sendLock = useRef(false);
   const [departed, setDeparted] = useState(false);
+  // The send this composer launched, while its flight is in the air: the card
+  // keeps the height it had (so the rows above don't drop onto the lifting
+  // text) and shows no placeholder under it.
+  const [launched, setLaunched] = useState<{ id: number; height: number } | null>(null);
+  const flying = !!launched && sendTransition.flight?.id === launched.id;
+  useEffect(() => {
+    if (launched && sendTransition.flight?.id !== launched.id) setLaunched(null);
+  }, [launched, sendTransition.flight?.id]);
   const modeButton = useRef<View>(null);
   const [modeOrigin, setModeOrigin] = useState<SendRect | null>(null);
   const [modeOpen, setModeOpen] = useState(false);
@@ -413,9 +432,11 @@ export const Composer = memo(function Composer({
     let outgoingId: number | undefined;
     try {
       const sources: Record<string, SendSource> = {};
+      let anchor: SendAnchor | undefined;
       if (!reduced && !structured) {
         await Promise.all([
           measureSendView(inputBounds.current).then((rect) => {
+            if (rect) anchor = { ref: inputBounds, rect };
             if (rect && sentText.trim())
               sources.text = {
                 rect: {
@@ -452,7 +473,9 @@ export const Composer = memo(function Composer({
           thread?.last_seq ?? 0,
           visualMessage,
           sources,
+          anchor,
         );
+        if (anchor) setLaunched({ id: outgoingId, height: anchor.rect.height });
         // Snapshot first, then clear. The overlay owns the outgoing content
         // while the destination mounts and the keyboard begins closing.
         setDeparted(true);
@@ -1047,14 +1070,14 @@ export const Composer = memo(function Composer({
         <View
           ref={inputBounds}
           collapsable={false}
-          style={{ overflow: "hidden" }}
+          style={{ overflow: "hidden", minHeight: flying ? launched!.height : undefined }}
         >
           <TextInput
             underlineColorAndroid="transparent"
             ref={input}
             accessibilityLabel={running ? "Follow-up message" : "Message"}
             placeholder={
-              departed && sendTransition.flight
+              flying || (departed && sendTransition.flight)
                 ? ""
                 : (placeholderOverride ??
                   (steering

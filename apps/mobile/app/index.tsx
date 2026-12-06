@@ -12,7 +12,7 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Composer, ComposerBottomSpace, useKeyboardSettle } from "../src/features/Composer";
+import { Composer, ComposerBottomSpace, useComposerKeyboardOffset } from "../src/features/Composer";
 import { MachineTitle } from "../src/features/MachineFilter";
 import { MachineChip } from "../src/features/MachineChip";
 import { MachineGlyph } from "../src/features/MachineGlyph";
@@ -36,9 +36,10 @@ import { useLayout } from "../src/state/layout";
 import { MenuButton } from "../src/ui/ActionMenu";
 import { Brand } from "../src/ui/Brand";
 import { Button, Icon, T, Tap, styles, type IconName } from "../src/ui/primitives";
-import { FloatingHeader, GlassButtonGroup, GlassCircleButton, HEADER_ROW } from "../src/ui/glass";
+import { FloatingHeader, GlassButtonGroup, GlassCircleButton, HEADER_ROW, ProgressiveEdge } from "../src/ui/glass";
 import { useTheme } from "../src/ui/theme";
 import { useSendTransition } from "../src/components/liquid/SendTransition";
+import { TRANSCRIPT_INSET } from "../src/components/liquid/sendGeometry";
 import { DRAFT_SEND_THREAD, outgoingBlock } from "../src/state/sendTransition";
 import { UserMessageBubble } from "../src/features/UserMessageBubble";
 
@@ -141,6 +142,9 @@ function ChoiceRow({ icon, label, value, onPress }: { icon: IconName; label: str
   );
 }
 
+/** Where Home's scroll area dissolves into the dock. */
+const BOTTOM_EDGE = 24;
+
 export default function Home() {
   const app = useApp();
   const lists = useLists();
@@ -153,7 +157,7 @@ export default function Home() {
   const onScroll = useAnimatedScrollHandler((event) => {
     scrollY.set(event.contentOffset.y);
   });
-  const keyboardSettle = useKeyboardSettle();
+  const keyboardOffset = useComposerKeyboardOffset();
   const sendMotion = useSendTransition();
   const [focused, setFocused] = useState(true);
   useFocusEffect(
@@ -208,6 +212,9 @@ export default function Home() {
   useEffect(() => {
     if (focused) prefetchThreads(recent);
   }, [recent, focused]);
+  // With threads to pick up, the greeting tightens so the first of them shows
+  // above the dock at rest on a standard iPhone instead of only its heading.
+  const pickUp = reachable && recent.length > 0;
   const active = lists.threads.filter((t) =>
     threadHasActivity(t, lists.activity),
   ).length;
@@ -308,8 +315,13 @@ export default function Home() {
   return (
     <KeyboardAvoidingView
       behavior="padding"
+      // The only keyboard mechanism here: the column shrinks by the keyboard
+      // less the home-indicator gap, so the dock sits 8 pt above the keyboard
+      // and the content above it ends flush on the dock.
+      keyboardVerticalOffset={keyboardOffset}
       style={{ flex: 1, backgroundColor: colors.background }}
     >
+      <View style={{ flex: 1 }}>
       <Animated.ScrollView
         onScroll={onScroll}
         scrollEventThrottle={16}
@@ -318,8 +330,11 @@ export default function Home() {
         scrollIndicatorInsets={{ top: headerHeight }}
         contentContainerStyle={{
           flexGrow: 1,
-          paddingHorizontal: 28,
-          paddingTop: headerHeight + 24,
+          // The outgoing bubble sits where the thread's transcript puts its
+          // first message, so the flight lands on the rect the thread screen
+          // then draws, with no step at the switch.
+          paddingHorizontal: outgoing ? TRANSCRIPT_INSET.horizontal : 28,
+          paddingTop: headerHeight + (outgoing ? TRANSCRIPT_INSET.top : 24),
           paddingBottom: 20,
           width: "100%",
           maxWidth: 760,
@@ -334,13 +349,13 @@ export default function Home() {
         ) : (
           <Animated.View
             entering={FadeIn.duration(280).reduceMotion(ReduceMotion.System)}
-            style={{ flex: 1, justifyContent: "center", paddingBottom: 16 }}
+            style={{ flex: 1, justifyContent: "center", paddingBottom: pickUp ? 4 : 16 }}
           >
-            <View style={{ marginBottom: 24 }}>
-              <Brand size={52} />
+            <View style={{ marginBottom: pickUp ? 16 : 24 }}>
+              <Brand size={pickUp ? 44 : 52} />
             </View>
             <T variant="display">What are we{`\n`}building?</T>
-            <T tone="secondary" style={{ marginTop: 18, maxWidth: 300 }}>
+            <T tone="secondary" style={{ marginTop: pickUp ? 12 : 18, maxWidth: 300 }}>
               {reachable
                 ? "Choose a project and start a conversation."
                 : app.activeId
@@ -362,7 +377,7 @@ export default function Home() {
                 </Button>
               </View>
             ) : (
-              <View style={{ marginTop: 28, alignItems: "flex-start", gap: 2 }}>
+              <View style={{ marginTop: pickUp ? 18 : 28, alignItems: "flex-start", gap: 2 }}>
                 {(
                   [
                     {
@@ -401,7 +416,7 @@ export default function Home() {
             )}
           </Animated.View>
         )}
-        {!outgoing && reachable && recent.length > 0 && (
+        {!outgoing && pickUp && (
           <View style={{ paddingTop: 8, gap: 4 }}>
             <View style={styles.spread}>
               <T variant="caption" tone="muted">
@@ -455,10 +470,14 @@ export default function Home() {
           </View>
         )}
       </Animated.ScrollView>
+      {/* Content dissolves into the dock instead of being cut where the
+          scroll area ends (most visible with the keyboard up). */}
+      <ProgressiveEdge edge="bottom" height={BOTTOM_EDGE} />
+      </View>
       <HomeHeader scrollY={scrollY} onHeight={setHeaderHeight} />
       {/* The dock: where the new thread runs, as quiet rows directly above the
-          composer, settling onto the keyboard with it. */}
-      <Animated.View style={keyboardSettle}>
+          composer, riding the keyboard with the whole column. */}
+      <View>
       <View
         style={{
           width: "100%",
@@ -516,7 +535,7 @@ export default function Home() {
         prompt={prompt}
         onPromptConsumed={() => setPrompt("")}
       />
-      </Animated.View>
+      </View>
       <ComposerBottomSpace />
     </KeyboardAvoidingView>
   );

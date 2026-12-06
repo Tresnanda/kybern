@@ -2,7 +2,9 @@ import { attentionItems } from "../../../../packages/kybern-client/src/threadAtt
 import { BlurView } from "expo-blur";
 import { router, useGlobalSearchParams } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
-import { Platform, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import MaskedView from "@react-native-masked-view/masked-view";
+import { LinearGradient } from "expo-linear-gradient";
+import { I18nManager, Platform, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Brand } from "../ui/Brand";
 import { useLayout } from "../state/layout";
@@ -27,7 +29,8 @@ import {
 import { MenuButton } from "../ui/ActionMenu";
 import { useReduceTransparency, useWindowControlsInset } from "../ui/ChromeBar";
 import type { MenuItem } from "../ui/menuModel";
-import { Empty, Icon, IconButton, Row, styles, T, Tap } from "../ui/primitives";
+import { Empty, Icon, Row, styles, T, Tap } from "../ui/primitives";
+import { GlassButtonGroup } from "../ui/glass";
 import { haptics } from "../ui/haptics";
 import { type, useTheme } from "../ui/theme";
 import { useTasks } from "../state/tasks";
@@ -93,6 +96,9 @@ function SidebarTitle() {
  * What the sidebar sits on: the system chrome material on iOS (opaque with Reduce Transparency), the plain page
  * elsewhere. Its own layer, so a later glass treatment changes this and nothing in the rows.
  */
+/** Where the chip row's trailing fade starts (fraction of its width). */
+const CHIP_FADE_FROM = 0.88;
+
 function SidebarMaterial() {
   const { colors } = useTheme();
   const reduced = useReduceTransparency();
@@ -118,10 +124,12 @@ function SidebarHeader() {
       }}
     >
       <SidebarTitle />
-      <View style={styles.line}>
-        <IconButton name="square.and.pencil" label="Start a thread" onPress={() => router.navigate("/")} />
-        <IconButton name="sidebar.left" label="Hide sidebar" onPress={toggleSidebar} />
-      </View>
+      <GlassButtonGroup
+        items={[
+          { name: "square.and.pencil", label: "Start a thread", onPress: () => router.navigate("/") },
+          { name: "sidebar.left", label: "Hide sidebar", onPress: toggleSidebar },
+        ]}
+      />
     </View>
   );
 }
@@ -317,14 +325,27 @@ export function Sidebar() {
             </Tap>
           ) : null}
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 14 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginBottom: 14 }}>
+        {/* The chips dissolve before the "…" menu instead of being cut under it. */}
+        <MaskedView
+          style={{ flex: 1 }}
+          maskElement={
+            <LinearGradient
+              colors={["#000", "#000", "#0000"]}
+              locations={[0, CHIP_FADE_FROM, 1]}
+              start={{ x: I18nManager.isRTL ? 1 : 0, y: 0 }}
+              end={{ x: I18nManager.isRTL ? 0 : 1, y: 0 }}
+              style={StyleSheet.absoluteFill}
+            />
+          }
+        >
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           accessibilityRole="tablist"
           accessibilityLabel="Show threads"
           style={{ flex: 1 }}
-          contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+          contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: 6, paddingEnd: 20 }}
         >
           {chips.map((chip) => (
             <Tap
@@ -347,6 +368,7 @@ export function Sidebar() {
             </Tap>
           ))}
         </ScrollView>
+        </MaskedView>
           <MenuButton items={menu} title="Threads" label="More thread filters" />
         </View>
         {agentName && !filter.archived ? (

@@ -5,10 +5,12 @@
 //   FloatingHeader                          left / centre / right over content
 //   ProgressiveEdge                         blur + fade where content meets chrome
 //   useGlass                                mode (liquid, blur, solid), edge, tokens
+//   glassEntering / glassExiting            layout animations that keep glass drawing
 export { GlassSurface, GlassGroup, GlassFill, type GlassLift } from "./GlassSurface";
 export { GlassCircleButton, GlassButtonGroup, type GlassCircleVariant } from "./GlassCircleButton";
 export { GlassPill, DonePill } from "./GlassPill";
 export { FloatingHeader, HEADER_EDGE_SPILL, HEADER_ROW } from "./FloatingHeader";
 export { ProgressiveEdge } from "./ProgressiveEdge";
 export { useGlass, useReduceTransparency, useIncreaseContrast, type Glass } from "./useGlass";
-export { resolveGlassMode, glassNeedsEdge, glassTokens, type GlassMode } from "./mode";
+export { resolveGlassMode, glassNeedsEdge, glassTokens, GLASS_ENTER_FROM, GLASS_EXIT_TO, type GlassMode } from "./mode";
+export { glassEntering, glassExiting, type GlassAnchor } from "./motion";
