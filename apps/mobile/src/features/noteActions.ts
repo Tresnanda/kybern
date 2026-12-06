@@ -2,7 +2,6 @@ import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { Share } from "react-native";
 import { Alert, confirm } from "../ui/Alert";
-import type { MenuItem } from "../ui/menuModel";
 import { showToast } from "../ui/Toast";
 import { deleteNote, pinNote, purgeNote, restoreNote } from "../state/notes";
 import { noteMarkdown, noteTitle } from "../state/notesModel";
@@ -29,25 +28,23 @@ export function moveNoteTo(note: NoteSummary) {
 }
 
 /**
- * The actions behind a note's long-press and its "…" button. `markdown` gives
- * the live text of an open note; the list fetches the saved body instead.
+ * The menu behind a note's long-press and its "…" button. `markdown` gives the
+ * live text of an open note; the list fetches the saved body instead.
  */
-export function noteMenuItems(
+export function noteMenu(
   note: NoteSummary,
   options: { markdown?: () => string; afterDelete?: () => void } = {},
-): MenuItem[] {
+) {
   const title = noteTitle(note);
-  if (note.deleted_at)
-    return [
+  if (note.deleted_at) {
+    Alert.alert(title, undefined, [
       {
-        title: "Restore",
-        icon: "arrow.uturn.backward",
+        text: "Restore",
         onPress: () => attempt(() => restoreNote(note.id)),
       },
       {
-        title: "Delete forever",
-        icon: "trash",
-        destructive: true,
+        text: "Delete forever",
+        style: "destructive",
         onPress: () =>
           confirm({
             title: `Delete “${title}” forever?`,
@@ -56,19 +53,20 @@ export function noteMenuItems(
             onConfirm: () => attempt(() => purgeNote(note.id), options.afterDelete),
           }),
       },
-    ];
-  return [
+      { text: "Cancel", style: "cancel" },
+    ]);
+    return;
+  }
+  Alert.alert(title, undefined, [
     {
-      title: note.pinned ? "Unpin" : "Pin",
-      icon: note.pinned ? "pin.fill" : "pin",
+      text: note.pinned ? "Unpin" : "Pin",
       onPress: () => attempt(() => pinNote(note.id, !note.pinned)),
     },
     ...(note.scope === "thread"
       ? []
-      : [{ title: "Move to…", icon: "folder" as const, onPress: () => moveNoteTo(note) }]),
+      : [{ text: "Move to…", onPress: () => moveNoteTo(note) }]),
     {
-      title: "Copy as Markdown",
-      icon: "doc.on.doc",
+      text: "Copy as Markdown",
       onPress: () =>
         attempt(async () => {
           await Clipboard.setStringAsync(await markdownOf(note, options.markdown));
@@ -76,8 +74,7 @@ export function noteMenuItems(
         }),
     },
     {
-      title: "Share…",
-      icon: "square.and.arrow.up",
+      text: "Share…",
       onPress: () =>
         attempt(async () => {
           await Share.share({
@@ -87,10 +84,10 @@ export function noteMenuItems(
         }),
     },
     {
-      title: "Delete",
-      icon: "trash",
-      destructive: true,
+      text: "Delete",
+      style: "destructive" as const,
       onPress: () => attempt(() => deleteNote(note.id), options.afterDelete),
     },
-  ];
+    { text: "Cancel", style: "cancel" as const },
+  ]);
 }
