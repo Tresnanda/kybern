@@ -11,7 +11,7 @@ import { View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { SELECT } from "../components/liquid/motion";
 import { haptics } from "./haptics";
-import { T, Tap } from "./primitives";
+import { Icon, T, Tap, type IconName } from "./primitives";
 import { radius, useTheme } from "./theme";
 
 const PAD = 3;
@@ -25,7 +25,8 @@ export function Segmented<V extends string>({
   label,
   compact = false,
 }: {
-  options: readonly { value: V; label: string; disabled?: boolean }[];
+  /** `icon`: a 15 pt glyph before the label; `spoken`: the segment's name when the label is terse ("Agents, 18"). */
+  options: readonly { value: V; label: string; disabled?: boolean; icon?: IconName; spoken?: string }[];
   value: V;
   onChange: (value: V) => void;
   disabled?: boolean;
@@ -87,7 +88,7 @@ export function Segmented<V extends string>({
         return (
           <Tap
             key={option.value}
-            label={option.label}
+            label={option.spoken ?? option.label}
             selected={selected}
             disabled={disabled || option.disabled}
             feedback="none"
@@ -102,16 +103,19 @@ export function Segmented<V extends string>({
               minHeight: height,
               height,
               paddingHorizontal: 6,
+              flexDirection: option.icon ? "row" : undefined,
+              gap: option.icon ? 6 : undefined,
               alignItems: "center",
               justifyContent: "center",
               borderRadius: radius.full,
             }}
           >
+            {option.icon ? <Icon name={option.icon} size={15} color={selected ? colors.ink : colors.secondary} /> : null}
             <T
               variant="caption"
               tone={selected ? "ink" : "secondary"}
               numberOfLines={1}
-              style={selected ? { fontWeight: "600" } : { fontWeight: "500" }}
+              style={[{ fontVariant: ["tabular-nums"] }, selected ? { fontWeight: "600" } : { fontWeight: "500" }]}
             >
               {option.label}
             </T>
