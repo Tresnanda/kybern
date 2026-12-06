@@ -337,11 +337,14 @@ and the bar, never a fixed or percentage height.
   (12 pt) just below the header. `FloatingHeader` pages (every `PageChrome`
   page, the thread, Home): solid over the status bar, an ease-out ramp through
   the pills, clear `HEADER_EDGE_SPILL` (32 pt) below them.
-- The thread's dock: the edge is solid from the screen edge to just under the
-  Files · Terminal · Agents capsule and ramps to clear 16 pt above it (no blur),
-  riding the keyboard, so no transcript line peeks between capsule and composer.
-  The card ends 8 pt above the home indicator (`useComposerBottomGap`) and 8 pt
-  above the keyboard.
+- The thread's dock: the edge sits **behind the composer card**, solid from the
+  screen edge to the card's bottom and clear by the card's vertical middle
+  (progressive blur under the ramp on iOS, the fade alone on Android), riding
+  the keyboard. It never reaches the Files · Terminal · Agents capsule: the
+  capsule and every strip above the card (back to main, a child's status,
+  queued follow-ups, a move notice) float on their own surface (a `lg` glass
+  card for the strips), with no band behind them. The card ends 8 pt above the
+  home indicator (`useComposerBottomGap`) and 8 pt above the keyboard.
 - No hairline, no tinted slab. Anything stacked on a bar (chips, capsules) sits
   on that material without a box of its own. Solid footers over scrolling
   content are ChromeBars too (the pull request “Send to agent” bar). Interactive chrome always sits on the bar; when a bar grows, shift the list
@@ -365,9 +368,15 @@ fans them out oldest first (staggered, `SIZE` spring); Show less folds them.
 Delivering lifts a bubble away on `MASS`; dismissing sinks and fades while the
 rest close the gap. Reduce Motion: fades.
 
-The Agents capsule carries the only count (`WaitingBadge`: accent fill,
-`onAccent` tabular number, 19 pt with a background ring, top-trailing); its label
-never repeats it (“24 agents”, or “Waiting” when it has nothing else to say).
+The Agents button on the capsule is the thread's one entry to what it started
+(`agentsPillModel.ts`): the plain agents glyph until something is delegated,
+then the agents' harness logos overlapped like the desktop's badge (20 pt
+plates, 40 % overlap, ringed in the capsule's colour, first harness in front, at
+most three plus “+N”), a static 8 pt accent dot bottom-trailing while anything
+works, and the held-message count (`WaitingBadge`: accent fill, `onAccent`
+tabular number, 19 pt with a background ring, top-trailing). It opens the Agents
+sheet. Its spoken label says how many agents, which harnesses, and what works or
+waits. The transcript has no list of child threads of its own.
 The Agents list opens with a “Waiting for you” group of the same messages
 (`HeldSection`).
 

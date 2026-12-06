@@ -4,7 +4,7 @@ import { canSteer } from "../../../../packages/kybern-client/src/steering";
 import { isChildThread, isSubagentThread, subagentThreadPhase } from "../../../../packages/kybern-client/src/subagents";
 import { ChatFileContext } from "../../src/state/chatFileContext";
 import { QueuedPrompts } from "../../src/features/QueuedPrompts";
-import { FloatingHeader, GlassCircleButton, GlassPill, HEADER_ROW, ProgressiveEdge } from "../../src/ui/glass";
+import { FloatingHeader, GlassCircleButton, GlassPill, GlassSurface, HEADER_ROW, ProgressiveEdge } from "../../src/ui/glass";
 import { ProviderMark } from "../../src/ui/ProviderMark";
 import { randomUUID } from "expo-crypto";
 import {
@@ -29,7 +29,6 @@ import { WorkspaceMenu, WorkspacePill } from "../../src/features/WorkspaceMenu";
 import { BackToMain } from "../../src/features/BackToMain";
 import { useAgents } from "../../src/features/AgentsSheet";
 import { HeldBubbles, useHeldMessages, useSenderName } from "../../src/features/HeldMessages";
-import { ChildThreads } from "../../src/features/ChildThreads";
 import { ChildThreadBar } from "../../src/features/ChildThreadBar";
 import { MachineGlyph } from "../../src/features/MachineGlyph";
 import { MoveBanner } from "../../src/features/MoveBanner";
@@ -73,7 +72,7 @@ import {
   Tap,
   styles,
 } from "../../src/ui/primitives";
-import { useTheme } from "../../src/ui/theme";
+import { radius, useTheme } from "../../src/ui/theme";
 import { Working } from "../../src/ui/Working";
 import { useSendTransition } from "../../src/components/liquid/SendTransition";
 import { TRANSCRIPT_INSET } from "../../src/components/liquid/sendGeometry";
@@ -235,8 +234,24 @@ function ThreadHeader({
   );
 }
 
-/** How far the bottom edge's ramp reaches above the workspace capsule. */
-const PILL_SPILL = 16;
+/**
+ * A strip of the footer that is not a control of its own (the way back to the
+ * main conversation, a child's status, queued follow-ups, a move notice): it
+ * floats on its own card like the capsule does, because no band of page colour
+ * stands behind the footer above the composer.
+ */
+function FooterCard({ children }: { children: React.ReactNode }) {
+  return (
+    <View pointerEvents="box-none" style={{ width: "100%", maxWidth: 760, alignSelf: "center", paddingHorizontal: 16, paddingBottom: 6 }}>
+      <GlassSurface radius={radius.lg} lift="small" clip style={{ paddingVertical: 2 }}>
+        {children}
+      </GlassSurface>
+    </View>
+  );
+}
+
+/** Where the bottom edge turns clear, as a share of the composer card's height from its bottom. */
+const EDGE_CLEAR_AT = 0.5;
 
 export default function ThreadScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -250,8 +265,7 @@ export default function ThreadScreen() {
   const keyboardSettle = useKeyboardSettle();
   const [footerHeight, setFooterHeight] = useState(230);
   const [dockHeight, setDockHeight] = useState(0);
-  // Where the Files · Terminal · Agents capsule sits in the footer: the bottom edge veils everything under it.
-  const [pills, setPills] = useState({ y: 0, height: 0 });
+  const [cardHeight, setCardHeight] = useState(0);
   // The floating header's own first guess (Home uses the same), so a thread opened
   // from a send lays out its first message where the flight landed it.
   const [headerHeight, setHeaderHeight] = useState(insets.top + HEADER_ROW);
@@ -663,49 +677,50 @@ export default function ThreadScreen() {
           onLayout={(e) => setFooterHeight(e.nativeEvent.layout.height)}
           style={[{ position: "absolute", bottom: 0, left: 0, right: 0 }, keyboardSettle]}
         >
-          {/* The bottom edge: solid from the screen edge up to just under the
-              capsule, then a ramp behind it and a little above, so no line of
-              the transcript peeks between the capsule and the composer and
-              text under the capsule is veiled. */}
-          {pills.height > 0 && footerHeight > pills.y && (
+          {(thread?.parent_thread_id || thread?.subagent || thread?.delegation) && (
+            <FooterCard>
+              <BackToMain thread={thread} />
+              {(thread?.subagent || thread?.delegation) && (
+                <View style={{ paddingHorizontal: 20 }}>
+                  <ChildThreadBar thread={thread} />
+                </View>
+              )}
+            </FooterCard>
+          )}
+          <WorkspacePill
+            threadId={id}
+            activeTasks={snapshot.tasks.filter(taskActive).length}
+            childThreads={agents.children}
+            waiting={held.length}
+            onJumpToLatest={away ? jump : undefined}
+          />
+          {queued.length > 0 && (
+            <FooterCard>
+              <QueuedPrompts items={queued} />
+            </FooterCard>
+          )}
+          {moveBanner(thread) && (
+            <FooterCard>
+              <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
+                <MoveBanner thread={thread} />
+              </View>
+            </FooterCard>
+          )}
+          {/* The dock: the composer card and the space under it. The bottom edge
+              lives behind the card only: solid at the screen edge (and under the
+              card's lower part), clear by the card's middle, so it never reaches
+              the pills above. It rides the keyboard with the dock. iOS blurs
+              under the ramp; Android fades without blur, same geometry. */}
+          <View onLayout={(e) => setDockHeight(Math.round(e.nativeEvent.layout.height))}>
+          {dockHeight > 0 && cardHeight > 0 && (
             <ProgressiveEdge
               edge="bottom"
-              blur={false}
-              height={footerHeight - pills.y + PILL_SPILL}
-              solid={Math.max(0, footerHeight - pills.y - pills.height)}
+              blur={Platform.OS === "ios"}
+              height={dockHeight - cardHeight + Math.round(cardHeight * EDGE_CLEAR_AT)}
+              solid={dockHeight - cardHeight}
             />
           )}
-          <BackToMain thread={thread} />
-          {(thread?.subagent || thread?.delegation) && (
-            <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", paddingHorizontal: 20, paddingBottom: 4 }}>
-              <ChildThreadBar thread={thread} />
-            </View>
-          )}
-          <ChildThreads thread={thread} items={agents.children} />
-          <View
-            pointerEvents="box-none"
-            onLayout={(e) => setPills({ y: Math.round(e.nativeEvent.layout.y), height: Math.round(e.nativeEvent.layout.height) })}
-          >
-            <WorkspacePill
-              threadId={id}
-              activeTasks={snapshot.tasks.filter(taskActive).length}
-              onJumpToLatest={away ? jump : undefined}
-            />
-          </View>
-          {queued.length > 0 && <QueuedPrompts items={queued} />}
-          {moveBanner(thread) && (
-            <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", paddingHorizontal: 20, paddingTop: 8 }}>
-              <MoveBanner thread={thread} />
-            </View>
-          )}
-          {/* The dock: the composer and the space under it. Without the
-              capsule above it, the bottom edge lives behind the dock alone
-              (solid at the screen edge, clear at the card's top), riding the
-              keyboard with it, without a blur so the card stays the one glass
-              layer. */}
-          <View onLayout={(e) => setDockHeight(Math.round(e.nativeEvent.layout.height))}>
-          {dockHeight > 0 && !pills.height && <ProgressiveEdge edge="bottom" blur={false} height={dockHeight} solid={Math.round(dockHeight * 0.55)} />}
-          <View>
+          <View onLayout={(e) => setCardHeight(Math.round(e.nativeEvent.layout.height))}>
             {thread?.status === "archived" && !isChildThread(thread) && !thread.moved ? (
               <ArchivedBar threadId={id} disabled={!connection.open} />
             ) : (
