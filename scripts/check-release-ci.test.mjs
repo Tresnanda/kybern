@@ -104,9 +104,12 @@ test('every required job is a job of ci.yml, with manual full runs and tested pa
   // The test jobs quarantine flaky tests: nextest's ci profile retries once and the reporter
   // lists them in the job summary (no issues), while a test that fails both attempts still fails the job.
   const testJob = jobs.find(job => job.trimStart().startsWith('test:'))
-  assert.match(testJob, /run: cargo nextest run \$PACKAGES --profile ci\n/)
-  // The two legs together cover the whole workspace.
-  assert.match(testJob, /'--package kybern-daemon --package kybern' \|\| '--workspace --exclude kybern-daemon --exclude kybern'/)
+  assert.match(testJob, /run: set -f && cargo nextest run \$PACKAGES --profile ci\n/)
+  // The legs together cover the whole workspace: the daemon's unit tests, every integration test and binary of the
+  // daemon and the shipped package, and every other crate.
+  assert.match(testJob, /'--package kybern-daemon --lib'/)
+  assert.match(testJob, /'--package kybern --package kybern-daemon --test \* --bins'/)
+  assert.match(testJob, /'--workspace --exclude kybern-daemon --exclude kybern'/)
   assert.match(workflow, /\n  schedule:\n/)
   assert.match(testJob, /tool: cargo-nextest@\d+\.\d+\.\d+\n/)
   assert.match(testJob, /uses: taiki-e\/install-action@[0-9a-f]{40} /)

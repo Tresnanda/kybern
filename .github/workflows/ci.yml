@@ -119,11 +119,13 @@ jobs:
     # that fails both attempts fails the job. The workspace has no doctests, which
     # nextest does not run; add `cargo test --workspace --doc` here with the first.
     #
-    # Two legs per runner split the build, whose critical path is
-    # kybern-daemon: `daemon` builds and runs the tests of kybern-daemon and
-    # of the shipped `kybern` package (whose kybernd the daemon's `network`
-    # process test starts), `workspace` those of every other crate, none of
-    # which needs the daemon. macOS legs run only on full runs
+    # Three legs per runner split the build, whose critical path is
+    # kybern-daemon, so no runner compiles the daemon twice at once: `daemon`
+    # builds and runs its unit tests (the test harness of the crate),
+    # `processes` every integration test and binary of the daemon and the
+    # shipped `kybern` package (they start real kybernd processes, so they link
+    # the daemon library and the kybernd binary), `workspace` every other
+    # crate, none of which needs the daemon. macOS legs run only on full runs
     # (`changes.outputs.full`); pull requests and main pushes check macOS with
     # clippy alone.
     name: test (${{ matrix.os }}, ${{ matrix.part }})
@@ -133,7 +135,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.test-os) }}
-        part: [daemon, workspace]
+        part: [daemon, processes, workspace]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
@@ -147,8 +149,11 @@ jobs:
       # pull requests read main's entries.
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: 'true'
-      SCCACHE_GHA_RW_MODE: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'ci/ten-minutes') && 'READ_WRITE' || 'READ_ONLY' }}
-      PACKAGES: ${{ matrix.part == 'daemon' && '--package kybern-daemon --package kybern' || '--workspace --exclude kybern-daemon --exclude kybern' }}
+      SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
+      PACKAGES: >-
+        ${{ matrix.part == 'daemon' && '--package kybern-daemon --lib'
+        || matrix.part == 'processes' && '--package kybern --package kybern-daemon --test * --bins'
+        || '--workspace --exclude kybern-daemon --exclude kybern' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
@@ -158,26 +163,27 @@ jobs:
         with:
           # A prebuilt binary, checked against the action's pinned checksum.
           tool: cargo-nextest@0.9.150
-      - uses: mozilla-actions/sccache-action@fd02668681acd5f960e1372061bee5e3e987195c # v0.0.11
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           # Pull requests restore main's cache; only main writes it, which
-          # keeps the repository's cache storage under its limit. One entry
-          # per leg: each builds a different set of dependencies (the daemon
-          # leg keeps the key the whole-workspace job used, whose entry holds
-          # the same dependency features).
-          shared-key: ${{ matrix.part == 'daemon' && 'check' || 'test-workspace' }}
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'ci/ten-minutes' }}
+          # keeps the repository's cache storage under its limit. The two
+          # daemon legs build the same dependencies with the same features and
+          # keep the key the whole-workspace job used; the workspace leg builds
+          # a different set.
+          shared-key: ${{ matrix.part == 'workspace' && 'test-workspace' || 'check' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Linux credential-store dependencies
         if: runner.os == 'Linux'
         # Usually under a minute; a stalled mirror once held this step for 18 minutes.
         # The script caps each attempt and falls back to archive.ubuntu.com once.
         timeout-minutes: 15
         run: scripts/ci-apt-install.sh libdbus-1-dev
+      # `set -f`: the package selection's `*` is cargo's glob, not the shell's.
       - name: build tests
-        run: cargo nextest run $PACKAGES --profile ci --no-run
+        run: set -f && cargo nextest run $PACKAGES --profile ci --no-run
       - name: test
-        run: cargo nextest run $PACKAGES --profile ci
+        run: set -f && cargo nextest run $PACKAGES --profile ci
       - name: Report flaky tests
         if: ${{ !cancelled() }}
         env:

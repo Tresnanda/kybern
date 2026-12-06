@@ -156,10 +156,12 @@ native module" in `apps/gpuix/native/README.md` first.
   it on a pushed branch: `gh workflow run gpuix-platforms.yml --ref <branch>
   -f checks=all` (or a comma list). Linux X11 and Windows each spread their
   checks over four parallel jobs (`run-platform-checks.ts --shard k/4`,
-  balanced by its `SECONDS` table, with `settings` alone in one), and each OS
+  balanced per run by its `SECONDS` table; each `settings` appearance fills a
+  job), and each OS
   builds its scratch `kybernd` once while those jobs set up; a full run takes
-  about ten minutes plus any wait for runners. Give a new slow check a
-  `SECONDS` entry. The runners have no GPU, and some checks are listed as known
+  about ten minutes plus any wait for runners once the addon cache is warm
+  (a cold addon build is about ten minutes by itself). Give a new slow check a
+  `SECONDS` entry, or split it into runs like `settings`. The runners have no GPU, and some checks are listed as known
   gaps.
 - The Linux web view's WPE WebKit build (`gpuix-wpe.yml`) takes about two hours
   cold. It is cached by the hash of `native/wpe/wpe-version.sh`, `build-wpe.sh`
@@ -303,9 +305,10 @@ shared-client and release checks on ubuntu (see Cross-platform checks for the
 GPUIX on-screen checks). The macOS tests run nightly, on manual runs, on stable
 version bumps (the release gate needs them) and when CI itself changes, so a
 macOS-only test failure can surface a day late; clippy still catches macOS
-compile errors on every change. The tests run in two legs per runner (the
-daemon and the shipped `kybern` package; every other crate), and sccache keeps
-the workspace's library crates between runs.
+compile errors on every change. The tests run in three legs per runner (the
+daemon's unit tests; the integration tests and binaries of the daemon and the
+shipped `kybern` package; every other crate), so no runner compiles the daemon
+twice at once, and sccache keeps the workspace's library crates between runs.
 The Rust tests run under cargo-nextest (`.config/nextest.toml`), each in its own
 process; the workspace has no doctests, which nextest skips, so the first one
 needs `cargo test --workspace --doc` added to `ci.yml`. Every workflow must

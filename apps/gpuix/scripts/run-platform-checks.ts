@@ -14,8 +14,9 @@
  * `--capture none` is for a display nothing can grab (headless Weston): the smoke check runs once without PNGs, asserting that
  * the windows come up and the seeded message is painted.
  *
- * `--shard k/n` runs the k-th of n shares of the selected checks, balanced by their usual run time on the hosted runners
- * (`SECONDS`), so `gpuix-platforms.yml` can spread one platform's checks over parallel jobs; `settings` alone fills a share.
+ * `--shard k/n` runs the k-th of n shares of the selected checks' runs, balanced by their usual run time on the hosted
+ * runners (`SECONDS`), so `gpuix-platforms.yml` can spread one platform's checks over parallel jobs; each `settings`
+ * appearance fills a share.
  *
  * Output layout (`--out`): `<check>/` holds that check's PNGs and `log.txt`; `report.jsonl` and `summary.*` sit at the top.
  * Scratch data (daemon sockets, databases) lives under the temp folder in a `gpuix-scratch` directory, never in `--out`, so
@@ -73,7 +74,10 @@ const CHECKS: Record<string, Check> = {
   },
   settings: {
     description: 'Settings (#309): with Agent providers scrolled mid-page, a switch, a select, two quick switches and both "Check for updates" buttons leave the page exactly where it was (sampled every 40 ms); "Change in Settings" on the idle-compaction notice lands on Compaction with and without the optional rows above it, tinted once and not under Reduce Motion; dark and light',
-    runs: ({ kybernd, capture }) => capture === 'none' ? [] : [{ name: 'settings', args: [script('settings-scroll-check.ts'), '--kybernd', kybernd], minutes: 10 }],
+    // One run per appearance, so `--shard` can put them on different jobs (each is several minutes on software rendering).
+    runs: ({ kybernd, capture }) => capture === 'none' ? [] : (['dark', 'light'] as const).map((appearance) => ({
+      name: `settings-${appearance}`, args: [script('settings-scroll-check.ts'), '--kybernd', kybernd], env: { KYBERN_APPEARANCE: appearance }, minutes: 10,
+    })),
   },
   zoom: {
     description: 'Interface zoom (#292) at 100/150/80 %: content-pixel viewport and layout observers, a crisp 1 px border at scale × zoom, a popover under its trigger, steps that stop at the largest size that fits; macOS adds AppKit pointer input, the web page zoom and the minimum window',
@@ -192,17 +196,17 @@ const CHECKS: Record<string, Check> = {
 }
 
 /**
- * Seconds each check took on the hosted runners (the slower of Linux under Xvfb and Windows on WARP, December 2026),
- * used only to balance `--shard`; a check without an entry counts as 15 s.
+ * Seconds each run took on the hosted runners (the slower of Linux under Xvfb and Windows on WARP, December 2026),
+ * used only to balance `--shard`; a run without an entry counts as 15 s.
  */
 const SECONDS: Record<string, number> = {
-  settings: 241, 'skill-pick': 61, smoke: 52, 'markdown-document': 44, nowebview: 40, webview: 40, backdrop: 28,
-  picker: 22, 'webview-app': 21, 'window-chrome': 21, 'frame-wake': 20, clip: 20, conversation: 15, 'diff-wrap': 15,
-  problem: 13, 'link-underline': 11, editor: 11, rounded: 6, 'skill-token': 6, text: 5, focus: 4, notify: 4, zoom: 3,
-  'webview-sandbox': 3,
+  'settings-dark': 280, 'settings-light': 280, 'skill-pick': 61, 'smoke-clip-1': 45, 'markdown-document': 44,
+  nowebview: 40, webview: 40, backdrop: 28, picker: 22, 'webview-app': 21, 'window-chrome': 21, clip: 20, conversation: 15,
+  'diff-wrap': 15, 'smoke-clip-0': 14, problem: 13, 'link-underline': 11, editor: 11, 'frame-wake': 10,
+  'frame-wake-full': 10, rounded: 6, 'skill-token': 6, text: 5, focus: 4, notify: 4, zoom: 3, 'webview-sandbox': 3,
 }
 
-/** The k-th of n shares of `names`: longest first onto the least loaded share, then back in the given order. */
+/** The k-th of n shares of the runs `names`: longest first onto the least loaded share, then back in the given order. */
 export function shard(names: string[], k: number, n: number): string[] {
   const loads = Array.from({ length: n }, () => 0)
   const owner = new Map<string, number>()
@@ -230,9 +234,10 @@ for (const name of names) if (!CHECKS[name]) throw new Error(`Unknown check "${n
 const shardFlag = argv.includes('--shard') ? value('shard') : '1/1'
 const [shardIndex, shardCount] = shardFlag.split('/').map(Number)
 if (!(shardCount >= 1 && shardIndex >= 1 && shardIndex <= shardCount)) throw new Error(`--shard takes k/n with 1 <= k <= n, not "${shardFlag}"`)
-const mine = shard(names, shardIndex, shardCount)
 // The scratch path must contain `gpuix-scratch`: the app fixtures refuse a data directory without it.
 const scratch = path.join(tmpdir(), 'gpuix-scratch', `wp7-${process.pid}`)
+const planned = names.flatMap((check) => CHECKS[check]!.runs({ kybernd, out, scratch, capture }).map((run) => ({ check, run })))
+const mine = new Set(shard(planned.map(({ run }) => run.name), shardIndex, shardCount))
 rmSync(out, { recursive: true, force: true })
 mkdirSync(out, { recursive: true })
 mkdirSync(scratch, { recursive: true })
@@ -299,8 +304,8 @@ async function execute(checkName: string, run: Run) {
   console.log(`=== ${run.name}: ${results.at(-1)!.status} in ${results.at(-1)!.seconds} s, ${results.at(-1)!.images} images ===`)
 }
 
-console.log(`Shard ${shardIndex}/${shardCount}: ${mine.join(', ') || '(no checks)'}`)
-for (const name of mine) for (const run of CHECKS[name]!.runs({ kybernd, out, scratch, capture })) await execute(name, run)
+console.log(`Shard ${shardIndex}/${shardCount}: ${[...mine].join(', ') || '(no checks)'}`)
+for (const { check, run } of planned) if (mine.has(run.name)) await execute(check, run)
 
 // ---- summary ----
 const events = existsSync(reportFile) ? readFileSync(reportFile, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l) as { check: string; step: string; status: string; detail?: string }) : []

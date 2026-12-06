@@ -9,7 +9,7 @@ import { resolve } from 'node:path'
 // own conclusion already covers them.
 export const requiredJobs = [
   'rustfmt', 'clippy (ubuntu-24.04)', 'clippy (macos-15)',
-  'test (ubuntu-24.04, daemon)', 'test (ubuntu-24.04, workspace)', 'test (macos-15, daemon)', 'test (macos-15, workspace)',
+  ...['ubuntu-24.04', 'macos-15'].flatMap(os => ['daemon', 'processes', 'workspace'].map(part => `test (${os}, ${part})`)),
   'cargo check (windows-latest)', 'release checks', 'gpuix (typecheck + test)',
 ]
 
