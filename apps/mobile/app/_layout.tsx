@@ -38,6 +38,7 @@ import { DialogHost } from "../src/ui/Alert";
 import { sheetOptions } from "../src/ui/Sheet";
 import { ToastHost } from "../src/ui/Toast";
 import { PreviewRequests } from "../src/features/Preview";
+import { InstallNewApp } from "../src/features/InstallNewApp";
 
 // A sheet opened from a deep link still needs a destination to dismiss to.
 export const unstable_settings = { anchor: "index" };
@@ -366,6 +367,7 @@ function Navigation() {
       <PreviewRequests />
       <ToastHost />
       <DialogHost />
+      <InstallNewApp />
     </View>
   );
 }
