@@ -297,7 +297,10 @@ commits; past about a third of the smaller detent below it, it closes, with the
 release velocity carried into the close (momentum). A release with energy
 (over 300 pt/s) settles with `RECOIL` (0.8 damping, 400 ms) from the finger's
 speed, one without on a critically damped spring; reaching the full height
-gives a light haptic. The liquid-gooey outline lags on entry and drag. The
+gives a light haptic. The liquid-gooey outline lags on entry and drag. A
+sheet opened by a tap rises critically damped (`sheetRise`), so it never shows
+taller than it rests; a fitting sheet's content is laid out only once the
+sheet has its width, so its first measure is its real height. The
 grabber and header drag it; content lends that drag to its own header with
 `SheetDragArea`, and a list drags it from its top with `SheetScrollArea` (down
 toward the smaller detent or dismissal, up while the sheet can still grow; the

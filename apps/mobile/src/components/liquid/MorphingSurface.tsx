@@ -19,7 +19,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useTheme } from "../../ui/theme";
-import { DURATION, SHEET, SHEET_OUTLINE } from "./motion";
+import { DURATION, SHEET, SHEET_OUTLINE, sheetRise } from "./motion";
 
 /** `radius.xl`: sheets and dialogs. */
 const SHEET_RADIUS = 28;
@@ -138,7 +138,7 @@ export function MorphingSurface({
         withSpring(
           open ? 0 : distance,
           {
-            ...SHEET,
+            ...sheetRise(open, releaseVelocity?.get() ?? 0),
             velocity: releaseVelocity?.get() ?? 0,
             overshootClamping: !open,
           },
@@ -271,7 +271,10 @@ export function MorphingSurface({
                 content,
               ]}
             >
-              {children}
+              {/* Laid out at the surface's width, never before it is known: at width 0 every line wraps word by
+                  word, and a fitting sheet sized itself to that first, very tall measure (it opened tall, then
+                  shrank to fit). */}
+              {bounds.width ? children : null}
             </Animated.View>
           </Animated.View>
         </Animated.View>
