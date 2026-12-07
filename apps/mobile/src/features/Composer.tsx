@@ -1,13 +1,16 @@
 import {
   buildStructuredTextParts,
   convertTypedSlashSkills,
+  nextAttachmentLabel,
   partToken,
   structuredSegments,
+  type AttachmentReference,
 } from "../../../../packages/kybern-client/src/composerTokens";
 import { threadReferenceLabel } from "../../../../packages/kybern-client/src/threadReferences";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { ComposerCamera } from "./ComposerCamera";
+import { withAttachments } from "../state/capabilities";
 import { File } from "expo-file-system";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
@@ -330,13 +333,33 @@ export const Composer = memo(function Composer({
     () => inlineTokenSources(selectedParts),
     [selectedParts],
   );
+  // Each attachment keeps the label it got when it was added (`@image1`, `@file1`), as on the desktop, so removing
+  // one never renames another the text already mentions.
+  const attachmentLabels = useRef(new Map<string, string>());
+  const attachmentRefs = useMemo<AttachmentReference[]>(() => {
+    const labels = attachmentLabels.current;
+    const present = new Set<string>();
+    const refs: AttachmentReference[] = [];
+    for (const part of attachments) {
+      if (part.type !== "attachment") continue;
+      present.add(part.asset_id);
+      let label = labels.get(part.asset_id);
+      if (!label) {
+        label = nextAttachmentLabel(part.media_type, labels.values());
+        labels.set(part.asset_id, label);
+      }
+      refs.push({ token: `@${label}`, part });
+    }
+    for (const id of [...labels.keys()]) if (!present.has(id)) labels.delete(id);
+    return refs;
+  }, [attachments]);
   const segments = useMemo(
     () =>
       structuredSegments(text, tokenSources.mentions, [
         ...skillCatalog,
         ...tokenSources.skills,
-      ]),
-    [text, tokenSources, skillCatalog],
+      ], [], attachmentRefs),
+    [text, tokenSources, skillCatalog, attachmentRefs],
   );
   const inputScrollY = useSharedValue(0);
   const highlightMotion = useAnimatedStyle(() => ({
@@ -434,16 +457,19 @@ export const Composer = memo(function Composer({
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     const sentText = text;
     const sentAttachments = attachments;
+    const sentRefs = attachmentRefs;
     const visualMessage: UserMessage = {
       parts: [
-        ...sentAttachments,
-        ...convertTypedSlashSkills(
+        ...withAttachments(
+        sentAttachments,
+        convertTypedSlashSkills(
           buildStructuredTextParts(sentText, tokenSources.mentions, [
             ...skillCatalog,
             ...tokenSources.skills,
-          ]),
+          ], [], sentRefs),
           skillCatalog,
         ),
+      ),
       ],
     };
     // `$skill`, `@mention` and a typed `/skill` all need the computer's skill list.
@@ -521,13 +547,15 @@ export const Composer = memo(function Composer({
         : [];
       const message: UserMessage = {
         parts: [
-          ...sentAttachments,
-          ...convertTypedSlashSkills(
-            buildStructuredTextParts(sentText, tokenSources.mentions, [
-              ...skillItems,
-              ...tokenSources.skills,
-            ]),
-            skillItems,
+          ...withAttachments(
+            sentAttachments,
+            convertTypedSlashSkills(
+              buildStructuredTextParts(sentText, tokenSources.mentions, [
+                ...skillItems,
+                ...tokenSources.skills,
+              ], [], sentRefs),
+              skillItems,
+            ),
           ),
         ],
       };
@@ -926,6 +954,7 @@ export const Composer = memo(function Composer({
             (c) => c.name !== "compact" || !canCompact || (thread.provider.kind === "omp" && !!c.subcommands?.length),
           )}
           actions={actions}
+          attachments={attachmentRefs}
           onAction={runAction}
           onCatalog={setSkillCatalog}
           onDismiss={() => setDismissed(triggerKey)}
