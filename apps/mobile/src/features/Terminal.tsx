@@ -26,6 +26,11 @@ import {
   styles,
 } from "../ui/primitives";
 import { TextInput } from "../ui/Text";
+import { MenuButton, useMenuSurface } from "../ui/ActionMenu";
+import { GLASS_HIDDEN } from "../ui/glass/mode";
+import { measureTrigger } from "../ui/measure";
+import type { MenuItem } from "../ui/menuModel";
+import { ProviderMark } from "../ui/ProviderMark";
 
 function base64(text: string) {
   const bytes = new TextEncoder().encode(text);
@@ -69,14 +74,15 @@ export function Terminal({ threadId, initialTerminalId, connectorLogin = false, 
   const [hit, setHit] = useState({ index: 0, total: 0 });
   // Agent CLIs installed on the computer open as their own terminal tab (desktop parity).
   const clis = providers.filter((p) => p.available && p.binary_path);
-  const launch = () =>
-    clis.length
-      ? Alert.alert("Open in a new tab", undefined, [
-          { text: "Shell", onPress: () => void create() },
-          ...clis.map((p) => ({ text: p.display_name, onPress: () => void create([p.binary_path!]) })),
-          { text: "Cancel", style: "cancel" as const },
-        ])
-      : void create();
+  // What a new tab can run: each CLI with its agent's mark.
+  const cliItems: MenuItem[] = clis.map((p) => ({
+    title: p.display_name,
+    leading: <ProviderMark kind={p.kind} size={16} color={colors.ink} />,
+    onPress: () => void create([p.binary_path!]),
+  }));
+  const tabItems: MenuItem[] = [{ title: "Shell", icon: "terminal", onPress: () => void create() }, ...cliItems];
+  const cliMenu = useMenuSurface();
+  const cliButton = useRef<View>(null);
   const find = (text: string, step: number) =>
     web.current?.injectJavaScript(`window.findInTerminal(${JSON.stringify(text)}, ${step}); true;`);
   const endSearch = () => {
@@ -279,12 +285,11 @@ export function Terminal({ threadId, initialTerminalId, connectorLogin = false, 
           {!!selected && (
             <IconButton name="xmark" label="Close terminal" onPress={close} />
           )}
-          <IconButton
-            name="plus"
-            label="New terminal"
-            onPress={launch}
-            disabled={busy || !online}
-          />
+          {clis.length ? (
+            <MenuButton icon="plus" label="New terminal" title="Open in a new tab" items={tabItems} disabled={busy || !online} />
+          ) : (
+            <IconButton name="plus" label="New terminal" onPress={() => void create()} disabled={busy || !online} />
+          )}
         </View>
       )}
       {searching && !!selected && (
@@ -353,19 +358,28 @@ export function Terminal({ threadId, initialTerminalId, connectorLogin = false, 
                     Open a terminal
                   </Button>
                   {clis.length > 0 && (
-                    <Button
-                      role="tinted"
-                      disabled={!online || busy}
-                      onPress={() =>
-                        Alert.alert("Open an agent CLI", undefined, [
-                          ...clis.map((p) => ({ text: p.display_name, onPress: () => void create([p.binary_path!]) })),
-                          { text: "Cancel", style: "cancel" as const },
-                        ])
-                      }
-                    >
-                      Open an agent CLI
-                    </Button>
+                    // The button becomes the menu of CLIs, as every chooser does.
+                    <View ref={cliButton} collapsable={false} style={cliMenu.active ? GLASS_HIDDEN : undefined}>
+                      <Button
+                        role="tinted"
+                        disabled={!online || busy}
+                        onPress={() =>
+                          measureTrigger(cliButton.current, (origin) =>
+                            cliMenu.show({
+                              items: cliItems,
+                              title: "Open an agent CLI",
+                              origin,
+                              originRadius: 18,
+                              source: <Button role="tinted" onPress={() => {}}>Open an agent CLI</Button>,
+                            }),
+                          )
+                        }
+                      >
+                        Open an agent CLI
+                      </Button>
+                    </View>
                   )}
+                  {cliMenu.element}
                 </View>
               }
             />
