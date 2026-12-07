@@ -10,7 +10,7 @@ import { noteMenuItems } from "../src/features/noteActions";
 import { noteMarkdown } from "../src/state/notesModel";
 import type { NoteTarget } from "../src/state/noteSession";
 import { useNoteSession } from "../src/state/useNoteSession";
-import { activeEnvironment } from "../src/state/runtime";
+import { homeName } from "../src/state/runtime";
 import { Icon, styles, T, Tap } from "../src/ui/primitives";
 import { useTheme } from "../src/ui/theme";
 import { useLists } from "../src/state/useLists";
@@ -42,7 +42,7 @@ export default function NoteScreen() {
       ? `Thread note${projectName ? ` · ${projectName}` : ""}`
       : (note?.scope === "project" || (!note && projectId)) && projectName
         ? projectName
-        : `Global note · on ${activeEnvironment()?.name ?? "your computer"}`;
+        : `Global note · on ${homeName() ?? "your computer"}`;
   function setMode(next: boolean) {
     if (!next) void s.session.flush();
     setEditing(next);

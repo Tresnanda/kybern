@@ -137,3 +137,13 @@ test("remote-only placement updates notify with a stable hub view and unchanged 
     assert.equal(getSpacePlacementVersion(), version, "the subsequent identical notification does not undo or invalidate the move");
   } finally { stop(); setSpacePlacements([]); }
 });
+
+test("a project on several machines shows a live machine's checkout while the paired computer is away", async () => {
+  const { set, mac } = await twoMachines();
+  mac.setStatus("closed");
+  await new Promise((resolve) => setImmediate(resolve));
+  const lists = buildLists(set.merged(), local, null, (id) => set.activityOf(id));
+  assert.equal(set.merged().machines.find((m) => m.machineId === "mac").offline, true);
+  assert.deepEqual(lists.projects.map((p) => p.id), ["w9", "p2", "w10"], "kybern's requests go to win; web exists only on the Mac");
+  assert.equal(lists.threads.find((t) => t.id === "t-m").project_id, "w9", "the Mac's threads stay under the one project");
+});

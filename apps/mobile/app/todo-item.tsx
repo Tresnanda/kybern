@@ -18,7 +18,7 @@ import { TaskToast } from "../src/features/TaskToast";
 import { useNotes } from "../src/state/notes";
 import { checklistBadge, noteTitle } from "../src/state/notesModel";
 import type { TaskItem, TaskRun, TaskStatus } from "../src/state/protocol";
-import { activeEnvironment, problemFor, useApp, useNetworkLive } from "../src/state/runtime";
+import { problemFor, useApp, useNetworkLive, homeName } from "../src/state/runtime";
 import { useLists } from "../src/state/useLists";
 import {
   clearPendingFollowup,
@@ -519,7 +519,7 @@ export default function TaskScreen() {
   const statusGlyph = (status: TaskStatus) => <StatusGlyph status={status} size={16} />;
   const where = task.project_id
     ? (project?.name ?? "Project")
-    : `Global · on ${activeEnvironment()?.name ?? "your computer"}`;
+    : `Global · on ${homeName() ?? "your computer"}`;
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: colors.background }}>

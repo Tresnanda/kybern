@@ -276,7 +276,8 @@ export default function Home() {
       ...(draft.baseBranch && !isGroupProject(chosen) ? { base_branch: draft.baseBranch } : {}),
       ...groupCreateFields(chosen, draft, worktree),
     };
-    if (target.show && target.chosen) pickMachine(target.key, target.chosen.machineId);
+    // A machine chosen only because the paired computer is away is not remembered for the project.
+    if (target.show && target.chosen && !target.viaHome) pickMachine(target.key, target.chosen.machineId);
     if (chosenMachine && !target.reachable) {
       // The machine is away: the thread is ours, shown at once, and its create waits in the outbox ("Waiting for satyamas").
       const threadId = newThreadId();

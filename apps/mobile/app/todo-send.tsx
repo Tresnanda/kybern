@@ -9,7 +9,7 @@ import { count } from "../src/state/format";
 import { useNotes } from "../src/state/notes";
 import { noteTitle } from "../src/state/notesModel";
 import type { ProviderKind, TaskBatchMode, TaskItem } from "../src/state/protocol";
-import { activeEnvironment, problemFor, rpc, useApp } from "../src/state/runtime";
+import { problemFor, rpc, useApp, homeName } from "../src/state/runtime";
 import { fetchTask, sendTask, sendTasks, showToast, useTasks } from "../src/state/tasks";
 import {
   approxTokens,
@@ -221,7 +221,7 @@ export default function SendTask() {
   // Why Start is off, in words: offline, no agent, no project, mixed projects, empty prompt.
   const blocker = sendBlocker({
     connected: app.status === "open",
-    computer: activeEnvironment()?.name ?? "your computer",
+    computer: homeName() ?? "your computer",
     anyAgent: providers.length > 0,
     agentReady: !!provider?.available,
     agentName,

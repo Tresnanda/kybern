@@ -53,7 +53,7 @@ function load(machineId: MachineId): Promise<void> {
 export function useMachineAccounts(machine: ProviderMachine | undefined): AccountSummary[] | null {
   let machineId: MachineId | undefined;
   try {
-    machineId = machine?.machineId ?? machineHub().primaryMachineId;
+    machineId = machine?.machineId ?? machineHub().homeMachineId;
   } catch {
     machineId = undefined;
   }

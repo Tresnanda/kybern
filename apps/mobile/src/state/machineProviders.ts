@@ -58,8 +58,10 @@ const subscribe = (fn: () => void) => {
 };
 
 /** `machine` is the chosen machine when it is not the phone's own; unset reads the computer the phone is at. */
-export function useProviders(machine: ProviderMachine | undefined): ProviderStatus[] {
+export function useProviders(requested: ProviderMachine | undefined): ProviderStatus[] {
   const app = useApp();
+  // "The phone's own computer" is home: a member's agents while the paired computer is away.
+  const machine = requested ?? (app.homeId ? { machineId: app.homeId, reachable: app.status === "open" } : undefined);
   const view = useMachineView();
   const primaryId = machineHub().primaryMachineId;
   const seen = useSyncExternalStore(subscribe, () => version, () => version);

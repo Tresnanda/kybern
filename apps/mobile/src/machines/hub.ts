@@ -35,6 +35,7 @@ import { NETWORK_FEATURES, type MachineId, type Route, type Project, type Thread
 import { verifyMachineProof } from "./proof";
 import { isLegacyMachineId, routeUrl } from "./records";
 import { createReconnectGrace, type ReachPhase, type ReconnectGrace } from "../state/reconnectGrace";
+import { chooseHome } from "./home";
 
 export interface PrimaryProfile {
   /** The machine id the phone saved the computer under (a stand-in until the daemon answers). */
@@ -185,6 +186,9 @@ export class MachineHub {
   readonly grace: ReconnectGrace;
   private graceTimer: unknown;
   private graceAt: number | undefined;
+  /** The machine the phone is at now (`home.ts`): the paired computer, or a live member while it is away. */
+  private home: MachineId | undefined;
+  private readonly homeListeners = new Set<() => void>();
 
   constructor(options: MachineHubOptions) {
     this.options = options;
@@ -223,6 +227,7 @@ export class MachineHub {
   async beginPrimary(client: KybernClient, profile: PrimaryProfile): Promise<void> {
     const primary: Primary = { client, profile, machineId: profile.machineId };
     this.primary = primary;
+    this.updateHome();
     await this.set.load();
     if (this.primary !== primary || this.disposed) return;
     const known = this.set.connection(primary.machineId);
@@ -264,6 +269,7 @@ export class MachineHub {
       if (this.primary !== primary) return;
       const old = primary.machineId;
       primary.machineId = adoptedAs;
+      if (this.home === old) this.home = adoptedAs;
       this.options.onRekey?.(old, adoptedAs);
     }
     // A daemon that speaks the network protocol is a member the others can be reached through.
@@ -282,6 +288,7 @@ export class MachineHub {
     this.primary = null;
     this.dirty = false;
     this.cancelFlush();
+    this.updateHome();
   }
 
   /**
@@ -367,6 +374,25 @@ export class MachineHub {
   get primaryClient(): KybernClient | null { return this.primary?.client ?? null; }
   /** The primary's machine id: the one saved, or the daemon's once it answered. */
   get primaryMachineId(): MachineId | undefined { return this.primary?.machineId; }
+
+  /**
+   * The machine the phone is at now: the paired computer while it answers (or briefly drops), else a live machine of
+   * the network until the paired one is back (`home.ts`). Connection status, unrouted requests, settings, usage,
+   * notes, tasks and new chats follow it. Thread and project requests still go to the machine that owns them.
+   */
+  get homeMachineId(): MachineId | undefined { return this.home ?? this.primary?.machineId; }
+
+  /** Home is another machine than the paired computer (it is away), else undefined. */
+  get awayHomeId(): MachineId | undefined {
+    const home = this.home;
+    return home && home !== this.primary?.machineId ? home : undefined;
+  }
+
+  /** Called whenever home moves to another machine. */
+  onHomeChange(listener: () => void): () => void {
+    this.homeListeners.add(listener);
+    return () => { this.homeListeners.delete(listener); };
+  }
 
   /** The machines the set knows (connected or not). */
   get machineCount(): number { return this.set.connections().length; }
@@ -465,6 +491,9 @@ export class MachineHub {
   /** The connection of the machine `memberClient` answers through. Never throws: offline machines are simply passed over. */
   memberConnection(except?: MachineId): MachineConnection | undefined {
     const local = this.set.localMachineId;
+    // Home first (the paired computer, or the member serving while it is away), so sends queue where the phone is.
+    const home = this.homeMachineId;
+    const rank = (c: MachineConnection) => (c.record.machineId === home ? 2 : c.record.machineId === local ? 1 : 0);
     return this.set
       .connections()
       .filter(
@@ -474,7 +503,7 @@ export class MachineHub {
           c.features.has(NETWORK_FEATURES.network) &&
           (c.record.member || c.record.machineId === local),
       )
-      .sort((a, b) => Number(b.record.machineId === local) - Number(a.record.machineId === local) || (a.latencyMs ?? Infinity) - (b.latencyMs ?? Infinity))[0];
+      .sort((a, b) => rank(b) - rank(a) || (a.latencyMs ?? Infinity) - (b.latencyMs ?? Infinity))[0];
   }
 
   /**
@@ -532,6 +561,7 @@ export class MachineHub {
     const status = primary.client.status;
     this.grace.observe(primary.machineId, { live: status === "open", final: status === "failed" || status === "closed" });
     this.scheduleGrace();
+    this.updateHome();
   }
 
   dispose() {
@@ -540,6 +570,28 @@ export class MachineHub {
     if (this.graceTimer !== undefined) (this.options.clearTimer ?? clearTimeout)(this.graceTimer as ReturnType<typeof setTimeout>);
     this.set.dispose();
     this.listeners.clear();
+    this.homeListeners.clear();
+  }
+
+  /** Read home again (`home.ts`) and tell the listeners when it moved. */
+  private updateHome() {
+    if (this.disposed) return;
+    const primaryId = this.primary?.machineId;
+    const next = chooseHome({
+      primaryId,
+      primaryPhase: primaryId ? this.grace.phase(primaryId) : "offline",
+      current: this.home,
+      candidates: this.set.connections().map((c) => ({
+        machineId: c.record.machineId,
+        live: LIVE.has(c.status),
+        phase: this.grace.phase(c.record.machineId),
+        member: c.features.has(NETWORK_FEATURES.network) && !!c.record.member,
+        ...(c.latencyMs !== undefined ? { latencyMs: c.latencyMs } : {}),
+      })),
+    });
+    if (next === this.home) return;
+    this.home = next;
+    for (const listener of [...this.homeListeners]) listener();
   }
 
   // ---- internals ----
@@ -564,6 +616,7 @@ export class MachineHub {
 
   private onSetChange(event: MachineSetEvent) {
     if (event.type === "status" || event.type === "records") this.observeAll();
+    if (event.type === "status" || event.type === "records") this.updateHome();
     if (event.type === "records" || event.type === "status") {
       this.watchOthers();
       this.scheduleFlush();

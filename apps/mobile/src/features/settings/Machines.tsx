@@ -68,7 +68,7 @@ export function MachinesSettings() {
   const hereConnection = connections.find((c) => c.record.machineId === app.activeId);
   // The computer the phone goes through stopped answering while another saved one is up: say how to switch.
   const hereDown =
-    !!hereConnection && app.status !== "open" && !live(hereConnection.status) &&
+    !!hereConnection && app.pairedStatus !== "open" && !live(hereConnection.status) &&
     connections.some((c) => c.record.machineId !== app.activeId && live(c.status) && app.environments.some((e) => e.id === c.record.machineId));
 
   // What the network found on the tailnet, read from a member whenever the list of machines changes.
@@ -149,7 +149,7 @@ export function MachinesSettings() {
         first
         footer={
           hereDown && hereConnection
-            ? MACHINES_COPY.hereDown(hereConnection.record.name)
+            ? MACHINES_COPY.hereDown(hereConnection.record.name, app.homeId ? hub.set.displayName(app.homeId) : undefined)
             : connections.length
               ? "Pair this phone once and it reaches every machine on your network. Touch and hold a machine for more."
               : "Connect a computer to get started."
@@ -176,7 +176,7 @@ export function MachinesSettings() {
             here,
             disconnected: paused,
             networkPaused: networkPaused(id),
-            open: app.status === "open",
+            open: app.pairedStatus === "open",
             offline: connection.status === "offline",
             switchable: !here && live(connection.status) && app.environments.some((e) => e.id === id),
           };

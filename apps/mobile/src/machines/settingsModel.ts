@@ -25,7 +25,10 @@ export const MACHINES_COPY = {
   offButton: "Turn off",
   /** Make this computer the one the phone goes through (it is paired with this phone already). */
   switchTo: "Connect through this machine",
-  hereDown: (name: string) => `${name} isn't answering. Touch and hold a computer that is online and choose Connect through this machine.`,
+  hereDown: (name: string, home?: string) =>
+    home
+      ? `${name} isn't answering. Kybern works through ${home} until it's back.`
+      : `${name} isn't answering. Touch and hold a computer that is online and choose Connect through this machine.`,
   /** A machine on the tailnet that has a network of its own: merging joins the two networks into one. */
   mergeDetail: "Has its own network · Merge it with yours",
   mergeTitle: (name: string) => `Merge ${name}'s network with yours?`,

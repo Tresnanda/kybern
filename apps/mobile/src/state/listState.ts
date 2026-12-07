@@ -10,7 +10,7 @@ import type { Thread, ThreadActivitySummary } from "./protocol";
 import { EMPTY_PREFS, readPrefs, writePrefs, type ListPrefs } from "./prefs";
 import {
   activeEnvironment,
-  currentClient,
+  pairedClient,
   getState,
   isThreadOpen,
   machineHub,
@@ -211,12 +211,13 @@ const childLoads = new Map<string, Promise<void>>();
 function loadChildren(parentId: string): Promise<void> {
   const existing = childLoads.get(parentId);
   if (existing) return existing;
-  const client = currentClient();
+  // The activity read here is the paired computer's own (`threads.list` of its connection): its children are there.
+  const client = pairedClient();
   if (!client) return Promise.resolve();
   const request = client
     .call("threads.list", { parent_thread_id: parentId })
     .then((result) => {
-      if (currentClient() !== client) return;
+      if (pairedClient() !== client) return;
       const children = { ...state.children };
       let changed = false;
       for (const thread of result.threads) {

@@ -119,8 +119,12 @@ export function buildLists(
   // One project per logical project, from the machine asked for, else the one the user is at.
   const projects: Project[] = [];
   const projectIdOf = new Map<string, string>();
+  // A project on several machines shows the checkout of a machine that answers: the paired computer's while it is up,
+  // another one's while it is away, so its requests (pull requests, new chats, tasks) reach a live machine.
+  const live = (machineId: MachineId) => machines.get(machineId)?.offline === false;
   for (const logical of view.projects) {
-    const instance = (only && logical.instances.find((i) => i.machineId === only)) || (only ? undefined : logical.primary);
+    const serving = live(logical.primary.machineId) ? logical.primary : (logical.instances.find((i) => live(i.machineId)) ?? logical.primary);
+    const instance = (only && logical.instances.find((i) => i.machineId === only)) || (only ? undefined : serving);
     if (!instance) continue;
     const space = logicalSpace(logical);
     projects.push(space && instance.project.space_id !== space ? displayProject(instance.project, space) : instance.project);
