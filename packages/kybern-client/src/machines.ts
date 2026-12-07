@@ -967,7 +967,13 @@ export class MachineSet {
     const index = threads.findIndex((t) => t.id === thread.id);
     if (index >= 0 && threads[index]!.last_seq > thread.last_seq) return false;
     if (thread.status === "archived") return this.removeThread(machineId, thread.id);
-    const next = index >= 0 ? threads.map((t, at) => (at === index ? thread : t)) : [thread, ...threads];
+    // Rows inside thread events never carry the reply preview (it stays out of the daemon's log): keep the listed one.
+    const listed = index >= 0 ? threads[index]! : undefined;
+    const row =
+      listed?.latest_reply_preview && !thread.latest_reply_preview
+        ? { ...thread, latest_reply_preview: listed.latest_reply_preview }
+        : thread;
+    const next = index >= 0 ? threads.map((t, at) => (at === index ? row : t)) : [row, ...threads];
     slot.lists = { ...slot.lists, threads: next };
     this.touch(slot, "lists");
     return true;
