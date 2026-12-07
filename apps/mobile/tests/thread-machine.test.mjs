@@ -76,6 +76,12 @@ class Socket {
 const tick = async () => { for (let i = 0; i < 10; i++) await new Promise(setImmediate); };
 const methods = (socket) => socket.sent.map(r => r.method);
 
+/** Resolves once the set counts `id` offline: a dropped socket keeps it live for the set's short grace period first. */
+const turnsOffline = (hub, id) => new Promise((resolve) => {
+  if (hub.set.connection(id)?.status === "offline") return resolve();
+  const off = hub.set.onChange(() => { if (hub.set.connection(id)?.status === "offline") { off(); resolve(); } });
+});
+
 test("with the computer the phone is at away, a thread on another machine works through that machine", async (t) => {
   const previousSocket = globalThis.WebSocket;
   globalThis.WebSocket = Socket;
@@ -94,7 +100,7 @@ test("with the computer the phone is at away, a thread on another machine works 
   assert.deepEqual(runtime.getState().approvals.map(a => a.id), ["a-other"], "another machine's waiting approval is listed");
 
   // The computer goes away.
-  host.drop(); await tick();
+  host.drop(); await turnsOffline(hub, "host");
   assert.notEqual(runtime.getState().status, "open");
   const remote = runtime.threadConnection("t-other");
   assert.equal(remote.open, true, "the other machine's thread reads as online");

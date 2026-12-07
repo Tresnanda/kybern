@@ -57,6 +57,12 @@ class Socket {
 }
 const tick = async () => { for (let i = 0; i < 10; i++) await new Promise(setImmediate); };
 
+/** Resolves once the set counts `id` offline: a dropped socket keeps it live for the set's short grace period first. */
+const turnsOffline = (hub, id) => new Promise((resolve) => {
+  if (hub.set.connection(id)?.status === "offline") return resolve();
+  const off = hub.set.onChange(() => { if (hub.set.connection(id)?.status === "offline") { off(); resolve(); } });
+});
+
 test("requests go to the machine that owns the thing, with that machine's own token", async (t) => {
   const previousSocket = globalThis.WebSocket;
   globalThis.WebSocket = Socket;
@@ -89,7 +95,7 @@ test("requests go to the machine that owns the thing, with that machine's own to
   assert.equal(globalThis.__fetches[0].init.headers["x-kybern-filename"], "a%20b.png");
 
   // Offline: no source, no client; an upload queues on the member the phone is at.
-  other.close(); other.onclose?.({ code: 1006 }); await tick();
+  other.close(); other.onclose?.({ code: 1006 }); await turnsOffline(hub, "other");
   assert.equal(requests.machineSource("/assets/a1", { machineId: "other" }), undefined);
   assert.equal(requests.machineClient("other"), null);
   globalThis.__fetches = [];

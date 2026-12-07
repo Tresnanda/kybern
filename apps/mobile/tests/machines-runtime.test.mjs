@@ -60,6 +60,12 @@ class Socket {
 }
 const tick = async () => { for (let i = 0; i < 10; i++) await new Promise(setImmediate); };
 const methods = (socket) => socket.sent.map(r => r.method);
+/** Resolves once the set counts `id` offline: a dropped socket keeps it live for the set's short grace period first. */
+const turnsOffline = (hub, id) => new Promise((resolve) => {
+  if (hub.set.connection(id)?.status === "offline") return resolve();
+  const off = hub.set.onChange(() => { if (hub.set.connection(id)?.status === "offline") { off(); resolve(); } });
+});
+
 test("two saved machines: the phone's computer keeps its one socket, the set opens the other, and the computer is never asked twice", async (t) => {
   const previousSocket = globalThis.WebSocket;
   globalThis.WebSocket = Socket;
@@ -113,7 +119,7 @@ test("two saved machines: the phone's computer keeps its one socket, the set ope
   assert.equal(other.sent.filter(r => r.method === "threads.list").length, otherLists + 1);
   assert.equal(host.sent.filter(r => r.method === "threads.list").length, hostLists);
   // Offline machines say so instead of falling back to this computer.
-  other.close(); other.onclose?.({ code: 1006 }); await tick();
+  other.close(); other.onclose?.({ code: 1006 }); await turnsOffline(hub, "other");
   await assert.rejects(runtime.rpc("threads.get", { thread_id: "t-other" }), /offline/i);
   assert.equal(runtime.errorText(new (class extends Error { name = "OfflineError"; })("x"), { action: "open the thread", machine: "Other" }), "Other is offline. Kybern keeps trying. Make sure that computer is awake and online.");
   // Several machines and no route: no name beats the wrong one.
