@@ -1,9 +1,9 @@
-// A pull request the turn created or pushed to (`pull_request_linked`, #297 §6), in the desktop card's visual language
-// (`apps/gpuix/src/transcript/PrCard.tsx`) and the sheet's chip: the title and number, one line of
-// facts (the state chip, the checks as a short segmented bar, the review, the diff size) and the `⑂ head › base` branches. A tap
-// opens the pull request sheet (`app/pr-sheet.tsx`); the ↗ opens GitHub; a long-press offers Copy link and Open on
-// GitHub. The pull request comes from `prLinkStore` (the project that owns the repository, on its machine), shared with
-// the sheet. On iOS the card is glass; on Android it keeps its opaque surface.
+// A pull request the turn created or pushed to (`pull_request_linked`, #297 §6), as a rich link: the state tile
+// (glyph on the state's tint, with the merge morph), the title, and one line of facts (the state word, `repo #123`,
+// the checks and review while it is open, the diff size). Before the pull request is read, or when no computer can
+// read it, the card says "Pull request #123" under the same tile, in neutral grey. A tap opens the pull request sheet
+// (`app/pr-sheet.tsx`, which has the branches and GitHub); a long-press offers Copy link and Open on GitHub. The pull
+// request comes from `prLinkStore`, shared with the sheet. On iOS the card is glass; on Android a soft opaque block.
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -206,16 +206,6 @@ export function BranchPair({ head, base, variant = "caption", tone = "muted" }: 
   );
 }
 
-function Branches({ head, base }: { head: string; base: string }) {
-  const { colors } = useTheme();
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs + 1, minWidth: 0 }}>
-      <Icon name="arrow.triangle.branch" size={12} color={colors.muted} />
-      <BranchPair head={head} base={base} />
-    </View>
-  );
-}
-
 /** iOS: a glass card; Android: the opaque surface it always had. */
 function CardSurface({ children }: { children: ReactNode }) {
   const { colors } = useTheme();
@@ -225,7 +215,7 @@ function CardSurface({ children }: { children: ReactNode }) {
         {children}
       </GlassSurface>
     );
-  return <View style={{ borderRadius: radius.lg, borderCurve: "continuous", backgroundColor: colors.surface }}>{children}</View>;
+  return <View style={{ borderRadius: radius.lg, borderCurve: "continuous", backgroundColor: colors.raised }}>{children}</View>;
 }
 
 export const PrLinkCard = memo(function PrLinkCard({ link, threadId }: { link: PullRequestLink; threadId: string }) {
@@ -235,66 +225,52 @@ export const PrLinkCard = memo(function PrLinkCard({ link, threadId }: { link: P
   const pr = detail?.pull_request ?? null;
   const kind = pr ? resolvePrStateKind(pr, detail?.merge_state_status ?? pr.merge_state_status) : null;
   const open = pr?.state === "OPEN";
-  const title = pr?.title ?? `${link.owner}/${link.repo}`;
-  const spoken = prSpokenSummary(link.number, title, pr, detail?.merge_state_status);
+  const title = pr?.title ?? `Pull request #${link.number}`;
+  const spoken = prSpokenSummary(link.number, pr?.title ?? `${link.owner}/${link.repo}`, pr, detail?.merge_state_status);
   const menu = useMemo(() => prLinkMenu(link.url), [link.url]);
   const github = () => void Linking.openURL(link.url);
+  const stateColor = kind ? prStateColor(kind, colors) : colors.muted;
   return (
-    <ContextMenu items={menu} title={`#${link.number} ${title}`} radius={radius.lg}>
+    <ContextMenu items={menu} title={pr ? `#${link.number} ${pr.title}` : `#${link.number}`} radius={radius.lg}>
       {({ onLongPress }) => (
         <Tap
           label={spoken}
           hint="Opens the pull request"
           onPress={() => openPrSheet(link, threadId)}
           onLongPress={onLongPress}
-          pressScale={0.97}
+          pressScale={0.98}
           actions={[
             { name: "github", label: "Open on GitHub", onPress: github },
             { name: "copy", label: "Copy link", onPress: () => copyPrLink(link.url) },
           ]}
         >
           <CardSurface>
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: space.sm + 2,
-                minHeight: 56,
-                paddingStart: space.lg - 2,
-                paddingVertical: space.sm + 2,
-              }}
-            >
-              <View style={{ flex: 1, gap: 6, minWidth: 0 }}>
-                <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.xs + 2 }}>
-                  <T variant="label" style={{ flexShrink: 1 }} numberOfLines={2}>
-                    {title}
+            <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.md, padding: space.md }}>
+              <StateTile kind={kind} size={36} />
+              <View style={{ flex: 1, minWidth: 0, gap: space["2xs"], paddingTop: 1 }}>
+                <T variant="label" numberOfLines={2}>
+                  {title}
+                </T>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, overflow: "hidden" }}>
+                  {kind ? (
+                    <T variant="caption" numberOfLines={1} style={{ color: stateColor, fontWeight: "600" }}>
+                      {PR_STATE_WORDS[kind]}
+                    </T>
+                  ) : null}
+                  <T variant="caption" tone="muted" numberOfLines={1} style={{ flexShrink: 1, fontVariant: ["tabular-nums"] }}>
+                    {pr ? `${link.repo} #${link.number}` : `${link.owner}/${link.repo}`}
                   </T>
-                  <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>{`#${link.number}`}</T>
+                  {open && pr ? <Checks summary={pr.checks_summary} /> : null}
+                  {open && pr && !pr.is_draft ? <Review decision={pr.review_decision} /> : null}
+                  {pr?.additions != null && pr.deletions != null ? (
+                    <T variant="caption" numberOfLines={1} style={{ fontVariant: ["tabular-nums"] }}>
+                      <T variant="caption" style={{ color: colors.positive }}>{`+${pr.additions.toLocaleString("en-US")}`}</T>
+                      {" "}
+                      <T variant="caption" style={{ color: colors.negative }}>{`−${pr.deletions.toLocaleString("en-US")}`}</T>
+                    </T>
+                  ) : null}
                 </View>
-                {pr && kind ? (
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm + 2, overflow: "hidden" }}>
-                    <StateChip kind={kind} compact />
-                    {open ? <Checks summary={pr.checks_summary} /> : null}
-                    {open && !pr.is_draft ? <Review decision={pr.review_decision} /> : null}
-                    {pr.additions != null && pr.deletions != null ? (
-                      <View style={{ flexDirection: "row", gap: space.xs }}>
-                        <T variant="caption" style={{ color: colors.positive, fontVariant: ["tabular-nums"] }}>{`+${pr.additions.toLocaleString("en-US")}`}</T>
-                        <T variant="caption" style={{ color: colors.negative, fontVariant: ["tabular-nums"] }}>{`−${pr.deletions.toLocaleString("en-US")}`}</T>
-                      </View>
-                    ) : null}
-                  </View>
-                ) : null}
-                {pr?.head && pr.base ? <Branches head={pr.head} base={pr.base} /> : null}
               </View>
-              {/* Its own 44 pt target: GitHub at once, without the sheet. Screen readers reach it as the card's action. */}
-              <Tap
-                label="Open on GitHub"
-                onPress={github}
-                feedback="highlight"
-                style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", marginEnd: space.xs }}
-              >
-                <Icon name="arrow.up.right" size={14} color={colors.muted} />
-              </Tap>
             </View>
           </CardSurface>
         </Tap>

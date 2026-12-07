@@ -101,6 +101,23 @@ export function repoOf(remote: string | null | undefined): string | null {
   return match ? match[1]!.toLowerCase() : null;
 }
 
+/** One machine's checkout of a project, as the merged lists keep it. */
+export type PrCheckout = { machineId: string; project: { id: string; name: string; kind?: string | null; repo?: { remote?: string | null } | null }; offline: boolean };
+
+/**
+ * The checkouts of `owner/repo` to ask for a pull request, best first: the thread's own project, the same repository
+ * on the thread's machine, on other reachable machines, then on machines known only from their cached lists. Groups
+ * never answer for one repository.
+ */
+export function rankPrCheckouts(checkouts: readonly PrCheckout[], repo: string, home: string | undefined, ownProjectId: string | undefined) {
+  const want = repo.toLowerCase();
+  const rank = (c: PrCheckout) => (c.machineId === home ? (c.project.id === ownProjectId ? 0 : 1) : c.offline ? 3 : 2);
+  return checkouts
+    .filter((c) => c.project.kind !== "group" && repoOf(c.project.repo?.remote) === want)
+    .sort((a, b) => rank(a) - rank(b))
+    .map((c) => ({ projectId: c.project.id, projectName: c.project.name, machineId: c.machineId }));
+}
+
 /** The merge capsule's menu: the methods the repository allows, in GitHub's order; the assessment's pick when GitHub said nothing. */
 export function mergeMethods(detail: Pick<PrDetailResult, "viewer"> | null | undefined, picked: MergeMethod): MergeMethod[] {
   const allowed = (detail?.viewer?.merge_methods ?? []).filter((m): m is MergeMethod => m in METHOD_WORDS);

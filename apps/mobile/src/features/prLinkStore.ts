@@ -1,15 +1,20 @@
 // The pull requests behind in-thread PR cards, shared by the card and its sheet so the sheet opens on what the card
 // already read and a merge in the sheet redraws the card. Like the desktop card (`apps/gpuix/src/transcript/PrCard.tsx`):
-// the detail comes from `github.pr.detail` on the project that owns the repository (the thread's own project first,
-// then any project on any machine with that GitHub remote), routed to that project's machine by `rpc`; an answer is
+// the detail comes from `github.pr.detail` on a checkout of the repository: the one on the thread's own machine first,
+// then the other machines' (online ones before cached ones), each asked on its own machine until one answers. Lists
+// merge every machine's checkout into one project row named after the machine the phone is at, so that row's id can
+// point at a machine that is asleep while the thread's own machine has the same repository. An answer is
 // reused for a minute, the sheet reads again when it opens, and at most 32 are kept for the app session.
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import type { MachineId } from "../../../../packages/kybern-client/src/types";
 import type { PrDetailResult, PrFile, Project, PullRequestLink } from "../state/protocol";
 import type { ProblemModel } from "../state/problems";
 import { listsOf, machineHub, problemFor, rpc, useApp } from "../state/runtime";
-import { repoOf } from "./prSheetModel";
+import { scopedKey } from "../../../../packages/kybern-client/src/machineMerge";
+import { rankPrCheckouts, repoOf } from "./prSheetModel";
 
-export type PrTarget = { projectId: string; projectName: string };
+/** A checkout of the repository: the project and, with several machines, the machine it is on. */
+export type PrTarget = { projectId: string; projectName: string; machineId?: MachineId };
 export type PrEntry = {
   /** Null when no known project has the repository. */
   target: PrTarget | null;
@@ -39,14 +44,29 @@ function put(key: string, entry: PrEntry) {
   listeners.forEach((fn) => fn());
 }
 
-/** The project that owns `owner/repo`: the thread's own project when it is that repository, else any other. */
-function targetFor(link: PullRequestLink, threadId: string): PrTarget | null {
-  const lists = listsOf(machineHub().view(), null);
+/**
+ * The checkouts of `owner/repo` to ask, best first: the thread's own project, then the same repository on the thread's
+ * machine, on other reachable machines, then on machines known only from their cached lists.
+ */
+export function targetsFor(link: Pick<PullRequestLink, "owner" | "repo">, threadId: string): PrTarget[] {
   const want = `${link.owner}/${link.repo}`.toLowerCase();
-  const own = lists.projects.find((p) => p.id === lists.threads.find((t) => t.id === threadId)?.project_id);
-  const matches = (p: Project | undefined) => !!p && p.kind !== "group" && repoOf(p.repo?.remote) === want;
-  const project = matches(own) ? own : lists.projects.find(matches);
-  return project ? { projectId: project.id, projectName: project.name } : null;
+  const matches = (p: Project | undefined): p is Project => !!p && p.kind !== "group" && repoOf(p.repo?.remote) === want;
+  const hub = machineHub();
+  const view = hub.view();
+  if (view.machines.length < 2) {
+    const lists = listsOf(view, null);
+    const own = lists.projects.find((p) => p.id === lists.threads.find((t) => t.id === threadId)?.project_id);
+    const ordered = [own, ...lists.projects.filter((p) => p !== own)].filter(matches);
+    return ordered.map((p) => ({ projectId: p.id, projectName: p.name }));
+  }
+  const home = hub.routeFor({ thread_id: threadId }) ?? hub.primaryMachineId;
+  const checkouts = view.projects.flatMap((logical) => logical.instances);
+  return rankPrCheckouts(checkouts, `${link.owner}/${link.repo}`, home, threadProjectOn(view, home, threadId));
+}
+
+/** The project id the thread has on its own machine (merged lists rename it to the row's id). */
+function threadProjectOn(view: ReturnType<ReturnType<typeof machineHub>["view"]>, machineId: MachineId | undefined, threadId: string) {
+  return machineId ? view.threads.byKey.get(scopedKey(machineId, threadId))?.thread.project_id : undefined;
 }
 
 /** Read the pull request again unless a read is under way. Keeps what was shown while it reads. */
@@ -55,25 +75,33 @@ export function loadPrLink(link: PullRequestLink, threadId: string): Promise<voi
   const running = inflight.get(key);
   if (running) return running;
   const known = cache.get(key);
-  const target = targetFor(link, threadId) ?? known?.target ?? null;
-  put(key, { target, detail: known?.detail, problem: known?.problem, at: known?.at ?? 0, loading: !!target });
-  if (!target) return Promise.resolve();
-  const work = rpc("github.pr.detail", { project_id: target.projectId, number: link.number })
-    .then(
-      (detail) => {
+  const found = targetsFor(link, threadId);
+  // The checkout that answered last goes first again.
+  const targets = known?.target ? [known.target, ...found.filter((t) => !sameTarget(t, known.target!))] : found;
+  const first = targets[0] ?? null;
+  put(key, { target: first, detail: known?.detail, problem: known?.problem, at: known?.at ?? 0, loading: !!first });
+  if (!first) return Promise.resolve();
+  const work = (async () => {
+    let failure: unknown;
+    for (const target of targets) {
+      try {
+        const detail = await rpc("github.pr.detail", { project_id: target.projectId, number: link.number }, target.machineId);
         // An unchanged answer keeps the old object, so nothing redraws.
         const same = known?.detail && JSON.stringify(known.detail) === JSON.stringify(detail);
         put(key, { target, detail: same ? known!.detail : detail, at: Date.now(), loading: false });
-      },
-      (e) => {
-        const problem = problemFor(e, { action: "load this pull request", goal: "load pull requests" }, { pr: true, params: { project_id: target.projectId } });
-        put(key, { target, detail: cache.get(key)?.detail, problem, at: Date.now(), loading: false });
-      },
-    )
-    .finally(() => inflight.delete(key));
+        return;
+      } catch (e) {
+        failure ??= e;
+      }
+    }
+    const problem = problemFor(failure, { action: "load this pull request", goal: "load pull requests" }, { pr: true, params: { project_id: first.projectId } });
+    put(key, { target: first, detail: cache.get(key)?.detail, problem, at: Date.now(), loading: false });
+  })().finally(() => inflight.delete(key));
   inflight.set(key, work);
   return work;
 }
+
+const sameTarget = (a: PrTarget, b: PrTarget) => a.projectId === b.projectId && a.machineId === b.machineId;
 
 /** After a merge or another action: what GitHub says next, drawn at once. */
 export function setPrDetail(link: PullRequestLink, detail: PrDetailResult) {
@@ -113,12 +141,12 @@ const FILE_PAGES = 20;
  */
 export function usePrFiles(target: PrTarget | null | undefined, number: number, head: string | undefined) {
   const status = useApp().status;
-  const key = `${target?.projectId ?? ""}:${number}:${head ?? ""}`;
+  const key = `${target?.machineId ?? ""}:${target?.projectId ?? ""}:${number}:${head ?? ""}`;
   const [files, setFiles] = useState<FilesPage | null>(() => filePages.get(key) ?? null);
   useEffect(() => {
     if (!target || !head || status !== "open") return;
     let live = true;
-    void rpc("github.pr.page", { project_id: target.projectId, number, kind: "files", page: 1 }).then(
+    void rpc("github.pr.page", { project_id: target.projectId, number, kind: "files", page: 1 }, target.machineId).then(
       (page) => {
         const next = { key, files: page.files, more: page.has_more };
         filePages.delete(key);

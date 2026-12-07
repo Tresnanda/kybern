@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkSections, checksFact, commentsFact, mergeConfirmCopy, mergeMethods, prSpokenSummary, reviewsFact, sheetPrimary } from "../src/features/prSheetModel.ts";
+import { checkSections, checksFact, commentsFact, mergeConfirmCopy, mergeMethods, prSpokenSummary, rankPrCheckouts, reviewsFact, sheetPrimary } from "../src/features/prSheetModel.ts";
 
 const pr = (over = {}) => ({
   number: 123,
@@ -94,4 +94,21 @@ test("the facts block words checks, reviews and comments", () => {
   assert.equal(reviewsFact(detail({ reviews: [] }, { review_decision: undefined })).text, "No reviews");
   assert.equal(commentsFact(0), "No comments");
   assert.equal(commentsFact(undefined), null);
+});
+
+test("a PR card asks the thread's own machine before the merged row's machine", () => {
+  const checkout = (machineId, id, remote, offline = false, kind = null) => ({ machineId, offline, project: { id, name: "app", kind, repo: { remote } } });
+  const checkouts = [
+    // The merged row takes its id from the machine the phone is at, which is asleep.
+    checkout("mac", "p-mac", "github.com/acme/app", true),
+    checkout("vps", "p-vps", "git@github.com:acme/app.git"),
+    checkout("fedora", "p-other", "github.com/acme/app"),
+    checkout("fedora", "p-own", "https://github.com/acme/app"),
+    checkout("fedora", "p-group", "github.com/acme/app", false, "group"),
+    checkout("fedora", "p-site", "github.com/acme/site"),
+  ];
+  assert.deepEqual(
+    rankPrCheckouts(checkouts, "Acme/App", "fedora", "p-own").map((t) => `${t.machineId}:${t.projectId}`),
+    ["fedora:p-own", "fedora:p-other", "vps:p-vps", "mac:p-mac"],
+  );
 });
