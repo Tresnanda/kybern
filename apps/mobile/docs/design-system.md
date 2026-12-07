@@ -25,29 +25,50 @@ that sets type (a `TextInput`, a raw `Text`) reads `useType()` for the scaled
 roles or `scaleFont`/`scaleLine` from `ui/textScale.ts` with `useTextScale()`.
 Icons, hit targets and bar heights do not scale.
 
-| Role | Size/line | Weight | iOS style | Android M3 | Use |
+Weight carries the hierarchy (round 16, the owner: "we are not using Bold
+enough"): titles bold with negative tracking per size, section headers bold in
+ink, row titles medium, reading text regular. The roles live in
+`src/ui/typeScale.ts` (pure; `tests/design-system.test.mjs` checks the
+hierarchy) and `theme.tsx` adds the two monospace roles.
+
+| Role | Size/line | Weight | Tracking iOS (SF) | Tracking Android (Inter) | Use |
 |---|---|---|---|---|---|
-| `largeTitle` | 34/41 | 700 | Large Title | headlineMedium | Home hero; native large titles do this for lists |
-| `title` | 22/28 | 600 | Title 2 | titleLarge | One per screen: note/task title, Android header |
-| `headline` | 17/22 | 600 | Headline | titleMedium | In-page headers, empty-state titles |
-| `body` | 17/24 | 400 | Body | bodyLarge | Row titles, fields |
-| `prose` | 17/26 | 400 | Body | bodyLarge | Long reading: Markdown, answers |
-| `callout` | 16/21 | 400 | Callout | bodyLarge | Task titles, criteria |
-| `subhead` | 15/20 | 400 | Subheadline | bodyMedium | Row subtitles, menu rows, toasts |
-| `label` | 15/20 | 500 | — | labelLarge | Button and chip labels |
-| `footnote` | 13/18 | 400 | Footnote | bodySmall | Meta lines, footers, captions |
-| `sectionHeader` | 13/18 | 600 | Footnote semibold | labelLarge | `SectionHeader` |
-| `caption` | 12/16 | 400 | Caption 1 | labelMedium | Badges, swipe-action labels |
-| `code` | 13/18 MONO | 400 | — | — | Commands, paths, branches in rows |
-| `mono` | 13/20 MONO | 400 | — | — | Code blocks |
+| `largeTitle` | 34/41 | 700 | −0.7 | −0.74 (Display Bold) | Home's greeting, the welcome, large page titles |
+| `title` | 28/34 | 700 | −0.5 | −0.59 (Display Bold) | One per screen: Settings, a note, a task, Connect |
+| `headline` | 20/25 | 600 | −0.3 | −0.33 | In-page headers, empty-state and dialog titles |
+| `sectionHeader` | 17/22 | 700 | −0.2 | 0 | `SectionHeader`, inbox shelves, Settings/Notes/Tasks groups, `Group`, sheet sections; always `ink` |
+| `count` | 15/22 | 400, tabular | 0 | 0 | The number beside a section header, in `muted` |
+| `rowTitle` | 17/22 | 500 | 0 | 0 | The primary line of a thread row (inbox, Home) |
+| `body` | 17/26 | 400 | 0 | 0 | Fields, plain text |
+| `prose` | 17/26 | 400 | 0 | 0 | Long reading: Markdown, answers, note bodies |
+| `callout` | 16/24 | 400 | 0 | 0 | Task titles, criteria |
+| `subhead` | 15/21 | 400 | 0 | 0 | Row subtitles, toasts, slim rows |
+| `label` | 15/21 | 500 | 0 | 0 | Buttons, chips, menu rows, filter values |
+| `footnote` | 13/19 | 400 | 0 | 0 | Meta lines, captions under titles |
+| `caption` | 13/19 | 400 | 0 | 0 | Status labels, times, badges |
+| `code` | 13/19 MONO | 400 | — | — | Commands, paths, branches in rows |
+| `mono` | 13/21 MONO | 400 | — | — | Code blocks |
+
+- Section headers outrank their rows by weight (700 over the rows' 500 at the
+  same 17 pt) and by space (24 pt above, 4 pt below). Rows stay medium: at
+  semibold a 20-row inbox reads as twenty headings.
+- The bento's numeral is `largeTitle` in **semibold**, one weight under the
+  greeting: the 40 pt light numeral read as a second display style beside the
+  bold headings. Tile counts ("Running 1") are regular, tabular, secondary.
+- Nothing under 18 pt is lighter than 400; light (300) exists only at 28 pt and
+  up and nothing in the scale uses it now.
+- Large text: every role scales with Dynamic Type (ceiling 160 %, reading text
+  200 %) and the in-app text size; the greeting shrinks to fit one line
+  (`adjustsFontSizeToFit`, 80 %), section headers truncate to one line with the
+  count kept.
 
 **Android font.** iOS draws the system SF font. Android draws Inter (SF Pro may
 not ship off Apple platforms): `@expo-google-fonts/inter` 400/500/600/700 and
-Inter Display Light/Medium (rsms/inter 4.1, OFL, `assets/fonts`) for 28 pt and
-up. Android doesn't choose a weight inside a custom family, so
+Inter Display Light/Medium/SemiBold/Bold (rsms/inter 4.1, OFL, `assets/fonts`)
+for 28 pt and up. Android doesn't choose a weight inside a custom family, so
 `src/ui/fontFamily.ts` maps each `fontWeight` + `fontSize` to its own family
-(400 and lighter at 28+ is Display Light, the September 40 pt style; Light
-never goes below 28) and sets size-specific tracking (0 below 20 pt, then
+(at 28+: 400 and lighter Display Light, 500–700 their Display faces, so bold
+titles are Inter Display Bold; Light never goes below 28) and sets size-specific tracking (0 below 20 pt, then
 −0.017 to −0.022 em, replacing the negative values tuned for SF). Import `Text`
 and `TextInput` from `src/ui/Text.tsx`, never from `react-native`
 (`tests/fonts.test.mjs`); a nested span keeps its parent's face unless it sets a
@@ -182,13 +203,29 @@ subtitle?, children?, inline? }`. `children` is a submenu; `inline` shows them a
 their own section. A trailing destructive run is set apart automatically. No
 Cancel item, ever. Actions run after the menu has closed.
 
-| Trigger | Component | iOS | Android |
-|---|---|---|---|
-| Long-press a row | `ListRow menu`, or `<ContextMenu items>{({ onLongPress, open }) => row}</ContextMenu>` | Native UIContextMenu (lift, blur, haptic, native submenus with checkmarks) | Themed menu growing out of the row at the touch point |
-| Header buttons + “…” | `<HeaderActions buttons menu />` inside the screen | Native bar buttons (`Stack.Toolbar`), native pull-down menu | Text/icon buttons + themed menu |
-| Tap a “…” or a value | `<MenuButton items label>` (children = custom trigger) | Themed menu over chrome blur (UIKit tap menus need a bar button or a native dependency) | Themed menu |
+**One menu path.** Every item menu, on both platforms, is presented by
+`useMenuSurface()` in `ActionMenu.tsx`, and so opens and closes with the
+thread "…" menu's motion (the owner's pick, round 16). The triggers are thin
+wrappers over it:
 
-Themed menu (MorphingMenu + MenuPanel): opaque `surface` on Android, 272 pt
+| Trigger | Component |
+|---|---|
+| Long-press a row | `ListRow menu`, or `<ContextMenu items>{({ onLongPress, open }) => row}</ContextMenu>` |
+| The glass "…" circle (thread menu, page headers, sidebar) | `<GlassMenuButton items label />` (`glass/PageChrome.tsx`) |
+| Tap a “…”, a value, a chip, a capsule (space picker values, composer project/machine/workspace capsules, model pills, PR state) | `<MenuButton items label>` (children = custom trigger) |
+| A custom trigger (the header space pill, the PR sheet's "…" and merge ⌄) | `const menu = useMenuSurface()`, `menu.show({ items, origin, sourceIcon \| source })`, `menu.element`, `GLASS_HIDDEN` on the trigger while `menu.active` |
+| Header buttons + “…” | `<HeaderActions buttons menu />` (uses `MenuButton`) |
+
+The presenter fixes the props, so no call site picks its own: `placement="auto"`,
+`MENU_WIDTH` (248), the trigger redrawn on the surface (`sourceIcon` for a
+glyph, `source` for a chip's or value's content), the same springs open and
+closed, and the trigger hidden at `GLASS_HIDDEN` (0.02 opacity, so iOS glass
+keeps its layer) until the menu has fully closed. Never render `MorphingMenu`
+for a menu of items (`tests/design-system.test.mjs` checks): only the
+composer's attachment "+" (its bounded `attachment` return hands off to a
+picker) and send-mode menus, which aren't item menus, use it directly.
+
+Themed menu (MorphingMenu + MenuPanel): opaque `surface` on Android, 248 pt
 wide, radius 20, 6 pt padding, `scrimLight` scrim (20 % light, 36 % dark);
 optional title naming the object; 48 pt rows with a 20 pt icon or `leading`
 mark (a `SpaceTile`), `subhead` labels, accent check, chevron for submenus;
@@ -214,9 +251,15 @@ Anchoring and motion:
   row): centre on `MASS`, size on `SIZE`, corners from the trigger's radius to
   20. Its outline (shadow, hairline; the opaque surface on Android) trails on
   `TRAIL` and stretches toward where the surface came from (`gooeyLag`): a
-  short tail out of the trigger on open, a swell as it drains back on close. Its material condenses out of the trigger over the first 20 % of the size
-  spring and dissolves back into it on close, before the modal is removed. Text
-  never scales; Reduce Motion cross-fades.
+  short tail out of the trigger on open, a swell as it drains back on close.
+  The material stays opaque from the trigger to the open menu and back, with
+  the trigger (glyph or custom content) redrawn on it, fading in over the last
+  quarter of the return while the real trigger is hidden under it, the same
+  for a "…", a value and a chip. (Custom triggers used to drop the material a
+  fifth of the way home: the surface vanished mid-contract.) Only a
+  long-pressed row, which has no trigger to return to, lets the material
+  condense out of and thin back into the row. Text never scales; Reduce Motion
+  cross-fades.
 - Spaces in a menu use `leading: <SpaceTile size={20} />`. Native iOS menus
   can't draw views: give them `nativeIcon` (the space's letter, `p.square.fill`).
 
@@ -590,31 +633,30 @@ and `favoriteModelsModel.ts`.
 
 ### Home (`app/index.tsx`, `HomeDashboard.tsx`, `homeModel.ts`)
 
-An overview, then what to pick up, in Kybern's September identity: the mark,
-the 40 pt display greeting, flat rows. Nothing animates in: Home opens many
+An overview, then what to pick up: the mark, the bold large-title greeting,
+the bento, then up to six threads. Nothing animates in: Home opens many
 times a day. The bento's tiles are the cards on the page; the header and the
 composer are glass.
 
 ```
 (≡)          ( ▦ Personal ⌄ )        (☑ 📄 ⚙)     floating header; the space pill only with 2+ spaces
 ◗                                                   the Kybern mark, 30 pt
-Good evening                                        largeTitle (40), the time of day
+Good evening                                        largeTitle (34 bold), the time of day
 Sunday, 6 December · 2 threads need you             footnote, secondary: the date and one count
 ┌──────────────────┐ ┌──────────────┐
 │ 🔔         ◎◎    │ │ ◐        ◎   │              22 pt status icon top-left, harness logos top-right
-│                  │ │ Running 1    │              small: the name, then its count in light
+│                  │ │ Running 1    │              small: the name, then its count (regular, tabular)
 │ 3                │ └──────────────┘
-│ Needs you        │ ┌──────────────┐              hero: 40 pt light numeral over its name
+│ Needs you        │ ┌──────────────┐              hero: 34 pt semibold numeral over its name
 │ Fix the login    │ │ ✓            │
 │ redirect         │ │ To review 2  │
 └──────────────────┘ └──────────────┘
 ┌────────────────────────────────────┐
 │ ∿ Activity       2 agents · 1 process│              the live line, or "Idle"
 └────────────────────────────────────┘              GlassSurface tiles (opaque on Android), radius lg, 16 pt inside, 12 pt gaps
-Pick up a thread                          View all  the inbox's first three rows
-Projects                                   See all
-[📁 kybern     ] [📁 site      ] [📁 docs …      →      148 pt `card` blocks, scroll sideways
- • 2 running     • Idle          • 1 needs you
+Pick up a thread                          View all  bold SectionHeader, 24 pt above, 4 below
+[mark] Fix the login redirect          ● Working    the inbox's first six rows (`HOME_THREADS`)
+       📁 kybern  💻 fedora                          …
 ( composer card with the context capsules )        floats over the page; content scrolls under it
 ```
 
@@ -641,11 +683,12 @@ Projects                                   See all
   layout, whose sidebar is the inbox, its most urgent thread. Activity opens
   Activity. Spoken: "3 threads need you, Claude Code and Codex. Newest: Fix
   the login redirect".
-- Project cards: the folder (or a group's stack), the name and one state line,
-  most urgent first ("1 needs you", "2 running", "3 to review", "Idle"). A tap
-  makes it the composer's project and focuses the composer; the composer's
-  project has a 1 pt ink edge. Long-press, or the screen reader's "Open project"
-  action, opens the project page.
+- No Projects section (removed in round 16 to make room for threads): six
+  thread rows fill a phone between the bento and the composer, and Projects
+  stays in the Threads "…" menu (Go to). The composer's project capsule picks
+  the project for a new thread.
+- Rhythm: 4–6 pt inside a group (greeting and caption, header and rows), 18 pt
+  under the mark, 24 pt between groups (caption → bento → Pick up a thread).
 - No task list: Tasks is one tap away in the header, and the caption names the
   count of tasks to do when no thread needs you.
 - The dock floats over the page as on the thread screen: the `ProgressiveEdge`
@@ -705,10 +748,15 @@ no machine filter in lists (the composer picks the machine for a new thread).
   the active one checked, then New space and Manage spaces). With one space the
   title is plain text and New space sits in "…". Then search and "…" (Start a
   thread; Projects, Pull requests, Activity, Resume a session; Agent, Archived
-  threads, Mark all as read). Below: "All projects ⌄", the project filter. No
+  threads, Mark all as read). Below: the filter line, "All projects ⌄" (the
+project filter, a `label` ink value with a chevron, so it reads as a control
+and not a heading) and, when Home's bento or the Agent menu narrowed the list,
+a filled chip on the trailing edge ("To review ×", `raised`, 32 pt, 44 pt
+target) whose tap clears it. No
   link list at the bottom: Home's capsule has Tasks, Notes and Settings.
-- Shelves (`inboxItems`), in this order, each with a caption-style
-  `SectionHeader` (12 pt glyph, name, count). None of them fold:
+- Shelves (`inboxItems`), in this order, each a bold `SectionHeader` (15 pt
+  ink glyph, the name in `sectionHeader`, the count in `count` muted). None of
+  them fold:
   1. 📌 **Pinned**, only when something is pinned.
   2. ⚡ **Running**: agents at work, newest first. (T3 folds its Working
      shelf; the owner asked for running first and open.)
@@ -720,9 +768,21 @@ no machine filter in lists (the composer picks the machine for a new thread).
      no heading.
   No segmented control: a segment would hide threads that need the reader.
   Search and the archive are one flat list. Home's "Pick up a thread" shows the
-  first two in this order (`inboxOrder`).
-- Row: the agent's mark, the title in one line (`label` weight, 17 pt on the
-  phone), then 📁 project and 💻 machine (two or more machines) in `footnote`.
+  first six in this order (`inboxOrder`).
+- Pagers: "Show 25 more" only ever follows a group that has rows and more to
+  show. A list with no rows has no pager, even while the computers hold
+  unlisted threads.
+- Empty and filtered (`inboxEmpty`): one centred `Empty` naming the filter and
+  the way out, the most specific filter first. Search: "No results for “x”" +
+  Clear search. Home's tiles: "Nothing to review" / "Finished threads you
+  haven't opened yet show up here.", "Nothing needs you", "No agents are
+  working" (with " in kybern" under a project filter) + **Show all threads**,
+  which clears every filter. Archive: "No archived threads". Nothing listed but
+  older threads on the computers: "No recent threads" + Show older threads. A
+  project or agent alone: "No threads in site" + Show all threads. Nothing at
+  all: "No threads yet", no action.
+- Row: the agent's mark, the title in one line (`rowTitle`, 17 pt medium; the
+  iPad sidebar's narrow column `label`), then 📁 project and 💻 machine (two or more machines) in `footnote`.
   Trailing: the status as a dot and a `caption` label (`STATUS_LABEL`:
   Approval, Needs input, Working, Failed, Done; accent for requests, red for
   failed, a breathing dot while working), else the time. The iPad sidebar's

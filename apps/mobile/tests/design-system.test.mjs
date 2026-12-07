@@ -161,3 +161,24 @@ test("weight carries the type hierarchy", () => {
     if (style.fontSize < 18) assert.ok(Number(style.fontWeight) >= 400, role);
   assert.deepEqual([...typeScale.count.fontVariant], ["tabular-nums"]);
 });
+
+test("every item menu goes through the one presenter", () => {
+  // Only ActionMenu's presenter and the composer's attachment/send menus (not item menus) render MorphingMenu.
+  const allowed = new Set(["src/ui/ActionMenu.tsx", "src/features/Composer.tsx", "src/components/liquid/MorphingMenu.tsx"]);
+  const root = new URL("..", import.meta.url).pathname;
+  const files = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(join(root, dir))) {
+      const rel = join(dir, name);
+      if (statSync(join(root, rel)).isDirectory()) walk(rel);
+      else if (rel.endsWith(".tsx")) files.push(rel);
+    }
+  };
+  walk("app");
+  walk("src");
+  const direct = files.filter((f) => !allowed.has(f) && /<MorphingMenu\b/.test(readFileSync(join(root, f), "utf8")));
+  assert.deepEqual(direct, []);
+  // No call site picks its own width or closing motion.
+  for (const f of files.filter((f) => f !== "src/features/Composer.tsx"))
+    assert.doesNotMatch(readFileSync(join(root, f), "utf8"), /closingMotion=|preferredWidth=/, f);
+});

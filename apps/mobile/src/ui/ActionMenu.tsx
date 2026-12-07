@@ -1,10 +1,18 @@
-// Action menus: one item model (menuModel.ts), three triggers, all drawing the
-// September themed menu (MorphingMenu) on both platforms. No native
-// UIContextMenu or pull-down: September never used one.
+// Action menus: one item model (menuModel.ts) and one presenter
+// (`useMenuSurface`), so every menu opens and closes with the thread "…" menu's
+// motion: the same MorphingMenu props (auto placement, MENU_WIDTH, the trigger
+// redrawn on an opaque surface, the same springs, the trigger hidden at
+// GLASS_HIDDEN while the menu is up). No native UIContextMenu or pull-down.
 //
-//   ContextMenu   long-press on a row: the menu grows out of the row at the touch point.
-//   MenuButton    tap a button or a value ("…", "Medium ⌄"): the trigger becomes the menu.
-//   HeaderActions the header's trailing icon buttons, text buttons and "…".
+//   ContextMenu     long-press on a row: the menu grows out of the row at the touch point.
+//   MenuButton      tap a button or a value ("…", "Medium ⌄"): the trigger becomes the menu.
+//   GlassMenuButton the glass "…" circle (PageChrome; the thread menu, the page headers).
+//   HeaderActions   the header's trailing icon buttons, text buttons and "…".
+//
+// Screens with a custom trigger (the space pill, the PR sheet's "…" and merge ⌄)
+// call `useMenuSurface().show()` themselves. Never render MorphingMenu directly
+// for a menu of items; only the composer's attachment and send-mode menus,
+// which aren't item menus, do.
 //
 // Item actions run the moment an item is chosen on Android: the menu dissolves
 // over whatever the action opens, so a navigation never waits for the close.
@@ -232,8 +240,9 @@ type SurfaceRequest = {
 };
 
 /**
- * Opens the themed menu from code: `show()` with the trigger's window rect.
- * Render `element` anywhere in the tree.
+ * The one menu presenter: `show()` with the trigger's window rect, render
+ * `element` anywhere in the tree, and hide the trigger with GLASS_HIDDEN while
+ * `active` (the menu redraws it). Every item menu goes through here.
  */
 export function useMenuSurface() {
   const [request, setRequest] = useState<SurfaceRequest | null>(null);

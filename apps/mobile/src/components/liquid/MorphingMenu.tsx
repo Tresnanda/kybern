@@ -42,6 +42,11 @@ export type MenuOrigin = {
 import { useOverlayOffset } from "../../ui/measure";
 import { CORNER, DURATION, MASS, SIZE, TRAIL, gooeyLag } from "./motion";
 import { useGlass } from "../../ui/glass/useGlass";
+/**
+ * Every themed menu's width: the thread "…" menu's, which the owner picked as
+ * the one menu motion (round 16). Only the composer's attachment menu sets its own.
+ */
+export const MENU_WIDTH = 248;
 /** Final corner radius of a menu surface (the September menus' 28). */
 const MENU_RADIUS = 28;
 /** Space between a trigger and the menu it opens. */
@@ -75,7 +80,7 @@ export function MorphingMenu({
   placement = "below",
   sourceIcon = "ellipsis",
   dismissLabel = "Dismiss thread menu",
-  preferredWidth = 272,
+  preferredWidth = MENU_WIDTH,
   closingMotion = "spring",
   point: touch,
   originRadius,
@@ -394,14 +399,16 @@ export function MorphingMenu({
             : interpolate(size.get(), [0.1, 0.45], [0, 1], "clamp"),
         ),
   }));
-  // A trigger that stays on screen (a chip, a value, a row) shows through the
-  // silhouette near its seed: the material condenses out of it on open and
-  // thins back into it on close, so no blank pill covers the trigger while the
-  // modal is torn down. Menus that redraw their source icon keep an opaque
-  // material; the attachment return fades at its source before its picker.
+  // One handoff for every trigger, the thread "…" menu's: the material stays
+  // opaque from the trigger to the open menu and back, and the trigger (its
+  // glyph, or a chip's or value's own content) is redrawn on it, fading in over
+  // the last quarter of the return as the real trigger hides under it. (Custom
+  // triggers used to drop the material at a fifth of the way home, so the
+  // surface vanished mid-contract and the chip popped in.) Only a long-pressed
+  // row, which has no trigger to return to, lets the material condense out of
+  // and thin back into the row; the attachment return fades at its source
+  // before its picker.
   const dissolve = !hasSource;
-  /** A custom trigger is redrawn at the origin (worklets can't capture the element itself). */
-  const redrawn = !sourceIcon && source != null;
   const materialStyle = useAnimatedStyle(() => ({
     opacity: reduced
       ? fade.get()
@@ -409,13 +416,9 @@ export function MorphingMenu({
         ? opening.get()
           ? interpolate(size.get(), [0.05, 0.35], [0, 1], "clamp")
           : interpolate(size.get(), [0.15, 0.5], [0, 1], "clamp")
-        : redrawn
-          ? // A redrawn custom trigger carries its own background: the surface
-            // must be gone before the body reaches the trigger's (larger) box.
-            interpolate(size.get(), [0.04, 0.22], [0, 1], "clamp")
-          : open || !attachmentExit
-            ? 1
-            : interpolate(size.get(), [0, 0.12], [0, 1], "clamp"),
+        : open || !attachmentExit
+          ? 1
+          : interpolate(size.get(), [0, 0.12], [0, 1], "clamp"),
   }));
   // The menu's shadow and hairline belong to the open surface; at the trigger's
   // size they would ring the redrawn trigger as a second outline.

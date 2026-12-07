@@ -1,22 +1,20 @@
 import { router } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Linking, Platform, View } from "react-native";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Linking, View } from "react-native";
 import Animated, { ReduceMotion, useReducedMotion, withSpring, withTiming } from "react-native-reanimated";
 import { prButtonLabel } from "../../../../packages/kybern-client/src/groups";
 import { isChildThread } from "../../../../packages/kybern-client/src/subagents";
 import providerMarks from "../generated/provider-marks.json";
-import { MorphingMenu, type MenuOrigin } from "../components/liquid/MorphingMenu";
 import { DURATION, EASE_OUT } from "../components/liquid/motion";
 import { useLayout } from "../state/layout";
 import { childState } from "../../../../packages/kybern-client/src/delegations";
 import { prPlan, repoPullRows } from "../state/groups";
 import type { GitStatus, ProviderKind, Thread } from "../state/protocol";
 import { refresh, rpc, threadMachine, useThreadConnection } from "../state/runtime";
-import { MenuPanel } from "../ui/ActionMenu";
+import { GlassMenuButton } from "../ui/glass/PageChrome";
 import { Alert } from "../ui/Alert";
 import { failedToast } from "../ui/failedToast";
-import { GLASS_HIDDEN, GlassButtonGroup, GlassCircleButton, GlassPill, glassEntering, glassExiting, useGlass } from "../ui/glass";
-import { measureTrigger } from "../ui/measure";
+import { GlassButtonGroup, GlassCircleButton, GlassPill, glassEntering, glassExiting, useGlass } from "../ui/glass";
 import type { MenuItem } from "../ui/menuModel";
 import { Icon, T } from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
@@ -26,9 +24,6 @@ import { openAgents } from "./AgentsSheet";
 import { agentsPill, PILL_MARK, stackWidth, type PillPhase } from "./agentsPillModel";
 import { WaitingBadge } from "./HeldMessages";
 import { archiveThread, useThreadMachineItems } from "./threadActions";
-
-/** The thread menu's width: an iOS menu's 250, never stretched across the phone. */
-const MENU_WIDTH = 248;
 
 /**
  * The thread's "…" menu, after the September 29 menu, filtered to what people
@@ -184,67 +179,10 @@ export function WorkspaceMenu({ thread }: { thread?: Thread | null }) {
         ]
       : []),
   ];
-  return <ThreadMenuButton items={items} label="Thread options" />;
+  // The one menu presenter (`useMenuSurface` through `GlassMenuButton`): every menu opens and closes like this one.
+  return <GlassMenuButton items={items} label="Thread options" />;
 }
 
-/**
- * The header's "…" circle and the themed menu growing out of it, at the thread
- * menu's own width. The same surface as `GlassMenuButton`, which is fixed at the
- * kit's 272 pt.
- */
-function ThreadMenuButton({ items, label }: { items: readonly MenuItem[]; label: string }) {
-  const anchor = useRef<View>(null);
-  const [origin, setOrigin] = useState<MenuOrigin | null>(null);
-  const [open, setOpen] = useState(false);
-  // iOS runs the chosen action once the menu has gone (it may open a sheet or an alert).
-  const pending = useRef<(() => void) | undefined>(undefined);
-  const close = useCallback(() => setOpen(false), []);
-  const closed = useCallback(() => {
-    setOrigin(null);
-    const action = pending.current;
-    pending.current = undefined;
-    action?.();
-  }, []);
-  return (
-    <>
-      <View ref={anchor} collapsable={false} style={origin ? GLASS_HIDDEN : undefined}>
-        <GlassCircleButton
-          name="ellipsis"
-          label={label}
-          expanded={origin !== null}
-          onPress={() =>
-            measureTrigger(anchor.current, (rect) => {
-              pending.current = undefined;
-              setOrigin(rect);
-              setOpen(true);
-            })
-          }
-        />
-      </View>
-      {origin ? (
-        <MorphingMenu
-          origin={origin}
-          placement="auto"
-          sourceIcon="ellipsis"
-          preferredWidth={MENU_WIDTH}
-          dismissLabel="Close menu"
-          open={open}
-          onClose={close}
-          onClosed={closed}
-        >
-          <MenuPanel
-            items={items}
-            onSelect={(item) => {
-              close();
-              if (Platform.OS === "android") item.onPress?.();
-              else pending.current = item.onPress;
-            }}
-          />
-        </MorphingMenu>
-      ) : null}
-    </>
-  );
-}
 /**
  * The thread's floating workspace chrome just above the composer: Files,
  * Terminal and Agents on one glass capsule (phone; on iPad they open the
