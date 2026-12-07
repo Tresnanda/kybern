@@ -77,21 +77,21 @@ export function TerminalPane({ threadId, width }: { threadId: string; width: num
   const current = tabs.find(tab => tab.id === selected) ?? tabs[tabs.length - 1]
   const cols = () => Math.max(20, fitTerminal(width, 0, CELL, ROW).cols)
   const refresh = async () => {
-    try { const result = await threadClient(threadId)!.call('terminals.list', { thread_id: threadId }); if (alive.current) setTabs(result.terminals) }
+    try { const result = await requireThreadClient(threadId).call('terminals.list', { thread_id: threadId }); if (alive.current) setTabs(result.terminals) }
     catch (e) { if (alive.current) setError(asError(e)) }
   }
   const create = async (command?: string[], kind = 'shell') => {
     if (busy) return
     setBusy(true); setError(null)
     try {
-      const tab = await threadClient(threadId)!.call('terminals.create', { thread_id: threadId, cols: cols(), rows: 24, ...(command ? { command } : {}) })
+      const tab = await requireThreadClient(threadId).call('terminals.create', { thread_id: threadId, cols: cols(), rows: 24, ...(command ? { command } : {}) })
       kinds.current.set(tab.id, kind)
       if (alive.current) { setTabs(old => [...old.filter(t => t.id !== tab.id), tab]); select(tab.id) }
     } catch (e) { if (alive.current) setError(asError(e)) } finally { if (alive.current) setBusy(false) }
   }
   const close = async (id: string) => {
     try {
-      await threadClient(threadId)!.call('terminals.close', { terminal_id: id })
+      await requireThreadClient(threadId).call('terminals.close', { terminal_id: id })
       const left = tabs.filter(t => t.id !== id)
       setTabs(left); if (selected === id) select(null)
       // The pane always shows a live terminal: closing the last tab opens a fresh shell.

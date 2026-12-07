@@ -6,7 +6,7 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
 import type { TerminalInfo, Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { subagentThreadPhase } from '../../../../packages/kybern-client/src/subagents.ts'
-import { closePaneState, createPane, PaneProvider, selectPaneThread, threadClient, useApp } from '../state.ts'
+import { closePaneState, createPane, PaneProvider, selectPaneThread, requireThreadClient, useApp, useThreadLive } from '../state.ts'
 import { getGroup, updateGroup, useGroup } from '../split/store.ts'
 import { observeElementBounds } from '../native/layout.ts'
 import { ErrorBoundary } from '../shell/ErrorBoundary.tsx'
@@ -123,6 +123,7 @@ function TerminalTab({ leafId, threadId, tab }: { leafId: string; threadId: stri
   const machineId = tab.machineId
   const machine = useMachines().find((m) => m.machineId === machineId)
   const connected = machineId ? !!machine && !machine.offline : open
+  const threadLive = useThreadLive(machineId ? null : threadId)
   const [info, setInfo] = useState<TerminalInfo | 'missing' | null>(null)
   const key = tabKey(tab)
   useEffect(() => {
@@ -131,15 +132,15 @@ function TerminalTab({ leafId, threadId, tab }: { leafId: string; threadId: stri
     setInfo(null)
     // A machine that cannot be reached right now shows the ended state; the tab comes back when the machine does.
     try {
-      const client = machineId ? clientFor(machineId) : threadClient(threadId)!
+      const client = machineId ? clientFor(machineId) : requireThreadClient(threadId)
       void client.call('terminals.list', machineId ? {} : { thread_id: threadId }).then((result) => { if (live) setInfo(result.terminals.find((t) => t.id === tab.id) ?? 'missing') }, () => { if (live) setInfo('missing') })
     } catch { setInfo('missing') }
     return () => { live = false }
-  }, [threadId, tab.id, connected, machineId])
+  }, [threadId, tab.id, connected, machineId, threadLive])
   const restart = async () => {
     const created = machineId
       ? await clientFor(machineId).call('terminals.create', { cols: 100, rows: 24 })
-      : await threadClient(threadId)!.call('terminals.create', { thread_id: threadId, cols: 100, rows: 24 })
+      : await requireThreadClient(threadId).call('terminals.create', { thread_id: threadId, cols: 100, rows: 24 })
     updateGroup(leafId, (g) => ({ ...g, tabs: g.tabs.map((t) => tabKey(t) === key ? { kind: 'terminal', id: created.id, ...(machineId ? { machineId } : {}) } : t), active: `terminal:${created.id}` }))
   }
   if (info === null) return <LoadingLines testId="terminal-tab-loading" />

@@ -50,7 +50,7 @@ export function ArtifactsPane({ thread }: { thread: Thread }) {
   const older = async () => {
     if (before === null || busy) return
     setBusy(true)
-    try { const result = await threadClient(thread.id)!.call('threads.artifacts.list', { thread_id: thread.id, before_seq: before }); setItems(old => [...old, ...result.artifacts.filter(a => !old.some(b => a.seq === b.seq))]); setBefore(result.next_before_seq) }
+    try { const result = await requireThreadClient(thread.id).call('threads.artifacts.list', { thread_id: thread.id, before_seq: before }); setItems(old => [...old, ...result.artifacts.filter(a => !old.some(b => a.seq === b.seq))]); setBefore(result.next_before_seq) }
     catch (e) { failed.current = 'older'; setError(asError(e)) } finally { setBusy(false) }
   }
   const publish = async (artifact: Pick<ArtifactView, 'path' | 'url'>) => {
@@ -58,7 +58,7 @@ export function ArtifactsPane({ thread }: { thread: Thread }) {
     setBusy(true); setError(null)
     try {
       const message = { parts: [{ type: 'text' as const, text: publishArtifactPrompt(artifact) }] }
-      const client = threadClient(thread.id)!
+      const client = requireThreadClient(thread.id)
       if (thread.status === 'running' || thread.status === 'awaiting-approval') {
         await client.call('queue.add', { id: crypto.randomUUID(), thread_id: thread.id, message })
         setNotice('Publishing capability check queued.')

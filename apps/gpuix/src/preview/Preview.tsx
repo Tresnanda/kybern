@@ -7,7 +7,7 @@ import { activeEnvironment } from '../shell/environment.ts'
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { VIEWPORT_PRESETS, isViewportSizeValid, parseViewportField } from '../../../../packages/kybern-client/src/previewViewport.ts'
 import type { PreviewOpenRequestedNotification, PreviewServersListResult } from '../../../../packages/kybern-client/src/types.ts'
-import { getState, localClient, machineOfThreadId, ownProjectId, threadClient, useApp } from '../state.ts'
+import { getState, localClient, machineOfThreadId, ownProjectId, threadClientOrNull, useApp, useThreadLive } from '../state.ts'
 import { clientFor, useMachines, useMachineView } from '../machines/index.ts'
 import { setNav, useNav } from '../nav/store.ts'
 import { addWindowKeyHandler, onWindowKeyDown } from '../nav/keys.ts'
@@ -160,6 +160,7 @@ function DeviceToolbar({ threadId }: { threadId: string }) {
 /** Agent requests and shortcut live outside the dock; closing it unmounts its UI. */
 export function PreviewIntegration({ insetBottom = 0 }: { insetBottom?: number } = {}) {
   const id = useApp(s => s.selectedId), connected = useApp(s => s.status === 'open')
+  const threadLive = useThreadLive(id)
   const page = useNav(s => s.page), settings = useNav(s => s.settingsOpen)
   const floating = useSyncExternalStore(subscribePreviews, floatingPreview)
   const dock = useDock(id), windowWidth = useWindowWidth(), sidebarWidth = useSidebarWidth(), sidebarOpen = useApp(s => s.sidebarOpen)
@@ -174,10 +175,12 @@ export function PreviewIntegration({ insetBottom = 0 }: { insetBottom?: number }
     if (!connected) return
     // Requests come from the machine the user is at and from the selected thread's machine.
     const clients = new Set([localClient()!])
-    try { clients.add(threadClient(id)!) } catch { /* that machine is offline */ }
+    // An away machine is listened to again once it is back.
+    const remote = threadClientOrNull(id)
+    if (remote) clients.add(remote)
     const offs = [...clients].map(client => client.onNotification('previews.open_requested', payload => { const request = payload as PreviewOpenRequestedNotification; showPreview(request.thread_id, true); void openPreview(request.thread_id, request.target) }))
     return () => { for (const off of offs) off() }
-  }, [connected, id])
+  }, [connected, id, threadLive])
   // A closed browser tab ends its page (ADE-128), and the preview forwards open browsers show are renewed every 10 s; the
   // daemon closes the ones nobody renews (#350, `lifetime.ts`).
   useEffect(() => {

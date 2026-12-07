@@ -52,7 +52,7 @@ const instances = [
 const view = { projects: [{ key: 'root:shared-root', name: 'Project', spaceId: null, colorSeed: 'shared-root', instances, primary: instances[0]! }], machines: rows }
 mock.module('../machines/index.ts', () => ({ ...machines, useMachines: () => rows, useMachineView: () => view, clientFor: client }))
 const thread = { id: 'preview-thread', project_id: project.id, cwd: project.path }
-mock.module('../state.ts', () => ({ ...state, localClient: () => client('a'), threadClient: () => client('b'), machineOfThreadId: () => 'b', getState: () => ({ ...initialState, threads: [thread], projects: [project] }) }))
+mock.module('../state.ts', () => ({ ...state, localClient: () => client('a'), threadClient: () => client('b'), threadClientOrNull: () => client('b'), useThreadLive: () => true, requireThreadClient: () => client('b'), machineOfThreadId: () => 'b', getState: () => ({ ...initialState, threads: [thread], projects: [project] }) }))
 const { PreviewPane } = await import('./Preview.tsx')
 const { recordRecent, recentsKeyForThread } = await import('./recents.ts')
 const { ThemeProvider, useTheme } = await import('../ui.tsx')
