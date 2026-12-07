@@ -497,6 +497,8 @@ export function useThreadValue<T>(
       // whether or not the computer the phone is at answers (#245).
       const owner = id ? remoteOwner(id) : undefined;
       if (owner) ensureRemoteEvents(owner);
+      // A thread no machine lists (a delegated child, a subagent) while the paired computer can't answer: find its machine.
+      else if (id) locateThread(id);
       if (id) {
         const at = openedThreads.indexOf(id);
         if (at >= 0) openedThreads.splice(at, 1);
@@ -1704,6 +1706,8 @@ function readRemoteApprovals(machineId: MachineId, key: string, force = false) {
 function syncRemoteApprovals() {
   const h = hub;
   if (!h) return;
+  // Machines came and went: open threads whose machine is unknown are looked for again.
+  for (const id of threadListeners.keys()) if (id) locateThread(id);
   const primaryId = h.primaryMachineId;
   const live = new Set<MachineId>();
   for (const machine of h.view().machines) {
@@ -1847,7 +1851,7 @@ async function threadsGetAnywhere(params: ParamsOf<"threads.get">): Promise<Resu
     for (const machine of hub.otherLiveMachines(tried)) {
       try {
         const result = await rpc("threads.get", params, machine);
-        hub.rememberThreadOwner(params.thread_id, machine);
+        rememberOwner(params.thread_id, machine);
         return result;
       } catch (next) {
         if (!isThreadNotFound(next)) throw next;
@@ -1855,6 +1859,52 @@ async function threadsGetAnywhere(params: ParamsOf<"threads.get">): Promise<Resu
     }
     throw error;
   }
+}
+
+// ---- threads no machine lists (delegated children, subagents) ----
+
+/** Lookups in flight, and the live machines each unlisted thread was last looked for on (so a miss is not asked again). */
+const locating = new Set<string>();
+const locateMisses = new Map<string, string>();
+/** Remember the machine that has a thread nobody lists; routing, the connection and loading follow it from now on. */
+function rememberOwner(threadId: string, machineId: MachineId) {
+  if (!hub) return;
+  hub.rememberThreadOwner(threadId, machineId);
+  locateMisses.delete(threadId);
+  // Screens re-read the thread's connection (`useThreadLive`) and load it from its machine.
+  publish({});
+}
+/**
+ * A thread no machine lists has no owner, so it counts as the paired computer's. While that computer can't answer,
+ * ask every live machine at once for it (`threads.get`, one row) and remember the first that has it. With the paired
+ * computer up, `threadsGetAnywhere` asks the others after its "not found" instead.
+ */
+function locateThread(id: string) {
+  const h = hub;
+  if (!h || !id || locating.has(id) || newChats.get(id) || client?.status === "open") return;
+  if (h.routeFor({ thread_id: id }) || state.threads.some((thread) => thread.id === id)) return;
+  const machines = h.otherLiveMachines(h.primaryMachineId);
+  const key = machines.join(",");
+  if (!machines.length || locateMisses.get(id) === key) return;
+  locating.add(id);
+  const epoch = generation;
+  let pending = machines.length;
+  let found = false;
+  for (const machine of machines)
+    void rpc("threads.get", { thread_id: id, transcript_limit: 1 }, machine)
+      .then(
+        () => {
+          if (found || epoch !== generation) return;
+          found = true;
+          rememberOwner(id, machine);
+        },
+        () => {},
+      )
+      .finally(() => {
+        if (--pending) return;
+        locating.delete(id);
+        if (!found) locateMisses.set(id, key);
+      });
 }
 
 function isThreadNotFound(error: unknown): boolean {
