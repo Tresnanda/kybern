@@ -1,5 +1,7 @@
 import { Stack } from "expo-router";
 import { usePreventRemove } from "expo-router/react-navigation";
+// Not re-exported publicly; `./build/*` is in the package's exports.
+import { PreventRemovalProvider } from "expo-router/build/global-state/removalPrevention";
 import {
   createContext,
   useCallback,
@@ -37,7 +39,7 @@ import { ProgressiveEdge, SHEET_EDGE } from "./glass/ProgressiveEdge";
 import { haptics } from "./haptics";
 import { useTheme } from "./theme";
 import { RECOIL, SHEET, project, rubberBand, withMomentum } from "../components/liquid/motion";
-import { boundRemoval } from "./sheetRemoval";
+import { boundRemoval, type RemovalAction } from "./sheetRemoval";
 
 type ScreenLayoutProps = Parameters<
   NonNullable<ComponentProps<typeof Stack>["screenLayout"]>
@@ -285,6 +287,24 @@ export function SheetScrollArea({
   return <GestureDetector gesture={together}>{children}</GestureDetector>;
 }
 
+/**
+ * Holds a sheet's route until its exit has played. expo-router keeps the
+ * per-route removal guard inside the screen (`SceneView`), below this layout,
+ * so `usePreventRemove` called in the layout itself guards the parent route
+ * and the sheet vanished on close. This guard runs under a provider bound to
+ * the sheet's own route; the screen still owns the route's removal events.
+ */
+function SheetRemovalGuard({
+  prevent,
+  onPrevented,
+}: {
+  prevent: boolean;
+  onPrevented: (action: RemovalAction) => void;
+}) {
+  usePreventRemove(prevent, ({ data }) => onPrevented(data.action));
+  return null;
+}
+
 export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -305,15 +325,14 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
   const pending = useRef<
     Parameters<typeof props.navigation.dispatch>[0] | null
   >(null);
-  usePreventRemove(!allowRemove, ({ data }) => {
-    if (pending.current) return;
-    pending.current = boundRemoval(
-      data.action,
-      props.route.key,
-      props.navigation.getState().key,
-    );
-    setOpen(false);
-  });
+  const removalPrevented = useCallback(
+    (action: Parameters<typeof props.navigation.dispatch>[0] & RemovalAction) => {
+      if (pending.current) return;
+      pending.current = boundRemoval(action, props.route.key, props.navigation.getState().key);
+      setOpen(false);
+    },
+    [props.route.key, props.navigation],
+  );
   const closed = useCallback(() => setAllowRemove(true), []);
   const expandedNow = useRef(expanded);
   useEffect(() => {
@@ -454,6 +473,9 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
     // (or Done) again while it slides away. The route itself still covers the
     // page for that ~200 ms: react-native-screens' Screen is not box-none.
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }} pointerEvents={open ? "auto" : "none"}>
+      <PreventRemovalProvider routeKey={props.route.key}>
+        <SheetRemovalGuard prevent={!allowRemove} onPrevented={removalPrevented} />
+      </PreventRemovalProvider>
       <View
         importantForAccessibility={focused ? "auto" : "no-hide-descendants"}
         style={{
