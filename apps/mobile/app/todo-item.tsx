@@ -60,6 +60,7 @@ import {
   styles,
   T,
   Tap,
+  type IconName,
 } from "../src/ui/primitives";
 import { PriorityGlyph, ProjectDot, StatusGlyph } from "../src/ui/TaskGlyphs";
 import { useType, useTheme } from "../src/ui/theme";
@@ -100,14 +101,19 @@ function Section({
   );
 }
 
-/** A property line: quiet label and value with its glyph. A picker's value opens the floating menu, growing out of it. */
+/**
+ * A property line, as Thread details draws its facts: icon and quiet label, the
+ * value in ink. A picker's value opens the floating menu, growing out of the value.
+ */
 function Property({
+  icon,
   label,
   value,
   glyph,
   menu,
   disabled,
 }: {
+  icon: IconName;
   label: string;
   value: string;
   glyph: ReactNode;
@@ -117,20 +123,23 @@ function Property({
 }) {
   const { colors } = useTheme();
   const name = (
-    <T variant="caption" tone="secondary" style={{ width: 84 }}>
-      {label}
-    </T>
+    <>
+      <Icon name={icon} size={16} color={colors.muted} />
+      <T variant="subhead" tone="secondary" numberOfLines={1} style={{ width: 84 }}>
+        {label}
+      </T>
+    </>
   );
   const shown = (
     <View style={[styles.line, { gap: 8, flexShrink: 1 }]}>
       {glyph}
-      <T variant="label" numberOfLines={1} style={{ fontWeight: "400", flexShrink: 1 }}>
+      <T variant="subhead" numberOfLines={1} style={{ flexShrink: 1 }}>
         {value}
       </T>
       {menu ? <Icon name="chevron.up.chevron.down" size={11} color={colors.muted} /> : null}
     </View>
   );
-  const line = [styles.line, { gap: 0, minHeight: 44 }];
+  const line = [styles.line, { gap: 8, minHeight: 44 }];
   if (!menu)
     return (
       <View accessible accessibilityLabel={`${label}: ${value}`} style={line}>
@@ -492,13 +501,9 @@ export default function TaskScreen() {
       <PageChrome
         title={task.key}
         actions={[
-          {
-            text: editing ? "Done" : "Edit",
-            label: editing ? "Done editing" : "Edit task",
-            prominent: editing,
-            disabled: !connected || saving,
-            onPress: () => setMode(!editing),
-          },
+          editing
+            ? { text: "Done", label: "Done editing", prominent: true, disabled: !connected || saving, onPress: () => setMode(false) }
+            : { icon: "pencil", label: "Edit task", disabled: !connected || saving, onPress: () => setMode(true) },
           { menu: taskMenuItems(task, { afterDelete: () => router.back() }), label: "Task options", title: `${task.key} · ${taskTitle(task)}` },
         ]}
       >
@@ -542,6 +547,7 @@ export default function TaskScreen() {
             </T>
             <View style={{ marginTop: 16 }}>
               <Property
+                icon="circle.dotted"
                 label="Status"
                 value={STATUS_LABEL[task.status]}
                 glyph={<StatusGlyph status={task.status} size={16} animated={live} />}
@@ -549,6 +555,7 @@ export default function TaskScreen() {
                 disabled={!connected}
               />
               <Property
+                icon="chart.bar"
                 label="Priority"
                 value={PRIORITY_LABEL[task.priority]}
                 glyph={<PriorityGlyph priority={task.priority} size={16} />}
@@ -556,6 +563,7 @@ export default function TaskScreen() {
                 disabled={!connected}
               />
               <Property
+                icon="folder"
                 label="Project"
                 value={where}
                 glyph={
@@ -586,7 +594,7 @@ export default function TaskScreen() {
               {parts.description ? (
                 <Markdown text={parts.description} />
               ) : (
-                <T tone="muted">No description. Tap Edit to add one.</T>
+                <T tone="muted">No description. Tap the pencil to add one.</T>
               )}
             </View>
             {parts.criteria.length > 0 && (
