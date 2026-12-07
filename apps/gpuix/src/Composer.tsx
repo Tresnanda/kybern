@@ -51,7 +51,7 @@ import { Icon } from './icons.tsx'
 import { MatrixLoader } from './MatrixLoader.tsx'
 import { Spinner } from './kit/Spinner.tsx'
 import { upsert as upsertTask } from './tasks/store.ts'
-import { localClient, requireThreadClient, ownProjectId, type StateThread, getState, refreshLists, setThreadOpen, usePaneCompact, focusPane, getFocusedPaneId, usePaneAccess, getPane, selectPaneThread, setPane, set, useApp } from './state.ts'
+import { localClient, requireThreadClient, ownProjectId, type StateThread, getState, refreshLists, setThreadOpen, usePaneCompact, focusPane, getFocusedPaneId, usePaneAccess, getPane, selectPaneThread, setPane, set, useApp, machineOfThreadId } from './state.ts'
 import { useCurrentSpaceId } from './spaces/current.ts'
 import { FONT_UI } from './theme.ts'
 import { ink, Label, REDUCED_MOTION, useTheme } from './ui.tsx'
@@ -151,7 +151,11 @@ export function Composer({ thread, tray, placeholderEnter }: { thread: Thread | 
   // The open transcript folds `thread_updated` events, so its copy carries the
   // live status; the thread list only refreshes on `projects`/list changes.
   const live = useApp((s) => (!thread ? null : s.open.thread?.id === thread.id ? s.open.thread : s.threads.find((th) => th.id === thread.id) ?? thread))
-  return live ? <ThreadComposer key={live.id} thread={live} placeholderEnter={placeholderEnter} /> : <DraftComposer tray={tray} />
+  // The open copy comes from the owner's daemon, which does not name itself: without the owner, another machine's thread
+  // would offer this machine's agents and accounts (and show its account as the CLI account).
+  const owner = useApp(() => (live && !(live as StateThread).machineId ? machineOfThreadId(live.id) : undefined))
+  const scoped = useMemo(() => (live && owner ? { ...live, machineId: owner } : live), [live, owner])
+  return scoped ? <ThreadComposer key={scoped.id} thread={scoped} placeholderEnter={placeholderEnter} /> : <DraftComposer tray={tray} />
 }
 
 // ---- wiring: an open thread ----
