@@ -1,10 +1,10 @@
-// Search for list screens. iOS: the native header search bar (collapses into
-// the large title, system Cancel). Android and in-content uses: a 44 pt field.
-import { Stack } from "expo-router";
+// Search for list screens: September's in-content field on both platforms, a
+// raised 15 pt-rounded capsule with the magnifier and a clear button.
 import { useRef } from "react";
-import { Platform, TextInput, View } from "react-native";
+import { View } from "react-native";
 import { Icon, Tap } from "./primitives";
 import { maxScale, radius, space, useType, useTheme } from "./theme";
+import { TextInput } from "./Text";
 
 /** An in-content search field: magnifier, text, clear button. */
 export function SearchField({
@@ -31,14 +31,14 @@ export function SearchField({
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: space.sm,
-        minHeight: 44,
-        paddingStart: space.md,
-        borderRadius: radius.sm,
+        gap: 10,
+        minHeight: 48,
+        paddingStart: 13,
+        borderRadius: 15,
         backgroundColor: fill ?? colors.raised,
       }}
     >
-      <Icon name="magnifyingglass" size={17} color={colors.muted} />
+      <Icon name="magnifyingglass" size={18} color={colors.secondary} />
       <TextInput
         ref={input}
         value={value}
@@ -80,29 +80,91 @@ export function SearchField({
 }
 
 /**
- * A list screen's search. On iOS it configures the native header search bar
- * and renders nothing (the screen needs a native header and a scroll view with
- * `contentInsetAdjustmentBehavior="automatic"`). Elsewhere it renders a
- * SearchField where you place it, above the list.
+ * The compact search at the top of a sheet or a short list: a 36 pt capsule (34
+ * in the model sheet) with the magnifier and a clear button, no label above it;
+ * the placeholder is its spoken name. The clear button keeps a 44 pt target.
  */
+export function SheetSearch({
+  value,
+  onChangeText,
+  placeholder,
+  onSubmit,
+  onFocus,
+  autoFocus,
+  height = 36,
+  fill,
+}: {
+  value: string;
+  onChangeText: (text: string) => void;
+  placeholder: string;
+  onSubmit?: () => void;
+  onFocus?: () => void;
+  autoFocus?: boolean;
+  height?: number;
+  fill?: string;
+}) {
+  const { colors } = useTheme();
+  const typography = useType();
+  const input = useRef<TextInput>(null);
+  const slop = Math.max(0, (44 - height) / 2);
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: space.sm,
+        height,
+        paddingStart: 12,
+        borderRadius: radius.full,
+        backgroundColor: fill ?? colors.raised,
+      }}
+    >
+      <Icon name="magnifyingglass" size={15} color={colors.secondary} />
+      <TextInput
+        ref={input}
+        value={value}
+        onChangeText={onChangeText}
+        onSubmitEditing={onSubmit}
+        onFocus={onFocus}
+        placeholder={placeholder}
+        placeholderTextColor={colors.muted}
+        selectionColor={colors.accent}
+        autoFocus={autoFocus}
+        autoCapitalize="none"
+        autoCorrect={false}
+        returnKeyType="search"
+        clearButtonMode="never"
+        accessibilityLabel={placeholder}
+        maxFontSizeMultiplier={maxScale("body")}
+        underlineColorAndroid="transparent"
+        style={[typography.subhead, { flex: 1, color: colors.ink, paddingVertical: 0, letterSpacing: 0 }]}
+      />
+      {value ? (
+        <Tap
+          label="Clear search"
+          feedback="none"
+          hitSlop={{ top: slop, bottom: slop }}
+          onPress={() => {
+            onChangeText("");
+            input.current?.focus();
+          }}
+          style={{ alignItems: "center" }}
+        >
+          <Icon name="xmark.circle" size={16} color={colors.muted} />
+        </Tap>
+      ) : (
+        <View style={{ width: space.md }} />
+      )}
+    </View>
+  );
+}
+
+/** A list screen's search: the SearchField where you place it, above the list. */
 export function ListSearch(props: {
   value: string;
   onChangeText: (text: string) => void;
   placeholder: string;
   onSubmit?: () => void;
 }) {
-  const { colors } = useTheme();
-  if (Platform.OS === "ios")
-    return (
-      <Stack.SearchBar
-        placeholder={props.placeholder}
-        onChangeText={(e) => props.onChangeText(e.nativeEvent.text)}
-        onSearchButtonPress={() => props.onSubmit?.()}
-        onCancelButtonPress={() => props.onChangeText("")}
-        autoCapitalize="none"
-        hideWhenScrolling
-        tintColor={colors.accent}
-      />
-    );
   return <SearchField {...props} />;
 }

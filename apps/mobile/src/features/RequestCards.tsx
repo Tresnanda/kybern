@@ -6,7 +6,7 @@
 // own login, point at a page) say so and keep Decline; the phone never pretends.
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Linking, StyleSheet, Text, TextInput, View } from "react-native";
+import { Linking, StyleSheet, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import {
   loginCallbackPlaceholder,
@@ -46,9 +46,10 @@ import { errorText, getState, respondApproval as answerApproval, rpc, useThreadC
 import { actOnRequest, followThreadRequestProgress, refreshRequestProgress, useRequestProgress } from "../state/requestProgress";
 import { problemLook, type ProblemModel } from "../state/problems";
 import { ProblemRow } from "../ui/Problem";
-import { Button, ErrorBanner, Icon, T, Tap, type IconName } from "../ui/primitives";
+import { Button, ErrorBanner, Icon, T, Tap, styles, type IconName } from "../ui/primitives";
 import { haptics } from "../ui/haptics";
 import { MONO, radius, space, useType, useTheme } from "../ui/theme";
+import { Text, TextInput } from "../ui/Text";
 
 /** The harness's short name in card copy ("Decline and tell Claude …"). */
 const AGENT_NAMES: Record<string, string> = { "claude-code": "Claude", codex: "Codex", opencode: "OpenCode", pi: "Pi", omp: "Pi", cursor: "Cursor" };
@@ -75,13 +76,12 @@ export function RequestCardShell({ children, label, live = true }: { children: R
       accessibilityLabel={label}
       accessibilityLiveRegion={live ? "polite" : undefined}
       style={{
-        padding: space.lg,
-        borderRadius: radius.lg,
-        borderCurve: "continuous",
-        backgroundColor: colors.card,
-        borderWidth: StyleSheet.hairlineWidth,
+        padding: 18,
+        borderRadius: 22,
+        backgroundColor: colors.surface,
+        borderWidth: 1,
         borderColor: colors.line,
-        gap: space.md,
+        gap: 16,
       }}
     >
       {children}
@@ -89,7 +89,7 @@ export function RequestCardShell({ children, label, live = true }: { children: R
   );
 }
 
-/** Icon tile, title and an optional chip ("gh", "macOS"), then the meta line. */
+/** The September card title: an accent glyph and a heading, with an optional chip ("gh", "macOS") and meta line. */
 export function RequestHeader({
   icon,
   title,
@@ -105,38 +105,25 @@ export function RequestHeader({
 }) {
   const { colors } = useTheme();
   return (
-    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.md }}>
-      <View
-        style={{
-          width: 32,
-          height: 32,
-          borderRadius: radius.sm,
-          backgroundColor: colors.raised,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <Icon name={icon} size={17} color={tone === "positive" ? colors.positive : colors.secondary} />
-      </View>
-      <View style={{ flex: 1, gap: space["2xs"] }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexWrap: "wrap" }}>
-          <T variant="headline" style={{ flexShrink: 1 }}>
-            {title}
-          </T>
-          {chip && (
-            <View style={{ paddingHorizontal: space.sm, paddingVertical: space["2xs"], borderRadius: radius.xs, backgroundColor: colors.raised }}>
-              <T variant={chip.mono ? "code" : "footnote"} tone="secondary">
-                {chip.label}
-              </T>
-            </View>
-          )}
-        </View>
-        {!!meta && (
-          <T variant="subhead" tone="secondary">
-            {meta}
-          </T>
+    <View style={{ gap: 6 }}>
+      <View style={[styles.line, { flexWrap: "wrap" }]}>
+        <Icon name={icon} size={19} color={tone === "positive" ? colors.positive : colors.accent} />
+        <T variant="heading" style={{ flexShrink: 1 }}>
+          {title}
+        </T>
+        {chip && (
+          <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: colors.raised }}>
+            <T variant="caption" tone="secondary" style={chip.mono ? { fontFamily: MONO } : undefined}>
+              {chip.label}
+            </T>
+          </View>
         )}
       </View>
+      {!!meta && (
+        <T variant="caption" tone="secondary">
+          {meta}
+        </T>
+      )}
     </View>
   );
 }

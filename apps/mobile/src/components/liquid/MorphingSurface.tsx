@@ -19,7 +19,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useTheme } from "../../ui/theme";
-import { DURATION, SHEET, SHEET_OUTLINE } from "./motion";
+import { DURATION, SHEET, SHEET_OUTLINE, sheetRise } from "./motion";
 
 /** `radius.xl`: sheets and dialogs. */
 const SHEET_RADIUS = 28;
@@ -81,6 +81,7 @@ export function MorphingSurface({
   releaseVelocity,
   touchBias,
   background,
+  height: externalHeight,
 }: PropsWithChildren<{
   /** The page colour inside the sheet, so its header and body are one surface. */
   background?: string;
@@ -93,13 +94,20 @@ export function MorphingSurface({
   offset?: SharedValue<number>;
   releaseVelocity?: SharedValue<number>;
   touchBias?: SharedValue<number>;
+  /**
+   * The sheet's visible height, driven by its owner (a sheet dragged between detents). The content is laid out at
+   * this height, so its bottom bar stays in view while the finger moves. Without it the surface springs to
+   * `heightFraction` itself.
+   */
+  height?: SharedValue<number>;
 }>) {
   const { colors } = useTheme();
   const reduced = useReducedMotion();
   const [bounds, setBounds] = useState({ width: 0, height: 0 });
   const initialized = useRef(false);
   const ready = useSharedValue(false);
-  const visualHeight = useSharedValue(0);
+  const internalHeight = useSharedValue(0);
+  const visualHeight = externalHeight ?? internalHeight;
   const localOffset = useSharedValue(0);
   const offset = externalOffset ?? localOffset;
   const fade = useSharedValue(0);
@@ -109,7 +117,7 @@ export function MorphingSurface({
     withSpring(offset.get(), SHEET_OUTLINE),
   );
   useEffect(() => {
-    if (!bounds.height) return;
+    if (externalHeight || !bounds.height) return;
     // Keep the measured parent at full height. Detent changes only move this
     // silhouette, so no native layout frame can briefly move its bottom edge.
     visualHeight.set(
@@ -117,7 +125,7 @@ export function MorphingSurface({
         ? targetHeight
         : withSpring(targetHeight, SHEET),
     );
-  }, [bounds.height, targetHeight, reduced, visualHeight]);
+  }, [externalHeight, bounds.height, targetHeight, reduced, visualHeight]);
   useEffect(() => {
     if (!bounds.width || !bounds.height) return;
     if (!initialized.current) {
@@ -130,7 +138,7 @@ export function MorphingSurface({
         withSpring(
           open ? 0 : distance,
           {
-            ...SHEET,
+            ...sheetRise(open, releaseVelocity?.get() ?? 0),
             velocity: releaseVelocity?.get() ?? 0,
             overshootClamping: !open,
           },
@@ -203,6 +211,7 @@ export function MorphingSurface({
     };
   });
   const content = useAnimatedStyle(() => ({
+    height: externalHeight ? externalHeight.get() : targetHeight,
     transform: [
       {
         translateX: -deformation.get().inset,
@@ -258,12 +267,14 @@ export function MorphingSurface({
                 {
                   position: "absolute",
                   width: bounds.width,
-                  height: targetHeight,
                 },
                 content,
               ]}
             >
-              {children}
+              {/* Laid out at the surface's width, never before it is known: at width 0 every line wraps word by
+                  word, and a fitting sheet sized itself to that first, very tall measure (it opened tall, then
+                  shrank to fit). */}
+              {bounds.width ? children : null}
             </Animated.View>
           </Animated.View>
         </Animated.View>

@@ -21,7 +21,7 @@ before touching UI.
 | `crates/kybern-client` | Async JSON-RPC client used by the CLI and the daemon. |
 | `crates/kybern-cli` | The `kybern` CLI (`lib.rs`). Also the integration harness. |
 | `apps/gpuix` | Kybern GPUIX, the desktop app (see below). Ships for macOS, Windows (NSIS) and Linux (AppImage, .deb, .rpm) from the same release as the daemon. |
-| `apps/mobile` | Expo SDK 57 Android/iOS companion (pnpm 11, exact pins). Expo Router, Ink theme, streamed conversations, approvals, files, terminals, and tasks. See `apps/mobile/README.md`. |
+| `apps/mobile` | Expo SDK 58 Android/iOS companion (pnpm 11, exact pins). Expo Router, Ink theme, streamed conversations, approvals, files, terminals, and tasks. See `apps/mobile/README.md`. |
 | `packages/kybern-client` | Shared TypeScript transport, address/pairing helpers, wire types, transcript projection, and composer/provider-input helpers. GPUIX and mobile import these sources; its tests (`tests/`) run in CI's `gpuix` job. |
 
 The old GPUI client is on the `gpui` branch. Do not port its views back.
@@ -187,7 +187,8 @@ native module" in `apps/gpuix/native/README.md` first.
 
 - Read `apps/mobile/README.md` before working on the companion. Reuse
   `src/ui/primitives.tsx`, `src/ui/theme.tsx`, and existing feature components.
-  Icons need both an SF Symbol and a Material Symbol in `src/ui/icons.ts`.
+  Icons need both an SF Symbol (iOS) and a Hugeicons glyph (Android, stroke
+  rounded, imported by its own path) in `src/ui/icons.ts`.
 - Android uses custom themed components and liquid-gooey-style motion, not stock
   native Android controls. Menus must have opaque readable surfaces. iOS may use
   native Liquid Glass. Preserve this platform distinction when adding UI.
@@ -197,15 +198,15 @@ native module" in `apps/gpuix/native/README.md` first.
 - Preserve settled transcript identities, bounded history, paced streaming,
   exact final text, and readable formatting. Mobile performance notes live in
   `apps/mobile/perf/`; desktop checks do not exercise React Native.
-- Use `pnpm start:go --lan` for SDK 57-compatible Expo Go, or `pnpm start --lan`
+- Use `pnpm start:go --lan` for SDK 58-compatible Expo Go, or `pnpm start --lan`
   for an installed development build. `pnpm ios` / `pnpm android` compile the
   native app. The `preview` EAS profile produces an APK without Metro.
 - EAS belongs to personal account `treshnanda`, project `kybern-mobile`.
   Preserve the explicit owner and project ID; do not move builds to `beme-mobile`.
   Run EAS commands from `apps/mobile`. Root `.easignore` must retain both the
   mobile app and `packages/kybern-client`, excluding local artifacts and caches.
-- Native config is generated. Keep `withSceneLifecycle.js` until Expo supplies
-  the iOS 27 scene delegate. `withAndroidLocalNetworking.js` permits direct
+- Native config is generated. Expo SDK 58's template supplies the iOS 27
+  scene delegate (`ExpoAppSceneDelegate`). `withAndroidLocalNetworking.js` permits direct
   LAN/Tailscale HTTP/WebSocket connections in release APKs; test release config,
   since Expo Go and debug builds can hide native configuration errors.
 - Native sockets use the existing trusted Kybern origin and authorization

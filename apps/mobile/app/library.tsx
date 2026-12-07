@@ -1,184 +1,181 @@
+// The Threads inbox (phone), after T3 Code's thread list and the owner's
+// reference (Synara's Activity):
+//
+//   (‹)        ( ▦ All spaces ⌄ )          (⌕) (…)     space picker in the title
+//   All projects ⌄
+//   📌 Pinned 1
+//   ⚡ Running 2
+//   [mark] Title ………………………………………… ⑂ ●
+//          Two lines of the latest reply…
+//          📁 project   💻 machine               ⑂ #2212
+//   ✋ Needs you 3                                       approval, input, failed, done
+//   🕘 Recent 40                                         rows with a reply preview, "Show 25 more"
+//
+// Shelf rules live in `inboxModel.ts`. The other places (Projects, Pull
+// requests, Activity, Resume a session) sit in "…" after Start a thread; Home's
+// capsule has Tasks, Notes and Settings.
+//
+// Every linked machine's threads, merged; the machine is a word on the row, not
+// a filter. Search and the archive are one flat list. Switching space or
+// project swaps the list without motion.
+import { keepRestoredPlaces } from "../src/features/restoredPlaces";
 import { attentionItems } from "../../../packages/kybern-client/src/threadAttention";
-import Animated, { useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
-import { router } from "expo-router";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, RefreshControl, View } from "react-native";
-import { OlderDisclosure, ThreadListRow, type ThreadRowContext } from "../src/features/ThreadRows";
-import { SpaceSwitcher, useSpaceMenuItems } from "../src/features/Spaces";
+import { inSpace } from "../../../packages/kybern-client/src/spaces";
+import { DEFAULT_FILTER, filterThreads, orderProjects, threadAgents, type ThreadFilter } from "../src/state/threadList";
 import { useLayout } from "../src/state/layout";
-import { attentionSignals, dismissAttention, setOlderOpen, useListState } from "../src/state/listState";
-import { providerDisplayName, type Thread } from "../src/state/protocol";
+import { router, useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Platform, RefreshControl, useWindowDimensions, View } from "react-native";
+import { usePageSettled } from "../src/navigation/PageSettled";
+import { firstScreenRows, listWindow } from "../src/navigation/pageSettle";
+import { isFreeChatProject, providerDisplayName, type Thread } from "../src/state/protocol";
 import { errorText, loadMoreThreads, omittedThreads, prefetchThreads, refreshAll, threadHasActivity, useApp } from "../src/state/runtime";
+import { attentionSignals, dismissAttention, useListState } from "../src/state/listState";
 import { useLists } from "../src/state/useLists";
-import { useMachineMenuItems } from "../src/features/MachineFilter";
 import { currentSpaceId, useSpaces } from "../src/state/spaces";
-import {
-  DEFAULT_FILTER,
-  emptyText,
-  filterThreads,
-  FILTERED_FIRST_PAGE,
-  groupByProject,
-  isFiltering,
-  projectSection,
-  SECTION_PAGE,
-  sectionWindow,
-  threadAgents,
-  threadRows,
-  THREAD_SCOPES,
-  type ThreadFilter,
-  type ThreadRow,
-} from "../src/state/threadList";
-import { HeaderActions } from "../src/ui/ActionMenu";
-import { ListRow, ListSeparator, SectionHeader } from "../src/ui/List";
+import { SpaceTitle, useNewSpaceItems, ValueCapsule } from "../src/features/Spaces";
+import { inboxEmpty, inboxItems, type InboxItem } from "../src/features/inboxModel";
+import { homeBucket, type HomeBucket } from "../src/features/homeModel";
+import { ShelfHeader, ShowMoreRow, ThreadListRow, type ThreadRowContext } from "../src/features/ThreadRows";
+import { ChromeList, PageChrome } from "../src/ui/glass/PageChrome";
+import { MenuButton } from "../src/ui/ActionMenu";
 import type { MenuItem } from "../src/ui/menuModel";
-import { Button, Empty, ErrorBanner } from "../src/ui/primitives";
-import { PullRefresh } from "../src/ui/PullRefresh";
-import { ListSearch } from "../src/ui/Search";
-import { Segmented } from "../src/ui/Segmented";
-import { CONTENT_MAX_WIDTH, space, useTheme } from "../src/ui/theme";
+import { Button, Empty, ErrorBanner, Icon, styles, T, Tap } from "../src/ui/primitives";
+import { destinationItems } from "../src/features/threadActions";
+import { radius, space, type, useTheme } from "../src/ui/theme";
+import { TextInput } from "../src/ui/Text";
 
-type Item =
-  | { kind: "header"; key: string; title: string; count?: number; projectId?: string; open?: boolean }
-  | { kind: "row"; key: string; row: ThreadRow }
-  | { kind: "more"; key: string; projectId: string; remaining: number; older?: boolean }
-  | { kind: "older"; key: string; projectId: string; open: boolean };
+/** Home's bento opens the inbox narrowed to a tile's threads (`?show=needs`); the chip under the title clears it. */
+const SHOWN: Record<HomeBucket, string> = { running: "Running", needs: "Needs you", review: "To review" };
+const isBucket = (value: string | undefined): value is HomeBucket => !!value && value in SHOWN;
 
-/** Which project groups the reader folded, kept while the app runs. */
-const foldedProjects: Record<string, boolean> = {};
-/** How many "Show more" pages each project section (`id`) and its Older group (`older:id`) revealed, kept the same way. */
-const shownPages: Record<string, number> = {};
+/** The inbox's chrome above its first row (status bar, header, large title, project capsule), and its shortest full row. */
+const INBOX_CHROME = 190;
+const INBOX_ROW = 60;
 
-/** Hairline between two thread rows; the list gives the neighbours, no lookup needed. */
-function Separator({ leadingItem, trailingItem }: { leadingItem?: Item; trailingItem?: Item }) {
-  return leadingItem?.kind === "row" && trailingItem?.kind === "row" ? <ListSeparator leading /> : null;
+/** What the reader chose, kept while the app runs: the project filter. */
+const kept = { project: "all" as string };
+
+/** "All projects ⌄": the project filter, the space's projects in the reader's order. */
+function projectMenu(projects: readonly { id: string; name: string }[], chosen: string, onChange: (id: string) => void): MenuItem[] {
+  return [
+    { title: "All", inline: true, children: [{ title: "All projects", icon: "square.grid.2x2", checked: chosen === "all", onPress: () => onChange("all") }] },
+    {
+      title: "Projects",
+      inline: true,
+      children: projects.map<MenuItem>((p) => ({ title: p.name, icon: "folder", checked: chosen === p.id, onPress: () => onChange(p.id) })),
+    },
+  ];
 }
 
-/** "Show more" under a project's threads: the next page, or what is left. */
-const ShowMoreRow = memo(function ShowMoreRow({ remaining, onPress }: { remaining: number; onPress: () => void }) {
-  const next = Math.min(remaining, SECTION_PAGE);
+/**
+ * What narrows the list, as a filled chip on the filter line ("To review ×"): a control with its own shape, so it
+ * never reads as one more heading beside the bold shelves. The whole chip clears it.
+ */
+function FilterChip({ title, label, onClear }: { title: string; label: string; onClear: () => void }) {
+  const { colors } = useTheme();
   return (
-    <ListRow
-      title={`Show ${next} more`}
-      subtitle={remaining > next ? `${remaining} hidden` : undefined}
-      subtitleLines={1}
-      leading="chevron.down"
-      label={`Show ${next} more threads`}
-      onPress={onPress}
-    />
+    <Tap
+      label={label}
+      feedback="none"
+      pressScale={0.96}
+      onPress={onClear}
+      hitSlop={{ top: 6, bottom: 6 }}
+      style={[styles.line, { gap: 6, minHeight: 32, paddingStart: 12, paddingEnd: 10, borderRadius: radius.full, backgroundColor: colors.raised }]}
+    >
+      <T variant="label" numberOfLines={1} style={{ flexShrink: 1 }}>
+        {title}
+      </T>
+      <Icon name="xmark" size={11} color={colors.secondary} />
+    </Tap>
   );
-});
+}
 
 export default function Library() {
   const app = useApp();
   const lists = useLists();
-  const machineMenu = useMachineMenuItems();
   const list = useListState();
   const spaces = useSpaces();
   const spaceId = currentSpaceId(spaces);
-  const spaceMenu = useSpaceMenuItems();
+  const newSpace = useNewSpaceItems();
   const { colors } = useTheme();
   const { regular } = useLayout();
+  const params = useLocalSearchParams<{ show?: string }>();
+  // The push draws the chrome and the first screenful; the rest mounts once the slide has landed.
+  const settled = usePageSettled();
+  const { height } = useWindowDimensions();
+  const firstRows = firstScreenRows({ viewportHeight: height, chromeHeight: INBOX_CHROME, rowHeight: INBOX_ROW });
+  const [show, setShow] = useState<HomeBucket | null>(isBucket(params.show) ? params.show : null);
   const [filter, setFilter] = useState<ThreadFilter>(DEFAULT_FILTER);
+  const [searching, setSearching] = useState(false);
+  const [projectChoice, setProjectChoice] = useState(kept.project);
+  const [pages, setPages] = useState({ recent: 0, flat: 0 });
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const [folded, setFolded] = useState<Record<string, boolean>>(() => ({ ...foldedProjects }));
-  const fold = useCallback((projectId: string, value: boolean) => {
-    foldedProjects[projectId] = value;
-    setFolded((old) => ({ ...old, [projectId]: value }));
-  }, []);
-  const [pages, setPages] = useState<Record<string, number>>(() => ({ ...shownPages }));
-  const showMore = useCallback((projectId: string, older?: boolean) => {
-    const key = older ? `older:${projectId}` : projectId;
-    shownPages[key] = (shownPages[key] ?? 0) + 1;
-    setPages((old) => ({ ...old, [key]: shownPages[key] }));
-    // Past the threads the computer listed: its next page of older ones (#248).
-    if (omittedThreads(projectId)) void loadMoreThreads(projectId).catch((e) => setError(errorText(e)));
-  }, []);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
-  // On a wide layout the persistent sidebar is the thread list; this route is
+  // On a wide layout the persistent sidebar is the inbox; this route is
   // redundant, so bounce back to the detail instead of showing a duplicate.
   useEffect(() => {
     if (regular) router.replace("/");
   }, [regular]);
 
-  const isWorking = useCallback((t: Thread) => threadHasActivity(t, lists.activity), [lists.activity]);
-  const top = useMemo(
-    () => filterThreads({ threads: lists.threads, projects: lists.projects, spaceId, filter, isWorking }),
-    [lists.threads, lists.projects, spaceId, filter, isWorking],
+  // The space's projects for the filter; a project of another space falls back to all.
+  const projects = useMemo(
+    () => orderProjects(lists.projects.filter((p) => !isFreeChatProject(p.id) && inSpace(p.id, lists.projects, spaceId)), list.projectOrder),
+    [lists.projects, spaceId, list.projectOrder],
   );
-  const children = useMemo(() => Object.values(list.children), [list.children]);
-  // Pinned first, then one foldable section per project in the user's project
-  // order (as the iPad sidebar and the desktop do). A search or filter opens
-  // every section so no match hides behind a fold.
-  const items = useMemo<Item[]>(() => {
-    const filtering = isFiltering(filter);
-    const signals = attentionSignals(list);
-    const rowItems = (threads: readonly Thread[]) =>
-      threadRows(threads, filter.archived ? [] : children, expanded, { now: Date.now() }).map(
-        (row) => ({ kind: "row" as const, key: row.thread.id, row }),
-      );
-    const pinned = filtering ? [] : top.filter((t) => t.pinned);
-    const out: Item[] = pinned.length ? [{ kind: "header", key: "h:pinned", title: "Pinned" }, ...rowItems(pinned)] : [];
-    const rest = pinned.length ? top.filter((t) => !t.pinned) : top;
-    for (const group of groupByProject(rest, lists.projects, list.projectOrder)) {
-      const open = filtering || !folded[group.projectId];
-      out.push({
-        kind: "header",
-        key: `p:${group.projectId}`,
-        title: group.name,
-        count: group.threads.length,
-        projectId: group.projectId,
-        open,
-      });
-      if (open) {
-        // Inactive threads wait in a folded Older group at the bottom; a filter lists them with the rest.
-        const { recent, older } = projectSection(group.threads, filtering, signals);
-        // Ten per section, then pages; a search still reaches every match.
-        const { shown, remaining } = sectionWindow(
-          recent.length,
-          pages[group.projectId] ?? 0,
-          filtering ? FILTERED_FIRST_PAGE : undefined,
-        );
-        out.push(...rowItems(recent.slice(0, shown)));
-        // Settled threads the computer has not listed yet count too; "Show more" pages them in, under Older when
-        // the project has one (they are its oldest).
-        const omitted = filtering ? 0 : omittedThreads(group.projectId);
-        const hidden = remaining + (older.length ? 0 : omitted);
-        if (hidden > 0)
-          out.push({ kind: "more", key: `m:${group.projectId}`, projectId: group.projectId, remaining: hidden });
-        if (older.length) {
-          const olderOpen = !!list.olderOpen[group.projectId];
-          out.push({ kind: "older", key: `o:${group.projectId}`, projectId: group.projectId, open: olderOpen });
-          if (olderOpen) {
-            const page = sectionWindow(older.length, pages[`older:${group.projectId}`] ?? 0);
-            out.push(...rowItems(older.slice(0, page.shown)));
-            if (page.remaining + omitted > 0)
-              out.push({
-                kind: "more",
-                key: `mo:${group.projectId}`,
-                projectId: group.projectId,
-                remaining: page.remaining + omitted,
-                older: true,
-              });
-          }
-        }
-      }
-    }
-    return out;
-    // `app.omitted` changes with every page the computer lists.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [top, children, expanded, filter, folded, pages, lists.projects, list, app.omitted]);
+  const project = projects.find((p) => p.id === projectChoice);
+  const chooseProject = (id: string) => {
+    kept.project = id;
+    setProjectChoice(id);
+    setPages({ recent: 0, flat: 0 });
+  };
+
+  const isWorking = useCallback((t: Thread) => threadHasActivity(t, lists.activity), [lists.activity]);
+  const inProject = useCallback((t: Thread) => !project || t.project_id === project.id, [project]);
+  const inBucket = useCallback((t: Thread) => !show || homeBucket(t, attentionSignals(list), isWorking(t)) === show, [show, list, isWorking]);
+  const rows = useMemo(
+    () => filterThreads({ threads: keepRestoredPlaces(lists.threads), projects: lists.projects, spaceId, filter, isWorking }).filter(inProject).filter(inBucket),
+    [lists.threads, lists.projects, spaceId, filter, isWorking, inProject, inBucket],
+  );
+  const flat = filter.archived || filter.query.trim() !== "";
+  // Threads the computers have not listed yet: the oldest, paged in under Older.
+  const omittedIds = (project ? [project] : projects).map((p) => p.id).filter((id) => omittedThreads(id) > 0);
+  const omitted = flat ? 0 : omittedIds.reduce((sum, id) => sum + omittedThreads(id), 0);
+  const items = useMemo(
+    () =>
+      inboxItems({
+        threads: rows,
+        children: Object.values(list.children),
+        expanded,
+        signals: attentionSignals(list),
+        isWorking,
+        flat,
+        pages,
+        omitted,
+        now: Date.now(),
+      }),
+    [rows, list, expanded, isWorking, flat, pages, omitted],
+  );
+  const showMore = (item: Pick<Extract<InboxItem, { kind: "more" }>, "load">) => {
+    setPages((old) => (flat ? { ...old, flat: old.flat + 1 } : { ...old, recent: old.recent + 1 }));
+    if (!item.load) return;
+    // One project's next page at a time: the runtime pages one request at once.
+    void omittedIds
+      .reduce((chain, id) => chain.then(() => loadMoreThreads(id)), Promise.resolve())
+      .catch((e) => setError(errorText(e, "load more threads")));
+  };
   // The first rows' transcripts load ahead of a tap (#248).
   useEffect(() => {
     prefetchThreads(items.flatMap((item) => (item.kind === "row" ? [item.row.thread] : [])));
   }, [items]);
 
-  const spaceThreads = useMemo(
-    () => filterThreads({ threads: lists.threads, projects: lists.projects, spaceId, filter: DEFAULT_FILTER, isWorking }),
+  const live = useMemo(
+    () => filterThreads({ threads: keepRestoredPlaces(lists.threads), projects: lists.projects, spaceId, filter: DEFAULT_FILTER, isWorking }),
     [lists.threads, lists.projects, spaceId, isWorking],
   );
-  const attention = useMemo(() => attentionItems(spaceThreads, attentionSignals(list)), [spaceThreads, list]);
-  const agents = useMemo(() => threadAgents(spaceThreads, filter.agent), [spaceThreads, filter.agent]);
+  const attention = useMemo(() => attentionItems(live, attentionSignals(list)), [live, list]);
+  const agents = useMemo(() => threadAgents(live, filter.agent), [live, filter.agent]);
   const agentName = filter.agent ? (providerDisplayName(filter.agent) ?? filter.agent) : undefined;
 
   const ctx = useMemo<ThreadRowContext>(
@@ -193,12 +190,6 @@ export default function Library() {
     [lists],
   );
 
-  const offset = useSharedValue(0);
-  const onScroll = useAnimatedScrollHandler({
-    onScroll: (event) => {
-      offset.set(event.contentOffset.y);
-    },
-  });
   const refreshingRef = useRef(false);
   const reload = useCallback(async () => {
     if (refreshingRef.current) return;
@@ -208,19 +199,23 @@ export default function Library() {
       await refreshAll();
       setError("");
     } catch (e) {
-      setError(errorText(e, "refresh your library"));
+      setError(errorText(e, "refresh your threads"));
     } finally {
       setRefreshing(false);
       refreshingRef.current = false;
     }
   }, []);
 
+  const closeSearch = () => {
+    setSearching(false);
+    setFilter((f) => ({ ...f, query: "" }));
+  };
   const menu: MenuItem[] = [
-    ...machineMenu,
-    ...spaceMenu,
+    { title: "Start a thread", icon: "square.and.pencil", onPress: () => router.dismissTo("/") },
+    { title: "Go to", inline: true, children: destinationItems({ approvals: app.approvals.length }) },
     {
       title: "Agent",
-      icon: "sparkles",
+      icon: "brain.head.profile",
       subtitle: agentName ?? "All agents",
       children: [
         { title: "All agents", checked: !filter.agent, onPress: () => setFilter((f) => ({ ...f, agent: null })) },
@@ -231,150 +226,158 @@ export default function Library() {
         })),
       ],
     },
-    {
-      title: "Show archived",
-      icon: "archivebox",
-      checked: filter.archived,
-      onPress: () => setFilter((f) => ({ ...f, archived: !f.archived, scope: "all" })),
-    },
+    filter.archived
+      ? { title: "Back to threads", icon: "tray.and.arrow.up", onPress: () => setFilter((f) => ({ ...f, archived: false })) }
+      : { title: "Archived threads", icon: "archivebox", onPress: () => setFilter((f) => ({ ...f, archived: true })) },
     ...(attention.length
       ? [{ title: "Mark all as read", icon: "checkmark.circle" as const, onPress: () => dismissAttention(attention.map((i) => i.thread)) }]
       : []),
-    {
-      title: "Go to",
-      inline: true,
-      children: [
-        { title: "Projects", icon: "folder", onPress: () => router.push("/projects") },
-        { title: "Pull requests", icon: "arrow.triangle.pull", onPress: () => router.push("/pulls") },
-        {
-          title: "Activity",
-          icon: "waveform.path",
-          subtitle: app.approvals.length ? `${app.approvals.length} waiting for you` : undefined,
-          onPress: () => router.push("/activity"),
-        },
-        { title: "Resume a session", icon: "clock.arrow.circlepath", onPress: () => router.push("/sessions") },
-      ],
-    },
+    ...(newSpace.length ? [{ title: "Spaces", inline: true, children: newSpace }] : []),
   ];
-
-  const empty = emptyText(filter, agentName);
-  const clear = () => setFilter((f) => ({ ...DEFAULT_FILTER, query: f.query }));
+  const empty = inboxEmpty({ show, project: project?.name, agent: agentName, query: filter.query, archived: filter.archived, omitted });
+  const clearFilters = () => {
+    setFilter((f) => ({ ...f, agent: null, query: "" }));
+    setShow(null);
+    chooseProject("all");
+  };
+  const title = filter.archived ? "Archived" : "Threads";
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <HeaderActions
-        buttons={[
-          { icon: "gearshape", label: "Settings", onPress: () => router.push("/settings") },
-          { icon: "square.and.pencil", label: "New thread", onPress: () => router.dismissTo("/") },
-        ]}
-        menu={{ label: "More", items: menu }}
-      />
-      {Platform.OS === "ios" && (
-        <ListSearch value={filter.query} onChangeText={(query) => setFilter((f) => ({ ...f, query }))} placeholder="Search threads" />
-      )}
-      <PullRefresh offset={offset} refreshing={refreshing} onRefresh={reload} label="Refreshing threads">
-        <Animated.FlatList
-          onScroll={onScroll}
-          scrollEventThrottle={16}
-          data={items}
-          keyExtractor={(item) => item.key}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={{
-            paddingBottom: space["2xl"],
-            maxWidth: CONTENT_MAX_WIDTH,
-            width: "100%",
-            alignSelf: "center",
-            flexGrow: 1,
-          }}
-          refreshControl={
-            Platform.OS === "ios" ? (
-              <RefreshControl refreshing={refreshing} onRefresh={() => void reload()} tintColor={colors.secondary} />
-            ) : undefined
-          }
-          ListHeaderComponent={
-            <View style={{ paddingHorizontal: space.lg, gap: space.md, paddingTop: space.sm }}>
-              {Platform.OS !== "ios" && (
-                <ListSearch value={filter.query} onChangeText={(query) => setFilter((f) => ({ ...f, query }))} placeholder="Search threads" />
-              )}
-              {filter.archived ? (
-                <SectionHeader
-                  first
-                  title={agentName ? `Archived ${agentName} threads` : "Archived threads"}
-                  action={{ title: "Done", label: "Show live threads", onPress: () => setFilter((f) => ({ ...f, archived: false })) }}
-                />
-              ) : (
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-                  <SpaceSwitcher />
-                  <View style={{ flex: 1 }}>
-                    <Segmented
-                      compact
-                      label="Show threads"
-                      options={THREAD_SCOPES}
-                      value={filter.scope}
-                      onChange={(scope) => setFilter((f) => ({ ...f, scope }))}
-                    />
-                  </View>
-                </View>
-              )}
-              {agentName && !filter.archived ? (
-                <SectionHeader
-                  first
-                  title={`${agentName} only`}
-                  action={{ title: "Show all", label: "Show every agent", onPress: () => setFilter((f) => ({ ...f, agent: null })) }}
-                />
-              ) : null}
-              <ErrorBanner error={error} onRetry={() => void reload()} />
-            </View>
-          }
-          ItemSeparatorComponent={Separator}
-          initialNumToRender={14}
-          maxToRenderPerBatch={10}
-          windowSize={7}
-          renderItem={({ item, index }) =>
-            item.kind === "more" ? (
-              <ShowMoreRow remaining={item.remaining} onPress={() => showMore(item.projectId, item.older)} />
-            ) : item.kind === "older" ? (
-              <OlderDisclosure variant="list" open={item.open} onToggle={() => setOlderOpen(item.projectId, !item.open)} />
-            ) : item.kind === "header" ? (
-              <View style={{ paddingHorizontal: space.lg }}>
-                <SectionHeader
-                  title={item.title}
-                  first={index === 0}
-                  count={item.count}
-                  open={item.projectId ? item.open : undefined}
-                  onToggle={
-                    item.projectId && !isFiltering(filter)
-                      ? () => fold(item.projectId!, !!item.open)
-                      : undefined
-                  }
-                />
-              </View>
-            ) : (
-              <ThreadListRow row={item.row} ctx={ctx} />
-            )
-          }
-          ListEmptyComponent={
-            <Empty
-              icon={filter.query ? "magnifyingglass" : filter.archived ? "archivebox" : "text.bubble"}
-              title={empty.title}
-              detail={empty.detail}
-              action={
-                isFiltering({ ...filter, query: "" }) ? (
-                  <Button role="plain" size="medium" onPress={clear}>
-                    Clear filters
-                  </Button>
-                ) : !filter.query ? (
-                  <Button size="medium" icon="square.and.pencil" onPress={() => router.dismissTo("/")}>
-                    Start a thread
-                  </Button>
-                ) : undefined
-              }
-            />
+    <PageChrome
+      title={title}
+      center={
+        <SpaceTitle
+          fallback={
+            <T variant="label" accessibilityRole="header" numberOfLines={1} style={{ fontSize: 17, lineHeight: 22 }}>
+              {title}
+            </T>
           }
         />
-      </PullRefresh>
-    </View>
+      }
+      actions={[
+        {
+          icon: "magnifyingglass",
+          label: "Search threads",
+          selected: searching,
+          onPress: () => (searching ? closeSearch() : setSearching(true)),
+        },
+        { menu, title: "Threads", label: "Thread options" },
+      ]}
+    >
+      <ChromeList
+        pull={{ refreshing, onRefresh: reload, label: "Refreshing threads" }}
+        data={items}
+        keyExtractor={(item) => item.key}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        // The rows pad 12 inside, so their text sits on the 24 pt page edge and a lifted row has room around it.
+        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 12, paddingBottom: 40, maxWidth: 760, width: "100%", alignSelf: "center" }}
+        refreshControl={
+          Platform.OS === "ios" ? <RefreshControl refreshing={refreshing} onRefresh={() => void reload()} tintColor={colors.ink} /> : undefined
+        }
+        // Five screens of rows stay rendered on each side (was three): a hard fling on a phone covers more than three
+        // before the list can mount new rows, which is the blank space. Rows skip renders they do not need
+        // (`threadRowMemo.ts`), so the larger window costs memory, not work per change. While the push slides in, only
+        // the first screen is drawn: rows mounted during the slide delayed its first frame (perf/tap-to-screen-2026-12.md).
+        initialNumToRender={firstRows}
+        maxToRenderPerBatch={10}
+        windowSize={listWindow(settled, 11)}
+        ListHeaderComponent={
+          <View style={{ paddingHorizontal: 12 }}>
+            {searching || filter.query ? (
+              <View style={[styles.line, { gap: 12, marginBottom: 8 }]}>
+                <View style={[styles.line, { flex: 1, gap: 8, backgroundColor: colors.raised, borderRadius: radius.sm, paddingHorizontal: 12 }]}>
+                  <Icon name="magnifyingglass" size={17} color={colors.secondary} />
+                  <TextInput
+                    autoFocus={searching}
+                    underlineColorAndroid="transparent"
+                    accessibilityLabel="Search threads"
+                    placeholder="Search threads"
+                    value={filter.query}
+                    onChangeText={(query) => {
+                      setFilter((f) => ({ ...f, query }));
+                      setPages((old) => ({ ...old, flat: 0 }));
+                    }}
+                    placeholderTextColor={colors.muted}
+                    selectionColor={colors.accent}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="search"
+                    style={[type.body, { color: colors.ink, flex: 1, minHeight: 44, letterSpacing: 0 }]}
+                  />
+                  {filter.query ? (
+                    <Tap label="Clear search" feedback="none" onPress={() => setFilter((f) => ({ ...f, query: "" }))} style={{ alignItems: "center" }}>
+                      <Icon name="xmark.circle" size={17} color={colors.muted} />
+                    </Tap>
+                  ) : null}
+                </View>
+                <Tap label="Cancel search" feedback="none" onPress={closeSearch}>
+                  <T variant="label" tone="accent">
+                    Cancel
+                  </T>
+                </Tap>
+              </View>
+            ) : null}
+            {/* The filter line: controls, set 12 pt apart from the first bold shelf header under them. */}
+            <View style={[styles.spread, { marginStart: -4, gap: space.md, marginBottom: space.md }]}>
+              <MenuButton
+                items={projectMenu(projects, project?.id ?? "all", chooseProject)}
+                title="Show"
+                label={`Showing ${project?.name ?? "all projects"}. Change project`}
+                radius={radius.full}
+                style={{ flexShrink: 1 }}
+              >
+                <ValueCapsule label={project?.name ?? "All projects"} />
+              </MenuButton>
+              {filter.archived ? (
+                <Button role="plain" size="small" onPress={() => setFilter((f) => ({ ...f, archived: false }))}>
+                  Done
+                </Button>
+              ) : show ? (
+                <FilterChip title={SHOWN[show]} label={`Showing ${SHOWN[show]} only. Show every thread`} onClear={() => setShow(null)} />
+              ) : agentName ? (
+                <FilterChip title={agentName} label={`Showing ${agentName} only. Show every agent`} onClear={() => setFilter((f) => ({ ...f, agent: null }))} />
+              ) : null}
+            </View>
+            {filter.archived ? (
+              <T variant="sectionHeader" accessibilityRole="header" style={{ paddingTop: 12, paddingBottom: 4 }}>
+                Archived
+              </T>
+            ) : null}
+            <ErrorBanner error={error} onRetry={() => void reload()} />
+          </View>
+        }
+        renderItem={({ item }) =>
+          item.kind === "more" ? (
+            <ShowMoreRow next={item.next} onPress={() => showMore(item)} />
+          ) : item.kind === "header" ? (
+            <ShelfHeader title={item.title} icon={item.icon} count={item.count} first={item.first} />
+          ) : (
+            <ThreadListRow row={item.row} ctx={ctx} />
+          )
+        }
+        ListEmptyComponent={
+          // One centred state naming the filter, with the way out; never a pager on its own.
+          <Empty
+            icon={empty.icon}
+            title={empty.title}
+            detail={empty.detail}
+            action={
+              empty.action
+                ? {
+                    title: empty.action.title,
+                    onPress:
+                      empty.action.kind === "search"
+                        ? () => setFilter((f) => ({ ...f, query: "" }))
+                        : empty.action.kind === "older"
+                          ? () => showMore({ load: true })
+                          : clearFilters,
+                  }
+                : undefined
+            }
+          />
+        }
+      />
+    </PageChrome>
   );
 }

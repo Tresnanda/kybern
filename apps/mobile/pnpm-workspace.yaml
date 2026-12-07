@@ -1,12 +1,4 @@
-minimumReleaseAgeExclude:
-  - '@expo/cli@57.0.23'
-  - '@expo/metro-file-map@57.0.3'
-  - '@expo/ui@57.0.17'
-  - babel-preset-expo@57.0.11
-  - expo-glass-effect@57.0.2
-  - expo-modules-core@57.0.17
-  - expo-modules-jsi@57.1.0
-  - expo-router@57.0.20
-  - expo@57.0.21
 patchedDependencies:
-  expo-camera@57.0.4: patches/expo-camera@57.0.4.patch
+  expo-camera@58.0.14: patches/expo-camera@58.0.14.patch
+  react-native-screen-transitions@4.2.0: patches/react-native-screen-transitions@4.2.0.patch
+  react-native-webview@14.0.1: patches/react-native-webview@14.0.1.patch

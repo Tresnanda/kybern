@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  RETARGET_REST,
+  isRetargetStep,
+  retargetSettled,
+  retargetShown,
+  stepRetarget,
   sendTravel,
   sendProgress,
   sendEndpointOffset,
@@ -118,4 +123,58 @@ test("the curved path eases X and turns upward continuously without an early hor
     assert.ok(Math.abs(next.y - previous.y) < 0.01);
     previous = next;
   }
+});
+
+// The flight's landing spot can move while the message is in the air.
+function follow(path, dt) {
+  let state = RETARGET_REST;
+  return path.map((raw) => {
+    state = stepRetarget(state, raw, dt);
+    return { shown: retargetShown(state), state };
+  });
+}
+
+test("steady movement of the landing spot is followed exactly, at any frame rate", () => {
+  for (const dt of [8.3, 16.7, 33.3]) {
+    // An eased close: small first steps, faster in the middle, settling.
+    const path = Array.from({ length: 30 }, (_, i) => 300 * (1 - Math.cos((Math.PI * i) / 29)) / 2);
+    const frames = follow(path, dt);
+    frames.forEach((frame, i) => assert.ok(Math.abs(frame.shown - path[i]) < 1e-9, `frame ${i} at ${dt} ms`));
+  }
+});
+
+test("a step in the landing spot glides over without a jump, overshoot or bounce", () => {
+  for (const dt of [8.3, 16.7, 33.3]) {
+    const path = [0, 0, 36, ...Array(80).fill(36)];
+    const shown = follow(path, dt).map((frame) => frame.shown);
+    assert.ok(shown[2] < 36 * 0.25, `the frame of the step shows almost none of it (${shown[2]} at ${dt} ms)`);
+    for (let i = 1; i < shown.length; i++) {
+      assert.ok(shown[i] >= shown[i - 1] - 1e-9, "one direction");
+      assert.ok(shown[i] <= 36 + 1e-9, "no overshoot");
+    }
+    // About a quarter second whatever the frame rate.
+    const settledAt = shown.findIndex((value) => Math.abs(value - 36) < 0.5) * dt;
+    assert.ok(settledAt > 150 && settledAt < 450, `settles in ${settledAt} ms at ${dt} ms frames`);
+  }
+});
+
+test("a step during steady movement keeps the motion and glides only the step", () => {
+  const scroll = Array.from({ length: 20 }, (_, i) => i * 4);
+  const path = [...scroll, ...scroll.map((value) => value + 80 + 100)];
+  const frames = follow(path, 16.7);
+  const shown = frames.map((frame) => frame.shown);
+  for (let i = 1; i < shown.length; i++) {
+    assert.ok(shown[i] - shown[i - 1] < 20, `no jump at frame ${i}`);
+    assert.ok(shown[i] > shown[i - 1], `the scroll keeps moving at frame ${i}`);
+  }
+  assert.equal(retargetSettled(frames[22].state), false, "the step is still being carried just after it");
+  assert.equal(retargetSettled(frames.at(-1).state), true);
+  assert.ok(Math.abs(shown.at(-1) - path.at(-1)) < 0.5, "and ends on the row");
+});
+
+test("only a sudden change counts as a step", () => {
+  assert.equal(isRetargetStep(10, 0), false, "small");
+  assert.equal(isRetargetStep(36, 0), true, "a row inserted above");
+  assert.equal(isRetargetStep(24, 20), false, "a fast but steady scroll");
+  assert.equal(isRetargetStep(-140, 2), true, "a clamp upwards");
 });

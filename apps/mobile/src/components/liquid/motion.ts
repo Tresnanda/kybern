@@ -78,6 +78,16 @@ export const SHEET = {
   dampingRatio: 0.8,
   reduceMotion: ReduceMotion.System,
 };
+/**
+ * The spring a sheet's position travels on: an entry with no finger behind it (a tap opened it) is critically damped,
+ * so it lands without recoil; its height reads as one height, not taller then shorter. Recoil stays for a release that
+ * carried energy (over `ENERGY_PT_S`).
+ */
+export const ENERGY_PT_S = 300;
+export function sheetRise(open: boolean, velocity: number): { duration: number; dampingRatio: number; reduceMotion: ReduceMotion } {
+  "worklet";
+  return open && Math.abs(velocity) <= ENERGY_PT_S ? { ...SHEET, dampingRatio: 1 } : SHEET;
+}
 export const SHEET_OUTLINE = {
   duration: 550,
   dampingRatio: 0.8,
@@ -102,6 +112,16 @@ export const COMMIT = {
   duration: 300,
   dampingRatio: 0.8,
   overshootClamping: true,
+  reduceMotion: ReduceMotion.System,
+};
+/**
+ * A selection moving between options after a tap (a segmented thumb, a list's
+ * checkmark): weighty but critically damped. A tap carries no energy, so it never
+ * recoils; a thumb that is grabbed mid-travel turns around on the same spring.
+ */
+export const SELECT = {
+  duration: 320,
+  dampingRatio: 1,
   reduceMotion: ReduceMotion.System,
 };
 /** Gooey: liquid-gooey's MOVE spring, for an outline trailing its content. */

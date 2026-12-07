@@ -2,9 +2,7 @@ import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Image,
   ScrollView,
-  Text,
   View,
   useWindowDimensions,
 } from "react-native";
@@ -20,23 +18,36 @@ import {
 } from "../state/sendTransition";
 import type { Block } from "../state/transcript";
 import { useTextScale, useTheme } from "../ui/theme";
-import { Button, T, Tap } from "../ui/primitives";
+import { T, Tap } from "../ui/primitives";
 import { ContextMenu, type MenuItem } from "../ui/ActionMenu";
 import { showToast } from "../ui/Toast";
-import { radius, space } from "../ui/theme";
 import { groupInlineParts, inlineTextRuns } from "../state/inlineMessage";
 import { createNote } from "../state/notes";
 import { errorText, getState } from "../state/runtime";
-import { Lightbox } from "./Lightbox";
-import { LongPressArea } from "./LongPressArea";
 import { editPending, retryPending, usePendingSend } from "../state/pendingSends";
 import { machineName } from "../state/outbox";
 import { waitingLabel } from "../../../../packages/kybern-client/src/pendingSends";
+import { AuthedImage } from "../ui/AuthedImage";
+import { Lightbox } from "./Lightbox";
+import { LongPressArea } from "./LongPressArea";
 import { MessagePart, imageSource } from "./MessagePart";
+import { Text } from "../ui/Text";
+
+type Part = Extract<Block, { kind: "user" }>["message"]["parts"][number];
+
+/**
+ * An image drawn as its own tile above the bubble (the September layout): inline
+ * data, an image attachment, or a large image the daemon moved to its asset store
+ * (`media`, #298), which used to fall into the text bubble as a small picture.
+ */
+const isImagePart = (part: Part) =>
+  part.type === "image" ||
+  (part.type === "media" && part.media.mime.startsWith("image/")) ||
+  (part.type === "attachment" && part.media_type.startsWith("image/"));
 
 /** The message as text: its words and mentions, in order. */
-const messageText = (parts: Extract<Block, { kind: "user" }>["message"]["parts"]) =>
-  inlineTextRuns(parts.filter((part) => part.type !== "image" && part.type !== "attachment")).map((run) => run.text).join("");
+const messageText = (parts: readonly Part[]) =>
+  inlineTextRuns(parts.filter((part) => part.type !== "image" && part.type !== "attachment" && part.type !== "media")).map((run) => run.text).join("");
 
 /** Long-press on your own message: Copy and Save to note. */
 function bubbleMenu(text: string, threadId: string): MenuItem[] {
@@ -49,7 +60,7 @@ function bubbleMenu(text: string, threadId: string): MenuItem[] {
       onPress: () => {
         const projectId = getState().threads.find((thread) => thread.id === threadId)?.project_id ?? null;
         void createNote({ projectId, body: text })
-          .then((note) => showToast("Saved to a new note", { title: "Open", onPress: () => router.push({ pathname: "/note", params: { id: note.id } }) }))
+          .then((note) => showToast("Saved to a new note", { title: "Open", label: "Open note", onPress: () => router.push({ pathname: "/note", params: { id: note.id } }) }))
           .catch((e) => showToast(errorText(e, "save the note")));
       },
     },
@@ -59,9 +70,12 @@ function bubbleMenu(text: string, threadId: string): MenuItem[] {
 export function UserMessageBubble({
   block,
   threadId,
+  provisional,
 }: {
   block: Extract<Block, { kind: "user" }>;
   threadId: string;
+  /** Home's stand-in while a new thread opens: the thread's bubble takes the landing over. */
+  provisional?: boolean;
 }) {
   const { colors } = useTheme();
   const { height, width, fontScale } = useWindowDimensions();
@@ -69,6 +83,7 @@ export function UserMessageBubble({
   const [viewing, setViewing] = useState<number | null>(null);
   const textSurface = useRef<View>(null);
   const { flight, outgoing, land } = useSendTransition();
+  // A follow-up that failed (or waits for its machine) keeps its bubble with what to do next.
   const failed = usePendingSend(threadId, block.id);
   const pending =
     outgoing?.key === block.id && outgoing.threadId === threadId
@@ -85,7 +100,9 @@ export function UserMessageBubble({
   const matching =
     !!flight && matchesSend(flight, threadId, block.id, block.message);
   const measure = useCallback(async () => {
-    if (!matching || !flight || flight.destination) return;
+    if (!matching || !flight) return;
+    // Land once; the thread's own bubble may still take over from Home's stand-in.
+    if (flight.destination && (provisional || !flight.destination.provisional)) return;
     // Measure the complete destination together. Serial bridge round trips
     // sampled different keyboard frames and left the source waiting in midair.
     const entries = [...parts.current];
@@ -104,19 +121,16 @@ export function UserMessageBubble({
       surface: surface ?? undefined,
       parts: measured,
       bubbleRef: bubble,
+      provisional,
     });
-  }, [matching, flight, height, land]);
+  }, [matching, flight, height, land, provisional]);
   useEffect(() => {
     if (!matching) return;
     void measure();
   }, [matching, measure]);
   const images = block.message.parts
     .map((part, index) => ({ part, index }))
-    .filter(
-      ({ part }) =>
-        part.type === "image" ||
-        (part.type === "attachment" && part.media_type.startsWith("image/")),
-    );
+    .filter(({ part }) => isImagePart(part));
   const body = block.message.parts
     .map((part, index) => ({ part, index }))
     .filter(({ index }) => !images.some((image) => image.index === index));
@@ -142,7 +156,9 @@ export function UserMessageBubble({
           alignSelf: "flex-end",
           maxWidth: "94%",
           width: images.length > 1 ? "100%" : undefined,
-          gap: space.sm,
+          marginTop: 22,
+          marginBottom: 24,
+          gap: 8,
           opacity: matching ? 0 : 1,
         }}
       >
@@ -172,13 +188,14 @@ export function UserMessageBubble({
                   style={{
                     width: tileSize,
                     height: tileSize,
-                    borderRadius: radius.lg,
+                    borderRadius: 24,
                     borderCurve: "continuous",
                     overflow: "hidden",
                     backgroundColor: colors.raised,
                   }}
                 >
-                  <Image
+                  {/* Authed: an image on another machine needs the daemon's token (Android drops headers). */}
+                  <AuthedImage
                     source={imageSource(part, localUris.current.get(index), { threadId })}
                     fadeDuration={0}
                     resizeMode="cover"
@@ -190,7 +207,7 @@ export function UserMessageBubble({
           </ScrollView>
         )}
         {body.length > 0 && (
-          <ContextMenu items={bubbleMenu(messageText(block.message.parts), threadId)} title="Your message" surface="transparent" radius={radius.lg} style={{ alignSelf: "flex-end", maxWidth: "100%" }}>
+          <ContextMenu items={bubbleMenu(messageText(block.message.parts), threadId)} title="Your message" surface="transparent" radius={22} style={{ alignSelf: "flex-end", maxWidth: "100%" }}>
             {({ onLongPress }) => (
           <LongPressArea onLongPress={onLongPress} hint="Long-press for Copy and Save to note">
           <View
@@ -199,11 +216,10 @@ export function UserMessageBubble({
             style={{
               alignSelf: "flex-end",
               maxWidth: "100%",
-              borderRadius: radius.lg,
-              borderBottomEndRadius: radius.xs,
-              borderCurve: "continuous",
-              paddingHorizontal: 14,
-              paddingVertical: 10,
+              borderRadius: 22,
+              borderBottomEndRadius: 7,
+              paddingHorizontal: 18,
+              paddingVertical: 12,
               backgroundColor: colors.raised,
               gap: 8,
             }}
@@ -251,36 +267,36 @@ export function UserMessageBubble({
           </ContextMenu>
         )}
         {failed?.state === "failed" && (
-          <View style={{ alignItems: "flex-end", gap: space.xs }} accessibilityLiveRegion="polite">
-            <T variant="footnote" tone="negative" style={{ textAlign: "right" }}>
+          <View style={{ alignItems: "flex-end", gap: 2 }} accessibilityLiveRegion="polite">
+            <T variant="caption" tone="negative" style={{ textAlign: "right" }}>
               {failed.error ?? "Couldn't send your message. Check the connection and try again."}
             </T>
-            <View style={{ flexDirection: "row", gap: space.sm }}>
-              <Button size="medium" role="plain" onPress={() => editPending(failed)}>
-                Edit
-              </Button>
-              <Button size="medium" onPress={() => void retryPending(failed)}>
-                Try again
-              </Button>
+            <View style={{ flexDirection: "row", gap: 4 }}>
+              <Tap label="Edit message" onPress={() => editPending(failed)} style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 8 }}>
+                <T variant="label" tone="secondary">Edit</T>
+              </Tap>
+              <Tap label="Try sending again" onPress={() => void retryPending(failed)} style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 8 }}>
+                <T variant="label">Try again</T>
+              </Tap>
             </View>
           </View>
         )}
-        {failed?.state === "waiting" && (
-          <T variant="caption" tone="muted" accessibilityLiveRegion="polite" style={{ alignSelf: "flex-end", marginTop: -space.xs }}>
-            {waitingLabel(machineName(failed.machineId))}
-          </T>
-        )}
-        {failed?.state === "sending" && (
-          <T variant="caption" tone="muted" accessibilityLiveRegion="polite" style={{ alignSelf: "flex-end", marginTop: -space.xs }}>
-            Sending…
-          </T>
-        )}
-        {pending && !pending.receipt && !matching && (
+        {(failed?.state === "waiting" || failed?.state === "sending") && (
           <T
             variant="caption"
             tone="muted"
             accessibilityLiveRegion="polite"
-            style={{ alignSelf: "flex-end", marginTop: -space.xs }}
+            style={{ position: "absolute", right: 0, bottom: -23 }}
+          >
+            {failed.state === "waiting" ? waitingLabel(machineName(failed.machineId)) : "Sending…"}
+          </T>
+        )}
+        {!failed && pending && !pending.receipt && !matching && (
+          <T
+            variant="caption"
+            tone="muted"
+            accessibilityLiveRegion="polite"
+            style={{ position: "absolute", right: 0, bottom: -23 }}
           >
             Sending…
           </T>

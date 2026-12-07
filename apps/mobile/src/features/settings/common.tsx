@@ -1,6 +1,7 @@
-// Building blocks every Settings page shares: a titled InsetGroup with its
-// footer, a toggle row, and the "connect first" state. Pages render only their
-// groups; the host (phone route or iPad detail) owns the scroll view.
+// Building blocks every Settings page shares, in the September look: a group
+// (caption title, flat rows, an optional caption footer), a toggle row, and the
+// "connect first" state. Pages render only their groups; the host (phone route
+// or iPad detail) owns the scroll view and its 24 pt padding.
 import { useSettingsLive } from "../../state/machineChoice";
 import { router } from "expo-router";
 import { Children, type PropsWithChildren, type ReactNode } from "react";
@@ -12,25 +13,25 @@ import { ErrorBanner } from "../../ui/primitives";
 import { Toggle } from "../../ui/Toggle";
 import { useTheme } from "../../ui/theme";
 
-/** A titled group of rows. `first` drops the top padding of the page's first group. */
+/** A titled group of rows: a bold `SectionHeader`, the rows, 26 pt below. */
 export function Section({
   title,
   footer,
-  first,
   action,
   children,
 }: PropsWithChildren<{
   title?: string;
   footer?: string | null;
+  /** Kept for callers: every group's title now sits flush, as September's did. */
   first?: boolean;
   action?: { title: string; onPress: () => void; label?: string };
 }>) {
   const rows = Children.toArray(children).filter(Boolean);
   return (
-    <View style={!title && !first ? { marginTop: 32 } : undefined}>
-      {title ? <SectionHeader title={title} inset first={first} action={action} /> : null}
+    <View style={{ marginBottom: 26 }}>
+      {title ? <SectionHeader title={title} first action={action} /> : null}
       {rows.length ? <InsetGroup>{rows}</InsetGroup> : null}
-      {footer ? <SectionFooter inset>{footer}</SectionFooter> : null}
+      {footer ? <SectionFooter>{footer}</SectionFooter> : null}
     </View>
   );
 }
@@ -57,6 +58,7 @@ export function ToggleRow({
       title={title}
       subtitle={subtitle}
       subtitleLines={3}
+      titleLines={2}
       leading={leading}
       label={`${title}, ${value ? "on" : "off"}`}
       trailing={

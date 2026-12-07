@@ -1,0 +1,136 @@
+// The pull requests behind in-thread PR cards, shared by the card and its sheet so the sheet opens on what the card
+// already read and a merge in the sheet redraws the card. Like the desktop card (`apps/gpuix/src/transcript/PrCard.tsx`):
+// the detail comes from `github.pr.detail` on the project that owns the repository (the thread's own project first,
+// then any project on any machine with that GitHub remote), routed to that project's machine by `rpc`; an answer is
+// reused for a minute, the sheet reads again when it opens, and at most 32 are kept for the app session.
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import type { PrDetailResult, PrFile, Project, PullRequestLink } from "../state/protocol";
+import type { ProblemModel } from "../state/problems";
+import { listsOf, machineHub, problemFor, rpc, useApp } from "../state/runtime";
+import { repoOf } from "./prSheetModel";
+
+export type PrTarget = { projectId: string; projectName: string };
+export type PrEntry = {
+  /** Null when no known project has the repository. */
+  target: PrTarget | null;
+  detail?: PrDetailResult;
+  problem?: ProblemModel;
+  at: number;
+  loading: boolean;
+};
+
+const FRESH_MS = 60_000;
+const KEPT = 32;
+const cache = new Map<string, PrEntry>();
+const inflight = new Map<string, Promise<void>>();
+const listeners = new Set<() => void>();
+const subscribe = (fn: () => void) => {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
+};
+
+export const prLinkKey = (link: Pick<PullRequestLink, "owner" | "repo" | "number">) =>
+  `${link.owner}/${link.repo}#${link.number}`.toLowerCase();
+
+function put(key: string, entry: PrEntry) {
+  cache.delete(key);
+  cache.set(key, entry);
+  while (cache.size > KEPT) cache.delete(cache.keys().next().value!);
+  listeners.forEach((fn) => fn());
+}
+
+/** The project that owns `owner/repo`: the thread's own project when it is that repository, else any other. */
+function targetFor(link: PullRequestLink, threadId: string): PrTarget | null {
+  const lists = listsOf(machineHub().view(), null);
+  const want = `${link.owner}/${link.repo}`.toLowerCase();
+  const own = lists.projects.find((p) => p.id === lists.threads.find((t) => t.id === threadId)?.project_id);
+  const matches = (p: Project | undefined) => !!p && p.kind !== "group" && repoOf(p.repo?.remote) === want;
+  const project = matches(own) ? own : lists.projects.find(matches);
+  return project ? { projectId: project.id, projectName: project.name } : null;
+}
+
+/** Read the pull request again unless a read is under way. Keeps what was shown while it reads. */
+export function loadPrLink(link: PullRequestLink, threadId: string): Promise<void> {
+  const key = prLinkKey(link);
+  const running = inflight.get(key);
+  if (running) return running;
+  const known = cache.get(key);
+  const target = targetFor(link, threadId) ?? known?.target ?? null;
+  put(key, { target, detail: known?.detail, problem: known?.problem, at: known?.at ?? 0, loading: !!target });
+  if (!target) return Promise.resolve();
+  const work = rpc("github.pr.detail", { project_id: target.projectId, number: link.number })
+    .then(
+      (detail) => {
+        // An unchanged answer keeps the old object, so nothing redraws.
+        const same = known?.detail && JSON.stringify(known.detail) === JSON.stringify(detail);
+        put(key, { target, detail: same ? known!.detail : detail, at: Date.now(), loading: false });
+      },
+      (e) => {
+        const problem = problemFor(e, { action: "load this pull request", goal: "load pull requests" }, { pr: true, params: { project_id: target.projectId } });
+        put(key, { target, detail: cache.get(key)?.detail, problem, at: Date.now(), loading: false });
+      },
+    )
+    .finally(() => inflight.delete(key));
+  inflight.set(key, work);
+  return work;
+}
+
+/** After a merge or another action: what GitHub says next, drawn at once. */
+export function setPrDetail(link: PullRequestLink, detail: PrDetailResult) {
+  const key = prLinkKey(link);
+  const known = cache.get(key);
+  put(key, { target: known?.target ?? null, detail, at: Date.now(), loading: false });
+}
+
+/**
+ * The pull request behind a card: what was read before at once, then a fresh read when the answer is older than a minute.
+ * `fresh` (the sheet) reads again on open whatever its age.
+ */
+export function usePrLink(link: PullRequestLink, threadId: string, { fresh = false }: { fresh?: boolean } = {}) {
+  const key = prLinkKey(link);
+  const status = useApp().status;
+  const entry = useSyncExternalStore(subscribe, () => cache.get(key));
+  useEffect(() => {
+    if (status !== "open") return;
+    const known = cache.get(key);
+    if (!fresh && known && (known.loading || Date.now() - known.at < FRESH_MS)) return;
+    void loadPrLink(link, threadId);
+    // `link` is identified by `key`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, threadId, status, fresh]);
+  const refresh = useCallback(() => void loadPrLink(link, threadId), [key, threadId]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { entry, refresh };
+}
+
+type FilesPage = { key: string; files: PrFile[]; more: boolean };
+/** The file pages of pull requests shown this launch (keyed by head commit, so a push reads again), newest last. */
+const filePages = new Map<string, FilesPage>();
+const FILE_PAGES = 20;
+
+/**
+ * The first page of changed files, read while the sheet is open. A sheet opened again shows the page it read
+ * last time for the same head at once, then reads it again. Null until it answers or when it fails.
+ */
+export function usePrFiles(target: PrTarget | null | undefined, number: number, head: string | undefined) {
+  const status = useApp().status;
+  const key = `${target?.projectId ?? ""}:${number}:${head ?? ""}`;
+  const [files, setFiles] = useState<FilesPage | null>(() => filePages.get(key) ?? null);
+  useEffect(() => {
+    if (!target || !head || status !== "open") return;
+    let live = true;
+    void rpc("github.pr.page", { project_id: target.projectId, number, kind: "files", page: 1 }).then(
+      (page) => {
+        const next = { key, files: page.files, more: page.has_more };
+        filePages.delete(key);
+        filePages.set(key, next);
+        while (filePages.size > FILE_PAGES) filePages.delete(filePages.keys().next().value!);
+        if (live) setFiles(next);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [key, status]); // eslint-disable-line react-hooks/exhaustive-deps
+  return files?.key === key ? files : (filePages.get(key) ?? null);
+}

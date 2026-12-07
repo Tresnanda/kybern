@@ -46,7 +46,7 @@ class Socket {
     switch (request.method) {
       case "daemon.info": result = { protocol_version: PROTOCOL_VERSION, environment_id: this.machine, features: [] }; break;
       case "events.subscribe": case "providers.list": return;
-      case "threads.list": result = { threads: other ? [entry("t-other", "o1", "2026-10-03T00:00:00Z")] : [entry("thread", "project", "2026-10-01T00:00:00Z")] }; break;
+      case "threads.list": result = { threads: other ? [entry("t-other", "o1", "2026-10-03T00:00:00Z")] : request.params?.since_seq != null ? [] : [entry("thread", "project", "2026-10-01T00:00:00Z")], head_seq: 1 }; break;
       case "projects.list": result = { projects: [project(other ? "o1" : "project")] }; break;
       case "approvals.list": result = { approvals: [] }; break;
       case "queue.list": result = { messages: [] }; break;
@@ -87,7 +87,13 @@ test("two saved machines: the phone's computer keeps its one socket, the set ope
   assert.equal(hub.primaryMachineId, "host");
   // The computer the phone is at is asked what a single-computer app asks, each once.
   assert.deepEqual([...new Set(methods(host))].sort(), ["approvals.list", "daemon.info", "events.subscribe", "notes.list", "projects.list", "providers.list", "queue.list", "requests.progress", "settings.get", "tasks.items.list", "threads.list"]);
-  for (const method of ["threads.list", "projects.list", "daemon.info"]) assert.equal(host.sent.filter(r => r.method === method).length, 1, method);
+  assert.equal(host.sent.filter(r => r.method === "daemon.info").length, 1, "daemon.info");
+  // The lists are read beside the event subscription, then only what changed once it is ready (the list cursor).
+  const lists0 = host.sent.filter(r => r.method === "threads.list");
+  assert.equal(lists0.length, 2, "threads.list");
+  assert.equal(lists0[0].params.since_seq, undefined, "the first read is the whole list");
+  assert.equal(lists0[1].params.since_seq, 1, "the read after events.ready asks only for changes");
+  assert.ok(host.sent.findIndex(r => r.method === "threads.list") < host.sent.findIndex(r => r.method === "events.subscribe") + 2, "the first list read does not wait for the subscription");
   // The other machine's lists are read by the set (on connect, and once more by `ensureAll`'s refresh), never by the app.
   for (const method of ["projects.list", "threads.list"]) {
     const reads = other.sent.filter(r => r.method === method).length;

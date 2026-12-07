@@ -62,7 +62,7 @@ cached views, layout cost) and the GPUIX reports in `apps/gpuix/perf/`.
 The Android/iOS app is in `apps/mobile`; read its README and the Mobile app
 section of `AGENTS.md` before editing it. Share protocol, transport, transcript,
 and composer logic through `packages/kybern-client`; use the mobile primitives,
-Ink tokens, and paired SF/Material icon map for native UI.
+Ink tokens, and paired SF/Hugeicons icon map for native UI.
 Android uses custom themed components and liquid-gooey-style animation; keep
 menus opaque and avoid stock Android controls. iOS may use native Liquid Glass.
 
@@ -70,8 +70,8 @@ menus opaque and avoid stock Android controls. iOS may use native Liquid Glass.
 development app. EAS `preview` creates an installable Android APK that runs
 without Metro. The EAS owner is the personal `treshnanda` account, never
 `beme-mobile`. Release-only native behavior, especially networking, must be
-checked independently of Expo Go. Keep the iOS scene and Android local-network
-config plugins until the corresponding platform requirements change.
+checked independently of Expo Go. Keep the Android local-network config plugin
+until the platform requirement changes.
 
 Mobile has its own app version and EAS build numbers. Daemon, CLI and GPUIX
 remain one versioned release unit. Pushing `main` does not publish either one;

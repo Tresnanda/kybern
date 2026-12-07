@@ -6,26 +6,57 @@ import { machineParity } from "../state/machineActions";
 import { machineHub, useMachineView } from "../state/runtime";
 import { offersMachineMoves, threadMachineModel } from "../state/threadMachineModel";
 import type { Thread } from "../state/protocol";
-import { errorText, mutate, rpc } from "../state/runtime";
+import { errorText, mutateThread } from "../state/runtime";
 import { failedToast } from "../ui/failedToast";
 import type { MenuItem } from "../ui/menuModel";
 import { showToast } from "../ui/Toast";
+import { places, type Place } from "./restoredPlaces";
 
-/** Archive a thread, then "Thread archived · Undo" for five seconds. Rejects when the archive failed. */
-export async function archiveThread(threadId: string) {
-  await mutate("threads.archive", { thread_id: threadId });
-  showArchivedToast(threadId);
+/**
+ * Archive a thread, then "Thread archived · Undo" for five seconds. Rejects when
+ * the archive failed. `updatedAt` (the thread's before archiving) lets Undo put
+ * it back in its place.
+ */
+export async function archiveThread(threadId: string, updatedAt?: string) {
+  await mutateThread("threads.archive", { thread_id: threadId }, { status: "archived" });
+  showArchivedToast(threadId, updatedAt);
 }
 
-/** "Thread archived · Undo": Undo brings the thread back. */
-export function showArchivedToast(threadId: string) {
-  showToast("Thread archived", { title: "Undo", icon: "arrow.uturn.backward", onPress: () => void unarchiveThread(threadId) }, 5000);
+const ARCHIVE_UNDO_MS = 5000;
+
+/** "Thread archived · Undo": Undo brings the thread back where it was in the lists. */
+export function showArchivedToast(threadId: string, updatedAt?: string) {
+  const place: Place | undefined = updatedAt ? { before: updatedAt } : undefined;
+  if (place) {
+    places.set(threadId, place);
+    // Not undone: a later unarchive is a fresh return and goes to the top.
+    setTimeout(() => {
+      if (!place.undone && places.get(threadId) === place) places.delete(threadId);
+    }, ARCHIVE_UNDO_MS + 1000);
+  }
+  showToast(
+    "Thread archived",
+    {
+      title: "Undo",
+      label: "Undo archive",
+      icon: "arrow.uturn.backward",
+      onPress: () => {
+        if (place) place.undone = true;
+        void unarchiveThread(threadId).then((ok) => {
+          if (!ok && places.get(threadId) === place) places.delete(threadId);
+        });
+      },
+    },
+    ARCHIVE_UNDO_MS,
+  );
 }
+
 
 /** Bring an archived thread back as idle. A failure is a toast with Try again; resolves false then. */
-export async function unarchiveThread(threadId: string): Promise<boolean> {
+export async function unarchiveThread(threadId: string, { announce = false }: { announce?: boolean } = {}): Promise<boolean> {
   try {
-    await mutate("threads.unarchive", { thread_id: threadId });
+    await mutateThread("threads.unarchive", { thread_id: threadId }, { status: "idle" });
+    if (announce) showToast("Thread unarchived");
     return true;
   } catch (e) {
     failedToast(e, "unarchive the thread", { params: { thread_id: threadId }, retry: () => void unarchiveThread(threadId) });
@@ -45,7 +76,9 @@ export function threadMenuItems(
 ): MenuItem[] {
   const fail = (e: unknown) => options.onError?.(errorText(e, "change the thread"));
   const update = (patch: { pinned?: boolean; keep_out_of_older?: boolean; move_out_of_older?: boolean }) => {
-    void rpc("threads.update", { thread_id: thread.id, ...patch })
+    // Pinning shows at once; the machine's answer reconciles the row.
+    const shown = patch.pinned !== undefined ? { pinned: patch.pinned } : {};
+    void mutateThread("threads.update", { thread_id: thread.id, ...patch }, shown)
       .then(options.refresh)
       .catch(fail);
   };
@@ -65,8 +98,8 @@ export function threadMenuItems(
     items.push({ title: "Never move to Older", icon: "clock.badge.xmark", onPress: () => update({ keep_out_of_older: true }) });
   items.push(
     archived
-      ? { title: "Unarchive thread", icon: "tray.and.arrow.up", onPress: () => void unarchiveThread(thread.id) }
-      : { title: "Archive thread", icon: "archivebox", onPress: () => void archiveThread(thread.id).catch(fail) },
+      ? { title: "Unarchive thread", icon: "tray.and.arrow.up", onPress: () => void unarchiveThread(thread.id, { announce: true }) }
+      : { title: "Archive thread", icon: "archivebox", onPress: () => void archiveThread(thread.id, thread.updated_at).catch(fail) },
   );
   return items;
 }
@@ -90,4 +123,32 @@ export function useThreadMachineItems(thread: Thread | null | undefined): MenuIt
       { title: "Continue on another machine…", icon: "arrow.triangle.swap" as const, onPress: () => open("move") },
     ];
   }, [thread, view]);
+}
+
+/**
+ * The app's other places for a threads header's "…", after Start a thread. The phone's Home capsule already has
+ * Tasks, Notes and Settings, so the Threads screen lists the rest; the iPad sidebar (`everything`) is the one way
+ * there on a wide layout and lists them all.
+ */
+export function destinationItems({ approvals, everything = false }: { approvals: number; everything?: boolean }): MenuItem[] {
+  const go = (path: "/todo" | "/notes" | "/projects" | "/pulls" | "/activity" | "/sessions" | "/settings") => () =>
+    everything ? router.navigate(path) : router.push(path);
+  return [
+    ...(everything
+      ? [
+          { title: "Tasks", icon: "checklist" as const, onPress: go("/todo") },
+          { title: "Notes", icon: "doc.text" as const, onPress: go("/notes") },
+        ]
+      : []),
+    { title: "Projects", icon: "folder", onPress: go("/projects") },
+    { title: "Pull requests", icon: "arrow.triangle.pull", onPress: go("/pulls") },
+    {
+      title: "Activity",
+      icon: "waveform.path",
+      subtitle: approvals ? `${approvals} waiting for you` : undefined,
+      onPress: go("/activity"),
+    },
+    { title: "Resume a session", icon: "clock.arrow.circlepath", onPress: go("/sessions") },
+    ...(everything ? [{ title: "Settings", icon: "gearshape" as const, onPress: go("/settings") }] : []),
+  ];
 }

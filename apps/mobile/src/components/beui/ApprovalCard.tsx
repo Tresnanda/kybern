@@ -1,11 +1,11 @@
 // Native adaptation of BeUI ApprovalCard (MIT): https://beui.dev/r/approval-card/raw
 // Controlled answers, clamped step navigation, selection semantics, and progress.
 import { useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { View } from "react-native";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { Button, Field, Icon, T, Tap, styles } from "../../ui/primitives";
 import { haptics } from "../../ui/haptics";
-import { radius, space, useTheme } from "../../ui/theme";
+import { useTheme } from "../../ui/theme";
 export function QuestionChoices({
   title,
   options,
@@ -26,7 +26,7 @@ export function QuestionChoices({
     <View style={{ gap: 8 }}>
       <T variant="label">{title}</T>
       {multiple && (
-        <T variant="footnote" tone="secondary">
+        <T variant="caption" tone="secondary">
           Select all that apply.
         </T>
       )}
@@ -50,10 +50,9 @@ export function QuestionChoices({
             styles.line,
             {
               alignItems: "flex-start",
-              padding: space.md,
-              borderRadius: radius.md,
-              borderCurve: "continuous",
-              borderWidth: StyleSheet.hairlineWidth * 2,
+              padding: 14,
+              borderRadius: 15,
+              borderWidth: 1,
               borderColor: selected.includes(option.label)
                 ? colors.accent
                 : colors.line,
@@ -81,7 +80,7 @@ export function QuestionChoices({
           <View style={{ flex: 1, gap: 4 }}>
             <T variant="label">{option.label}</T>
             {option.description && (
-              <T variant="footnote" tone="secondary">
+              <T variant="caption" tone="secondary">
                 {option.description}
               </T>
             )}
@@ -126,7 +125,7 @@ export function ApprovalCard({
   return (
     <View style={{ gap: 16 }}>
       <View style={styles.spread}>
-        <T variant="footnote" tone="secondary">
+        <T variant="caption" tone="secondary">
           {question
             ? `Question ${current + 1} of ${questions.length}`
             : "Review your answers"}
@@ -194,7 +193,7 @@ export function ApprovalCard({
               style={{ paddingVertical: 8, gap: 5 }}
             >
               <T variant="label">{q.title}</T>
-              <T variant="footnote" tone="secondary">
+              <T variant="caption" tone="secondary">
                 {q.secret
                   ? "Answer hidden"
                   : [
@@ -204,7 +203,7 @@ export function ApprovalCard({
                       .filter(Boolean)
                       .join(", ")}
               </T>
-              <T variant="footnote" tone="accent">
+              <T variant="caption" tone="accent">
                 Edit answer
               </T>
             </Tap>

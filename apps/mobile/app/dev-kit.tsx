@@ -198,25 +198,25 @@ export default function DevKit() {
   }));
   const roles: ButtonRole[] = ["prominent", "tinted", "plain", "destructive"];
   return (
-    <View style={{ flex: 1, backgroundColor: colors.grouped }}>
-      <Stack.Screen options={{ title: "Design kit", headerLargeTitleEnabled: true }} />
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <Stack.Screen options={{ title: "Design kit" }} />
       <HeaderActions
         buttons={[{ title: "Edit", onPress: () => showToast("Edit") }]}
         menu={{ label: "Kit options", items: taskItems }}
       />
-      <ListSearch value={query} onChangeText={setQuery} placeholder="Search the kit" />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
-          paddingHorizontal: gutter(width),
+          padding: 24,
           paddingBottom: 120,
           width: "100%",
           maxWidth: CONTENT_MAX_WIDTH,
           alignSelf: "center",
         }}
       >
-        <SectionHeader title="Appearance" first />
+        <ListSearch value={query} onChangeText={setQuery} placeholder="Search the kit" />
+        <SectionHeader title="Appearance" />
         <Segmented<Appearance>
           label="Appearance"
           value={appearance}

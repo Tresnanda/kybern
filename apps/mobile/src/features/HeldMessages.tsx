@@ -443,12 +443,11 @@ function HeldBubble({
       {peeks >= 1 && <View style={[edge, { top: PEEK, bottom: -PEEK, start: "2%", end: "2%" }]} />}
       <View
         style={{
-          borderRadius: radius.lg,
-          borderBottomStartRadius: radius.xs,
-          borderCurve: "continuous",
-          paddingHorizontal: 14,
-          paddingVertical: 10,
-          backgroundColor: colors.card,
+          borderRadius: 22,
+          borderBottomStartRadius: 7,
+          paddingHorizontal: 18,
+          paddingVertical: 12,
+          backgroundColor: colors.surface,
           gap: space.xs,
         }}
       >

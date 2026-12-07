@@ -1,28 +1,60 @@
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
-import { ScrollView, View } from "react-native";
-import { groupRowLabel, isGroupProject, repoBadge } from "../../../packages/kybern-client/src/groups";
+import { View } from "react-native";
+import { groupRowLabel, isGroupProject } from "../../../packages/kybern-client/src/groups";
+import { RepoBadge } from "../src/features/GroupRepositories";
+import { projectMenuItems } from "../src/features/projectActions";
 import { SpaceSwitcher } from "../src/features/Spaces";
 import { setProjectOrder, useListState } from "../src/state/listState";
 import { homeOf, shortPath } from "../src/state/projectList";
-import { isFreeChatProject } from "../src/state/protocol";
+import { isFreeChatProject, type Project } from "../src/state/protocol";
 import { currentClient, useApp } from "../src/state/runtime";
 import { currentSpaceId, SPACE_COPY, useSpaceProjects, useSpaces } from "../src/state/spaces";
 import { moveInOrder, orderProjects } from "../src/state/threadList";
-import { projectMenuItems } from "../src/features/projectActions";
-import { HeaderActions } from "../src/ui/ActionMenu";
-import { ListRow, ListSeparator, SectionFooter } from "../src/ui/List";
-import { Button, Empty, ErrorBanner } from "../src/ui/primitives";
-import { CONTENT_MAX_WIDTH, space, useTheme } from "../src/ui/theme";
+import { ContextMenu } from "../src/ui/ActionMenu";
+import type { MenuItem } from "../src/ui/menuModel";
+import { Button, Empty, ErrorBanner, Icon, T, Tap } from "../src/ui/primitives";
+import { useTheme } from "../src/ui/theme";
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 
-// Projects of the active space, in the reader's order. Tap for the project
+/** A project row: tap opens the project, touch and hold offers reorder, move, rename and remove. */
+function ProjectRow({ project, detail, menu }: { project: Project; detail: string; menu: readonly MenuItem[] }) {
+  const { colors } = useTheme();
+  const group = isGroupProject(project);
+  const members = project.members?.length ?? 0;
+  return (
+    <ContextMenu items={menu} title={project.name}>
+      {({ onLongPress }) => (
+        <Tap
+          label={group ? groupRowLabel(project.name, members) : project.name}
+          hint="Touch and hold for more"
+          onPress={() => router.push({ pathname: "/project", params: { id: project.id } })}
+          onLongPress={onLongPress}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 15 }}>
+            <Icon name={group ? "square.stack.3d.up" : "folder"} color={colors.secondary} />
+            <View style={{ flex: 1, gap: 3 }}>
+              <T variant="label">{project.name}</T>
+              <T variant="caption" tone="secondary" numberOfLines={1} ellipsizeMode="middle">
+                {detail}
+              </T>
+            </View>
+            {group ? <RepoBadge count={members} /> : null}
+            <Icon name="chevron.right" size={13} color={colors.muted} />
+          </View>
+        </Tap>
+      )}
+    </ContextMenu>
+  );
+}
+
+// Projects of the active space (every project with All spaces), in the reader's order. Tap for the project
 // page; touch and hold to reorder, move to another space, rename or remove.
 export default function Projects() {
   const app = useApp();
   const list = useListState();
   const spaces = useSpaces();
   const projects = useSpaceProjects();
-  const { colors } = useTheme();
   const [error, setError] = useState("");
   const home = homeOf(currentClient()?.info?.data_dir);
   const recent = useMemo(() => {
@@ -41,39 +73,29 @@ export default function Projects() {
     setProjectOrder([...moveInOrder(ids, id, offset), ...others]);
   };
   const activeSpace = spaces.spaces.find((s) => s.id === currentSpaceId(spaces));
+  const manySpaces = spaces.supported === true && spaces.spaces.length > 1;
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: colors.background }}
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ paddingBottom: space["2xl"], maxWidth: CONTENT_MAX_WIDTH, width: "100%", alignSelf: "center", flexGrow: 1 }}
-    >
-      <HeaderActions
-        buttons={[{ icon: "plus", label: "Add project", disabled: app.status !== "open", onPress: () => router.push("/add-project") }]}
-      />
-      <View style={{ paddingHorizontal: space.lg, paddingTop: space.sm, gap: space.sm }}>
-        {spaces.spaces.length > 1 ? (
-          <View style={{ alignSelf: "flex-start" }}>
-            <SpaceSwitcher />
-          </View>
-        ) : null}
-        <ErrorBanner error={error} />
-      </View>
-      {ordered.map((project, index) => {
-        const group = isGroupProject(project);
-        const members = project.members?.length ?? 0;
-        return (
-          <View key={project.id}>
-            <ListRow
-              leading={group ? "square.stack.3d.up" : "folder"}
-              title={project.name}
-              subtitle={shortPath(project.path, home)}
-              subtitleLines={1}
-              subtitleEllipsize="middle"
-              meta={group ? repoBadge(members) : undefined}
-              label={group ? groupRowLabel(project.name, members) : undefined}
-              chevron
-              onPress={() => router.push({ pathname: "/project", params: { id: project.id } })}
+    <PageChrome title="Projects" variant="large">
+        <ChromePage contentStyle={ordered.length ? undefined : { flexGrow: 1 }}>
+          {manySpaces ? (
+            <View style={{ alignSelf: "flex-start", marginBottom: 12 }}>
+              <SpaceSwitcher />
+            </View>
+          ) : null}
+          <ErrorBanner error={error} />
+          {ordered.length ? (
+            <T tone="secondary" style={{ marginBottom: 24 }}>
+              {manySpaces
+                ? `${activeSpace ? `Projects in ${activeSpace.name}` : "Projects in every space"}. Touch and hold one to reorder it or move it to another space.`
+                : "Projects on your computer. Touch and hold one to reorder, rename or remove it."}
+            </T>
+          ) : null}
+          {ordered.map((project, index) => (
+            <ProjectRow
+              key={project.id}
+              project={project}
+              detail={shortPath(project.path, home)}
               menu={projectMenuItems(project, {
                 spaces,
                 order: {
@@ -83,30 +105,22 @@ export default function Projects() {
                 onError: setError,
               })}
             />
-            {index < ordered.length - 1 ? <ListSeparator leading /> : null}
-          </View>
-        );
-      })}
-      {ordered.length ? (
-        <View style={{ paddingHorizontal: space.lg }}>
-          <SectionFooter>
-            {activeSpace && spaces.spaces.length > 1
-              ? `Projects in ${activeSpace.name}. Touch and hold a project to reorder it or move it to another space.`
-              : "Touch and hold a project to reorder, rename or remove it."}
-          </SectionFooter>
-        </View>
-      ) : (
-        <Empty
-          icon="folder"
-          title={activeSpace && spaces.spaces.length > 1 ? `No projects in ${activeSpace.name}` : SPACE_COPY.emptyTitle}
-          detail="Choose a folder on your computer to start working with an agent."
-          action={
-            <Button size="medium" icon="plus" disabled={app.status !== "open"} onPress={() => router.push("/add-project")}>
-              Add project
-            </Button>
-          }
-        />
-      )}
-    </ScrollView>
+          ))}
+          {ordered.length ? (
+            <View style={{ marginTop: 24 }}>
+              <Button icon="plus" disabled={app.status !== "open"} onPress={() => router.push("/add-project")}>
+                Add project
+              </Button>
+            </View>
+          ) : (
+            <Empty
+              icon="folder"
+              title={manySpaces && activeSpace ? `No projects in ${activeSpace.name}` : SPACE_COPY.emptyTitle}
+              detail="Add a folder on your computer to start a thread in it."
+              action={{ title: "Add project", icon: "plus", disabled: app.status !== "open", onPress: () => router.push("/add-project") }}
+            />
+          )}
+        </ChromePage>
+    </PageChrome>
   );
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  awaitingHandOff,
   matchesSend,
   sendPartKey,
   usableSendRect,
@@ -149,4 +150,34 @@ test("a new thread still matches after the daemon resolves image uploads to inli
     }),
     false,
   );
+});
+
+test("an image's stored copy arriving before the receipt is the same one bubble, never a second", () => {
+  // A large image comes back out of line as a `media` part (#298), often
+  // before the send's receipt. Missing that drew the daemon's still-loading
+  // tile above the flying one until the receipt removed it and the list jumped.
+  const attachment = { type: "attachment", asset_id: "photo", media_type: "image/jpeg", name: "photo.jpg", size: 120000 };
+  const sent = { ...outgoing, message: { parts: [attachment, ...message.parts] } };
+  const stored = row("ack", 11, {
+    parts: [{ type: "media", media: { kybern_media: true, hash: "abc", mime: "image/jpeg", size: 120000 } }, ...message.parts],
+  });
+  const project = createOutgoingProjection();
+  const before = project([stored], sent);
+  assert.equal(before.rows.length, 1, "exactly one bubble before the receipt");
+  assert.equal(before.rows[0].key, sent.key, "the landing row keeps its identity");
+  const other = row("other", 12, {
+    parts: [{ type: "media", media: { kybern_media: true, hash: "def", mime: "image/png", size: 9 } }, ...message.parts],
+  });
+  assert.equal(project([other], sent).rows.length, 2, "a different image is a different message");
+});
+
+test("a send from Home ends only on the thread's own bubble, once that thread shows", () => {
+  const provisional = { provisional: true };
+  const own = { provisional: false };
+  assert.equal(awaitingHandOff({}), false, "a send inside a thread never waits");
+  assert.equal(awaitingHandOff({ handOff: true }), true);
+  assert.equal(awaitingHandOff({ handOff: true, arrived: true }), true, "no bubble to land on yet");
+  assert.equal(awaitingHandOff({ handOff: true, arrived: true, destination: provisional }), true, "still on Home's stand-in");
+  assert.equal(awaitingHandOff({ handOff: true, arrived: false, destination: own }), true, "the thread's list is still hidden");
+  assert.equal(awaitingHandOff({ handOff: true, arrived: true, destination: own }), false);
 });

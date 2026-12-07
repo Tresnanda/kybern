@@ -160,6 +160,11 @@ export interface Subscription {
   readonly lastSeq: number | undefined;
 }
 
+/** On resume, an open socket must answer within this, or it is replaced at once. */
+const RESUME_PROBE_MS = 3_000;
+/** On resume, an attempt younger than this is kept; an older one may be stuck from before the suspension. */
+const RESUME_KEEP_OPENING_MS = 2_000;
+
 export class KybernClient {
   readonly endpoint: Endpoint;
   private readonly options: ClientOptions;
@@ -180,6 +185,7 @@ export class KybernClient {
   private heartbeat: ReturnType<typeof setInterval> | undefined;
   private openTimer: ReturnType<typeof setTimeout> | undefined;
   private opening: AbortController | undefined;
+  private openedAt = 0;
   // Discovery starts provider processes. Share concurrent requests and reuse
   // recent results across pickers and sends, scoped to this verified endpoint.
   private skills = new Map<string, { expires: number; value: Promise<unknown> }>();
@@ -450,10 +456,24 @@ export class KybernClient {
     };
   }
 
-  /** Also used when the app returns from background or the network changes. */
-  async checkConnection(): Promise<void> {
+  /**
+   * Also used when the app returns from background or the network changes. With `resume` (the app came back to
+   * the foreground) nothing waits out a backoff: an attempt that was opening while the app was suspended starts
+   * again, an open socket gets a short probe instead of the heartbeat's 10 s, and a dead one reconnects at once.
+   */
+  async checkConnection(options: { resume?: boolean } = {}): Promise<void> {
     if (this.stopped) return;
     if (this._status !== "open") {
+      if (options.resume) {
+        // A socket opened before the suspension may never finish; one started a moment ago is kept.
+        if ((this.ws || this.opening) && Date.now() - this.openedAt < RESUME_KEEP_OPENING_MS) return;
+        this.generation++;
+        this.dropSocket(new ConnectionClosedError("Connection interrupted"));
+        clearTimeout(this.reconnectTimer);
+        this.attempt = Math.min(this.attempt, 1);
+        void this.open();
+        return;
+      }
       if (!this.ws && !this.opening) {
         clearTimeout(this.reconnectTimer);
         void this.open();
@@ -462,16 +482,17 @@ export class KybernClient {
     }
     const socket = this.ws;
     try {
-      await this.callRaw("daemon.info", {}, 10_000);
+      await this.callRaw("daemon.info", {}, options.resume ? RESUME_PROBE_MS : 10_000);
     } catch {
       if (this.ws === socket && !this.stopped)
-        this.retry("Connection interrupted");
+        this.retry("Connection interrupted", options.resume ? 0 : undefined);
     }
   }
 
   private async open() {
     if (this.stopped) return;
     const generation = ++this.generation;
+    this.openedAt = Date.now();
     this.setStatus(this.attempt ? "reconnecting" : "connecting");
     const controller = new AbortController();
     this.opening?.abort();
@@ -624,13 +645,14 @@ export class KybernClient {
     }
   }
 
-  private retry(detail: string) {
+  private retry(detail: string, delayMs?: number) {
     if (this.stopped) return;
     this.generation++;
     this.dropSocket(new ConnectionClosedError(detail));
     clearTimeout(this.reconnectTimer);
     const delay =
-      Math.min(15_000, 500 * 2 ** this.attempt++) * (0.5 + Math.random() / 2);
+      delayMs ?? Math.min(15_000, 500 * 2 ** this.attempt) * (0.5 + Math.random() / 2);
+    this.attempt++;
     this.setStatus("reconnecting", detail);
     this.reconnectTimer = setTimeout(() => {
       void this.open();

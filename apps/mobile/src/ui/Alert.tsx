@@ -3,7 +3,6 @@ import {
   Alert as NativeAlert,
   Modal,
   Platform,
-  ScrollView,
   View,
 } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
@@ -17,13 +16,12 @@ import {
   type DialogButton,
   type DialogRequest,
 } from "./dialogQueue";
-import { Field, T, Tap } from "./primitives";
-import { radius, space, useTheme } from "./theme";
+import { Button, Field, T } from "./primitives";
+import { EdgeScroll } from "./glass/EdgeScroll";
 
 /**
  * Ask before an irreversible action, and only then. The title names the object
- * ("Delete “Project brief” forever?"); the button repeats the verb. iOS: a native
- * two-button alert. Android: the themed dialog with text buttons in a row.
+ * ("Delete “Project brief” forever?"); the button repeats the verb.
  * Prefer Undo (a toast) for anything that can be restored.
  */
 export function confirm({
@@ -165,15 +163,18 @@ function Dialog({ request }: { request: DialogRequest & { id: number } }) {
                 alignSelf: "center",
               }}
             >
-              <ScrollView
+              {/* A long message scrolls inside the dialog; its ends dissolve into the surface. */}
+              <EdgeScroll
                 keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{ padding: space.xl, gap: space.md }}
+                tone="surface"
+                style={{ flexShrink: 1 }}
+                contentContainerStyle={{ padding: 24, gap: 16 }}
               >
-                <T variant="title" accessibilityRole="header">
+                <T variant="heading" accessibilityRole="header">
                   {request.title}
                 </T>
                 {request.message ? (
-                  <T variant="subhead" tone="secondary">{request.message}</T>
+                  <T tone="secondary">{request.message}</T>
                 ) : null}
                 {request.prompt && (
                   <Field
@@ -190,7 +191,7 @@ function Dialog({ request }: { request: DialogRequest & { id: number } }) {
                   disabled={!open}
                   onSelect={select}
                 />
-              </ScrollView>
+              </EdgeScroll>
             </MorphingSurface>
           </View>
         </KeyboardAvoidingView>
@@ -198,11 +199,7 @@ function Dialog({ request }: { request: DialogRequest & { id: number } }) {
     </Modal>
   );
 }
-/**
- * Material-style text buttons, end-aligned in one row: Cancel in `secondary`,
- * the action in `accent`, a destructive one in `negative`. More than two, or
- * labels too long to share a row, stack end-aligned.
- */
+/** The September dialog's buttons: full-width, stacked, Cancel tinted, the action ink or red. */
 function DialogButtons({
   buttons,
   disabled,
@@ -212,54 +209,24 @@ function DialogButtons({
   disabled: boolean;
   onSelect: (index: number) => void;
 }) {
-  const { colors } = useTheme();
-  const stacked =
-    buttons.length > 2 ||
-    buttons.reduce((sum, b) => sum + (b.text ?? "OK").length, 0) > 28;
   return (
-    <View
-      style={{
-        flexDirection: stacked ? "column" : "row",
-        justifyContent: "flex-end",
-        alignItems: stacked ? "flex-end" : "center",
-        gap: stacked ? 0 : space.sm,
-        marginTop: space.sm,
-        marginEnd: -space.md,
-      }}
-    >
-      {buttons.map((button, index) => {
-        const color =
-          button.style === "cancel"
-            ? colors.secondary
-            : button.style === "destructive"
-              ? colors.negative
-              : colors.accent;
-        return (
-          <Tap
-            key={index}
-            label={button.text ?? "OK"}
-            disabled={disabled}
-            feedback="highlight"
-            onPress={() => onSelect(index)}
-            style={{
-              minHeight: 44,
-              paddingHorizontal: space.md,
-              borderRadius: radius.full,
-              alignItems: "center",
-            }}
-          >
-            <T
-              variant="label"
-              style={{
-                color,
-                fontWeight: button.style === "cancel" ? "500" : "600",
-              }}
-            >
-              {button.text ?? "OK"}
-            </T>
-          </Tap>
-        );
-      })}
+    <View style={{ gap: 8, marginTop: 8 }}>
+      {buttons.map((button, index) => (
+        <Button
+          key={index}
+          role={
+            button.style === "cancel"
+              ? "tinted"
+              : button.style === "destructive"
+                ? "destructive"
+                : "prominent"
+          }
+          disabled={disabled}
+          onPress={() => onSelect(index)}
+        >
+          {button.text ?? "OK"}
+        </Button>
+      ))}
     </View>
   );
 }

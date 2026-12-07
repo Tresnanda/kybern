@@ -1,5 +1,6 @@
 // Base primitives. Rules and examples: apps/mobile/docs/design-system.md.
 import { Busy } from "./Busy";
+import { HugeiconsIcon } from "@hugeicons/react-native";
 import { SymbolView } from "expo-symbols";
 import { useState, type PropsWithChildren, type ReactNode } from "react";
 import {
@@ -7,10 +8,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
-  useWindowDimensions,
   type GestureResponderEvent,
   type StyleProp,
   type TextInputProps,
@@ -34,6 +32,7 @@ import {
   useType,
 } from "./theme";
 import { scaleMetrics } from "./textScale";
+import { Text, TextInput } from "./Text";
 
 export type Tone = Extract<
   ColorToken,
@@ -76,9 +75,25 @@ export function T({
   );
 }
 export type { IconName } from "./icons";
-import { androidIcons, type IconName } from "./icons";
-/** Bar and button icons: 22 pt on iOS (SF `.body`), 24 dp on Android. Rows use 20. */
-export const ICON_SIZE = Platform.OS === "ios" ? 22 : 24;
+import { ANDROID_FILLED, androidIcons, type IconName } from "./icons";
+/** Icons default to 21 pt, as they always were. */
+export const ICON_SIZE = 21;
+/**
+ * Hugeicons are drawn on a 24-unit grid with ~2 units of padding, where an SF
+ * Symbol fills its point size: the glyph grows by this much so the two read at
+ * the same optical size beside text.
+ */
+const HUGEICONS_OPTICAL = 1.08;
+/**
+ * Hugeicons' stroke, in its 24-unit grid: 1.5 from 18 pt up (the weight that sits
+ * beside SF Symbols' regular), a little heavier below so a 12 pt glyph keeps a
+ * 1 pt line, as small SF Symbols do.
+ */
+const hugeiconsStroke = (size: number) => (size >= 18 ? 1.5 : Math.min(2, (1.5 * 18) / size));
+/**
+ * One icon: the SF Symbol on iOS, its Hugeicons glyph on Android (`ui/icons.ts`).
+ * Always decorative: the control around it carries the label.
+ */
 export function Icon({
   name,
   size = ICON_SIZE,
@@ -89,15 +104,31 @@ export function Icon({
   color?: string;
 }) {
   const { colors } = useTheme();
-  const { fontScale } = useWindowDimensions();
-  // Android SymbolView renders scalable Text inside fixed icon bounds.
-  // Keep the glyph at its requested size while surrounding labels scale.
-  const symbolSize = Platform.OS === "android" ? size / fontScale : size;
+  const tint = color ?? colors.ink;
+  if (Platform.OS === "android") {
+    const glyph = Math.round(size * HUGEICONS_OPTICAL);
+    return (
+      <View
+        accessible={false}
+        importantForAccessibility="no-hide-descendants"
+        pointerEvents="none"
+        style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}
+      >
+        <HugeiconsIcon
+          icon={androidIcons[name]}
+          size={glyph}
+          color={tint}
+          strokeWidth={hugeiconsStroke(size)}
+          {...(ANDROID_FILLED.has(name) ? { fill: tint } : null)}
+        />
+      </View>
+    );
+  }
   return (
     <SymbolView
-      name={{ ios: name, android: androidIcons[name], web: androidIcons[name] }}
-      size={symbolSize}
-      tintColor={color ?? colors.ink}
+      name={name}
+      size={size}
+      tintColor={tint}
       weight="regular"
       style={{ width: size, height: size }}
     />
@@ -105,15 +136,15 @@ export function Icon({
 }
 
 /**
- * The base pressable: 44 pt minimum target, press feedback on press-in.
- * `feedback`: "scale" for buttons (0.96, no fade), "highlight" for rows (a
- * `raised` background, 80 ms in / 200 ms out), "none" when the child draws its
- * own. `static` is the older name for "highlight". Column layouts center their
+ * The base pressable: 44 pt minimum target. Pressed things dim to 72 % and
+ * shrink to 0.96 (`feedback="scale"`, the default); `"highlight"` (or `static`)
+ * only dims; `"none"` leaves feedback to the child. Column layouts center their
  * content; rows (`flexDirection: "row"`) keep their own alignment.
  */
 export function Tap({
   children,
   onPress,
+  onPressIn,
   onLongPress,
   label,
   hint,
@@ -123,9 +154,14 @@ export function Tap({
   expanded,
   feedback,
   hitSlop,
+  dimWhenDisabled = true,
+  pressScale = 0.96,
+  actions,
   static: isStatic = false,
 }: PropsWithChildren<{
   onPress?: (event: GestureResponderEvent) => void;
+  /** A finger went down: start work the press will need (a thread's fetch), before it ends. */
+  onPressIn?: () => void;
   onLongPress?: (event: GestureResponderEvent) => void;
   label: string;
   hint?: string;
@@ -136,17 +172,21 @@ export function Tap({
   feedback?: "scale" | "highlight" | "none";
   /** Grow the target past a small visual (keep the visual small, the target 44). */
   hitSlop?: number | { top?: number; bottom?: number; left?: number; right?: number };
+  /** Off for glass: a translucent material must stay opaque, so the caller dims its content instead. */
+  dimWhenDisabled?: boolean;
+  /** How far `feedback="scale"` shrinks: 0.96 for buttons, 0.97 for a card. */
+  pressScale?: number;
+  /** Extra screen-reader actions, for controls a reader can't reach inside this one (a card's ↗, its long-press items). */
+  actions?: readonly { name: string; label: string; onPress: () => void }[];
   /** @deprecated Use `feedback="highlight"`. */
   static?: boolean;
 }>) {
-  const { colors } = useTheme();
   const [pressed, setPressed] = useState(false);
   const [hovered, setHovered] = useState(false);
   const reduced = useReducedMotion();
   const flat = StyleSheet.flatten(style) ?? {};
   const mode = feedback ?? (isStatic ? "highlight" : "scale");
-  const active = pressed || hovered;
-  const highlight = mode === "highlight" && active && !disabled;
+  const base = typeof flat.opacity === "number" ? flat.opacity : 1;
   return (
     <Pressable
       // The Pressable is what sits in the parent's row, so it takes the sizing the caller asked of the Tap: a chip
@@ -156,10 +196,15 @@ export function Tap({
       accessibilityLabel={label}
       accessibilityHint={hint}
       accessibilityState={{ disabled, selected, expanded }}
+      accessibilityActions={actions?.map(({ name, label }) => ({ name, label }))}
+      onAccessibilityAction={actions ? (event) => actions.find((a) => a.name === event.nativeEvent.actionName)?.onPress() : undefined}
       disabled={disabled}
       onPress={onPress}
       onLongPress={onLongPress}
-      onPressIn={() => setPressed(true)}
+      onPressIn={() => {
+        setPressed(true);
+        onPressIn?.();
+      }}
       onPressOut={() => setPressed(false)}
       // Trackpad/pointer feedback on iPad; touch devices never fire these.
       onHoverIn={() => setHovered(true)}
@@ -178,33 +223,18 @@ export function Tap({
           },
           style,
           {
+            // The caller's own opacity (an offline thread row's 0.55) is the base the press and hover feedback
+            // multiply; written after `style`, a plain value here used to replace it. Disabled is one dim, not two.
             opacity: disabled
-              ? 0.38
-              : mode === "scale" && hovered && !pressed
-                ? 0.9
-                : 1,
+              ? Math.min(base, dimWhenDisabled ? 0.38 : 1)
+              : base * (mode !== "none" && pressed ? 0.72 : mode !== "none" && hovered ? 0.9 : 1),
             transform: [
               {
-                scale: mode === "scale" && pressed && !reduced ? 0.96 : 1,
+                scale: mode === "scale" && pressed && !reduced ? pressScale : 1,
               },
             ],
-            ...(mode === "highlight"
-              ? {
-                  backgroundColor: highlight
-                    ? colors.raised
-                    : (flat.backgroundColor ?? "transparent"),
-                }
-              : null),
-            transitionProperty:
-              mode === "highlight"
-                ? ["backgroundColor"]
-                : ["transform", "opacity"],
-            transitionDuration:
-              mode === "highlight"
-                ? highlight
-                  ? DURATION.pressIn
-                  : DURATION.pressOut
-                : DURATION.press,
+            transitionProperty: ["transform", "opacity"],
+            transitionDuration: 120,
             transitionTimingFunction: CSS_EASE_OUT,
           },
         ]}
@@ -257,13 +287,13 @@ export function IconButton({
 }
 
 /**
- * Button roles (design-system.md §Buttons):
- * - `prominent`: the one commit per screen (Connect, Start, Save).
- * - `tinted` (default): secondary commits; accent text on `accentSoft`.
- * - `plain`: text only, for header actions and inline "New" / "See all".
- * - `destructive`: red text, no fill. A red fill exists only in confirmations.
- * `size` "large" is 48 pt (forms, sheets, bottom bars), "medium" 36 pt, "small"
- * 32 pt (inline actions under a message; its target grows to 44 pt).
+ * Buttons, September style: 52 pt, 18 pt corners.
+ * - `prominent`: ink fill, inverse text (the old default button).
+ * - `tinted` (default): `raised` fill, ink text (the old secondary button).
+ * - `plain`: ink text, no fill.
+ * - `destructive`: red fill, inverse text (the old danger button).
+ * `size` "medium" (40 pt) and "small" (32 pt, target grows to 44) keep the
+ * same fills for inline actions.
  */
 export type ButtonRole = "prominent" | "tinted" | "plain" | "destructive";
 export function Button({
@@ -288,24 +318,16 @@ export function Button({
   const { colors } = useTheme();
   const fill =
     role === "prominent"
-      ? colors.prominent
-      : role === "tinted"
-        ? colors.accentSoft
-        : undefined;
-  const ink =
-    role === "prominent"
-      ? colors.onProminent
+      ? colors.ink
       : role === "destructive"
         ? colors.negative
-        : colors.accent;
-  const tone: Tone =
-    role === "prominent"
-      ? "onProminent"
-      : role === "destructive"
-        ? "negative"
-        : "accent";
+        : role === "tinted"
+          ? colors.raised
+          : undefined;
+  const inverse = role === "prominent" || role === "destructive";
+  const ink = inverse ? colors.inverse : colors.ink;
   const large = size === "large";
-  const filled = role === "prominent" || role === "tinted";
+  const filled = fill !== undefined;
   return (
     <Tap
       label={label ?? (typeof children === "string" ? children : "Continue")}
@@ -313,15 +335,14 @@ export function Button({
       disabled={disabled || busy}
       hitSlop={size === "small" ? { top: 6, bottom: 6 } : undefined}
       style={{
-        minHeight: large ? 48 : size === "small" ? 32 : 36,
-        // 48 pt full-width buttons nest in `lg` cards at 6 pt; smaller ones are capsules.
-        borderRadius: large ? radius.md : radius.full,
+        minHeight: large ? 52 : size === "small" ? 32 : 40,
+        borderRadius: large ? 18 : size === "small" ? 12 : 14,
         paddingHorizontal: filled ? (large ? 20 : size === "small" ? 12 : 14) : 0,
         backgroundColor: fill,
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "center",
-        gap: space.sm,
+        gap: 10,
       }}
     >
       {busy ? (
@@ -329,12 +350,7 @@ export function Button({
       ) : (
         icon && <Icon name={icon} color={ink} size={large ? 18 : 16} />
       )}
-      <T
-        variant="label"
-        tone={tone}
-        numberOfLines={1}
-        style={role === "destructive" ? { fontWeight: "600" } : undefined}
-      >
+      <T variant="label" tone={inverse ? "inverse" : "ink"} numberOfLines={1}>
         {children}
       </T>
     </Tap>
@@ -394,19 +410,18 @@ export function Field({
           {
             color: colors.ink,
             backgroundColor: colors.surface,
-            borderWidth: StyleSheet.hairlineWidth,
+            borderWidth: 1,
             borderColor: error ? colors.negative : colors.line,
-            borderRadius: radius.md,
-            paddingHorizontal: 14,
-            paddingVertical: 12,
-            minHeight: 48,
+            borderRadius: 16,
+            padding: 15,
+            minHeight: 52,
           },
           props.style,
           { letterSpacing: 0 },
         ]}
       />
       {error && (
-        <T variant="footnote" tone="negative">
+        <T variant="caption" tone="negative">
           {error}
         </T>
       )}
@@ -415,8 +430,9 @@ export function Field({
 }
 
 /**
- * @deprecated Use `ListRow` inside an `InsetGroup` (ui/List.tsx). Kept until the
- * screen lanes have moved their call sites.
+ * A flat row on the page: icon, title, detail, chevron. `compact` is the sheet
+ * row (48–52 pt: 20 pt icon, 15 pt title, 12 pt detail); `accent` tints an
+ * action row ("+ Add project").
  */
 export function Row({
   title,
@@ -427,6 +443,9 @@ export function Row({
   onPress,
   trailing,
   danger,
+  compact,
+  accent,
+  disabled,
 }: {
   title: string;
   /** Accessible name when the title alone says too little. */
@@ -437,62 +456,62 @@ export function Row({
   onPress?: () => void;
   trailing?: ReactNode;
   danger?: boolean;
+  compact?: boolean;
+  accent?: boolean;
+  disabled?: boolean;
 }) {
   const { colors } = useTheme();
+  const tone = danger ? "negative" : accent ? "accent" : "ink";
   const inner = (
     <View
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 14,
-        paddingVertical: 12,
+        gap: compact ? 12 : 14,
+        paddingVertical: compact ? 6 : 15,
+        minHeight: compact ? 48 : undefined,
       }}
     >
       {icon && (
         <Icon
           name={icon}
-          size={20}
-          color={danger ? colors.negative : colors.secondary}
+          size={compact ? 20 : undefined}
+          color={danger ? colors.negative : accent ? colors.accent : colors.secondary}
         />
       )}
-      <View style={{ flex: 1, gap: 2 }}>
-        <T variant="label" tone={danger ? "negative" : "ink"}>
+      <View style={{ flex: 1, gap: compact ? 1 : 3 }}>
+        <T variant="label" tone={tone} numberOfLines={compact ? 1 : undefined}>
           {title}
         </T>
         {detail && (
-          <T variant="footnote" tone="secondary" numberOfLines={detailLines}>
+          <T variant="caption" tone="secondary" numberOfLines={detailLines} style={compact ? { fontSize: 12, lineHeight: 16 } : undefined}>
             {detail}
           </T>
         )}
       </View>
       {trailing ??
         (onPress && (
-          <Icon name="chevron.right" size={12} color={colors.muted} />
+          <Icon name="chevron.right" size={13} color={colors.muted} />
         ))}
     </View>
   );
   return onPress ? (
-    <Tap onPress={onPress} label={label ?? title} feedback="highlight">
+    <Tap onPress={onPress} label={label ?? title} disabled={disabled} feedback={compact ? "highlight" : undefined} style={compact ? { marginHorizontal: -12, paddingHorizontal: 12, borderRadius: radius.md } : undefined}>
       {inner}
     </Tap>
   ) : (
     inner
   );
 }
-/** @deprecated Use `SectionHeader` + `InsetGroup` (ui/List.tsx). */
+/** A titled block of rows: a bold section header over the rows, 26 pt below. */
 export function Group({
   title,
   children,
 }: PropsWithChildren<{ title?: string }>) {
   return (
-    <View style={{ gap: 6, marginBottom: space.xl }}>
+    <View style={{ gap: 6, marginBottom: 26 }}>
       {title && (
-        <T
-          variant="sectionHeader"
-          tone="secondary"
-          accessibilityRole="header"
-          style={{ marginBottom: 6 }}
-        >
+        <T variant="sectionHeader" accessibilityRole="header" style={{ marginBottom: space.xs }}>
           {title}
         </T>
       )}
@@ -502,8 +521,8 @@ export function Group({
 }
 
 /**
- * A scrolling page in the content column with the standard gutter. `grouped`
- * uses the grouped background behind `InsetGroup`s (settings, task page).
+ * A scrolling page in the 760 pt content column, 24 pt padding. `grouped` is
+ * accepted for older call sites and draws the same plain page.
  */
 export function Page({
   children,
@@ -512,12 +531,11 @@ export function Page({
 }: PropsWithChildren<{ scroll?: boolean; grouped?: boolean }>) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
-  const background = grouped ? colors.grouped : colors.background;
+  void grouped;
+  const background = colors.background;
   const content = {
-    paddingHorizontal: gutter(width),
-    paddingTop: space.lg,
-    paddingBottom: insets.bottom + space["2xl"],
+    padding: 24,
+    paddingBottom: insets.bottom + 28,
     width: "100%" as const,
     maxWidth: CONTENT_MAX_WIDTH,
     alignSelf: "center" as const,
@@ -539,13 +557,21 @@ export function Page({
   );
 }
 
+/** An empty state's one action: a small tinted pill. `label` is its spoken name when the title alone loses detail. */
+export type EmptyAction = { title: string; onPress: () => void; label?: string; icon?: IconName; disabled?: boolean };
+
 /**
- * Empty states. `screen` (default): nothing on the screen at all; centred icon,
- * headline, one line of help and at most one tinted action, placed at 38 % of the
- * free height. `inline`: an empty group; one quiet footnote line.
+ * Empty states, the Apple way (HIG "Content unavailable"). `screen` (default):
+ * centred in the free space (give the scroller `flexGrow: 1`), a calm 36 pt
+ * glyph in `secondary` with no tile behind it, a 20 pt semibold headline, one
+ * line of help in `secondary`, and at most one action as a small tinted pill.
+ * One per screen: when every section is empty, show this alone, with no
+ * section headers or intro above it. `inline`: one empty group inside a
+ * screen that has content; a single quiet caption line, with an optional
+ * plain action at its end.
  */
 export function Empty({
-  icon = "sparkle",
+  icon = "tray",
   title,
   detail,
   action,
@@ -554,7 +580,7 @@ export function Empty({
   icon?: IconName;
   title: string;
   detail?: string;
-  action?: ReactNode;
+  action?: EmptyAction | ReactNode;
   variant?: "screen" | "inline";
 }) {
   const { colors } = useTheme();
@@ -573,7 +599,13 @@ export function Empty({
         <T variant="footnote" tone="muted" style={{ flex: 1 }}>
           {title}
         </T>
-        {action}
+        {isEmptyAction(action) ? (
+          <Button role="plain" size="small" disabled={action.disabled} onPress={action.onPress} label={action.label}>
+            {action.title}
+          </Button>
+        ) : (
+          action
+        )}
       </View>
     ) : (
       <View style={{ paddingVertical: space.sm, paddingHorizontal: space.lg }}>
@@ -583,38 +615,48 @@ export function Empty({
       </View>
     );
   return (
-    <View style={{ flexGrow: 1, minHeight: 280 }}>
-      <View style={{ flexGrow: 38 }} />
-      <View
-        style={{
-          alignItems: "center",
-          gap: space.sm,
-          paddingVertical: space["3xl"],
-          paddingHorizontal: space.xl,
-        }}
+    <View
+      style={{
+        flexGrow: 1,
+        minHeight: 260,
+        justifyContent: "center",
+        alignItems: "center",
+        paddingHorizontal: space.lg,
+        // A little more room below than above: the group sits just over the optical centre, as iOS places it.
+        paddingTop: space["2xl"],
+        paddingBottom: space["2xl"] + space.xl,
+      }}
+    >
+      <Icon name={icon} size={36} color={colors.secondary} />
+      <T
+        variant="headline"
+        accessibilityRole="header"
+        style={{ textAlign: "center", marginTop: space.lg, maxWidth: 320 }}
       >
-        <Icon name={icon} size={34} color={colors.muted} />
-        <T
-          variant="headline"
-          accessibilityRole="header"
-          style={{ textAlign: "center", marginTop: space.xs }}
-        >
-          {title}
+        {title}
+      </T>
+      {detail ? (
+        <T variant="subhead" tone="secondary" style={{ textAlign: "center", marginTop: space.xs, maxWidth: 300 }}>
+          {detail}
         </T>
-        {detail ? (
-          <T
-            variant="subhead"
-            tone="secondary"
-            style={{ textAlign: "center", maxWidth: 300 }}
-          >
-            {detail}
-          </T>
-        ) : null}
-        {action && <View style={{ marginTop: space.md }}>{action}</View>}
-      </View>
-      <View style={{ flexGrow: 62 }} />
+      ) : null}
+      {action ? (
+        <View style={{ marginTop: space.lg }}>
+          {isEmptyAction(action) ? (
+            <Button role="tinted" size="small" icon={action.icon} disabled={action.disabled} onPress={action.onPress} label={action.label}>
+              {action.title}
+            </Button>
+          ) : (
+            action
+          )}
+        </View>
+      ) : null}
     </View>
   );
+}
+
+function isEmptyAction(action: unknown): action is EmptyAction {
+  return typeof action === "object" && action !== null && "onPress" in action && "title" in action;
 }
 
 // ErrorBanner lives with the other forms of a failure (ui/Problem.tsx); it is exported here so screens keep one import.

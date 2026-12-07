@@ -1,12 +1,14 @@
-// The Settings categories: which group each sits in, its icon, the current value
-// the root list shows, and the page that renders it.
+// The Settings categories, in September's two groups ("On this phone", "On
+// <computer>"): which group each sits in, its icon, the current value the root
+// list shows, and the page that renders it. Categories added since September
+// (accounts, delegation, connectors, computer use) join the computer's group.
 import { useSettingsChoice, useSettingsLive } from "../../state/machineChoice";
 import { router } from "expo-router";
 import type { ReactNode } from "react";
 import { useAccounts } from "../../state/accounts";
 import { count } from "../../state/format";
 import { machinesSummary } from "../../machines/labels";
-import { activeEnvironment, useApp, useMachineView } from "../../state/runtime";
+import { activeEnvironment, useApp, useMachineView, usePrimaryPhase } from "../../state/runtime";
 import { useSettings } from "../../state/settings";
 import type { IconName } from "../../ui/primitives";
 import { textScaleLabel } from "../../ui/textScale";
@@ -44,7 +46,7 @@ export const TITLES: Record<CategoryId, string> = {
   appearance: "Appearance",
   computers: "Machines",
   updates: "App updates",
-  general: "General",
+  general: "Thread defaults",
   agents: "Agents",
   delegation: "Delegation",
   accounts: "Accounts",
@@ -72,7 +74,8 @@ export function useCategories(): { phone: Category[]; computer: Category[]; comp
   const choice = useSettingsChoice();
   const live = useSettingsLive();
   const open = app.status === "open";
-  const connection = !environment ? "Not connected" : open ? "Connected" : app.status === "connecting" ? "Connecting" : "Offline";
+  const phase = usePrimaryPhase();
+  const connection = !environment ? "Not connected" : open ? "Connected" : phase === "offline" ? "Offline" : "Connecting";
   const phone: Category[] = [
     { id: "appearance", title: TITLES.appearance, icon: "circle.lefthalf.filled", subtitle: textScale === 1 ? APPEARANCE_LABELS[appearance] : `${APPEARANCE_LABELS[appearance]} · Text ${textScaleLabel(textScale)}` },
     {
@@ -81,19 +84,19 @@ export function useCategories(): { phone: Category[]; computer: Category[]; comp
       icon: "laptopcomputer",
       subtitle: machines.length > 1 ? machinesSummary(machines.map((m) => m.status)) : environment ? `${environment.name} · ${connection}` : "Not connected",
     },
-    { id: "updates", title: TITLES.updates, icon: "arrow.clockwise", subtitle: "Check for updates to Kybern on this phone" },
+    { id: "updates", title: TITLES.updates, icon: "arrow.down.circle", subtitle: "Check for updates to Kybern on this phone" },
   ];
   const computerUse = live && settings ? (settings.computer_use.enabled ? "On" : "Off") : null;
   const computer: Category[] = [
     { id: "general", title: TITLES.general, icon: "slider.horizontal.3", subtitle: "Permissions, worktrees, notifications" },
-    { id: "agents", title: TITLES.agents, icon: "sparkles", subtitle: "Models and configuration" },
-    { id: "delegation", title: TITLES.delegation, icon: "person.2", subtitle: "Coordinator, helper agents and limits" },
+    { id: "agents", title: TITLES.agents, icon: "brain.head.profile", subtitle: "Models and configuration" },
     {
       id: "accounts",
       title: TITLES.accounts,
       icon: "person.crop.circle",
       subtitle: live && loaded && accounts.length ? `Sign-ins for each agent · ${count(accounts.length, "account")}` : "Sign-ins for each agent",
     },
+    { id: "delegation", title: TITLES.delegation, icon: "person.2", subtitle: "Coordinator, helper agents and limits" },
     { id: "usage", title: TITLES.usage, icon: "chart.bar", subtitle: "Costs, tokens, and plan limits" },
     { id: "integrations", title: TITLES.integrations, icon: "puzzlepiece.extension", subtitle: "MCP servers and plugins for each agent" },
     {
@@ -102,7 +105,7 @@ export function useCategories(): { phone: Category[]; computer: Category[]; comp
       icon: "display",
       subtitle: computerUse ? `Let agents use apps on the computer · ${computerUse}` : "Let agents use apps on the computer",
     },
-    { id: "system", title: TITLES.system, icon: "clock", subtitle: "Power, idle limits, and versions" },
+    { id: "system", title: TITLES.system, icon: "arrow.clockwise", subtitle: "Power, idle limits, and versions" },
     { id: "access", title: TITLES.access, icon: "lock.shield", subtitle: "Paired devices and Tailscale" },
   ];
   return { phone, computer, computerName: choice?.name ?? environment?.name ?? "Your computer" };

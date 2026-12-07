@@ -1,5 +1,5 @@
-import { memo, useEffect, useRef, useState } from "react";
-import { View } from "react-native";
+import { memo, useEffect, useState } from "react";
+import { View, type GestureResponderEvent } from "react-native";
 import type { TaskItem } from "../state/protocol";
 import { deleteTask } from "../state/tasks";
 import {
@@ -14,11 +14,13 @@ import {
   shortDuration,
   taskTitle,
 } from "../state/tasksModel";
-import { useMenuSurface } from "../ui/ActionMenu";
-import { measureTrigger } from "../ui/measure";
+import { ContextMenu } from "../ui/ActionMenu";
 import { Check } from "../ui/CheckRow";
-import { ListRow, type SwipeAction } from "../ui/List";
-import { StatusGlyph } from "../ui/TaskGlyphs";
+import { Swipeable, type SwipeAction } from "../ui/List";
+import { ProviderMark } from "../ui/ProviderMark";
+import { T, Tap } from "../ui/primitives";
+import { PriorityGlyph, ProjectDot, StatusGlyph } from "../ui/TaskGlyphs";
+import { useTheme } from "../ui/theme";
 import { attempt, changeStatus, openTask, taskMenuItems } from "./taskActions";
 
 /** A clock for elapsed times and ages; ticks once a minute while mounted. */
@@ -31,29 +33,17 @@ export function useMinuteClock() {
   return now;
 }
 
-/** What the row says under the title: what the agent is doing, the run's diff, or where the task lives. */
-export function taskDetail(task: TaskItem, now: number, where = "") {
-  const run = latestRun(task);
-  if (task.status === "running" && run && isLiveRun(run))
-    return run.state === "waiting"
-      ? "Waiting for you"
-      : [run.activity ? shortActivity(run.activity) : "Working", shortDuration(runDuration(run, now))].join(" · ");
-  if (task.status === "needs_review" && run) return diffLabel(run.diff) || "Ready for review";
-  return where;
-}
-
 /**
  * One task: status glyph, title, then a quiet line with priority, key and either
  * what the agent is doing, the run's diff, or the project. Age sits on the right.
- * Swipe right to finish it; swipe left for More and Delete. While selecting, the
- * glyph becomes a check and a tap toggles the task.
+ * Swipe right to finish it, left to delete it. While selecting, the glyph becomes
+ * a check and a tap toggles the task.
  */
 export const TaskRow = memo(function TaskRow({
   task,
   projectName,
   showProject,
   now,
-  separator,
   selecting = false,
   selected = false,
   onToggleSelect,
@@ -63,26 +53,35 @@ export const TaskRow = memo(function TaskRow({
   projectName?: string;
   showProject: boolean;
   now: number;
-  separator?: boolean;
   selecting?: boolean;
   selected?: boolean;
   onToggleSelect?: (id: string) => void;
   /** Off where the row sits in a sideways pager (the board). */
   swipeable?: boolean;
 }) {
-  const anchor = useRef<View>(null);
-  const more = useMenuSurface();
-  const live = task.status === "running" && isLiveRun(latestRun(task));
+  const { colors } = useTheme();
+  const run = latestRun(task);
+  const live = task.status === "running" && isLiveRun(run);
+  const review = task.status === "needs_review" && run;
+  let detail = "";
+  if (live && run)
+    detail =
+      run.state === "waiting"
+        ? "Waiting for you"
+        : [run.activity ? shortActivity(run.activity) : "Working", shortDuration(runDuration(run, now))].join(" · ");
+  else if (review && run) detail = diffLabel(run.diff) || "Ready for review";
   const where = showProject ? (task.project_id ? (projectName ?? "Project") : "Global") : "";
-  const detail = taskDetail(task, now, where);
-  const subtitle = [task.priority ? PRIORITY_LABEL[task.priority] : "", task.key, detail]
-    .filter(Boolean)
-    .join(" · ");
-  const title = taskTitle(task);
-  const label = [title, STATUS_LABEL[task.status], subtitle, selecting ? (selected ? "selected" : "not selected") : ""]
+  const label = [
+    task.key,
+    taskTitle(task),
+    STATUS_LABEL[task.status],
+    task.priority ? `${PRIORITY_LABEL[task.priority]} priority` : "",
+    detail,
+    where,
+    selecting ? (selected ? "selected" : "not selected") : "",
+  ]
     .filter(Boolean)
     .join(", ");
-  const menuTitle = `${task.key} · ${title}`;
   const done = task.status === "done";
   const leading: SwipeAction[] = [
     done
@@ -91,15 +90,6 @@ export const TaskRow = memo(function TaskRow({
   ];
   const trailing: SwipeAction[] = [
     {
-      title: "More",
-      icon: "ellipsis",
-      tone: "neutral",
-      onPress: () =>
-        measureTrigger(anchor.current, (origin) =>
-          more.show({ items: taskMenuItems(task), title: menuTitle, origin, originRadius: 0 }),
-        ),
-    },
-    {
       title: "Delete",
       icon: "trash",
       tone: "negative",
@@ -107,29 +97,91 @@ export const TaskRow = memo(function TaskRow({
       onPress: () => attempt(() => deleteTask(task.id)),
     },
   ];
+  const content = (onLongPress?: (event: GestureResponderEvent) => void) => (
+    <Tap
+      label={label}
+      static
+      selected={selecting ? selected : undefined}
+      onPress={selecting ? () => onToggleSelect?.(task.id) : () => openTask(task.id)}
+      onLongPress={onLongPress}
+      style={{
+        flexDirection: "row",
+        alignItems: "flex-start",
+        gap: 12,
+        paddingVertical: 11,
+      }}
+    >
+      <View style={{ paddingTop: selecting ? 0 : 3 }}>
+        {selecting ? (
+          <Check checked={selected} size={20} />
+        ) : (
+          <StatusGlyph status={task.status} size={16} animated={live} />
+        )}
+      </View>
+      <View style={{ flex: 1, gap: 3 }}>
+        <T
+          numberOfLines={2}
+          style={{ fontSize: 16, lineHeight: 22 }}
+          tone={task.status === "canceled" ? "secondary" : "ink"}
+        >
+          {taskTitle(task)}
+        </T>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          {task.priority > 0 && (
+            <PriorityGlyph priority={task.priority} size={12} color={colors.secondary} />
+          )}
+          <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
+            {task.key}
+          </T>
+          {detail ? (
+            <>
+              {run && (
+                <View style={{ marginStart: 4 }}>
+                  <ProviderMark kind={run.provider.kind} size={11} color={colors.secondary} />
+                </View>
+              )}
+              <T
+                variant="caption"
+                tone="secondary"
+                numberOfLines={1}
+                style={{ flexShrink: 1, fontVariant: ["tabular-nums"] }}
+              >
+                {detail}
+              </T>
+            </>
+          ) : where ? (
+            <>
+              <View style={{ marginStart: 4 }}>
+                <ProjectDot projectId={task.project_id} />
+              </View>
+              <T variant="caption" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+                {where}
+              </T>
+            </>
+          ) : null}
+        </View>
+      </View>
+      <T
+        variant="caption"
+        tone="muted"
+        style={{ paddingTop: 2, fontVariant: ["tabular-nums"] }}
+      >
+        {ageLabel(task.updated_at, now)}
+      </T>
+    </Tap>
+  );
+  // Long-press opens the themed task menu (not while selecting).
+  const row = selecting ? (
+    content()
+  ) : (
+    <ContextMenu items={taskMenuItems(task)} title={`${task.key} · ${taskTitle(task)}`}>
+      {({ onLongPress }) => content(onLongPress)}
+    </ContextMenu>
+  );
+  if (selecting || !swipeable) return row;
   return (
-    <View ref={anchor} collapsable={false}>
-      <ListRow
-        title={title}
-        titleLines={2}
-        subtitle={subtitle}
-        subtitleLines={1}
-        leading={
-          selecting ? (
-            <Check checked={selected} size={22} />
-          ) : (
-            <StatusGlyph status={task.status} size={16} animated={live} />
-          )
-        }
-        meta={ageLabel(task.updated_at, now)}
-        label={label}
-        onPress={selecting ? () => onToggleSelect?.(task.id) : () => openTask(task.id)}
-        menu={selecting ? undefined : taskMenuItems(task)}
-        menuTitle={menuTitle}
-        swipe={selecting || !swipeable ? undefined : { leading, trailing }}
-        separator={separator}
-      />
-      {more.element}
-    </View>
+    <Swipeable leading={leading} trailing={trailing} background={colors.background}>
+      {row}
+    </Swipeable>
   );
 });

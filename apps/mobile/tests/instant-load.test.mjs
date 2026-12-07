@@ -22,9 +22,11 @@ const tables = new Map();
 const fakeSqlite = `
   const rows = globalThis.__sqliteRows ??= new Map();
   const key = (m, t) => m + "\\u0000" + t;
-  export async function openDatabaseAsync() {
-    return {
-      async runAsync(sql, params) {
+  const db = {
+      runSync(sql, params) { return db.run(sql, params); },
+      getFirstSync(sql, params) { (globalThis.__sql ??= []).push("SYNC"); return rows.get(key(params[0], params[1])) ?? null; },
+      async runAsync(sql, params) { return db.run(sql, params); },
+      run(sql, params) {
         (globalThis.__sql ??= []).push(sql.split(" ")[0]);
         if (sql.startsWith("CREATE")) return {};
         if (sql.startsWith("INSERT")) { const [m, t, schema, last_seq, bytes, used_at, body] = params; rows.set(key(m, t), { machine_id: m, thread_id: t, schema, last_seq, bytes, used_at, body }); return {}; }
@@ -36,8 +38,8 @@ const fakeSqlite = `
       },
       async getFirstAsync(sql, params) { return rows.get(key(params[0], params[1])) ?? null; },
       async getAllAsync() { return [...rows.values()].map(({ body, schema, last_seq, ...rest }) => rest); },
-    };
-  }`;
+  };
+  export function openDatabaseSync() { return db; }`;
 registerHooks({ resolve(specifier, context, next) {
   if (specifier === "expo-sqlite") return { shortCircuit: true, url: `data:text/javascript,${encodeURIComponent(fakeSqlite)}` };
   const source = nativeModuleSource(specifier);
@@ -46,6 +48,12 @@ registerHooks({ resolve(specifier, context, next) {
   if (url?.protocol === "file:" && !/\.[a-z]+$/i.test(url.pathname) && existsSync(fileURLToPath(url) + ".ts")) return { shortCircuit: true, url: url.href + ".ts" };
   return next(specifier, context);
 } });
+// `sqliteModule.ts` loads expo-sqlite with Metro's synchronous `require`.
+const sqliteFake = await import("expo-sqlite");
+globalThis.require = (id) => {
+  if (id === "expo-sqlite") return sqliteFake;
+  throw new Error(`no ${id}`);
+};
 const disk = await import("../src/state/transcriptDisk.ts");
 const { memoryTranscriptCacheStore } = await import("../../../packages/kybern-client/src/transcriptCache.ts");
 const runtime = await import("../src/state/runtime.ts");
@@ -163,8 +171,6 @@ test("a cached thread shows at once, resumes from its cursor with a gap snapshot
   const previousSocket = globalThis.WebSocket;
   globalThis.WebSocket = Socket;
   const store = memoryTranscriptCacheStore();
-  // "p7" was opened in an earlier session, at seq 5.
-  store.rows.set("host\u0000p7", { machineId: "host", threadId: "p7", schema: disk.TRANSCRIPT_SCHEMA, lastSeq: 5, bytes: 10, usedAt: 1, body: JSON.stringify(disk.savedThread(state("p7", 5, "Cached answer"))) });
   runtime.setTranscriptStore(store);
   t.after(() => { unsubscribers.forEach((fn) => fn()); runtime.connect(null); runtime.resetMachineHub(); globalThis.WebSocket = previousSocket; });
   await runtime.boot();
@@ -172,6 +178,8 @@ test("a cached thread shows at once, resumes from its cursor with a gap snapshot
   host.open(); await settle();
   host.reply(subscribes.shift(), { subscription_id: "all", head_seq: 40, replay_ready: true }); await settle();
   host.frame({ jsonrpc: "2.0", method: "events.ready", params: { subscription_id: "all", head_seq: 40 } }); await settle();
+  // "p7" was opened in an earlier session, at seq 5. (Saved after the launch's own warm-up, which this test leaves out.)
+  store.rows.set("host\u0000p7", { machineId: "host", threadId: "p7", schema: disk.TRANSCRIPT_SCHEMA, lastSeq: 5, bytes: 10, usedAt: 1, body: JSON.stringify(disk.savedThread(state("p7", 5, "Cached answer"))) });
 
   // The first list is bounded per project and remembers what it left out.
   const firstList = host.sent.find((r) => r.method === "threads.list");

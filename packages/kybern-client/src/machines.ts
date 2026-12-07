@@ -345,6 +345,13 @@ export interface MachineSetOptions {
   clock?: Clock;
   /** Accept the first key a machine proves as its own when none was given (default). `"require"` refuses to connect to a machine whose key is not pinned. */
   pinPolicy?: "first-use" | "require";
+  /**
+   * A machine that is not live but should still read as it was in `merged()`: the app came back from the
+   * background, or the connection dropped a moment ago and is reconnecting. Its lists stay live-looking (not
+   * greyed) and its summary keeps the last live status. Connections and routing still see the real status.
+   * Call `presentationChanged()` when the answer changes.
+   */
+  holdLive?: (machineId: MachineId) => boolean;
   /** How long a connection may sit reconnecting before the set tries the other routes (default 8 s). */
   reconnectGraceMs?: number;
   /**
@@ -408,6 +415,8 @@ export interface AdoptOptions {
 
 interface Slot {
   record: MachineRecord;
+  /** The status it had when it last answered, for `holdLive`. */
+  lastLive?: MachineConnectionStatus;
   proxy: MachineClientProxy;
   inner?: MachineClient;
   offInner?: () => void;
@@ -965,7 +974,13 @@ export class MachineSet {
     const index = threads.findIndex((t) => t.id === thread.id);
     if (index >= 0 && threads[index]!.last_seq > thread.last_seq) return false;
     if (thread.status === "archived") return this.removeThread(machineId, thread.id);
-    const next = index >= 0 ? threads.map((t, at) => (at === index ? thread : t)) : [thread, ...threads];
+    // Rows inside thread events never carry the reply preview (it stays out of the daemon's log): keep the listed one.
+    const listed = index >= 0 ? threads[index]! : undefined;
+    const row =
+      listed?.latest_reply_preview && !thread.latest_reply_preview
+        ? { ...thread, latest_reply_preview: listed.latest_reply_preview }
+        : thread;
+    const next = index >= 0 ? threads.map((t, at) => (at === index ? row : t)) : [row, ...threads];
     slot.lists = { ...slot.lists, threads: next };
     this.touch(slot, "lists");
     return true;
@@ -1172,7 +1187,7 @@ export class MachineSet {
     const threads = new Map<MachineId, readonly MachineThread[]>();
     for (const slot of slots) {
       const id = slot.record.machineId;
-      if (!LIVE.has(slot.status)) {
+      if (!LIVE.has(slot.status) && !(slot.lastLive && this.options.holdLive?.(id))) {
         offline.add(id);
         const seen = slot.lastSeenAt ?? this.cache.get(id)?.savedAt;
         if (seen !== undefined) lastSeenAt.set(id, seen);
@@ -1208,7 +1223,7 @@ export class MachineSet {
           machineId,
           // The name people use: a host name loses `.local` and its tailnet suffix ("Treshnandas-Macbook.local").
           name: friendlyMachineName(slot.record.name, slot.record.tsName) || slot.record.name,
-          status: slot.status,
+          status: !offline.has(machineId) && !LIVE.has(slot.status) ? slot.lastLive ?? slot.status : slot.status,
           offline: offline.has(machineId),
           lastSeenAt: lastSeenAt.get(machineId),
           isLocal: machineId === this.localId,
@@ -1354,8 +1369,14 @@ export class MachineSet {
     return this.owners;
   }
 
+  /** What `holdLive` answers changed: `merged()` is computed again and listeners hear a `status` event. */
+  presentationChanged(): void {
+    this.touch(undefined, "status");
+  }
+
   private touch(slot: Slot | undefined, type: MachineSetEvent["type"]) {
     if (slot) slot.view = undefined;
+    if (slot && LIVE.has(slot.status)) slot.lastLive = slot.status;
     this._version++;
     const event: MachineSetEvent = slot ? { type, machineId: slot.record.machineId } : { type };
     for (const fn of [...this.listeners]) fn(event);

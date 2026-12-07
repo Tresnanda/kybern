@@ -1,7 +1,7 @@
 // "Set up project" (ADE-99 §2.3): a machine without a checkout gets the project. The source machine plans it, the sheet shows
 // where it comes from and where it goes, and the progress follows `projects.provision.changed`. When it is done the target's
 // lists are read again, so the row it came from becomes a choice.
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 import Animated from "react-native-reanimated";
@@ -20,11 +20,11 @@ import type { ProvisionPlan, ProvisionStatus } from "../../../packages/kybern-cl
 import { errorText } from "../src/state/runtime";
 import { followProvision, planProvision, refreshTarget, startProvision } from "../src/state/provisionFlow";
 import { haptics } from "../src/ui/haptics";
-import { InsetGroup, ListRow } from "../src/ui/List";
 import { Busy } from "../src/ui/Busy";
-import { Button, ErrorBanner, Field, T } from "../src/ui/primitives";
+import { Button, ErrorBanner, Field, Row, T } from "../src/ui/primitives";
 import { showToast } from "../src/ui/Toast";
-import { radius, space, useTheme } from "../src/ui/theme";
+import { useTheme } from "../src/ui/theme";
+import { SheetChrome, SheetTitle } from "../src/ui/glass/PageChrome";
 
 export default function SetupProject() {
   const { source = "", projectId = "", target = "" } = useLocalSearchParams<{ source: string; projectId: string; target: string }>();
@@ -98,25 +98,28 @@ export default function SetupProject() {
   const remote = plan?.repos.find((repo) => repo.remote)?.remote;
   return (
     <>
-      <Stack.Screen options={{ title: "Set up project", headerStyle: { backgroundColor: colors.grouped } }} />
+      <SheetChrome title="Set up project" doneLabel="Close project setup" />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
-        style={{ flex: 1, backgroundColor: colors.grouped }}
-        contentContainerStyle={{ padding: space.lg, gap: space.lg }}
+        style={{ flex: 1, backgroundColor: colors.background }}
+        contentContainerStyle={{ padding: 24, gap: 20, width: "100%", maxWidth: 760, alignSelf: "center" }}
       >
+        <SheetTitle title="Set up project" style={{ marginBottom: 0 }} />
         {!plan && !error ? <Busy /> : null}
         {plan ? (
           <>
-            <T variant="subhead" tone="secondary">
+            <T tone="secondary">
               {partial ?? `${plan.target.name} has no checkout of ${plan.project_name}. ${PROVISION_COPY.sheetDescription(plan.target.name, plan.source.name)}`}
             </T>
-            <InsetGroup>
-              <ListRow title="Project" value={plan.project_name} />
-              <ListRow title="From" value={remote ? "Remote repository" : plan.source.name} />
-              <ListRow title="To" value={plan.target.name} />
-              {plan.env_files.length ? <ListRow title={PROVISION_COPY.envFiles} value={`${defaultEnvFiles(plan.env_files).length} of ${plan.env_files.length}`} /> : null}
-            </InsetGroup>
+            <View>
+              <Row title="Project" trailing={<Value text={plan.project_name} />} />
+              <Row title="From" trailing={<Value text={remote ? "Remote repository" : plan.source.name} />} />
+              <Row title="To" trailing={<Value text={plan.target.name} />} />
+              {plan.env_files.length ? (
+                <Row title={PROVISION_COPY.envFiles} trailing={<Value text={`${defaultEnvFiles(plan.env_files).length} of ${plan.env_files.length}`} />} />
+              ) : null}
+            </View>
             <Field
               label={`Folder on ${plan.target.name}`}
               value={path ?? ""}
@@ -127,20 +130,20 @@ export default function SetupProject() {
               error={plan.path_check && !pathAccepted(plan.path_check) ? plan.path_check.message : undefined}
             />
             {plan.env_files.length ? (
-              <T variant="footnote" tone="muted">
+              <T variant="caption" tone="muted">
                 {PROVISION_COPY.envHint}
               </T>
             ) : null}
             {plan.blocked ? (
-              <T variant="footnote" tone="negative">
+              <T variant="caption" tone="negative">
                 {plan.blocked}
               </T>
             ) : null}
           </>
         ) : null}
         {status ? (
-          <View style={{ gap: space.sm }} accessibilityLiveRegion="polite">
-            <View accessibilityRole="progressbar" style={{ height: 4, borderRadius: radius.full, backgroundColor: colors.line, overflow: "hidden" }}>
+          <View style={{ gap: 8 }} accessibilityLiveRegion="polite">
+            <View accessibilityRole="progressbar" style={{ height: 4, borderRadius: 2, backgroundColor: colors.line, overflow: "hidden" }}>
               <Animated.View
                 style={{
                   height: 4,
@@ -151,7 +154,7 @@ export default function SetupProject() {
                 }}
               />
             </View>
-            <T variant="footnote" tone={failed ? "negative" : "secondary"}>
+            <T variant="caption" tone={failed ? "negative" : "secondary"}>
               {provisionStatusText(status)}
             </T>
           </View>
@@ -176,5 +179,14 @@ export default function SetupProject() {
         ) : null}
       </ScrollView>
     </>
+  );
+}
+
+/** A row's value, on the right in the caption style. */
+function Value({ text }: { text: string }) {
+  return (
+    <T variant="caption" tone="secondary" numberOfLines={1} style={{ flexShrink: 1, maxWidth: "60%", textAlign: "right" }}>
+      {text}
+    </T>
   );
 }

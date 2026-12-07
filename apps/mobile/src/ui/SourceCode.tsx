@@ -1,7 +1,8 @@
 import { useMemo } from "react";
-import { ScrollView, Text } from "react-native";
+import { ScrollView } from "react-native";
 import { codeTokens } from "./codeTokens";
 import { useType, useTheme } from "./theme";
+import { Text } from "./Text";
 export function SourceCode({
   text,
   language,

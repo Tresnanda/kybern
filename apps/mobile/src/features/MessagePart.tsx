@@ -3,7 +3,6 @@ import { router } from "expo-router";
 import type { ContentPart } from "../state/protocol";
 import { assetSource, type RequestOwner } from "../state/machineRequests";
 import { Icon, T, Tap, styles } from "../ui/primitives";
-import { radius } from "../ui/theme";
 import { AgentResultsList, ThreadMessageCard } from "./OrchestrationParts";
 import { SystemRowLine } from "./CoordinatorCards";
 import { threadReferenceLabel } from "../../../../packages/kybern-client/src/threadReferences";
@@ -47,7 +46,7 @@ export function MessagePart({
           width: fillImage ? "100%" : 220,
           maxWidth: "100%",
           height: fillImage ? "100%" : 170,
-          borderRadius: radius.md,
+          borderRadius: 12,
         }}
         resizeMode="contain"
       />
@@ -70,10 +69,10 @@ export function MessagePart({
         style={[styles.line, { paddingHorizontal: 2 }]}
       >
         <Icon name="text.bubble" size={15} />
-        <T variant="footnote" numberOfLines={1} style={{ flexShrink: 1 }}>
+        <T variant="caption" numberOfLines={1} style={{ flexShrink: 1 }}>
           {threadReferenceLabel(part)}
         </T>
-        <Icon name="chevron.right" size={12} />
+        <Icon name="chevron.right" size={10} />
       </Tap>
     );
   return (
@@ -83,12 +82,12 @@ export function MessagePart({
           part.type === "file_mention"
             ? "doc"
             : part.type === "skill"
-              ? "sparkles"
+              ? "book"
               : "paperclip"
         }
         size={15}
       />
-      <T variant="footnote">
+      <T variant="caption">
         {part.type === "attachment" || part.type === "skill"
           ? part.name
           : part.type === "file_mention"

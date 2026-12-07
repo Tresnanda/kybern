@@ -1,9 +1,10 @@
 import { router } from "expo-router";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { useNote, useNotesKnown } from "../state/notes";
 import { Icon } from "./primitives";
 import { writtenRefLabel } from "./TaskRef";
 import { useTheme } from "./theme";
+import { Text } from "./Text";
 
 /**
  * A `kybern://note/<id>` link in a message, drawn as a live reference: a note
