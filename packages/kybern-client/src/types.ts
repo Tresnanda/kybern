@@ -425,6 +425,12 @@ export interface Thread {
   older_at?: string | null;
   /** The person chose "Never move to Older" for this thread. */
   keep_out_of_older?: boolean;
+  /**
+   * Plain text of the latest completed main-agent reply, Markdown stripped and cut to about 240 characters with
+   * "…". Filled on `threads.list`, `threads.get` and peer list snapshots, never on a thread inside an event: keep
+   * the listed value when a row arrives without it.
+   */
+  latest_reply_preview?: string | null;
 }
 
 export type DelegationRole = "implementation" | "research" | "review" | "design" | "test" | "general";
