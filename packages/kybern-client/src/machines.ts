@@ -347,6 +347,11 @@ export interface MachineSetOptions {
   pinPolicy?: "first-use" | "require";
   /** How long a connection may sit reconnecting before the set tries the other routes (default 8 s). */
   reconnectGraceMs?: number;
+  /**
+   * How long a live machine whose socket drops still counts as reachable while it reconnects (default 3 s), so a brief drop
+   * does not swap every panel to its offline state and back. A closed, failed or removed connection is offline at once.
+   */
+  offlineGraceMs?: number;
   /** How long one route may take to open (default 15 s). */
   connectTimeoutMs?: number;
   /** Better routes are probed this often (default 5 min). */
@@ -429,6 +434,8 @@ interface Slot {
   /** Its status in the last member list the daemon reported (`syncMembers`); `undefined` before the first. */
   daemonSaw?: MachineCard["status"];
   graceTimer?: unknown;
+  /** Turns a live machine whose socket is reconnecting offline once `offlineGraceMs` has passed. */
+  awayTimer?: unknown;
   lists?: { projects: Project[]; threads: MachineThread[]; activity?: ThreadActivitySummary[] };
   view?: MachineConnection;
   /** The set closes `inner` when it lets go of it. False for a connection the app owns. */
@@ -1305,6 +1312,7 @@ export class MachineSet {
     slot.gen++;
     this.cancelRetry(slot);
     this.clock.clearTimeout(slot.graceTimer);
+    this.clearAway(slot);
     slot.offInner?.();
     slot.offInner = undefined;
     slot.proxy.attach(undefined);
@@ -1625,6 +1633,7 @@ export class MachineSet {
     const live = opened.owned !== false || opened.inner.status === "open";
     slot.offInner?.();
     this.clock.clearTimeout(slot.graceTimer);
+    this.clearAway(slot);
     this.cancelRetry(slot);
     slot.inner = opened.inner;
     slot.route = opened.route;
@@ -1653,6 +1662,7 @@ export class MachineSet {
     if (slot.inner !== inner || this.disposed) return;
     if (status === "open") {
       this.clock.clearTimeout(slot.graceTimer);
+      this.clearAway(slot);
       slot.lastSeenAt = this.clock.now();
       slot.error = undefined;
       slot.status = this.liveStatus(slot);
@@ -1660,10 +1670,15 @@ export class MachineSet {
       if (slot.autoRefresh) this.refreshQuietly(slot.record.machineId);
       if (slot.record.member || inner.info?.features?.includes(NETWORK_FEATURES.network)) this.scheduleSync();
     } else if (status === "reconnecting" || status === "connecting") {
-      if (LIVE.has(slot.status)) {
-        slot.status = "offline";
+      // A brief drop keeps the machine live: calls made meanwhile may fail, but panels do not flip to offline and back.
+      if (LIVE.has(slot.status) && !slot.awayTimer) {
         slot.lastSeenAt = this.clock.now();
-        this.touch(slot, "status");
+        slot.awayTimer = this.clock.setTimeout(() => {
+          slot.awayTimer = undefined;
+          if (slot.inner !== inner || !LIVE.has(slot.status) || this.disposed) return;
+          slot.status = "offline";
+          this.touch(slot, "status");
+        }, this.options.offlineGraceMs ?? 3_000);
       }
       this.clock.clearTimeout(slot.graceTimer);
       if (slot.external) return;
@@ -1672,6 +1687,7 @@ export class MachineSet {
         if (slot.inner === inner && slot.status !== "paused") void this.failover(slot);
       }, this.options.reconnectGraceMs ?? 8_000);
     } else if (status === "failed" || status === "closed") {
+      this.clearAway(slot);
       slot.lastSeenAt = this.clock.now();
       if (LIVE.has(slot.status)) {
         slot.status = "offline";
@@ -1679,6 +1695,11 @@ export class MachineSet {
       }
       if (!slot.external) void this.failover(slot);
     }
+  }
+
+  private clearAway(slot: Slot) {
+    this.clock.clearTimeout(slot.awayTimer);
+    slot.awayTimer = undefined;
   }
 
   private async failover(slot: Slot): Promise<void> {
@@ -1690,6 +1711,7 @@ export class MachineSet {
   private goOffline(slot: Slot, status: "offline" | "unpaired" | "paused", error?: MachineError) {
     if (status === "paused") slot.gen++;
     this.clock.clearTimeout(slot.graceTimer);
+    this.clearAway(slot);
     this.cancelRetry(slot);
     const inner = slot.inner;
     if (inner) slot.lastSeenAt ??= this.clock.now();
