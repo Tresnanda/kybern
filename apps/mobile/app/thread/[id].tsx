@@ -79,7 +79,7 @@ import { Working } from "../../src/ui/Working";
 import { useSendTransition } from "../../src/components/liquid/SendTransition";
 import { TRANSCRIPT_INSET } from "../../src/components/liquid/sendGeometry";
 import { createOutgoingProjection, type OutgoingSend } from "../../src/state/sendTransition";
-import { listFollows, SEND_HOLD_LIMIT_MS, sendHoldDone, startSendHold, stepSendHold, type SendHold } from "../../src/state/sendFollow";
+import { jumpsToNewRows, listFollows, SEND_HOLD_LIMIT_MS, sendHoldDone, startSendHold, stepSendHold, type SendHold } from "../../src/state/sendFollow";
 
 const followOptions = { animated: false };
 const anchorOptions = { data: true, size: true };
@@ -429,6 +429,8 @@ export default function ThreadScreen() {
       clearTimeout(limit);
     };
   }, [outgoing?.id]);
+  const arriveSend = sendMotion.arrive;
+  const onListLoad = useCallback(() => arriveSend(id), [arriveSend, id]);
   const onItemSizeChanged = useCallback(({ itemKey }: { itemKey: string }) => stepSend({ type: "sized", key: itemKey }), [stepSend]);
   // When a turn ends, completed work folds into a single row and the iOS list can
   // strand its native scroll anchor at the top. If the reader was following the
@@ -437,14 +439,14 @@ export default function ThreadScreen() {
   useEffect(() => {
     const running =
       thread?.status === "running" || thread?.status === "awaiting-approval";
-    if (wasRunning.current && !running && following) jump();
+    if (wasRunning.current && !running && following && jumpsToNewRows(Platform.OS)) jump();
     wasRunning.current = running;
   }, [thread?.status, following, jump]);
   // Rows can still arrive after that (the outside-change warning follows the turn's
   // end); keep a following reader on them instead of leaving them under the pills.
   const lastRow = rows.length ? rowKey(rows[rows.length - 1]!) : "";
   useEffect(() => {
-    if (lastRow && following && !holding && !wasRunning.current) jump();
+    if (lastRow && following && !holding && !wasRunning.current && jumpsToNewRows(Platform.OS)) jump();
   }, [lastRow]);
   // A held message arrived (or left) at the end: a following reader keeps seeing the end.
   useEffect(() => {
@@ -591,6 +593,8 @@ export default function ThreadScreen() {
               recycleItems={false}
               maintainScrollAtEnd={listFollows(following, holding) ? followOptions : false}
               onItemSizeChanged={onItemSizeChanged}
+              // A send from Home lands on this thread's bubble once the list shows it.
+              onLoad={onListLoad}
               maintainScrollAtEndThreshold={0.05}
               // iOS keeps a native anchor across mounting transactions. Toggling
               // it during a drag changes native child retention and can reuse a

@@ -88,3 +88,68 @@ export function sendSurfaceOpacity(progress: number) {
   const p = Math.max(0, Math.min(1, progress));
   return p >= 0.2 ? 1 : 0.55 + (0.45 * p) / 0.2;
 }
+
+/**
+ * Following a landing spot that moves while the message is in the air.
+ *
+ * The flight reads the destination bubble's place every frame. Continuous
+ * motion (the keyboard closing, an animated scroll) is followed exactly, so
+ * the bubble stays glued to the row it lands on. A step (a row inserted above
+ * it, the list clamping when the composer shrinks, an instant scroll, the
+ * hand-off from Home's bubble to the thread's) is never shown as a step: the
+ * bubble keeps its place and velocity and a critically damped spring carries
+ * the difference away, so it glides onto the new spot.
+ */
+export type Retarget = {
+  /** The latest measured displacement. */
+  raw: number;
+  /** Its change over the previous frame, to tell steady motion from a step. */
+  delta: number;
+  /** What the spring still owes: the bubble is drawn at `raw + offset`. */
+  offset: number;
+  velocity: number;
+};
+
+export const RETARGET_REST: Retarget = { raw: 0, delta: 0, offset: 0, velocity: 0 };
+/** A change below this in one frame is never a step. */
+export const RETARGET_STEP = 16;
+/** The spring's natural frequency (rad/s): settles in about 250 ms, without overshoot. */
+const RETARGET_OMEGA = 24;
+
+/** A change is a step when it is large and far faster than the motion before it. */
+export function isRetargetStep(delta: number, previousDelta: number) {
+  "worklet";
+  return Math.abs(delta) > RETARGET_STEP && Math.abs(delta) > 3 * Math.abs(previousDelta) + 4;
+}
+
+export function stepRetarget(state: Retarget, raw: number, dtMs: number): Retarget {
+  "worklet";
+  const delta = raw - state.raw;
+  let offset = state.offset;
+  // Absorb a step: the drawn position (raw + offset) does not move this frame.
+  if (isRetargetStep(delta, state.delta)) offset -= delta;
+  const dt = Math.max(0, Math.min(64, dtMs)) / 1000;
+  // Critically damped spring towards zero, exact over the frame (no overshoot at any frame rate).
+  const decay = Math.exp(-RETARGET_OMEGA * dt);
+  const b = state.velocity + RETARGET_OMEGA * offset;
+  const nextOffset = (offset + b * dt) * decay;
+  const nextVelocity = (b - RETARGET_OMEGA * (offset + b * dt)) * decay;
+  return {
+    raw,
+    delta: isRetargetStep(delta, state.delta) ? 0 : delta,
+    offset: Math.abs(nextOffset) < 0.05 && Math.abs(nextVelocity) < 1 ? 0 : nextOffset,
+    velocity: Math.abs(nextOffset) < 0.05 && Math.abs(nextVelocity) < 1 ? 0 : nextVelocity,
+  };
+}
+
+/** Where to draw: the measured spot plus what the spring still owes. */
+export const retargetShown = (state: Retarget) => {
+  "worklet";
+  return state.raw + state.offset;
+};
+
+/** Nothing left to carry: the overlay sits exactly on the row and can hand over to it. */
+export const retargetSettled = (state: Retarget) => {
+  "worklet";
+  return Math.abs(state.offset) < 0.5;
+};

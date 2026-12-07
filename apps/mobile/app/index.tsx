@@ -132,7 +132,10 @@ export default function Home() {
       ? sendMotion.outgoing
       : null;
   useEffect(() => {
-    if (focused && outgoing?.receipt && sendMotion.flight?.id !== outgoing.id)
+    // The thread opens as soon as it exists, under the message still in the
+    // air: the flight lands on the thread's own bubble (`SendTransition.tsx`),
+    // so the page change and the flight never take turns.
+    if (focused && outgoing?.receipt)
       // On a wide layout the home screen is the detail pane, so swap it in place
       // rather than pushing another entry onto the detail stack.
       (regular ? router.navigate : router.push)({
@@ -144,7 +147,6 @@ export default function Home() {
     regular,
     outgoing?.receipt?.threadId,
     outgoing?.id,
-    sendMotion.flight?.id,
   ]);
   const [prompt, setPrompt] = useState("");
   // The computer the phone is at answers (`connected`), or another machine of the network does (`reachable`): Home
@@ -354,6 +356,7 @@ export default function Home() {
           <UserMessageBubble
             block={outgoingBlock(outgoing)}
             threadId={outgoing.threadId}
+            provisional
           />
         ) : !app.activeId ? (
           // Never paired: the welcome, and the one way forward.

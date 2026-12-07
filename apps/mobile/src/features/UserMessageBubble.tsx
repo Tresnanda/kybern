@@ -70,9 +70,12 @@ function bubbleMenu(text: string, threadId: string): MenuItem[] {
 export function UserMessageBubble({
   block,
   threadId,
+  provisional,
 }: {
   block: Extract<Block, { kind: "user" }>;
   threadId: string;
+  /** Home's stand-in while a new thread opens: the thread's bubble takes the landing over. */
+  provisional?: boolean;
 }) {
   const { colors } = useTheme();
   const { height, width, fontScale } = useWindowDimensions();
@@ -97,7 +100,9 @@ export function UserMessageBubble({
   const matching =
     !!flight && matchesSend(flight, threadId, block.id, block.message);
   const measure = useCallback(async () => {
-    if (!matching || !flight || flight.destination) return;
+    if (!matching || !flight) return;
+    // Land once; the thread's own bubble may still take over from Home's stand-in.
+    if (flight.destination && (provisional || !flight.destination.provisional)) return;
     // Measure the complete destination together. Serial bridge round trips
     // sampled different keyboard frames and left the source waiting in midair.
     const entries = [...parts.current];
@@ -116,8 +121,9 @@ export function UserMessageBubble({
       surface: surface ?? undefined,
       parts: measured,
       bubbleRef: bubble,
+      provisional,
     });
-  }, [matching, flight, height, land]);
+  }, [matching, flight, height, land, provisional]);
   useEffect(() => {
     if (!matching) return;
     void measure();

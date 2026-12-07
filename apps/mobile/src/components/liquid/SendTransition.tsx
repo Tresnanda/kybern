@@ -33,10 +33,23 @@ import {
   type SendRect,
   type SendSource,
   type OutgoingSend,
+  awaitingHandOff,
   DRAFT_SEND_THREAD,
+  SEND_FLIGHT_LIMIT_MS,
+  SEND_HAND_OFF_LIMIT_MS,
 } from "../../state/sendTransition";
 import { useTheme } from "../../ui/theme";
-import { sendEndpointShift, sendProgress, sendSurfaceOpacity, sendTravel } from "./sendGeometry";
+import {
+  RETARGET_REST,
+  retargetSettled,
+  retargetShown,
+  sendEndpointShift,
+  sendProgress,
+  sendSurfaceOpacity,
+  sendTravel,
+  stepRetarget,
+  type Retarget,
+} from "./sendGeometry";
 
 /** How far the departing bubble rises above its path mid-flight (pt). */
 const SEND_LIFT = 6;
@@ -64,6 +77,8 @@ type Destination = {
   surface?: SendRect;
   parts: Record<string, SendRect>;
   bubbleRef: AnimatedRef<View>;
+  /** Home's stand-in bubble: the thread's own bubble takes over when it lays out. */
+  provisional?: boolean;
 };
 /** The composer view the text left, measured at send and followed per frame as its dock moves. */
 export type SendAnchor = { ref: AnimatedRef<View>; rect: SendRect };
@@ -72,6 +87,10 @@ type PendingFlight = SendFlight & {
   dismissKeyboard?: boolean;
   keyboardAtSend?: number;
   anchor?: SendAnchor;
+  /** Sent from Home into a new thread: the flight ends on the thread's bubble. */
+  handOff?: boolean;
+  /** That thread's list is showing. */
+  arrived?: boolean;
 };
 type MotionContext = {
   flight: PendingFlight | null;
@@ -92,6 +111,7 @@ type MotionContext = {
     sources: Record<string, SendSource>,
   ) => void;
   land: (id: number, destination: Destination) => void;
+  arrive: (threadId: string) => void;
   finish: (id: number) => void;
 };
 const Context = createContext<MotionContext>({
@@ -103,6 +123,7 @@ const Context = createContext<MotionContext>({
   received: () => {},
   start: () => {},
   land: () => {},
+  arrive: () => {},
   finish: () => {},
 });
 export const useSendTransition = () => useContext(Context);
@@ -149,6 +170,7 @@ export function SendTransitionProvider({ children }: PropsWithChildren) {
           dismissKeyboard: true,
           keyboardAtSend: keyboard.height.get(),
           anchor,
+          handOff: !threadId,
         });
       else Keyboard.dismiss();
       return id;
@@ -218,9 +240,24 @@ export function SendTransitionProvider({ children }: PropsWithChildren) {
     [reduced],
   );
   const land = useCallback((id: number, destination: Destination) => {
+    setFlight((current) => {
+      if (current?.id !== id) return current;
+      if (!current.destination) return { ...current, destination };
+      // The thread's bubble takes over from Home's. The overlay keeps the
+      // geometry it is drawn with and only measures the new bubble from now
+      // on, so the hand-off never moves anything by itself.
+      if (current.destination.provisional && !destination.provisional)
+        return {
+          ...current,
+          destination: { ...current.destination, bubbleRef: destination.bubbleRef, provisional: false },
+        };
+      return current;
+    });
+  }, []);
+  const arrive = useCallback((threadId: string) => {
     setFlight((current) =>
-      current?.id === id && !current.destination
-        ? { ...current, destination }
+      current?.handOff && !current.arrived && current.receipt.threadId === threadId
+        ? { ...current, arrived: true }
         : current,
     );
   }, []);
@@ -241,7 +278,7 @@ export function SendTransitionProvider({ children }: PropsWithChildren) {
     const timer = setTimeout(() => {
       if (flight.dismissKeyboard) Keyboard.dismiss();
       finish(flight.id);
-    }, 1600);
+    }, flight.handOff ? SEND_HAND_OFF_LIMIT_MS : SEND_FLIGHT_LIMIT_MS);
     return () => clearTimeout(timer);
   }, [flight?.id, finish]);
   useEffect(() => {
@@ -263,9 +300,10 @@ export function SendTransitionProvider({ children }: PropsWithChildren) {
       received,
       start,
       land,
+      arrive,
       finish,
     }),
-    [flight, outgoing, begin, confirm, cancel, received, start, land, finish],
+    [flight, outgoing, begin, confirm, cancel, received, start, land, arrive, finish],
   );
   return (
     <Context.Provider value={context}>
@@ -312,10 +350,18 @@ function Flight({
   const elapsed = useSharedValue(0);
   const settled = useSharedValue(false);
   const completionQueued = useSharedValue(false);
-  const targetPosition = useSharedValue({ x: 0, y: 0 });
+  // The destination's displacement since it was measured, carried by a
+  // retarget spring (`sendGeometry.ts`): steady motion is followed exactly, a
+  // step is glided over. The source is followed exactly: the text leaves from
+  // where the composer is, never from where it was.
+  const trackX = useSharedValue<Retarget>(RETARGET_REST);
+  const trackY = useSharedValue<Retarget>(RETARGET_REST);
+  const sourceShift = useSharedValue(0);
   const stableFrames = useSharedValue(0);
   const previousKeyboard = useSharedValue(0);
-  const sourceShift = useSharedValue(0);
+  // A send from Home lands on Home's bubble first; it hands over only to the
+  // thread's own bubble, once that thread's list shows it.
+  const handingOver = useSharedValue(awaitingHandOff(flight));
   const keyboard = useReanimatedKeyboardAnimation();
   const { colors } = useTheme();
   const destination = flight.destination;
@@ -331,46 +377,53 @@ function Flight({
   const bubbleRect = destination?.bubble;
   const anchorRef = flight.anchor?.ref;
   const anchorRect = flight.anchor?.rect;
+  const waiting = awaitingHandOff(flight);
+  useEffect(() => {
+    handingOver.set(waiting);
+  }, [waiting, handingOver]);
   // One geometry read per frame, only while a send is in flight. All parts
   // share the bubble's displacement as the keyboard and list move underneath,
   // and the source's as the composer's dock moves (its bottom edge: the card is
   // anchored to the dock, so a card that changes height still reads right).
-  useFrameCallback(() => {
+  useFrameCallback((frame) => {
+    const dt = frame.timeSincePreviousFrame ?? 16;
     if (anchorRef && anchorRect) {
-      const source = measure(anchorRef);
-      if (source)
-        sourceShift.set(source.pageY + source.height - (anchorRect.y + anchorRect.height));
+      const at = measure(anchorRef);
+      if (at) sourceShift.set(at.pageY + at.height - (anchorRect.y + anchorRect.height));
     }
     if (!bubbleRef || !bubbleRect) return;
+    // Displacement from the rect the overlay was laid out on. After a hand-off
+    // this measures the thread's bubble against Home's rect: the same spot by
+    // design, and any difference glides.
     const target = measure(bubbleRef);
-    if (!target) return;
-    const next = {
-      x: target.pageX - bubbleRect.x,
-      y: target.pageY - bubbleRect.y,
-    };
-    const previous = targetPosition.get();
+    const x = target ? target.pageX - bubbleRect.x : trackX.get().raw;
+    const y = target ? target.pageY - bubbleRect.y : trackY.get().raw;
     const keyboardHeight = keyboard.height.get();
     const stable =
-      Math.abs(next.x - previous.x) < 0.5 &&
-      Math.abs(next.y - previous.y) < 0.5 &&
+      !!target &&
+      Math.abs(x - trackX.get().raw) < 0.5 &&
+      Math.abs(y - trackY.get().raw) < 0.5 &&
       Math.abs(keyboardHeight - previousKeyboard.get()) < 0.5;
     stableFrames.set(stable ? stableFrames.get() + 1 : 0);
     previousKeyboard.set(keyboardHeight);
-    targetPosition.set(next);
+    trackX.set(stepRetarget(trackX.get(), x, dt));
+    trackY.set(stepRetarget(trackY.get(), y, dt));
     // RN may be busy when this is queued. Keep measuring the visible overlay
     // until React actually removes it, including any final keyboard/list shift.
     if (
       !completionQueued.get() &&
       settled.get() &&
       progress.get() >= 0.999 &&
-      stableFrames.get() >= 2
+      stableFrames.get() >= 2 &&
+      retargetSettled(trackX.get()) &&
+      retargetSettled(trackY.get()) &&
+      !handingOver.get()
     ) {
       completionQueued.set(true);
       scheduleOnRN(finish, flight.id);
     }
   });
   const tracking = useAnimatedStyle(() => {
-    const target = targetPosition.get();
     const offset = sendEndpointShift(
       progress.get(),
       anchorRect
@@ -378,8 +431,8 @@ function Flight({
         : flight.dismissKeyboard
           ? Math.abs(keyboardAtSend) - Math.abs(keyboard.height.get())
           : 0,
-      target.x,
-      target.y,
+      retargetShown(trackX.get()),
+      retargetShown(trackY.get()),
     );
     // Lift: text, bubble and attachments rise together and land flush.
     const lift = SEND_LIFT * Math.sin(Math.PI * Math.min(1, progress.get()));
@@ -387,10 +440,12 @@ function Flight({
       transform: [{ translateX: offset.x }, { translateY: offset.y - lift }],
     };
   });
+  const landed = !!destination;
   useEffect(() => {
-    if (!destination) return;
+    if (!landed) return;
     // Start both motions from the measured source, before the keyboard moves.
     // A fast departure makes the detachment visible on the first frames.
+    // Keyed on landing, not on the destination: a hand-off never restarts it.
     if (flight.dismissKeyboard) Keyboard.dismiss();
     const timing = { duration: 280, easing: Easing.bezier(0.23, 1, 0.32, 1) };
     elapsed.set(
@@ -398,7 +453,7 @@ function Flight({
         if (done) settled.set(true);
       }),
     );
-  }, [destination, flight.dismissKeyboard, elapsed, settled]);
+  }, [landed, flight.dismissKeyboard, elapsed, settled]);
   const textSurface = destination?.surface;
   const sourceText = flight.sources.text?.rect;
   const background = useAnimatedStyle(() => {

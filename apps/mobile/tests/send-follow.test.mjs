@@ -3,7 +3,7 @@
 // until it is measured, and a keyboard that closes over several frames while the viewport grows.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { listFollows, sendHoldDone, startSendHold, stepSendHold } from "../src/state/sendFollow.ts";
+import { jumpsToNewRows, listFollows, sendHoldDone, startSendHold, stepSendHold } from "../src/state/sendFollow.ts";
 
 const KEY = "outgoing-1";
 const SCROLL_FRAMES = 8;
@@ -126,4 +126,38 @@ test("the hold waits for its own row and for the keyboard, and stops the list fo
   hold = stepSendHold(hold, { type: "keyboard-hidden" });
   assert.equal(sendHoldDone(hold), true);
   assert.equal(sendHoldDone(stepSendHold(startSendHold(4, "outgoing-4", false), { type: "sized", key: "outgoing-4" })), true);
+});
+
+// After the send lands, the agent's first rows arrive unmeasured. A model of a following reader's
+// list at the end: rows enter at LegendList's estimate and measure a frame later.
+function replyArrives({ instantJump }) {
+  const viewport = 700;
+  const ESTIMATE = 170;
+  const rows = [3000];
+  const content = () => rows.reduce((a, b) => a + b, 0);
+  let offset = content() - viewport;
+  const top = [];
+  const frame = () => top.push(3000 - offset); // where the sent bubble's bottom edge sits on screen
+  frame();
+  // Two short rows arrive ("Working…", a one-line reply): 44 and 35 pt for real.
+  rows.push(ESTIMATE, ESTIMATE);
+  // The old effect: an instant scroll to the end of the estimate.
+  if (instantJump) offset = content() - viewport;
+  frame();
+  // Measured. The list keeps a following reader at the end with the real sizes.
+  rows.splice(1, 2, 44, 35);
+  offset = content() - viewport;
+  frame();
+  return top;
+}
+
+test("after a send lands, Android leaves following the reply to the list: no jump to an estimated end", () => {
+  assert.equal(jumpsToNewRows("android"), false);
+  assert.equal(jumpsToNewRows("ios"), true, "iOS keeps re-pinning: a folded turn can strand its native anchor");
+  const old = replyArrives({ instantJump: true });
+  const moves = old.slice(1).map((y, i) => y - old[i]);
+  assert.ok(moves[0] < -200 && moves[1] > 200, `the old instant jump sent the thread far up and back (${moves})`);
+  const now = replyArrives({ instantJump: false });
+  const settle = now.slice(1).map((y, i) => y - now[i]).filter((move) => move !== 0);
+  assert.deepEqual(settle, [-79], "one move, by the reply's real height");
 });

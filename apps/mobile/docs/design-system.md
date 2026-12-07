@@ -846,6 +846,15 @@ glass entrances settle without overshoot. Header actions are the same on both
   `router.replace` never plays a close; a thread taking its real id (`swap`)
   appears in place. Sheets keep their own presentation and never move the page
   under them; in-page tabs never slide. Reduce Motion / Remove animations: a fade.
+- Sending (`SendTransition.tsx`): the text and images lift out of the composer
+  card and land on the real bubble, which stays hidden until the overlay sits
+  exactly on it: one bubble at a time. The overlay follows its landing spot's
+  steady motion (keyboard, scroll) exactly and glides over a step (a row
+  inserted above, a clamp) on a critically damped spring, never jumping. From
+  Home the thread opens under the flight, which lands on the thread's own
+  bubble once its list shows. After a send the list scrolls itself (round 15's
+  hold, then `maintainScrollAtEnd`); on Android nothing jumps to an estimated
+  end.
 - Fingers → springs carrying velocity. No finger → `EASE_OUT` (`CSS_EASE_OUT`
   for Reanimated CSS transitions), `EASE_IN_OUT` for in-place morphs.
   Durations in `DURATION`; nothing without a finger runs past 300 ms.

@@ -50,3 +50,17 @@ export const sendHoldDone = (hold: SendHold): boolean => hold.sized && !hold.key
 
 /** The list keeps itself at the end only while the reader follows and no send is settling. */
 export const listFollows = (following: boolean, holding: boolean): boolean => following && !holding;
+
+/**
+ * Whether a new last row, or a turn's end, re-pins a following reader with an
+ * instant scroll to the end. Only on iOS, where a turn folding its work can
+ * strand the list's native anchor at the top.
+ *
+ * On Android the list already keeps a following reader at the end
+ * (`maintainScrollAtEnd` on data and size changes, which waits for rows to be
+ * measured). An instant `scrollToEnd` there lands on LegendList's estimate for
+ * the rows that just arrived (170 pt each, a one-line reply is ~40): the
+ * thread jumped far up right after a send landed, then fell back as the reply
+ * measured.
+ */
+export const jumpsToNewRows = (platform: string): boolean => platform === "ios";
