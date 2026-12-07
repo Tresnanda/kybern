@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 import { View } from "react-native";
-import { useTask, useTasksKnown } from "../state/tasks";
+import { useTask, useTaskGone } from "../state/tasks";
 import { STATUS_LABEL } from "../state/tasksModel";
 import { StatusGlyph } from "./TaskGlyphs";
 import { useTheme } from "./theme";
@@ -17,7 +17,7 @@ export function writtenRefLabel(label: string) {
  * and key, plus its status word on checklist lines. It follows the task as it
  * runs and opens it on tap. Before the task list arrives it shows the link text.
  * In a chat message (`chat`) it also reads the task's title, and a task that is
- * gone from the list reads "Deleted task" and stops being a link.
+ * still missing after a fresh read of the list (`useTaskGone`) reads "Deleted task" and stops being a link.
  */
 export function TaskRef({
   id,
@@ -31,10 +31,10 @@ export function TaskRef({
   chat?: boolean;
 }) {
   const task = useTask(id);
-  const known = useTasksKnown();
+  const gone = useTaskGone(id);
   const { colors } = useTheme();
   const written = writtenRefLabel(label);
-  if (chat && !task && known)
+  if (chat && gone)
     return (
       <Text style={{ color: colors.muted }}>Deleted task</Text>
     );
