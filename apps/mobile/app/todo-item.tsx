@@ -7,17 +7,17 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChromeInset, ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 import {
   attempt,
-  changePriority,
-  changeStatus,
   openSend,
   openThread,
+  priorityMenuItems,
+  statusMenuItems,
   taskMenuItems,
 } from "../src/features/taskActions";
 import { useMinuteClock } from "../src/features/TaskRow";
 import { TaskToast } from "../src/features/TaskToast";
 import { useNotes } from "../src/state/notes";
 import { checklistBadge, noteTitle } from "../src/state/notesModel";
-import type { TaskItem, TaskRun, TaskStatus } from "../src/state/protocol";
+import type { TaskItem, TaskRun } from "../src/state/protocol";
 import { problemFor, useApp, useNetworkLive, homeName } from "../src/state/runtime";
 import { useLists } from "../src/state/useLists";
 import {
@@ -47,7 +47,9 @@ import {
   splitTaskBody,
   taskTitle,
 } from "../src/state/tasksModel";
+import { ValueMenu } from "../src/ui/ActionMenu";
 import { Alert } from "../src/ui/Alert";
+import type { MenuItem } from "../src/ui/menuModel";
 import { Markdown } from "../src/ui/Markdown";
 import { ProviderMark } from "../src/ui/ProviderMark";
 import {
@@ -98,107 +100,54 @@ function Section({
   );
 }
 
-/** A property line: quiet label, value with its glyph, and inline choices when open. */
+/** A property line: quiet label and value with its glyph. A picker's value opens the floating menu, growing out of it. */
 function Property({
   label,
   value,
   glyph,
-  open,
-  onToggle,
+  menu,
   disabled,
-  readOnly,
-  children,
 }: {
   label: string;
   value: string;
   glyph: ReactNode;
-  open: boolean;
-  onToggle: () => void;
+  /** The choices; without them the line is plain text. */
+  menu?: readonly MenuItem[];
   disabled?: boolean;
-  /** Shown as plain text, not a control. */
-  readOnly?: boolean;
-  children?: ReactNode;
 }) {
   const { colors } = useTheme();
-  const line = (
-    <>
-      <T variant="caption" tone="secondary" style={{ width: 84 }}>
-        {label}
-      </T>
-      <View style={[styles.line, { gap: 9, flex: 1 }]}>
-        {glyph}
-        <T variant="label" style={{ fontWeight: "400", flexShrink: 1 }} numberOfLines={1}>
-          {value}
-        </T>
-      </View>
-    </>
+  const name = (
+    <T variant="caption" tone="secondary" style={{ width: 84 }}>
+      {label}
+    </T>
   );
-  return (
-    <View>
-      {readOnly ? (
-        <View
-          accessible
-          accessibilityLabel={`${label}: ${value}`}
-          style={[styles.line, { gap: 0, minHeight: 44 }]}
-        >
-          {line}
-        </View>
-      ) : (
-        <Tap
-          label={`${label}: ${value}`}
-          expanded={open}
-          static
-          disabled={disabled}
-          onPress={onToggle}
-          style={[styles.line, { gap: 0, minHeight: 44 }]}
-        >
-          {line}
-          <Icon name={open ? "chevron.up" : "chevron.down"} size={11} color={colors.muted} />
-        </Tap>
-      )}
-      {open && (
-        <View
-          style={{
-            marginStart: 84,
-            marginBottom: 8,
-            paddingVertical: 4,
-            borderRadius: 15,
-            backgroundColor: colors.raised,
-          }}
-        >
-          {children}
-        </View>
-      )}
+  const shown = (
+    <View style={[styles.line, { gap: 8, flexShrink: 1 }]}>
+      {glyph}
+      <T variant="label" numberOfLines={1} style={{ fontWeight: "400", flexShrink: 1 }}>
+        {value}
+      </T>
+      {menu ? <Icon name="chevron.up.chevron.down" size={11} color={colors.muted} /> : null}
     </View>
   );
-}
-
-function Choice({
-  label,
-  glyph,
-  selected,
-  onPress,
-}: {
-  label: string;
-  glyph: ReactNode;
-  selected: boolean;
-  onPress: () => void;
-}) {
-  const { colors } = useTheme();
+  const line = [styles.line, { gap: 0, minHeight: 44 }];
+  if (!menu)
+    return (
+      <View accessible accessibilityLabel={`${label}: ${value}`} style={line}>
+        {name}
+        {shown}
+      </View>
+    );
   return (
-    <Tap
-      label={label}
-      selected={selected}
-      static
-      onPress={onPress}
-      style={[styles.line, { gap: 10, paddingHorizontal: 14 }]}
-    >
-      {glyph}
-      <T variant="label" style={{ flex: 1, fontWeight: "400" }}>
-        {label}
-      </T>
-      {selected && <Icon name="checkmark" size={15} color={colors.accent} />}
-    </Tap>
+    <ValueMenu items={menu} title={label} label={`${label}: ${value}`} disabled={disabled} style={line}>
+      {(anchor) => (
+        <>
+          {name}
+          {anchor(shown)}
+          <View style={{ flex: 1 }} />
+        </>
+      )}
+    </ValueMenu>
   );
 }
 
@@ -381,7 +330,6 @@ export default function TaskScreen() {
   // An away machine's task is read-only (`federated.ts`).
   const networkLive = useNetworkLive();
   const connected = networkLive && taskWritable(id);
-  const [open, setOpen] = useState<"" | "status" | "priority" | "project">("");
   const [missing, setMissing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ title: "", body: "", revision: 0 });
@@ -507,7 +455,6 @@ export default function TaskScreen() {
   function setMode(next: boolean) {
     if (next) {
       setDraft({ title: task!.title, body: task!.body, revision: task!.revision });
-      setOpen("");
       setEditing(true);
       return;
     }
@@ -516,7 +463,26 @@ export default function TaskScreen() {
     });
   }
 
-  const statusGlyph = (status: TaskStatus) => <StatusGlyph status={status} size={16} />;
+  // The task menu's own choices with their glyphs. A run-owned status (Running, Needs review) is shown checked on top.
+  const statusChoices: MenuItem[] = [
+    ...(isUserStatus(task.status)
+      ? []
+      : [{
+          title: STATUS_LABEL[task.status],
+          subtitle: "Follows the latest run",
+          checked: true,
+          disabled: true,
+          leading: <StatusGlyph status={task.status} size={16} />,
+        }]),
+    ...statusMenuItems(task).map((item, index) => ({
+      ...item,
+      leading: <StatusGlyph status={USER_STATUSES[index]!} size={16} />,
+    })),
+  ];
+  const priorityChoices: MenuItem[] = priorityMenuItems(task).map((item, index) => ({
+    ...item,
+    leading: <PriorityGlyph priority={PRIORITY_MENU_ORDER[index]!} size={16} />,
+  }));
   const where = task.project_id
     ? (project?.name ?? "Project")
     : `Global · on ${homeName() ?? "your computer"}`;
@@ -579,49 +545,16 @@ export default function TaskScreen() {
                 label="Status"
                 value={STATUS_LABEL[task.status]}
                 glyph={<StatusGlyph status={task.status} size={16} animated={live} />}
-                open={open === "status"}
+                menu={statusChoices}
                 disabled={!connected}
-                onToggle={() => setOpen(open === "status" ? "" : "status")}
-              >
-                {USER_STATUSES.map((status) => (
-                  <Choice
-                    key={status}
-                    label={STATUS_LABEL[status]}
-                    glyph={statusGlyph(status)}
-                    selected={task.status === status}
-                    onPress={() => {
-                      setOpen("");
-                      if (status !== task.status) changeStatus(task, status);
-                    }}
-                  />
-                ))}
-                {!isUserStatus(task.status) && (
-                  <T variant="caption" tone="muted" style={{ paddingHorizontal: 14, paddingVertical: 8 }}>
-                    {STATUS_LABEL[task.status]} follows the latest run.
-                  </T>
-                )}
-              </Property>
+              />
               <Property
                 label="Priority"
                 value={PRIORITY_LABEL[task.priority]}
                 glyph={<PriorityGlyph priority={task.priority} size={16} />}
-                open={open === "priority"}
+                menu={priorityChoices}
                 disabled={!connected}
-                onToggle={() => setOpen(open === "priority" ? "" : "priority")}
-              >
-                {PRIORITY_MENU_ORDER.map((priority) => (
-                  <Choice
-                    key={priority}
-                    label={PRIORITY_LABEL[priority]}
-                    glyph={<PriorityGlyph priority={priority} size={16} />}
-                    selected={task.priority === priority}
-                    onPress={() => {
-                      setOpen("");
-                      if (priority !== task.priority) changePriority(task, priority);
-                    }}
-                  />
-                ))}
-              </Property>
+              />
               <Property
                 label="Project"
                 value={where}
@@ -630,9 +563,6 @@ export default function TaskScreen() {
                     <ProjectDot projectId={task.project_id} size={8} />
                   </View>
                 }
-                open={false}
-                readOnly
-                onToggle={() => {}}
               />
             </View>
             <View style={{ marginTop: 20, gap: 10 }}>
