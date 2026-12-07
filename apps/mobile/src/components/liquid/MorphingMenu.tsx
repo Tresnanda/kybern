@@ -42,6 +42,7 @@ export type MenuOrigin = {
 import { useOverlayOffset } from "../../ui/measure";
 import { CORNER, DURATION, MASS, SIZE, TRAIL, gooeyLag } from "./motion";
 import { useGlass } from "../../ui/glass/useGlass";
+import { CHOSEN_EXIT_MS } from "../../ui/menuModel";
 /**
  * Every themed menu's width: the thread "…" menu's, which the owner picked as
  * the one menu motion (round 16). Only the composer's attachment menu sets its own.
@@ -64,6 +65,12 @@ function quicker<T extends { stiffness: number; damping: number }>(spring: T, op
     ? spring
     : { ...spring, energyThreshold: CLOSE_SETTLED };
 }
+/** An item was chosen on Android: the menu fades away over the page its action opens (`menuChoice`). */
+const CHOSEN_EXIT = {
+  duration: CHOSEN_EXIT_MS,
+  easing: Easing.bezier(0.23, 1, 0.32, 1),
+  reduceMotion: ReduceMotion.Never,
+};
 const ATTACHMENT_EXIT = {
   duration: 220,
   easing: Easing.bezier(0.4, 0, 0.2, 1),
@@ -82,6 +89,7 @@ export function MorphingMenu({
   dismissLabel = "Dismiss thread menu",
   preferredWidth = MENU_WIDTH,
   closingMotion = "spring",
+  exit = "morph",
   point: touch,
   originRadius,
   scrim = false,
@@ -120,6 +128,12 @@ export function MorphingMenu({
   dismissLabel?: string;
   preferredWidth?: number;
   closingMotion?: "spring" | "attachment";
+  /**
+   * How the next close leaves: `morph` back into the trigger (a dismiss), or `fade` (Android, an item
+   * was chosen): the open menu fades in 100 ms without moving, so it never holds up the page its
+   * action pushes. Only on an opaque surface: glass never fades from or to 0.
+   */
+  exit?: "morph" | "fade";
 }) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -220,7 +234,10 @@ export function MorphingMenu({
         y: live.pageY - anchor.y,
       });
   });
+  /** The whole menu's opacity: 1, until a chosen item fades it away (`exit="fade"`). */
+  const leave = useSharedValue(1);
   const anchorStyle = useAnimatedStyle(() => ({
+    opacity: leave.get(),
     transform: [
       { translateX: anchorOffset.get().x },
       { translateY: anchorOffset.get().y },
@@ -265,6 +282,17 @@ export function MorphingMenu({
     if (!ready) return;
     // The attachment menu needs a bounded return before opening its picker.
     // Other menus retain their original leading-mass/following-size springs.
+    if (!open && exit === "fade") {
+      // Leave the shape where it is: no morph runs on the UI thread over the next page's first frames.
+      const timing = reduced ? { ...CHOSEN_EXIT, duration: 0 } : CHOSEN_EXIT;
+      dim.set(withTiming(0, timing));
+      leave.set(
+        withTiming(0, timing, (finished) => {
+          if (finished) scheduleOnRN(finishAnimation);
+        }),
+      );
+      return;
+    }
     const boundedExit = !open && attachmentExit;
     opening.set(open ? 1 : 0);
     // The mass leads, the size follows on a softer spring, and the corners
@@ -312,6 +340,8 @@ export function MorphingMenu({
     ready,
     reduced,
     attachmentExit,
+    exit,
+    leave,
     center,
     size,
     corners,

@@ -14,10 +14,11 @@
 // for a menu of items; only the composer's attachment and send-mode menus,
 // which aren't item menus, do.
 //
-// Item actions run the moment an item is chosen on Android: the menu dissolves
-// over whatever the action opens, so a navigation never waits for the close.
-// iOS runs them once the menu has closed (about 200 ms), because UIKit can't
-// present a sheet or alert while the menu's Modal is still up.
+// Item actions run the moment an item is chosen on Android, and the menu fades
+// away in 100 ms instead of morphing back, so a page the action pushes never
+// waits for the close (`menuChoice`). iOS morphs back and runs them once the
+// menu has closed, because UIKit can't present a sheet or alert while the
+// menu's Modal is still up. A plain dismiss morphs back on both.
 import { Stack } from "expo-router";
 import {
   Fragment,
@@ -41,7 +42,7 @@ import { MorphingMenu, type MenuOrigin } from "../components/liquid/MorphingMenu
 import { DURATION } from "../components/liquid/motion";
 import { haptics } from "./haptics";
 import { measureTrigger } from "./measure";
-import { menuAt, titledMenuSections, type MenuItem, type MenuSection } from "./menuModel";
+import { menuAt, menuChoice, titledMenuSections, type MenuItem, type MenuSection } from "./menuModel";
 import {
   Icon,
   IconButton,
@@ -247,6 +248,7 @@ type SurfaceRequest = {
 export function useMenuSurface() {
   const [request, setRequest] = useState<SurfaceRequest | null>(null);
   const [open, setOpen] = useState(false);
+  const [exit, setExit] = useState<"morph" | "fade">("morph");
   const pending = useRef<(() => void) | undefined>(undefined);
   // Each request is its own menu: an action that opens another menu from this
   // surface while the first is still closing must not be cleared by its close.
@@ -254,6 +256,7 @@ export function useMenuSurface() {
   const show = useCallback((next: SurfaceRequest) => {
     pending.current = undefined;
     generation.current += 1;
+    setExit("morph");
     setRequest(next);
     setOpen(true);
   }, []);
@@ -279,6 +282,7 @@ export function useMenuSurface() {
       scrim={request.lifted != null}
       dismissLabel="Close menu"
       open={open}
+      exit={exit}
       onClose={close}
       onClosed={() => closedFor(current)}
     >
@@ -286,8 +290,10 @@ export function useMenuSurface() {
         items={request.items}
         title={request.title}
         onSelect={(item) => {
+          const choice = menuChoice(Platform.OS);
+          setExit(choice.exit);
           close();
-          if (Platform.OS === "android") item.onPress?.();
+          if (choice.run === "now") item.onPress?.();
           else pending.current = item.onPress;
         }}
       />

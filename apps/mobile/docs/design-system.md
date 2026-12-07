@@ -201,7 +201,10 @@ actions), `swipe` ({`leading`, `trailing`} actions), `separator` (plain lists).
 One item model: `{ title, icon?, onPress?, destructive?, checked?, disabled?,
 subtitle?, children?, inline? }`. `children` is a submenu; `inline` shows them as
 their own section. A trailing destructive run is set apart automatically. No
-Cancel item, ever. Actions run after the menu has closed.
+Cancel item, ever. On Android an action runs the moment its item is chosen and the
+menu fades away in 100 ms instead of morphing back (`menuChoice` in `menuModel.ts`),
+so a page it pushes is never held up; iOS morphs back and runs it once the menu has
+closed, so a sheet or alert can present. A plain dismiss morphs back on both.
 
 **One menu path.** Every item menu, on both platforms, is presented by
 `useMenuSurface()` in `ActionMenu.tsx`, and so opens and closes with the

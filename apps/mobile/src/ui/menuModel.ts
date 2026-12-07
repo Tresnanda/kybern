@@ -14,7 +14,7 @@ export type MenuItem = {
   leading?: ReactNode;
   /** The SF Symbol a native iOS menu shows instead of `leading`. */
   nativeIcon?: SFSymbol;
-  /** Runs after the menu has closed, so it can navigate or open a dialog. */
+  /** Runs when chosen (Android) or once the menu has closed (iOS), so it can navigate or open a dialog. */
   onPress?: () => void;
   /** Red text and icon. Destructive items are separated from the rest. */
   destructive?: boolean;
@@ -74,4 +74,18 @@ export function menuAt(items: readonly MenuItem[], path: readonly string[]): Men
     level = next.children;
   }
   return [...level];
+}
+
+/** How long a menu takes to fade away after an item is chosen on Android, so the page it opens is never held up. */
+export const CHOSEN_EXIT_MS = 100;
+
+/**
+ * What choosing an item does to the menu. On Android the action runs at once and the menu fades away
+ * in `CHOSEN_EXIT_MS` instead of morphing back into its trigger, so a page the action pushes starts
+ * sliding at once (the morph-back kept the UI thread busy for 300–450 ms over it). iOS morphs back
+ * and runs the action once the menu is gone, because UIKit can't present a sheet or alert over the
+ * menu's Modal. A plain dismiss (tap outside, back) always morphs back.
+ */
+export function menuChoice(platform: string): { run: "now" | "after-close"; exit: "fade" | "morph" } {
+  return platform === "android" ? { run: "now", exit: "fade" } : { run: "after-close", exit: "morph" };
 }
