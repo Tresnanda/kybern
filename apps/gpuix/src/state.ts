@@ -1,6 +1,7 @@
 import { problemSentence } from './problems/sentence.ts'
 import { activeEnvironment, environmentEndpoint } from './shell/environment.ts'
 import { machineHub } from './machines/index.ts'
+import { orNullWhenAway, useMachineLive } from './machines/away.ts'
 import { OfflineError } from '../../../packages/kybern-client/src/machineClient.ts'
 import { machineNameOf } from './problems/describe.ts'
 import { openOwner } from './machines/openOwner.ts'
@@ -253,6 +254,26 @@ export function requireProjectClient(id: string | null | undefined, machineId?: 
   if (found) return found
   const owner = machineId ?? (id ? machineOfProjectId(id) : undefined)
   throw new OfflineError(owner ?? '', false, `${machineNameOf(owner) ?? 'This computer'} is offline. Try again when it reconnects.`)
+}
+/**
+ * `threadClient` for a read that may simply wait: `null` while the thread's machine is away (or before the first connect), never a
+ * throw. Use it in render, effects and background reads; with `useThreadLive` in the effect's dependencies the read runs again
+ * when the machine is back. A user action keeps `requireThreadClient`, so its error names the machine.
+ */
+export function threadClientOrNull(id: ThreadId | null | undefined, machineId?: MachineId): KybernClient | null {
+  return orNullWhenAway(() => threadClient(id, machineId))
+}
+/** `projectClient` that hands back `null` while the project's machine is away (see `threadClientOrNull`). */
+export function projectClientOrNull(id: string | null | undefined, machineId?: MachineId): KybernClient | null {
+  return orNullWhenAway(() => projectClient(id, machineId))
+}
+/** Whether the machine that owns a thread can be reached now (always for this computer); re-renders when that flips. */
+export function useThreadLive(id: ThreadId | null | undefined, machineId?: MachineId): boolean {
+  return useMachineLive(id ? machineOfThreadId(id, machineId) : machineId ? machineOfThreadId('', machineId) : undefined)
+}
+/** `useThreadLive` for a project (`machineId` picks one of several checkouts). */
+export function useProjectLive(id: string | null | undefined, machineId?: MachineId): boolean {
+  return useMachineLive(id ? machineOfProjectId(id, machineId) : machineId ? machineOfProjectId('', machineId) : undefined)
 }
 /** One call on the machine that owns a thread. Rejects (never throws) when that machine is offline or the app is not connected. */
 export async function callThread<M extends MethodName>(id: ThreadId | null | undefined, method: M, params: ParamsOf<M>, machineId?: MachineId): Promise<ResultOf<M>> {
