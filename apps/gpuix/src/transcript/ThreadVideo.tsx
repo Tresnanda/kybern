@@ -14,7 +14,8 @@ import { videoReference } from '../../../../packages/kybern-client/src/responseI
 import { formatBytes } from '../../../../packages/kybern-client/src/machineUtilities.ts'
 import { describeProblem } from '../../../../packages/kybern-client/src/problems.ts'
 import type { DaemonPage } from '../../../../packages/kybern-client/src/client.ts'
-import { threadClient } from '../state.ts'
+import { requireThreadClient, threadClientOrNull, useThreadLive } from '../state.ts'
+import { problemSentence } from '../problems/sentence.ts'
 import { useEnvironment } from '../shell/environment.ts'
 import { glyph, Icon } from '../icons.tsx'
 import { N } from '../nav/glyphs.ts'
@@ -70,9 +71,10 @@ function useVideoInfo(threadId: string | null, path: string | null) {
   // `legacy`: the machine's daemon predates `threads.videos.get`; its videos open in the system's player.
   const [state, setState] = useState<{ key: string; info?: Info; failure?: Failure; legacy?: boolean; attempt: number }>(() => ({ key, info: cache.get(key), attempt: 0 }))
   const current = state.key === key ? state : { key, info: cache.get(key), attempt: 0 }
+  const live = useThreadLive(threadId)
   useEffect(() => {
     if (!threadId || !path || cache.has(key)) return
-    const client = threadClient(threadId)
+    const client = threadClientOrNull(threadId)
     if (!client) return
     let alive = true
     void client.call('threads.videos.get', { thread_id: threadId, path }).then(result => {
@@ -87,7 +89,7 @@ function useVideoInfo(threadId: string | null, path: string | null) {
       setState(failure ? { key, failure, attempt: current.attempt } : { key, legacy: true, attempt: current.attempt })
     })
     return () => { alive = false }
-  }, [key, current.attempt])
+  }, [key, current.attempt, live])
   return { ...current, retry: () => setState({ key, attempt: current.attempt + 1 }) }
 }
 
@@ -164,10 +166,14 @@ export function VideoViewer({ threadId, path, label, onClose, finalFocus }: { th
   const closeRef = useRef(onClose)
   closeRef.current = onClose
 
-  // The ticket, the page and the web view live exactly as long as the viewer.
+  // The ticket, the page and the web view live exactly as long as the viewer. One that could not open because the machine
+  // was away opens once it is back; a connection blip never reloads a video that plays.
+  const live = useThreadLive(threadId)
+  const reopen = error ? live : true
   useEffect(() => {
-    const client = threadClient(threadId)
-    if (!client) { setError('Kybern is not connected. Reconnect, then try again.'); return }
+    let client: ReturnType<typeof requireThreadClient>
+    try { client = requireThreadClient(threadId) } catch (e) { setError(problemSentence(e, { action: 'play the video' })); return }
+    setError('')
     let alive = true, id = '', ticket = '', page: DaemonPage | null = null, stop = () => {}
     void client.call('threads.videos.get', { thread_id: threadId, path, play: true }).then(async result => {
       if (!alive || !result.ticket) return
@@ -197,7 +203,7 @@ export function VideoViewer({ threadId, path, label, onClose, finalFocus }: { th
       page?.close()
       if (ticket) void client.call('previews.close', { ticket }).catch(() => {})
     }
-  }, [threadId, path])
+  }, [threadId, path, reopen])
 
   // The page sits over the frame's box, above the scrim's cut-out (`web.layer`).
   useEffect(() => {

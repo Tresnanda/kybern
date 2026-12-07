@@ -3,7 +3,7 @@ import { shellExecutableLabel } from './title.ts'
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useGpuix, type PublicInstance, type EventPayload } from '@gpuix/react'
 import type { TerminalInfo, TerminalOutputNotification, TerminalExitedNotification, ProviderStatus } from '../../../../packages/kybern-client/src/types.ts'
-import { localClient, threadClient, useApp } from '../state.ts'
+import { localClient, requireThreadClient, threadClient, useApp, useThreadLive } from '../state.ts'
 import { clientFor, glyphOfMachine, useMachines } from '../machines/index.ts'
 import { readClipboardFrom } from '../machines/clipboard.ts'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
@@ -98,11 +98,16 @@ export function TerminalPane({ threadId, width }: { threadId: string; width: num
       if (!left.length) void create()
     } catch (e) { setError(asError(e)) }
   }
+  // Opened while the thread's machine was away: the error names it, and the list is read again once it is back.
+  const reachable = useThreadLive(threadId)
+  const reopen = error ? reachable : true
   useEffect(() => {
     alive.current = true
     if (!connected) return
     let live = true
-    const client = threadClient(threadId)!
+    let client: ReturnType<typeof requireThreadClient>
+    try { client = requireThreadClient(threadId) } catch (e) { setError(asError(e)); return }
+    setError(null)
     void client.call('terminals.list', { thread_id: threadId }).then(async result => {
       if (!live) return
       setTabs(result.terminals)
@@ -111,7 +116,7 @@ export function TerminalPane({ threadId, width }: { threadId: string; width: num
     void localClient()!.call('providers.list', {}).then(result => { if (live) setProviders(result.providers) }).catch(() => {})
     const off = client.onNotification('terminal.exited', () => void refresh())
     return () => { live = false; alive.current = false; off() }
-  }, [threadId, connected])
+  }, [threadId, connected, reopen])
   // The tab switched to by the pointer fades in over 150 ms (opacity only: terminal text must not shift). The first tab, and a tab
   // that is only the first to be selected after the list loaded, render plainly.
   const shown = useRef<string | undefined>(undefined)

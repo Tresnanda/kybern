@@ -19,11 +19,13 @@ import { PickerItem, PickerMenu } from './Menu.tsx'
 import { TrayFrame } from './Tray.tsx'
 import { FONT_MONO } from '../theme.ts'
 import { Label, useTheme } from '../ui.tsx'
-import { projectClient, threadClient } from '../state.ts'
+import { projectClient, projectClientOrNull, threadClient, threadClientOrNull, useProjectLive, useThreadLive } from '../state.ts'
 
 /** What the strip stores into: the open thread, or the project's folder for a chat that has not started. */
 export interface SecretWorkspace { thread_id?: string; project_id?: string }
 const workspaceClient = (workspace: SecretWorkspace) => workspace.thread_id ? threadClient(workspace.thread_id) : projectClient(workspace.project_id)
+/** The checks run while the form is open: `null` while the machine is away, and they run again once it is back. */
+const workspaceClientOrNull = (workspace: SecretWorkspace) => workspace.thread_id ? threadClientOrNull(workspace.thread_id) : projectClientOrNull(workspace.project_id)
 
 export const CATCH_FILES = ['.env.local', '.env'] as const
 const NAME_RULE = /^[A-Z_][A-Z0-9_]*$/
@@ -60,11 +62,13 @@ export function SecretNameForm({ match, workspace, onCancel, onStored }: { match
   const picked = useRef(false)
   const checked = useRef(false)
   const valid = NAME_RULE.test(name)
+  const threadLive = useThreadLive(workspace.thread_id), projectLive = useProjectLive(workspace.thread_id ? null : workspace.project_id)
+  const live = threadLive && projectLive
 
   // The first look picks the file: an existing git-ignored env file first, else `.env.local`. After the person chooses, it stays.
   useEffect(() => {
     let alive = true
-    const client = workspaceClient(workspace)
+    const client = workspaceClientOrNull(workspace)
     if (!client || !valid) return
     void (async () => {
       try {
@@ -83,7 +87,7 @@ export function SecretNameForm({ match, workspace, onCancel, onStored }: { match
   }, [])
 
   useEffect(() => {
-    const client = workspaceClient(workspace)
+    const client = workspaceClientOrNull(workspace)
     if (!client || !valid) { setCheck(null); return }
     let alive = true
     // The first look is at once (the form opens already knowing what it will do); edits of the name wait for a pause.
@@ -95,17 +99,19 @@ export function SecretNameForm({ match, workspace, onCancel, onStored }: { match
         .catch(e => { if (alive) setCheck({ error: problemLine(e, { action: 'check that file' }) }) })
     }, delay)
     return () => { alive = false; clearTimeout(timer) }
-  }, [name, file, valid, workspace.thread_id, workspace.project_id])
+  }, [name, file, valid, workspace.thread_id, workspace.project_id, live])
 
   const result = check && !('error' in check) ? check : null
   const blocked = !!(check && 'error' in check) || !!result?.tracked
   const replaces = !!result?.replaces
   const addIgnore = !!result && !result.ignored && !result.tracked
   const store = async () => {
-    const client = workspaceClient(workspace)
-    if (!client || busy || !valid || blocked) return
+    if (busy || !valid || blocked) return
     setBusy(true); setError('')
     try {
+      // The person asked: a machine that is away says so ("SatyaMas is offline") instead of doing nothing.
+      const client = workspaceClient(workspace)
+      if (!client) throw new Error('Reconnect and try again.')
       const stored = await client.call('secrets.store', { ...workspace, env_key: name, value: match.value, file, add_to_gitignore: addIgnore })
       onStored({ name: stored.env_key, file: stored.file, gitignoreUpdated: stored.gitignore_updated })
     } catch (e) {

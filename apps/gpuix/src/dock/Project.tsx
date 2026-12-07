@@ -16,7 +16,7 @@ import { N } from '../nav/glyphs.ts'
 import { loadProviders } from '../nav/live.ts'
 import { Dialog, DialogHeader } from '../nav/overlay.tsx'
 import { useNav } from '../nav/store.ts'
-import { getState, set, threadClient, useApp } from '../state.ts'
+import { callThread, getState, set, threadClient, threadClientOrNull, useApp, useThreadLive } from '../state.ts'
 import { cachedMarkdownTheme } from '../transcript/kit.tsx'
 import { Label, useTheme } from '../ui.tsx'
 import { DockFooter, DockSection as Section, ScopeHeader } from './Notes.tsx'
@@ -40,16 +40,19 @@ export function ProjectPane({ thread }: { thread: Thread }) {
   const [reload, setReload] = useState(0)
   const [selected, setSelected] = useState<NoteSummary | null>(null)
   const [confirm, setConfirm] = useState<'redo' | 'reset' | null>(null)
+  // While the thread's machine is away the panel keeps what it has, and reads again when the machine is back.
+  const live = useThreadLive(thread.id)
   useEffect(() => {
     let current = true
-    const client = threadClient(thread.id)!
+    const client = threadClientOrNull(thread.id)
+    if (!client) return
     setError(null)
     void Promise.all([client.call('notes.list', {}), client.call('settings.get', {})]).then(([result, settings]) => {
       if (current) { setNotes(result.notes); setGlobal(settings.orchestration); setLoaded(true) }
     }, (e) => { if (current) setError(failure('load the project notes', e)) })
     const off = client.onNotification('notes.changed', () => setReload((n) => n + 1))
     return () => { current = false; off() }
-  }, [projectId, thread.id, reload])
+  }, [projectId, thread.id, reload, live])
   const space = projectSpaceNotes(notes, projectId)
   const effective = effectiveCoordinatorSettings(global, project?.coordinator)
   const current = () => getState().projects.find((p) => p.id === projectId)?.coordinator ?? null
@@ -172,7 +175,7 @@ function Brief({ threadId, projectId, summary, onSave }: { threadId: string; pro
   useEffect(() => {
     if (!summary) return
     let current = true
-    void threadClient(threadId)!.call('notes.get', { id: summary.id }).then((result) => { if (current) setNote(result.note ?? null) }, (e) => { if (current) setError(failure('open the brief', e)) })
+    void callThread(threadId, 'notes.get', { id: summary.id }).then((result) => { if (current) setNote(result.note ?? null) }, (e) => { if (current) setError(failure('open the brief', e)) })
     return () => { current = false }
   }, [threadId, summary?.id, summary?.revision])
   const save = async () => {
@@ -210,7 +213,7 @@ function NoteDialog({ threadId, summary, onClose }: { threadId: string; summary:
   const [error, setError] = useState<Failure | null>(null)
   useEffect(() => {
     let current = true
-    void threadClient(threadId)!.call('notes.get', { id: summary.id }).then((result) => { if (current) setBody(result.note?.body ?? '') }, (e) => { if (current) setError(failure('open the note', e)) })
+    void callThread(threadId, 'notes.get', { id: summary.id }).then((result) => { if (current) setBody(result.note?.body ?? '') }, (e) => { if (current) setError(failure('open the note', e)) })
     return () => { current = false }
   }, [threadId, summary.id])
   return <Dialog onClose={onClose} width={600} testId="dock-project-note">

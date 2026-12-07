@@ -11,7 +11,7 @@ import { visualTheme } from '../preview/theme.ts'
 import { visualLink } from '../../../../packages/kybern-client/src/visuals.ts'
 import { artifactView, publishArtifactPrompt, type ArtifactView } from '../../../../packages/kybern-client/src/artifacts.ts'
 import type { ArtifactTool, FilesReadResult, Thread } from '../../../../packages/kybern-client/src/types.ts'
-import { threadClient } from '../state.ts'
+import { callThread, requireThreadClient, threadClient, useThreadLive } from '../state.ts'
 import { launchBrowser, launchPage } from '../preview/browser.ts'
 import { openUrl } from '../pulls/PrStates.tsx'
 import { cachedMarkdownTheme } from '../transcript/kit.tsx'
@@ -36,15 +36,17 @@ export function ArtifactsPane({ thread }: { thread: Thread }) {
   const failed = useRef<'load' | 'older' | 'publish'>('load')
   const [busy, setBusy] = useState(false)
   const [refresh, setRefresh] = useState(0)
+  // An away machine shows as the list's error ("SatyaMas is offline"); the list is read again when it is back.
+  const live = useThreadLive(thread.id)
   const [path, setPath] = useState('')
   const [selected, setSelected] = useState<ArtifactView | null>(null)
   const [notice, setNotice] = useState('')
   useEffect(() => {
     let alive = true
     setBusy(true)
-    void threadClient(thread.id)!.call('threads.artifacts.list', { thread_id: thread.id }).then(result => { if (alive) { setItems(result.artifacts); setBefore(result.next_before_seq); setError(null) } }, e => { if (alive) { failed.current = 'load'; setError(asError(e)) } }).finally(() => { if (alive) setBusy(false) })
+    void callThread(thread.id, 'threads.artifacts.list', { thread_id: thread.id }).then(result => { if (alive) { setItems(result.artifacts); setBefore(result.next_before_seq); setError(null) } }, e => { if (alive) { failed.current = 'load'; setError(asError(e)) } }).finally(() => { if (alive) setBusy(false) })
     return () => { alive = false }
-  }, [thread.id, thread.status, refresh])
+  }, [thread.id, thread.status, refresh, live])
   const older = async () => {
     if (before === null || busy) return
     setBusy(true)
@@ -86,10 +88,14 @@ function useArtifactFile(threadId: string, path: string) {
   const [error, setError] = useState<Error | null>(null)
   const [url, setUrl] = useState<string | null>(null)
   const markdown = /\.(md|markdown)$/i.test(path)
+  // A preview that failed while the machine was away opens again once it is back; a blip never reloads one that works.
+  const live = useThreadLive(threadId)
+  const reopen = error ? live : true
   useEffect(() => {
     let alive = true, close = () => {}
     setFile(null); setError(null); setUrl(null)
-    const client = threadClient(threadId)!
+    let client: NonNullable<ReturnType<typeof threadClient>>
+    try { client = requireThreadClient(threadId) } catch (e) { setError(asError(e)); return }
     void client.call('threads.artifacts.read', { thread_id: threadId, path: path }).then(async result => {
       if (result.binary || result.truncated) throw new Error('This file is binary or larger than 1 MB. Open the hosted artifact instead.')
       if (!alive) return
@@ -103,7 +109,7 @@ function useArtifactFile(threadId: string, path: string) {
       }
     }).catch(e => { if (alive) setError(asError(e)) })
     return () => { alive = false; close() }
-  }, [threadId, path])
+  }, [threadId, path, reopen])
   return { file, error, setError, url, markdown }
 }
 

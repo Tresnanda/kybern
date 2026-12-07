@@ -8,7 +8,7 @@ import { Icon } from '../icons.tsx'
 import { S } from '../settings/glyphs.ts'
 import { useSettings } from '../settings/store.ts'
 import { toastProblem } from '../problems/toast.ts'
-import { threadClient } from '../state.ts'
+import { threadClient, threadClientOrNull, useThreadLive } from '../state.ts'
 import { FONT_MONO } from '../theme.ts'
 import { muted } from '../transcript/kit.tsx'
 import { Label, useTheme } from '../ui.tsx'
@@ -28,15 +28,16 @@ export function SettledWork({ thread, machineId }: { thread: Thread; machineId?:
   const [cleanup, setCleanup] = useState<ThreadCleanup | null>(null)
   const [busy, setBusy] = useState<'all' | number | null>(null)
   const { settings } = useSettings()
+  const live = useThreadLive(thread.id, machineId)
   // Only a thread that can be settled is asked: archived, or in a project that settles idle threads.
   const settles = thread.status === 'archived' || (settings?.thread_cleanup?.[thread.project_id]?.settle_after ?? 'never') !== 'never'
   useEffect(() => {
-    const client = threadClient(thread.id, machineId)
+    const client = threadClientOrNull(thread.id, machineId)
     if (!client || !settles) { setCleanup(null); return }
     let live = true
     void client.call('cleanup.thread', { thread_id: thread.id }).then((next) => { if (live) setCleanup(next) }, () => { if (live) setCleanup(null) })
     return () => { live = false }
-  }, [thread.id, thread.status, machineId, settles])
+  }, [thread.id, thread.status, machineId, settles, live])
   if (!cleanup?.settled || cleanup.processes.length === 0) return null
   const stop = async (pid?: number) => {
     const client = threadClient(thread.id, machineId)
