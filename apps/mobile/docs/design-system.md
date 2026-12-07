@@ -770,7 +770,10 @@ target) whose tap clears it. No
   4. 🕘 **Recent**: everything else, newest first. 8 full rows, then slim rows
      (also from the first daemon-Older thread on), 20 rows, then "Show 25
      more", then the computers' unlisted threads. With no other shelf it has
-     no heading.
+     no heading. Slim rows keep full ink (title, mark, time): the slimmer
+     layout says they are older. Dimming means only that the thread's machine
+     is offline (`threadRowInk.ts`): the row at 55% and "Offline" in its meta
+     line, or in place of the time on a slim row.
   No segmented control: a segment would hide threads that need the reader.
   Search and the archive are one flat list. Home's "Pick up a thread" shows the
   first six in this order (`inboxOrder`).

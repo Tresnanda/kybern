@@ -4,7 +4,9 @@
 //   [mark] Title, one line, label weight ………………………  ● Working     full row, 60 pt
 //          📁 project   💻 machine (two or more machines)
 //
-//   [mark] Older title, muted ……………………………………………  3d          slim row (Recent's tail), 44 pt
+//   [mark] Older title ………………………………………………………  3d          slim row (Recent's tail), 44 pt, full ink
+//
+// Only an offline machine dims a row (`threadRowInk.ts`), and the row then says "Offline".
 //
 // The trailing slot is the status, a dot and a short label (`STATUS_LABEL`, in T3 Code's order: Approval, Needs
 // input, Working, Failed, Done): accent for a request or an unseen finish, red for a failure, a breathing accent dot
@@ -23,6 +25,7 @@ import { providerDisplayName, type Thread, type ThreadActivitySummary } from "..
 import type { ThreadMachine } from "../state/machineLists";
 import { errorText, isThreadCached, mutateThread, refresh, threadHasActivity, useAppActivity, warmThread } from "../state/runtime";
 import { sameThreadRow } from "./threadRowMemo";
+import { rowInk } from "./threadRowInk";
 import { markThreadTap } from "../state/devTiming";
 import { relativeTime, type ThreadRow } from "../state/threadList";
 import { MASS } from "../components/liquid/motion";
@@ -103,12 +106,18 @@ function StatusLabel({ state, dot = true }: { state: RowStatus; dot?: boolean })
   );
 }
 
-function Trailing({ state, thread, slim, child, compact }: { state: RowState; thread: Thread; slim: boolean; child: boolean; compact: boolean }) {
+function Trailing({ state, thread, slim, child, compact, offline }: { state: RowState; thread: Thread; slim: boolean; child: boolean; compact: boolean; offline: boolean }) {
   const { colors } = useTheme();
   // The narrow sidebar puts the label under the title; the dot stays in the column.
   if (state) return compact && !slim ? <StatusDot state={state} /> : <StatusLabel state={state} />;
   if (child) return null;
   if (thread.pinned && !slim) return <Icon name="pin.fill" size={12} color={colors.muted} />;
+  if (offline)
+    return (
+      <T variant="caption" tone="secondary">
+        Offline
+      </T>
+    );
   return (
     <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
       {relativeTime(thread.updated_at)}
@@ -191,6 +200,7 @@ type RowViewProps = {
 /** The row itself. `compact` is the iPad sidebar's narrower column: label-sized title, 10 pt sides. */
 function InboxRow({ thread, title, project, machine, detail, state, child, slim, compact, selected, dimmed, label, menu, swipe, onPress, onPressIn }: RowViewProps) {
   const { colors } = useTheme();
+  const ink = rowInk({ slim, offline: !!dimmed });
   const body = (onLongPress?: LongPress, active = false) => (
     <Lift active={active}>
       <Tap
@@ -209,24 +219,24 @@ function InboxRow({ thread, title, project, machine, detail, state, child, slim,
           paddingVertical: slim ? 8 : compact ? 9 : 11,
           borderRadius: radius.lg,
           backgroundColor: selected && !active ? colors.raised : undefined,
-          ...(dimmed ? { opacity: 0.55 } : null),
+          ...(ink.opacity < 1 ? { opacity: ink.opacity } : null),
         }}
       >
         {/* The agent's mark sits on the title's line. */}
-        <View style={{ height: slim ? 20 : compact ? 20 : 22, justifyContent: "center", opacity: slim ? 0.5 : 1 }}>
+        <View style={{ height: slim ? 20 : compact ? 20 : 22, justifyContent: "center", opacity: ink.markOpacity }}>
           <ProviderMark kind={thread.provider.kind} size={slim ? 16 : 18} />
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <View style={[styles.line, { gap: 10 }]}>
             <T
               variant={slim ? "subhead" : compact ? "label" : "rowTitle"}
-              tone={slim ? "secondary" : undefined}
+              tone={ink.titleTone}
               numberOfLines={1}
               style={{ flex: 1 }}
             >
               {title}
             </T>
-            <Trailing state={state} thread={thread} slim={slim} child={child} compact={compact} />
+            <Trailing state={state} thread={thread} slim={slim} child={child} compact={compact} offline={ink.offlineTrailing} />
           </View>
           {!slim && (project || machine || detail || (compact && state)) ? (
             <View style={[styles.line, { gap: 12 }]}>
