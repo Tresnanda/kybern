@@ -356,12 +356,15 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
   const settledByDrag = useRef(false);
   useEffect(() => {
     if (!available) return;
+    // A fitting sheet waits for its content's height (a frame or two): sized at a
+    // guess first, it opened tall and then shrank to fit.
+    if (fitting && !contentHeight) return;
     if (settledByDrag.current) {
       settledByDrag.current = false;
       return;
     }
     sheetHeight.set(sheetHeight.get() === 0 || reduced ? target : withSpring(target, SHEET));
-  }, [available, target, reduced, sheetHeight]);
+  }, [available, target, reduced, sheetHeight, fitting, contentHeight]);
   const settle = useCallback((next: boolean) => {
     if (next === expandedNow.current) return;
     // A drag up to the full height gives a light tick, as on iOS.
