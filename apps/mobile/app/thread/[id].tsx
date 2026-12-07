@@ -158,7 +158,7 @@ function ThreadHeader({
   // Every machine's projects: the computer the phone is at may be away (#245).
   const lists = useLists(null);
   const { regular, sidebarOpen, toggleSidebar, inspectorOpen, inspectorTab, toggleInspector } = useLayout();
-  const project = lists.projects.find((p) => p.id === thread?.project_id);
+  const project = thread ? lists.projectOf(thread) : undefined;
   // With two or more machines the pill also says where the thread runs (ADE-99 §2.2).
   const view = useMachineView();
   const hostId = thread ? machineHub().machineOfThread(thread.id) : undefined;

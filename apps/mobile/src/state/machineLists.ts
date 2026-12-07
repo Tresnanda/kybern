@@ -33,6 +33,12 @@ export interface ListsView {
   machineOfThread(threadId: string): ThreadMachine | undefined;
   /** The machine and the project id a thread has on it, for writes. */
   ownerOf(threadId: string): { machineId: MachineId; thread: Thread } | undefined;
+  /**
+   * The listed project a thread belongs to. Pass any copy of the thread: a merged row,
+   * or the machine's own (`app.threads`, a loaded snapshot), whose `project_id` is that
+   * machine's id while the list may show another machine's checkout of the project.
+   */
+  projectOf(thread: Pick<Thread, "id" | "project_id">): Project | undefined;
 }
 
 export interface SingleLists {
@@ -61,6 +67,7 @@ export function singleMachineLists(lists: SingleLists): ListsView {
     showGlyphs: false,
     machineOfThread: () => undefined,
     ownerOf: () => undefined,
+    projectOf: (thread) => lists.projects.find((p) => p.id === thread.project_id),
   };
 }
 
@@ -98,6 +105,7 @@ export function cachedSingleLists(view: MergedView): ListsView | undefined {
       const entry = byThread.get(threadId);
       return entry && { machineId: entry.machineId, thread: entry.thread };
     },
+    projectOf: (thread) => projects.find((p) => p.id === thread.project_id),
   };
 }
 
@@ -141,6 +149,13 @@ export function buildLists(
     const projectId = projectIdOf.get(entry.projectKey);
     threads.push(projectId ? displayThread(entry.thread, projectId) : entry.thread);
   }
+  // A project id as any machine has it, to the logical project's listed id.
+  const listedId = new Map<string, string>();
+  for (const logical of view.projects) {
+    const id = projectIdOf.get(logical.key);
+    if (id === undefined) continue;
+    for (const instance of logical.instances) if (!listedId.has(instance.project.id)) listedId.set(instance.project.id, id);
+  }
   const activity: ThreadActivitySummary[] = [];
   const listed = new Set(byThread.keys());
   for (const machine of view.machines) {
@@ -170,6 +185,12 @@ export function buildLists(
     ownerOf(threadId) {
       const entry = byThread.get(threadId);
       return entry && { machineId: entry.machineId, thread: entry.thread };
+    },
+    projectOf(thread) {
+      // The thread's own row says which logical project it is under, whichever copy was passed.
+      const entry = byThread.get(thread.id);
+      const id = (entry && projectIdOf.get(entry.projectKey)) ?? listedId.get(thread.project_id) ?? thread.project_id;
+      return projects.find((p) => p.id === id);
     },
   };
 }

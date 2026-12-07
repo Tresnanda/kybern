@@ -71,6 +71,19 @@ test("a thread's glyph shows only for machines other than the one the phone is a
   assert.equal(lists.ownerOf("nope"), undefined);
 });
 
+test("a thread's project resolves from any copy of it: the merged row or its own machine's, which names that machine's project id", async () => {
+  const { set } = await twoMachines();
+  const lists = buildLists(set.merged(), local);
+  // Thread details reads the machine's own copy (a snapshot): project w9 on "win", listed as the Mac's p1.
+  assert.equal(lists.projectOf(thread("t-w", "w9", "2026-10-03T00:00:00Z")).name, "kybern");
+  assert.equal(lists.projectOf(lists.threads.find((t) => t.id === "t-w")).id, "p1");
+  // A thread not in the lists yet (just opened from a link) still finds its project by the id its machine gave it.
+  assert.equal(lists.projectOf(thread("t-new", "w9", "2026-10-04T00:00:00Z")).id, "p1");
+  assert.equal(lists.projectOf(thread("t-new", "w10", "2026-10-04T00:00:00Z")).name, "game");
+  assert.equal(lists.projectOf(thread("t-free", "unknown", "2026-10-04T00:00:00Z")), undefined);
+  assert.equal(singleMachineLists({ projects: [project("p1", "kybern", "r1")], threads: [], activity: [] }).projectOf(thread("t", "p1", "")).name, "kybern");
+});
+
 test("a copy of another machine's thread keeps its identity while nothing changes", async () => {
   const { set } = await twoMachines();
   const a = buildLists(set.merged(), local).threads.find((t) => t.id === "t-w");

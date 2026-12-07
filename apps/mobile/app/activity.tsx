@@ -25,7 +25,7 @@ function WorkRow({ row, lists }: { row: ActivityRow; lists: ListsView }) {
   const { thread } = row;
   const name = useThreadValue(thread.id, liveWorkName);
   const parts = workParts(row);
-  const project = lists.projects.find((p) => p.id === thread.project_id)?.name;
+  const project = lists.projectOf(thread)?.name;
   const machine = lists.machineOfThread(thread.id);
   const detail = [name, ...(parts.length ? parts : ["Working"]), project, machine?.showGlyph ? machine.name : null]
     .filter(Boolean)
