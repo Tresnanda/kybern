@@ -104,3 +104,21 @@ swipe), the first-screen row count and the list window.
   frame.
 - **Expo Go** stays slower than an installed build: the same pages took about twice as long in the development
   bundle as in the production one here.
+
+## Follow-up: the two leftovers (2026-12-07)
+
+- **"…" item → page (Android).** Choosing an item now runs its action at once and fades the menu away in 100 ms
+  (`menuChoice` in `src/ui/menuModel.ts`, `exit="fade"` on `MorphingMenu`) instead of morphing it back into its
+  trigger, so no morph runs on the UI thread over the new page's first frames. The shape stays still while it fades;
+  the surface is opaque on Android, so nothing fades glass. A plain dismiss (tap outside, back) keeps the morph. iOS is
+  unchanged: it morphs back and runs the action once UIKit has dismissed the menu. `tests/menu-dismissal.test.mjs`
+  checks that a chosen item's close is one fade of at most `CHOSEN_EXIT_MS` and that a dismiss still springs.
+- **Home row → thread.** The cause of Home's 50–100 ms re-render was not the prefetch: a run of the real runtime
+  (the `first-paint` harness, with `warmThread` and the page answered) published nothing to the app store or the
+  machine hub. The re-render came from Home's own focus state. `useFocusEffect`'s cleanup called
+  `setFocused(false)` when the pushed page blurred Home, which rendered all of Home during the slide. The prefetch
+  effect depended on that state. Focus is a ref now; on a return to Home the focus callback re-runs the prefetch and
+  the sent-message hand-off. `tests/home.test.mjs` fails if the blur cleanup sets state again.
+- **Not measured on the emulator.** `kybern-qa` was in use by another task during this pass, so there are no
+  before/after timings. The expected gain is about 300–450 ms off "…" → page and Home's re-render (50–100 ms in dev)
+  off a Home row press.

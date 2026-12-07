@@ -82,3 +82,12 @@ test("the greeting names the time of day; the caption the date and one real coun
   assert.equal(homeCaption(now, { running: 2, needs: 0, review: 0 }, 0, "en-GB"), "Sunday 6 December");
 });
 
+
+test("leaving Home sets no state, so a pressed row's page slides in without Home rendering again", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(new URL("../app/index.tsx", import.meta.url), "utf8");
+  const focus = source.slice(source.indexOf("useFocusEffect("), source.indexOf("useFocusEffect(") + 600);
+  const blur = focus.slice(focus.indexOf("return () =>"), focus.indexOf("};", focus.indexOf("return () =>")));
+  assert.ok(blur.includes("focused.current = false"));
+  assert.doesNotMatch(blur, /\bset[A-Z]\w*\(/, "a state update on blur re-renders Home during the push");
+});

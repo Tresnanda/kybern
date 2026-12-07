@@ -1,6 +1,6 @@
 import { prefetchThreads } from "../src/state/runtime";
 import { router, useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import Animated, {
@@ -120,34 +120,47 @@ export default function Home() {
   });
   const keyboardOffset = useComposerKeyboardOffset();
   const sendMotion = useSendTransition();
-  const [focused, setFocused] = useState(true);
-  useFocusEffect(
-    useCallback(() => {
-      setFocused(true);
-      return () => setFocused(false);
-    }, []),
-  );
+  // Focus is a ref, not state: leaving Home (a row pressed, a page pushed) must not re-render the whole of Home
+  // while the next page slides in. What depends on focus runs again from the focus callback instead.
+  const focused = useRef(true);
   const outgoing =
     sendMotion.outgoing?.sourceThreadId === DRAFT_SEND_THREAD
       ? sendMotion.outgoing
       : null;
-  useEffect(() => {
-    // The thread opens as soon as it exists, under the message still in the
-    // air: the flight lands on the thread's own bubble (`SendTransition.tsx`),
-    // so the page change and the flight never take turns.
-    if (focused && outgoing?.receipt)
+  // The thread opens as soon as it exists, under the message still in the
+  // air: the flight lands on the thread's own bubble (`SendTransition.tsx`),
+  // so the page change and the flight never take turns.
+  const openSent = useRef<() => void>(() => {});
+  openSent.current = () => {
+    if (focused.current && outgoing?.receipt)
       // On a wide layout the home screen is the detail pane, so swap it in place
       // rather than pushing another entry onto the detail stack.
       (regular ? router.navigate : router.push)({
         pathname: "/thread/[id]",
         params: { id: outgoing.receipt.threadId, created: "1" },
       });
+  };
+  useEffect(() => {
+    openSent.current();
   }, [
-    focused,
     regular,
     outgoing?.receipt?.threadId,
     outgoing?.id,
   ]);
+  const warmRecent = useRef<() => void>(() => {});
+  useFocusEffect(
+    useCallback(() => {
+      // The first focus is the mount, which the effects below already cover; a return to Home runs them again.
+      if (!focused.current) {
+        focused.current = true;
+        openSent.current();
+        warmRecent.current();
+      }
+      return () => {
+        focused.current = false;
+      };
+    }, []),
+  );
   const [prompt, setPrompt] = useState("");
   // The computer the phone is at answers (`connected`), or another machine of the network does (`reachable`): Home
   // works either way, and only shows the way to Connections when nothing answers.
@@ -191,9 +204,10 @@ export default function Home() {
     router.push({ pathname: "/library", params: { show: key } });
   };
   // The threads Home offers to pick up load ahead of a tap (#248).
+  warmRecent.current = () => prefetchThreads(recent);
   useEffect(() => {
-    if (focused) prefetchThreads(recent);
-  }, [recent, focused]);
+    if (focused.current) prefetchThreads(recent);
+  }, [recent]);
   useEffect(() => {
     if (project && project.id !== draft.projectId)
       setDraft({ projectId: project.id });
