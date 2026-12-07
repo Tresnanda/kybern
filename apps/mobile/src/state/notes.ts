@@ -1,7 +1,7 @@
 // Notes for the connected computer. The runtime attaches the live client on
 // every connection: the list loads once the subscription is ready, again after
 // each reconnect, and `notes.changed` notifications keep it current in between.
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
   NOTES_CHANGED_NOTIFICATION,
   type KybernClient,
@@ -27,9 +27,12 @@ export interface NotesState {
   error: ProblemModel | "";
   /** The most recent soft delete, offered as an Undo for a few seconds. `ids` holds every note it removed. */
   undo: { id: string; title: string; ids: string[] } | null;
+  /** When the newest list read that answered was asked for (ms); 0 before one. */
+  readAt: number;
 }
 const initial: NotesState = {
   notes: [],
+  readAt: 0,
   loaded: false,
   unsupported: false,
   error: "",
@@ -71,6 +74,33 @@ export function useNote(id: string | undefined) {
   );
   return useSyncExternalStore(subscribe, get, get);
 }
+let reread: Promise<void> | null = null;
+/** One more list read after any under way: a note written on another machine reaches this list only on a read. */
+function readNotesAgain() {
+  reread ??= (loading ?? Promise.resolve())
+    .then(() => loadNotes())
+    .finally(() => {
+      reread = null;
+    });
+  return reread;
+}
+
+/**
+ * A note a link names is gone when the list marks it deleted, or when a list read asked for after the link was drawn
+ * still lacks it; until then the link reads as itself. A missing note asks for that read once.
+ */
+export function useNoteGone(id: string) {
+  const note = useNote(id);
+  const known = useNotesKnown();
+  const [since] = useState(() => Date.now());
+  const readAt = useSyncExternalStore(subscribe, () => state.readAt, () => state.readAt);
+  const missing = !note && known;
+  useEffect(() => {
+    if (missing) void readNotesAgain();
+  }, [missing]);
+  return (known && !!note?.deleted_at) || (missing && readAt >= since);
+}
+
 /** Whether the list has been read, so a missing note really is gone. */
 export function useNotesKnown() {
   const get = useCallback(() => state.loaded && !state.unsupported, []);
@@ -149,6 +179,7 @@ export function loadNotes() {
   const target = networkTarget(client, machine);
   if (!active || !target) return Promise.resolve();
   if (loading) return loading;
+  const askedAt = Date.now();
   const request = target.client
     .call("notes.list", listParams())
     .then((result) => {
@@ -160,6 +191,7 @@ export function loadNotes() {
         loaded: true,
         unsupported: false,
         error: "",
+        readAt: askedAt,
       });
       saveCopy();
     })

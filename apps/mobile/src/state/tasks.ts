@@ -3,7 +3,7 @@
 // each reconnect, and `tasks.items.changed` notifications keep it current in
 // between (including run status, which the daemon owns). Status, priority and
 // checklist changes show at once and roll back if the computer refuses them.
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
   TASK_ITEMS_CHANGED_NOTIFICATION,
   type KybernClient,
@@ -44,9 +44,12 @@ export interface TasksState {
   /** Why the list could not load: the model carries its fix and details; "" is no error. */
   error: ProblemModel | "";
   toast: TaskToast | null;
+  /** When the newest list read that answered was asked for (ms); 0 before one. */
+  readAt: number;
 }
 const initial: TasksState = {
   tasks: [],
+  readAt: 0,
   loaded: false,
   unsupported: false,
   error: "",
@@ -90,6 +93,36 @@ export function useTask(id: string | undefined) {
     [id],
   );
   return useSyncExternalStore(subscribe, get, get);
+}
+
+let reread: Promise<void> | null = null;
+/**
+ * Read the list once more after any read under way: a task filed on another machine reaches this list only on a
+ * read (live changes come from the computer the phone is at). Callers that ask together share one read.
+ */
+function readTasksAgain() {
+  reread ??= (loading ?? Promise.resolve())
+    .then(() => loadTasks())
+    .finally(() => {
+      reread = null;
+    });
+  return reread;
+}
+
+/**
+ * A task a link names is gone only when a list read asked for after the link was drawn still lacks it; until then
+ * the link reads as itself. A missing task asks for that read once.
+ */
+export function useTaskGone(id: string) {
+  const task = useTask(id);
+  const known = useTasksKnown();
+  const [since] = useState(() => Date.now());
+  const readAt = useSyncExternalStore(subscribe, () => state.readAt, () => state.readAt);
+  const missing = !task && known;
+  useEffect(() => {
+    if (missing) void readTasksAgain();
+  }, [missing]);
+  return missing && readAt >= since;
 }
 
 /** Whether the list has been read, so a missing task really is gone. */
@@ -162,6 +195,7 @@ export function loadTasks() {
   const target = networkTarget(client, machine);
   if (!active || !target) return Promise.resolve();
   if (loading) return loading;
+  const askedAt = Date.now();
   const request = target.client
     .call("tasks.items.list", listParams())
     .then((result) => {
@@ -169,7 +203,7 @@ export function loadTasks() {
       const fresh = result.tasks ?? [];
       recordList("tasks", fresh.map((task) => task.id), result.federation, target.machineId);
       server = keepAway("tasks", fresh, server, target.machineId);
-      publish({ loaded: true, unsupported: false, error: "" });
+      publish({ loaded: true, unsupported: false, error: "", readAt: askedAt });
       saveCopy();
     })
     .catch((e) => {

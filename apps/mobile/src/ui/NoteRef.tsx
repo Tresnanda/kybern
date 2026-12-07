@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 import { View } from "react-native";
-import { useNote, useNotesKnown } from "../state/notes";
+import { useNote, useNoteGone } from "../state/notes";
 import { Icon } from "./primitives";
 import { writtenRefLabel } from "./TaskRef";
 import { useTheme } from "./theme";
@@ -9,15 +9,15 @@ import { Text } from "./Text";
 /**
  * A `kybern://note/<id>` link in a message, drawn as a live reference: a note
  * icon and the note's title, which follows a rename and opens the note on tap.
- * Before the list arrives it shows the link's own label; a note that is gone
- * reads "Deleted note" and stops being a link.
+ * Before the list arrives it shows the link's own label; a note that is gone (`useNoteGone`: deleted, or still
+ * missing after a fresh read) reads "Deleted note" and stops being a link.
  */
 export function NoteRef({ id, label }: { id: string; label: string }) {
   const note = useNote(id);
-  const known = useNotesKnown();
+  const gone = useNoteGone(id);
   const { colors } = useTheme();
   const written = writtenRefLabel(label);
-  if ((!note || note.deleted_at) && known)
+  if (gone)
     return <Text style={{ color: colors.muted }}>Deleted note</Text>;
   const title = note?.title.trim() || written || (note ? "Untitled note" : "Note");
   return (

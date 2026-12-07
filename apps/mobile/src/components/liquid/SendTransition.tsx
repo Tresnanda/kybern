@@ -91,6 +91,11 @@ type PendingFlight = SendFlight & {
   handOff?: boolean;
   /** That thread's list is showing. */
   arrived?: boolean;
+  /**
+   * The thread's list has not placed the new row yet (`state/sendFollow.ts`: measured, keyboard down). The flight
+   * stays over the row until it has, so the row's last move happens under it, never after the bubble landed.
+   */
+  listHeld?: boolean;
 };
 type MotionContext = {
   flight: PendingFlight | null;
@@ -112,8 +117,12 @@ type MotionContext = {
   ) => void;
   land: (id: number, destination: Destination) => void;
   arrive: (threadId: string) => void;
+  /** The thread's list is still placing the send's row (true), or has placed it (false). */
+  hold: (id: number, held: boolean) => void;
   finish: (id: number) => void;
 };
+/** How far a flight travels while the thread's list is still placing its row. */
+const SEND_HOLD_CAP = 0.9;
 const Context = createContext<MotionContext>({
   flight: null,
   outgoing: null,
@@ -124,6 +133,7 @@ const Context = createContext<MotionContext>({
   start: () => {},
   land: () => {},
   arrive: () => {},
+  hold: () => {},
   finish: () => {},
 });
 export const useSendTransition = () => useContext(Context);
@@ -254,6 +264,9 @@ export function SendTransitionProvider({ children }: PropsWithChildren) {
       return current;
     });
   }, []);
+  const hold = useCallback((id: number, held: boolean) => {
+    setFlight((current) => (current?.id === id && !!current.listHeld !== held ? { ...current, listHeld: held } : current));
+  }, []);
   const arrive = useCallback((threadId: string) => {
     setFlight((current) =>
       current?.handOff && !current.arrived && current.receipt.threadId === threadId
@@ -301,9 +314,10 @@ export function SendTransitionProvider({ children }: PropsWithChildren) {
       start,
       land,
       arrive,
+      hold,
       finish,
     }),
-    [flight, outgoing, begin, confirm, cancel, received, start, land, arrive, finish],
+    [flight, outgoing, begin, confirm, cancel, received, start, land, arrive, hold, finish],
   );
   return (
     <Context.Provider value={context}>
@@ -362,15 +376,22 @@ function Flight({
   // A send from Home lands on Home's bubble first; it hands over only to the
   // thread's own bubble, once that thread's list shows it.
   const handingOver = useSharedValue(awaitingHandOff(flight));
+  const listHeld = useSharedValue(!!flight.listHeld);
+  // While the list is still placing the row, the flight hovers short of it (`SEND_HOLD_CAP`): a late move of the row
+  // is followed in the air, and the last stretch starts only once the row is where it stays.
+  const cap = useSharedValue(flight.listHeld ? SEND_HOLD_CAP : 1);
   const keyboard = useReanimatedKeyboardAnimation();
   const { colors } = useTheme();
   const destination = flight.destination;
   const keyboardAtSend = flight.keyboardAtSend ?? 0;
   const progress = useDerivedValue(() =>
-    sendProgress(
-      elapsed.get(),
-      keyboardAtSend,
-      flight.dismissKeyboard ? keyboard.height.get() : keyboardAtSend,
+    Math.min(
+      cap.get(),
+      sendProgress(
+        elapsed.get(),
+        keyboardAtSend,
+        flight.dismissKeyboard ? keyboard.height.get() : keyboardAtSend,
+      ),
     ),
   );
   const bubbleRef = destination?.bubbleRef;
@@ -381,6 +402,11 @@ function Flight({
   useEffect(() => {
     handingOver.set(waiting);
   }, [waiting, handingOver]);
+  useEffect(() => {
+    listHeld.set(!!flight.listHeld);
+    if (flight.listHeld) cap.set(SEND_HOLD_CAP);
+    else cap.set(withTiming(1, { duration: 180, easing: Easing.bezier(0.23, 1, 0.32, 1) }));
+  }, [flight.listHeld, listHeld, cap]);
   // One geometry read per frame, only while a send is in flight. All parts
   // share the bubble's displacement as the keyboard and list move underneath,
   // and the source's as the composer's dock moves (its bottom edge: the card is
@@ -417,7 +443,8 @@ function Flight({
       stableFrames.get() >= 2 &&
       retargetSettled(trackX.get()) &&
       retargetSettled(trackY.get()) &&
-      !handingOver.get()
+      !handingOver.get() &&
+      !listHeld.get()
     ) {
       completionQueued.set(true);
       scheduleOnRN(finish, flight.id);

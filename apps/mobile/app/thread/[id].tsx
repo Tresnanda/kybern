@@ -406,15 +406,18 @@ export default function ThreadScreen() {
   const [workingSlotKept, setWorkingSlotKept] = useState(false);
   const holding = !!outgoing && releasedSend !== outgoing.id;
   const sendHold = useRef<SendHold | null>(null);
+  const holdFlight = sendMotion.hold;
   const releaseSend = useCallback((id: number) => {
     if (sendHold.current?.id !== id) return;
     sendHold.current = null;
+    // The flight over the new row may land now: the row is where it stays.
+    holdFlight(id, false);
     setReleasedSend(id);
     setFollowing(true);
     userScrolled.current = false;
     setAway(false);
     requestAnimationFrame(() => list.current?.scrollToEnd({ animated: true }));
-  }, []);
+  }, [holdFlight]);
   const stepSend = useCallback(
     (event: Parameters<typeof stepSendHold>[1]) => {
       const hold = sendHold.current;
@@ -430,11 +433,14 @@ export default function ThreadScreen() {
     // Android's scroll view clamps its offset as the keyboard frees room, which is what settles
     // the list onto the bubble; iOS keeps the offset, so there the list follows the keyboard itself.
     sendHold.current = startSendHold(sendId, key, Platform.OS === "android" && KeyboardController.isVisible());
+    holdFlight(sendId, true);
     const hidden = KeyboardEvents.addListener("keyboardDidHide", () => stepSend({ type: "keyboard-hidden" }));
     const limit = setTimeout(() => releaseSend(sendId), SEND_HOLD_LIMIT_MS);
     return () => {
       hidden.remove();
       clearTimeout(limit);
+      // A list that goes away never keeps a flight in the air.
+      holdFlight(sendId, false);
     };
   }, [outgoing?.id]);
   const arriveSend = sendMotion.arrive;

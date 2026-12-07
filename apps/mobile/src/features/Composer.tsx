@@ -69,6 +69,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTextScale, useTheme, useType } from "../ui/theme";
 import type { ThreadState } from "../state/transcript";
 import Animated, {
+  Easing,
   FadeIn,
   FadeOut,
   LinearTransition,
@@ -79,6 +80,7 @@ import Animated, {
   useSharedValue,
   withSequence,
   withSpring,
+  withTiming,
 } from "react-native-reanimated";
 import {
   measureSendView,
@@ -208,11 +210,21 @@ export const Composer = memo(function Composer({
   // The send this composer launched, while its flight is in the air: the card
   // keeps the height it had (so the rows above don't drop onto the lifting
   // text) and shows no placeholder under it.
+  // Once the bubble it flies to exists, that height eases to the card's own over the flight's 280 ms, on the flight's
+  // curve: the rows above settle while the text rises (the flight follows them), never after it lands.
   const [launched, setLaunched] = useState<{ id: number; height: number } | null>(null);
   const flying = !!launched && sendTransition.flight?.id === launched.id;
+  const landing = flying && !!sendTransition.flight?.destination;
+  const reserved = useSharedValue(0);
   useEffect(() => {
     if (launched && sendTransition.flight?.id !== launched.id) setLaunched(null);
   }, [launched, sendTransition.flight?.id]);
+  useEffect(() => {
+    if (!flying) reserved.set(0);
+    else if (landing) reserved.set(withTiming(0, { duration: 280, easing: Easing.bezier(0.23, 1, 0.32, 1) }));
+    else reserved.set(launched!.height);
+  }, [flying, landing, launched, reserved]);
+  const reservedStyle = useAnimatedStyle(() => ({ minHeight: reserved.get() }));
   const modeButton = useRef<View>(null);
   const [modeOrigin, setModeOrigin] = useState<SendRect | null>(null);
   const [modeOpen, setModeOpen] = useState(false);
@@ -1123,10 +1135,10 @@ export const Composer = memo(function Composer({
           </View>
         )}
 
-        <View
+        <Animated.View
           ref={inputBounds}
           collapsable={false}
-          style={{ overflow: "hidden", minHeight: flying ? launched!.height : undefined }}
+          style={[{ overflow: "hidden" }, reservedStyle]}
         >
           <TextInput
             underlineColorAndroid="transparent"
@@ -1224,7 +1236,7 @@ export const Composer = memo(function Composer({
               {highlightedText}
             </Animated.View>
           )}
-        </View>
+        </Animated.View>
         <ComposerControls
           thread={thread}
           disabled={disabled}
