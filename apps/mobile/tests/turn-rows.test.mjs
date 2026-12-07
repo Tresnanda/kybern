@@ -380,3 +380,16 @@ test("a completed handoff shows the compaction notice without an empty response"
   assert.ok(!content(rows).some(block => block.kind === "assistant"));
   assert.ok(!rows.some(row => row.kind === "work"));
 });
+
+test("a running foreground command is one row, not also a running process", () => {
+  const command = { ...tool, id: "cmd", seq: 3, call: { id: "toolu_cmd", name: "Bash", input: { command: "gh pr merge 462" } }, output: null, complete: false };
+  const task = (complete, backgrounded = false) => ({
+    ...base, kind: "runtime_task", id: "task", seq: 4,
+    task: { id: "task", kind: "process", status: "running", title: "gh pr merge 462", thread_id: "thread", tool_call_id: "toolu_cmd", backgrounded },
+  });
+  const running = createTurnRows("thread")([user, command, task()], new Set());
+  assert.equal(running.find((row) => row.kind === "processes"), undefined);
+  // Once the command returned and its process keeps going, the process row stands for it.
+  const moved = createTurnRows("thread")([user, { ...command, complete: true, output: "moved to background" }, task(true, true)], new Set());
+  assert.deepEqual(moved.find((row) => row.kind === "processes").tasks.map((t) => t.id), ["task"]);
+});
