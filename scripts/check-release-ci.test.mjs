@@ -348,10 +348,13 @@ test('the dependency cache key ignores a version bump but not a dependency or pr
   const toml = (await import('node:fs')).readFileSync(new URL('../Cargo.toml', import.meta.url), 'utf8')
   const lock = (await import('node:fs')).readFileSync(new URL('../Cargo.lock', import.meta.url), 'utf8')
   const version = toml.match(/^version = "([^"]+)"/m)[1]
-  const bump = text => text.replaceAll(`version = "${version}"`, 'version = "99.0.0-dev.1"')
-  assert.notEqual(bump(lock), lock)
-  assert.equal(normalizeLock(bump(lock)), normalizeLock(lock))
-  assert.equal(normalizeManifest(bump(toml)), normalizeManifest(toml))
+  // Only Kybern's own packages move with a release; a dependency can share the version number (tungstenite 0.29.0).
+  const bumpLock = text => text.replaceAll(new RegExp(`(name = "kybern[^"]*"\\nversion = ")${version.replaceAll('.', '\\.')}"`, 'g'), '$199.0.0-dev.1"')
+  const bumpToml = text => text.replace(/^version = "[^"]+"/m, 'version = "99.0.0-dev.1"')
+  assert.notEqual(bumpLock(lock), lock)
+  assert.equal(normalizeLock(bumpLock(lock)), normalizeLock(lock))
+  assert.notEqual(bumpToml(toml), toml)
+  assert.equal(normalizeManifest(bumpToml(toml)), normalizeManifest(toml))
   assert.notEqual(normalizeLock(lock.replace(/(name = "serde"\nversion = ")[^"]+/, '$19.9.9')), normalizeLock(lock))
   assert.notEqual(normalizeManifest(toml.replace(/(\[profile\.dist\][^[]*codegen-units = )\d+/, '$11')), normalizeManifest(toml))
 })

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { classifyLink, markdownLinks, linkStateColor, opaqueColor, replyFavicon, type LinkMetadata } from '../../../../packages/kybern-client/src/linkIcons.ts'
 import { chatLink } from '../../../../packages/kybern-client/src/chatLinks.ts'
-import { threadClient } from '../state.ts'
+import { threadClientOrNull } from '../state.ts'
 import type { Theme } from '../theme.ts'
 import { T } from './glyphs.ts'
 import { N } from '../nav/glyphs.ts'
@@ -16,7 +16,8 @@ export function useLinkIcons(source: string, threadId: string | null, t: Theme) 
   useEffect(() => {
     let live = true
     const abort = new AbortController()
-    const client = threadClient(threadId)
+    // Icons are decoration: an away machine leaves the links plain (and never throws into the transcript).
+    const client = threadClientOrNull(threadId)
     if (!client) return
     void (async () => {
       // Sequential, bounded work per prose row. No timer or animation on settled text.

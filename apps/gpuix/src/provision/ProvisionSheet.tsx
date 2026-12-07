@@ -14,11 +14,12 @@ import { PickerChip } from '../kit/PickerChip.tsx'
 import { Radio } from '../kit/Radio.tsx'
 import { RADIUS, useControls } from '../kit/controls.ts'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
-import { glyphOfMachine, machineHub } from '../machines/index.ts'
+import { glyphOfMachine } from '../machines/index.ts'
 import { DialogBody, DialogFooter, DialogHeader, ErrorText, Field, Hint } from '../environments/kit.tsx'
 import { Label, useTheme } from '../ui.tsx'
-import { EnvFileList, FolderField, ProgressBar, useProvisionPlan } from './parts.tsx'
-import { fixtureClient, provisionContextOf } from './targets.ts'
+import { EnvFileList, FolderField, ProgressBar, targetClient, useProvisionPlan } from './parts.tsx'
+import { useMachineLive } from '../machines/away.ts'
+import { provisionContextOf } from './targets.ts'
 
 /** `inline` draws the sheet in the window instead of a popup layer (native fixtures, whose captures leave popups out). */
 export function ProvisionSheet({ projectId, machineId, close, inline = false }: { projectId: string; machineId?: string; close: () => void; inline?: boolean }) {
@@ -33,7 +34,9 @@ export function ProvisionSheet({ projectId, machineId, close, inline = false }: 
   const choosable = context?.targets.filter((target) => !target.has) ?? []
   const [targetId, setTargetId] = useState<string | null>(null)
   const target = choosable.find((item) => item.machineId === targetId) ?? choosable[0] ?? null
-  const sourceClient = useMemo(() => (source ? fixtureClient() ?? machineHub().clientFor(source.machineId) : null), [source?.machineId])
+  // Read in render: `null` while the source machine is away (no throw into the sheet), its client again once it is back.
+  const sourceLive = useMachineLive(source?.machineId)
+  const sourceClient = useMemo(() => targetClient(source?.machineId), [source?.machineId, sourceLive])
   const [path, setPath] = useState<string | null>(null)
   const [env, setEnv] = useState<string[] | null>(null)
   const { plan, check, checking, error: planError } = useProvisionPlan(sourceClient, source?.projectId ?? projectId, target?.machineId ?? null, path)

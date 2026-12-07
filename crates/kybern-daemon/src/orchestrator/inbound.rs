@@ -677,6 +677,7 @@ impl Orchestrator {
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            latest_reply_preview: None,
             subagent: None,
             delegation: None,
             members: Vec::new(),

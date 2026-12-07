@@ -24,7 +24,7 @@ import { Icon } from '../icons.tsx'
 import { N } from '../nav/glyphs.ts'
 import { Menu, MenuItem, MenuLabel, MenuSeparator, MenuSub } from '../nav/overlay.tsx'
 import { activeEnvironment } from '../shell/environment.ts'
-import { projectClient, usePaneId } from '../state.ts'
+import { projectClientOrNull, usePaneId, useProjectLive } from '../state.ts'
 import { FONT_MONO } from '../theme.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { G } from './glyphs.ts'
@@ -51,14 +51,16 @@ export function useGroupChoice(projectId: string, machineId?: string) {
 export function useGroupStatus(projectId: string, still: boolean, machineId?: string) {
   const local = useMemberStatus(machineId ? null : projectId)
   const [remote, setRemote] = useState<ProjectsMembersStatusResult | null>(null)
+  const reachable = useProjectLive(machineId ? projectId : null, machineId)
   useEffect(() => {
     setRemote(null)
     if (still) return
     if (!machineId) { void loadMemberStatus(projectId); return }
     let live = true
-    try { void projectClient(projectId, machineId)?.call('projects.members.status', { project_id: projectId }).then((next) => { if (live) setRemote(next) }, () => {}) } catch { /* Offline: member names remain available. */ }
+    // Offline: member names remain available, and the status is read again when the machine is back.
+    void projectClientOrNull(projectId, machineId)?.call('projects.members.status', { project_id: projectId }).then((next) => { if (live) setRemote(next) }, () => {})
     return () => { live = false }
-  }, [projectId, still, machineId])
+  }, [projectId, still, machineId, reachable])
   return machineId ? remote : local
 }
 
@@ -127,13 +129,14 @@ export function GroupBranchChip({ project, useWorktree, still = false, machineId
 function BranchList({ project, repo, selected, onPick, machineId }: { project: Project; machineId?: string; repo: string; selected: string | null; onPick: (name: string) => void }) {
   const t = useTheme()
   const [branches, setBranches] = useState<GitBranchesResult | null>(null)
+  const live = useProjectLive(project.id, machineId)
   useEffect(() => {
-    const client = projectClient(project.id, machineId)
+    const client = projectClientOrNull(project.id, machineId)
     if (!client) return
     let live = true
     client.call('git.branches', { project_id: project.id, repo }).then((result) => { if (live) setBranches(result) }, () => { if (live) setBranches({ current: null, branches: [] }) })
     return () => { live = false }
-  }, [project.id, repo, machineId])
+  }, [project.id, repo, machineId, live])
   if (!branches) return <div style={{ display: 'flex', paddingLeft: 8, paddingRight: 8, paddingTop: 4, paddingBottom: 4 }}><Label color={t.textSecondary} size={13}>Loading branches…</Label></div>
   if (!branches.branches.length) return <div style={{ display: 'flex', paddingLeft: 8, paddingRight: 8, paddingTop: 4, paddingBottom: 4 }}><Label color={t.textSecondary} size={13}>No branches yet. Make a first commit.</Label></div>
   return (

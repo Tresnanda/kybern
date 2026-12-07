@@ -425,7 +425,11 @@ export interface Thread {
   older_at?: string | null;
   /** The person chose "Never move to Older" for this thread. */
   keep_out_of_older?: boolean;
-  /** The latest completed assistant answer as plain text (markdown stripped, about 240 characters at most), for list rows. Older daemons omit it. */
+  /**
+   * Plain text of the latest completed main-agent reply, Markdown stripped and cut to about 240 characters with
+   * "…". Filled on `threads.list`, `threads.get` and peer list snapshots, never on a thread inside an event: keep
+   * the listed value when a row arrives without it.
+   */
   latest_reply_preview?: string | null;
 }
 

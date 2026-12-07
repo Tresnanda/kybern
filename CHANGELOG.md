@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.29.0
+
+<!-- kybern-release-title: Faster on slow connections, and replies in thread lists -->
+<!-- kybern-release-summary: Kybern compresses what it sends to the app and phone, thread lists show the start of each latest reply, and a thread on an offline computer no longer breaks the window. -->
+
+- **Faster on slow connections.** The daemon now compresses its traffic to the desktop and phone apps, so long threads load faster over Tailscale and mobile data.
+- **Thread lists show the latest reply.** Each thread row can show the start of the agent's latest reply, so you can see where a thread got to without opening it.
+- **A thread on an offline computer no longer shows "Something went wrong".** When the computer a thread runs on goes away, the composer, terminal, dock and other panels wait quietly and come back by themselves when it reconnects.
+
 ## 0.28.6
 
 <!-- kybern-release-title: Chats that switch machines keep their account and images -->
