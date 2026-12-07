@@ -318,11 +318,17 @@ function imageSource(image: MarkdownImage, threadId?: string) {
  * images at their final shape instead of jumping from the placeholder height.
  */
 const imageAspects = new Map<string, number>();
-/** Taller images than this stop growing and show with side margins instead. */
+/** Taller images than this stop growing: they keep their shape at the column's leading edge, narrower than the column. */
 const TALLEST_ASPECT = 0.6;
 
 /** Seconds since a picture started loading; shown once it has taken this long, so a slow link is told apart from a stuck one. */
 const SLOW_LOAD_SECONDS = 3;
+
+/** The column's width for wide images; a tall one is as tall as a 0.6 image would be and keeps its own shape. */
+function pictureSize(aspect: number, column: number) {
+  const height = Math.min(column / aspect, column / TALLEST_ASPECT);
+  return { width: Math.round(height * aspect), height: Math.round(height) };
+}
 
 function MarkdownPicture({ image }: { image: MarkdownImage }) {
   const { colors } = useTheme();
@@ -336,6 +342,7 @@ function MarkdownPicture({ image }: { image: MarkdownImage }) {
   const [waited, setWaited] = useState(0);
   const [aspect, setAspect] = useState(() => (source?.uri ? imageAspects.get(source.uri) : undefined));
   const [open, setOpen] = useState(false);
+  const [column, setColumn] = useState(0);
   const label = imagePlaceholderText(image);
   const loading = !!source && !failure && !loaded;
   useEffect(() => {
@@ -380,8 +387,13 @@ function MarkdownPicture({ image }: { image: MarkdownImage }) {
       </Tap>
     );
   return (
-    <View style={{ gap: 6 }}>
-      <Tap label={`${label}. Open full screen`} onPress={() => setOpen(true)} feedback="none">
+    <View style={{ gap: 6 }} onLayout={(e) => setColumn(e.nativeEvent.layout.width)}>
+      <Tap
+        label={`${label}. Open full screen`}
+        onPress={() => setOpen(true)}
+        feedback="none"
+        style={aspect && column ? { alignSelf: "flex-start" } : undefined}
+      >
         <AuthedImage
           key={attempt}
           source={source}
@@ -395,14 +407,16 @@ function MarkdownPicture({ image }: { image: MarkdownImage }) {
           onLoad={({ nativeEvent: { source: loadedSource } }) => {
             setLoaded(true);
             if (!source?.uri || !loadedSource?.width || !loadedSource?.height) return;
-            const next = Math.max(TALLEST_ASPECT, loadedSource.width / loadedSource.height);
+            const next = loadedSource.width / loadedSource.height;
             imageAspects.set(source.uri, next);
             setAspect(next);
           }}
           // Until the size is known the frame is a fixed-height placeholder; then it takes the image's shape.
           style={[
-            { width: "100%", borderRadius: 14 },
-            aspect ? { aspectRatio: aspect } : { height: 240, backgroundColor: colors.card },
+            { borderRadius: 14 },
+            aspect && column
+              ? pictureSize(aspect, column)
+              : { width: "100%", height: 240, backgroundColor: colors.card },
           ]}
           resizeMode="contain"
         />
