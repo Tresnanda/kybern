@@ -1,6 +1,6 @@
 // A space's tile, as the desktop rail draws it: the logo the user chose (an
 // uploaded image, a curated glyph) on the space's colour, else its initials
-// (or a sparkle when the name has none). An image shows the swatch while it loads, and the initials when it can't load.
+// (or a stack of layers when the name has none). An image shows the swatch while it loads, and the initials when it can't load.
 // The image comes from the machine the spaces were read from: the computer the phone is at, or a member while it is away.
 import { spaceInitials } from "../../../../packages/kybern-client/src/spaces";
 import type { Space, SpaceColor } from "../state/protocol";
@@ -42,7 +42,6 @@ const SPACE_GLYPHS: Record<string, IconName> = {
   leaf: "leaf",
   coffee: "cup.and.saucer",
   heart: "heart",
-  star: "star",
   flash: "bolt",
   shield: "shield",
   wallet: "creditcard",
@@ -115,7 +114,7 @@ export function SpaceTile({
           {initials}
         </T>
       ) : (
-        <Icon name="sparkle" size={size * 0.6} color={swatch.fg} />
+        <Icon name="square.stack.3d.up" size={size * 0.6} color={swatch.fg} />
       )}
     </View>
   );

@@ -1,10 +1,10 @@
-// Lists: one row anatomy for every list in the app (design-system.md §Lists).
+// Lists: one row anatomy for every list in the app, in the September look:
+// flat rows straight on the page, no cards and no hairlines.
 //
-// ┌ InsetGroup (surface, radius md) ─────────────────────────────────────────┐
-// │ 16 [lead 28] 12 [Title 17 ink ……………] 8 [meta 15 muted] [›|✓|value ⌄] 16 │ ≥ 44
-// │                 [Subtitle 15 secondary, 1–2 lines]                         │
-// │                 └ hairline starts at the title edge (56, or 16) ──────────│
-// └───────────────────────────────────────────────────────────────────────────┘
+//   [icon 21 secondary] 14 [Title 15 label ……………] [meta caption] [›|✓|value]
+//                          [Detail 13 caption secondary, 1–2 lines]
+//   15 pt above and below. Inside an InsetGroup the page's 24 pt padding is the
+//   row's edge; in a plain list the row pads 20 on each side.
 import ReanimatedSwipeable, {
   type SwipeableMethods,
 } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -14,7 +14,6 @@ import {
   isValidElement,
   useContext,
   useRef,
-  useState,
   type PropsWithChildren,
   type ReactNode,
 } from "react";
@@ -30,13 +29,14 @@ import { scheduleOnRN } from "react-native-worklets";
 import { COMMIT, CSS_EASE_OUT, DURATION } from "../components/liquid/motion";
 import { ContextMenu, MenuButton } from "./ActionMenu";
 import { haptics } from "./haptics";
+import { usePageSettled } from "../navigation/PageSettled";
 import type { MenuItem } from "./menuModel";
 import { Icon, T, Tap, type IconName } from "./primitives";
 import { MONO, radius, space, useTheme } from "./theme";
 
 const LEAD = 28;
 /** A command as a row title: body size in MONO, a step smaller so it lines up optically. */
-const MONO_TITLE = { fontFamily: MONO, fontSize: 15, letterSpacing: 0 } as const;
+const MONO_TITLE = { fontFamily: MONO, fontSize: 14, letterSpacing: 0 } as const;
 /** A disclosure chevron: 0° closed, 90° open, turning in 180 ms. */
 const chevronTurn = (open?: boolean) => ({
   transform: [{ rotate: open ? "90deg" : "0deg" }],
@@ -61,21 +61,15 @@ export function ListSurface({ color, lift, children }: PropsWithChildren<{ color
   return <RowSurface.Provider value={lift ? `${color}|${lift}` : color}>{children}</RowSurface.Provider>;
 }
 
-/** A rounded group of rows on a `surface`, separated from its neighbours by surface, not margin. */
+/** A block of flat rows. Draws nothing itself; the page padding is the row edge. */
 export function InsetGroup({
   children,
   style,
 }: PropsWithChildren<{ style?: StyleProp<ViewStyle> }>) {
-  const { colors } = useTheme();
   const rows = Children.toArray(children).filter(isValidElement);
   return (
     <View
       style={[
-        {
-          backgroundColor: colors.surface,
-          borderRadius: radius.md,
-          overflow: "hidden",
-        },
         style,
       ]}
     >
@@ -91,23 +85,14 @@ export function InsetGroup({
   );
 }
 
-/** Separator for plain lists (`ItemSeparatorComponent`). Inset to the title edge. */
-export function ListSeparator({ leading = false }: { leading?: boolean }) {
-  const { colors } = useTheme();
-  return (
-    <View
-      style={{
-        height: StyleSheet.hairlineWidth,
-        marginStart: rowInset(leading),
-        backgroundColor: colors.line,
-      }}
-    />
-  );
+/** Separator slot for plain lists (`ItemSeparatorComponent`): rows are not ruled, so it draws nothing. */
+export function ListSeparator(_: { leading?: boolean }) {
+  return null;
 }
 
 /**
- * Sentence-case label over a group: optional count and one trailing text
- * action ("New", "See all"). Collapsible headers put a rotating chevron after
+ * A group's heading: bold 17 pt ink (`sectionHeader`), an optional muted
+ * tabular count, and one trailing text action ("New", "See all"). Collapsible headers put a rotating chevron after
  * the label and make the whole header the target.
  */
 export function SectionHeader({
@@ -121,7 +106,7 @@ export function SectionHeader({
   first = false,
 }: {
   title: string;
-  /** A 16 pt glyph before the label (a task status). */
+  /** A 15–16 pt glyph before the label (a shelf's icon, a task status). */
   leading?: ReactNode;
   count?: number;
   action?: { title: string; onPress: () => void; label?: string };
@@ -136,11 +121,11 @@ export function SectionHeader({
   const label = (
     <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6, flexShrink: 1 }}>
       {leading ? <View style={{ alignSelf: "center", marginEnd: 2 }}>{leading}</View> : null}
-      <T variant="sectionHeader" tone="secondary" accessibilityRole="header" numberOfLines={1}>
+      <T variant="sectionHeader" accessibilityRole="header" numberOfLines={1} style={{ flexShrink: 1 }}>
         {title}
       </T>
       {count != null ? (
-        <T variant="footnote" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
+        <T variant="count" tone="muted">
           {count}
         </T>
       ) : null}
@@ -155,12 +140,12 @@ export function SectionHeader({
     <View
       style={{
         flexDirection: "row",
-        alignItems: "flex-end",
+        alignItems: "center",
         justifyContent: "space-between",
         gap: space.md,
-        paddingTop: first ? space.sm : 28,
-        paddingBottom: space.sm,
-        paddingHorizontal: inset ? space.lg : 0,
+        // Twice the gap to the rows it heads, so the header reads as theirs.
+        paddingTop: first ? 0 : 24,
+        paddingBottom: space.xs,
       }}
     >
       {onToggle ? (
@@ -169,6 +154,8 @@ export function SectionHeader({
           expanded={open}
           feedback="none"
           onPress={onToggle}
+          // The header text is short; the target still reaches 44 pt.
+          hitSlop={{ top: 14, bottom: 14, right: 24 }}
           style={{ flexDirection: "row", alignItems: "flex-end", minHeight: 0, flexShrink: 1 }}
         >
           {label}
@@ -184,7 +171,7 @@ export function SectionHeader({
           hitSlop={12}
           style={{ minHeight: 0, minWidth: 0, flexDirection: "row" }}
         >
-          <T variant="subhead" tone="accent">
+          <T variant="label" tone="secondary">
             {action.title}
           </T>
         </Tap>
@@ -194,12 +181,12 @@ export function SectionHeader({
 }
 
 /** Explanation under a group ("Deleted notes are removed after 30 days."). */
-export function SectionFooter({ children, inset = false }: { children: string; inset?: boolean }) {
+export function SectionFooter({ children }: { children: string; inset?: boolean }) {
   return (
     <T
-      variant="footnote"
+      variant="caption"
       tone="muted"
-      style={{ paddingTop: space.sm, paddingHorizontal: inset ? space.lg : 0 }}
+      style={{ paddingTop: space.sm }}
     >
       {children}
     </T>
@@ -229,7 +216,8 @@ function SwipeActions({
   actions: readonly SwipeAction[];
   side: "leading" | "trailing";
   translation: SharedValue<number>;
-  width: number;
+  /** The row's width, written on layout without a render. */
+  width: SharedValue<number>;
   armed: SharedValue<boolean>;
   close: () => void;
 }) {
@@ -237,9 +225,9 @@ function SwipeActions({
   const fill = (tone: SwipeAction["tone"]) =>
     tone === "neutral" ? "#8E8E93" : colors[tone];
   const outer = side === "trailing" ? actions[actions.length - 1] : actions[0];
-  const full = outer?.full && width > 0;
+  const fullAction = !!outer?.full;
   useAnimatedReaction(
-    () => full && Math.abs(translation.get()) > width * 0.6,
+    () => fullAction && width.get() > 0 && Math.abs(translation.get()) > width.get() * 0.6,
     (now, before) => {
       if (now === before) return;
       armed.set(!!now);
@@ -250,22 +238,25 @@ function SwipeActions({
   // overswipe reads as one surface (Mail). Crossing the threshold lifts its icon.
   const lift = useAnimatedStyle(() => ({
     transform: [
-      { scale: withTiming(full && armed.get() ? 1.15 : 1, { duration: DURATION.press }) },
+      { scale: withTiming(fullAction && width.get() > 0 && armed.get() ? 1.15 : 1, { duration: DURATION.press }) },
     ],
   }));
+  const fillWidth = useAnimatedStyle(() => ({ width: Math.max(width.get(), ACTION_WIDTH * actions.length) }));
   return (
     <View style={{ flexDirection: "row", alignSelf: "stretch" }}>
       {outer && (
-        <View
+        <Animated.View
           pointerEvents="none"
-          style={{
-            position: "absolute",
-            top: 0,
-            bottom: 0,
-            width: Math.max(width, ACTION_WIDTH * actions.length),
-            ...(side === "trailing" ? { end: 0 } : { start: 0 }),
-            backgroundColor: fill(outer.tone),
-          }}
+          style={[
+            {
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              ...(side === "trailing" ? { end: 0 } : { start: 0 }),
+              backgroundColor: fill(outer.tone),
+            },
+            fillWidth,
+          ]}
         />
       )}
       {actions.map((action) => (
@@ -301,6 +292,12 @@ function SwipeActions({
  * Swipe actions on a row (gesture-handler's ReanimatedSwipeable). Release
  * velocity carries into the settle spring; Reduce Motion still reveals the
  * actions but without the rubber band.
+ *
+ * While an Android push slides the page in, the row is drawn without them:
+ * the swipeable is about two thirds of a row's mount cost, and rows mounted
+ * under a moving page delayed its first frame. They attach when the page
+ * lands (`usePageSettled`); the rows drawn during the slide mount once more
+ * then, after the motion, which is cheaper than holding the slide back.
  */
 export function Swipeable({
   leading,
@@ -312,8 +309,28 @@ export function Swipeable({
   trailing?: readonly SwipeAction[];
   background: string;
 }>) {
+  const settled = usePageSettled();
+  if (!settled) return <View>{children}</View>;
+  return (
+    <SwipeableRow leading={leading} trailing={trailing} background={background}>
+      {children}
+    </SwipeableRow>
+  );
+}
+
+function SwipeableRow({
+  leading,
+  trailing,
+  children,
+  background,
+}: PropsWithChildren<{
+  leading?: readonly SwipeAction[];
+  trailing?: readonly SwipeAction[];
+  background: string;
+}>) {
   const ref = useRef<SwipeableMethods>(null);
-  const [width, setWidth] = useState(0);
+  // A shared value, not state: as state, every row rendered a second time on mount, for its own width.
+  const width = useSharedValue(0);
   const armed = useSharedValue(false);
   const close = () => ref.current?.close();
   const commit = (side: "leading" | "trailing") => {
@@ -327,7 +344,7 @@ export function Swipeable({
     action.onPress();
   };
   return (
-    <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+    <View onLayout={(e) => width.set(e.nativeEvent.layout.width)}>
       <ReanimatedSwipeable
         ref={ref}
         friction={1}
@@ -447,19 +464,18 @@ export function ListRow(props: ListRowProps) {
   const position = useContext(RowPosition);
   const [surface, lift] = (useContext(RowSurface) ?? "").split("|");
   const background = selected
-    ? colors.accentSoft
+    ? colors.raised
     : position.inGroup
-      ? colors.surface
+      ? "transparent"
       : surface || colors.background;
   const hasLeading = leading != null && leading !== false;
-  const showSeparator = position.inGroup ? !position.last : !!separator;
+  void separator;
   const lead = hasLeading ? (
-    <View style={{ width: LEAD, alignItems: "center", justifyContent: "center", alignSelf: subtitle ? "flex-start" : "center", paddingTop: subtitle ? 1 : 0 }}>
+    <View style={{ minWidth: 21, alignItems: "center", justifyContent: "center" }}>
       {typeof leading === "string" ? (
         <Icon
           name={leading as IconName}
-          size={20}
-          color={destructive ? colors.negative : selected ? colors.accent : colors.secondary}
+          color={destructive ? colors.negative : selected ? colors.ink : colors.secondary}
         />
       ) : (
         leading
@@ -468,7 +484,7 @@ export function ListRow(props: ListRowProps) {
   ) : null;
   const valueText = value ? (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 1, maxWidth: "55%" }}>
-      <T variant="body" tone="secondary" numberOfLines={1}>
+      <T variant="label" tone="secondary" numberOfLines={1}>
         {value}
       </T>
       {valueMenu ? (
@@ -479,41 +495,41 @@ export function ListRow(props: ListRowProps) {
   const end =
     trailing ??
     (checked ? (
-      <Icon name="checkmark" size={17} color={colors.accent} />
+      <Icon name="checkmark" size={17} color={colors.ink} />
     ) : chevron ? (
-      <Icon name="chevron.right" size={12} color={colors.muted} />
+      <Icon name="chevron.right" size={13} color={colors.muted} />
     ) : null);
   const body = (
     <View
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: space.md,
+        gap: 14,
         minHeight: 44,
-        paddingVertical: subtitle ? 10 : 11,
-        paddingHorizontal: space.lg,
+        paddingVertical: 15,
+        paddingHorizontal: position.inGroup ? (selected ? 12 : 0) : space.lg,
         ...(dimmed ? { opacity: 0.55 } : null),
       }}
     >
       {lead}
-      <View style={{ flex: 1, gap: 2 }}>
+      <View style={{ flex: 1, gap: 3 }}>
         <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.sm }}>
           <T
-            variant="body"
-            tone={destructive ? "negative" : selected ? "accent" : "ink"}
+            variant="label"
+            tone={destructive ? "negative" : "ink"}
             numberOfLines={titleLines}
-            style={[{ flex: 1 }, selected ? { fontWeight: "600" } : null, mono ? MONO_TITLE : null]}
+            style={[{ flex: 1 }, mono ? MONO_TITLE : null]}
           >
             {title}
           </T>
           {meta ? (
-            <T variant="subhead" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
+            <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
               {meta}
             </T>
           ) : null}
         </View>
         {subtitle ? (
-          <T variant="subhead" tone="secondary" numberOfLines={subtitleLines} ellipsizeMode={subtitleEllipsize}>
+          <T variant="caption" tone="secondary" numberOfLines={subtitleLines} ellipsizeMode={subtitleEllipsize}>
             {subtitle}
           </T>
         ) : null}
@@ -522,19 +538,7 @@ export function ListRow(props: ListRowProps) {
       {end}
     </View>
   );
-  const hairline = showSeparator ? (
-    <View
-      pointerEvents="none"
-      style={{
-        position: "absolute",
-        bottom: 0,
-        end: 0,
-        start: rowInset(hasLeading),
-        height: StyleSheet.hairlineWidth,
-        backgroundColor: colors.line,
-      }}
-    />
-  ) : null;
+  const hairline = null;
   const a11y = label ?? [title, subtitle, value, meta, checked ? "selected" : ""].filter(Boolean).join(", ");
   let row: ReactNode;
   if (valueMenu) {
@@ -551,10 +555,9 @@ export function ListRow(props: ListRowProps) {
             label={a11y}
             selected={checked || selected}
             disabled={disabled}
-            feedback="highlight"
             onPress={onPress}
             onLongPress={onLongPress}
-            style={{ backgroundColor: background }}
+            style={{ backgroundColor: background, borderRadius: selected ? 12 : 0 }}
           >
             {body}
           </Tap>
@@ -567,9 +570,8 @@ export function ListRow(props: ListRowProps) {
         label={a11y}
         selected={checked || selected}
         disabled={disabled}
-        feedback="highlight"
         onPress={onPress}
-        style={{ backgroundColor: background }}
+        style={{ backgroundColor: background, borderRadius: selected ? 12 : 0 }}
       >
         {body}
       </Tap>
@@ -624,11 +626,11 @@ export function DisclosureRow({
         paddingEnd: space.lg,
       }}
     >
-      <T variant="subhead" tone="secondary">
+      <T variant="caption" tone="secondary">
         {title}
       </T>
       {count != null ? (
-        <T variant="subhead" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
+        <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
           {count}
         </T>
       ) : null}

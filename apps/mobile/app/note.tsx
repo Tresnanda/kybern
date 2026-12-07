@@ -1,17 +1,18 @@
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
-import { ScrollView, View, useWindowDimensions } from "react-native";
+import { View } from "react-native";
+import Animated from "react-native-reanimated";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { editedLabel, NoteView } from "../src/features/NoteView";
+import { NoteView } from "../src/features/NoteView";
+import { ChromeInset, PageChrome, useChromeScroll } from "../src/ui/glass/PageChrome";
 import { noteMenuItems } from "../src/features/noteActions";
-import { HeaderActions } from "../src/ui/ActionMenu";
 import { noteMarkdown } from "../src/state/notesModel";
 import type { NoteTarget } from "../src/state/noteSession";
 import { useNoteSession } from "../src/state/useNoteSession";
-import { activeEnvironment, useApp } from "../src/state/runtime";
-import { Button, T } from "../src/ui/primitives";
-import { CONTENT_MAX_WIDTH, gutter, space, useTheme } from "../src/ui/theme";
+import { activeEnvironment } from "../src/state/runtime";
+import { Icon, styles, T, Tap } from "../src/ui/primitives";
+import { useTheme } from "../src/ui/theme";
 import { useLists } from "../src/state/useLists";
 
 export default function NoteScreen() {
@@ -20,12 +21,10 @@ export default function NoteScreen() {
     new?: string;
     projectId?: string;
   }>();
-  const app = useApp();
   // Every machine's projects: the computer the phone is at may be away (#245).
   const lists = useLists(null);
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
   const target = useMemo<NoteTarget>(
     () => (id ? { kind: "id", id } : { kind: "new", projectId: projectId || null }),
     [id, projectId],
@@ -38,44 +37,44 @@ export default function NoteScreen() {
   const projectName = (note?.project_id ?? projectId)
     ? lists.projects.find((p) => p.id === (note?.project_id ?? projectId))?.name
     : undefined;
-  const place =
+  const where =
     note?.scope === "thread"
       ? `Thread note${projectName ? ` · ${projectName}` : ""}`
       : (note?.scope === "project" || (!note && projectId)) && projectName
         ? projectName
-        : `Global · on ${activeEnvironment()?.name ?? "your computer"}`;
-  // One location line above the title: "kybern · Edited 11d ago".
-  const where = [place, editing ? "" : editedLabel(note?.updated_at)].filter(Boolean).join(" · ");
+        : `Global note · on ${activeEnvironment()?.name ?? "your computer"}`;
   function setMode(next: boolean) {
     if (!next) void s.session.flush();
     setEditing(next);
   }
   const meta = (
-    <View style={{ gap: space.md, marginBottom: space.md, alignItems: "flex-start" }}>
-      <T variant="footnote" tone="secondary">
+    <View style={{ gap: 4, marginBottom: 12 }}>
+      <T variant="caption" tone="muted">
         {where}
       </T>
-      {thread && note?.thread_id && !editing && (
-        <Button
-          size="medium"
-          icon="text.bubble"
+      {thread && note?.thread_id && (
+        <Tap
+          label="Open thread"
           onPress={() =>
             router.push({
               pathname: "/thread/[id]",
               params: { id: note.thread_id! },
             })
           }
+          style={[styles.line, { gap: 8 }]}
         >
-          Open thread
-        </Button>
+          <Icon name="text.bubble" size={16} color={colors.accent} />
+          <T variant="label" tone="accent">
+            Open thread
+          </T>
+        </Tap>
       )}
     </View>
   );
   const content = {
-    paddingHorizontal: gutter(width),
-    paddingTop: space.sm,
+    paddingHorizontal: 24,
     width: "100%" as const,
-    maxWidth: CONTENT_MAX_WIDTH,
+    maxWidth: 760,
     alignSelf: "center" as const,
   };
   return (
@@ -83,55 +82,60 @@ export default function NoteScreen() {
       behavior="padding"
       style={{ flex: 1, backgroundColor: colors.background }}
     >
-      <Stack.Screen options={{ title: "" }} />
-      <HeaderActions
-        buttons={[
+      <PageChrome
+        title={s.title.trim() || "Note"}
+        titleAfter={48}
+        actions={[
           {
-            title: editing ? "Done" : "Edit",
+            text: editing ? "Done" : "Edit",
+            label: editing ? "Done editing" : "Edit note",
             prominent: editing,
             disabled: !s.loaded || s.deleted,
             onPress: () => setMode(!editing),
           },
+          note && {
+            label: "Note options",
+            menu: noteMenuItems(
+              { ...note, title: s.title || note.title, deleted_at: note.deleted_at },
+              {
+                markdown: () => noteMarkdown(s.title, s.body),
+                afterDelete: () => router.back(),
+              },
+            ),
+          },
         ]}
-        menu={
-          note
-            ? {
-                label: "Note options",
-                items: noteMenuItems(
-                  { ...note, title: s.title || note.title, deleted_at: note.deleted_at },
-                  {
-                    markdown: () => noteMarkdown(s.title, s.body),
-                    afterDelete: () => router.back(),
-                  },
-                ),
-              }
-            : undefined
-        }
-      />
+      >
       {editing && !s.deleted ? (
-        <View
+        <ChromeInset
           style={{
-            flex: 1,
             ...content,
-            paddingBottom: Math.max(insets.bottom, space.lg),
+            paddingBottom: Math.max(insets.bottom, 16),
           }}
         >
           {meta}
           <NoteView s={s} editing showTitle fill autoFocusBody={fresh === "1"} />
-        </View>
+        </ChromeInset>
       ) : (
-        <ScrollView
-          contentInsetAdjustmentBehavior="automatic"
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{
-            ...content,
-            paddingBottom: insets.bottom + space["2xl"],
-          }}
-        >
+        <NoteScroll contentStyle={{ ...content, paddingBottom: insets.bottom + 40 }}>
           {meta}
           <NoteView s={s} editing={false} showTitle />
-        </ScrollView>
+        </NoteScroll>
       )}
+      </PageChrome>
     </KeyboardAvoidingView>
+  );
+}
+
+/** The read view scrolls under the chrome; its own title fades into the header. */
+function NoteScroll({ contentStyle, children }: { contentStyle: object; children: React.ReactNode }) {
+  const chrome = useChromeScroll();
+  return (
+    <Animated.ScrollView
+      {...chrome.scrollProps}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={[contentStyle, { paddingTop: chrome.contentTop - 8 }]}
+    >
+      {children}
+    </Animated.ScrollView>
   );
 }

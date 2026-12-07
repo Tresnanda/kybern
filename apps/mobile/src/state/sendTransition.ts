@@ -12,6 +12,25 @@ export type SendFlight = {
 };
 
 export const DRAFT_SEND_THREAD = "pending-new-thread";
+
+/** A flight whose destination never settles (queued, unmounted, offscreen) gives the row back after this. */
+export const SEND_FLIGHT_LIMIT_MS = 1600;
+/** A send from Home also waits for the new thread to be created and its page to show. */
+export const SEND_HAND_OFF_LIMIT_MS = 3000;
+
+/**
+ * A send from Home flies onto Home's stand-in bubble while the thread is
+ * created, and Home opens the thread under the flight. The overlay stays until
+ * the thread's own bubble has taken over and its list is showing, so the
+ * message never blinks out between the two pages and exactly one bubble shows.
+ */
+export function awaitingHandOff(flight: {
+  handOff?: boolean;
+  arrived?: boolean;
+  destination?: { provisional?: boolean };
+}): boolean {
+  return !!flight.handOff && (!flight.arrived || !flight.destination || !!flight.destination.provisional);
+}
 export type OutgoingSend = {
   id: number;
   key: string;
@@ -36,19 +55,27 @@ export function outgoingBlock(send: OutgoingSend) {
   };
 }
 
+/**
+ * One sent part and the daemon's copy of it. The daemon resolves an uploaded
+ * image in place before it stores the message: as inline `image` data, or a
+ * large one out of line as a `media` part (#298). Anything else must be equal.
+ */
+export function sameSentPart(sent: UserMessage["parts"][number], received: UserMessage["parts"][number]): boolean {
+  if (sent.type === "attachment" && sent.media_type.startsWith("image/")) {
+    if (received.type === "image") return sent.media_type === received.media_type;
+    if (received.type === "media") return received.media.mime === sent.media_type;
+  }
+  return JSON.stringify(sent) === JSON.stringify(received);
+}
+
 function samePendingMessage(sent: UserMessage, received: UserMessage) {
+  // The daemon's copy can arrive before the receipt. An image sent as an
+  // attachment comes back as `media`; missing that showed two bubbles (the
+  // daemon's grey, still-loading tile above the flying one) until the receipt
+  // removed one and the list jumped.
   return (
     sent.parts.length === received.parts.length &&
-    sent.parts.every((part, index) => {
-      const other = received.parts[index]!;
-      if (
-        part.type === "attachment" &&
-        part.media_type.startsWith("image/") &&
-        other.type === "image"
-      )
-        return part.media_type === other.media_type;
-      return JSON.stringify(part) === JSON.stringify(other);
-    })
+    sent.parts.every((part, index) => sameSentPart(part, received.parts[index]!))
   );
 }
 
@@ -142,15 +169,8 @@ export function matchesSend(
       : flight.message.parts.length === message.parts.length &&
         flight.message.parts.every((sent, index) => {
           const received = message.parts[index]!;
-          // The daemon resolves uploaded images in place before persisting the
-          // initial user message. This exception is scoped to a newly created
-          // thread, never to matching arbitrary history by image type.
-          if (
-            sent.type === "attachment" &&
-            sent.media_type.startsWith("image/") &&
-            received.type === "image"
-          )
-            return sent.media_type === received.media_type;
+          if (sameSentPart(sent, received)) return true;
+          // Otherwise the stored part may carry extra fields the sent one lacks.
           const record = received as unknown as Record<string, unknown>;
           return Object.entries(sent).every(
             ([key, value]) => record[key] === value,

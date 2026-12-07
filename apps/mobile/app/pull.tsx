@@ -1,54 +1,42 @@
-// One pull request (parity P1-2): state, branches, checks, description and conversation.
-// Review opens a sheet; Check out and Send to agent pick a worktree conversation in a sheet;
-// comments can be selected and sent to an agent that repairs the branch.
+// One pull request, in the pull request sheet's language (`PrFacts.tsx`): the state chip and title, the
+// facts block (Branch · Changes · Merge · Reviews · Comments · Checks), the Description fold, then the
+// Conversation section on the plain page. Review opens a sheet;
+// Check out and Send to agent pick a worktree conversation in a sheet; comments can be
+// selected and sent to an agent that repairs the branch.
 import * as Clipboard from "expo-clipboard";
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
-import { Linking, RefreshControl, ScrollView, View } from "react-native";
+import { Linking, RefreshControl, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import {
-  PR_STATE_WORDS,
-  checkBucket,
-  checksOutcome,
-  checksPhrase,
-  resolvePrStateKind,
-  reviewDecisionWord,
-  sortChecks,
-  summarizeChecks,
-} from "../../../packages/kybern-client/src/pullRequests";
-import { CHECK_PHASE, PrStateGlyph, prStateColor } from "../src/features/PullRequests";
+import { resolvePrStateKind, reviewDecisionWord } from "../../../packages/kybern-client/src/pullRequests";
+import { PrDescription, PrFacts, PrHeading } from "../src/features/PrFacts";
+import { PrSection } from "../src/features/PullRequests";
 import { ProblemState } from "../src/ui/Problem";
 import { count } from "../src/state/format";
 import type { PrReviewEntry } from "../src/state/protocol";
 import { usePrPage, usePullRequest } from "../src/state/pulls";
-import { useApp } from "../src/state/runtime";
+import { errorText } from "../src/state/runtime";
 import { relativeTime } from "../src/state/threadList";
-import { HeaderActions, type MenuItem } from "../src/ui/ActionMenu";
-import { confirm } from "../src/ui/Alert";
-import { Check } from "../src/ui/CheckRow";
+import { Alert, confirm } from "../src/ui/Alert";
 import { ChromeBar } from "../src/ui/ChromeBar";
-import { InsetGroup, ListRow, SectionHeader } from "../src/ui/List";
+import type { MenuItem } from "../src/ui/menuModel";
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
+import { Check } from "../src/ui/CheckRow";
 import { Markdown } from "../src/ui/Markdown";
-import { Button, Empty, ErrorBanner, T, Tap } from "../src/ui/primitives";
-import { StatusGlyph } from "../src/ui/TaskGlyphs";
+import { Button, ErrorBanner, styles, T, Tap } from "../src/ui/primitives";
 import { showToast } from "../src/ui/Toast";
-import { CONTENT_MAX_WIDTH, gutter, radius, space, useTheme } from "../src/ui/theme";
+import { useTheme } from "../src/ui/theme";
 import { Working } from "../src/ui/Working";
-import { useWindowDimensions } from "react-native";
 import { useLists } from "../src/state/useLists";
 
-const CHECKS_SHOWN = 5;
-const BUCKET_WORD = { passed: "Passed", failed: "Failing", pending: "Running", skipped: "Skipped" } as const;
 
 export default function PullRequestScreen() {
   const { projectId = "", number: raw = "0", repo } = useLocalSearchParams<{ projectId: string; number: string; repo?: string }>();
   const number = Number(raw);
-  const app = useApp();
   // Every machine's projects: the computer the phone is at may be away (#245).
   const lists = useLists(null);
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
   const project = lists.projects.find((p) => p.id === projectId);
   const pr = usePullRequest(projectId, number, repo);
   const detail = pr.detail;
@@ -56,8 +44,11 @@ export default function PullRequestScreen() {
   const comments = usePrPage(projectId, number, "comments", pr.revision, head, repo);
   const reviews = usePrPage(projectId, number, "reviews", pr.revision, head, repo);
   const inline = usePrPage(projectId, number, "review_comments", pr.revision, head, repo);
-  const [allChecks, setAllChecks] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const refresh = () => {
+    setRefreshing(true);
+    pr.reload();
+  };
 
   const entries = useMemo(() => {
     const tagged = [
@@ -72,9 +63,6 @@ export default function PullRequestScreen() {
   const p = detail?.pull_request;
   const kind = p ? resolvePrStateKind(p, detail?.merge_state_status) : "open";
   const open = p?.state.toUpperCase() === "OPEN";
-  const checks = useMemo(() => sortChecks(detail?.checks ?? []), [detail?.checks]);
-  const summary = summarizeChecks(checks);
-  const outcome = checksOutcome(summary);
   const selected = pr.draft.selected.length;
 
   function copyLink() {
@@ -90,7 +78,8 @@ export default function PullRequestScreen() {
       onConfirm: () =>
         void pr.act("close").then(
           () => showToast("Pull request closed"),
-          (e) => showToast(String((e as Error).message ?? e)),
+          (e) =>
+            Alert.alert("The pull request is still open", errorText(e, "close the pull request"), [{ text: "OK" }]),
         ),
     });
   }
@@ -99,41 +88,36 @@ export default function PullRequestScreen() {
       pathname: mode === "review" ? "/pull-review" : "/pull-send",
       params: { projectId, number: String(number), ...(repo ? { repo } : {}), ...(mode === "review" ? {} : { mode }) },
     });
+  // Send to agent and Check out work in the project's own repository, not a group member's.
+  const local = open && !repo;
   const menu: MenuItem[] = [
-    { title: "Send to agent…", icon: "paperplane", disabled: !open || !!repo, onPress: () => openSheet("repair") },
-    { title: "Check out…", icon: "arrow.triangle.branch", disabled: !open || !!repo, onPress: () => openSheet("checkout") },
-    { title: "Open on GitHub", icon: "arrow.up.right", disabled: !p, onPress: () => p && void Linking.openURL(p.url) },
-    { title: "Copy link", icon: "link", disabled: !p, onPress: copyLink },
+    ...(local
+      ? [
+          { title: "Send to agent…", icon: "paperplane" as const, onPress: () => openSheet("repair") },
+          { title: "Check out…", icon: "arrow.triangle.branch" as const, onPress: () => openSheet("checkout") },
+        ]
+      : []),
+    ...(p
+      ? [
+          { title: "Open on GitHub", icon: "arrow.up.right" as const, onPress: () => void Linking.openURL(p.url) },
+          { title: "Copy link", icon: "link" as const, onPress: copyLink },
+        ]
+      : []),
     ...(open ? [{ title: "Close pull request…", icon: "xmark.circle" as const, destructive: true, onPress: close }] : []),
   ];
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.grouped }}>
-      <Stack.Screen options={{ title: `#${number}`, headerStyle: { backgroundColor: colors.grouped } }} />
-      <HeaderActions
-        buttons={open ? [{ title: "Review", onPress: () => openSheet("review"), disabled: !detail }] : []}
-        menu={{ label: "Pull request actions", title: p ? `#${number} ${p.title}` : undefined, items: menu }}
-      />
-      <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{
-          paddingHorizontal: gutter(width),
-          paddingTop: space.sm,
-          paddingBottom: insets.bottom + (selected ? 96 : space["3xl"]),
-          width: "100%",
-          maxWidth: CONTENT_MAX_WIDTH,
-          alignSelf: "center",
-        }}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing && pr.loading}
-            onRefresh={() => {
-              setRefreshing(true);
-              pr.reload();
-            }}
-            tintColor={colors.secondary}
-          />
-        }
+    <PageChrome
+      title={`PR #${number}`}
+      actions={[
+        open && { text: "Review", label: "Review this pull request", disabled: !detail, onPress: () => openSheet("review") },
+        { menu, title: p ? `#${number} ${p.title}` : `#${number}`, label: "Pull request actions" },
+      ]}
+    >
+      <ChromePage
+        contentStyle={{ paddingBottom: insets.bottom + (selected ? 120 : 40) }}
+        pull={{ refreshing: refreshing && pr.loading, onRefresh: refresh, label: "Refreshing pull request" }}
+        refreshControl={<RefreshControl refreshing={refreshing && pr.loading} onRefresh={refresh} tintColor={colors.ink} />}
       >
         {!detail ? (
           pr.error ? (
@@ -144,160 +128,108 @@ export default function PullRequestScreen() {
         ) : (
           <>
             <ErrorBanner error={pr.error} onRetry={pr.reload} />
-            <View style={{ gap: space.sm, paddingBottom: space.sm }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
-                <PrStateGlyph kind={kind} size={17} />
-                <T variant="subhead" style={{ color: prStateColor(kind, colors), fontWeight: "600" }}>
-                  {PR_STATE_WORDS[kind]}
-                </T>
-                {!!reviewDecisionWord(p!.review_decision) && open && (
-                  <T variant="subhead" tone="secondary">
-                    {`· ${reviewDecisionWord(p!.review_decision)}`}
-                  </T>
-                )}
-              </View>
-              <T variant="title" selectable>
-                {p!.title}
-              </T>
-              <T variant="footnote" tone="secondary">
-                {`${p!.author} wants to merge `}
-                <T variant="code" tone="ink">
-                  {p!.head}
-                </T>
-                {" into "}
-                <T variant="code" tone="ink">
-                  {p!.base}
-                </T>
-              </T>
-              <T variant="footnote" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
-                {[
-                  project?.name,
-                  `Updated ${relativeTime(p!.updated_at) === "Now" ? "just now" : `${relativeTime(p!.updated_at)} ago`}`,
-                  count(detail.changed_files, "file"),
-                  p!.additions != null ? `+${p!.additions} −${p!.deletions ?? 0}` : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </T>
-            </View>
-
-            <SectionHeader title="Checks" count={checks.length || undefined} />
-            <InsetGroup>
-              <ListRow
-                title={checksPhrase(summary)}
-                leading={outcome ? <StatusGlyph phase={CHECK_PHASE[outcome]} size={18} animated={outcome === "pending"} /> : "checkmark.seal"}
+            <PrHeading kind={kind} number={number} repo={repo ?? project?.name ?? ""} detail={detail} />
+            <View style={{ marginTop: 24 }}>
+              <PrFacts
+                detail={detail}
+                files={local || (!repo && project) ? { target: { projectId, projectName: project?.name ?? "" }, number } : null}
+                onCopyBranch={(name) => {
+                  void Clipboard.setStringAsync(name);
+                  showToast("Branch name copied");
+                }}
               />
-              {(allChecks ? checks : checks.slice(0, CHECKS_SHOWN)).map((check, i) => {
-                const bucket = checkBucket(check);
-                return (
-                  <ListRow
-                    key={`${check.name}:${i}`}
-                    title={check.name}
-                    subtitle={BUCKET_WORD[bucket]}
-                    subtitleLines={1}
-                    leading={<StatusGlyph phase={CHECK_PHASE[bucket]} size={16} animated={bucket === "pending"} />}
-                    chevron={!!check.url}
-                    onPress={check.url ? () => void Linking.openURL(check.url) : undefined}
-                  />
-                );
-              })}
-              {checks.length > CHECKS_SHOWN && (
-                <ListRow
-                  title={allChecks ? "Show fewer" : `Show all ${checks.length}`}
-                  onPress={() => setAllChecks((v) => !v)}
-                />
-              )}
-            </InsetGroup>
-
-            <SectionHeader title="Description" />
-            <View style={{ backgroundColor: colors.surface, borderRadius: radius.md, padding: space.lg }}>
-              {detail.body.trim() ? (
-                <Markdown text={detail.body} />
-              ) : (
-                <T variant="subhead" tone="muted">
-                  No description provided.
-                </T>
-              )}
+            </View>
+            <View style={{ marginTop: 24 }}>
+              <PrDescription body={detail.body} />
             </View>
 
-            <SectionHeader
+            <PrSection
               title="Conversation"
-              count={entries.length || undefined}
-              action={selected ? { title: "Clear", label: "Clear selected comments", onPress: () => pr.update({ selected: [], findings: {} }) } : undefined}
-            />
-            {pageError ? (
-              <ErrorBanner error={pageError} onRetry={pr.reload} />
-            ) : !comments.data && !reviews.data ? (
-              <Working label="Loading conversation" />
-            ) : entries.length ? (
-              <View style={{ gap: space.sm }}>
-                {entries.map(({ id, entry }) => (
-                  <Comment
-                    key={id}
-                    entry={entry}
-                    selected={pr.draft.selected.includes(id)}
-                    selectable={open && !repo}
-                    onToggle={() => {
-                      try {
-                        pr.toggleFinding(id, entry);
-                      } catch (e) {
-                        showToast((e as Error).message);
-                      }
-                    }}
-                  />
-                ))}
-                {open && !repo && (
-                  <T variant="footnote" tone="muted" style={{ paddingHorizontal: space.lg }}>
-                    Select comments to send them to an agent that repairs this branch.
-                  </T>
-                )}
-              </View>
-            ) : (
-              <Empty variant="inline" title="No comments yet." />
-            )}
+              aside={entries.length ? String(entries.length) : undefined}
+              action={
+                selected
+                  ? { title: "Clear", label: "Clear selected comments", onPress: () => pr.update({ selected: [], findings: {} }) }
+                  : undefined
+              }
+            >
+              {pageError ? (
+                <ErrorBanner error={pageError} onRetry={pr.reload} />
+              ) : !comments.data && !reviews.data ? (
+                <Working label="Loading conversation" />
+              ) : entries.length ? (
+                <View>
+                  {entries.map(({ id, entry }, i) => (
+                    <Comment
+                      key={id}
+                      entry={entry}
+                      first={i === 0}
+                      selected={pr.draft.selected.includes(id)}
+                      selectable={local}
+                      onToggle={() => {
+                        try {
+                          pr.toggleFinding(id, entry);
+                        } catch {
+                          showToast("Select at most 100 comments for one repair");
+                        }
+                      }}
+                    />
+                  ))}
+                  {local && (
+                    <T variant="caption" tone="muted" style={{ paddingTop: 12 }}>
+                      Select comments to send them to an agent that repairs this branch.
+                    </T>
+                  )}
+                </View>
+              ) : (
+                <T variant="caption" tone="muted">
+                  No comments yet.
+                </T>
+              )}
+            </PrSection>
           </>
         )}
-      </ScrollView>
+      </ChromePage>
       {selected > 0 && open && (
-        <ChromeBar edge="bottom" tone="grouped">
-          <View style={{ paddingHorizontal: gutter(width), paddingTop: space.md, paddingBottom: insets.bottom ? 0 : space.lg }}>
-            <Button role="prominent" onPress={() => openSheet("repair")}>
+        <ChromeBar edge="bottom" style={{ paddingHorizontal: 24, paddingTop: 12 }}>
+          <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", paddingBottom: 16 }}>
+            <Button icon="paperplane" onPress={() => openSheet("repair")}>
               {`Send ${count(selected, "comment")} to agent`}
             </Button>
           </View>
         </ChromeBar>
       )}
-    </View>
+    </PageChrome>
   );
 }
 
 function Comment({
   entry,
+  first,
   selected,
   selectable,
   onToggle,
 }: {
   entry: PrReviewEntry;
+  first: boolean;
   selected: boolean;
   selectable: boolean;
   onToggle: () => void;
 }) {
-  const { colors } = useTheme();
   const where = entry.path ? `${entry.path}${entry.line ? `:${entry.line}` : ""}` : "";
   const review = reviewDecisionWord(entry.state);
   return (
-    <View style={{ backgroundColor: colors.surface, borderRadius: radius.md, padding: space.lg, gap: space.sm }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+    <View style={{ paddingTop: first ? 4 : 18, paddingBottom: 4, gap: 6 }}>
+      <View style={[styles.line, { gap: 8, minHeight: 0, alignItems: "flex-start" }]}>
         <View style={{ flex: 1, gap: 2 }}>
-          <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.sm }}>
-            <T variant="subhead" style={{ fontWeight: "600", flexShrink: 1 }} numberOfLines={1}>
+          <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
+            <T variant="label" numberOfLines={1} style={{ flexShrink: 1 }}>
               {entry.author}
             </T>
-            <T variant="footnote" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
+            <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
               {relativeTime(entry.updated_at)}
             </T>
             {entry.state === "APPROVED" || entry.state === "CHANGES_REQUESTED" ? (
-              <T variant="footnote" tone={entry.state === "APPROVED" ? "positive" : "warning"}>
+              <T variant="caption" tone={entry.state === "APPROVED" ? "positive" : "warning"}>
                 {review}
               </T>
             ) : null}
@@ -312,12 +244,12 @@ function Comment({
           <Tap
             label={selected ? "Deselect comment" : "Select comment for the agent"}
             selected={selected}
-            feedback="none"
+            static
             onPress={onToggle}
             hitSlop={8}
-            style={{ width: 44, alignItems: "flex-end" }}
+            style={{ width: 44, minHeight: 32, alignItems: "flex-end" }}
           >
-            <Check checked={selected} size={22} />
+            <Check checked={selected} size={20} />
           </Tap>
         )}
       </View>

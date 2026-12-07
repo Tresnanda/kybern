@@ -31,7 +31,7 @@ export default function ComputerLiveScreen() {
   const available = Math.min(width, CONTENT_MAX_WIDTH) - gutter(width) * 2;
   const height = frame ? Math.min((available * frame.height) / Math.max(1, frame.width), 640) : 0;
   return (
-    <Page grouped>
+    <Page>
       <Stack.Screen options={{ title: thread?.title || "Live view" }} />
       {!frame ? (
         <Empty
@@ -47,9 +47,9 @@ export default function ComputerLiveScreen() {
             resizeMode="contain"
             style={{ width: available, height, borderRadius: radius.md, backgroundColor: colors.raised }}
           />
-          <T variant="subhead">{frame.title ? `${frame.app} · ${frame.title}` : frame.app}</T>
+          <T variant="label">{frame.title ? `${frame.app} · ${frame.title}` : frame.app}</T>
           {frame.action ? (
-            <T variant="footnote" tone="secondary">
+            <T variant="caption" tone="secondary">
               {frame.action}
             </T>
           ) : null}

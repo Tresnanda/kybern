@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
 import ts from "typescript";
+import { CHOSEN_EXIT_MS, menuChoice } from "../src/ui/menuModel.ts";
 
 // Run the real menu with independent animation, React, and native dismissal
 // queues. Finishing the animation must not launch a picker from the old modal.
@@ -19,7 +20,7 @@ const compiled = ts.transpileModule(source, {
   },
 }).outputText;
 
-function mountMenu(platform, reduced, closingMotion) {
+function mountMenu(platform, reduced, closingMotion, exit) {
   const slots = [], effects = [], animations = [], rn = [];
   let cursor = 0, open = true, launches = 0;
   const slot = (create) => {
@@ -38,7 +39,9 @@ function mountMenu(platform, reduced, closingMotion) {
     get() { return this.value; },
     set(value) { this.value = value; },
   }));
-  const animate = (value, _options, done) => {
+  const timings = [];
+  const animate = (value, options, done) => {
+    timings.push(options);
     if (done) animations.push(done);
     return value;
   };
@@ -73,9 +76,12 @@ function mountMenu(platform, reduced, closingMotion) {
     "react-native-worklets": { scheduleOnRN: (fn) => rn.push(fn) },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 24, bottom: 20 }) },
     "@react-native-masked-view/masked-view": { default: "MaskedView" },
-    "expo-blur": { BlurView: "BlurView" },
+    "../../ui/glass/GlassSurface": { GlassFill: "GlassFill" },
+    "../../ui/glass/EdgeScroll": { EdgeScroll: "EdgeScroll" },
+    "../../ui/glass/useGlass": { useGlass: () => ({ mode: platform === "ios" ? "blur" : "solid" }) },
     "../../ui/primitives": { Icon: "Icon" },
     "../../ui/measure": { useOverlayOffset: () => 0 },
+    "../../ui/menuModel": { CHOSEN_EXIT_MS },
     "../../ui/theme": { useTheme: () => ({ colors: {}, dark: true }) },
     "./motion": {
       MENU_MASS: { stiffness: 1, damping: 1 }, MENU_SIZE: { stiffness: 1, damping: 1 },
@@ -92,7 +98,7 @@ function mountMenu(platform, reduced, closingMotion) {
     cursor = 0;
     const tree = exports.MorphingMenu({
       origin: { x: 24, y: 900, width: 44, height: 44 },
-      open, onClose() {}, onClosed, closingMotion, children: "Files",
+      open, onClose() {}, onClosed, closingMotion, exit, children: "Files",
     });
     effects.splice(0).forEach((fn) => fn());
     return tree;
@@ -104,12 +110,14 @@ function mountMenu(platform, reduced, closingMotion) {
   };
   let modal = render();
   modal.props.onShow();
-  find(modal, "ScrollView").props.onContentSizeChange(224, 260);
+  // The menu scrolls in the kit's EdgeScroll, which forwards the content size.
+  find(modal, "EdgeScroll").props.onContentSizeChange(224, 260);
   render();
   animations.splice(0).forEach((done) => done(true));
   rn.splice(0).forEach((fn) => fn());
   return {
-    close() { open = false; render(); },
+    close() { timings.length = 0; open = false; render(); },
+    get closing() { return { timings: [...timings], pending: animations.length }; },
     finishAnimation() {
       animations.splice(0).forEach((done) => done(true));
       rn.splice(0).forEach((fn) => fn());
@@ -143,3 +151,24 @@ for (const reduced of [false, true]) {
     assert.equal(menu.launches, 1);
   });
 }
+
+test("choosing an item closes the menu without holding up the page it opens", () => {
+  // Android runs the action at once and fades; iOS morphs back and runs it once UIKit has dismissed the menu.
+  assert.deepEqual(menuChoice("android"), { run: "now", exit: "fade" });
+  assert.deepEqual(menuChoice("ios"), { run: "after-close", exit: "morph" });
+  for (const reduced of [false, true]) {
+    const menu = mountMenu("android", reduced, "spring", "fade");
+    menu.close();
+    const { timings, pending } = menu.closing;
+    // Only the fade and the dim run: no morph back into the trigger, and nothing longer than the fade.
+    assert.equal(pending, 1, "one animation ends the close");
+    for (const timing of timings) assert.ok(timing.duration <= CHOSEN_EXIT_MS, `a ${timing.duration} ms step`);
+    assert.ok(CHOSEN_EXIT_MS <= 120);
+    menu.finishAnimation();
+    assert.equal(menu.launches, 1);
+  }
+  // A plain dismiss still morphs back.
+  const dismissed = mountMenu("android", false, "spring");
+  dismissed.close();
+  assert.ok(dismissed.closing.timings.some((timing) => timing.duration === undefined), "the springs of the morph");
+});

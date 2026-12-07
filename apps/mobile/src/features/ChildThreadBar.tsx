@@ -22,9 +22,8 @@ import {
 import type { Thread } from "../state/protocol";
 import { errorText, machineHub, rpc, useMachineView, useThreadLive } from "../state/runtime";
 import { showToast } from "../ui/Toast";
-import { Button, T } from "../ui/primitives";
+import { T, Tap, styles } from "../ui/primitives";
 import { StatusGlyph } from "../ui/TaskGlyphs";
-import { space } from "../ui/theme";
 
 function useTick(live: boolean) {
   const [now, setNow] = useState(Date.now);
@@ -75,10 +74,10 @@ export function ChildThreadBar({ thread }: { thread?: Thread | null }) {
     }
   }
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 36 }}>
-      <StatusGlyph phase={thread.subagent?.status === "pending" ? "queued" : state.phase} size={16} animated={working} />
+    <View style={[styles.line, { gap: 8, minHeight: 44 }]}>
+      <StatusGlyph phase={thread.subagent?.status === "pending" ? "queued" : state.phase} size={15} animated={working} />
       <View style={{ flex: 1 }}>
-        <T variant="footnote" style={{ fontWeight: "500", fontVariant: ["tabular-nums"] }} numberOfLines={1}>
+        <T variant="caption" style={{ fontVariant: ["tabular-nums"] }} numberOfLines={1}>
           {label}
         </T>
         {detail ? (
@@ -88,16 +87,16 @@ export function ChildThreadBar({ thread }: { thread?: Thread | null }) {
         ) : null}
       </View>
       {stoppable && (
-        <Button
-          role="destructive"
-          size="medium"
-          busy={stopping}
-          disabled={!live}
+        <Tap
           label={`Stop ${thread.title || "agent"}`}
+          disabled={!live || stopping}
           onPress={() => void stop()}
+          style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 8 }}
         >
-          Stop
-        </Button>
+          <T variant="caption" tone="negative" style={{ fontWeight: "500" }}>
+            {stopping ? "Stopping…" : "Stop"}
+          </T>
+        </Tap>
       )}
     </View>
   );

@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type PropsWithChildren } from "react";
 import { AppState, View } from "react-native";
-import Animated, { useReducedMotion } from "react-native-reanimated";
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
+import { FADE } from "../components/liquid/motion";
 import { T } from "./primitives";
 import { useTheme } from "./theme";
 const pulse = {
@@ -62,5 +63,26 @@ export function Working({
         {label}
       </T>
     </View>
+  );
+}
+
+/**
+ * The place "Working on it" holds at the end of a thread (`keepsWorkingSlot`): always laid out at the indicator's
+ * height, the indicator fading in and out inside it, so a turn starting or ending never changes the list's height.
+ */
+export function WorkingSlot({ shown, children }: PropsWithChildren<{ shown: boolean }>) {
+  const opacity = useSharedValue(shown ? 1 : 0);
+  useEffect(() => {
+    opacity.set(withTiming(shown ? 1 : 0, FADE));
+  }, [shown, opacity]);
+  const style = useAnimatedStyle(() => ({ opacity: opacity.get() }));
+  return (
+    <Animated.View
+      style={[{ paddingVertical: 15 }, style]}
+      accessibilityElementsHidden={!shown}
+      importantForAccessibility={shown ? "auto" : "no-hide-descendants"}
+    >
+      {children}
+    </Animated.View>
   );
 }

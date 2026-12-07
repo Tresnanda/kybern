@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { agentsModel } from "../src/state/agents.ts";
+import { agentSections, agentsSegments, liveProcessesOnly, rowParts, shownSegment } from "../src/features/agentsListModel.ts";
+
+const NOW = Date.parse("2026-12-06T10:00:00Z");
+const at = (minutesAgo) => new Date(NOW - minutesAgo * 60_000).toISOString();
+
+const task = (id, status, kind = "command") => ({
+  id,
+  thread_id: "t",
+  kind,
+  title: `run ${id}`,
+  status,
+  backgrounded: false,
+  started_at: at(10),
+  completed_at: status === "running" ? null : at(5),
+  updated_at: at(5),
+  stats: {},
+  capabilities: {},
+});
+
+const child = (id, status, delegation) => ({
+  id,
+  title: id,
+  status,
+  created_at: at(30),
+  updated_at: at(2),
+  provider: { kind: "claude-code" },
+  delegation,
+});
+
+test("finished processes, failed ones included, leave the list and the count", () => {
+  const model = liveProcessesOnly(
+    agentsModel([], [task("a", "completed"), task("b", "running"), task("c", "failed"), task("d", "stopped")], NOW),
+  );
+  assert.deepEqual(model.processes.map((row) => row.key), ["task:b"]);
+  assert.equal(model.runningProcesses, 1);
+});
+
+test("no running process: no Processes segment, and a requested one falls back to Agents", () => {
+  const model = liveProcessesOnly(agentsModel([], [task("a", "completed")], NOW));
+  assert.deepEqual(agentsSegments(model), []);
+  assert.equal(shownSegment(model, "processes"), "agents");
+});
+
+test("a running process brings both segments back with live counts", () => {
+  const model = liveProcessesOnly(agentsModel([], [task("a", "completed"), task("b", "running")], NOW));
+  assert.deepEqual(agentsSegments(model), [
+    { value: "agents", count: 0 },
+    { value: "processes", count: 1 },
+  ]);
+  assert.equal(shownSegment(model, "processes"), "processes");
+});
+
+test("finished agents fold; working and waiting ones stay open", () => {
+  const model = agentsModel(
+    [
+      child("done", "idle", { status: "completed", started_at: at(30), completed_at: at(14) }),
+      child("working", "running", { status: "running", started_at: at(3) }),
+    ],
+    [],
+    NOW,
+  );
+  const { live, finished } = agentSections(model.agents);
+  assert.deepEqual(live.map((row) => row.title), ["working"]);
+  assert.deepEqual(finished.map((row) => row.title), ["done"]);
+});
+
+test("a settled row's age moves to the trailing time; a live row keeps its elapsed in the status", () => {
+  assert.deepEqual(rowParts({ subtitle: "Done · 11m 03s · 14 min ago", active: false }), {
+    status: "Done · 11m 03s",
+    time: "14 min ago",
+  });
+  assert.deepEqual(rowParts({ subtitle: "Working · 1m 04s", active: true }), { status: "Working · 1m 04s", time: "" });
+  assert.deepEqual(rowParts({ subtitle: "Stopped", active: false }), { status: "Stopped", time: "" });
+});

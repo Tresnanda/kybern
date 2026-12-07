@@ -1,0 +1,84 @@
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
+index 80c68034b193a47bedb56ca527352de9548e8ac6..b52cde1ec982529b8bbfd5f00642b0e486337b77 100644
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
+@@ -9,6 +9,7 @@ import android.view.Menu;
+ import android.view.MenuItem;
+ import android.view.MotionEvent;
+ import android.view.View;
++import android.view.ViewConfiguration;
+ import android.webkit.JavascriptInterface;
+ import android.webkit.ValueCallback;
+ import android.webkit.WebChromeClient;
+@@ -122,14 +123,55 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+         cleanupCallbacksAndDestroy();
+     }
+ 
++    private float touchDownX;
++    private float touchDownY;
++    private float lastTouchY;
++    private boolean multiTouch;
++    private boolean horizontalGesture;
++    private final int touchSlop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
++
+     @Override
+     public boolean onTouchEvent(MotionEvent event) {
+-        if (this.nestedScrollEnabled) {
+-            requestDisallowInterceptTouchEvent(true);
+-        }
++        requestDisallowInterceptTouchEvent(!shouldYieldToParent(event));
+         return super.onTouchEvent(event);
+     }
+ 
++    // Keep horizontal drags through vertical drift. Only nested scrolling retains
++    // vertical drags until the document's scroll edge. A nested document with no
++    // vertical range keeps its gestures: an iframe may scroll inside it.
++    // A gesture with a second finger stays with the page until every finger lifts.
++    private boolean shouldYieldToParent(MotionEvent event) {
++        switch (event.getActionMasked()) {
++            case MotionEvent.ACTION_DOWN:
++                touchDownX = event.getX();
++                touchDownY = event.getY();
++                lastTouchY = touchDownY;
++                multiTouch = false;
++                horizontalGesture = false;
++                return false;
++            case MotionEvent.ACTION_POINTER_DOWN:
++                multiTouch = true;
++                return false;
++            case MotionEvent.ACTION_MOVE:
++                if (multiTouch || horizontalGesture) return false;
++                float dy = event.getY() - lastTouchY;
++                lastTouchY = event.getY();
++                float distanceX = Math.abs(event.getX() - touchDownX);
++                float distanceY = Math.abs(event.getY() - touchDownY);
++                if (Math.max(distanceX, distanceY) <= touchSlop) return false;
++                if (distanceX > distanceY) {
++                    horizontalGesture = true;
++                    return false;
++                }
++                if (!this.nestedScrollEnabled) return true;
++                if (dy == 0) return false;
++                if (!canScrollVertically(1) && !canScrollVertically(-1)) return false;
++                return !canScrollVertically(dy > 0 ? -1 : 1);
++            default:
++                return false;
++        }
++    }
++
+     @Override
+     protected void onSizeChanged(int w, int h, int ow, int oh) {
+         super.onSizeChanged(w, h, ow, oh);
+diff --git a/index.d.ts b/index.d.ts
+index 10b9c145b920a6a2ba1fb09bd72150328fafe211..626a67a3d6aca587ee9e74a52b799a2c50b4c52b 100644
+--- a/index.d.ts
++++ b/index.d.ts
+@@ -5,7 +5,7 @@ export { FileDownload, WebViewMessageEvent, WebViewNavigation } from './lib/WebV
+ 
+ export type WebViewProps = IOSWebViewProps & AndroidWebViewProps & WindowsWebViewProps;
+ 
+-declare class WebView<P = undefined> extends Component<WebViewProps & P> {
++declare class WebView<P = {}> extends Component<WebViewProps & P> {
+   /**
+    * Go back one page in the webview's history.
+    */

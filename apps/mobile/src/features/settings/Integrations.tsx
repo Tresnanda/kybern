@@ -190,18 +190,12 @@ export function IntegrationsSettings({
         native ? (
           <Empty
             icon="puzzlepiece.extension"
-            title={needle ? `No matches for “${query.trim()}”` : category === "plugin" ? "No plugins yet" : "No connectors yet"}
-            detail={needle ? "Try another name." : `Add one in ${providerDisplayName(provider)}, then refresh.`}
+            title={needle ? `No results for “${query.trim()}”` : category === "plugin" ? "No plugins yet" : "No connectors yet"}
+            detail={needle ? "Check the spelling or try another name." : `Add one in ${providerDisplayName(provider)}, then refresh.`}
             action={
-              needle ? (
-                <Button role="plain" onPress={() => setQuery("")}>
-                  Clear search
-                </Button>
-              ) : (
-                <Button icon="arrow.clockwise" size="medium" onPress={() => setReload((n) => n + 1)}>
-                  Refresh
-                </Button>
-              )
+              needle
+                ? { title: "Clear search", onPress: () => setQuery("") }
+                : { title: "Refresh", icon: "arrow.clockwise", onPress: () => setReload((n) => n + 1) }
             }
           />
         ) : (

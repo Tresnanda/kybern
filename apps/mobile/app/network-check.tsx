@@ -1,7 +1,6 @@
 // "Check the network": what `network.doctor` found, failures first, each with what to do next.
-import { Stack } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
 import { doctorSummary } from "../../../packages/kybern-client/src/networkSettings";
 import type { DoctorReport } from "../../../packages/kybern-client/src/types";
 import { checkRows, MACHINES_COPY } from "../src/machines/settingsModel";
@@ -10,7 +9,8 @@ import { machineHub, useMachineView } from "../src/state/runtime";
 import { Busy } from "../src/ui/Busy";
 import { InsetGroup, ListRow } from "../src/ui/List";
 import { Button, Icon, T } from "../src/ui/primitives";
-import { space, useTheme } from "../src/ui/theme";
+import { useTheme } from "../src/ui/theme";
+import { FitSheet } from "../src/ui/glass/PageChrome";
 
 const ICON = { good: "checkmark.circle", warn: "exclamationmark.triangle", bad: "xmark.circle" } as const;
 
@@ -33,15 +33,14 @@ export default function NetworkCheck() {
   const rows = report ? checkRows(report, names) : [];
   const tone = { good: colors.positive, warn: colors.warning, bad: colors.negative } as const;
   return (
-    <>
-      <Stack.Screen options={{ title: MACHINES_COPY.check, headerStyle: { backgroundColor: colors.grouped } }} />
-      <ScrollView style={{ flex: 1, backgroundColor: colors.grouped }} contentContainerStyle={{ padding: space.lg, gap: space.lg }}>
+    <FitSheet title={MACHINES_COPY.check} doneLabel="Close network check">
+      <View style={{ gap: 16 }}>
         {failed ? (
-          <View style={{ gap: space.md, alignItems: "flex-start" }}>
-            <T variant="subhead" tone="secondary">
+          <View style={{ gap: 16, alignItems: "flex-start" }}>
+            <T tone="secondary">
               {MACHINES_COPY.checkError}
             </T>
-            <Button size="medium" icon="arrow.clockwise" onPress={() => setRun((n) => n + 1)}>
+            <Button icon="arrow.clockwise" onPress={() => setRun((n) => n + 1)}>
               Check again
             </Button>
           </View>
@@ -49,7 +48,7 @@ export default function NetworkCheck() {
           <Busy />
         ) : (
           <>
-            <T variant="subhead" tone="secondary">
+            <T tone="secondary">
               {doctorSummary(report)}
             </T>
             <InsetGroup>
@@ -60,14 +59,14 @@ export default function NetworkCheck() {
                   titleLines={3}
                   subtitle={row.next || undefined}
                   subtitleLines={4}
-                  leading={<Icon name={ICON[row.tone]} size={20} color={tone[row.tone]} />}
+                  leading={<Icon name={ICON[row.tone]} color={tone[row.tone]} />}
                   label={`${row.tone === "good" ? "Passed" : row.tone === "warn" ? "Needs a look" : "Failed"}: ${row.title}`}
                 />
               ))}
             </InsetGroup>
           </>
         )}
-      </ScrollView>
-    </>
+      </View>
+    </FitSheet>
   );
 }

@@ -1,8 +1,7 @@
 // Resume a session another coding agent saved on the computer.
-import { router, Stack } from "expo-router";
+import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
-import { Section } from "../src/features/settings/common";
 import { type ProviderKind, type SavedSession } from "../src/state/protocol";
 import { homeOf, shortPath } from "../src/state/projectList";
 import { errorText, refresh, rpc } from "../src/state/runtime";
@@ -10,18 +9,27 @@ import { choiceMenu, choiceTarget, useMachineChoice } from "../src/state/machine
 import { useProviders } from "../src/state/machineProviders";
 import { machineClient } from "../src/state/machineRequests";
 import { relativeTime } from "../src/state/threadList";
-import { ListRow } from "../src/ui/List";
-import { Button, Empty, ErrorBanner, Page } from "../src/ui/primitives";
+import { MenuButton } from "../src/ui/ActionMenu";
+import {
+  Button,
+  Empty,
+  ErrorBanner,
+  Field,
+  Icon,
+  Row,
+  T,
+  Tap,
+} from "../src/ui/primitives";
 import { ProviderMark } from "../src/ui/ProviderMark";
-import { ListSearch } from "../src/ui/Search";
-import { space, useTheme } from "../src/ui/theme";
+import { useTheme } from "../src/ui/theme";
 import { Working } from "../src/ui/Working";
-
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 export default function Sessions() {
   const { colors } = useTheme();
   // The machine whose saved sessions are listed: the computer the phone is at, or another live one while it is away.
   const { choice, pick } = useMachineChoice();
   const target = choiceTarget(choice);
+  const machines = choice ? choiceMenu(choice, pick) : [];
   const providers = useProviders(choice && !choice.primary ? { machineId: choice.machineId, reachable: choice.live } : undefined);
   const [provider, setProvider] = useState<ProviderKind>(
     () => providers.find((p) => p.available)?.kind ?? "claude-code",
@@ -69,76 +77,130 @@ export default function Sessions() {
       setBusy(false);
     }
   }
-  const more = () => {
-    if (!cursor) return;
-    setBusy(true);
-    rpc("sessions.list", { provider, query: query || undefined, cursor }, target)
-      .then((r) => {
-        setSessions((s) => [...s, ...r.sessions]);
-        setCursor(r.next_cursor);
-      })
-      .catch((e) => setError(errorText(e, "load more sessions")))
-      .finally(() => setBusy(false));
-  };
   return (
-    <Page grouped>
-      <Stack.Screen options={{ headerStyle: { backgroundColor: colors.grouped } }} />
-      <ListSearch value={query} onChangeText={setQuery} placeholder="Search title or project" />
-      <Section first footer="Continue work you started in another coding agent.">
-        {choice ? (
-          <ListRow title="Machine" leading="laptopcomputer" value={choice.name} valueMenu={choiceMenu(choice, pick)} />
-        ) : null}
-        <ListRow
-          title="Agent"
-          leading={<ProviderMark kind={provider} size={20} />}
-          value={agent?.display_name ?? provider}
-          valueMenu={providers.map((p) => ({
-            title: p.display_name,
-            subtitle: p.available ? undefined : (p.unavailable_reason ?? "Not set up on your computer"),
-            checked: p.kind === provider,
-            onPress: () => setProvider(p.kind),
-          }))}
-        />
-      </Section>
-      <ErrorBanner error={error} />
-      {unavailable ? (
-        <Empty
-          icon="exclamationmark.circle"
-          title={`${agent.display_name} isn't set up`}
-          detail={agent.unavailable_reason ?? `Install ${agent.display_name} on your computer to resume its sessions.`}
-        />
-      ) : busy && !sessions.length ? (
-        <View style={{ marginVertical: space.xl }}>
-          <Working label="Loading sessions" />
-        </View>
-      ) : !sessions.length ? (
-        <Empty
-          icon="clock"
-          title={query ? `No sessions match “${query}”` : "No sessions yet"}
-          detail={query ? "Try another title or project." : `Sessions ${agent?.display_name ?? "this agent"} saves on your computer show up here.`}
-        />
-      ) : (
-        <Section title="Sessions">
+    <PageChrome title="Resume a session">
+        <ChromePage>
+          <T tone="secondary" style={{ marginBottom: 24 }}>
+            Continue work you started in another coding agent.
+          </T>
+          {/* With more than one machine, the one whose sessions are listed. */}
+          {choice && machines.length > 1 ? (
+            <MenuButton items={machines} label={`Machine, ${choice.name}. Choose a machine`} radius={0}>
+              <Row
+                title="Machine"
+                icon="laptopcomputer"
+                trailing={
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <T variant="caption" tone="secondary" numberOfLines={1}>
+                      {choice.name}
+                    </T>
+                    <Icon name="chevron.up.chevron.down" size={11} color={colors.muted} />
+                  </View>
+                }
+              />
+            </MenuButton>
+          ) : null}
+          <View
+            style={{
+              flexDirection: "row",
+              flexWrap: "wrap",
+              gap: 8,
+              marginTop: 8,
+              marginBottom: 20,
+            }}
+          >
+            {providers.map((p) => (
+              <Tap
+                key={p.kind}
+                label={p.available ? p.display_name : `${p.display_name}, not set up`}
+                selected={provider === p.kind}
+                onPress={() => setProvider(p.kind)}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                  paddingHorizontal: 14,
+                  borderRadius: 22,
+                  backgroundColor: provider === p.kind ? colors.ink : colors.raised,
+                  opacity: p.available || provider === p.kind ? 1 : 0.55,
+                }}
+              >
+                <ProviderMark
+                  kind={p.kind}
+                  size={17}
+                  color={provider === p.kind ? colors.inverse : colors.ink}
+                />
+                <T
+                  variant="caption"
+                  tone={provider === p.kind ? "inverse" : "secondary"}
+                >
+                  {p.display_name}
+                </T>
+              </Tap>
+            ))}
+          </View>
+          <Field
+            label="Find a session"
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search title or project"
+          />
+          <ErrorBanner error={error} />
+          {busy && (
+            <View style={{ marginVertical: 20 }}>
+              <Working label="Loading sessions" />
+            </View>
+          )}
           {sessions.map((s) => (
-            <ListRow
+            <Row
               key={s.id}
               title={s.title || "Untitled session"}
-              subtitle={shortPath(s.cwd, homeOf(machineClient(target)?.info?.data_dir))}
-              subtitleLines={1}
-              meta={Number.isFinite(Date.parse(s.updated_at)) ? relativeTime(s.updated_at) : undefined}
-              disabled={busy}
-              onPress={() => void resume(s)}
+              detail={[
+                shortPath(s.cwd, homeOf(machineClient(target)?.info?.data_dir)),
+                Number.isFinite(Date.parse(s.updated_at)) ? relativeTime(s.updated_at) : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              detailLines={1}
+              icon="clock.arrow.circlepath"
+              onPress={busy ? undefined : () => void resume(s)}
             />
           ))}
-        </Section>
-      )}
-      {cursor && !unavailable ? (
-        <View style={{ marginTop: space.md }}>
-          <Button role="plain" busy={busy} onPress={more}>
-            Show more sessions
-          </Button>
-        </View>
-      ) : null}
-    </Page>
+          {unavailable ? (
+            <Empty
+              icon="exclamationmark.circle"
+              title={`${agent.display_name} isn't set up`}
+              detail={agent.unavailable_reason ?? `Install ${agent.display_name} on your computer to resume its sessions.`}
+            />
+          ) : !busy && !sessions.length ? (
+            <Empty
+              icon="clock"
+              title={query ? `No results for “${query}”` : "No saved sessions"}
+              detail={
+                query
+                  ? "Try another title or project."
+                  : `Sessions ${agent?.display_name ?? "this agent"} saves on your computer show up here.`
+              }
+            />
+          ) : null}
+          {cursor && !unavailable && (
+            <Button
+              busy={busy}
+              onPress={() => {
+                setBusy(true);
+                rpc("sessions.list", { provider, query: query || undefined, cursor }, target)
+                  .then((r) => {
+                    setSessions((s) => [...s, ...r.sessions]);
+                    setCursor(r.next_cursor);
+                  })
+                  .catch((e) => setError(errorText(e, "load more sessions")))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              Load more sessions
+            </Button>
+          )}
+        </ChromePage>
+    </PageChrome>
   );
 }

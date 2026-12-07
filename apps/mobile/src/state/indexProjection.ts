@@ -23,10 +23,16 @@ export function applyIndexEvent<S extends ThreadIndex>(
       if (event.thread.subagent || event.thread.delegation) return state;
       const current = state.threads.find((t) => t.id === event.thread.id);
       if (current && current.last_seq > event.seq) return state;
+      // Rows inside thread events never carry the reply preview (the daemon keeps reply text out of its log):
+      // keep the one the list gave.
+      const next =
+        current?.latest_reply_preview && !event.thread.latest_reply_preview
+          ? { ...event.thread, latest_reply_preview: current.latest_reply_preview }
+          : event.thread;
       return {
         ...state,
         threads: [
-          event.thread,
+          next,
           ...state.threads.filter((t) => t.id !== event.thread.id),
         ],
       };

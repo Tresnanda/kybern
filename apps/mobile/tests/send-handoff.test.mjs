@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import * as geometry from "../src/components/liquid/sendGeometry.ts";
+import * as sendTransition from "../src/state/sendTransition.ts";
 
 // Execute the actual Flight component with controllable UI/RN schedulers.
 // Native measurement is the input; RN completion deliberately stays queued.
@@ -19,7 +20,7 @@ const compiled = ts.transpileModule(`${source}\nexport { Flight };`, {
   },
 }).outputText;
 
-function mountFlight() {
+function mountFlight(flightProps = {}) {
   const effects = [];
   const styles = [];
   const queued = [];
@@ -71,7 +72,7 @@ function mountFlight() {
       scheduleOnRN: (fn, ...args) => queued.push(() => fn(...args)),
     },
     "../../features/MessagePart": {},
-    "../../state/sendTransition": {},
+    "../../state/sendTransition": sendTransition,
     "../../ui/theme": { useTheme: () => ({ colors: { raised: "#eee" } }) },
     "./sendGeometry": geometry,
   };
@@ -95,6 +96,7 @@ function mountFlight() {
         bubbleRef: {},
         parts: {},
       },
+      ...flightProps,
     },
     origin: { x: 0, y: 0 },
     finish: () => {
@@ -103,7 +105,7 @@ function mountFlight() {
   });
   effects.forEach((effect) => effect());
   return {
-    frame: () => frame(),
+    frame: (dt = 16) => frame({ timeSincePreviousFrame: dt }),
     move: (x, y) => {
       target = { pageX: x, pageY: y };
     },
@@ -126,17 +128,19 @@ test("landing keeps tracking late keyboard/list movement until React removes the
   flight.frame();
   assert.equal(flight.queued, 1);
   assert.equal(flight.completions, 0); // RN thread is busy: overlay is still visible.
-  flight.move(240, 318);
-  flight.frame();
-  assert.equal(
-    flight.offset()[1],
-    18,
-    "visible overlay must not freeze before the real bubble replaces it",
-  );
+  // Steady motion (the keyboard closing, an animated scroll) is followed exactly.
+  for (const y of [306, 312, 318]) {
+    flight.move(240, y);
+    flight.frame();
+    assert.ok(
+      Math.abs(flight.offset()[1] - (y - 300)) < 1e-6,
+      "visible overlay must not freeze before the real bubble replaces it",
+    );
+  }
   flight.move(244, 324);
   flight.frame();
   assert.equal(flight.offset()[0], 4);
-  assert.equal(flight.offset()[1], 24);
+  assert.ok(Math.abs(flight.offset()[1] - 24) < 1e-6);
   assert.equal(
     flight.queued,
     1,
@@ -153,4 +157,50 @@ test("destination offsets are correct before the completion handoff", () => {
   assert.equal(flight.offset()[0], 7);
   assert.equal(flight.offset()[1], 12);
   assert.equal(flight.queued, 0);
+});
+
+test("a landing spot that steps (a row inserted above it) is glided onto, never jumped to", () => {
+  const flight = mountFlight();
+  flight.frame();
+  // The settings row lands above the bubble: the bubble's row moves 36 pt in one frame.
+  flight.move(240, 336);
+  flight.frame();
+  const shown = [flight.offset()[1]];
+  for (let i = 0; i < 40; i++) {
+    flight.frame();
+    shown.push(flight.offset()[1]);
+  }
+  assert.ok(shown[0] < 3, `no visible step on the frame the row moved (${shown[0]})`);
+  for (let i = 1; i < shown.length; i++) {
+    assert.ok(shown[i] >= shown[i - 1] - 1e-9, "one direction, no bounce back");
+    assert.ok(shown[i] - shown[i - 1] < 12, "no frame jumps");
+    assert.ok(shown[i] <= 36 + 1e-9, "never overshoots the row");
+  }
+  assert.ok(Math.abs(shown.at(-1) - 36) < 0.5, "ends exactly on the row");
+});
+
+test("the overlay is never removed while it is still gliding onto a moved row", () => {
+  const flight = mountFlight();
+  flight.frame();
+  flight.move(240, 400);
+  flight.frame();
+  flight.frame();
+  flight.frame();
+  assert.equal(flight.queued, 0, "hand over only once the overlay sits on the real bubble");
+  for (let i = 0; i < 60; i++) flight.frame();
+  assert.equal(flight.queued, 1);
+  assert.ok(Math.abs(flight.offset()[1] - 100) < 0.5);
+});
+
+test("a send from Home stays in the air until the thread's own bubble has taken over and its list shows", () => {
+  const onHome = mountFlight({ handOff: true, arrived: false, destination: { bubble: { x: 240, y: 300, width: 100, height: 50 }, bubbleRef: {}, parts: {}, provisional: true } });
+  for (let i = 0; i < 10; i++) onHome.frame();
+  assert.equal(onHome.queued, 0, "landing on Home's stand-in does not end the flight");
+  const listHidden = mountFlight({ handOff: true, arrived: false });
+  for (let i = 0; i < 10; i++) listHidden.frame();
+  assert.equal(listHidden.queued, 0, "the thread's list is still hidden: keep the overlay");
+  const shown = mountFlight({ handOff: true, arrived: true });
+  shown.frame();
+  shown.frame();
+  assert.equal(shown.queued, 1);
 });

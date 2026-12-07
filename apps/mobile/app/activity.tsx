@@ -1,113 +1,82 @@
 import { router } from "expo-router";
-import { ScrollView, View, useWindowDimensions } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useCallback } from "react";
+import { View } from "react-native";
 import { ApprovalPanel } from "../src/features/Approvals";
-import { count } from "../src/state/format";
-import { useApp } from "../src/state/runtime";
-import { ListRow, SectionHeader } from "../src/ui/List";
-import { Empty } from "../src/ui/primitives";
-import { StatusGlyph } from "../src/ui/TaskGlyphs";
-import { CONTENT_MAX_WIDTH, gutter, space, useTheme } from "../src/ui/theme";
-import { useLists } from "../src/state/useLists";
+import { activityRows, workParts, type ActivityRow } from "../src/features/homeModel";
+import { useSpaceLive } from "../src/features/useSpaceLive";
+import { agentsModel } from "../src/state/agents";
+import type { ListsView } from "../src/state/machineLists";
+import { useApp, useThreadValue } from "../src/state/runtime";
+import type { ThreadState } from "../src/state/transcript";
+import { Empty, Group, Row } from "../src/ui/primitives";
+import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 
-const openThread = (id: string) => router.push({ pathname: "/thread/[id]", params: { id } });
+/** The first live process's command ("pnpm dev"), else the first live agent's name; null before the thread loads. */
+function liveWorkName(snapshot: ThreadState): string | null {
+  const model = agentsModel([], snapshot.tasks);
+  return model.processes.find((row) => row.active)?.title ?? model.agents.find((row) => row.active)?.title ?? null;
+}
 
-/** What needs a decision, then what is running. One empty state when there is neither. */
+/**
+ * One thread at work: its title, then what runs in it by name ("pnpm dev"),
+ * the counts and where it lives, so "1 process" on Home reads as that process here.
+ */
+function WorkRow({ row, lists }: { row: ActivityRow; lists: ListsView }) {
+  const { thread } = row;
+  const name = useThreadValue(thread.id, liveWorkName);
+  const parts = workParts(row);
+  const project = lists.projects.find((p) => p.id === thread.project_id)?.name;
+  const machine = lists.machineOfThread(thread.id);
+  const detail = [name, ...(parts.length ? parts : ["Working"]), project, machine?.showGlyph ? machine.name : null]
+    .filter(Boolean)
+    .join(" · ");
+  const open = useCallback(() => router.push({ pathname: "/thread/[id]", params: { id: thread.id } }), [thread.id]);
+  return <Row title={thread.title || "Untitled thread"} detail={detail} detailLines={2} icon="circle.dotted" onPress={open} />;
+}
+
+/**
+ * Approvals waiting on the computer the phone is at, and every thread at work
+ * in the active space on every linked machine. The working list is
+ * `activityRows` over `useSpaceLive`, the same selector Home's Activity tile
+ * sums, so the tile's "1 process" is always a row here.
+ */
 export default function Activity() {
   const app = useApp();
-  // Every machine's projects: the computer the phone is at may be away (#245).
-  const lists = useLists(null);
-  const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
-  const running = app.threads.filter(
-    (t) =>
-      t.status === "running" ||
-      t.status === "awaiting-approval" ||
-      app.activity.some(
-        (a) =>
-          a.thread_id === t.id &&
-          a.active_agents + a.active_processes + a.active_monitors > 0,
-      ),
-  );
-  const title = (threadId: string) =>
-    app.threads.find((t) => t.id === threadId)?.title || "Untitled thread";
+  const { lists, live, isWorking } = useSpaceLive();
+  const working = activityRows(live, lists.activity, isWorking);
+  const idle = !app.approvals.length && !working.length;
   return (
-    <ScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      style={{ flex: 1, backgroundColor: colors.background }}
-      contentContainerStyle={{
-        flexGrow: 1,
-        paddingBottom: insets.bottom + space["2xl"],
-        width: "100%",
-        maxWidth: CONTENT_MAX_WIDTH,
-        alignSelf: "center",
-      }}
-    >
-      {!app.approvals.length && !running.length ? (
-        <Empty
-          icon="checkmark.circle"
-          title="Nothing needs you"
-          detail="Approvals and running agents show up here."
-        />
-      ) : null}
-      {app.approvals.length > 0 && (
-        <>
-          <SectionHeader title="Needs you" count={app.approvals.length} inset first />
-          {app.approvals.map((approval) => (
-            <View key={approval.id} style={{ marginBottom: space.lg }}>
-              <ListRow
-                title={title(approval.thread_id)}
-                leading={<StatusGlyph phase="waiting" size={16} />}
-                chevron
-                onPress={() => openThread(approval.thread_id)}
-              />
-              <View style={{ paddingHorizontal: gutter(width) }}>
-                <ApprovalPanel approval={approval} />
-              </View>
-            </View>
-          ))}
-        </>
-      )}
-      {running.length > 0 && (
-        <>
-          <SectionHeader
-            title="Working now"
-            count={running.length}
-            inset
-            first={!app.approvals.length}
-          />
-          {running.map((t, index) => {
-            const a = app.activity.find((x) => x.thread_id === t.id);
-            const detail = [
-              lists.projects.find((p) => p.id === t.project_id)?.name,
-              a?.active_agents ? count(a.active_agents, "agent") : "",
-              a?.active_processes ? count(a.active_processes, "process", "processes") : "",
-              a?.active_monitors ? count(a.active_monitors, "monitor") : "",
-            ]
-              .filter(Boolean)
-              .join(" · ");
-            return (
-              <ListRow
-                key={t.id}
-                title={t.title || "Untitled thread"}
-                subtitle={detail || undefined}
-                subtitleLines={1}
-                leading={
-                  <StatusGlyph
-                    phase={t.status === "awaiting-approval" ? "waiting" : "working"}
-                    size={16}
-                    animated
-                  />
-                }
-                chevron
-                separator={index < running.length - 1}
-                onPress={() => openThread(t.id)}
-              />
-            );
-          })}
-        </>
-      )}
-    </ScrollView>
+    <PageChrome title="Activity" variant="large">
+      {/* One empty state when nothing is happening: no intro, no empty section headers. */}
+      <ChromePage contentStyle={idle ? { flexGrow: 1 } : undefined}>
+        {idle ? (
+          <Empty icon="checkmark.circle" title="Nothing running" detail="Approvals and agents at work show up here." />
+        ) : (
+          <>
+            {app.approvals.length ? (
+              <Group title="Needs your attention">
+                {app.approvals.map((a) => (
+                  <View key={a.id} style={{ gap: 10, marginBottom: 20 }}>
+                    <Row
+                      title={lists.threads.find((t) => t.id === a.thread_id)?.title || "Open thread"}
+                      icon="text.bubble"
+                      onPress={() => router.push({ pathname: "/thread/[id]", params: { id: a.thread_id } })}
+                    />
+                    <ApprovalPanel approval={a} />
+                  </View>
+                ))}
+              </Group>
+            ) : null}
+            {working.length ? (
+              <Group title="Working now">
+                {working.map((row) => (
+                  <WorkRow key={row.thread.id} row={row} lists={lists} />
+                ))}
+              </Group>
+            ) : null}
+          </>
+        )}
+      </ChromePage>
+    </PageChrome>
   );
 }

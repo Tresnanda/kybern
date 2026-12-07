@@ -21,7 +21,7 @@ pnpm ios
 pnpm start --lan
 ```
 
-For Expo Go, install a version that supports SDK 57, then run `pnpm start:go --lan`
+For Expo Go, install a version that supports SDK 58, then run `pnpm start:go --lan`
 and scan its QR code. The normal `pnpm start` QR opens the Kybern development app.
 Expo Go does not list this app automatically; EAS registration does not publish it
 there. Config plugins and the Kybern URL scheme require a development build.
@@ -73,7 +73,7 @@ each machine's last lists for "Offline · last seen".
 
 - Storage: records in SecureStore `kybern.ink.machines`, one token per machine in
   `kybern.ink.token.<id>`, the machine the phone is at in `kybern.ink.active`, and the
-  bounded list cache in `kybern-machine-cache.json`; notes and tasks in `kybern-list-cache.json`
+  bounded list cache in `kybern-machine-cache.json`; notes, tasks and each machine's agents and models in `kybern-list-cache.json`
   and opened transcripts in `kybern-transcripts.db`. The first start after the update
   migrates `kybern.ink.environments` (tokens move out of the JSON, the old item is deleted).
 - Lists: with two or more machines Home, Threads and the iPad sidebar read the merged
@@ -100,6 +100,10 @@ each machine's last lists for "Offline · last seen".
   tasks (`state/listCache.ts`) show before the first refresh; the thread list loads by cursor;
   the top rows of a list prefetch their first page. Removing a machine deletes its copies;
   removing the last one deletes all of them. See `perf/instant-load-2026-11.md`.
+  Every screen paints from these copies on its first frame (`perf/first-paint-2026-12.md`): a saved transcript is
+  read synchronously before the thread screen's first render, lists are read beside the event subscription, threads
+  waiting on you, running and last opened are caught up at launch and on return, a row starts its thread when a finger
+  touches it, and pin and archive show before the machine answers.
 - Screen: Settings → Machines (`app/machines.tsx`): status, Pause, Remove (forget on this
   phone, remove from the network, lost or stolen), Found on your tailnet · Add, Add by code.
 
@@ -124,9 +128,13 @@ Provider capabilities and installed tools determine which actions are available.
 Handoff starts a new agent conversation from the source transcript in the project;
 it does not transfer a running agent process or an uncommitted worktree.
 
-The model picker accepts custom IDs as well as discovered models. Open **Model**,
-enter the exact ID in **Find or enter a model**, then choose **Use “…”**. The same
-choice is available in thread setup and handoff. Selected custom IDs remain visible
+The model sheet (tap the model pill in the composer) lists each agent account on
+a rail beside its models; choosing a model switches the agent, account and model
+together. Star a model to keep it under **Favourites** on this phone. The bar at
+the bottom sets fast mode and reasoning effort. The sheet accepts custom IDs as
+well as discovered models: type the exact ID in **Search models**, then choose
+**Use “…”**. The same sheet is used in thread setup and handoff. The composer's
+shield opens the permission choice and its context ring opens usage. Selected custom IDs remain visible
 even when the agent's catalog does not list them. Kybern sends the ID unchanged;
 the connected harness determines which models are available to its account.
 
@@ -230,8 +238,8 @@ install the two pinned packages into a scratch folder, then run:
 XTERM_PACKAGES=/path/to/scratch node apps/mobile/scripts/build-terminal.mjs
 ```
 
-`plugins/withSceneLifecycle.js` supplies the UIScene lifecycle needed by the iOS 27
-SDK until Expo provides its own scene delegate. Native `ios/` and `android/`
+Expo SDK 58's template supplies the UIScene lifecycle the iOS 27 SDK requires
+(`SceneDelegate: ExpoAppSceneDelegate`). Native `ios/` and `android/`
 directories are generated and ignored.
 
 ## Verify
@@ -310,9 +318,9 @@ See the [physical iPad verification](perf/ipad-attachments-2026-09-10.md) for
 the distinct causes, release-build checks, and device-test limits.
 
 Threads (phone) and the iPad sidebar share one row and one set of rules
-(`src/state/threadList.ts`, `src/features/ThreadRows.tsx`): a status glyph or the
-agent's mark with an unread dot, title, project · agent · state, time, and a
-"Needs input" / "Pending approval" badge from the shared `threadAttention` rules.
+(`src/state/threadList.ts`, `src/features/ThreadRows.tsx`): the agent's mark,
+title and status, two lines of the latest reply, then project, machine and the
+thread's pull requests (see the inbox section of `docs/design-system.md`).
 Unread marks and dismissed attention are kept per computer in a small JSON file
 (`src/state/prefs.ts`); waiting requests come from `threads.list` activity.
 Delegated and subagent children nest under their parent while they work
@@ -476,7 +484,8 @@ Physical iOS development builds require Apple signing and registered devices.
 Store submission credentials are configured when preparing a release. Native changes, including Android
 system appearance, require a new development build; Metro reload is insufficient.
 
-Android uses bundled Material Symbols alongside iOS SF Symbols. Root surfaces and
+Android draws Hugeicons (`@hugeicons/react-native`, the free stroke-rounded set) where iOS
+draws SF Symbols; `src/ui/icons.ts` pairs them. Root surfaces and
 system bar content follow the selected appearance. The terminal empty state keeps
 its own responsive inset while an open shell retains the full canvas. Latest sits
 at the trailing edge of the Files, Terminal, and Tasks & agents row.

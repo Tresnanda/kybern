@@ -18,15 +18,16 @@ import {
   scaleTypeTable,
   type TextScale,
 } from "./textScale";
+import { scale as baseScale } from "./typeScale";
 
-// Ink palette. `background` is a plain page, `grouped` a settings-style page
-// behind `surface` groups, `raised` a control fill (fields, chips, pressed rows).
-// `card` lifts a block off `background` where `surface` would not show.
+// Ink palette (the September 2026 look). Pages are plain `background`; `grouped`
+// and `card` are kept as names for newer screens but draw like the old page and
+// `raised` fill, so nothing turns into grey settings cards.
 const light = {
   background: "#FFFFFF",
-  grouped: "#F2F2F7",
+  grouped: "#FFFFFF",
   surface: "#FFFFFF",
-  card: "#F4F4F5",
+  card: "#F2F2F2",
   raised: "#F2F2F2",
   ink: "#1A1C1F",
   secondary: "#666666",
@@ -35,7 +36,7 @@ const light = {
   inverse: "#FFFFFF",
   accent: "#0969DA",
   accentSoft: "#EAF3FF",
-  /** The one commit button per screen. Never pure white in dark mode. */
+  /** The ink-filled button. */
   prominent: "#1A1C1F",
   onProminent: "#FFFFFF",
   /** Text on an `accent` fill (count badges). */
@@ -45,6 +46,8 @@ const light = {
   negativeSoft: "#FCEBEA",
   warning: "#856014",
   warningSoft: "#FAF2DF",
+  /** Kept for older callers: the model sheet pins with `accent` now (stars are banned). */
+  star: "#E8800C",
   code: "#F5F5F5",
   /** Dialog backdrop. Sheets use `scrim` (32 % light, 48 % dark), menus `scrimLight` (20 % / 36 %). */
   backdrop: "#00000066",
@@ -55,25 +58,26 @@ const light = {
 };
 const dark: typeof light = {
   background: "#181818",
-  grouped: "#111111",
+  grouped: "#181818",
   surface: "#202020",
-  card: "#232325",
+  card: "#2B2B2B",
   raised: "#2B2B2B",
   ink: "#FFFFFF",
   secondary: "#B3B3B3",
   muted: "#999999",
-  line: "#333333",
+  line: "#373737",
   inverse: "#181818",
   accent: "#339CFF",
   accentSoft: "#203247",
-  prominent: "#E9E9EB",
-  onProminent: "#141414",
+  prominent: "#FFFFFF",
+  onProminent: "#181818",
   onAccent: "#FFFFFF",
   positive: "#40C977",
   negative: "#FA423E",
   negativeSoft: "#3A2222",
   warning: "#DFBD7C",
   warningSoft: "#383024",
+  star: "#FF9F0A",
   code: "#222222",
   backdrop: "#00000088",
   // Black over a near-black page needs about twice the light theme's alpha to
@@ -172,22 +176,22 @@ export const useTextScale = () => useContext(TextScaleContext);
 export const useType = () => scaleTypeTable(type, useContext(TextScaleContext).textScale);
 
 /**
- * Spacing. Within a group items sit `sm` apart; groups sit `2xl` apart (at least
- * twice the inner gap). Single-line rows pad 11 vertically (44 pt), rows with a
- * subtitle 10. Use `gutter()` for the page edge.
+ * Spacing (the September scale: xs 4, sm 8, md 12, lg 20, xl 28, xxl 40). The
+ * `2xs`/`2xl`/`3xl` names newer screens use sit on the same steps.
  */
 export const space = {
   "2xs": 2,
   xs: 4,
   sm: 8,
   md: 12,
-  lg: 16,
-  xl: 24,
-  "2xl": 32,
+  lg: 20,
+  xl: 28,
+  xxl: 40,
+  "2xl": 40,
   "3xl": 48,
 } as const;
-/** Page side margin: 16 on phones, 24 once the content column is 600 pt wide. */
-export const gutter = (width: number) => (width >= 600 ? space.xl : space.lg);
+/** Page side margin: 24, as every page had. */
+export const gutter = (_width: number) => 24;
 /** Readable content column. */
 export const CONTENT_MAX_WIDTH = 760;
 
@@ -198,48 +202,31 @@ export const CONTENT_MAX_WIDTH = 760;
 export const radius = {
   xs: 6,
   sm: 10,
-  md: 14,
-  lg: 20,
+  md: 16,
+  lg: 18,
   xl: 28,
   full: 999,
 } as const;
 
-/** Monospace for commands, paths, branches, code: SF Mono on iOS, Roboto Mono-ish on Android. */
-export const MONO = Platform.select({ ios: "ui-monospace", default: "monospace" });
+/** Monospace for commands, paths, branches, code: Menlo on iOS, monospace on Android. */
+export const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 
 /**
- * Type scale. Sizes are iOS Dynamic Type "Large" defaults and Android sp; text
- * scales with the system setting (see `T` for the per-role ceilings).
- * iOS style → Android M3 role:
- *   largeTitle Large Title → headlineMedium · title Title 2 → titleLarge ·
- *   headline Headline → titleMedium · body Body → bodyLarge · callout Callout →
- *   bodyLarge · subhead Subheadline → bodyMedium · footnote Footnote → bodySmall ·
- *   sectionHeader Footnote semibold → labelLarge · caption Caption 1 → labelMedium.
+ * Type scale (`typeScale.ts`; table in docs/design-system.md): bold titles
+ * with per-size negative tracking, bold 17 pt section headers in ink, medium
+ * row titles, regular reading text. `display` and `heading` are old names for
+ * `largeTitle` and `headline`.
  */
 const scale = {
-  largeTitle: { fontSize: 34, lineHeight: 41, letterSpacing: -0.4, fontWeight: "700" },
-  title: { fontSize: 22, lineHeight: 28, letterSpacing: -0.3, fontWeight: "600" },
-  headline: { fontSize: 17, lineHeight: 22, letterSpacing: -0.2, fontWeight: "600" },
-  body: { fontSize: 17, lineHeight: 24, letterSpacing: -0.2, fontWeight: "400" },
-  /** Long-form reading (assistant answers, note bodies): body with more leading. */
-  prose: { fontSize: 17, lineHeight: 26, letterSpacing: -0.2, fontWeight: "400" },
-  callout: { fontSize: 16, lineHeight: 21, letterSpacing: -0.1, fontWeight: "400" },
-  subhead: { fontSize: 15, lineHeight: 20, letterSpacing: -0.1, fontWeight: "400" },
-  /** Control labels: buttons, chips, segmented items. */
-  label: { fontSize: 15, lineHeight: 20, letterSpacing: -0.1, fontWeight: "500" },
-  footnote: { fontSize: 13, lineHeight: 18, letterSpacing: 0, fontWeight: "400" },
-  sectionHeader: { fontSize: 13, lineHeight: 18, letterSpacing: 0, fontWeight: "600" },
-  caption: { fontSize: 12, lineHeight: 16, letterSpacing: 0, fontWeight: "400" },
+  ...baseScale,
   /** Inline machine text in rows: commands, paths, branches. */
-  code: { fontSize: 13, lineHeight: 18, letterSpacing: 0, fontFamily: MONO, fontWeight: "400" },
+  code: { fontSize: 13, lineHeight: 19, fontFamily: MONO, fontWeight: "400" },
   /** Blocks of code and terminal-like output. */
-  mono: { fontSize: 13, lineHeight: 20, letterSpacing: 0, fontFamily: MONO, fontWeight: "400" },
+  mono: { fontSize: 13, lineHeight: 21, fontFamily: MONO, fontWeight: "400" },
 } as const;
 export const type = {
   ...scale,
-  /** @deprecated Use `largeTitle`. */
   display: scale.largeTitle,
-  /** @deprecated Use `headline`. */
   heading: scale.headline,
 } as const;
 export type TypeRole = keyof typeof type;

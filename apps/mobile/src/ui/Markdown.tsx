@@ -5,7 +5,7 @@ import { router } from "expo-router";
 import { chatLink, kybernRef, splitKybernRefs, type KybernRef } from "../../../../packages/kybern-client/src/chatLinks";
 import { ChatFileContext } from "../state/chatFileContext";
 import { Alert } from "./Alert";
-import { Linking, ScrollView, Text, View, type ViewStyle } from "react-native";
+import { Linking, ScrollView, View, type ViewStyle } from "react-native";
 import { threadImageSource } from "../state/machineRequests";
 import { Lightbox } from "../features/Lightbox";
 import { Icon, IconButton, T, Tap, styles } from "./primitives";
@@ -26,6 +26,7 @@ import { TaskRef } from "./TaskRef";
 import { NoteRef } from "./NoteRef";
 import { AuthedImage } from "./AuthedImage";
 import { diffRuns, isDiffLanguage } from "../../../../packages/kybern-client/src/diffFence";
+import { Text } from "./Text";
 
 export function openLink(url: string) {
   if (/^(https?:|mailto:)/i.test(url))
@@ -91,13 +92,12 @@ function Inline({ text, checklist }: { text: string; checklist?: boolean }) {
                 key={i}
                 style={{
                   fontFamily: MONO,
-                  // 0.88 em of the 17 pt reading text, on the code fill; nested text cannot pad, so thin spaces do.
-                  fontSize: scaleFont(15, textScale),
-                  backgroundColor: colors.code,
+                  fontSize: scaleFont(14, textScale),
+                  backgroundColor: colors.raised,
                   color: colors.ink,
                 }}
               >
-                {`\u2009${part.slice(1, -1)}\u2009`}
+                {part.slice(1, -1)}
               </Text>
             );
           const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part);
@@ -219,13 +219,13 @@ export const Code = memo(function Code({
     <View
       style={{
         backgroundColor: colors.code,
-        borderRadius: radius.md,
-        borderCurve: "continuous",
+        borderRadius: 16,
         overflow: "hidden",
+        marginVertical: 8,
       }}
     >
       <View style={[styles.spread, { paddingStart: 15, paddingEnd: 4 }]}>
-        <T variant="footnote" tone="secondary">
+        <T variant="caption" tone="secondary">
           {language || (diff ? "Changes" : "Code")}
         </T>
         <IconButton
@@ -494,18 +494,11 @@ const MarkdownParagraph = memo(function MarkdownParagraph({
     );
   }
   if (/^#{1,6}\s/.test(para)) {
-    // Headings step down with their level (ux-app M17): h1 22, h2 19, h3 17,
-    // h4–h6 15 in `secondary`. A screen's own title stays the only larger line.
-    const level = para.indexOf(" ");
+    // September headings: `#` at title size, every other level at heading size.
     return (
       <T
-        variant={level === 1 ? "title" : level <= 3 ? "headline" : "label"}
-        tone={level >= 4 ? "secondary" : "ink"}
-        style={[
-          { marginTop: 12 },
-          level === 2 ? { fontSize: 19, lineHeight: 24 } : null,
-          level >= 4 ? { fontWeight: "600" } : null,
-        ]}
+        variant={para.startsWith("# ") ? "title" : "heading"}
+        style={{ marginTop: 12 }}
       >
         <Inline text={para.replace(/^#{1,6}\s/, "")} />
       </T>

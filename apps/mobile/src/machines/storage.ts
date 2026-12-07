@@ -76,15 +76,17 @@ export async function migrateLegacy(kv: KeyValue): Promise<LoadedMachines | unde
 }
 
 export async function loadMachines(kv: KeyValue): Promise<LoadedMachines> {
-  const saved = (await readJson(kv, RECORDS_KEY)) as { records?: unknown[] } | undefined;
+  // Both items at once: each secure read takes tens of milliseconds on Android, and the cached lists wait for these.
+  const [savedRead, active] = await Promise.all([
+    readJson(kv, RECORDS_KEY),
+    Promise.resolve()
+      .then(() => kv.get(ACTIVE_KEY))
+      .catch(() => null),
+  ]);
+  const saved = savedRead as { records?: unknown[] } | undefined;
   if (!saved) return (await migrateLegacy(kv)) ?? { records: [], activeId: null };
   const records = (Array.isArray(saved.records) ? saved.records : []).filter(isRecord).slice(0, MAX_RECORDS);
-  let activeId: string | null = null;
-  try {
-    activeId = (await kv.get(ACTIVE_KEY)) || null;
-  } catch {
-    activeId = null;
-  }
+  const activeId = active || null;
   return { records, activeId: records.some((r) => r.machineId === activeId) ? activeId : null };
 }
 
