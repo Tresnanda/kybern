@@ -27,7 +27,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { COMMIT, CSS_EASE_OUT, DURATION } from "../components/liquid/motion";
-import { ContextMenu, MenuButton } from "./ActionMenu";
+import { ContextMenu, ValueMenu } from "./ActionMenu";
 import { haptics } from "./haptics";
 import { usePageSettled } from "../navigation/PageSettled";
 import type { MenuItem } from "./menuModel";
@@ -482,9 +482,9 @@ export function ListRow(props: ListRowProps) {
       )}
     </View>
   ) : null;
-  const valueText = value ? (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 1, maxWidth: "55%" }}>
-      <T variant="label" tone="secondary" numberOfLines={1}>
+  const valueInner = value ? (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 1 }}>
+      <T variant="label" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
         {value}
       </T>
       {valueMenu ? (
@@ -492,6 +492,7 @@ export function ListRow(props: ListRowProps) {
       ) : null}
     </View>
   ) : null;
+  const valueText = valueInner ? <View style={{ flexShrink: 1, maxWidth: "55%" }}>{valueInner}</View> : null;
   const end =
     trailing ??
     (checked ? (
@@ -499,41 +500,43 @@ export function ListRow(props: ListRowProps) {
     ) : chevron ? (
       <Icon name="chevron.right" size={13} color={colors.muted} />
     ) : null);
-  const body = (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 14,
-        minHeight: 44,
-        paddingVertical: 15,
-        paddingHorizontal: position.inGroup ? (selected ? 12 : 0) : space.lg,
-        ...(dimmed ? { opacity: 0.55 } : null),
-      }}
-    >
-      {lead}
-      <View style={{ flex: 1, gap: 3 }}>
-        <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.sm }}>
-          <T
-            variant="label"
-            tone={destructive ? "negative" : "ink"}
-            numberOfLines={titleLines}
-            style={[{ flex: 1 }, mono ? MONO_TITLE : null]}
-          >
-            {title}
-          </T>
-          {meta ? (
-            <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
-              {meta}
-            </T>
-          ) : null}
-        </View>
-        {subtitle ? (
-          <T variant="caption" tone="secondary" numberOfLines={subtitleLines} ellipsizeMode={subtitleEllipsize}>
-            {subtitle}
+  const bodyStyle: ViewStyle = {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    minHeight: 44,
+    paddingVertical: 15,
+    paddingHorizontal: position.inGroup ? (selected ? 12 : 0) : space.lg,
+    ...(dimmed ? { opacity: 0.55 } : null),
+  };
+  const titles = (
+    <View style={{ flex: 1, gap: 3 }}>
+      <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.sm }}>
+        <T
+          variant="label"
+          tone={destructive ? "negative" : "ink"}
+          numberOfLines={titleLines}
+          style={[{ flex: 1 }, mono ? MONO_TITLE : null]}
+        >
+          {title}
+        </T>
+        {meta ? (
+          <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
+            {meta}
           </T>
         ) : null}
       </View>
+      {subtitle ? (
+        <T variant="caption" tone="secondary" numberOfLines={subtitleLines} ellipsizeMode={subtitleEllipsize}>
+          {subtitle}
+        </T>
+      ) : null}
+    </View>
+  );
+  const body = (
+    <View style={bodyStyle}>
+      {lead}
+      {titles}
       {valueText}
       {end}
     </View>
@@ -542,10 +545,25 @@ export function ListRow(props: ListRowProps) {
   const a11y = label ?? [title, subtitle, value, meta, checked ? "selected" : ""].filter(Boolean).join(", ");
   let row: ReactNode;
   if (valueMenu) {
+    // The menu grows out of the value and returns into it; the row's name stays put.
     row = (
-      <MenuButton items={valueMenu} title={title} label={a11y} disabled={disabled} radius={0} style={{ backgroundColor: background }}>
-        {body}
-      </MenuButton>
+      <ValueMenu
+        items={valueMenu}
+        title={title}
+        label={a11y}
+        disabled={disabled}
+        style={[bodyStyle, { backgroundColor: background }]}
+        valueStyle={{ maxWidth: "55%" }}
+      >
+        {(anchor) => (
+          <>
+            {lead}
+            {titles}
+            {valueInner ? anchor(valueInner) : null}
+            {end}
+          </>
+        )}
+      </ValueMenu>
     );
   } else if (menu?.length) {
     row = (

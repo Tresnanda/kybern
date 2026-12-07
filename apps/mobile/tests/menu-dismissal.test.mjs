@@ -21,7 +21,7 @@ const compiled = ts.transpileModule(source, {
 }).outputText;
 
 function mountMenu(platform, reduced, closingMotion, exit) {
-  const slots = [], effects = [], animations = [], rn = [];
+  const slots = [], effects = [], animations = [], rn = [], frames = [];
   let cursor = 0, open = true, launches = 0;
   const slot = (create) => {
     const index = cursor++;
@@ -89,7 +89,7 @@ function mountMenu(platform, reduced, closingMotion, exit) {
     },
   };
   const exports = {};
-  runInNewContext(compiled, { exports, require: (id) => {
+  runInNewContext(compiled, { exports, requestAnimationFrame: (fn) => frames.push(fn), require: (id) => {
     assert.ok(id in modules, `Unexpected dependency: ${id}`);
     return modules[id];
   } });
@@ -121,6 +121,8 @@ function mountMenu(platform, reduced, closingMotion, exit) {
     finishAnimation() {
       animations.splice(0).forEach((done) => done(true));
       rn.splice(0).forEach((fn) => fn());
+      // The menu unmounts a couple of frames after its return, once the page has repainted.
+      while (frames.length) frames.splice(0).forEach((fn) => fn());
       modal = render();
     },
     get modal() { return modal; },
