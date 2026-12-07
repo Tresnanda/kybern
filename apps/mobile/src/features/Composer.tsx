@@ -11,6 +11,7 @@ import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { ComposerCamera } from "./ComposerCamera";
 import { withAttachments } from "../state/capabilities";
+import { InlineToken } from "../ui/InlineToken";
 import { File } from "expo-file-system";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
@@ -370,20 +371,26 @@ export const Composer = memo(function Composer({
     segments.some((segment) => segment.kind === "token");
   // Android keeps a native editor; styling uses a separate paint layer.
   // Paint its inline styling in a scroll-synchronized, noninteractive layer.
+  // The width of `@` and `$` at the composer's type size, measured off screen: Android's paint layer draws a token's
+  // glyph in exactly that room.
+  const [markerWidths, setMarkerWidths] = useState<{ "@"?: number; "$"?: number }>({});
+  const measureMarker = (marker: "@" | "$") => (event: { nativeEvent: { lines: { width: number }[] } }) => {
+    const width = event.nativeEvent.lines[0]?.width;
+    if (width && width !== markerWidths[marker]) setMarkerWidths((previous) => ({ ...previous, [marker]: width }));
+  };
+  // Tokens are accent text, no tinted block. Android's paint layer also draws each token's glyph over its invisible
+  // `@`/`$`; an iOS text field can't hold a view inside its text, so there they are coloured text alone.
   const highlightedText = (
     <Text key={`${fontScale}:${textScale}`} style={type.body}>
-      {segments.map((segment, index) => (
-        <Text
-          key={index}
-          style={{
-            color: segment.kind === "token" ? colors.accent : colors.ink,
-            backgroundColor:
-              segment.kind === "token" ? colors.accentSoft : "transparent",
-          }}
-        >
-          {segment.text}
-        </Text>
-      ))}
+      {segments.map((segment, index) =>
+        segment.kind === "token" && Platform.OS === "android" ? (
+          <InlineToken key={index} text={segment.text} part={segment.part} markerWidth={markerWidths[segment.text[0] === "$" ? "$" : "@"]} />
+        ) : (
+          <Text key={index} style={{ color: segment.kind === "token" ? colors.accent : colors.ink }}>
+            {segment.text}
+          </Text>
+        ),
+      )}
     </Text>
   );
   const replaceTrigger = useRef(false);
@@ -1170,7 +1177,9 @@ export const Composer = memo(function Composer({
             style={[
               type.body,
               {
-                color: androidHighlight ? "transparent" : colors.ink,
+                // Android reads a colour of exactly 0 ("transparent") as unset and draws the default black, which
+                // showed around the token glyphs; one step of alpha is invisible and taken as a colour.
+                color: androidHighlight ? "rgba(0,0,0,0.004)" : colors.ink,
                 textAlignVertical: "top",
                 minHeight: 44,
                 maxHeight: 180,
@@ -1182,6 +1191,19 @@ export const Composer = memo(function Composer({
           >
             {Platform.OS === "android" ? undefined : highlightedText}
           </TextInput>
+          {Platform.OS === "android" &&
+            (["@", "$"] as const).map((marker) => (
+              <Text
+                key={`${marker}:${fontScale}:${textScale}`}
+                onTextLayout={measureMarker(marker)}
+                pointerEvents="none"
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+                style={[type.body, { position: "absolute", opacity: 0, left: 0, top: 0 }]}
+              >
+                {marker}
+              </Text>
+            ))}
           {androidHighlight && (
             <Animated.View
               pointerEvents="none"
