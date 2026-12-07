@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { greeting, homeBento, homeCaption, homeCounts, projectState } from "../src/features/homeModel.ts";
+import { greeting, homeBento, homeCaption, homeCounts } from "../src/features/homeModel.ts";
 
 const now = new Date(2026, 11, 6, 19, 30);
 const yesterday = new Date(2026, 11, 5, 12).toISOString();
@@ -82,9 +82,3 @@ test("the greeting names the time of day; the caption the date and one real coun
   assert.equal(homeCaption(now, { running: 2, needs: 0, review: 0 }, 0, "en-GB"), "Sunday 6 December");
 });
 
-test("a project card names its most urgent state, else Idle", () => {
-  assert.equal(projectState({ running: 2, needs: 1, review: 0 }).text, "1 needs you");
-  assert.equal(projectState({ running: 2, needs: 0, review: 4 }).text, "2 running");
-  assert.equal(projectState({ running: 0, needs: 0, review: 1 }).spoken, "1 thread to review");
-  assert.equal(projectState({ running: 0, needs: 0, review: 0 }).text, "Idle");
-});

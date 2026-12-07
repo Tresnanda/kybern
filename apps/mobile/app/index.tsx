@@ -17,8 +17,8 @@ import { composerContextParts } from "../src/features/composerContextModel";
 import { ThreadListRow, type ThreadRowContext } from "../src/features/ThreadRows";
 import { inboxOrder } from "../src/features/inboxModel";
 import { useSpaceLive } from "../src/features/useSpaceLive";
-import { greeting, homeBento, homeBucket, homeCaption, homeCounts, tasksToDo, type HomeCounts, type HomeTileKey } from "../src/features/homeModel";
-import { HomeBento, HomeProjectCards, type HomeProject } from "../src/features/HomeDashboard";
+import { greeting, homeBento, homeBucket, homeCaption, homeCounts, tasksToDo, type HomeTileKey } from "../src/features/homeModel";
+import { HomeBento } from "../src/features/HomeDashboard";
 import { useMinuteClock } from "../src/features/TaskRow";
 import { useTasks } from "../src/state/tasks";
 import { SectionHeader } from "../src/ui/List";
@@ -48,15 +48,14 @@ import { DRAFT_SEND_THREAD, outgoingBlock } from "../src/state/sendTransition";
 import { UserMessageBubble } from "../src/features/UserMessageBubble";
 
 /**
- * The threads Home offers to pick up: the first three in the inbox's order
- * (pinned, running, needs you, recent; `inboxOrder`).
+ * The threads Home offers to pick up: the first six in the inbox's order
+ * (pinned, running, needs you, recent; `inboxOrder`). Six full rows fill a
+ * phone between the bento and the composer; the rest is "View all".
  */
+const HOME_THREADS = 6;
 function recentThreads(live: readonly Thread[], signals: AttentionSignals, isWorking: (t: Thread) => boolean) {
-  return inboxOrder(live, signals, isWorking).slice(0, 3);
+  return inboxOrder(live, signals, isWorking).slice(0, HOME_THREADS);
 }
-
-/** Project cards on Home's row before "See all". */
-const HOME_PROJECTS = 8;
 
 /** Home's side padding: the September page edge. */
 const PAGE_EDGE = 24;
@@ -179,20 +178,6 @@ export default function Home() {
   }, [allTasks, spaceProjects]);
   const counts = useMemo(() => homeCounts(live, signals, isWorking), [live, signals, isWorking]);
   const bento = useMemo(() => homeBento(live, signals, isWorking, lists.activity), [live, signals, isWorking, lists.activity]);
-  const projectCards = useMemo<HomeProject[]>(() => {
-    const byProject = new Map<string, { counts: HomeCounts; at: string }>();
-    for (const t of live) {
-      const seen = byProject.get(t.project_id) ?? { counts: { running: 0, needs: 0, review: 0 }, at: "" };
-      const bucket = homeBucket(t, signals, isWorking(t));
-      if (bucket) seen.counts[bucket]++;
-      if (t.updated_at > seen.at) seen.at = t.updated_at;
-      byProject.set(t.project_id, seen);
-    }
-    return spaceProjects
-      .filter((p) => !isFreeChatProject(p.id))
-      .map((p) => ({ id: p.id, name: p.name, group: isGroupProject(p), counts: byProject.get(p.id)?.counts ?? { running: 0, needs: 0, review: 0 }, at: byProject.get(p.id)?.at ?? "" }))
-      .sort((a, b) => b.at.localeCompare(a.at) || a.name.localeCompare(b.name));
-  }, [live, spaceProjects, signals, isWorking]);
   const openColumn = (key: HomeTileKey) => {
     if (key === "activity") return router.push("/activity");
     // The wide layout's sidebar is the inbox; there a tile opens its most urgent thread.
@@ -202,12 +187,6 @@ export default function Home() {
       return;
     }
     router.push({ pathname: "/library", params: { show: key } });
-  };
-  // A project card makes its project the composer's and puts the caret there.
-  const [focusKey, setFocusKey] = useState(0);
-  const pickProject = (id: string) => {
-    if (id !== draft.projectId) setDraft({ projectId: id, baseBranch: "" });
-    setFocusKey((k) => k + 1);
   };
   // The threads Home offers to pick up load ahead of a tap (#248).
   useEffect(() => {
@@ -394,7 +373,7 @@ export default function Home() {
           </View>
         ) : (
           <View>
-            {/* The mark, a light display greeting and one caption line (September). */}
+            {/* The mark, the bold greeting and one caption line. */}
             <View accessible={false} style={{ marginBottom: 18 }}>
               <Brand size={30} />
             </View>
@@ -459,21 +438,6 @@ export default function Home() {
                 ))}
               </View>
             )}
-            {projectCards.length ? (
-              <>
-                <SectionHeader
-                  title="Projects"
-                  action={{ title: "See all", label: "See all projects", onPress: () => router.push("/projects") }}
-                />
-                <HomeProjectCards
-                  projects={projectCards.slice(0, HOME_PROJECTS)}
-                  selectedId={project?.id}
-                  edge={PAGE_EDGE}
-                  onPick={pickProject}
-                  onOpen={(id) => router.push({ pathname: "/project", params: { id } })}
-                />
-              </>
-            ) : null}
           </View>
         )}
       </Animated.ScrollView>
@@ -503,7 +467,6 @@ export default function Home() {
             disabled={!reachable || !project}
             prompt={prompt}
             onPromptConsumed={() => setPrompt("")}
-            focusKey={focusKey}
           />
         </View>
         <ComposerBottomSpace />

@@ -1,6 +1,6 @@
-// Home's overview in Kybern's September voice: a light display greeting with
-// one caption line, a bento of status tiles, then what to pick up and the
-// space's projects as cards. Every number is counted from what the phone
+// Home's overview: a bold greeting with one caption line, a bento of status
+// tiles, then the threads to pick up (up to six; Projects lives in the
+// Threads "…" menu). Every number is counted from what the phone
 // really has (the threads list, the attention signals, activity, tasks); a stat
 // the data can't support is left out, never estimated. Pure, so it runs in
 // tests.
@@ -19,7 +19,7 @@
 //   ┌────────────────────────────────────┐
 //   │ • Activity      2 agents · 1 process│  live agents, processes, monitors
 //   └────────────────────────────────────┘
-//   [kybern · 2 running] [site · Idle] …          `projectState`
+//   Pick up a thread                  View all     up to six inbox rows
 //
 // Strings are whole sentences picked by plural rules (`plural`).
 import type { AttentionSignals } from "../../../../packages/kybern-client/src/threadAttention.ts";
@@ -203,26 +203,6 @@ export function homeBento(
       spoken: parts.length ? `Activity, ${andList(parts)} at work` : working ? `Activity, ${working}` : "Activity, idle",
     },
   };
-}
-
-/**
- * A project card's one state line, most urgent first: "1 needs you", then
- * "2 running", then "3 to review", else "Idle". `tone` picks the dot.
- */
-export function projectState(counts: HomeCounts): { text: string; tone: HomeBucket | "idle"; spoken: string } {
-  if (counts.needs) {
-    const text = plural(counts.needs, { one: "{n} needs you", other: "{n} need you" });
-    return { text, tone: "needs", spoken: plural(counts.needs, { one: "{n} thread needs you", other: "{n} threads need you" }) };
-  }
-  if (counts.running) {
-    const text = plural(counts.running, { one: "{n} running", other: "{n} running" });
-    return { text, tone: "running", spoken: plural(counts.running, { one: "{n} thread running", other: "{n} threads running" }) };
-  }
-  if (counts.review) {
-    const text = plural(counts.review, { one: "{n} to review", other: "{n} to review" });
-    return { text, tone: "review", spoken: plural(counts.review, { one: "{n} thread to review", other: "{n} threads to review" }) };
-  }
-  return { text: "Idle", tone: "idle", spoken: "Idle" };
 }
 
 // ---- the greeting line ----
