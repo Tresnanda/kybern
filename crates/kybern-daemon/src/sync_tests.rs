@@ -44,6 +44,7 @@ fn thread_in(host: &Host, project: &Project, title: &str, minutes_ago: i64) -> T
         moved: None,
         older_at: None,
         keep_out_of_older: false,
+        latest_reply_preview: None,
         subagent: None,
         delegation: None,
         members: Vec::new(),
@@ -457,6 +458,60 @@ async fn since_seq_returns_only_changed_rows_archived_ones_and_parents_of_change
     let full = client.call::<ThreadsList>(ThreadsListParams { project_id: Some(project.id), ..Default::default() }).await.unwrap();
     assert_eq!(full.threads.len(), 4, "edited, pinned, quiet and the parent");
     assert!(full.omitted.is_empty());
+}
+
+fn reply(host: &Host, thread: ThreadId, origin: EventOrigin, text: &str) -> ThreadEvent {
+    let payload = EventPayload::AssistantMessageCompleted { message_id: Uuid::now_v7(), origin, text: text.into(), thinking: None };
+    host.state.orchestrator.emit(thread, None, payload).unwrap()
+}
+
+fn preview_of(list: &ThreadsListResult, id: ThreadId) -> Option<&str> {
+    list.threads.iter().find(|thread| thread.id == id).and_then(|thread| thread.latest_reply_preview.as_deref())
+}
+
+#[tokio::test]
+async fn thread_rows_carry_a_plain_preview_of_the_latest_reply() {
+    let host = Host::start().await;
+    let project = project(&host, "previews");
+    let answered = thread_in(&host, &project, "Answered", 5);
+    let silent = thread_in(&host, &project, "Silent", 5);
+    reply(&host, answered.id, EventOrigin::Root, "First answer.");
+    reply(&host, answered.id, EventOrigin::Root, "## Fixed\n\nThe **login** bug in [`auth.rs`](src/auth.rs) is gone.");
+    // Subagent prose and a message that only carried tool calls never replace the main agent's answer.
+    reply(&host, answered.id, EventOrigin::Agent { task_id: "t1".into(), provider_thread_id: None }, "Subagent notes");
+    reply(&host, answered.id, EventOrigin::Root, "  ");
+    let client = host.client().await;
+
+    let list = client.call::<ThreadsList>(ThreadsListParams { project_id: Some(project.id), ..Default::default() }).await.unwrap();
+    assert_eq!(preview_of(&list, answered.id), Some("Fixed The login bug in auth.rs is gone."));
+    assert_eq!(preview_of(&list, silent.id), None);
+    let wire = serde_json::to_value(&list).unwrap();
+    let silent_row = wire["threads"].as_array().unwrap().iter().find(|row| row["id"] == json!(silent.id)).unwrap();
+    assert!(silent_row.get("latest_reply_preview").is_none(), "omitted when unknown");
+
+    let got = client.call::<ThreadsGet>(ThreadsGetParams { thread_id: answered.id, ..Default::default() }).await.unwrap();
+    assert_eq!(got.thread.latest_reply_preview.as_deref(), Some("Fixed The login bug in auth.rs is gone."));
+
+    // A new reply moves the thread past the cursor, and the cursor list carries the new, cut preview.
+    let cursor = list.head_seq.unwrap();
+    reply(&host, silent.id, EventOrigin::Root, &"Long answer ".repeat(40));
+    let changed = client
+        .call::<ThreadsList>(ThreadsListParams { project_id: Some(project.id), since_seq: Some(cursor), ..Default::default() })
+        .await
+        .unwrap();
+    assert_eq!(changed.threads.iter().map(|thread| thread.id).collect::<Vec<_>>(), vec![silent.id]);
+    let cut = preview_of(&changed, silent.id).unwrap();
+    assert!(cut.ends_with("answer…") && cut.chars().count() <= 241, "{cut}");
+
+    // The rows other machines receive carry it too, and it never enters the event log.
+    let snapshot = crate::network::list_cache::local(&host.state).unwrap();
+    assert_eq!(
+        snapshot.threads.iter().find(|thread| thread.id == answered.id).unwrap().latest_reply_preview,
+        got.thread.latest_reply_preview
+    );
+    let event = host.state.orchestrator.emit(answered.id, None, EventPayload::ThreadUpdated { thread: got.thread.clone() }).unwrap();
+    let EventPayload::ThreadUpdated { thread } = event.payload else { unreachable!() };
+    assert_eq!(thread.latest_reply_preview, None);
 }
 
 #[tokio::test]

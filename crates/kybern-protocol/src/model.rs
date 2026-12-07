@@ -639,6 +639,12 @@ pub struct Thread {
     /// The person chose "Never move to Older" for this thread.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_out_of_older: bool,
+    /// The plain text of the latest completed main-agent reply (Markdown stripped, about 240 characters, cut on a
+    /// word with "…"), for thread lists. Never tool output, reasoning or subagent prose. The daemon fills it on
+    /// `threads.list`, `threads.get` and the peer list snapshot only; it is not stored with the row, so a thread
+    /// inside an event (`thread_created`, `thread_updated`) never carries it. Absent when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_reply_preview: Option<String>,
 }
 
 /// What the delegating agent asked this child to be.

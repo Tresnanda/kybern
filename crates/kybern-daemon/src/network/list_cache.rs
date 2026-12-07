@@ -45,6 +45,9 @@ fn bounded(mut value: NetworkListSnapshot) -> NetworkListSnapshot {
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            // Reviewed: the reply preview is what the title already hints at, and only member machines of the same
+            // owner receive or keep it (`keep_network_data`).
+            latest_reply_preview: t.latest_reply_preview,
         })
         .collect();
     value.threads.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
@@ -83,13 +86,16 @@ fn bounded(mut value: NetworkListSnapshot) -> NetworkListSnapshot {
 }
 
 pub fn local(state: &AppState) -> Result<NetworkListSnapshot, RpcError> {
-    Ok(bounded(NetworkListSnapshot {
+    let mut snapshot = bounded(NetworkListSnapshot {
         machine_id: state.network.machine_id().unwrap_or_default(),
         fetched_at: Utc::now(),
         stale: false,
         projects: state.store.projects_list().map_err(RpcError::internal)?,
         threads: state.store.threads_list(None, false).map_err(RpcError::internal)?.into_iter().filter(|t| t.subagent.is_none()).collect(),
-    }))
+    });
+    // Previews for the rows that fit, then bound again: they add up to 300 short lines.
+    state.store.fill_reply_previews(&mut snapshot.threads).map_err(RpcError::internal)?;
+    Ok(bounded(snapshot))
 }
 
 pub fn read(state: &AppState, params: NetworkCachedListsParams) -> Result<NetworkCachedListsResult, RpcError> {

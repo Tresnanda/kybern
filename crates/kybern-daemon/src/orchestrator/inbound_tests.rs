@@ -249,6 +249,7 @@ async fn below_full_access_a_call_may_change_only_threads_the_calling_machine_st
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            latest_reply_preview: None,
             subagent: None,
             delegation: None,
             members: Vec::new(),
