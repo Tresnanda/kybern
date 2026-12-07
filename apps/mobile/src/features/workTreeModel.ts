@@ -9,13 +9,15 @@
 //   └─ Narration between the runs                 "member"  (text part)
 //
 // A live turn's folded runs ("Ran 3 commands") are "run" rows at the top level with their members below.
+// A call that stands alone outside a fold (in flight, failed, or a single step) is a top-level "member", so it
+// draws with the same verb + chip as the steps inside a run.
 // Pure: a pass over the rows `createTurnRows` (state/turnRows.ts) already projects, so the virtual list keeps
 // one row per line, stable keys, and nothing mounted for a closed group. Each row carries its place on the
 // tree (`stems`, `last`) so it draws its own piece of the connector.
 import { runSummary } from "../../../../packages/kybern-client/src/workRun.ts";
 import type { Block } from "../../../../packages/kybern-client/src/transcript.ts";
 import type { LoginRecipe } from "../../../../packages/kybern-client/src/loginRecipes.ts";
-import { workDuration, type TurnRow } from "../state/turnRows.ts";
+import { launchesAgent, orchestrationRow, workDuration, type TurnRow } from "../state/turnRows.ts";
 
 type BlockRow = Extract<TurnRow, { kind: "block" }>;
 
@@ -29,6 +31,25 @@ export type TreePlace = {
   /** The final row of the whole tree: spacing after it, none inside. */
   end: boolean;
 };
+
+/**
+ * One vertical line a row draws, at `level`'s stem (level 0 is the top level's glyph slot). It starts at the row's
+ * top or under its glyph and ends at the row's bottom or at its elbow, where a last child turns into its content.
+ */
+export type RailLine = { level: number; from: "top" | "glyph"; to: "bottom" | "elbow" };
+
+/**
+ * The vertical lines of a row: ancestors' stems that pass through, its own stem (through, or an elbow if it is
+ * the last of its level), and the stem an open row hangs from its own glyph for its children. Every line that
+ * reaches a row's bottom is met at the top of the next row, so no piece of the tree floats free.
+ */
+export function railLines(row: TreePlace & { kind?: string; expanded?: boolean }): RailLine[] {
+  const lines: RailLine[] = [];
+  row.stems.forEach((on, level) => on && lines.push({ level, from: "top", to: "bottom" }));
+  if (row.depth > 0) lines.push({ level: row.depth - 1, from: "top", to: row.last ? "elbow" : "bottom" });
+  if ((row.kind === "worked" || row.kind === "run") && row.expanded) lines.push({ level: row.depth, from: "glyph", to: "bottom" });
+  return lines;
+}
 
 export type TreeRow =
   | ({
@@ -157,6 +178,10 @@ function project(head: Extract<TurnRow, { kind: "work" }>, nested: readonly Bloc
   return out;
 }
 
+/** A tool call outside any fold that has no row of its own (delegations, messages, agent launches do). */
+const lone = (row: TurnRow): row is BlockRow =>
+  row.kind === "block" && !row.nested && row.block.kind === "tool" && !orchestrationRow(row.block) && !launchesAgent(row.block);
+
 /**
  * Turns the work rows of `createTurnRows` into tree rows; every other row passes through unchanged. A fold
  * whose inputs did not change returns the same row objects, so settled rows keep their identity.
@@ -169,6 +194,18 @@ export function createWorkTree() {
     const out: ThreadRow[] = [];
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i]!;
+      if (lone(row)) {
+        // Spacing after the last of consecutive lone calls only, like the steps of a run.
+        const end = !(i + 1 < rows.length && lone(rows[i + 1]!));
+        // A live turn's block rows are new each pass; the member keeps its identity while its block does.
+        const inputs = [row.block, row.thinking, row.signIn, end];
+        const previous = cache.get(row.key);
+        const same = previous && previous.inputs.every((value, k) => value === inputs[k]);
+        const projected = same ? previous.rows : [asMember({ row, part: "block" }, { depth: 0, stems: [], last: true, end })];
+        next.set(row.key, { inputs, rows: projected });
+        out.push(...projected);
+        continue;
+      }
       if (row.kind !== "work") {
         out.push(row);
         continue;

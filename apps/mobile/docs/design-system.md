@@ -548,7 +548,9 @@ opens a tree of runs ("› Ran 6 commands · read 1 file", words from the shared
 `runSummary`) separated by narration; a run opens to its steps: "Ran" + the
 command in a MONO chip on `raised` (`$ cd /home/…`, one line), "Read" + a file
 chip, "Thought". Every step opens in place (output, diff, reasoning). A live
-turn's folded runs use the same run row. Lines are 1 pt `line`, levels 22 pt
+turn's folded runs use the same run row, and a call outside any run (in flight,
+failed, a lone step) is the same verb + chip line with its state (dotted circle,
+check, `!`) in the glyph slot. Lines are 1 pt `line`, levels 22 pt
 apart, each stem hanging from the 14 pt glyph slot above it; a last child ends
 its stem in a 6 pt rounded elbow. Lines are 40 pt with 44 pt targets, `footnote`
 text. Only the chevron moves (0° → 90°, `DURATION.state`, EASE_OUT; none under
