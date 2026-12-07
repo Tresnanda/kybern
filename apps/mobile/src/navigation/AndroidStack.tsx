@@ -21,6 +21,7 @@ import {
 import { useTheme } from "../ui/theme";
 import { FADE } from "../components/liquid/motion";
 import { type PageMeta, type PageState, pagePose } from "./pushFrame";
+import { PageSettledProvider } from "./PageSettled";
 
 const TransitionStack = withScreenTransitions({
   Navigator: Stack,
@@ -196,7 +197,10 @@ function PushPage({
           route={props.route}
         />
       ) : null}
-      <View style={{ flex: 1 }}>{children}</View>
+      <View style={{ flex: 1 }}>
+        {/* Tells the page when its slide has landed (`usePageSettled`), so it can defer work past the first frame. */}
+        <PageSettledProvider>{children}</PageSettledProvider>
+      </View>
     </View>
   );
 }

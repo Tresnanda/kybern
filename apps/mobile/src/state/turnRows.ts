@@ -78,7 +78,7 @@ const activeTask = (block: Block): block is RuntimeTaskBlock =>
 export const runningProcess = (block: Block): block is RuntimeTaskBlock =>
   activeTask(block) && block.task.kind !== "agent";
 
-function launchesAgent(block: Extract<Block, { kind: "tool" }>) {
+export function launchesAgent(block: Extract<Block, { kind: "tool" }>) {
   const leaf = block.call.name.split(/__|[/:.]/).at(-1)!.toLowerCase().replace(/[^a-z]/g, "");
   return ["task", "agent", "subagent", "delegate", "spawnagent"].includes(leaf);
 }

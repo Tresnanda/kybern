@@ -30,7 +30,7 @@ import { Markdown } from "../ui/Markdown";
 import { Icon, T, Tap } from "../ui/primitives";
 import { radius, useTheme } from "../ui/theme";
 import { SignInButton, ToolDetails } from "./WorkRow";
-import type { TreePlace, TreeRow } from "./workTreeModel";
+import { railLines, type TreePlace, type TreeRow } from "./workTreeModel";
 
 type ToolBlock = Extract<Block, { kind: "tool" }>;
 type AssistantBlock = Extract<Block, { kind: "assistant" }>;
@@ -51,37 +51,38 @@ function Line({ style }: { style: object }) {
   return <View pointerEvents="none" style={[{ position: "absolute", backgroundColor: colors.line }, style]} />;
 }
 
-/** A row's place on the tree: the stems that pass through it and its own elbow, then its content one level in. */
-export function TreeRail({ place, anchor = ANCHOR, children }: { place: TreePlace; anchor?: number; children: ReactNode }) {
+/** A row's place on the tree (`railLines`): the stems that pass through it, its own elbow and an open row's stem, then its content one level in. */
+export function TreeRail({ place, anchor = ANCHOR, children }: { place: TreePlace & { kind?: string; expanded?: boolean }; anchor?: number; children: ReactNode }) {
   const { colors } = useTheme();
-  const { depth, stems, last } = place;
+  const { depth } = place;
   const own = (depth - 1) * INDENT + STEM_X;
   const tick = depth * INDENT - GAP - own;
   return (
     <View style={{ paddingStart: depth * INDENT, marginBottom: place.end ? 12 : 0 }}>
-      {stems.map((on, level) => (on ? <Line key={level} style={{ start: level * INDENT + STEM_X, top: 0, bottom: 0, width: 1 }} /> : null))}
-      {depth > 0 &&
-        (last ? (
-          <View
-            pointerEvents="none"
-            style={{
-              position: "absolute",
-              start: own,
-              top: 0,
-              width: tick,
-              height: anchor,
-              borderStartWidth: 1,
-              borderBottomWidth: 1,
-              borderBottomStartRadius: 6,
-              borderColor: colors.line,
-            }}
-          />
-        ) : (
-          <>
-            <Line style={{ start: own, top: 0, bottom: 0, width: 1 }} />
-            <Line style={{ start: own, top: anchor - 0.5, width: tick, height: 1 }} />
-          </>
-        ))}
+      {railLines(place).map((line) => {
+        const start = line.level * INDENT + STEM_X;
+        if (line.to === "elbow")
+          return (
+            <View
+              key={`elbow:${line.level}`}
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                start,
+                top: 0,
+                width: tick,
+                height: anchor,
+                borderStartWidth: 1,
+                borderBottomWidth: 1,
+                borderBottomStartRadius: 6,
+                borderColor: colors.line,
+              }}
+            />
+          );
+        // An open row's stem hangs from under its 14 pt glyph.
+        return <Line key={`${line.from}:${line.level}`} style={{ start, top: line.from === "glyph" ? ANCHOR + 9 : 0, bottom: 0, width: 1 }} />;
+      })}
+      {depth > 0 && !place.last && <Line style={{ start: own, top: anchor - 0.5, width: tick, height: 1 }} />}
       {children}
     </View>
   );
@@ -103,17 +104,11 @@ export function Chevron({ open, size = 11 }: { open: boolean; size?: number }) {
   );
 }
 
-/** The stem that hangs from an open row's glyph to the row's bottom, where its children take over. */
-function OpenStem({ x }: { x: number }) {
-  return <Line style={{ start: x, top: ANCHOR + 9, bottom: 0, width: 1 }} />;
-}
-
 /** "Worked for 2m 4s": a settled turn's folded work. */
 export const WorkedRow = memo(function WorkedRow({ row, onToggle }: { row: Extract<TreeRow, { kind: "worked" }>; onToggle: () => void }) {
   const { colors } = useTheme();
   return (
     <TreeRail place={row}>
-      {row.expanded && <OpenStem x={STEM_X} />}
       <Tap
         label={`${row.expanded ? "Hide" : "Show"} work. ${row.label}${row.failed ? `, ${row.failed}` : ""}`}
         expanded={row.expanded}
@@ -143,7 +138,6 @@ export const RunRow = memo(function RunRow({ row, onToggle }: { row: Extract<Tre
   const label = row.label || "Used tools";
   return (
     <TreeRail place={row}>
-      {row.expanded && <OpenStem x={STEM_X} />}
       <Tap
         label={`${row.expanded ? "Hide" : "Show"} steps. ${label}${row.failed ? `, ${row.failed}` : ""}`}
         expanded={row.expanded}
@@ -194,13 +188,17 @@ export const ToolChipRow = memo(function ToolChipRow({
   signIn,
   expanded,
   onToggle,
+  status = false,
 }: {
   block: ToolBlock;
   threadId: string;
   signIn?: Parameters<typeof SignInButton>[0]["signIn"];
   expanded: boolean;
   onToggle: () => void;
+  /** A call on the top level, outside any run: its state in the glyph slot a run's chevron uses. */
+  status?: boolean;
 }) {
+  const { colors } = useTheme();
   const view = useMemo(() => {
     const activity = toolLine(block.call, block.complete);
     const target = toolTarget(block.call, activity);
@@ -227,12 +225,21 @@ export const ToolChipRow = memo(function ToolChipRow({
   return (
     <View>
       <Tap
-        label={`${spoken}${block.isError ? ", failed" : ""}. ${expanded ? "Hide" : "Show"} details`}
+        label={`${spoken}${block.isError ? ", failed" : block.complete ? "" : ", running"}. ${expanded ? "Hide" : "Show"} details`}
         expanded={expanded}
         onPress={onToggle}
         hitSlop={SLOP}
         style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: LINE }}
       >
+        {status && (
+          <View style={{ width: 14, alignItems: "center", marginEnd: 2 }}>
+            <Icon
+              name={block.isError ? "exclamationmark.circle" : block.complete ? "checkmark" : "circle.dotted"}
+              size={13}
+              color={block.isError ? colors.negative : colors.muted}
+            />
+          </View>
+        )}
         <T variant="footnote" tone={block.isError ? "negative" : "secondary"} numberOfLines={1} style={{ flexShrink: chip ? 0 : 1 }}>
           {verb}
         </T>

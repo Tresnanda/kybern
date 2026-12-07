@@ -265,7 +265,7 @@ function TreeMember({
     content = <ThoughtRow block={block} thinking={row.thinking} expanded={expanded} onToggle={toggle} />;
   else if (block.kind === "assistant" && row.part === "text") content = <NarrationRow text={block.text} />;
   else if (block.kind === "tool")
-    content = <ToolChipRow block={block} threadId={threadId} signIn={row.signIn} expanded={expanded} onToggle={toggle} />;
+    content = <ToolChipRow block={block} threadId={threadId} signIn={row.signIn} expanded={expanded} onToggle={toggle} status={row.depth === 0} />;
   else if (block.kind === "runtime_task") content = <TaskWorkRow task={block.task} />;
   else content = <TranscriptBlock block={block} threadId={threadId} active={active} expansions={expansions} grouped thinking={row.thinking} />;
   return (
