@@ -186,6 +186,7 @@ export function Tap({
   const reduced = useReducedMotion();
   const flat = StyleSheet.flatten(style) ?? {};
   const mode = feedback ?? (isStatic ? "highlight" : "scale");
+  const base = typeof flat.opacity === "number" ? flat.opacity : 1;
   return (
     <Pressable
       // The Pressable is what sits in the parent's row, so it takes the sizing the caller asked of the Tap: a chip
@@ -222,13 +223,11 @@ export function Tap({
           },
           style,
           {
+            // The caller's own opacity (an offline thread row's 0.55) is the base the press and hover feedback
+            // multiply; written after `style`, a plain value here used to replace it. Disabled is one dim, not two.
             opacity: disabled
-              ? dimWhenDisabled ? 0.38 : 1
-              : mode !== "none" && pressed
-                ? 0.72
-                : mode !== "none" && hovered
-                  ? 0.9
-                  : 1,
+              ? Math.min(base, dimWhenDisabled ? 0.38 : 1)
+              : base * (mode !== "none" && pressed ? 0.72 : mode !== "none" && hovered ? 0.9 : 1),
             transform: [
               {
                 scale: mode === "scale" && pressed && !reduced ? pressScale : 1,
