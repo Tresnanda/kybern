@@ -186,6 +186,70 @@ export function inboxItems({
     const remaining = recent.length - shown;
     // The computers' unlisted threads are the oldest: they page in after the listed ones.
     out.push(...more("more:recent", remaining + omitted, remaining === 0));
-  } else out.push(...more("more:load", omitted, true));
+  }
+  // A pager belongs to a group with rows: with none listed, the screen shows its empty state (which offers the older
+  // threads when nothing narrows the list), never a lone "Show 25 more".
   return out;
+}
+
+export type InboxEmptyFilter = {
+  /** Home's tile the inbox was opened for (`?show=`). */
+  show: "running" | "needs" | "review" | null;
+  /** The chosen project's name. */
+  project?: string;
+  agent?: string;
+  query: string;
+  archived: boolean;
+  /** Threads the computers have not listed yet. */
+  omitted: number;
+};
+
+export type InboxEmpty = {
+  icon: "magnifyingglass" | "bolt" | "hand.raised" | "checkmark.circle" | "folder" | "archivebox" | "text.bubble";
+  title: string;
+  detail: string;
+  /** `clear` drops every filter; `search` only the search; `older` pages in the unlisted threads. */
+  action: { kind: "clear" | "search" | "older"; title: string } | null;
+};
+
+/**
+ * The inbox with nothing to show: one centred state naming what narrowed it and the way out. The most specific
+ * filter speaks (a search, then Home's tile, then the archive, a project, an agent).
+ */
+export function inboxEmpty(f: InboxEmptyFilter): InboxEmpty {
+  const showAll = { kind: "clear" as const, title: "Show all threads" };
+  const query = f.query.trim();
+  if (query)
+    return {
+      icon: "magnifyingglass",
+      title: `No results for “${query}”`,
+      detail: "Check the spelling or try another word.",
+      action: { kind: "search", title: "Clear search" },
+    };
+  const where = f.project ? ` in ${f.project}` : "";
+  if (f.show === "review")
+    return { icon: "checkmark.circle", title: `Nothing to review${where}`, detail: "Finished threads you haven't opened yet show up here.", action: showAll };
+  if (f.show === "needs")
+    return { icon: "hand.raised", title: `Nothing needs you${where}`, detail: "Threads waiting for an approval, an answer or a retry show up here.", action: showAll };
+  if (f.show === "running")
+    return { icon: "bolt", title: `No agents are working${where}`, detail: "Threads with an agent at work show up here.", action: showAll };
+  const agent = f.agent ? `${f.agent} ` : "";
+  if (f.archived)
+    return {
+      icon: "archivebox",
+      title: `No archived ${agent}threads${where}`,
+      detail: "Threads you archive show up here.",
+      action: f.project || f.agent ? showAll : null,
+    };
+  if (f.omitted > 0)
+    return {
+      icon: "text.bubble",
+      title: `No recent ${agent}threads${where}`,
+      detail: "Older threads are still on your computers.",
+      action: { kind: "older", title: "Show older threads" },
+    };
+  if (f.project)
+    return { icon: "folder", title: `No ${agent}threads in ${f.project}`, detail: "Start one from Home, or show every project.", action: showAll };
+  if (f.agent) return { icon: "text.bubble", title: `No ${f.agent} threads`, detail: "Choose another agent, or show all of them.", action: showAll };
+  return { icon: "text.bubble", title: "No threads yet", detail: "Start a conversation and it shows up here.", action: null };
 }

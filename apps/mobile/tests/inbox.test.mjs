@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { inboxItems, inboxOrder, rowStatus, STATUS_LABEL } from "../src/features/inboxModel.ts";
+import { inboxEmpty, inboxItems, inboxOrder, rowStatus, STATUS_LABEL } from "../src/features/inboxModel.ts";
 
 const thread = (id, extra = {}) => ({
   id,
@@ -65,4 +65,29 @@ test("Recent pages in twenties then twenty-fives, then the computers' unlisted t
   // The selected thread is never paged away.
   const selected = inboxItems({ ...base, threads, signals: {}, isWorking: () => false, activeId: "t21" });
   assert.equal(selected.filter((i) => i.kind === "row").at(-1).key, "t21");
+});
+
+test("a pager only follows a group with rows", () => {
+  // "To review only" with nothing in it, while the computers still hold unlisted threads: no lone "Show 25 more".
+  assert.deepEqual(inboxItems({ ...base, threads: [], signals: {}, isWorking: () => false, omitted: 40 }), []);
+  assert.deepEqual(inboxItems({ ...base, threads: [], signals: {}, isWorking: () => false, flat: true }), []);
+});
+
+test("an empty inbox names its filter and the way out", () => {
+  const none = { show: null, query: "", archived: false, omitted: 0 };
+  const review = inboxEmpty({ ...none, show: "review", omitted: 40 });
+  assert.equal(review.title, "Nothing to review");
+  assert.equal(review.detail, "Finished threads you haven't opened yet show up here.");
+  assert.deepEqual(review.action, { kind: "clear", title: "Show all threads" });
+  assert.equal(inboxEmpty({ ...none, show: "needs", project: "kybern" }).title, "Nothing needs you in kybern");
+  assert.equal(inboxEmpty({ ...none, show: "running" }).title, "No agents are working");
+  // A search speaks first and only clears itself.
+  assert.deepEqual(inboxEmpty({ ...none, show: "review", query: " login " }).action, { kind: "search", title: "Clear search" });
+  assert.equal(inboxEmpty({ ...none, query: "login" }).title, "No results for “login”");
+  // Nothing listed but older threads on the computers: offer them rather than a pager.
+  assert.equal(inboxEmpty({ ...none, project: "site", omitted: 12 }).action.kind, "older");
+  assert.deepEqual(inboxEmpty({ ...none, project: "site" }).action, { kind: "clear", title: "Show all threads" });
+  assert.equal(inboxEmpty({ ...none, archived: true }).action, null);
+  assert.equal(inboxEmpty(none).title, "No threads yet");
+  assert.equal(inboxEmpty(none).action, null);
 });

@@ -20,7 +20,7 @@
 import { keepRestoredPlaces } from "../src/features/restoredPlaces";
 import { attentionItems } from "../../../packages/kybern-client/src/threadAttention";
 import { inSpace } from "../../../packages/kybern-client/src/spaces";
-import { DEFAULT_FILTER, emptyText, filterThreads, orderProjects, threadAgents, type ThreadFilter } from "../src/state/threadList";
+import { DEFAULT_FILTER, filterThreads, orderProjects, threadAgents, type ThreadFilter } from "../src/state/threadList";
 import { useLayout } from "../src/state/layout";
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -31,7 +31,7 @@ import { attentionSignals, dismissAttention, useListState } from "../src/state/l
 import { useLists } from "../src/state/useLists";
 import { currentSpaceId, useSpaces } from "../src/state/spaces";
 import { SpaceTitle, useNewSpaceItems, ValueCapsule } from "../src/features/Spaces";
-import { inboxItems, type InboxItem } from "../src/features/inboxModel";
+import { inboxEmpty, inboxItems, type InboxItem } from "../src/features/inboxModel";
 import { homeBucket, type HomeBucket } from "../src/features/homeModel";
 import { ShelfHeader, ShowMoreRow, ThreadListRow, type ThreadRowContext } from "../src/features/ThreadRows";
 import { ChromeList, PageChrome } from "../src/ui/glass/PageChrome";
@@ -39,17 +39,12 @@ import { MenuButton } from "../src/ui/ActionMenu";
 import type { MenuItem } from "../src/ui/menuModel";
 import { Button, Empty, ErrorBanner, Icon, styles, T, Tap } from "../src/ui/primitives";
 import { destinationItems } from "../src/features/threadActions";
-import { radius, type, useTheme } from "../src/ui/theme";
+import { radius, space, type, useTheme } from "../src/ui/theme";
 import { TextInput } from "../src/ui/Text";
 
 /** Home's bento opens the inbox narrowed to a tile's threads (`?show=needs`); the chip under the title clears it. */
 const SHOWN: Record<HomeBucket, string> = { running: "Running", needs: "Needs you", review: "To review" };
 const isBucket = (value: string | undefined): value is HomeBucket => !!value && value in SHOWN;
-const EMPTY_SHOWN: Record<HomeBucket, string> = {
-  running: "No agents are working",
-  needs: "Nothing needs you",
-  review: "Nothing to review",
-};
 
 /** What the reader chose, kept while the app runs: the project filter. */
 const kept = { project: "all" as string };
@@ -64,6 +59,29 @@ function projectMenu(projects: readonly { id: string; name: string }[], chosen: 
       children: projects.map<MenuItem>((p) => ({ title: p.name, icon: "folder", checked: chosen === p.id, onPress: () => onChange(p.id) })),
     },
   ];
+}
+
+/**
+ * What narrows the list, as a filled chip on the filter line ("To review ×"): a control with its own shape, so it
+ * never reads as one more heading beside the bold shelves. The whole chip clears it.
+ */
+function FilterChip({ title, label, onClear }: { title: string; label: string; onClear: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <Tap
+      label={label}
+      feedback="none"
+      pressScale={0.96}
+      onPress={onClear}
+      hitSlop={{ top: 6, bottom: 6 }}
+      style={[styles.line, { gap: 6, minHeight: 32, paddingStart: 12, paddingEnd: 10, borderRadius: radius.full, backgroundColor: colors.raised }]}
+    >
+      <T variant="label" numberOfLines={1} style={{ flexShrink: 1 }}>
+        {title}
+      </T>
+      <Icon name="xmark" size={11} color={colors.secondary} />
+    </Tap>
+  );
 }
 
 export default function Library() {
@@ -128,7 +146,7 @@ export default function Library() {
       }),
     [rows, list, expanded, isWorking, flat, pages, omitted],
   );
-  const showMore = (item: Extract<InboxItem, { kind: "more" }>) => {
+  const showMore = (item: Pick<Extract<InboxItem, { kind: "more" }>, "load">) => {
     setPages((old) => (flat ? { ...old, flat: old.flat + 1 } : { ...old, recent: old.recent + 1 }));
     if (!item.load) return;
     // One project's next page at a time: the runtime pages one request at once.
@@ -205,7 +223,12 @@ export default function Library() {
       : []),
     ...(newSpace.length ? [{ title: "Spaces", inline: true, children: newSpace }] : []),
   ];
-  const empty = emptyText(filter, agentName);
+  const empty = inboxEmpty({ show, project: project?.name, agent: agentName, query: filter.query, archived: filter.archived, omitted });
+  const clearFilters = () => {
+    setFilter((f) => ({ ...f, agent: null, query: "" }));
+    setShow(null);
+    chooseProject("all");
+  };
   const title = filter.archived ? "Archived" : "Threads";
 
   return (
@@ -283,7 +306,8 @@ export default function Library() {
                 </Tap>
               </View>
             ) : null}
-            <View style={[styles.spread, { marginStart: -4 }]}>
+            {/* The filter line: controls, set 12 pt apart from the first bold shelf header under them. */}
+            <View style={[styles.spread, { marginStart: -4, gap: space.md, marginBottom: space.md }]}>
               <MenuButton
                 items={projectMenu(projects, project?.id ?? "all", chooseProject)}
                 title="Show"
@@ -298,23 +322,13 @@ export default function Library() {
                   Done
                 </Button>
               ) : show ? (
-                <Tap label={`${SHOWN[show]} only. Show every thread`} feedback="none" onPress={() => setShow(null)} style={[styles.line, { gap: 6 }]}>
-                  <T variant="caption" tone="secondary">
-                    {SHOWN[show]} only
-                  </T>
-                  <Icon name="xmark.circle" size={14} color={colors.muted} />
-                </Tap>
+                <FilterChip title={SHOWN[show]} label={`Showing ${SHOWN[show]} only. Show every thread`} onClear={() => setShow(null)} />
               ) : agentName ? (
-                <Tap label={`${agentName} only. Show every agent`} feedback="none" onPress={() => setFilter((f) => ({ ...f, agent: null }))} style={[styles.line, { gap: 6 }]}>
-                  <T variant="caption" tone="secondary">
-                    {agentName} only
-                  </T>
-                  <Icon name="xmark.circle" size={14} color={colors.muted} />
-                </Tap>
+                <FilterChip title={agentName} label={`Showing ${agentName} only. Show every agent`} onClear={() => setFilter((f) => ({ ...f, agent: null }))} />
               ) : null}
             </View>
             {filter.archived ? (
-              <T variant="sectionHeader" tone="secondary" accessibilityRole="header" style={{ paddingTop: 12, paddingBottom: 4 }}>
+              <T variant="sectionHeader" accessibilityRole="header" style={{ paddingTop: 12, paddingBottom: 4 }}>
                 Archived
               </T>
             ) : null}
@@ -331,32 +345,25 @@ export default function Library() {
           )
         }
         ListEmptyComponent={
-          filter.query.trim() ? (
-            <Empty
-              icon="magnifyingglass"
-              title={`No results for “${filter.query.trim()}”`}
-              detail="Check the spelling or try another word."
-              action={{ title: "Clear search", onPress: () => setFilter((f) => ({ ...f, query: "" })) }}
-            />
-          ) : (
-            <Empty
-              icon={filter.archived ? "archivebox" : "text.bubble"}
-              title={show ? EMPTY_SHOWN[show] : project ? `No threads in ${project.name}` : empty.title}
-              detail={show ? "Threads show up here when that changes." : project ? "Choose another project, or show all of them." : empty.detail}
-              action={
-                filter.agent || project || show
-                  ? {
-                      title: "Clear filters",
-                      onPress: () => {
-                        setFilter((f) => ({ ...f, agent: null }));
-                        setShow(null);
-                        chooseProject("all");
-                      },
-                    }
-                  : undefined
-              }
-            />
-          )
+          // One centred state naming the filter, with the way out; never a pager on its own.
+          <Empty
+            icon={empty.icon}
+            title={empty.title}
+            detail={empty.detail}
+            action={
+              empty.action
+                ? {
+                    title: empty.action.title,
+                    onPress:
+                      empty.action.kind === "search"
+                        ? () => setFilter((f) => ({ ...f, query: "" }))
+                        : empty.action.kind === "older"
+                          ? () => showMore({ load: true })
+                          : clearFilters,
+                  }
+                : undefined
+            }
+          />
         }
       />
     </PageChrome>
