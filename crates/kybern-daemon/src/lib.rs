@@ -83,6 +83,7 @@ mod usage;
 mod visuals;
 mod windows_path;
 mod ws;
+mod ws_deflate;
 mod ws_lanes;
 
 use std::fs::OpenOptions;

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, FromRequestParts, Query, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Query, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -20,7 +20,7 @@ use crate::auth::{Principal, PrincipalKind, authenticate, effective_scopes, prin
 use crate::network::peers::{self, Direction, FrameSink, PeerLink};
 use crate::network::session::GRANT_PREFIX;
 use crate::state::AppState;
-use crate::ws_lanes;
+use crate::{ws_deflate, ws_lanes};
 
 /// The address a request came from, when the listener records it (`into_make_service_with_connect_info`).
 /// Never rejects: tests that serve the router without connection info get `None`.
@@ -39,8 +39,22 @@ pub async fn upgrade(
     Peer(peer): Peer,
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
-    ws: WebSocketUpgrade,
+    request: Request,
 ) -> Response {
+    let (mut parts, _) = request.into_parts();
+    // A client that offers permessage-deflate gets it (`ws_deflate`); machine sessions stay plain.
+    let is_grant = headers
+        .get(AUTH_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.get(7..).is_some_and(|token| token.starts_with(GRANT_PREFIX)));
+    let deflate = if is_grant { None } else { ws_deflate::Upgrade::take(&mut parts, peer) };
+    let ws = match deflate {
+        Some(deflate) => ClientUpgrade::Deflate(deflate),
+        None => match WebSocketUpgrade::from_request_parts(&mut parts, &state).await {
+            Ok(ws) => ClientUpgrade::Plain(ws),
+            Err(rejection) => return rejection.into_response(),
+        },
+    };
     if headers.contains_key(axum::http::header::ORIGIN) && crate::http::allowed_asset_origin(&headers).is_none() {
         return (StatusCode::FORBIDDEN, "origin cannot connect").into_response();
     }
@@ -73,6 +87,10 @@ pub async fn upgrade(
             scopes: grant.scopes.clone(),
             kind: PrincipalKind::Machine { machine_id: grant.machine_id.clone(), origin_ip: grant.origin_ip },
         };
+        let ClientUpgrade::Plain(ws) = ws else {
+            // Unreachable: a grant in the header never takes the deflate path above.
+            return (StatusCode::BAD_REQUEST, "session sockets are not compressed").into_response();
+        };
         return ws.on_upgrade(move |socket| run_machine(state, socket, principal));
     }
     let raw = header_token.or_else(|| query.get(AUTH_QUERY_PARAM).cloned());
@@ -91,7 +109,57 @@ pub async fn upgrade(
             return (StatusCode::INTERNAL_SERVER_ERROR, "auth failure").into_response();
         }
     };
-    ws.on_upgrade(move |socket| run(state, socket, principal))
+    match ws {
+        ClientUpgrade::Plain(ws) => ws.on_upgrade(move |socket| run(state, ClientSocket::plain(socket), principal)),
+        ClientUpgrade::Deflate(ws) => ws.on_upgrade(move |socket| run(state, ClientSocket::tungstenite(socket), principal)),
+    }
+}
+
+enum ClientUpgrade {
+    Plain(WebSocketUpgrade),
+    Deflate(ws_deflate::Upgrade),
+}
+
+/// The client socket `run` serves, from axum's WebSocket or from tungstenite over `ws_deflate`. Writes
+/// are always text; reads arrive as axum messages.
+struct ClientSocket {
+    sink: std::pin::Pin<Box<dyn futures::Sink<String, Error = axum::Error> + Send>>,
+    stream: std::pin::Pin<Box<dyn futures::Stream<Item = Result<Message, axum::Error>> + Send>>,
+}
+
+impl ClientSocket {
+    fn plain(socket: WebSocket) -> Self {
+        let (sink, stream) = socket.split();
+        Self {
+            sink: Box::pin(sink.with(|text: String| std::future::ready(Ok::<_, axum::Error>(Message::Text(text.into()))))),
+            stream: Box::pin(stream),
+        }
+    }
+
+    fn tungstenite<S>(socket: tokio_tungstenite::WebSocketStream<S>) -> Self
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
+        use tokio_tungstenite::tungstenite::Message as Frame;
+        let (sink, stream) = socket.split();
+        let sink = sink
+            .with(|text: String| std::future::ready(Ok::<_, tokio_tungstenite::tungstenite::Error>(Frame::Text(text.into()))))
+            .sink_map_err(axum::Error::new);
+        let stream = stream.filter_map(|frame| {
+            std::future::ready(match frame {
+                Ok(Frame::Text(text)) => Some(Ok(Message::Text(text.as_str().into()))),
+                Ok(Frame::Binary(bytes)) => Some(Ok(Message::Binary(bytes))),
+                Ok(Frame::Ping(bytes)) => Some(Ok(Message::Ping(bytes))),
+                Ok(Frame::Pong(bytes)) => Some(Ok(Message::Pong(bytes))),
+                Ok(Frame::Close(frame)) => Some(Ok(Message::Close(
+                    frame.map(|frame| axum::extract::ws::CloseFrame { code: frame.code.into(), reason: frame.reason.as_str().into() }),
+                ))),
+                Ok(Frame::Frame(_)) => None,
+                Err(e) => Some(Err(axum::Error::new(e))),
+            })
+        });
+        Self { sink: Box::pin(sink), stream: Box::pin(stream) }
+    }
 }
 
 /// Serialized output owns permits until the socket write completes. One
@@ -542,9 +610,9 @@ impl Drop for ConnectionSlot {
     }
 }
 
-async fn run(state: AppState, socket: WebSocket, principal: Principal) {
+async fn run(state: AppState, socket: ClientSocket, principal: Principal) {
     let _slot = ConnectionSlot::claim(&state);
-    let (mut sink, mut stream) = socket.split();
+    let ClientSocket { mut sink, mut stream } = socket;
     let (out_tx, mut out_rx) = mpsc::channel::<QueuedFrame>(64);
     let closed = tokio_util::sync::CancellationToken::new();
     let id = Uuid::now_v7();
@@ -605,7 +673,7 @@ async fn run(state: AppState, socket: WebSocket, principal: Principal) {
     let writer_closed = closed.clone();
     let writer = tokio::spawn(async move {
         while let Some(frame) = out_rx.recv().await {
-            if sink.send(Message::Text(frame.text.into())).await.is_err() {
+            if sink.send(frame.text).await.is_err() {
                 break;
             }
         }
