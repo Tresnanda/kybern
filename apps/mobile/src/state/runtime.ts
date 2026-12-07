@@ -326,7 +326,7 @@ type Attach = (client: KybernClient, isCurrent: () => boolean) => void;
 const attachHooks = new Set<Attach>();
 const readyHooks = new Set<() => void>();
 const resetHooks = new Set<() => void>();
-const eventHooks = new Set<(event: ThreadEvent) => void>();
+const eventHooks = new Set<(event: ThreadEvent, machineId?: MachineId) => void>();
 const openHooks = new Set<(threadId: string) => void>();
 const hook = <F,>(set: Set<F>) => (fn: F) => {
   set.add(fn);
@@ -340,7 +340,7 @@ export const onClientAttach = hook(attachHooks);
 export const onSubscriptionReady = hook(readyHooks);
 /** The active computer changed or disconnected for good: drop its state. */
 export const onEnvironmentReset = hook(resetHooks);
-/** Every thread event, the background ones included. */
+/** Every thread event, the background ones included. Another machine's events (of a thread open there) name it. */
 export const onThreadEvent = hook(eventHooks);
 /** A screen started showing this thread. */
 export const onThreadOpen = hook(openHooks);
@@ -1566,6 +1566,7 @@ function ensureRemoteEvents(machineId: MachineId) {
       {},
       (event) => {
         if (generation !== thisGeneration) return;
+        eventHooks.forEach((tap) => tap(event, machineId));
         hydrating.get(event.thread_id)?.push(event);
         historyLoads.get(event.thread_id)?.events.push(event);
         const snapshot = snapshots.get(event.thread_id);
