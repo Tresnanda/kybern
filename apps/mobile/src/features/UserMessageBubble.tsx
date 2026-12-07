@@ -32,6 +32,7 @@ import { Lightbox } from "./Lightbox";
 import { LongPressArea } from "./LongPressArea";
 import { MessagePart, imageSource } from "./MessagePart";
 import { Text } from "../ui/Text";
+import { InlineToken } from "../ui/InlineToken";
 
 type Part = Extract<Block, { kind: "user" }>["message"]["parts"][number];
 
@@ -234,22 +235,13 @@ export function UserMessageBubble({
               >
                 {inline ? (
                   <T key={`${fontScale}:${textScale}`} selectable>
-                    {inlineTextRuns(entries.map(({ part }) => part)).map(
-                      (run, index) => (
-                        <Text
-                          key={index}
-                          style={
-                            run.highlighted
-                              ? {
-                                  color: colors.accent,
-                                  backgroundColor: colors.accentSoft,
-                                }
-                              : undefined
-                          }
-                        >
-                          {run.text}
-                        </Text>
-                      ),
+                    {inlineTextRuns(entries.map(({ part }) => part), { attachments: images.length > 0 || block.message.parts.some((part) => part.type === "attachment") }).map(
+                      (run, index) =>
+                        run.highlighted ? (
+                          <InlineToken key={index} text={run.text} part={run.part} />
+                        ) : (
+                          <Text key={index}>{run.text}</Text>
+                        ),
                     )}
                   </T>
                 ) : (

@@ -22,12 +22,32 @@ export function groupInlineParts(
   return groups;
 }
 
-export function inlineTextRuns(parts: readonly ContentPart[]) {
-  const runs: { text: string; highlighted: boolean }[] = [];
+/** `@image1` / `@file1` as the composer names a message's attachments. */
+const ATTACHMENT_MENTION = /(^|\s)(@(?:image|file)\d+)(?=[\s,.;:!?]|$)/g;
+
+/**
+ * The message's text and tokens as runs. With `attachments`, the `@image1` a sent message's text names its attachment
+ * by is a token too (the attachment itself is drawn apart).
+ */
+export function inlineTextRuns(parts: readonly ContentPart[], { attachments = false }: { attachments?: boolean } = {}) {
+  const runs: { text: string; highlighted: boolean; part?: ContentPart }[] = [];
   for (const part of parts) {
     const token = partToken(part);
     const text = part.type === "text" ? part.text : token;
     if (!text) continue;
+    if (attachments && part.type === "text" && ATTACHMENT_MENTION.test(text)) {
+      ATTACHMENT_MENTION.lastIndex = 0;
+      let last = 0;
+      for (const match of text.matchAll(ATTACHMENT_MENTION)) {
+        const start = match.index! + match[1]!.length;
+        if (start > last) runs.push({ text: text.slice(last, start), highlighted: false });
+        runs.push({ text: match[2]!, highlighted: true });
+        last = start + match[2]!.length;
+      }
+      if (last < text.length) runs.push({ text: text.slice(last), highlighted: false });
+      continue;
+    }
+    ATTACHMENT_MENTION.lastIndex = 0;
     const previous = runs.at(-1);
     // Older clients appended context parts without surrounding text spaces.
     if (
@@ -38,7 +58,7 @@ export function inlineTextRuns(parts: readonly ContentPart[]) {
       !/[({\[]$/.test(previous.text)
     )
       runs.push({ text: " ", highlighted: false });
-    runs.push({ text, highlighted: token !== null });
+    runs.push(token !== null ? { text, highlighted: true, part } : { text, highlighted: false });
   }
   return runs;
 }

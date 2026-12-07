@@ -124,3 +124,13 @@ test("picker insertion replaces only the caret token and keeps its wire identity
     "before @Figma Design ",
   );
 });
+
+test("a sent message's @image1 reads as a token only when the message carries attachments", () => {
+  const parts = [{ type: "text", text: "Why is @image1" }, { type: "text", text: " blank? mail@image1.com" }];
+  assert.deepEqual(inlineTextRuns(parts, { attachments: true }).map((r) => [r.text, r.highlighted]), [
+    ["Why is ", false],
+    ["@image1", true],
+    [" blank? mail@image1.com", false],
+  ]);
+  assert.deepEqual(inlineTextRuns(parts).map((r) => r.highlighted), [false, false]);
+});
