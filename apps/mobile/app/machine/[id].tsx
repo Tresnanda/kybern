@@ -122,7 +122,7 @@ export default function MachineDetail() {
               here: id === app.activeId,
               disconnected: connection.status === "paused",
               networkPaused,
-              open: app.status === "open",
+              open: app.pairedStatus === "open",
               offline: connection.status === "offline",
             },
             { activeId: app.activeId, onDeleted: () => router.back() },

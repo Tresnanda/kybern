@@ -59,7 +59,7 @@ export function targetsFor(link: Pick<PullRequestLink, "owner" | "repo">, thread
     const ordered = [own, ...lists.projects.filter((p) => p !== own)].filter(matches);
     return ordered.map((p) => ({ projectId: p.id, projectName: p.name }));
   }
-  const home = hub.routeFor({ thread_id: threadId }) ?? hub.primaryMachineId;
+  const home = hub.routeFor({ thread_id: threadId }) ?? hub.homeMachineId;
   const checkouts = view.projects.flatMap((logical) => logical.instances);
   return rankPrCheckouts(checkouts, `${link.owner}/${link.repo}`, home, threadProjectOn(view, home, threadId));
 }

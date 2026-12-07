@@ -14,7 +14,8 @@ export function choiceFor(picked: MachineId | null | undefined): ResolvedChoice 
   const hub = machineHub();
   const machines = hub.view().machines;
   if (machines.length < 2) return undefined;
-  return resolveChoice({ picked, machines, primaryId: hub.primaryMachineId, primaryOpen: getState().status === "open" });
+  // "The computer the phone is at" is home: the paired computer, or the member serving while it is away (`home.ts`).
+  return resolveChoice({ picked, machines, primaryId: hub.homeMachineId, primaryOpen: getState().status === "open" });
 }
 
 /** The machine id to pass to `rpc`: undefined is the computer the phone is at. */
@@ -50,9 +51,9 @@ function subscribeAll(fn: () => void) {
 /** The menu of machines to pick from: live ones, then away ones (disabled). */
 export function choiceMenu(current: ResolvedChoice | undefined, pick: (id: MachineId) => void) {
   const hub = machineHub();
-  const primaryOpen = getState().status === "open";
+  const pairedOpen = getState().pairedStatus === "open";
   return hub.view().machines.map((m) => {
-    const live = m.machineId === hub.primaryMachineId ? primaryOpen : isLiveStatus(m.status);
+    const live = m.machineId === hub.primaryMachineId ? pairedOpen : isLiveStatus(m.status);
     return {
       title: m.name,
       checked: m.machineId === current?.machineId,

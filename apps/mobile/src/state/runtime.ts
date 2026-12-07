@@ -88,7 +88,15 @@ interface State {
   ready: boolean;
   environments: Environment[];
   activeId: string | null;
+  /**
+   * The connection of the machine the phone is at (`homeMachineId`): the paired computer's own while it answers, else
+   * "open" while another machine of the network serves as home. Screens gate on this.
+   */
   status: ConnectionStatus;
+  /** The paired computer's own connection (Settings → Machines, its address failover). */
+  pairedStatus: ConnectionStatus;
+  /** The machine serving as home while the paired computer is away; null while the paired computer is home. */
+  homeId: MachineId | null;
   error: string | null;
   projects: Project[];
   threads: Thread[];
@@ -106,6 +114,8 @@ let state: State = {
   environments: [],
   activeId: null,
   status: "idle",
+  pairedStatus: "idle",
+  homeId: null,
   error: null,
   projects: [],
   threads: [],
@@ -584,6 +594,10 @@ export function machineHub(): MachineHub {
       },
     });
     hub.subscribe(() => syncRemoteApprovals());
+    hub.onHomeChange(() => homeMoved());
+    hub.set.onChange((event) => {
+      if (event.type === "status" || event.type === "records") syncHomeStatus();
+    });
   }
   return hub;
 }
@@ -657,7 +671,7 @@ export function machineConnection(machineId?: MachineId): MachineConnectionState
   const primaryId = hub?.primaryMachineId;
   if (!machineId || !hub || machineId === primaryId) {
     const name = (primaryId && hub ? hub.set.displayName(primaryId) : undefined) || activeEnvironment()?.name || "your computer";
-    return { ...(primaryId ? { machineId: primaryId } : {}), name, status: state.status, open: state.status === "open", remote: false, phase: primaryPhase() };
+    return { ...(primaryId ? { machineId: primaryId } : {}), name, status: state.pairedStatus, open: state.pairedStatus === "open", remote: false, phase: primaryPhase() };
   }
   const connection = hub.set.connection(machineId);
   const live = !!connection && LIVE_MACHINE.has(connection.status);
@@ -673,10 +687,10 @@ export function machineConnection(machineId?: MachineId): MachineConnectionState
 
 /** How the connection to the computer the phone is at reads now (see `MachineConnectionState.phase`). */
 export function primaryPhase(): ReachPhase {
-  if (state.status === "open") return "live";
+  if (state.pairedStatus === "open") return "live";
   const id = hub?.primaryMachineId;
   if (id && hub) return hub.phase(id);
-  return state.status === "failed" || state.status === "closed" || !state.activeId ? "offline" : "settling";
+  return state.pairedStatus === "failed" || state.pairedStatus === "closed" || !state.activeId ? "offline" : "settling";
 }
 /** `primaryPhase`, live. */
 /**
@@ -685,7 +699,7 @@ export function primaryPhase(): ReachPhase {
  * lists. Until then an empty list means "not yet", not "none".
  */
 export function listsAnswered(): boolean {
-  if (!hub) return state.status === "open" && (state.projects.length > 0 || state.threads.length > 0);
+  if (!hub) return state.pairedStatus === "open" && (state.projects.length > 0 || state.threads.length > 0);
   if (hub.primaryListed) return true;
   return hub.view().machines.some((m) => m.machineId !== hub!.primaryMachineId && !m.offline);
 }
@@ -741,7 +755,7 @@ export async function respondApproval(
   decision: ApprovalDecision,
 ) {
   const owner = threadMachine(approval.thread_id);
-  await rpc("approvals.respond", { approval_id: approval.id, ...decision }, owner);
+  await rpc("approvals.respond", { approval_id: approval.id, ...decision }, owner ?? hub?.primaryMachineId);
   const entry = owner && remoteApprovals.get(owner);
   if (entry) {
     remoteApprovals.set(owner, { key: entry.key, approvals: entry.approvals.filter((a) => a.id !== approval.id) });
@@ -758,6 +772,8 @@ export async function respondApproval(
  */
 export function networkClient(): KybernClient | null {
   if (client?.status === "open") return hub?.primaryMachineId ? hub.set.handleFor(hub.primaryMachineId) : client;
+  const away = hub?.awayHomeId;
+  if (away && hub?.liveClientFor(away)) return hub.set.handleFor(away);
   return hub?.memberClient(hub.primaryMachineId) ?? null;
 }
 const networkHooks = new Set<(client: KybernClient) => void>();
@@ -774,6 +790,8 @@ export function useNetworkLive(): boolean {
 setNetworkRouting({
   network: () => {
     if (client?.status === "open") return { client: hub?.primaryMachineId ? hub.set.handleFor(hub.primaryMachineId) : client, ...(hub?.primaryMachineId ? { machineId: hub.primaryMachineId } : {}) };
+    const away = hub?.awayHomeId;
+    if (away && hub?.liveClientFor(away)) return { client: hub.set.handleFor(away), machineId: away };
     const member = hub?.memberConnection(hub.primaryMachineId);
     return member && hub ? { client: hub.set.clientFor(member.record.machineId), machineId: member.record.machineId } : hub?.primaryMachineId ? { client: hub.set.handleFor(hub.primaryMachineId), machineId: hub.primaryMachineId } : null;
   },
@@ -807,9 +825,10 @@ export function rpc<M extends MethodName>(
   params: ParamsOf<M>,
   machineId?: MachineId,
 ): Promise<ResultOf<M>> {
-  const target = machineId ?? hub?.routeFor(params);
+  // A call no thread or project routes goes to the machine the phone is at: a member while the paired computer is away.
+  const target = machineId ?? hub?.routeFor(params) ?? hub?.awayHomeId;
   if (hub && ['notes.list', 'notes.get', 'notes.update', 'tasks.items.list', 'tasks.items.get', 'tasks.items.update'].includes(method)) {
-    const owner = target ?? hub.primaryMachineId;
+    const owner = target ?? hub.homeMachineId;
     if (owner) return hub.set.handleFor(owner).call(method, params);
   }
   if (target && hub && target !== hub.primaryMachineId) {
@@ -826,8 +845,99 @@ export function rpc<M extends MethodName>(
 export function activeEnvironment() {
   return state.environments.find((e) => e.id === state.activeId);
 }
-export function currentClient() {
+/**
+ * The client of the machine the phone is at: the paired computer's connection, or the member serving as home while
+ * it is away (`MachineHub.homeMachineId`). Requests about a thread or project go to its own machine instead (`rpc`).
+ */
+export function currentClient(): KybernClient | null {
+  const away = hub?.awayHomeId;
+  if (away && hub) {
+    try {
+      return hub.set.handleFor(away);
+    } catch {
+      return client;
+    }
+  }
   return client;
+}
+/** The paired computer's own connection, whichever machine is home. For requests about that computer itself. */
+export function pairedClient(): KybernClient | null {
+  return client;
+}
+/** The client `currentClient()` returns and a check that it still is the machine the phone is at, for late attachers. */
+export function currentAttachment(): { client: KybernClient; isCurrent: () => boolean; open: boolean } | null {
+  const target = homeAttach?.generation === generation ? homeAttach.target : null;
+  if (!target || !homeAttach) return null;
+  const epoch = homeAttach.epoch;
+  const gen = generation;
+  return { client: target, isCurrent: () => generation === gen && homeEpoch === epoch, open: target.status === "open" && (target !== client || subscriptionReady) };
+}
+
+// ---- home: the machine the phone is at (`machines/home.ts`) ----
+
+/** Bumped whenever the stores are attached to another machine's client; older attachments go quiet. */
+let homeEpoch = 0;
+let homeAttach: { target: KybernClient; generation: number; epoch: number } | undefined;
+
+/** The screens' connection status: the paired computer's, or "open" while a live member is home. */
+function homeStatusNow(): ConnectionStatus {
+  const away = hub?.awayHomeId;
+  if (!away || !hub) return client?.status ?? "idle";
+  return hub.liveClientFor(away) ? "open" : "reconnecting";
+}
+/** Publish the home's status when it changed (a member's own drop and return, the paired computer's). */
+function syncHomeStatus() {
+  const status = homeStatusNow();
+  const homeId = hub?.awayHomeId ?? null;
+  if (status !== state.status || homeId !== state.homeId) publish({ status, homeId });
+}
+/** Home moved to another machine (`MachineHub.onHomeChange`): the screens and stores follow it. */
+function homeMoved() {
+  const away = hub?.awayHomeId;
+  // The paired computer's "can't connect" detail is not this phone's problem while a member serves.
+  publish({ status: homeStatusNow(), homeId: away ?? null, ...(away && state.error === pairedDetail ? { error: null } : {}) });
+  attachHome();
+}
+/** The paired computer's last connection detail (its status message), so it can be cleared on failover. */
+let pairedDetail: string | null = null;
+/**
+ * Attach the stores (settings, usage, notes, tasks, spaces, accounts, outbox, …: `onClientAttach`) to the machine the
+ * phone is at, and load them once it answers. The paired computer's subscription runs the ready hooks itself; a member
+ * runs them when it is (or comes back) open.
+ */
+function attachHome() {
+  const paired = client;
+  const h = hub;
+  const env = activeEnvironment();
+  if (!paired || !h || h.primaryClient !== paired || !env) return;
+  const away = h.awayHomeId;
+  let target: KybernClient;
+  try {
+    target = away ? h.set.handleFor(away) : paired;
+  } catch {
+    return;
+  }
+  if (homeAttach?.target === target && homeAttach.generation === generation) return;
+  const epoch = ++homeEpoch;
+  const gen = generation;
+  homeAttach = { target, generation: gen, epoch };
+  const isCurrent = () => generation === gen && homeEpoch === epoch && client === paired;
+  const machineId = away ?? h.primaryMachineId ?? env.id;
+  attachNotes(target, isCurrent, machineId);
+  attachTasks(target, isCurrent, machineId);
+  attachHooks.forEach((attach) => attach(target, isCurrent));
+  const ready = () => {
+    if (!isCurrent()) return;
+    void loadNotes();
+    void loadTasks();
+    readyHooks.forEach((fn) => fn());
+  };
+  if (away) {
+    target.onStatus((status) => {
+      if (status === "open") ready();
+    });
+    if (target.status === "open") ready();
+  } else if (subscriptionReady) ready();
 }
 /** A copy of the thread's transcript is on the phone (in memory or on disk): opening it shows content at once. */
 export function isThreadCached(threadId: string): boolean {
@@ -856,7 +966,7 @@ export function supportsSessionClear(threadId: string) {
 }
 /** True when the connected daemon understands group projects (0.15.0 and later). */
 export function supportsGroupProjects() {
-  return versionAtLeast(client?.info?.version);
+  return versionAtLeast(currentClient()?.info?.version);
 }
 /**
  * An error as one or two plain sentences, for text that cannot hold buttons. Never the raw message: the shared
@@ -1098,6 +1208,8 @@ export function connect(id: string | null) {
   providerRefreshPromise = null;
   hub?.releasePrimary();
   failover = { downSince: undefined, lastTry: 0, trying: false };
+  homeAttach = undefined;
+  pairedDetail = null;
   offFailoverWatch?.();
   offFailoverWatch = undefined;
   resetRemoteEvents();
@@ -1130,6 +1242,8 @@ export function connect(id: string | null) {
   publish({
     activeId: id,
     status: "idle",
+    pairedStatus: "idle",
+    homeId: null,
     error: null,
     projects: [],
     threads: [],
@@ -1154,15 +1268,15 @@ export function connect(id: string | null) {
   void machines.beginPrimary(next, { machineId: env.id, name: env.name, url: env.url }).catch(() => {});
   // Empty until the first refresh answers: the set keeps the machine's cached lists until then (#245).
   machines.setPrimaryLists(next, () => ({ projects: state.projects, threads: state.threads, activity: state.activity }), { ready: false });
-  attachNotes(next, () => generation === thisGeneration, env.id);
-  attachTasks(next, () => generation === thisGeneration, env.id);
   attachRequestProgress(next, () => generation === thisGeneration);
   // A card of another machine's thread is read and pressed there, as its approval is answered there.
   setRequestRouter((threadId) => {
     const owner = threadMachine(threadId);
     return owner && hub ? hub.clientFor(owner) : null;
   });
-  attachHooks.forEach((attach) => attach(next, () => generation === thisGeneration && client === next));
+  // Settings, usage, notes, tasks and the other stores follow the machine the phone is at: this computer, or a member
+  // while it is away (`attachHome`, again on every move).
+  attachHome();
   attachPreviews(next, () => generation === thisGeneration);
   // Projects added or removed elsewhere (desktop, CLI) arrive as the whole list.
   next.onNotification("network.changed", receiveUpdateStatus);
@@ -1175,8 +1289,10 @@ export function connect(id: string | null) {
   });
   next.onStatus((status, detail) => {
     if (generation !== thisGeneration) return;
+    pairedDetail = status === "open" ? null : (detail ?? null);
     hub?.observePrimary();
-    publish({ status, error: status === "open" ? null : (detail ?? null) });
+    // While a member serves as home the screens keep its status and no "can't reach" detail.
+    publish({ pairedStatus: status, status: homeStatusNow(), error: status === "open" || hub?.awayHomeId ? null : pairedDetail });
     if (status === "open") failover.downSince = undefined;
     else failover.downSince ??= Date.now();
     // The first open of this connection: read the lists, notes and tasks beside the event subscription instead of
@@ -1184,8 +1300,10 @@ export function connect(id: string | null) {
     if (status === "open" && !subscriptionReady && !listCursor && !earlyRead) {
       earlyRead = true;
       void refreshPrimary(true).catch(() => {});
-      void loadNotes();
-      void loadTasks();
+      if (!hub?.awayHomeId) {
+        void loadNotes();
+        void loadTasks();
+      }
     }
     watchNetworkClient();
     tryOtherAddresses(thisGeneration, env, next);
@@ -1398,7 +1516,7 @@ async function refreshPrimary(early: boolean): Promise<void> {
   const epoch = generation;
   // Provider probing can start external processes; never gate the workspace on it.
   if (!providerRefreshPromise) {
-    providerRefreshPromise = rpc("providers.list", {}).then((result) => {
+    providerRefreshPromise = rpc("providers.list", {}, hub?.primaryMachineId).then((result) => {
       if (epoch !== generation) return;
       publish({ providers: result.providers });
       // Kept for the next launch: the composer's agent and model show before this machine answers again.
@@ -1417,11 +1535,13 @@ async function refreshPrimary(early: boolean): Promise<void> {
   const listRequest = refreshParams(listCursor, { include_archived: true });
   earlyRefresh = early;
   refreshPromise = (async () => {
+    // The paired computer's own lists, whichever machine is home (another machine's come from the machine set).
+    const paired = hub?.primaryMachineId;
     const [projects, threads, approvals, queue] = await Promise.all([
-      rpc("projects.list", {}),
-      rpc("threads.list", listRequest),
-      rpc("approvals.list", {}),
-      rpc("queue.list", {}),
+      rpc("projects.list", {}, paired),
+      rpc("threads.list", listRequest, paired),
+      rpc("approvals.list", {}, paired),
+      rpc("queue.list", {}, paired),
     ]);
     if (epoch === generation) {
       const list = foldThreadList(listRequest, threads);
@@ -1718,7 +1838,7 @@ async function threadsGetAnywhere(params: ParamsOf<"threads.get">): Promise<Resu
     return await rpc("threads.get", params);
   } catch (error) {
     if (!hub || !isThreadNotFound(error)) throw error;
-    const tried = hub.routeFor(params) ?? hub.primaryMachineId;
+    const tried = hub.routeFor(params) ?? hub.homeMachineId;
     for (const machine of hub.otherLiveMachines(tried)) {
       try {
         const result = await rpc("threads.get", params, machine);
@@ -1913,7 +2033,7 @@ export async function mutate<M extends MethodName>(
   params: ParamsOf<M>,
   machineId?: MachineId,
 ) {
-  const target = machineId ?? hub?.routeFor(params);
+  const target = machineId ?? hub?.routeFor(params) ?? hub?.awayHomeId;
   const result = await rpc(method, params, target);
   // The machine that was written to reads its lists again, not only the computer the phone is at.
   await refresh(target);

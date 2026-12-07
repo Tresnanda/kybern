@@ -12,7 +12,7 @@ import {
   type MachineChoice,
 } from "../../../../packages/kybern-client/src/machineTarget";
 import { isFreeChatProject, type MachineId, type Project } from "../../../../packages/kybern-client/src/types";
-import { useMachineView } from "./runtime";
+import { useApp, useMachineView } from "./runtime";
 
 export interface MachineTarget {
   /** Show the chip: there is a real choice. */
@@ -24,6 +24,11 @@ export interface MachineTarget {
   /** The chosen machine answers now; if not, the send waits in the outbox. */
   reachable: boolean;
   key: string;
+  /**
+   * Chosen because the paired computer is away and this machine serves as home (`machines/home.ts`), not because the
+   * person picked it: not remembered for the project, so the next chat goes back to the paired computer once it returns.
+   */
+  viaHome?: true;
 }
 
 const SOLO: MachineTarget = Object.freeze({ show: false, choices: [], remote: false, reachable: true, key: "free" });
@@ -44,11 +49,14 @@ function readPicks(): Picks {
   }
 }
 let picks: Picks = readPicks();
+/** Projects whose machine the person picked in this session: their pick stands even while the paired computer is away. */
+const pickedNow = new Set<string>();
 const listeners = new Set<() => void>();
 let writeTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Pick (and so remember) the machine for a project's next threads. */
 export function pickMachine(key: string, machineId: MachineId) {
+  pickedNow.add(key);
   if (picks[key] === machineId) return;
   picks = { ...picks, [key]: machineId };
   listeners.forEach((fn) => fn());
@@ -75,6 +83,7 @@ const readSnapshot = () => picks;
 /** `project` is the listed project (the paired machine's when it has one). */
 export function useMachineTarget(project: Project | undefined): MachineTarget {
   const view = useMachineView();
+  const homeId = useApp().homeId;
   const picked = useSyncExternalStore(subscribe, readSnapshot, readSnapshot);
   return useMemo(() => {
     if (view.machines.length < 2) return SOLO;
@@ -84,8 +93,20 @@ export function useMachineTarget(project: Project | undefined): MachineTarget {
     if (!isFree && !logical) return SOLO;
     const choices = machineChoices({ machines: view.machines, project: logical });
     const key = machineMemoryKey(logical);
-    const chosen = resolveMachine(choices, picked[key], picked[key]);
+    let chosen = resolveMachine(choices, picked[key], picked[key]);
+    // The paired computer is away and a member serves as home: a new chat goes there unless the person picked otherwise.
+    const home = homeId ? choices.find((choice) => choice.machineId === homeId && choice.selectable && choice.state === "online") : undefined;
+    const viaHome = !!home && (!chosen || (chosen.isLocal && chosen.state !== "online" && !pickedNow.has(key)));
+    if (viaHome) chosen = home;
     if (!chosen) return { ...SOLO, key };
-    return { show: showMachinePicker(choices, logical), choices, chosen, remote: !chosen.isLocal, reachable: chosen.state === "online", key };
-  }, [view, project?.id, picked]);
+    return {
+      show: showMachinePicker(choices, logical),
+      choices,
+      chosen,
+      remote: !chosen.isLocal,
+      reachable: chosen.state === "online",
+      key,
+      ...(viaHome ? { viaHome: true as const } : {}),
+    };
+  }, [view, project?.id, picked, homeId]);
 }

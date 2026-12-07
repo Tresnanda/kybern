@@ -7,7 +7,7 @@ import { fetch as expoFetch } from "expo/fetch";
 import type { KybernClient } from "../../../../packages/kybern-client/src/client";
 import type { MachinePage } from "../machines/hub";
 import type { MachineId } from "../../../../packages/kybern-client/src/types";
-import { currentClient, machineHub } from "./runtime";
+import { pairedClient, currentClient, machineHub } from "./runtime";
 
 /** Who owns the thing a request is about: a listed thread's machine, an explicit machine, else the computer the phone is at. */
 export interface RequestOwner {
@@ -41,7 +41,9 @@ export function ownerMachine(owner: RequestOwner = {}): MachineId | undefined {
  */
 export function machineClient(machineId?: MachineId): KybernClient | null {
   const hub = machineHub();
-  if (!machineId || machineId === hub.primaryMachineId || machineId === hub.localMachineId) return currentClient() ?? null;
+  // Nothing named: the machine the phone is at (a member while the paired computer is away).
+  if (!machineId) return currentClient() ?? null;
+  if (machineId === hub.primaryMachineId || machineId === hub.localMachineId) return pairedClient() ?? null;
   return hub.liveClientFor(machineId);
 }
 

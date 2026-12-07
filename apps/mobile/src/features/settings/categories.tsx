@@ -73,7 +73,7 @@ export function useCategories(): { phone: Category[]; computer: Category[]; comp
   // The machine Settings shows: the computer the phone is at, or another live one while it is away (#245).
   const choice = useSettingsChoice();
   const live = useSettingsLive();
-  const open = app.status === "open";
+  const open = app.pairedStatus === "open";
   const phase = usePrimaryPhase();
   const connection = !environment ? "Not connected" : open ? "Connected" : phase === "offline" ? "Offline" : "Connecting";
   const phone: Category[] = [
