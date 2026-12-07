@@ -12,6 +12,7 @@ import {
   type LegendListRef,
 } from "@legendapp/list/react-native";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { usePageSettled } from "../../src/navigation/PageSettled";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import { KeyboardAvoidingView, KeyboardController, KeyboardEvents } from "react-native-keyboard-controller";
@@ -316,7 +317,12 @@ export default function ThreadScreen() {
   const historyGate = useMemo(() => createHistoryPagingGate(), [id]);
   const scrollGeometry = useRef({ distance: Infinity, height: 0 });
   const nearEnd = useRef(true);
+  // Another thread in the same screen (a replace): start it fresh. Not on mount, where the state is already fresh: a
+  // new empty set there rebuilt every row and re-rendered the transcript under the push's first frames.
+  const shownId = useRef(id);
   useEffect(() => {
+    if (shownId.current === id) return;
+    shownId.current = id;
     setFollowing(true);
     setAway(false);
     userScrolled.current = false;
@@ -334,6 +340,7 @@ export default function ThreadScreen() {
     });
   }, []);
   const lists = useLists(null);
+  const settled = usePageSettled();
   const { regular: layoutRegular } = useLayout();
   const thread = app.threads.find((t) => t.id === id) ?? snapshot.thread ?? lists.ownerOf(id)?.thread;
   // The thread's own machine: its connection drives loading, paging, the banner and the composer (#245).
@@ -587,7 +594,8 @@ export default function ThreadScreen() {
               viewabilityConfig={viewabilityConfig}
               initialScrollAtEnd
               estimatedItemSize={170}
-              drawDistance={400}
+              // The screenful at the end while the push slides in; the rows past it once it lands.
+              drawDistance={settled ? 400 : 0}
               recycleItems={false}
               maintainScrollAtEnd={listFollows(following, holding) ? followOptions : false}
               onItemSizeChanged={onItemSizeChanged}
