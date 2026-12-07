@@ -13,7 +13,7 @@ import { ErrorBanner } from "../../ui/primitives";
 import { Toggle } from "../../ui/Toggle";
 import { useTheme } from "../../ui/theme";
 
-/** A titled group of rows (September's Group): caption title, the rows, 26 pt below. */
+/** A titled group of rows: a bold `SectionHeader`, the rows, 26 pt below. */
 export function Section({
   title,
   footer,

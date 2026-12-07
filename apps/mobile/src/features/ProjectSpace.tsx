@@ -35,7 +35,7 @@ const MEMORY_LIMIT = 50;
 function SectionLabel({ title, action }: { title: string; action?: { title: string; label?: string; onPress: () => void } }) {
   return (
     <View style={[styles.spread, { minHeight: 44, paddingTop: 12 }]}>
-      <T variant="caption" tone="secondary" accessibilityRole="header">
+      <T variant="sectionHeader" accessibilityRole="header">
         {title}
       </T>
       {action ? (

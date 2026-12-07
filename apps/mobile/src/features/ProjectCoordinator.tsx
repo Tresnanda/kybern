@@ -81,7 +81,7 @@ export function ProjectCoordinatorSection({ projectId }: { projectId: string }) 
   return (
     <View style={{ marginTop: 12 }}>
       <View style={[styles.spread, { minHeight: 44, paddingTop: 12 }]}>
-        <T variant="caption" tone="secondary" accessibilityRole="header">{COORDINATOR_SETTINGS_COPY.section}</T>
+        <T variant="sectionHeader" accessibilityRole="header">{COORDINATOR_SETTINGS_COPY.section}</T>
         <Tap label={COORDINATOR_SETTINGS_COPY.redo} onPress={redo} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
           <T variant="caption" tone="accent">{COORDINATOR_SETTINGS_COPY.redo}</T>
         </Tap>
@@ -110,7 +110,7 @@ export function ProjectCoordinatorSection({ projectId }: { projectId: string }) 
         </View>
       </View>
       <View style={[styles.spread, { minHeight: 44, paddingTop: 12 }]}>
-        <T variant="caption" tone="secondary" accessibilityRole="header">{COORDINATOR_SETTINGS_COPY.models}</T>
+        <T variant="sectionHeader" accessibilityRole="header">{COORDINATOR_SETTINGS_COPY.models}</T>
       </View>
       {COORDINATOR_ROLES.map(({ role, label }) => {
         const chip = roleChip(role, global, overrides, app.providers, "project");

@@ -185,9 +185,10 @@ export function SpaceTitle({ fallback }: { fallback: ReactNode }) {
 }
 
 /**
- * A value that opens a menu, drawn like the September Home's project switcher:
- * optional mark, the value as a quiet caption, a small ⌄. No fill. The inbox's
- * project filter, the space chip and the Notes/Tasks project filter share it.
+ * A value that opens a menu: optional mark, the value as a 15 pt medium ink
+ * label, a small ⌄. No fill; the chevron marks it as a control, so it never
+ * reads as one of the bold section headers under it. The inbox's project
+ * filter, the space chip and the Notes/Tasks project filter share it.
  */
 export function ValueCapsule({
   leading,
@@ -210,10 +211,10 @@ export function ValueCapsule({
       }}
     >
       {leading}
-      <T variant="caption" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
+      <T variant="label" numberOfLines={1} style={{ flexShrink: 1 }}>
         {label}
       </T>
-      <Icon name="chevron.down" size={9} color={colors.muted} />
+      <Icon name="chevron.down" size={10} color={colors.secondary} />
     </View>
   );
 }

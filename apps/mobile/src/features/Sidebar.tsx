@@ -271,7 +271,7 @@ export function Sidebar() {
         </View>
         {filter.archived ? (
           <View style={{ paddingHorizontal: 10 }}>
-            <T variant="sectionHeader" tone="secondary" accessibilityRole="header" style={{ paddingTop: 8, paddingBottom: 4 }}>
+            <T variant="sectionHeader" accessibilityRole="header" style={{ paddingTop: 8, paddingBottom: 4 }}>
               Archived
             </T>
           </View>

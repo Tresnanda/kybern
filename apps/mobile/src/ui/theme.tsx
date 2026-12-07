@@ -18,6 +18,7 @@ import {
   scaleTypeTable,
   type TextScale,
 } from "./textScale";
+import { scale as baseScale } from "./typeScale";
 
 // Ink palette (the September 2026 look). Pages are plain `background`; `grouped`
 // and `card` are kept as names for newer screens but draw like the old page and
@@ -211,25 +212,13 @@ export const radius = {
 export const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 
 /**
- * Type scale: the September look. `display` 40 light, `title` 28, `heading` 20,
- * `body` 17/26, `label` 15, `caption` 13. The newer role names map onto those
- * steps (largeTitle = display, headline = heading, footnote/sectionHeader =
- * caption, subhead/callout ≈ label/body) so every screen reads the same.
+ * Type scale (`typeScale.ts`; table in docs/design-system.md): bold titles
+ * with per-size negative tracking, bold 17 pt section headers in ink, medium
+ * row titles, regular reading text. `display` and `heading` are old names for
+ * `largeTitle` and `headline`.
  */
 const scale = {
-  largeTitle: { fontSize: 40, lineHeight: 45, letterSpacing: -1.8, fontWeight: "400" },
-  title: { fontSize: 28, lineHeight: 34, letterSpacing: -0.8, fontWeight: "500" },
-  headline: { fontSize: 20, lineHeight: 27, letterSpacing: -0.4, fontWeight: "600" },
-  body: { fontSize: 17, lineHeight: 26, fontWeight: "400" },
-  /** Long-form reading (assistant answers, note bodies). */
-  prose: { fontSize: 17, lineHeight: 26, fontWeight: "400" },
-  callout: { fontSize: 16, lineHeight: 24, fontWeight: "400" },
-  subhead: { fontSize: 15, lineHeight: 21, fontWeight: "400" },
-  /** Control labels: buttons, chips, row titles. */
-  label: { fontSize: 15, lineHeight: 21, fontWeight: "500" },
-  footnote: { fontSize: 13, lineHeight: 19, fontWeight: "400" },
-  sectionHeader: { fontSize: 13, lineHeight: 19, fontWeight: "400" },
-  caption: { fontSize: 13, lineHeight: 19, fontWeight: "400" },
+  ...baseScale,
   /** Inline machine text in rows: commands, paths, branches. */
   code: { fontSize: 13, lineHeight: 19, fontFamily: MONO, fontWeight: "400" },
   /** Blocks of code and terminal-like output. */

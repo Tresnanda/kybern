@@ -21,6 +21,8 @@ const faces = ANDROID
       Inter_700Bold: require("@expo-google-fonts/inter/700Bold/Inter_700Bold.ttf"),
       "InterDisplay-Light": require("../../assets/fonts/InterDisplay-Light.ttf"),
       "InterDisplay-Medium": require("../../assets/fonts/InterDisplay-Medium.ttf"),
+      "InterDisplay-SemiBold": require("../../assets/fonts/InterDisplay-SemiBold.ttf"),
+      "InterDisplay-Bold": require("../../assets/fonts/InterDisplay-Bold.ttf"),
     }
   : null;
 

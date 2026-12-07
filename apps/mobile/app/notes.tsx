@@ -238,11 +238,11 @@ function Header({ row }: { row: Extract<Row, { kind: "header" }> }) {
   const body = (
     <View style={{ flex: 1, gap: 2 }}>
       <View style={[styles.line, { gap: 8 }]}>
-        <T variant="label" tone="secondary" accessibilityRole="header">
+        <T variant="sectionHeader" accessibilityRole="header">
           {row.title}
         </T>
         {row.count ? (
-          <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
+          <T variant="count" tone="muted">
             {row.count}
           </T>
         ) : null}

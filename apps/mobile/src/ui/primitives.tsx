@@ -504,7 +504,7 @@ export function Row({
     inner
   );
 }
-/** A titled block of rows: a caption over the rows, 26 pt below. */
+/** A titled block of rows: a bold section header over the rows, 26 pt below. */
 export function Group({
   title,
   children,
@@ -512,12 +512,7 @@ export function Group({
   return (
     <View style={{ gap: 6, marginBottom: 26 }}>
       {title && (
-        <T
-          variant="caption"
-          tone="secondary"
-          accessibilityRole="header"
-          style={{ marginBottom: 6 }}
-        >
+        <T variant="sectionHeader" accessibilityRole="header" style={{ marginBottom: space.xs }}>
           {title}
         </T>
       )}

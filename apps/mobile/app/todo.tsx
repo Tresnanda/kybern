@@ -61,10 +61,10 @@ function GroupHeader({
   const body = (
     <View style={[styles.line, { gap: 12 }]}>
       <StatusGlyph status={row.status} size={16} />
-      <T variant="label" accessibilityRole="header">
+      <T variant="sectionHeader" accessibilityRole="header">
         {STATUS_LABEL[row.status]}
       </T>
-      <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"], marginStart: -4 }}>
+      <T variant="count" tone="muted" style={{ marginStart: -4 }}>
         {row.count}
       </T>
       {row.collapsible && !row.open && (
@@ -222,10 +222,10 @@ function Board({
         >
           <View style={[styles.line, { gap: 12, marginTop: 20, minHeight: 44 }]}>
             <StatusGlyph status={group.status} size={16} />
-            <T variant="label" accessibilityRole="header">
+            <T variant="sectionHeader" accessibilityRole="header">
               {STATUS_LABEL[group.status]}
             </T>
-            <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"], marginStart: -4 }}>
+            <T variant="count" tone="muted" style={{ marginStart: -4 }}>
               {group.tasks.length}
             </T>
           </View>

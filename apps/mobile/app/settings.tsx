@@ -20,7 +20,7 @@ import { InsetGroup, ListRow } from "../src/ui/List";
 import { Group, Icon, Row, T, Tap } from "../src/ui/primitives";
 import { ChromePage, PageChrome, useChromeScroll } from "../src/ui/glass/PageChrome";
 import Animated from "react-native-reanimated";
-import { useTheme } from "../src/ui/theme";
+import { space, useTheme } from "../src/ui/theme";
 
 function versionLine() {
   const daemon = (settingsClient() ?? currentClient())?.info?.version;
@@ -62,7 +62,7 @@ function SettingsRail({
   const { colors } = useTheme();
   return (
     <View style={{ marginBottom: 18 }}>
-      <T variant="caption" tone="secondary" accessibilityRole="header" style={{ marginBottom: 4, paddingHorizontal: 12 }}>
+      <T variant="sectionHeader" accessibilityRole="header" style={{ marginBottom: space.xs, paddingHorizontal: 12 }}>
         {label}
       </T>
       {children ? <View style={{ paddingHorizontal: 12 }}>{children}</View> : null}

@@ -138,3 +138,26 @@ test("a gauge track on glass holds 3:1 and stays apart from the ink arc", () => 
     assert.ok(contrast(track, ink) >= 3, `${track} against ${ink}`);
   }
 });
+
+import { join } from "node:path";
+import { scale as typeScale } from "../src/ui/typeScale.ts";
+
+test("weight carries the type hierarchy", () => {
+  const w = (role) => Number(typeScale[role].fontWeight);
+  // Titles and section headers are bold; the greeting is the large title.
+  assert.equal(w("largeTitle"), 700);
+  assert.equal(w("title"), 700);
+  assert.equal(w("sectionHeader"), 700);
+  // A section header outranks the rows it heads: heavier than a row title at the same size.
+  assert.ok(typeScale.sectionHeader.fontSize >= typeScale.rowTitle.fontSize);
+  assert.ok(w("sectionHeader") > w("rowTitle"));
+  assert.ok(typeScale.sectionHeader.fontSize >= 15 && typeScale.sectionHeader.fontSize <= 17);
+  // Sizes descend from the large title, and every display size tracks tighter than the one below it.
+  assert.ok(typeScale.largeTitle.fontSize > typeScale.title.fontSize && typeScale.title.fontSize > typeScale.headline.fontSize);
+  assert.ok(typeScale.largeTitle.letterSpacing < typeScale.title.letterSpacing);
+  assert.ok(typeScale.title.letterSpacing < typeScale.headline.letterSpacing && typeScale.headline.letterSpacing < 0);
+  // Nothing under 18 pt is lighter than regular; counts keep one digit width.
+  for (const [role, style] of Object.entries(typeScale))
+    if (style.fontSize < 18) assert.ok(Number(style.fontWeight) >= 400, role);
+  assert.deepEqual([...typeScale.count.fontVariant], ["tabular-nums"]);
+});

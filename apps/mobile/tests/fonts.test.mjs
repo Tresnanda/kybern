@@ -30,10 +30,13 @@ test("light never reaches small text", () => {
 });
 
 test("large sizes take the display cut", () => {
-  assert.equal(interFamily("400", 40), "InterDisplay-Light", "the September 40 pt display style");
+  assert.equal(interFamily("400", 40), "InterDisplay-Light", "light display text");
   assert.equal(interFamily("300", 40), "InterDisplay-Light");
   assert.equal(interFamily("500", 28), "InterDisplay-Medium", "the 28 pt title");
-  assert.equal(interFamily("600", 34), "Inter_600SemiBold");
+  assert.equal(interFamily("600", 34), "InterDisplay-SemiBold", "the bento numerals");
+  assert.equal(interFamily("700", 34), "InterDisplay-Bold", "the bold large title");
+  assert.equal(interFamily("bold", 28), "InterDisplay-Bold", "the bold page title");
+  assert.equal(interFamily("700", 20), "Inter_700Bold", "below 28 pt the text cut");
   assert.equal(interFamily("400", 27), "Inter_400Regular");
 });
 

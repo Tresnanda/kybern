@@ -91,8 +91,8 @@ export function ListSeparator(_: { leading?: boolean }) {
 }
 
 /**
- * Sentence-case label over a group: optional count and one trailing text
- * action ("New", "See all"). Collapsible headers put a rotating chevron after
+ * A group's heading: bold 17 pt ink (`sectionHeader`), an optional muted
+ * tabular count, and one trailing text action ("New", "See all"). Collapsible headers put a rotating chevron after
  * the label and make the whole header the target.
  */
 export function SectionHeader({
@@ -106,7 +106,7 @@ export function SectionHeader({
   first = false,
 }: {
   title: string;
-  /** A 16 pt glyph before the label (a task status). */
+  /** A 15–16 pt glyph before the label (a shelf's icon, a task status). */
   leading?: ReactNode;
   count?: number;
   action?: { title: string; onPress: () => void; label?: string };
@@ -121,11 +121,11 @@ export function SectionHeader({
   const label = (
     <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6, flexShrink: 1 }}>
       {leading ? <View style={{ alignSelf: "center", marginEnd: 2 }}>{leading}</View> : null}
-      <T variant="caption" tone="secondary" accessibilityRole="header" numberOfLines={1}>
+      <T variant="sectionHeader" accessibilityRole="header" numberOfLines={1} style={{ flexShrink: 1 }}>
         {title}
       </T>
       {count != null ? (
-        <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
+        <T variant="count" tone="muted">
           {count}
         </T>
       ) : null}
@@ -140,11 +140,12 @@ export function SectionHeader({
     <View
       style={{
         flexDirection: "row",
-        alignItems: "flex-end",
+        alignItems: "center",
         justifyContent: "space-between",
         gap: space.md,
-        paddingTop: first ? 0 : 20,
-        paddingBottom: 6,
+        // Twice the gap to the rows it heads, so the header reads as theirs.
+        paddingTop: first ? 0 : 24,
+        paddingBottom: space.xs,
       }}
     >
       {onToggle ? (

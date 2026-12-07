@@ -217,10 +217,10 @@ function InboxRow({ thread, title, project, machine, detail, state, child, slim,
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <View style={[styles.line, { gap: 10 }]}>
             <T
-              variant={slim ? "subhead" : "label"}
+              variant={slim ? "subhead" : compact ? "label" : "rowTitle"}
               tone={slim ? "secondary" : undefined}
               numberOfLines={1}
-              style={[{ flex: 1 }, !slim && !compact ? { fontSize: 17, lineHeight: 22 } : null]}
+              style={{ flex: 1 }}
             >
               {title}
             </T>
@@ -277,7 +277,7 @@ function Disclosure({ title, open, onToggle, compact }: { title: string; open: b
 }
 
 /**
- * A shelf's heading in the inbox, in the September caption style: a 12 pt glyph, the name and its count
+ * A shelf's heading in the inbox, a `SectionHeader`: a 15 pt ink glyph, the bold name and its muted count
  * ("⚡ Running 3"). Shelves don't fold: a thread that needs the reader is never hidden.
  */
 export function ShelfHeader({
@@ -296,7 +296,7 @@ export function ShelfHeader({
   const { colors } = useTheme();
   return (
     <View style={{ paddingHorizontal: compact ? 10 : 12 }}>
-      <SectionHeader title={title} count={n} first={first} leading={<Icon name={icon} size={12} color={colors.secondary} />} />
+      <SectionHeader title={title} count={n} first={first} leading={<Icon name={icon} size={15} color={colors.ink} />} />
     </View>
   );
 }

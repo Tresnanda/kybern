@@ -15,6 +15,8 @@ export const INTER = {
 export const INTER_DISPLAY = {
   300: "InterDisplay-Light",
   500: "InterDisplay-Medium",
+  600: "InterDisplay-SemiBold",
+  700: "InterDisplay-Bold",
 } as const;
 
 /** From this size up titles use the display cut, as SF switches to SF Pro Display at 20 pt (Inter Display's range starts higher). */
@@ -35,18 +37,16 @@ export function weightOf(weight: Weight): number {
 }
 
 /**
- * The family for a weight at a size. Large text takes the display cut: 300–400
- * draw Light (the September 40 pt display numerals and titles), 500 Medium;
- * heavier stays on Inter's text cut. Light never goes below the display sizes
- * (thin strokes break up small text); weights clamp to the five that ship.
+ * The family for a weight at a size. Large text takes the display cut in its
+ * own weight (300–400 draw Light; 500, 600 and 700 their Display faces: the
+ * bold titles and greeting are Inter Display Bold). Smaller text takes Inter's
+ * text cut. Light never goes below the display sizes (thin strokes break up
+ * small text); weights clamp to the faces that ship.
  */
 export function interFamily(weight: Weight, fontSize?: number): string {
   const large = (fontSize ?? 14) >= DISPLAY_FROM;
   const w = Math.min(700, Math.max(large ? 300 : 400, weightOf(weight)));
-  if (large) {
-    if (w <= 400) return INTER_DISPLAY[300];
-    if (w === 500) return INTER_DISPLAY[500];
-  }
+  if (large) return INTER_DISPLAY[w <= 400 ? 300 : (w as 500 | 600 | 700)];
   return INTER[Math.max(400, w) as keyof typeof INTER];
 }
 

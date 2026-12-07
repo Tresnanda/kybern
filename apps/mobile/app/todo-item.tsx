@@ -84,11 +84,11 @@ function Section({
   return (
     <View style={{ marginTop: 32, gap: 4 }}>
       <View style={[styles.line, { gap: 8, marginBottom: 4 }]}>
-        <T variant="label" accessibilityRole="header">
+        <T variant="sectionHeader" accessibilityRole="header">
           {title}
         </T>
         {aside ? (
-          <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
+          <T variant="count" tone="muted">
             {aside}
           </T>
         ) : null}
