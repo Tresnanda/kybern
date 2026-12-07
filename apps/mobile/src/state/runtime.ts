@@ -806,7 +806,15 @@ export function supportsOptimisticCreate() {
 /** True when the daemon that runs `threadId` has `/clear` (`threads.session.clear`, `session.clear.v1`). */
 export function supportsSessionClear(threadId: string) {
   const target = hub?.routeFor({ thread_id: threadId });
-  const owner = target && hub && target !== hub.primaryMachineId ? hub.clientFor(target) : client;
+  // Read while rendering the composer: a machine that is away has no client (`clientFor` throws), and no `/clear`.
+  let owner: KybernClient | null = client;
+  if (target && hub && target !== hub.primaryMachineId) {
+    try {
+      owner = hub.clientFor(target);
+    } catch {
+      return false;
+    }
+  }
   return !!owner?.info?.features?.includes(SESSION_CLEAR_FEATURE);
 }
 /** True when the connected daemon understands group projects (0.15.0 and later). */
