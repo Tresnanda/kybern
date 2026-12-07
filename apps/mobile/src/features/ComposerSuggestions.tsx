@@ -1,3 +1,4 @@
+import type { AttachmentReference } from "../../../../packages/kybern-client/src/composerTokens";
 import { agentCommandSkills, nativeCommandSpecs } from "../../../../packages/kybern-client/src/nativeCommands";
 import { providerDisplayName } from "../../../../packages/kybern-client/src/types";
 // The composer's completion panel. `/` lists actions, commands and skills; `$` skills;
@@ -61,7 +62,7 @@ const LIMIT = 20;
 
 type Row = {
   id: string;
-  kind: "action" | "command" | "skill" | "plugin" | "thread" | "note" | "task" | "file";
+  kind: "action" | "command" | "skill" | "plugin" | "thread" | "note" | "task" | "file" | "image" | "attachment";
   title: string;
   detail: string;
   part?: ContentPart;
@@ -76,6 +77,8 @@ const ICONS: Record<Row["kind"], IconName> = {
   note: "square.and.pencil",
   task: "checklist",
   file: "doc.text",
+  image: "photo",
+  attachment: "paperclip",
 };
 
 export function ComposerSuggestions({
@@ -86,6 +89,7 @@ export function ComposerSuggestions({
   threadId,
   commands,
   actions,
+  attachments = [],
   onAction,
   onPick,
   onDismiss,
@@ -99,6 +103,8 @@ export function ComposerSuggestions({
   threadId?: string;
   commands: ProviderCommand[];
   actions: { name: string; description: string }[];
+  /** This message's own attachments, mentioned as `@image1` / `@file1`: listed first under `@`. */
+  attachments?: readonly AttachmentReference[];
   onAction: (name: string) => void;
   onPick: (part: ContentPart) => void;
   onDismiss: () => void;
@@ -235,14 +241,28 @@ export function ComposerSuggestions({
     const plugins: Row[] = skills
       .filter((s) => s.scope === "plugin" && matches(`${s.name} ${s.display_name ?? ""} ${s.description}`))
       .map((s) => ({ id: s.path, kind: "plugin", title: s.display_name || s.name, detail: "Plugin", part: capabilityPart(s) }));
+    // What this message carries comes first, under All only: `@image1` puts it right where the text mentions it.
+    const attached: Row[] =
+      kind === null
+        ? attachments
+            .filter((a) => a.part.type === "attachment" && (matches(a.token.slice(1)) || matches(a.part.name)))
+            .map((a) => ({
+              id: `attachment:${a.token}`,
+              kind: a.token.startsWith("@image") ? "image" : "attachment",
+              title: a.token,
+              detail: a.part.type === "attachment" ? a.part.name : "",
+              part: { type: "text", text: a.token },
+            }))
+        : [];
     return [
+      ...attached,
       ...take(threads, "thread"),
       ...take(noteRows, "note"),
       ...take(taskRows, "task"),
       ...take(fileRows, "file"),
       ...(kind === null || kind === ("plugin" as string) ? plugins.slice(0, kind === null ? PER_KIND : LIMIT) : []),
     ];
-  }, [mention, trigger.marker, actions, commands, skills, files, app.threads, lists.projects, notes.notes, tasks.tasks, kind, term, threadId, projectId]);
+  }, [mention, trigger.marker, actions, attachments, commands, skills, files, app.threads, lists.projects, notes.notes, tasks.tasks, kind, term, threadId, projectId]);
   return (
     <View
       style={{

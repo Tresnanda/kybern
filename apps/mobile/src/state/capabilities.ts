@@ -71,3 +71,12 @@ export function insertComposerPart(
       before.length + insertion.length + (!suffix && /^ /.test(after) ? 1 : 0),
   };
 }
+
+/**
+ * The message's parts: an attachment the text mentions (`@image1`) already rides right after its first mention;
+ * the others lead the message, where the composer always put them.
+ */
+export function withAttachments(attachments: readonly ContentPart[], parts: ContentPart[]): ContentPart[] {
+  const placed = new Set(parts.flatMap((part) => (part.type === "attachment" ? [part.asset_id] : [])));
+  return [...attachments.filter((part) => part.type !== "attachment" || !placed.has(part.asset_id)), ...parts];
+}

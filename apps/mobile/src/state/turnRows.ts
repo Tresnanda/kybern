@@ -183,7 +183,12 @@ export function createTurnRows(threadId: string) {
           ...(block.kind === "tool" && chips.has(block.call.id) ? { signIn: chips.get(block.call.id) } : {}),
           ...(rows.length === 0 ? { first: true } : {}),
         });
-      const processes = group.work.filter(runningProcess);
+      // A foreground command is its own "Running $ …" row while it runs; its process task joins the row only once
+      // the command returned and the process keeps going (moved to the background).
+      const runningCalls = new Set(group.work.flatMap((block) => (block.kind === "tool" && !block.complete ? [block.call.id] : [])));
+      const processes = group.work.filter(
+        (block): block is RuntimeTaskBlock => runningProcess(block) && !(block.task.tool_call_id && runningCalls.has(block.task.tool_call_id)),
+      );
       const addProcesses = () => {
         if (processes.length)
           rows.push({ kind: "processes", key: `${group.turnId}:processes`, threadId, tasks: processes.map((block) => block.task) });

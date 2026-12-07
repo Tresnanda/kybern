@@ -1575,7 +1575,7 @@ function readRemoteApprovals(machineId: MachineId, key: string, force = false) {
     },
   );
 }
-/** Read the approvals of every other live machine whose waiting threads changed; drop those of machines that went away. */
+/** Follow every other live machine's events and read its approvals when its waiting threads changed; drop those of machines that went away. */
 function syncRemoteApprovals() {
   const h = hub;
   if (!h) return;
@@ -1584,6 +1584,9 @@ function syncRemoteApprovals() {
   for (const machine of h.view().machines) {
     if (machine.machineId === primaryId || !LIVE_MACHINE.has(machine.status)) continue;
     live.add(machine.machineId);
+    // Its threads' rows follow its events from the start, not only once one of them is opened: a turn that starts
+    // there shows as Running on Home (the desktop's `remoteLive.ts`).
+    ensureRemoteEvents(machine.machineId);
     const waiting = (h.set.activityOf(machine.machineId) ?? [])
       .filter((a) => a.pending_request || a.pending_child_request)
       .map((a) => a.thread_id)
@@ -1624,6 +1627,11 @@ function ensureRemoteEvents(machineId: MachineId) {
         // A copy that has not caught up (restored from disk) waits for its catch-up instead of skipping a gap.
         if (snapshot?.loaded && !snapshots.isStale(event.thread_id)) publishThread(event.thread_id, applyEvent(snapshot, event));
         else if (snapshot && !hydrating.has(event.thread_id)) snapshots.invalidate(event.thread_id);
+        // The machine's own list row follows the event (status, title, pin), as on the desktop; children stay out of
+        // the lists, as `applyIndexEvent` keeps them out of the primary's.
+        if ((event.kind === "thread_created" || event.kind === "thread_updated") && !event.thread.subagent && !event.thread.delegation)
+          hub?.set.patchThread(machineId, event.thread);
+        else if (event.kind === "thread_archived") hub?.set.removeThread(machineId, event.thread_id);
         // Queued prompts of this machine's threads follow its events (the lists stay the machine set's).
         const queue = applyIndexEvent(state, event).queue;
         if (queue !== state.queue) publish({ queue });

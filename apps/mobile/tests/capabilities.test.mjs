@@ -82,3 +82,15 @@ test("connector login links wait for complete lines and reject credential-bearin
   assert.equal(connectorLoginOutput()(btoa("https://user:secret@example.test/\n")), null);
   assert.equal(connectorLoginOutput()(btoa("javascript:alert(1)\n")), null);
 });
+
+test("an attachment mentioned as @image1 rides after its mention; the rest lead the message", async () => {
+  const { buildStructuredTextParts } = await import("../../../packages/kybern-client/src/composerTokens.ts");
+  const { withAttachments } = await import("../src/state/capabilities.ts");
+  const shot = { type: "attachment", asset_id: "a1", name: "shot.png", media_type: "image/png", size: 1 };
+  const log = { type: "attachment", asset_id: "a2", name: "log.txt", media_type: "text/plain", size: 1 };
+  const refs = [{ token: "@image1", part: shot }, { token: "@file1", part: log }];
+  const parts = withAttachments([shot, log], buildStructuredTextParts("Why is @image1 blank?", new Set(), [], [], refs));
+  assert.deepEqual(parts, [log, { type: "text", text: "Why is @image1" }, shot, { type: "text", text: " blank?" }]);
+  // Nothing mentioned: every attachment leads, exactly once.
+  assert.deepEqual(withAttachments([shot, log], buildStructuredTextParts("Look", new Set(), [], [], refs)), [shot, log, { type: "text", text: "Look" }]);
+});
