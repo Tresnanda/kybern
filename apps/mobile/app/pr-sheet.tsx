@@ -94,7 +94,7 @@ export default function PrSheet() {
         body: "",
         inline_comments: [],
         ...(action === "merge" && mergeMethod ? { merge_method: mergeMethod } : {}),
-      });
+      }, target.machineId);
       haptics.success();
       // Drawn at once (the chip morphs), then GitHub's own answer.
       setPrDetail(link, settled(detail, action));
