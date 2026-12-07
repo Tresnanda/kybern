@@ -83,6 +83,7 @@ export function MorphingMenu({
   open,
   onClose,
   onClosed,
+  onReturned,
   children,
   placement = "below",
   sourceIcon = "ellipsis",
@@ -94,6 +95,7 @@ export function MorphingMenu({
   originRadius,
   scrim = false,
   source,
+  bare = false,
   lifted,
 }: {
   origin: MenuOrigin;
@@ -101,6 +103,8 @@ export function MorphingMenu({
   open: boolean;
   onClose: () => void;
   onClosed: () => void;
+  /** The closing menu has shrunk home: show the real trigger again (the menu still draws it for two frames). */
+  onReturned?: () => void;
   children: ReactNode;
   /**
    * `below`/`above`: the thread and composer menus' fixed placements. `auto`:
@@ -113,6 +117,12 @@ export function MorphingMenu({
   sourceIcon?: IconName | null;
   /** A custom trigger's content (a chip, a value), redrawn at the origin like `sourceIcon`. */
   source?: ReactNode;
+  /**
+   * The trigger draws no surface of its own (a value in a row, a plain icon button): the material
+   * condenses out of it on open and thins back into it on close, cross-fading with the redrawn
+   * trigger, so the return never ends on an opaque block the page doesn't have (the close blink).
+   */
+  bare?: boolean;
   /** Where a long press landed, in window coordinates. */
   point?: { x: number; y: number };
   /** The trigger's own corner radius; defaults to a capsule. */
@@ -149,11 +159,23 @@ export function MorphingMenu({
     didClose.current = true;
     onClosed();
   }, [onClosed]);
+  const returned = useRef(onReturned);
+  returned.current = onReturned;
   const finishAnimation = useCallback(() => {
-    // A completed shape animation does not mean UIKit has dismissed the modal.
-    // Keep it mounted until onDismiss so the next picker gets a live presenter.
-    if (Platform.OS === "ios") setVisible(false);
-    else finishDismissal();
+    // The shape is home. The trigger shows again first, under the menu's last
+    // frame (which draws it in the same place); the menu's window goes two
+    // frames later, once the page has painted it. Removing both in one commit
+    // left a frame or two with neither on Android: the dialog window goes at
+    // once, the page repaints after (the close blink).
+    returned.current?.();
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        // A completed shape animation does not mean UIKit has dismissed the modal.
+        // Keep it mounted until onDismiss so the next picker gets a live presenter.
+        if (Platform.OS === "ios") setVisible(false);
+        else finishDismissal();
+      }),
+    );
   }, [finishDismissal]);
   // Triggers are measured inside the app's root view; the Modal draws from the
   // screen's top. Shift into the Modal's space (a no-op on iOS and edge to edge).
@@ -434,11 +456,12 @@ export function MorphingMenu({
   // glyph, or a chip's or value's own content) is redrawn on it, fading in over
   // the last quarter of the return as the real trigger hides under it. (Custom
   // triggers used to drop the material at a fifth of the way home, so the
-  // surface vanished mid-contract and the chip popped in.) Only a long-pressed
-  // row, which has no trigger to return to, lets the material condense out of
-  // and thin back into the row; the attachment return fades at its source
+  // surface vanished mid-contract and the chip popped in.) A long-pressed row,
+  // which has no trigger to return to, and a bare trigger (a row's value, a
+  // plain icon button), whose page shows through it, let the material condense
+  // out of it and thin back into it; the attachment return fades at its source
   // before its picker.
-  const dissolve = !hasSource;
+  const dissolve = !hasSource || bare;
   const materialStyle = useAnimatedStyle(() => ({
     opacity: reduced
       ? fade.get()
@@ -457,7 +480,12 @@ export function MorphingMenu({
   }));
   const scrimStyle = useAnimatedStyle(() => ({ opacity: dim.get() }));
   const dotStyle = useAnimatedStyle(() => ({
-    opacity: reduced
+    opacity: bare
+      ? // A bare trigger is back in full before the thinning material is gone, so the two cross-fade.
+        reduced
+        ? 1 - fade.get()
+        : interpolate(size.get(), opening.get() ? [0, 0.25] : [0.15, 0.4], [1, 0], "clamp")
+      : reduced
       ? 0
       : (attachmentExit
           ? open
@@ -465,6 +493,26 @@ export function MorphingMenu({
             : interpolate(size.get(), [0, 0.12], [0, 1], "clamp")
           : 1) * interpolate(size.get(), [0, 0.25], [1, 0], "clamp"),
   }));
+  // The trigger redrawn at the origin. A bare one is drawn above the clipping
+  // shape, never inside it: the closing spring dips the shape under the
+  // trigger's size, which would shave its edges for a few frames.
+  const sourceBox = {
+    position: "absolute" as const,
+    left: origin.x,
+    top: origin.y,
+    width: origin.width,
+    height: origin.height,
+    justifyContent: "center" as const,
+  };
+  const sourceLayer = sourceIcon ? (
+    <Animated.View pointerEvents="none" style={[sourceBox, { alignItems: "center" }, dotStyle]}>
+      <Icon name={sourceIcon} />
+    </Animated.View>
+  ) : source != null ? (
+    <Animated.View pointerEvents="none" style={[sourceBox, dotStyle]}>
+      {source}
+    </Animated.View>
+  ) : null;
   const menuContents = (
     <>
       <Animated.View
@@ -479,41 +527,7 @@ export function MorphingMenu({
           <GlassFill intensity={70} />
         </View>
       </Animated.View>
-      {sourceIcon && <Animated.View
-        pointerEvents="none"
-        style={[
-          {
-            position: "absolute",
-            left: origin.x,
-            top: origin.y,
-            width: origin.width,
-            height: origin.height,
-            alignItems: "center",
-            justifyContent: "center",
-          },
-          dotStyle,
-        ]}
-      >
-        <Icon name={sourceIcon} />
-      </Animated.View>}
-      {!sourceIcon && source != null && (
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            {
-              position: "absolute",
-              left: origin.x,
-              top: origin.y,
-              width: origin.width,
-              height: origin.height,
-              justifyContent: "center",
-            },
-            dotStyle,
-          ]}
-        >
-          {source}
-        </Animated.View>
-      )}
+      {!bare && sourceLayer}
       <Animated.View
         pointerEvents={open ? "auto" : "none"}
         accessibilityElementsHidden={!open}
@@ -683,6 +697,7 @@ export function MorphingMenu({
               </View>
             </MaskedView>
           )}
+          {bare && sourceLayer}
         </Animated.View>
       </View>
     </Modal>

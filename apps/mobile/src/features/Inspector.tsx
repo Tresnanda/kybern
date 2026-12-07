@@ -48,7 +48,7 @@ function Inspector({ threadId }: { threadId: string }) {
   const { inspectorTab, setInspectorTab, closeInspector } = useLayout();
   const snapshot = useThread(threadId);
   const thread = app.threads.find((t) => t.id === threadId) ?? snapshot.thread;
-  const project = lists.projects.find((p) => p.id === thread?.project_id);
+  const project = thread ? lists.projectOf(thread) : undefined;
 
   const [seen, setSeen] = useState<Set<InspectorTab>>(
     () => new Set([inspectorTab]),

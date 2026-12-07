@@ -64,6 +64,8 @@ import {
   Tap,
 } from "../ui/primitives";
 import { GlassCircleButton, GlassSurface } from "../ui/glass";
+import { GLASS_HIDDEN } from "../ui/glass/mode";
+import { useGlass } from "../ui/glass/useGlass";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTextScale, useTheme, useType } from "../ui/theme";
@@ -127,6 +129,29 @@ export function useComposerBottomGap() {
 const KEYBOARD_GAP = 8;
 
 /** The space under the floating composer card at rest. Its height never animates, so a measured footer stays still. */
+const PLUS_SIZE = 34;
+const PLUS_ICON = 17;
+
+/** The composer's "+" as drawn by GlassCircleButton's well, redrawn by its menu while it morphs. */
+function PlusWell() {
+  const { colors } = useTheme();
+  const glass = useGlass();
+  return (
+    <View
+      style={{
+        width: PLUS_SIZE,
+        height: PLUS_SIZE,
+        borderRadius: PLUS_SIZE / 2,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: glass.tokens.well,
+      }}
+    >
+      <Icon name="plus" size={PLUS_ICON} color={colors.ink} />
+    </View>
+  );
+}
+
 export function ComposerBottomSpace() {
   return <View style={{ height: useComposerBottomGap() }} />;
 }
@@ -292,6 +317,8 @@ export const Composer = memo(function Composer({
     );
   }
   const [addOrigin, setAddOrigin] = useState<MenuOrigin | null>(null);
+  // The menu has shrunk back into the "+": it shows again under the menu's last frames.
+  const [addReturned, setAddReturned] = useState(false);
   const afterAddClose = useRef<(() => void) | null>(null);
   const finishAddClose = useCallback(() => {
     setAddOrigin(null);
@@ -811,13 +838,18 @@ export const Composer = memo(function Composer({
           origin={addOrigin}
           anchorRef={addButton}
           open={adding}
-          placement="above"
+          // A FAB morph, like the thread's "…": the "+" becomes the menu's
+          // surface and the menu shrinks back into it (the button hides meanwhile).
+          placement="auto"
           preferredWidth={224}
-          sourceIcon="plus"
+          sourceIcon={null}
+          source={<View style={{ alignItems: "center" }}><PlusWell /></View>}
+          bare
           closingMotion="attachment"
           dismissLabel="Dismiss attachment menu"
           onClose={() => setAdding(false)}
           onClosed={finishAddClose}
+          onReturned={() => setAddReturned(true)}
         >
           {(
             [
@@ -1242,27 +1274,31 @@ export const Composer = memo(function Composer({
           disabled={disabled}
           leading={
             <Animated.View ref={addButton} collapsable={false}>
-              <GlassCircleButton
-                variant="well"
-                size={34}
-                iconSize={17}
-                name="plus"
-                expanded={adding}
-                label={adding ? "Close attachment menu" : "Add to message"}
-                onPress={() => {
-                  if (adding) {
-                    setAdding(false);
-                    return;
-                  }
-                  void measureSendView(addButton.current).then((rect) => {
-                    if (rect) {
-                      setAddOrigin(rect);
-                      setAdding(true);
+              {/* While its menu is up, the menu draws the "+"; it shows again once the menu is home (`onReturned`). */}
+              <View style={addOrigin && !addReturned ? GLASS_HIDDEN : undefined}>
+                <GlassCircleButton
+                  variant="well"
+                  size={PLUS_SIZE}
+                  iconSize={PLUS_ICON}
+                  name="plus"
+                  expanded={adding}
+                  label={adding ? "Close attachment menu" : "Add to message"}
+                  onPress={() => {
+                    if (adding) {
+                      setAdding(false);
+                      return;
                     }
-                  });
-                }}
-                disabled={disabled || uploading || busy}
-              />
+                    void measureSendView(addButton.current).then((rect) => {
+                      if (rect) {
+                        setAddReturned(false);
+                        setAddOrigin(rect);
+                        setAdding(true);
+                      }
+                    });
+                  }}
+                  disabled={disabled || uploading || busy}
+                />
+              </View>
             </Animated.View>
           }
           trailing={

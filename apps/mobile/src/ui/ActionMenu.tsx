@@ -6,6 +6,7 @@
 //
 //   ContextMenu     long-press on a row: the menu grows out of the row at the touch point.
 //   MenuButton      tap a button or a value ("…", "Medium ⌄"): the trigger becomes the menu.
+//   ValueMenu       tap a "Name   value ⌄" row: the menu grows out of the value; the name stays.
 //   GlassMenuButton the glass "…" circle (PageChrome; the thread menu, the page headers).
 //   HeaderActions   the header's trailing icon buttons, text buttons and "…".
 //
@@ -238,6 +239,8 @@ type SurfaceRequest = {
   /** A custom trigger's content, redrawn at the origin while the menu grows out of it. */
   source?: ReactNode;
   originRadius?: number;
+  /** The trigger has no surface of its own: the menu cross-fades into it (`MorphingMenu`). */
+  bare?: boolean;
 };
 
 /**
@@ -249,6 +252,8 @@ export function useMenuSurface() {
   const [request, setRequest] = useState<SurfaceRequest | null>(null);
   const [open, setOpen] = useState(false);
   const [exit, setExit] = useState<"morph" | "fade">("morph");
+  // The menu has shrunk back into its trigger: the trigger shows again under its last frames.
+  const [returned, setReturned] = useState(false);
   const pending = useRef<(() => void) | undefined>(undefined);
   // Each request is its own menu: an action that opens another menu from this
   // surface while the first is still closing must not be cleared by its close.
@@ -257,6 +262,7 @@ export function useMenuSurface() {
     pending.current = undefined;
     generation.current += 1;
     setExit("morph");
+    setReturned(false);
     setRequest(next);
     setOpen(true);
   }, []);
@@ -277,6 +283,7 @@ export function useMenuSurface() {
       placement="auto"
       sourceIcon={request.sourceIcon ?? null}
       source={request.source}
+      bare={request.bare}
       originRadius={request.originRadius}
       lifted={request.lifted}
       scrim={request.lifted != null}
@@ -285,6 +292,9 @@ export function useMenuSurface() {
       exit={exit}
       onClose={close}
       onClosed={() => closedFor(current)}
+      onReturned={() => {
+        if (current === generation.current) setReturned(true);
+      }}
     >
       <MenuPanel
         items={request.items}
@@ -301,7 +311,7 @@ export function useMenuSurface() {
   ) : null;
   // While a menu is up its trigger is drawn by the morph itself: the real one
   // hides, or the two would show as a doubled shape on the way back.
-  return { show, close, element, active: request !== null };
+  return { show, close, element, active: request !== null && !returned };
 }
 
 /**
@@ -409,6 +419,8 @@ export function MenuButton({
         // out of it and back.
         sourceIcon: children ? null : icon,
         source: children,
+        // An icon button and most values have no fill: the page shows through them.
+        bare: true,
       }),
     );
   return (
@@ -422,6 +434,67 @@ export function MenuButton({
           <IconButton name={icon} label={label} onPress={open} disabled={disabled} />
         )}
       </View>
+      {menu.element}
+    </>
+  );
+}
+
+/**
+ * A value picker row ("Status   ● To do ⌄"). The whole row is the target, but the
+ * menu grows out of the value and returns into it; the row's name never moves.
+ * `children` lays out the row and places the value with `value(node)`.
+ */
+export function ValueMenu({
+  items,
+  title,
+  label,
+  disabled,
+  style,
+  valueStyle,
+  children,
+}: {
+  items: readonly MenuItem[];
+  /** Names the choice at the top of the menu (the row's name). */
+  title?: string;
+  /** Accessible name of the row ("Status: To do"). */
+  label: string;
+  disabled?: boolean;
+  style?: StyleProp<ViewStyle>;
+  /** The value slot's own layout in the row (a max width). */
+  valueStyle?: StyleProp<ViewStyle>;
+  children: (value: (node: ReactNode) => ReactElement) => ReactNode;
+}) {
+  const anchor = useRef<View>(null);
+  const menu = useMenuSurface();
+  // The value as last drawn: the menu redraws it at the origin while it grows out of it.
+  const drawn = useRef<ReactNode>(null);
+  const open = () =>
+    measureTrigger(anchor.current, (origin) =>
+      menu.show({
+        items,
+        title,
+        origin,
+        source: <View style={{ flexDirection: "row", alignItems: "center" }}>{drawn.current}</View>,
+        bare: true,
+      }),
+    );
+  const value = (node: ReactNode) => {
+    drawn.current = node;
+    return (
+      <View
+        ref={anchor}
+        collapsable={false}
+        style={[{ flexDirection: "row", alignItems: "center", flexShrink: 1 }, valueStyle, menu.active && GLASS_HIDDEN]}
+      >
+        {node}
+      </View>
+    );
+  };
+  return (
+    <>
+      <Tap label={label} hint="Opens a menu" disabled={disabled} onPress={open} style={style}>
+        {children(value)}
+      </Tap>
       {menu.element}
     </>
   );

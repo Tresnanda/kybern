@@ -27,7 +27,9 @@ import {
 } from "../src/state/tasksModel";
 import { useProjectScope } from "../src/state/projectScope";
 import { problemFor, useApp, useNetworkLive } from "../src/state/runtime";
-import { useInSpace, useSpaceProjects } from "../src/state/spaces";
+import { useInSpace, useSpaceProjects, useSpaces } from "../src/state/spaces";
+import { projectsBySpace } from "../src/state/scopeModel";
+import { MenuButton } from "../src/ui/ActionMenu";
 import { useLists } from "../src/state/useLists";
 import { Alert } from "../src/ui/Alert";
 import {
@@ -40,7 +42,7 @@ import {
   T,
   Tap,
 } from "../src/ui/primitives";
-import { StatusGlyph } from "../src/ui/TaskGlyphs";
+import { ProjectDot, StatusGlyph } from "../src/ui/TaskGlyphs";
 import { useType, useTheme } from "../src/ui/theme";
 import { TextInput } from "../src/ui/Text";
 
@@ -95,13 +97,13 @@ function GroupHeader({
  */
 function QuickAdd({
   where,
-  onChooseDestination,
+  destinations,
   disabled,
   onAdd,
 }: {
   where: string;
-  /** Only when the list shows every scope. */
-  onChooseDestination?: () => void;
+  /** Where new tasks can go, the current one checked. Only when the list shows every scope. */
+  destinations?: readonly MenuItem[];
   disabled: boolean;
   onAdd: (title: string) => Promise<unknown>;
 }) {
@@ -153,20 +155,22 @@ function QuickAdd({
           <IconButton name="arrow.up" label="Add task" onPress={submit} disabled={busy} />
         ) : null}
       </View>
-      {onChooseDestination ? (
-        <Tap
+      {destinations ? (
+        <MenuButton
+          items={destinations}
+          title="Add new tasks to"
           label={`Adds to Inbox in ${where}. Change`}
-          static
           disabled={disabled}
-          onPress={onChooseDestination}
-          hitSlop={8}
-          style={[styles.line, { gap: 4, paddingStart: 4, alignSelf: "flex-start", minHeight: 0 }]}
+          hitSlop={{ top: 12, bottom: 12 }}
+          style={{ alignSelf: "flex-start" }}
         >
-          <T variant="caption" tone="muted">
-            Adds to Inbox in {where}
-          </T>
-          <Icon name="chevron.down" size={10} color={colors.muted} />
-        </Tap>
+          <View style={[styles.line, { gap: 4, paddingHorizontal: 4, minHeight: 20 }]}>
+            <T variant="caption" tone="muted">
+              Adds to Inbox in {where}
+            </T>
+            <Icon name="chevron.down" size={10} color={colors.muted} />
+          </View>
+        </MenuButton>
       ) : (
         <T variant="caption" tone="muted" style={{ paddingStart: 4 }}>
           Adds to Inbox in {where}
@@ -321,6 +325,7 @@ export default function Tasks() {
   // Global tasks show in every space; project tasks in their project's space.
   const inSpace = useInSpace();
   const spaceProjects = useSpaceProjects();
+  const spaces = useSpaces();
   const tasks = useMemo(() => allTasks.filter((t) => inSpace(t.project_id)), [allTasks, inSpace]);
 
   const visible = useMemo(
@@ -366,18 +371,24 @@ export default function Tasks() {
       }),
     [targetProject],
   );
-  const chooseDestination = () =>
-    Alert.alert("Add new tasks to", undefined, [
-      ...[{ id: null as string | null, name: "Global" }, ...spaceProjects.filter((p) => !isFreeChatProject(p.id))]
-        .map((p) => ({
-          text: p.id === destination ? `${p.name} ✓` : p.name,
-          onPress: () => {
-            void Haptics.selectionAsync();
-            setDestination(p.id);
-          },
-        })),
-      { text: "Cancel", style: "cancel" as const },
-    ]);
+  // Global, then each space's projects under its name (the rail's order), each with its colour dot.
+  const pickDestination = (id: string | null) => {
+    void Haptics.selectionAsync();
+    setDestination(id);
+  };
+  const destinations: MenuItem[] = [
+    { title: "Global", icon: "globe", checked: destination === null, onPress: () => pickDestination(null) },
+    ...projectsBySpace(spaceProjects.filter((p) => !isFreeChatProject(p.id)), spaces.spaces).map<MenuItem>((group) => ({
+      title: group.title ?? "Projects",
+      inline: true,
+      children: group.projects.map<MenuItem>((p) => ({
+        title: p.name,
+        leading: <ProjectDot projectId={p.id} size={8} />,
+        checked: p.id === destination,
+        onPress: () => pickDestination(p.id),
+      })),
+    })),
+  ];
   const showProject = scope === "all";
   const nothing = loaded && !unsupported && !visible.length;
 
@@ -421,7 +432,7 @@ export default function Tasks() {
         <View style={view === "board" && visible.length ? { paddingHorizontal: 24 } : undefined}>
           <QuickAdd
             where={where}
-            onChooseDestination={scope === "all" ? chooseDestination : undefined}
+            destinations={scope === "all" ? destinations : undefined}
             disabled={!connected}
             onAdd={add}
           />

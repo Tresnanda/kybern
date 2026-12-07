@@ -27,3 +27,22 @@ export function scopeLabel(
   if (scope === "global") return "Global";
   return projects.find((p) => p.id === scope)?.name ?? "Project";
 }
+
+/**
+ * Projects grouped under their spaces, in the rail's order, for a menu with one
+ * labelled section per space. Projects outside any known space (a computer
+ * without spaces) form one unlabelled group, listed first.
+ */
+export function projectsBySpace<P extends { id: string; space_id?: string | null }, S extends { id: string; name: string; position: number }>(
+  projects: readonly P[],
+  spaces: readonly S[],
+): { title?: string; projects: P[] }[] {
+  const known = new Set(spaces.map((space) => space.id));
+  const loose = projects.filter((project) => !project.space_id || !known.has(project.space_id));
+  const groups: { title?: string; projects: P[] }[] = loose.length ? [{ projects: loose }] : [];
+  for (const space of [...spaces].sort((a, b) => a.position - b.position)) {
+    const inSpace = projects.filter((project) => project.space_id === space.id);
+    if (inSpace.length) groups.push({ title: space.name, projects: inSpace });
+  }
+  return groups;
+}

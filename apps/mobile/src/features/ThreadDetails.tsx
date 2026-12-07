@@ -27,7 +27,7 @@ import { shortBranch } from "../../../../packages/kybern-client/src/delegations"
 import { isChildThread } from "../../../../packages/kybern-client/src/subagents";
 import { machineParity } from "../state/machineActions";
 import { useComposerProviders } from "../state/machineProviders";
-import type { Checkpoint, GitStatus, Thread } from "../state/protocol";
+import { isFreeChatProject, type Checkpoint, type GitStatus, type Thread } from "../state/protocol";
 import { repoPullRows } from "../state/groups";
 import { threadMachineLine } from "../state/threadMachineModel";
 import { relativeTime } from "../state/threadList";
@@ -258,7 +258,9 @@ function Header({ thread, rename, onRename }: { thread: Thread; rename: boolean;
   };
 
   const lists = useLists(null);
-  const project = lists.projects.find((p) => p.id === thread.project_id);
+  // The thread may be its own machine's copy; the list may show another machine's checkout of its project.
+  const project = lists.projectOf(thread);
+  const where = project?.name ?? (isFreeChatProject(thread.project_id) ? "Free chat" : null);
   const view = useMachineView();
   const hostId = machineHub().machineOfThread(thread.id);
   const host = hostId && machineParity(hostId) ? view.machines.find((m) => m.machineId === hostId) : undefined;
@@ -312,7 +314,7 @@ function Header({ thread, rename, onRename }: { thread: Thread; rename: boolean;
           )}
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexWrap: "wrap" }}>
-          <Where icon={<Icon name="folder" size={14} color={colors.muted} />} text={project?.name ?? "Free chat"} />
+          {where ? <Where icon={<Icon name="folder" size={14} color={colors.muted} />} text={where} /> : null}
           {machineLine && host ? <Where icon={<MachineGlyph glyph={host.glyph} size={14} />} text={host.name} /> : null}
         </View>
       </View>
