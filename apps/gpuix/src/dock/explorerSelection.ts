@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { useSyncExternalStore } from 'react'
 import { machineHub } from '../machines/index.ts'
-import { getState, machineOfThreadId, ownProjectId, threadClient } from '../state.ts'
+import { getState, machineOfThreadId, ownProjectId, threadClientOrNull } from '../state.ts'
 import { getNav } from '../nav/store.ts'
 import { toast } from '../shell/toasts.tsx'
 import { activeEnvironment } from '../shell/environment.ts'
@@ -49,7 +49,8 @@ function contextFor(threadId: string, projectId: string): ExplorerContext | null
   const instance = thread && machineHub().view().projects.flatMap(p => p.instances).find(p => p.machineId === machine && p.project.id === ownProjectId(thread))
   if (!thread || !project) return null
   const projectRoot = instance?.project.path ?? project.path
-  const threadRoots = !!threadClient(threadId)?.info?.features?.includes(FILES_THREAD_ROOT_FEATURE)
+  // Read during render (`ExplorerPane`): an away machine must not throw here.
+  const threadRoots = !!threadClientOrNull(threadId)?.info?.features?.includes(FILES_THREAD_ROOT_FEATURE)
   return { environmentId: environment.id, revision: environment.revision, threadId, projectId, cwd: thread.cwd, projectRoot, ...explorerRootOf(thread.cwd, projectRoot, threadRoots) }
 }
 /** What the Explorer of this thread lists. */

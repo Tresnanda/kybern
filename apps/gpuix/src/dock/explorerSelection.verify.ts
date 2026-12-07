@@ -7,7 +7,7 @@ const daemon = { info: { features: [] as string[] } }
 mock.module('../nav/store.ts', () => ({ getNav: () => ({ children }) }))
 mock.module('../shell/toasts.tsx', () => ({ toast: (title: string) => { toasts.push(title) } }))
 mock.module('../machines/index.ts', () => ({ machineHub: () => ({ localMachineId: 'local', view: () => ({ projects: [] }) }) }))
-mock.module('../state.ts', () => ({ threadClient: () => daemon, machineOfThreadId: () => undefined, ownProjectId: (t: typeof thread) => t.project_id, getState: () => ({ threads: [thread], open: opened, projects: [{ id: 'project', path: '/repo' }] }) }))
+mock.module('../state.ts', () => ({ threadClientOrNull: () => daemon, machineOfThreadId: () => undefined, ownProjectId: (t: typeof thread) => t.project_id, getState: () => ({ threads: [thread], open: opened, projects: [{ id: 'project', path: '/repo' }] }) }))
 mock.module('../shell/environment.ts', () => ({ activeEnvironment: () => environment }))
 mock.module('./store.ts', () => ({ chooseTab: (...args: unknown[]) => actions.push(args), setDock: (...args: unknown[]) => actions.push(args) }))
 const { showFileInExplorer, takeExplorerSelection, canShowFileInExplorer, explorerSelection, explorerRootOf } = await import('./explorerSelection.ts')

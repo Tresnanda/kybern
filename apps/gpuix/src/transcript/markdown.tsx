@@ -19,7 +19,7 @@ import { chatLink } from '../../../../packages/kybern-client/src/chatLinks.ts'
 import { fileRefCandidates, linkifyFileRefs } from '../../../../packages/kybern-client/src/fileRefs.ts'
 import { absoluteFileLinks, unlinkFileLinks } from '../../../../packages/kybern-client/src/outsideLinks.ts'
 import { TOOL_RESULT_CHAR_LIMIT, TOOL_RESULT_LINE_LIMIT } from '../shared/lib/toolResultText.ts'
-import { threadClient, usePaneAccess } from '../state.ts'
+import { threadClient, threadClientOrNull, usePaneAccess } from '../state.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { FONT_MONO } from '../theme.ts'
 import { Dialog, DialogHeader } from '../nav/overlay.tsx'
@@ -274,7 +274,7 @@ export const Prose = memo(function Prose({ text }: { text: string }) {
   const fileOf = useFileRefs(threadId, candidates)
   // A link to a file this client cannot open (outside the workspace, on a machine that did not allow it) reads as plain text.
   const fileLinks = useMemo(() => absoluteFileLinks(text), [text])
-  const refused = useRefusedFileLinks(threadId, () => threadClient(threadId, pane.get().selectedMachineId), fileLinks)
+  const refused = useRefusedFileLinks(threadId, () => threadClientOrNull(threadId, pane.get().selectedMachineId), fileLinks)
   const source = useMemo(() => {
     const chips = refs ? chipifyKybernRefs(text, id => notes.find(n => n.id === id), id => tasks[id]) : text
     const linked = chips.includes('`') ? linkifyFileRefs(chips, fileOf) : chips

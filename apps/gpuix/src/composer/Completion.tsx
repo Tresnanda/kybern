@@ -58,7 +58,8 @@ import { copyKey, copySkillHere, isCopying, useCopies } from './copyHere.ts'
 import { Icon } from '../icons.tsx'
 import { useControls } from '../kit/controls.ts'
 import { removalEdit, standingTokens, type Range } from './attached.ts'
-import { getState, localClient, ownProjectId, projectClient, threadClient, useApp } from '../state.ts'
+import { getState, localClient, ownProjectId, projectClientOrNull, threadClientOrNull, useApp } from '../state.ts'
+import { useMachineLive } from '../machines/away.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { useNativeWindowSize } from '../native/layout-hooks.ts'
 import { G } from './glyphs.ts'
@@ -195,13 +196,15 @@ export function useCompletion({
   const listProject = currentThreadId ? (ownThread && projectId ? ownProjectId(ownThread) : projectId) : machine?.projectId ?? projectId
   // A free chat has no project, but its machine still lists the agent's user and plugin skills under the free-chat id.
   const skillsProject = listProject ?? FREE_CHAT_PROJECT_ID
+  // `null` while that machine is away: the menus list what is local and read again once it is back (`listLive`).
   const listClient = () => {
     if (currentThreadId) {
       const own = getState().threads.find((t) => t.id === currentThreadId)
-      return threadClient(currentThreadId, own?.machineId)
+      return threadClientOrNull(currentThreadId, own?.machineId)
     }
-    return projectClient(machine?.projectId ?? projectId, machine?.id)
+    return projectClientOrNull(machine?.projectId ?? projectId, machine?.id)
   }
+  const listLive = useMachineLive(listMachine)
 
   // The chip picked for one `@` (keyed by its position); a new `@` starts on All.
   const [chip, setChip] = useState<{ key: string; filter: MentionFilter }>({ key: '', filter: 'all' })
@@ -259,7 +262,7 @@ export function useCompletion({
       live = false
       clearTimeout(id)
     }
-  }, [term, projectId, listMachine, listProject])
+  }, [term, projectId, listMachine, listProject, listLive])
 
   const catalogKey = provider ? `${listMachine ?? ''}:${skillsProject}:${provider.kind}:${provider.instance}` : ''
   const needsSkills = !!skill || !!slash || !!mention
@@ -276,7 +279,7 @@ export function useCompletion({
       live = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [needsSkills, catalogKey, catalogEpoch])
+  }, [needsSkills, catalogKey, catalogEpoch, listLive])
   // An ACP agent's own `$` commands join its skills (the open thread's `available_commands_update`).
   const threadCommands = useApp((s) => (currentThreadId && s.open.thread?.id === currentThreadId ? s.open.providerCommands : undefined))
   const agentSkills = useMemo(() => agentCommandSkills(threadCommands ?? [], provider?.kind), [threadCommands, provider?.kind])

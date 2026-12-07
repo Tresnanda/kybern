@@ -6,6 +6,7 @@ const entry = createRequire(import.meta.url).resolve('@gpuix/react')
 const { createRoot, flushSync } = await import(pathToFileURL(path.join(path.dirname(entry), 'reconciler/reconciler.js')).href)
 import { useEffect, useRef } from 'react'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
+import { OfflineError } from '../../../../packages/kybern-client/src/machineClient.ts'
 import { ThemeProvider } from '../ui.tsx'
 import { observeElementBounds } from '../native/layout.ts'
 
@@ -71,4 +72,41 @@ test('a transcript host lost between render and effect stays unpainted without a
   expect(observations).toBe(1)
   expect([...h.custom.values()].some(p => p.testId === 'error-fallback')).toBe(false)
   h.root.unmount()
+})
+
+// Issue #453: a thread's machine dropping offline is not a crash. The surface waits without the card and comes back by itself.
+test('a machine that is away shows no card, and the surface remounts once it is live again', async () => {
+  const h = harness()
+  const waits: { machineId: string | undefined; onLive: () => void }[] = []
+  const watch = ErrorBoundary.watchMachine, delay = ErrorBoundary.offlineLineDelayMs
+  ErrorBoundary.watchMachine = (machineId, onLive) => { waits.push({ machineId, onLive }); return () => {} }
+  ErrorBoundary.offlineLineDelayMs = 0
+  let live = false, mounts = 0
+  function Composer() {
+    useEffect(() => { mounts++; if (!live) throw new OfflineError('sm', false, 'SatyaMas is offline. Try again when it reconnects.') }, [])
+    return <div testId="composer" />
+  }
+  const shows = (id: string) => [...h.custom.values()].some(p => p.testId === id)
+  try {
+    flushSync(() => h.root.render(<ThemeProvider><ErrorBoundary label="the composer" compact><Composer /></ErrorBoundary></ThemeProvider>))
+    await until(() => shows('error-offline-problem'))
+    expect(shows('error-fallback')).toBe(false)
+    expect(waits.map(w => w.machineId)).toEqual(['sm'])
+    // Each failed remount waits again; none of them ends on the "Something went wrong" card.
+    waits.pop()!.onLive()
+    await until(() => waits.length === 1)
+    waits.pop()!.onLive()
+    await until(() => waits.length === 1)
+    expect(shows('error-fallback')).toBe(false)
+    live = true
+    waits.pop()!.onLive()
+    await until(() => mounts === 4)
+    await new Promise(resolve => setImmediate(resolve))
+    expect(shows('composer')).toBe(true)
+    expect(waits).toHaveLength(0)
+  } finally {
+    ErrorBoundary.watchMachine = watch
+    ErrorBoundary.offlineLineDelayMs = delay
+    h.root.unmount()
+  }
 })

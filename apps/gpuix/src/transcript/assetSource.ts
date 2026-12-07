@@ -2,7 +2,7 @@
 // owns the thread (`threadClient`), with that machine's credentials, and shown as a data URL. Virtual rows remount, so a
 // bounded cache keeps recent ones; a stored file never changes, so a cached one never goes stale.
 import { useEffect, useState } from 'react'
-import { threadClient, usePaneAccess } from '../state.ts'
+import { threadClientOrNull, usePaneAccess, useThreadLive } from '../state.ts'
 import { useEnvironment } from '../shell/environment.ts'
 
 const LIMIT_BYTES = 32 * 1024 * 1024
@@ -28,12 +28,14 @@ export function useAssetSource(path: string): { source?: string; failed?: boolea
   const environment = useEnvironment()
   const pane = usePaneAccess()
   const { selectedId, selectedMachineId } = pane.get()
+  // An away machine leaves the image loading; it is fetched once the machine is back.
+  const live = useThreadLive(selectedId, selectedMachineId)
   const key = `${environment.revision}:${selectedMachineId ?? ''}:${path}`
   const [image, setImage] = useState<{ key: string; source?: string; failed?: boolean }>(() => ({ key, source: cache.get(key)?.source }))
   useEffect(() => {
     const cached = cache.get(key)
     if (cached) { setImage({ key, source: cached.source }); return }
-    const owner = threadClient(selectedId, selectedMachineId), abort = new AbortController()
+    const owner = threadClientOrNull(selectedId, selectedMachineId), abort = new AbortController()
     setImage({ key })
     if (!owner) return
     void (async () => {
@@ -48,6 +50,6 @@ export function useAssetSource(path: string): { source?: string; failed?: boolea
       setImage({ key, source })
     })().catch(() => { if (!abort.signal.aborted) setImage({ key, failed: true }) })
     return () => abort.abort()
-  }, [key])
+  }, [key, live])
   return image.key === key ? image : {}
 }

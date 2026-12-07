@@ -9,7 +9,7 @@ import { describe } from '../problems/describe.ts'
 import { problemProps } from '../problems/props.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { N } from '../nav/glyphs.ts'
-import { callThread, onOpenEvent, threadClient, useApp } from '../state.ts'
+import { callThread, onOpenEvent, threadClientOrNull, useApp, useThreadLive } from '../state.ts'
 import { desktopDiffTheme } from '../native/diff.ts'
 import { NativeDiffHeader } from '../native/DiffView.tsx'
 import { Label, useTheme } from '../ui.tsx'
@@ -44,8 +44,9 @@ export function DiffPane({ thread, onStats, mode = 'list', path }: { thread: Thr
   const [generation, setGeneration] = useState(0)
   const [loaded, setLoaded] = useState(false)
   const refresh = useCallback(() => setGeneration((n) => n + 1), [])
+  const live = useThreadLive(thread.id)
   useEffect(() => {
-    const client = threadClient(thread.id)
+    const client = threadClientOrNull(thread.id)
     if (!client) return
     let current = true
     setError(null)
@@ -61,7 +62,7 @@ export function DiffPane({ thread, onStats, mode = 'list', path }: { thread: Thr
       setLoaded(true)
     })
     return () => { current = false }
-  }, [thread.id, generation, onStats])
+  }, [thread.id, generation, onStats, live])
   useEffect(() => onOpenEvent((event) => {
     if (event.thread_id === thread.id && (event.kind === 'turn_completed' || event.kind === 'turn_failed')) refresh()
   }), [thread.id, refresh])

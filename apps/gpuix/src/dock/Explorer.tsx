@@ -25,7 +25,7 @@ import { sendPath } from '../machines/utilities.ts'
 import { IconButton } from '../kit/IconButton.tsx'
 import { SearchField } from '../kit/SearchField.tsx'
 import { Button } from '../kit/Button.tsx'
-import { machineOfThreadId, ownProjectId, threadClient, useApp } from '../state.ts'
+import { callThread, machineOfThreadId, ownProjectId, threadClientOrNull, useApp } from '../state.ts'
 import { cachedMarkdownTheme } from '../transcript/kit.tsx'
 import { copyText } from '../transcript/store.ts'
 import { FONT_MONO } from '../theme.ts'
@@ -72,7 +72,8 @@ export function Explorer({ projectId, thread, rootKind = 'project', width }: { p
   const [pinned, setPinned] = useState<Record<string, 'directory' | 'file'>>({})
   const fetchDir = useCallback((dir: string): Promise<FileEntry[]> => {
     setListings((previous) => ({ ...previous, [dir]: 'loading' }))
-    return threadClient(thread.id)!.call('files.list', { project_id: ownProjectId(thread), path: dir, ...(rootKind === 'thread' ? { thread_id: thread.id } : {}) }).then((result) => {
+    // `callThread` rejects for an away machine ("SatyaMas is offline" in the tree's error) instead of throwing into the dock.
+    return callThread(thread.id, 'files.list', { project_id: ownProjectId(thread), path: dir, ...(rootKind === 'thread' ? { thread_id: thread.id } : {}) }).then((result) => {
       if (live.current) setListings((previous) => ({ ...previous, [dir]: result.entries }))
       return result.entries
     }, (e) => {
@@ -122,7 +123,7 @@ export function Explorer({ projectId, thread, rootKind = 'project', width }: { p
     let current = true
     if (!query.trim()) { setResults(null); return }
     const timer = setTimeout(() => {
-      void threadClient(thread.id)!.call('files.search', { project_id: ownProjectId(thread), query: query.trim(), limit: 80, ...(rootKind === 'thread' ? { thread_id: thread.id } : {}) }).then((result) => { if (current) setResults(result.files) }, (e) => { if (current) setError(asError(e)) })
+      void callThread(thread.id, 'files.search', { project_id: ownProjectId(thread), query: query.trim(), limit: 80, ...(rootKind === 'thread' ? { thread_id: thread.id } : {}) }).then((result) => { if (current) setResults(result.files) }, (e) => { if (current) setError(asError(e)) })
     }, 200)
     return () => { current = false; clearTimeout(timer) }
   }, [query, thread.id, ownProjectId(thread), rootKind])
@@ -368,7 +369,7 @@ export const FileViewer = memo(function FileViewer({ projectId, threadId, path, 
 function SendToMenu({ thread, path, separated = false }: { thread?: { id: string; project_id: string; ownProjectId?: string }; path: string; separated?: boolean }) {
   const targets = sendTargets(useMachines())
   if (!thread || !targets.length) return null
-  const client = threadClient(thread.id)
+  const client = threadClientOrNull(thread.id)
   return <>
     {separated && <MenuSeparator />}
     <MenuSub id="send" label="Send to…" icon={N.arrowRight} testId="file-send-to" width={232}>

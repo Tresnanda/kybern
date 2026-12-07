@@ -12,7 +12,7 @@ import { archiveThread } from '../nav/actions.ts'
 import { setNav } from '../nav/store.ts'
 import { launchBrowser } from '../preview/browser.ts'
 import { toast } from '../shell/toasts.tsx'
-import { callThread, threadClient, useApp, type StateThread } from '../state.ts'
+import { callThread, threadClientOrNull, useApp, type StateThread } from '../state.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { SESSION_CLEAR_FEATURE, type MethodName, type ParamsOf } from '../../../../packages/kybern-client/src/types.ts'
 import { G } from './glyphs.ts'
@@ -26,7 +26,7 @@ export function useThreadCommands(thread: StateThread | null, attach: () => void
   const freeChat = !!thread && isFreeChatProject(thread.project_id)
   const canCompact = !!thread?.provider_session_id && (['codex', 'pi', 'omp', 'opencode', 'cursor', 'claude-code'].includes(thread!.provider.kind))
   // `/clear` needs a daemon that has it (`session.clear.v1`) on the thread's machine.
-  const canClear = !!thread && !thread.subagent && !!threadClient(thread.id, thread.machineId)?.info?.features?.includes(SESSION_CLEAR_FEATURE)
+  const canClear = !!thread && !thread.subagent && !!threadClientOrNull(thread.id, thread.machineId)?.info?.features?.includes(SESSION_CLEAR_FEATURE)
   return useMemo<SlashCommand[]>(() => {
     if (!thread) return []
     const panel = (tab: DockTab) => () => { setDock(thread.id, { open: true }); chooseTab(thread.id, tab) }

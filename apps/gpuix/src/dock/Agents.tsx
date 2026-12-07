@@ -22,7 +22,7 @@ import { useDock } from './store.ts'
 import { Chevron } from '../sidebar/rows.tsx'
 import { Collapse, Rise, SwapOnChange } from '../motion/kit.tsx'
 import { Elapsed } from '../subagents/Elapsed.tsx'
-import { machineOfThreadId, ownProjectId, threadClient } from '../state.ts'
+import { machineOfThreadId, ownProjectId, threadClient, threadClientOrNull, useThreadLive } from '../state.ts'
 import { cachedMarkdownTheme } from '../transcript/kit.tsx'
 import { ink, Label, modelLabel, ProviderMark, useTheme } from '../ui.tsx'
 import { DockEmpty, ErrorLine, Section } from './parts.tsx'
@@ -51,9 +51,10 @@ export function Agents({ thread }: { thread: Thread }) {
   const [busy, setBusy] = useState(false)
   const dockKeyboard = useNav((s) => s.keyboardNav)
   const dockInstant = useDock(thread.id).instant || dockKeyboard
+  const live = useThreadLive(thread.id)
 
   useEffect(() => {
-    const client = threadClient(thread.id)
+    const client = threadClientOrNull(thread.id)
     if (!client) return
     let current = true
     let seeded = false
@@ -90,7 +91,7 @@ export function Agents({ thread }: { thread: Thread }) {
       setLoaded(true)
     }, (e) => { if (current) { setError(failure('load the agents', e)); setLoaded(true) } })
     return () => { current = false; subscription.unsubscribe() }
-  }, [thread.id, ownProjectId(thread), reload])
+  }, [thread.id, ownProjectId(thread), reload, live])
 
   const rows = useMemo(() => lineageRows(threads, thread.id, { expanded: tree }), [threads, thread.id, tree])
   const connectors = useMemo(() => flatTree(rows.map((row) => row.depth)), [rows])
