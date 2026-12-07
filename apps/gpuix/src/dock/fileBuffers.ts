@@ -4,7 +4,7 @@
 import { asError, errorMessage } from '../../../../packages/kybern-client/src/problem.ts'
 import { useSyncExternalStore } from 'react'
 import type { FilesReadResult } from '../../../../packages/kybern-client/src/types.ts'
-import { getState, ownProjectId, projectClient, threadClient } from '../state.ts'
+import { getState, ownProjectId, requireProjectClient, requireThreadClient } from '../state.ts'
 
 /** Where a file is read and saved: a project (`files.*`) or a thread's workspace (`threads.files.*`). */
 /** A project root names the thread that shows it (`threadId`), so its RPCs reach the machine that owns the project. */
@@ -121,12 +121,12 @@ export function keepMine(key: string) {
 /** The client and the project id as that machine knows it (a thread's project row is the merged one for threads of other machines). */
 function route(root: { projectId: string; threadId?: string }) {
   const thread = root.threadId ? getState().threads.find(t => t.id === root.threadId) : undefined
-  return { client: (thread ? threadClient(thread.id) : projectClient(root.projectId))!, projectId: thread ? ownProjectId(thread) : root.projectId }
+  return { client: thread ? requireThreadClient(thread.id) : requireProjectClient(root.projectId), projectId: thread ? ownProjectId(thread) : root.projectId }
 }
 
 // async: an offline machine rejects instead of throwing at the caller.
 export async function readFile(root: FileRoot, path: string, ifVersion?: string | null): Promise<FilesReadResult> {
-  const client = 'projectId' in root ? route(root).client : threadClient(root.threadId)!
+  const client = 'projectId' in root ? route(root).client : requireThreadClient(root.threadId)
   const if_version = ifVersion ?? undefined
   return 'projectId' in root
     ? client.call('files.read', { project_id: route(root).projectId, path, max_bytes: EDITABLE_BYTES, if_version })
@@ -142,7 +142,7 @@ export async function saveBuffer(key: string): Promise<boolean> {
   patch(key, { saving: true, error: null })
   const params = { path: buffer.path, content: text, expected_version: buffer.version ?? undefined }
   try {
-    const client = 'projectId' in buffer.root ? route(buffer.root).client : threadClient(buffer.root.threadId)!
+    const client = 'projectId' in buffer.root ? route(buffer.root).client : requireThreadClient(buffer.root.threadId)
     const saved = 'projectId' in buffer.root
       ? await client.call('files.write', { project_id: route(buffer.root).projectId, ...params })
       : await client.call('threads.files.write', { thread_id: buffer.root.threadId, ...params })

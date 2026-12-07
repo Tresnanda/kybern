@@ -5,7 +5,7 @@ import { subagentThreadPhase } from '../../../../packages/kybern-client/src/suba
 import { ComposerView } from '../Composer.tsx'
 import { useComposer } from '../composer/store.ts'
 import { activeEnvironment } from '../shell/environment.ts'
-import { threadClient, useApp, usePaneAccess } from '../state.ts'
+import { requireThreadClient, threadClient, useApp, usePaneAccess } from '../state.ts'
 import { Para, muted } from '../transcript/kit.tsx'
 import { Button } from '../kit/Button.tsx'
 import { reportError } from '../transcript/store.ts'
@@ -44,7 +44,7 @@ export function NativeSubagentComposer({ thread }: { thread: Thread }) {
   }, [saved, updates])
   const send = async (message: UserMessage) => {
     const owner = activeEnvironment()
-    const client = threadClient(thread.id)!
+    const client = requireThreadClient(thread.id)
     const fingerprint = JSON.stringify([thread.id, message])
     if (attempt.current?.fingerprint !== fingerprint) attempt.current = { fingerprint, id: crypto.randomUUID() }
     const result = await client.call('subagents.send', { thread_id: thread.id, id: attempt.current.id, message })
@@ -55,10 +55,9 @@ export function NativeSubagentComposer({ thread }: { thread: Thread }) {
   }
   const forward = async (message: SubagentMessage) => {
     const owner = activeEnvironment()
-    const client = threadClient(thread.id)!
     setForwarding(message.id)
     try {
-      const result = await client.call('subagents.send_to_parent', { thread_id: thread.id, message_id: message.id })
+      const result = await requireThreadClient(thread.id).call('subagents.send_to_parent', { thread_id: thread.id, message_id: message.id })
       if (owner !== activeEnvironment()) return
       setSaved(rows => [...rows.filter(m => m.id !== result.id), result].slice(-100))
     } catch (e) { if (owner === activeEnvironment()) reportError('Unable to send to parent', e) }

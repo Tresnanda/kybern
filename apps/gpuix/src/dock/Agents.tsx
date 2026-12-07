@@ -22,7 +22,7 @@ import { useDock } from './store.ts'
 import { Chevron } from '../sidebar/rows.tsx'
 import { Collapse, Rise, SwapOnChange } from '../motion/kit.tsx'
 import { Elapsed } from '../subagents/Elapsed.tsx'
-import { machineOfThreadId, ownProjectId, threadClient, threadClientOrNull, useThreadLive } from '../state.ts'
+import { machineOfThreadId, ownProjectId, requireThreadClient, threadClientOrNull, useThreadLive } from '../state.ts'
 import { cachedMarkdownTheme } from '../transcript/kit.tsx'
 import { ink, Label, modelLabel, ProviderMark, useTheme } from '../ui.tsx'
 import { DockEmpty, ErrorLine, Section } from './parts.tsx'
@@ -123,7 +123,7 @@ export function Agents({ thread }: { thread: Thread }) {
     {error?.action === 'remove the worktree' ? <div style={{ padding: 8 }}><WorktreeProblem error={error.error} action={error.action} /></div> : <ErrorLine error={error?.error} action={error?.action} retry={() => setReload((n) => n + 1)} projectId={ownProjectId(thread)} />}
     {!rows.length ? loaded && !error ? <DockEmpty lineage instant={dockInstant} icon={N.users} title="No agents yet" body="Ask the agent to delegate work to another agent; children appear here." /> : null : <>
       <Section label={lineageSummary(counts) || `${counts.total} ${counts.total === 1 ? 'agent' : 'agents'}`}>
-        {stoppable.length >= 2 && <Button variant="ghost" size="sm" danger disabled={busy} onClick={() => void run('stop the agents', () => Promise.all(stoppable.map((th) => threadClient(thread.id)!.call('threads.interrupt', { thread_id: th.id }))))}>Stop all</Button>}
+        {stoppable.length >= 2 && <Button variant="ghost" size="sm" danger disabled={busy} onClick={() => void run('stop the agents', () => Promise.all(stoppable.map((th) => requireThreadClient(thread.id).call('threads.interrupt', { thread_id: th.id }))))}>Stop all</Button>}
       </Section>
       <div {...FILL_ISLAND} style={{ display: 'flex', flexGrow: 1, minHeight: 0 }}>
         <virtual-list testId="dock-agents-list" style={{ width: '100%', height: '100%' }}>
@@ -135,7 +135,7 @@ export function Agents({ thread }: { thread: Thread }) {
       <DialogHeader title="Remove this worktree?" description={`${removing?.title || 'This agent'} left its worktree on disk because it has unmerged changes. Removing it deletes those files from ${osLabels().thisComputerInline}. The branch is deleted only if already merged.`} onClose={() => { if (!busy) setRemoving(null) }} />
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: 12 }}>
         <Button size="lg" disabled={busy} onClick={() => setRemoving(null)}>Cancel</Button>
-        <Button size="lg" variant="destructive" busy={busy} onClick={() => void run('remove the worktree', async () => { if (removing) await threadClient(thread.id)!.call('delegations.worktree_remove', { thread_id: removing.id, force: true }); setRemoving(null) })}>{busy ? 'Removing…' : 'Remove worktree'}</Button>
+        <Button size="lg" variant="destructive" busy={busy} onClick={() => void run('remove the worktree', async () => { if (removing) await requireThreadClient(thread.id).call('delegations.worktree_remove', { thread_id: removing.id, force: true }); setRemoving(null) })}>{busy ? 'Removing…' : 'Remove worktree'}</Button>
       </div>
     </Dialog>}
   </>
@@ -180,8 +180,8 @@ const AgentRow = memo(function AgentRow({ row, fresh, last, rails, detailOpen, o
     setBusy(true); setError(null)
     try {
       // Children live on their parent's machine.
-      if (thread.subagent) await threadClient(owner)!.call('tasks.stop', { thread_id: thread.id })
-      else await threadClient(owner)!.call('threads.interrupt', { thread_id: thread.id })
+      if (thread.subagent) await requireThreadClient(owner).call('tasks.stop', { thread_id: thread.id })
+      else await requireThreadClient(owner).call('threads.interrupt', { thread_id: thread.id })
     } catch (e) { setError(failure('stop the agent', e)) } finally { setBusy(false) }
   }
   return <Rise kind="row" play={fresh}><div style={{ position: 'relative', paddingLeft: 6, paddingRight: 6, paddingBottom: 1 }}>

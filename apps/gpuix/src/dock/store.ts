@@ -2,7 +2,7 @@ import { load, save } from '../shell/persist.ts'
 // Dock choices belong to the selected thread; closing a tab discards its content.
 // Bounded per-environment layout preferences survive ordinary app exits.
 import { useSyncExternalStore } from 'react'
-import { getState, localClient, subscribe as subscribeApp, threadClient } from '../state.ts'
+import { getState, localClient, subscribe as subscribeApp, requireThreadClient } from '../state.ts'
 import { openTab } from '../tabs/open.ts'
 
 export type DockTab = 'agents' | 'activity' | 'changes' | 'explorer' | 'project' | 'map' | 'notes' | 'tasks' | 'review' | 'artifacts' | 'terminal' | 'preview'
@@ -44,7 +44,7 @@ if (legacy.length) {
     if (typeof client?.call !== 'function') return
     off()
     save('kybern.dock.choices', [...choices].map(([key, value]) => [key, { ...value, instant: false }]))
-    for (const threadId of legacy) void Promise.resolve().then(() => threadClient(threadId)!.call('terminals.list', { thread_id: threadId })).then(({ terminals }) => {
+    for (const threadId of legacy) void Promise.resolve().then(() => requireThreadClient(threadId).call('terminals.list', { thread_id: threadId })).then(({ terminals }) => {
       for (const info of terminals) if (info.alive) openTab(threadId, { kind: 'terminal', id: info.id }, { activate: false, focus: false })
     }, () => {})
   })

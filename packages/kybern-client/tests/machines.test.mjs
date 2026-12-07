@@ -620,14 +620,59 @@ test("a connection that stays down fails over to the next route after the grace 
   const onT = world.clients.at(-1).client;
   host.online = false;
   onT.setStatus("reconnecting", "Connection interrupted");
+  assert.equal(set.connection("b").status, "online", "a fresh drop still counts as reachable");
+  await clock.advance(3_000);
   assert.equal(set.connection("b").status, "offline");
   assert.throws(() => set.clientFor("b"), OfflineError);
-  await clock.advance(7_000);
+  await clock.advance(4_000);
   assert.equal(set.connection("b").route?.url, undefined, "still inside the grace period");
   await clock.advance(2_000);
   assert.equal(set.connection("b").status, "online");
   assert.equal(set.connection("b").route.url, A);
   assert.equal(onT.closed, true);
+  set.dispose();
+});
+
+test("a brief socket drop keeps the machine live; one past the grace period makes it offline", async () => {
+  const { world, set, clock } = setup({ records: [rec("b", [tailnet(T)], { signingKey: "key-b" })], credentials: { b: "tok-b" } });
+  world.host(T, "b");
+  world.lists("b", [], []);
+  await set.ensureAll();
+  const client = world.clients.at(-1).client;
+  const seen = [];
+  set.onChange(() => seen.push(set.connection("b").status));
+
+  // Back within the grace period: never away, and the timer is gone.
+  client.setStatus("reconnecting", "Connection interrupted");
+  assert.equal(set.connection("b").status, "online");
+  assert.ok(set.clientFor("b"));
+  await clock.advance(2_000);
+  client.setStatus("open");
+  await clock.advance(10_000);
+  assert.equal(set.connection("b").status, "online");
+  assert.ok(!seen.includes("offline"), "no offline flicker");
+
+  // Down past the grace period: offline as before.
+  client.setStatus("reconnecting", "Connection interrupted");
+  await clock.advance(2_999);
+  assert.equal(set.connection("b").status, "online");
+  await clock.advance(1);
+  assert.equal(set.connection("b").status, "offline");
+  assert.throws(() => set.clientFor("b"), OfflineError);
+  set.dispose();
+});
+
+test("a closed connection is offline at once, with no grace period", async () => {
+  const { world, set } = setup({ records: [rec("b", [tailnet(T)], { signingKey: "key-b" })], credentials: { b: "tok-b" } });
+  const host = world.host(T, "b");
+  world.lists("b", [], []);
+  await set.ensureAll();
+  const client = world.clients.at(-1).client;
+  host.online = false;
+  client.setStatus("reconnecting");
+  client.setStatus("closed");
+  assert.equal(set.connection("b").status, "offline");
+  assert.throws(() => set.clientFor("b"), OfflineError);
   set.dispose();
 });
 

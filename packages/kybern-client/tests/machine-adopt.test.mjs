@@ -154,6 +154,8 @@ test("an adopted connection that drops is offline, and the set neither dials nor
   const client = appClient(world, "mac");
   await set.adoptConnection(rec("mac"), client, { autoRefresh: false });
   client.setStatus("reconnecting");
+  assert.equal(set.connection("mac").status, "online", "a fresh drop still counts as reachable");
+  await clock.advance(3_000);
   assert.equal(set.connection("mac").status, "offline");
   await clock.advance(60_000);
   client.setStatus("failed");
