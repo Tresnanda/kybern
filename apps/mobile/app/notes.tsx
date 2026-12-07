@@ -34,7 +34,7 @@ import { useProjectScope } from "../src/state/projectScope";
 import { scopeLabel } from "../src/state/scopeModel";
 import { count } from "../src/state/format";
 import { isFreeChatProject, type NoteSummary } from "../src/state/protocol";
-import { activeEnvironment, useApp, useNetworkLive } from "../src/state/runtime";
+import { useApp, useNetworkLive, homeName } from "../src/state/runtime";
 import { useInSpace } from "../src/state/spaces";
 import { relativeTime } from "../src/state/threadList";
 import { useLists } from "../src/state/useLists";
@@ -318,7 +318,7 @@ export default function Notes() {
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [open, setOpen] = useState<Record<string, boolean>>({});
-  const computer = activeEnvironment()?.name ?? "your computer";
+  const computer = homeName() ?? "your computer";
   const searching = query.trim().length > 0;
   // Global notes show in every space; project notes in their project's space.
   const inSpace = useInSpace();

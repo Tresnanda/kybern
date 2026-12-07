@@ -4,7 +4,7 @@ import { attempt } from "../src/features/noteActions";
 import { moveNote, useNotes } from "../src/state/notes";
 import { noteTitle } from "../src/state/notesModel";
 import { isFreeChatProject } from "../src/state/protocol";
-import { activeEnvironment } from "../src/state/runtime";
+import { homeName } from "../src/state/runtime";
 import { useLists } from "../src/state/useLists";
 import { View } from "react-native";
 import { Empty, Icon, Row, T } from "../src/ui/primitives";
@@ -44,7 +44,7 @@ export default function MoveNote() {
       <Row
         compact
         title="Global"
-        detail={`On ${activeEnvironment()?.name ?? "your computer"}`}
+        detail={`On ${homeName() ?? "your computer"}`}
         icon="doc.text"
         trailing={current === null ? check : <View />}
         onPress={current === null ? undefined : () => choose(null)}

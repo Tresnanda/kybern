@@ -845,6 +845,11 @@ export function rpc<M extends MethodName>(
 export function activeEnvironment() {
   return state.environments.find((e) => e.id === state.activeId);
 }
+/** What the machine the phone is at is called: a member's name while the paired computer is away. */
+export function homeName(): string | undefined {
+  const away = hub?.awayHomeId;
+  return (away && hub ? hub.set.displayName(away) : undefined) ?? activeEnvironment()?.name;
+}
 /**
  * The client of the machine the phone is at: the paired computer's connection, or the member serving as home while
  * it is away (`MachineHub.homeMachineId`). Requests about a thread or project go to its own machine instead (`rpc`).
