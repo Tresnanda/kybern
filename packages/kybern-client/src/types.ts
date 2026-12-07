@@ -425,6 +425,8 @@ export interface Thread {
   older_at?: string | null;
   /** The person chose "Never move to Older" for this thread. */
   keep_out_of_older?: boolean;
+  /** The latest completed assistant answer as plain text (markdown stripped, about 240 characters at most), for list rows. Older daemons omit it. */
+  latest_reply_preview?: string | null;
 }
 
 export type DelegationRole = "implementation" | "research" | "review" | "design" | "test" | "general";

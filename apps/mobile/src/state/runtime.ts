@@ -3,10 +3,11 @@ import { EARLIER_HISTORY_ENTRIES, FIRST_PAGE_BUDGET } from "../../../../packages
 import { applyThreadList, hasListCursor, moreParams, refreshParams, type ThreadListState } from "../../../../packages/kybern-client/src/threadListCursor";
 import { createLinger, createPrefetchQueue, PREFETCH_TOP_ROWS } from "../../../../packages/kybern-client/src/threadWarmth";
 import type { TranscriptCache } from "../../../../packages/kybern-client/src/transcriptCache";
-import { createTranscriptDisk, defaultTranscriptStore, readSavedSync, savedThread, type CachedThread, type PhoneTranscriptStore } from "./transcriptDisk";
+import { createTranscriptDisk, defaultTranscriptStore, isCachedThread, readSavedSync, savedThread, TRANSCRIPT_SCHEMA, type CachedThread, type PhoneTranscriptStore } from "./transcriptDisk";
 import { listCache, setListCacheStorage } from "./listCache";
 import { setNetworkRouting } from "./federated";
 import { fileStorage } from "./listCacheFile";
+import { rowFacts, setRowFactsStorage } from "./rowFacts";
 import {
   clientThreadIds,
   createdThreadId,
@@ -314,6 +315,38 @@ export function warmThread(id: string) {
   void restoreThread(id);
   prefetch.bump(id);
 }
+/** Disk copies read for row previews per session at most, newest first, one at a time. */
+const BACKFILL_ROWS = 40;
+const BACKFILL_GAP_MS = 120;
+let backfilled = false;
+/**
+ * Saved transcripts from before the rows kept their facts (or whose facts were trimmed): read once per session,
+ * newest first, one record at a time with a pause between, after the lists are on screen. A thread whose facts are
+ * known is skipped, so after the first launch this reads nothing.
+ */
+async function backfillRowFacts(): Promise<void> {
+  if (backfilled || !diskStore) return;
+  backfilled = true;
+  const store = diskStore;
+  try {
+    const rows = (await store.index()).filter((row) => !rowFacts().has(row.threadId)).sort((a, b) => b.usedAt - a.usedAt);
+    for (const row of rows.slice(0, BACKFILL_ROWS)) {
+      await new Promise((resolve) => setTimeout(resolve, BACKFILL_GAP_MS));
+      // A transcript that loaded meanwhile has its facts already.
+      if (rowFacts().has(row.threadId)) continue;
+      const saved = await store.read(row.machineId, row.threadId);
+      if (!saved || saved.schema !== TRANSCRIPT_SCHEMA) continue;
+      try {
+        const data: unknown = JSON.parse(saved.body);
+        if (isCachedThread(data)) rowFacts().note(row.threadId, row.machineId, data.blocks);
+      } catch {
+        // An unusable record is the cache's to delete.
+      }
+    }
+  } catch {
+    // No disk copies: rows show previews as transcripts load.
+  }
+}
 const KEY = "kybern.ink.environments";
 
 export function getState() {
@@ -402,8 +435,12 @@ function publishThread(id: string, value: ThreadState) {
   // Fold every event, but render at most once per 32ms while an agent streams.
   notifyTimer ??= setTimeout(() => {
     notifyTimer = undefined;
-    for (const key of changedThreads)
+    for (const key of changedThreads) {
       threadListeners.get(key)?.forEach((fn) => fn());
+      // The rows' preview and pull requests follow the transcript, derived here at most once per batch.
+      const current = snapshots.get(key);
+      if (current?.loaded) rowFacts().note(key, cacheMachine(key), current.blocks);
+    }
     changedThreads.clear();
   }, 32);
 }
@@ -858,6 +895,7 @@ export async function boot() {
   if (booted) return;
   booted = true;
   setListCacheStorage(fileStorage());
+  setRowFactsStorage(fileStorage("kybern-row-facts.json"));
   initializeUpdateStorage(fileStorage("kybern-machine-updates.json"));
   try {
     // Every machine's cached lists go on screen first (#248): the cache file loads beside the secure store reads,
@@ -893,6 +931,7 @@ export async function boot() {
     } else {
       cacheFile?.flush();
       listCache().flush();
+      rowFacts().flush();
       void disk?.flush();
     }
   });
@@ -1031,9 +1070,11 @@ export async function removeMachine(id: string) {
   if (environments.length) {
     void transcriptDisk()?.wipeMachine(id);
     listCache().wipeMachine(id);
+    rowFacts().wipeMachine(id);
   } else {
     void transcriptDisk()?.clear();
     listCache().clear();
+    rowFacts().clear();
   }
   for (const key of [...diskSeqs.keys()]) if (!environments.length || key.startsWith(`${id}\u0000`)) diskSeqs.delete(key);
   // Notes kept in memory for a quick reopen (`noteSession.ts`) go with it.
@@ -1239,6 +1280,7 @@ export function connect(id: string | null) {
       void refresh()
         .then(() => {
           if (generation === thisGeneration) void warmLikelyThreads();
+          if (generation === thisGeneration) void backfillRowFacts();
         })
         .catch((e) => {
           if (generation === thisGeneration) publish({ error: errorText(e, "load your projects and threads") });
@@ -1260,6 +1302,7 @@ export function connect(id: string | null) {
       void refresh()
         .then(() => {
           if (generation === thisGeneration) void warmLikelyThreads();
+          if (generation === thisGeneration) void backfillRowFacts();
         })
         .catch((e) => {
           if (generation === thisGeneration) publish({ error: errorText(e, "load your projects and threads") });
