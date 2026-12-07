@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.29.1
+
+<!-- kybern-release-title: Threads on other computers show their own account -->
+<!-- kybern-release-summary: The composer shows the account and agents of the computer a thread runs on, and a short network drop no longer flips every panel to offline. -->
+
+- **Threads on other computers show their own account.** The model chip and picker of a thread running on another computer show the account it really uses, and offer that computer's agents. Before, a thread on a named account read "This thread uses CLI account".
+- **A short network drop no longer flips panels to offline.** A computer that reconnects within three seconds stays live, so the composer, terminal and dock don't swap to their waiting state and back.
+- **Actions name the computer that's away.** Commit, a terminal tab, the preview and other actions on a thread whose computer is offline say "<computer> is offline" instead of failing with an error.
+
 ## 0.29.0
 
 <!-- kybern-release-title: Faster on slow connections, and replies in thread lists -->
