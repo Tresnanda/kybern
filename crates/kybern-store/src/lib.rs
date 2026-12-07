@@ -12,6 +12,7 @@ mod network;
 mod notes;
 mod outbox;
 mod projection;
+mod reply_preview;
 mod schedules;
 mod schema;
 mod secrets;
@@ -126,6 +127,10 @@ fn append_event_in_transaction(
 ) -> Result<ThreadEvent> {
     let c = tx;
     redact_resolved_approval(c, &mut payload)?;
+    // A list-only field: a row copied from a list or another machine must not write reply text into the log.
+    if let EventPayload::ThreadCreated { thread } | EventPayload::ThreadUpdated { thread } = &mut payload {
+        thread.latest_reply_preview = None;
+    }
     let at = Utc::now();
     let kind = payload.kind();
     let serialized = serde_json::to_string(&payload)?;
@@ -2390,6 +2395,7 @@ fn row_to_thread(r: &rusqlite::Row<'_>) -> rusqlite::Result<Thread> {
         moved: r.get::<_, Option<String>>(24)?.map(|json| serde_json::from_str(&json).map_err(other)).transpose()?,
         older_at: r.get::<_, Option<String>>(25)?.map(parse_time).transpose()?,
         keep_out_of_older: r.get(26)?,
+        latest_reply_preview: None,
     })
 }
 
@@ -2890,6 +2896,7 @@ mod tests {
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            latest_reply_preview: None,
             subagent: None,
             delegation: None,
             members: Vec::new(),
@@ -2961,6 +2968,7 @@ mod tests {
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            latest_reply_preview: None,
             subagent: None,
             delegation: None,
             members: Vec::new(),
@@ -3089,6 +3097,7 @@ mod tests {
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            latest_reply_preview: None,
             subagent: None,
             delegation: None,
             members: Vec::new(),
@@ -3197,6 +3206,7 @@ mod tests {
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            latest_reply_preview: None,
             subagent: None,
             delegation: None,
             members: Vec::new(),
@@ -3944,6 +3954,7 @@ mod orchestration_tests {
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            latest_reply_preview: None,
             subagent: None,
             delegation,
             members: Vec::new(),
@@ -4524,6 +4535,7 @@ mod coordinator_upgrade_tests {
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            latest_reply_preview: None,
             subagent: None,
             delegation: None,
             members: Vec::new(),

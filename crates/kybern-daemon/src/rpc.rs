@@ -2001,6 +2001,7 @@ fn threads_list(state: &AppState, p: ThreadsListParams) -> Result<ThreadsListRes
         pending_request: Some(*kind),
         pending_child_request: child_pending.get(id).copied(),
     }));
+    state.store.fill_reply_previews(&mut threads).map_err(internal)?;
     let archived = if p.parent_thread_id.is_none() && !p.include_archived {
         state
             .store
@@ -2074,6 +2075,7 @@ pub(crate) async fn thread_snapshot(state: &AppState, p: ThreadsGetParams) -> Re
     // A frozen projection leaves this thread's later events out: the snapshot is only as of its own barrier.
     let as_of_seq = if through_seq < thread.last_seq { as_of_seq.min(through_seq) } else { as_of_seq };
     thread.last_seq = through_seq;
+    state.store.fill_reply_previews(std::slice::from_mut(&mut thread)).map_err(internal)?;
     let id = p.thread_id;
     let projection = state.thread_projections.transcript(state.store.clone(), id, through_seq).await.map_err(internal)?;
     let (mut transcript, next_before_seq) = match p.page_budget {

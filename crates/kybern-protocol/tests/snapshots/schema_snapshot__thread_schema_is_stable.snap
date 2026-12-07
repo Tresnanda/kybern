@@ -165,6 +165,13 @@ expression: schema_for!(Thread)
     "keep_out_of_older": {
       "description": "The person chose \"Never move to Older\" for this thread.",
       "type": "boolean"
+    },
+    "latest_reply_preview": {
+      "description": "The plain text of the latest completed main-agent reply (Markdown stripped, about 240 characters, cut on a\nword with \"…\"), for thread lists. Never tool output, reasoning or subagent prose. The daemon fills it on\n`threads.list`, `threads.get` and the peer list snapshot only; it is not stored with the row, so a thread\ninside an event (`thread_created`, `thread_updated`) never carries it. Absent when unknown.",
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "required": [
