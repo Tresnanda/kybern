@@ -17,6 +17,7 @@ import { Linking, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { resolvePrStateKind } from "../../../packages/kybern-client/src/pullRequests";
 import { PrDescription, PrFacts, PrHeading } from "../src/features/PrFacts";
+import { StateChip } from "../src/features/PrLinkCard";
 import { loadPrLink, setPrDetail, usePrLink } from "../src/features/prLinkStore";
 import { mergeConfirmCopy, mergeMethods, METHOD_MENU, METHOD_SHORT, sheetPrimary, type SheetPrimary } from "../src/features/prSheetModel";
 import type { ProblemModel } from "../src/state/problems";
@@ -30,7 +31,7 @@ import { goBack } from "../src/ui/glass/PageChrome";
 import { haptics } from "../src/ui/haptics";
 import { measureTrigger } from "../src/ui/measure";
 import { ErrorBanner, Icon, T, Tap } from "../src/ui/primitives";
-import { ProblemState } from "../src/ui/Problem";
+import { ProblemRow } from "../src/ui/Problem";
 import { Toast } from "../src/ui/Toast";
 import { CONTENT_MAX_WIDTH, space, useTheme } from "../src/ui/theme";
 import { Working } from "../src/ui/Working";
@@ -179,9 +180,9 @@ export default function PrSheet() {
               {entry?.problem ? <ErrorBanner error={entry.problem} onRetry={refresh} /> : null}
             </>
           ) : !entry?.target && entry && !entry.loading ? (
-            <ProblemState problem={notAProject(link)} onRetry={refresh} />
+            <Unread link={link} problem={notAProject(link)} onRetry={refresh} />
           ) : entry?.problem ? (
-            <ProblemState problem={entry.problem} onRetry={refresh} />
+            <Unread link={link} problem={entry.problem} onRetry={refresh} />
           ) : (
             <Working label="Loading pull request" />
           )}
@@ -355,11 +356,29 @@ function notAProject(link: PullRequestLink): ProblemModel {
     subject: "project",
     tone: "info",
     icon: "folder.badge.plus",
-    title: `Add ${link.owner}/${link.repo} as a project to see this pull request`,
-    body: "Add it on one of your computers, then check again. Open on GitHub works now.",
+    title: `Add ${link.repo} as a project`,
+    body: "Add it on one of your computers to see this pull request here, or open it on GitHub.",
     actions: [{ id: "retry", label: "Check again" }],
     detail: "",
   };
+}
+
+/**
+ * A pull request the sheet can't read: the heading's first row as the read sheet draws it (a neutral chip,
+ * `repo #123`), then the problem as a row, sized for a sheet rather than a page.
+ */
+function Unread({ link, problem, onRetry }: { link: PullRequestLink; problem: ProblemModel; onRetry: () => void }) {
+  return (
+    <View style={{ gap: space.md }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm + 2 }}>
+        <StateChip kind={null} />
+        <T variant="subhead" tone="secondary" numberOfLines={1} style={{ flexShrink: 1, fontVariant: ["tabular-nums"] }}>
+          {`${link.repo} #${link.number}`}
+        </T>
+      </View>
+      <ProblemRow problem={problem} onRetry={onRetry} />
+    </View>
+  );
 }
 
 /** A sheet-owned toast: the app-wide one sits under an iOS form sheet. */

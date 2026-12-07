@@ -118,10 +118,11 @@ export function usePrLink(link: PullRequestLink, threadId: string, { fresh = fal
   const key = prLinkKey(link);
   const status = useApp().status;
   const entry = useSyncExternalStore(subscribe, () => cache.get(key));
+  // Not gated on the phone's own connection: the pull request is read on the thread's machine, which may be reachable
+  // while the computer the phone is at sleeps. A reconnect (`status`) reads again after a failure.
   useEffect(() => {
-    if (status !== "open") return;
     const known = cache.get(key);
-    if (!fresh && known && (known.loading || Date.now() - known.at < FRESH_MS)) return;
+    if (!fresh && known && (known.loading || (!known.problem && Date.now() - known.at < FRESH_MS))) return;
     void loadPrLink(link, threadId);
     // `link` is identified by `key`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -144,7 +145,7 @@ export function usePrFiles(target: PrTarget | null | undefined, number: number, 
   const key = `${target?.machineId ?? ""}:${target?.projectId ?? ""}:${number}:${head ?? ""}`;
   const [files, setFiles] = useState<FilesPage | null>(() => filePages.get(key) ?? null);
   useEffect(() => {
-    if (!target || !head || status !== "open") return;
+    if (!target || !head) return;
     let live = true;
     void rpc("github.pr.page", { project_id: target.projectId, number, kind: "files", page: 1 }, target.machineId).then(
       (page) => {
