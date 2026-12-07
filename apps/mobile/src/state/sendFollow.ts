@@ -64,3 +64,15 @@ export const listFollows = (following: boolean, holding: boolean): boolean => fo
  * measured.
  */
 export const jumpsToNewRows = (platform: string): boolean => platform === "ios";
+
+/**
+ * Whether the end of the list keeps the "Working on it" slot (round 17). The indicator used to mount as the turn
+ * started (the thread turning `running` a moment after the bubble landed) and unmount when it ended: the list grew
+ * by its height under the landing bubble, pushing it up, and shrank again as the reply took over, pulling it down.
+ * Now the slot joins in the very render that adds the outgoing bubble (or the first one that sees a turn running)
+ * and stays while the thread is open; the indicator only fades in and out inside it, so the content's height never
+ * changes for it.
+ */
+export function keepsWorkingSlot(kept: boolean, now: { running: boolean; sending: boolean }): boolean {
+  return kept || now.running || now.sending;
+}

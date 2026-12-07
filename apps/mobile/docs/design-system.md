@@ -857,6 +857,10 @@ glass entrances settle without overshoot. Header actions are the same on both
   `router.replace` never plays a close; a thread taking its real id (`swap`)
   appears in place. Sheets keep their own presentation and never move the page
   under them; in-page tabs never slide. Reduce Motion / Remove animations: a fade.
+- "Working on it" (`WorkingSlot`, `keepsWorkingSlot`): the slot at the end of a
+  thread joins in the render that adds the outgoing bubble and stays while
+  the thread is open; the indicator fades in and out inside it, so a turn
+  starting or ending never changes the list's height under a landing bubble.
 - Sending (`SendTransition.tsx`): the text and images lift out of the composer
   card and land on the real bubble, which stays hidden until the overlay sits
   exactly on it: one bubble at a time. The overlay follows its landing spot's

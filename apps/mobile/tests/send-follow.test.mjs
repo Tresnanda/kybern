@@ -161,3 +161,18 @@ test("after a send lands, Android leaves following the reply to the list: no jum
   const settle = now.slice(1).map((y, i) => y - now[i]).filter((move) => move !== 0);
   assert.deepEqual(settle, [-79], "one move, by the reply's real height");
 });
+
+test("the Working slot joins with the send and stays: a turn starting or ending never changes the list's height", async () => {
+  const { keepsWorkingSlot } = await import("../src/state/sendFollow.ts");
+  // An idle thread just opened has no slot.
+  assert.equal(keepsWorkingSlot(false, { running: false, sending: false }), false);
+  // The render that adds the outgoing bubble already holds it, before the thread turns running.
+  assert.equal(keepsWorkingSlot(false, { running: false, sending: true }), true);
+  // A thread opened mid-turn has it from the start.
+  assert.equal(keepsWorkingSlot(false, { running: true, sending: false }), true);
+  // The turn ends and the reply takes over: the slot stays (the indicator only fades), so nothing shrinks under it.
+  let kept = false;
+  for (const now of [{ running: false, sending: true }, { running: true, sending: false }, { running: false, sending: false }])
+    kept = keepsWorkingSlot(kept, now);
+  assert.equal(kept, true);
+});

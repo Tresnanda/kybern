@@ -76,11 +76,11 @@ import {
 } from "../../src/ui/primitives";
 import { ReconnectingLine } from "../../src/ui/Problem";
 import { radius, useTheme } from "../../src/ui/theme";
-import { Working } from "../../src/ui/Working";
+import { Working, WorkingSlot } from "../../src/ui/Working";
 import { useSendTransition } from "../../src/components/liquid/SendTransition";
 import { TRANSCRIPT_INSET } from "../../src/components/liquid/sendGeometry";
 import { createOutgoingProjection, type OutgoingSend } from "../../src/state/sendTransition";
-import { jumpsToNewRows, listFollows, SEND_HOLD_LIMIT_MS, sendHoldDone, startSendHold, stepSendHold, type SendHold } from "../../src/state/sendFollow";
+import { jumpsToNewRows, keepsWorkingSlot, listFollows, SEND_HOLD_LIMIT_MS, sendHoldDone, startSendHold, stepSendHold, type SendHold } from "../../src/state/sendFollow";
 
 const followOptions = { animated: false };
 const anchorOptions = { data: true, size: true };
@@ -403,6 +403,7 @@ export default function ThreadScreen() {
   // estimated end, then one animated scroll once the row is measured and the keyboard is down.
   // `holding` is derived in render so the very render that adds the row already stops following.
   const [releasedSend, setReleasedSend] = useState<number | null>(null);
+  const [workingSlotKept, setWorkingSlotKept] = useState(false);
   const holding = !!outgoing && releasedSend !== outgoing.id;
   const sendHold = useRef<SendHold | null>(null);
   const releaseSend = useCallback((id: number) => {
@@ -564,6 +565,10 @@ export default function ThreadScreen() {
     if (following && !holding) requestAnimationFrame(() => list.current?.scrollToEnd({ animated: false }));
   }, [footerHeight]);
   const running = thread?.status === "running" || thread?.status === "awaiting-approval";
+  // "Working on it" keeps its place at the end from the send on (`keepsWorkingSlot`): derived in render, so the
+  // render that adds the outgoing bubble already holds the slot and the bubble lands where it stays.
+  const workingSlot = keepsWorkingSlot(workingSlotKept, { running, sending: !!outgoing });
+  if (workingSlot && !workingSlotKept) setWorkingSlotKept(true);
   return (
     <ChatFileContext value={fileContext}><KeyboardAvoidingView
       behavior="padding"
@@ -695,8 +700,8 @@ export default function ThreadScreen() {
                     <AsyncQuestions key={q.id} request={q} threadId={id} />
                   ))}
                   <HeldBubbles held={held} senderName={senderName} onResolved={heldResolved} />
-                  {running && !subagent && (
-                    <View style={{ paddingVertical: 15 }}>
+                  {workingSlot && !subagent && (
+                    <WorkingSlot shown={running}>
                       <Working
                         label={
                           chat?.state === "waiting"
@@ -709,9 +714,9 @@ export default function ThreadScreen() {
                                   ? "Waiting for your answer"
                                   : "Working on it"
                         }
-                        active={focused}
+                        active={focused && running}
                       />
-                    </View>
+                    </WorkingSlot>
                   )}
                 </View>
               }
