@@ -1,22 +1,25 @@
 // One thread row for the Threads inbox, the iPad sidebar and Home's "Pick up a thread", after the owner's reference
-// (Synara's Activity) and T3 Code's thread list:
+// (Synara's list) and T3 Code's thread list:
 //
-//   [mark] Title, one line, label weight ………………………  ● Working     full row, 60 pt
-//          📁 project   💻 machine (two or more machines)
+//   [mark] Title, one line ……………………………………………………  ⑂  ● Approval
+//          Two lines of the latest reply, in secondary text, cut
+//          with an ellipsis when it runs longer than this…
+//          📁 project   💻 machine (two or more machines)      ⑂ #2212
 //
-//   [mark] Older title ………………………………………………………  3d          slim row (Recent's tail), 44 pt, full ink
+// The reply comes from the daemon's `latest_reply_preview`, else from a transcript the phone holds (`rowFacts.ts`);
+// without either the row keeps its title and meta line only. The pull request mark (green, "#2212" for one, "2" for
+// several) comes from the transcript's linked pull requests. Only an offline machine dims a row (`threadRowInk.ts`),
+// and the meta line then says "Offline".
 //
-// Only an offline machine dims a row (`threadRowInk.ts`), and the row then says "Offline".
-//
-// The trailing slot is the status, a dot and a short label (`STATUS_LABEL`, in T3 Code's order: Approval, Needs
-// input, Working, Failed, Done): accent for a request or an unseen finish, red for a failure, a breathing accent dot
-// while the agent works; without a status, the time. The iPad sidebar's narrow column keeps the dot on the right and
-// puts the label under the title. No cards, no hairlines; the long-press lifts the row and opens the thread menu
-// (pin, read state, archive with undo); the phone list keeps its swipes.
+// The title line's trailing marks: a branch glyph for a worktree or a fork, then the status. Requests and failures
+// keep their dot and short label (`STATUS_LABEL`: Approval, Needs input, Failed); a working agent is a breathing
+// accent dot and an unseen finish an accent dot, as in Synara; without a status, the time. The iPad sidebar's narrow
+// column keeps the dot on the right and puts the label under the title. No cards, no hairlines; the long-press lifts
+// the row and opens the thread menu (pin, read state, archive with undo); the phone list keeps its swipes.
 import { threadAttention } from "../../../../packages/kybern-client/src/threadAttention";
 import { childState, delegationRoleLabel } from "../../../../packages/kybern-client/src/delegations";
 import { router } from "expo-router";
-import { memo, useEffect, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AppState, Platform, View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from "react-native-reanimated";
 import { attentionSignals, dismissAttention, markRead, markUnread, useListState } from "../state/listState";
@@ -28,6 +31,8 @@ import { sameThreadRow } from "./threadRowMemo";
 import { rowInk } from "./threadRowInk";
 import { markThreadTap } from "../state/devTiming";
 import { relativeTime, type ThreadRow } from "../state/threadList";
+import { useRowFacts } from "../state/rowFacts";
+import { cutText, hasBranchMark, pickPreview, prMarkSpoken, prMarkText, SPOKEN_PREVIEW_MAX } from "../state/rowPreview";
 import { MASS } from "../components/liquid/motion";
 import { ContextMenu } from "../ui/ActionMenu";
 import { Swipeable, type SwipeAction } from "../ui/List";
@@ -94,6 +99,9 @@ function StatusDot({ state }: { state: RowStatus }) {
 /** The status label's tone: what asks for the reader is tinted, the rest stays quiet. */
 const labelTone = (state: RowStatus) => (state === "failed" ? "negative" : state === "approval" || state === "input" ? "accent" : "secondary");
 
+/** Requests and failures say what they are; working and an unseen finish are a dot alone, as in Synara. */
+const labelled = (state: RowStatus) => state === "approval" || state === "input" || state === "failed";
+
 /** The status as a dot and its short label. */
 function StatusLabel({ state, dot = true }: { state: RowStatus; dot?: boolean }) {
   return (
@@ -106,22 +114,40 @@ function StatusLabel({ state, dot = true }: { state: RowStatus; dot?: boolean })
   );
 }
 
-function Trailing({ state, thread, slim, child, compact, offline }: { state: RowState; thread: Thread; slim: boolean; child: boolean; compact: boolean; offline: boolean }) {
+function Status({ state, thread, child, compact }: { state: RowState; thread: Thread; child: boolean; compact: boolean }) {
   const { colors } = useTheme();
   // The narrow sidebar puts the label under the title; the dot stays in the column.
-  if (state) return compact && !slim ? <StatusDot state={state} /> : <StatusLabel state={state} />;
+  if (state) return compact || !labelled(state) ? <StatusDot state={state} /> : <StatusLabel state={state} />;
   if (child) return null;
-  if (thread.pinned && !slim) return <Icon name="pin.fill" size={12} color={colors.muted} />;
-  if (offline)
-    return (
-      <T variant="caption" tone="secondary">
-        Offline
-      </T>
-    );
+  if (thread.pinned) return <Icon name="pin.fill" size={12} color={colors.muted} />;
   return (
     <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
       {relativeTime(thread.updated_at)}
     </T>
+  );
+}
+
+/** The title line's trailing marks: the branch glyph, then the status. */
+function Trailing({ state, thread, child, compact, branch }: { state: RowState; thread: Thread; child: boolean; compact: boolean; branch: boolean }) {
+  const { colors } = useTheme();
+  return (
+    <View style={[styles.line, { gap: 8, flexShrink: 0 }]}>
+      {branch ? <Icon name="arrow.triangle.branch" size={13} color={colors.muted} /> : null}
+      <Status state={state} thread={thread} child={child} compact={compact} />
+    </View>
+  );
+}
+
+/** The meta line's pull request mark, in the positive colour: "#2212" for one, "2" for several. */
+function PrMark({ text }: { text: string }) {
+  const { colors } = useTheme();
+  return (
+    <View style={[styles.line, { gap: 4, flexShrink: 0, marginStart: "auto" }]}>
+      <Icon name="arrow.triangle.pull" size={13} color={colors.positive} />
+      <T variant="footnote" tone="positive" numberOfLines={1} style={{ fontVariant: ["tabular-nums"] }}>
+        {text}
+      </T>
+    </View>
   );
 }
 
@@ -184,9 +210,13 @@ type RowViewProps = {
   machine?: string;
   /** A helper's "Subagent · Claude Code" in place of project and machine. */
   detail?: string;
+  /** Two lines of the latest reply; none keeps the row to its title and meta line. */
+  preview?: string;
+  /** "#2212" or "2": the thread's pull requests. */
+  prs?: string | null;
+  branch: boolean;
   state: RowState;
   child: boolean;
-  slim: boolean;
   compact: boolean;
   selected: boolean;
   dimmed?: boolean;
@@ -198,9 +228,9 @@ type RowViewProps = {
 };
 
 /** The row itself. `compact` is the iPad sidebar's narrower column: label-sized title, 10 pt sides. */
-function InboxRow({ thread, title, project, machine, detail, state, child, slim, compact, selected, dimmed, label, menu, swipe, onPress, onPressIn }: RowViewProps) {
+function InboxRow({ thread, title, project, machine, detail, preview, prs, branch, state, child, compact, selected, dimmed, label, menu, swipe, onPress, onPressIn }: RowViewProps) {
   const { colors } = useTheme();
-  const ink = rowInk({ slim, offline: !!dimmed });
+  const ink = rowInk({ offline: !!dimmed });
   const body = (onLongPress?: LongPress, active = false) => (
     <Lift active={active}>
       <Tap
@@ -212,33 +242,34 @@ function InboxRow({ thread, title, project, machine, detail, state, child, slim,
         onLongPress={onLongPress}
         style={{
           flexDirection: "row",
-          alignItems: slim ? "center" : "flex-start",
+          alignItems: "flex-start",
           gap: compact ? 10 : 12,
-          minHeight: slim ? 44 : compact ? 56 : 60,
+          minHeight: compact ? 56 : 60,
           paddingHorizontal: compact ? 10 : 12,
-          paddingVertical: slim ? 8 : compact ? 9 : 11,
+          // A row with a reply breathes more, so three lines of text stay one row and not a column of text.
+          paddingVertical: preview ? (compact ? 11 : 14) : compact ? 9 : 11,
           borderRadius: radius.lg,
           backgroundColor: selected && !active ? colors.raised : undefined,
           ...(ink.opacity < 1 ? { opacity: ink.opacity } : null),
         }}
       >
         {/* The agent's mark sits on the title's line. */}
-        <View style={{ height: slim ? 20 : compact ? 20 : 22, justifyContent: "center", opacity: ink.markOpacity }}>
-          <ProviderMark kind={thread.provider.kind} size={slim ? 16 : 18} />
+        <View style={{ height: compact ? 20 : 22, justifyContent: "center", opacity: ink.markOpacity }}>
+          <ProviderMark kind={thread.provider.kind} size={18} />
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <View style={[styles.line, { gap: 10 }]}>
-            <T
-              variant={slim ? "subhead" : compact ? "label" : "rowTitle"}
-              tone={ink.titleTone}
-              numberOfLines={1}
-              style={{ flex: 1 }}
-            >
+            <T variant={compact ? "label" : "rowTitle"} tone={ink.titleTone} numberOfLines={1} style={{ flex: 1 }}>
               {title}
             </T>
-            <Trailing state={state} thread={thread} slim={slim} child={child} compact={compact} offline={ink.offlineTrailing} />
+            <Trailing state={state} thread={thread} child={child} compact={compact} branch={branch} />
           </View>
-          {!slim && (project || machine || detail || (compact && state)) ? (
+          {preview ? (
+            <T variant={compact ? "footnote" : "subhead"} tone="secondary" numberOfLines={2} style={{ marginBottom: 3 }}>
+              {preview}
+            </T>
+          ) : null}
+          {project || machine || detail || prs || (compact && state) ? (
             <View style={[styles.line, { gap: 12 }]}>
               {compact && state ? <StatusLabel state={state} dot={false} /> : null}
               {detail ? (
@@ -248,6 +279,7 @@ function InboxRow({ thread, title, project, machine, detail, state, child, slim,
               ) : null}
               {project ? <Meta icon="folder" text={project} /> : null}
               {machine ? <Meta icon="laptopcomputer" text={machine} /> : null}
+              {prs ? <PrMark text={prs} /> : null}
             </View>
           ) : null}
         </View>
@@ -344,10 +376,10 @@ function open(thread: Thread, variant: ThreadRowContext["variant"]) {
   else router.push(target);
 }
 
-/** A row of `threadRows()`: a top-level thread or a nested child, then its disclosure. `slim` is an Older row. */
+/** A row of `threadRows()`: a top-level thread or a nested child, then its disclosure. */
 export const ThreadListRow = memo(ThreadListRowView, sameRow);
 
-type RowProps = { row: ThreadRow; ctx: ThreadRowContext; slim?: boolean };
+type RowProps = { row: ThreadRow; ctx: ThreadRowContext };
 
 /**
  * `threadRows()` makes fresh row objects on every recompute and the screens make a fresh context on every list change,
@@ -357,7 +389,7 @@ function sameRow(a: RowProps, b: RowProps) {
   return sameThreadRow(a, b, threadHasActivity);
 }
 
-function ThreadListRowView({ row, ctx, slim = false }: RowProps) {
+function ThreadListRowView({ row, ctx }: RowProps) {
   // Only the activity, not the whole app state: any other change (a status, an approval, the queue) used to re-render
   // every mounted row.
   const appActivity = useAppActivity();
@@ -370,6 +402,16 @@ function ThreadListRowView({ row, ctx, slim = false }: RowProps) {
   const agent = providerDisplayName(thread.provider.kind) ?? thread.provider.kind;
   const fail = (e: unknown) => ctx.onError?.(errorText(e, "change the thread"));
   const compact = ctx.variant === "sidebar";
+  // Ready-made: the transcript's facts were stripped when they arrived, and this row hears of its own thread only.
+  const facts = useRowFacts(thread.id);
+  const preview = pickPreview(thread, facts)?.text;
+  const prs = prMarkText(facts?.prs);
+  const branch = hasBranchMark(thread);
+  // The spoken label carries a shorter cut of the reply.
+  const spoken = useMemo(() => {
+    const reply = preview ? `Latest reply: ${cutText(preview, SPOKEN_PREVIEW_MAX)}` : "";
+    return [prMarkSpoken(facts?.prs) ?? "", thread.worktree ? "In a worktree" : "", reply].filter(Boolean).join(", ");
+  }, [preview, facts?.prs, thread.worktree]);
 
   let state: RowState = null;
   let stateWord = "";
@@ -387,7 +429,7 @@ function ThreadListRowView({ row, ctx, slim = false }: RowProps) {
     detail = `${kind} · ${agent}`;
     state =
       phase.phase === "working" ? "working" : phase.phase === "waiting" ? (pending === "question" ? "input" : "approval") : phase.phase === "failed" ? "failed" : null;
-    label = `${untitled(thread)}, ${kind}, ${phase.word}`;
+    label = [untitled(thread), kind, phase.word, spoken].filter(Boolean).join(", ");
   } else {
     const attention = threadAttention(thread, attentionSignals(list));
     const running = threadHasActivity(thread, ctx.activity ?? appActivity);
@@ -407,6 +449,7 @@ function ThreadListRowView({ row, ctx, slim = false }: RowProps) {
       stateWord,
       thread.pinned ? "Pinned" : "",
       state ? "" : relativeTime(thread.updated_at) === "Now" ? "Updated now" : `Updated ${relativeTime(thread.updated_at)} ago`,
+      spoken,
     ]
       .filter(Boolean)
       .join(", ");
@@ -454,9 +497,11 @@ function ThreadListRowView({ row, ctx, slim = false }: RowProps) {
         project={project}
         machine={machine}
         detail={detail}
+        preview={preview}
+        prs={prs}
+        branch={branch}
         state={state}
         child={child}
-        slim={slim}
         compact={compact}
         selected={ctx.activeId === thread.id}
         dimmed={home?.offline}

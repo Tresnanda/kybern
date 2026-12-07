@@ -283,7 +283,7 @@ export function Sidebar() {
           ) : item.kind === "header" ? (
             <ShelfHeader key={item.key} compact title={item.title} icon={item.icon} count={item.count} first={item.first} />
           ) : (
-            <ThreadListRow key={item.key} row={item.row} ctx={ctx} slim={item.slim} />
+            <ThreadListRow key={item.key} row={item.row} ctx={ctx} />
           ),
         )}
         {items.length === 0 && (

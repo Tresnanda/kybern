@@ -318,9 +318,9 @@ See the [physical iPad verification](perf/ipad-attachments-2026-09-10.md) for
 the distinct causes, release-build checks, and device-test limits.
 
 Threads (phone) and the iPad sidebar share one row and one set of rules
-(`src/state/threadList.ts`, `src/features/ThreadRows.tsx`): a status glyph or the
-agent's mark with an unread dot, title, project · agent · state, time, and a
-"Needs input" / "Pending approval" badge from the shared `threadAttention` rules.
+(`src/state/threadList.ts`, `src/features/ThreadRows.tsx`): the agent's mark,
+title and status, two lines of the latest reply, then project, machine and the
+thread's pull requests (see the inbox section of `docs/design-system.md`).
 Unread marks and dismissed attention are kept per computer in a small JSON file
 (`src/state/prefs.ts`); waiting requests come from `threads.list` activity.
 Delegated and subagent children nest under their parent while they work

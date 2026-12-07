@@ -4,7 +4,7 @@
 //   📌 Pinned 2        full rows, newest first; only when something is pinned
 //   ⚡ Running 3       agents at work, newest first; never folded
 //   ✋ Needs you 4     approval, input, failed, then finished-not-yet-seen; most urgent first, then newest
-//   🕘 Recent 57       everything else, newest first: full rows, then slim rows, then "Show 25 more"
+//   🕘 Recent 57       everything else, newest first, then "Show 25 more"
 //
 // After T3 Code's thread list, with one approved difference: T3 folds its Working shelf; the owner wants running
 // agents first and open. No segmented control: a segment would hide threads that need the reader behind a tab.
@@ -12,7 +12,6 @@
 // "working" means.
 import type { AttentionSignals } from "../../../../packages/kybern-client/src/threadAttention.ts";
 import { attentionKind, pendingBadge } from "../../../../packages/kybern-client/src/threadAttention.ts";
-import { inOlder } from "../../../../packages/kybern-client/src/older.ts";
 import type { Thread } from "../../../../packages/kybern-client/src/types.ts";
 import { threadRows, type ThreadRow } from "../state/threadList.ts";
 
@@ -52,12 +51,10 @@ export const SHELF: Record<Shelf, { title: string; icon: "pin" | "bolt" | "hand.
 
 export type InboxItem =
   | { kind: "header"; key: string; shelf: Shelf; title: string; icon: (typeof SHELF)[Shelf]["icon"]; count: number; first: boolean }
-  | { kind: "row"; key: string; row: ThreadRow; slim: boolean }
+  | { kind: "row"; key: string; row: ThreadRow }
   /** "Show 25 more": the next page of Recent, or of the computer's unlisted older threads (`load`). */
   | { kind: "more"; key: string; remaining: number; next: number; load: boolean };
 
-/** Recent's full rows before they turn slim. */
-export const RECENT_FULL = 8;
 /** Recent rows mounted before the first "Show more". */
 export const INBOX_FIRST_PAGE = 20;
 /** Search and archive matches mounted before the first "Show more". */
@@ -142,13 +139,8 @@ export function inboxItems({
   now: number;
   activeId?: string;
 }): InboxItem[] {
-  const rows = (list: readonly Thread[], slim: (thread: Thread) => boolean = () => false) =>
-    threadRows(list, flat ? [] : children, expanded, { now, activeId }).map<InboxItem>((row) => ({
-      kind: "row",
-      key: row.thread.id,
-      row,
-      slim: row.depth === 0 && slim(row.thread),
-    }));
+  const rows = (list: readonly Thread[]) =>
+    threadRows(list, flat ? [] : children, expanded, { now, activeId }).map<InboxItem>((row) => ({ kind: "row", key: row.thread.id, row }));
   const more = (key: string, remaining: number, load: boolean): InboxItem[] =>
     remaining > 0 ? [{ kind: "more", key, remaining, next: Math.min(remaining, INBOX_PAGE), load }] : [];
 
@@ -178,11 +170,7 @@ export function inboxItems({
     // The selected thread is never paged away.
     const selected = activeId ? recent.findIndex((t) => t.id === activeId) : -1;
     const shown = Math.max(page.shown, selected + 1);
-    // Full rows first; from the first daemon-Older thread or the RECENT_FULL-th row on, slim rows.
-    const firstSlim = recent.findIndex((t, i) => i >= RECENT_FULL || inOlder(t, signals));
-    const slimFrom = firstSlim < 0 ? recent.length : firstSlim;
-    const index = new Map(recent.map((t, i) => [t.id, i]));
-    out.push(...rows(recent.slice(0, shown), (t) => index.get(t.id)! >= slimFrom));
+    out.push(...rows(recent.slice(0, shown)));
     const remaining = recent.length - shown;
     // The computers' unlisted threads are the oldest: they page in after the listed ones.
     out.push(...more("more:recent", remaining + omitted, remaining === 0));

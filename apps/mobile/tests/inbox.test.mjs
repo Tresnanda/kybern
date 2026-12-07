@@ -14,7 +14,7 @@ const thread = (id, extra = {}) => ({
   ...extra,
 });
 const base = { children: [], expanded: {}, flat: false, pages: { recent: 0, flat: 0 }, omitted: 0, now: Date.parse("2026-12-06T00:00:00Z") };
-const keys = (items) => items.map((i) => (i.kind === "row" ? (i.slim ? `${i.key}~` : i.key) : i.kind === "header" ? `[${i.shelf} ${i.count}]` : `+${i.remaining}`));
+const keys = (items) => items.map((i) => (i.kind === "row" ? i.key : i.kind === "header" ? `[${i.shelf} ${i.count}]` : `+${i.remaining}`));
 const running = (t) => t.status === "running" || t.status === "awaiting-approval";
 
 test("shelves run Pinned, Running, Needs you (most urgent first), then Recent", () => {
@@ -30,7 +30,7 @@ test("shelves run Pinned, Running, Needs you (most urgent first), then Recent", 
   ];
   const signals = { unread: { done: true }, pending: { asks: { own: "approval" }, question: { own: "question" } } };
   const items = inboxItems({ ...base, threads, signals, isWorking: running });
-  assert.deepEqual(keys(items), ["[pinned 1]", "pin", "[running 1]", "runs", "[attention 4]", "asks", "question", "broke", "done", "[recent 2]", "seen", "old~"]);
+  assert.deepEqual(keys(items), ["[pinned 1]", "pin", "[running 1]", "runs", "[attention 4]", "asks", "question", "broke", "done", "[recent 2]", "seen", "old"]);
   assert.equal(items[0].first, true);
   // Home's "Pick up a thread" takes the same order.
   assert.deepEqual(inboxOrder(threads, signals, running).slice(0, 3).map((t) => t.id), ["pin", "runs", "asks"]);
@@ -47,11 +47,10 @@ test("a row's status label follows T3's order: approval, input, working, failed,
   assert.equal(label(thread("x")), null);
 });
 
-test("with nothing to shelve, Recent has no heading; its rows turn slim after the first eight", () => {
+test("with nothing to shelve, Recent has no heading", () => {
   const threads = Array.from({ length: 10 }, (_, n) => thread(`t${n}`));
   const items = inboxItems({ ...base, threads, signals: {}, isWorking: () => false });
   assert.equal(items.some((i) => i.kind === "header"), false);
-  assert.deepEqual(items.filter((i) => i.slim).map((i) => i.key), ["t8", "t9"]);
 });
 
 test("Recent pages in twenties then twenty-fives, then the computers' unlisted threads load", () => {

@@ -55,8 +55,6 @@ test("selection redraws the row that gains or loses it, and a different row shap
   const before = props(base).map((p) => ({ ...p, ctx: { ...p.ctx, activeId: "t1" } }));
   const after = props(base).map((p) => ({ ...p, ctx: { ...p.ctx, activeId: "t3" } }));
   assert.equal(renders(before, after), 2);
-  const slim = props(base).map((p) => ({ ...p, slim: true }));
-  assert.equal(renders(props(base), slim), 5);
   const opened = props(base).map((p) => ({ ...p, row: { ...p.row, open: true } }));
   assert.equal(renders(props(base), opened), 5);
 });

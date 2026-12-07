@@ -18,7 +18,6 @@ export interface RowContextView {
 export interface RowPropsView {
   row: ThreadRow;
   ctx: RowContextView;
-  slim?: boolean;
 }
 
 export function sameThreadRow(
@@ -28,7 +27,6 @@ export function sameThreadRow(
 ): boolean {
   const thread = a.row.thread;
   if (
-    a.slim !== b.slim ||
     thread !== b.row.thread ||
     a.row.depth !== b.row.depth ||
     a.row.childCount !== b.row.childCount ||

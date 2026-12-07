@@ -42,7 +42,7 @@ hierarchy) and `theme.tsx` adds the two monospace roles.
 | `body` | 17/26 | 400 | 0 | 0 | Fields, plain text |
 | `prose` | 17/26 | 400 | 0 | 0 | Long reading: Markdown, answers, note bodies |
 | `callout` | 16/24 | 400 | 0 | 0 | Task titles, criteria |
-| `subhead` | 15/21 | 400 | 0 | 0 | Row subtitles, toasts, slim rows |
+| `subhead` | 15/21 | 400 | 0 | 0 | Row subtitles and reply previews, toasts |
 | `label` | 15/21 | 500 | 0 | 0 | Buttons, chips, menu rows, filter values |
 | `footnote` | 13/19 | 400 | 0 | 0 | Meta lines, captions under titles |
 | `caption` | 13/19 | 400 | 0 | 0 | Status labels, times, badges |
@@ -770,13 +770,12 @@ target) whose tap clears it. No
      shelf; the owner asked for running first and open.)
   3. ✋ **Needs you**: approval, input, failed, finished-not-yet-seen, in that
      order, then newest.
-  4. 🕘 **Recent**: everything else, newest first. 8 full rows, then slim rows
-     (also from the first daemon-Older thread on), 20 rows, then "Show 25
+  4. 🕘 **Recent**: everything else, newest first, 20 rows, then "Show 25
      more", then the computers' unlisted threads. With no other shelf it has
-     no heading. Slim rows keep full ink (title, mark, time): the slimmer
-     layout says they are older. Dimming means only that the thread's machine
-     is offline (`threadRowInk.ts`): the row at 55% and "Offline" in its meta
-     line, or in place of the time on a slim row.
+     no heading. Every row is the same row (the slim tail went with the
+     previews, round 18). Dimming means only that the thread's machine is
+     offline (`threadRowInk.ts`): the row at 55% and "Offline" in its meta
+     line.
   No segmented control: a segment would hide threads that need the reader.
   Search and the archive are one flat list. Home's "Pick up a thread" shows the
   first six in this order (`inboxOrder`).
@@ -792,15 +791,39 @@ target) whose tap clears it. No
   older threads on the computers: "No recent threads" + Show older threads. A
   project or agent alone: "No threads in site" + Show all threads. Nothing at
   all: "No threads yet", no action.
-- Row: the agent's mark, the title in one line (`rowTitle`, 17 pt medium; the
-  iPad sidebar's narrow column `label`), then 📁 project and 💻 machine (two or more machines) in `footnote`.
-  Trailing: the status as a dot and a `caption` label (`STATUS_LABEL`:
-  Approval, Needs input, Working, Failed, Done; accent for requests, red for
-  failed, a breathing dot while working), else the time. The iPad sidebar's
-  narrow column keeps the dot on the right and puts the label under the title.
-  60 pt, 12 pt inside the list's 12 pt edge, no hairlines. Long-press lifts the
+- Row, after Synara's list:
+
+  ```
+  [mark] Title, one line ……………………………………………  ⑂  ● Approval
+         Two lines of the latest reply, secondary, cut
+         with an ellipsis…
+         📁 project   💻 machine                      ⑂ #2212
+  ```
+
+  The agent's mark, the title in one line (`rowTitle`, 17 pt medium; the iPad
+  sidebar's narrow column `label`). Then two lines of the latest reply
+  (`subhead` secondary; `footnote` in the sidebar), then 📁 project and 💻
+  machine (two or more machines) in `footnote`, with the pull request mark on
+  the right in `positive` ("#2212" for one, "2" for several). Title-line
+  marks: a muted branch glyph for a worktree or a fork, then the status:
+  Approval, Needs input and Failed keep their dot and `caption` label (accent
+  for requests, red for failed); a working agent is a breathing accent dot and
+  an unseen finish an accent dot; without a status, the time (a pin when
+  pinned). The iPad sidebar's narrow column keeps the dot on the right and
+  puts the label under the title. A row without a reply keeps its title and
+  meta line (60 pt, 11 pt above and below); one with a reply pads 14. 12 pt
+  inside the list's 12 pt edge, no cards, no hairlines. Long-press lifts the
   row as a card and opens the thread menu; the phone keeps Pin and Archive
-  swipes.
+  swipes. The spoken label adds the pull requests and the reply's first
+  100 characters.
+- Row data (`src/state/rowPreview.ts`, `rowFacts.ts`): the reply is the
+  daemon's `Thread.latest_reply_preview`, else the last finished answer of a
+  transcript the phone holds (memory, the disk cache, or the small
+  `kybern-row-facts.json` kept beside it), else none. Pull requests come from
+  the transcripts' `pull_request_linked` cards. Both are derived when a
+  transcript changes (in the runtime's batched notify) and stripped once
+  (`stripMarkdownPreview`); a row only reads its own thread's ready entry.
+  Previews never fetch a transcript.
 - iPad sidebar header: the space picker, New thread · Hide sidebar, and "…"
   (the thread options plus Tasks, Notes, Projects, Pull requests, Activity,
   Resume a session and Settings).

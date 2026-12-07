@@ -5,10 +5,11 @@
 //   All projects ⌄
 //   📌 Pinned 1
 //   ⚡ Running 2
-//   [mark] Title ………………………………………… ● Working
-//          📁 project   💻 machine
+//   [mark] Title ………………………………………… ⑂ ●
+//          Two lines of the latest reply…
+//          📁 project   💻 machine               ⑂ #2212
 //   ✋ Needs you 3                                       approval, input, failed, done
-//   🕘 Recent 40                                         full rows, slim rows, "Show 25 more"
+//   🕘 Recent 40                                         rows with a reply preview, "Show 25 more"
 //
 // Shelf rules live in `inboxModel.ts`. The other places (Projects, Pull
 // requests, Activity, Resume a session) sit in "…" after Start a thread; Home's
@@ -352,7 +353,7 @@ export default function Library() {
           ) : item.kind === "header" ? (
             <ShelfHeader title={item.title} icon={item.icon} count={item.count} first={item.first} />
           ) : (
-            <ThreadListRow row={item.row} ctx={ctx} slim={item.slim} />
+            <ThreadListRow row={item.row} ctx={ctx} />
           )
         }
         ListEmptyComponent={
