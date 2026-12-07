@@ -24,7 +24,9 @@ import { DEFAULT_FILTER, emptyText, filterThreads, orderProjects, threadAgents, 
 import { useLayout } from "../src/state/layout";
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, RefreshControl, View } from "react-native";
+import { Platform, RefreshControl, useWindowDimensions, View } from "react-native";
+import { usePageSettled } from "../src/navigation/PageSettled";
+import { firstScreenRows, listWindow } from "../src/navigation/pageSettle";
 import { isFreeChatProject, providerDisplayName, type Thread } from "../src/state/protocol";
 import { errorText, loadMoreThreads, omittedThreads, prefetchThreads, refreshAll, threadHasActivity, useApp } from "../src/state/runtime";
 import { attentionSignals, dismissAttention, useListState } from "../src/state/listState";
@@ -51,6 +53,10 @@ const EMPTY_SHOWN: Record<HomeBucket, string> = {
   review: "Nothing to review",
 };
 
+/** The inbox's chrome above its first row (status bar, header, large title, project capsule), and its shortest full row. */
+const INBOX_CHROME = 190;
+const INBOX_ROW = 60;
+
 /** What the reader chose, kept while the app runs: the project filter. */
 const kept = { project: "all" as string };
 
@@ -76,6 +82,10 @@ export default function Library() {
   const { colors } = useTheme();
   const { regular } = useLayout();
   const params = useLocalSearchParams<{ show?: string }>();
+  // The push draws the chrome and the first screenful; the rest mounts once the slide has landed.
+  const settled = usePageSettled();
+  const { height } = useWindowDimensions();
+  const firstRows = firstScreenRows({ viewportHeight: height, chromeHeight: INBOX_CHROME, rowHeight: INBOX_ROW });
   const [show, setShow] = useState<HomeBucket | null>(isBucket(params.show) ? params.show : null);
   const [filter, setFilter] = useState<ThreadFilter>(DEFAULT_FILTER);
   const [searching, setSearching] = useState(false);
@@ -243,10 +253,11 @@ export default function Library() {
         }
         // Five screens of rows stay rendered on each side (was three): a hard fling on a phone covers more than three
         // before the list can mount new rows, which is the blank space. Rows skip renders they do not need
-        // (`threadRowMemo.ts`), so the larger window costs memory, not work per change.
-        initialNumToRender={14}
+        // (`threadRowMemo.ts`), so the larger window costs memory, not work per change. While the push slides in, only
+        // the first screen is drawn: rows mounted during the slide delayed its first frame (perf/tap-to-screen-2026-12.md).
+        initialNumToRender={firstRows}
         maxToRenderPerBatch={10}
-        windowSize={11}
+        windowSize={listWindow(settled, 11)}
         ListHeaderComponent={
           <View style={{ paddingHorizontal: 12 }}>
             {searching || filter.query ? (

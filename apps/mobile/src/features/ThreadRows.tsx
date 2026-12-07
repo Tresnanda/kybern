@@ -140,6 +140,8 @@ function Lift({ active, children }: { active: boolean; children: ReactNode }) {
   const reduced = useReducedMotion();
   const lift = useSharedValue(0);
   useEffect(() => {
+    // A row mounts at rest: no spring to start for every row of a new list.
+    if (!active && lift.get() === 0) return;
     lift.set(withSpring(active ? 1 : 0, MASS));
   }, [active, lift]);
   const style = useAnimatedStyle(() => ({

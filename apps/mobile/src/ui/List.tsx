@@ -14,7 +14,6 @@ import {
   isValidElement,
   useContext,
   useRef,
-  useState,
   type PropsWithChildren,
   type ReactNode,
 } from "react";
@@ -30,6 +29,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import { COMMIT, CSS_EASE_OUT, DURATION } from "../components/liquid/motion";
 import { ContextMenu, MenuButton } from "./ActionMenu";
 import { haptics } from "./haptics";
+import { usePageSettled } from "../navigation/PageSettled";
 import type { MenuItem } from "./menuModel";
 import { Icon, T, Tap, type IconName } from "./primitives";
 import { MONO, radius, space, useTheme } from "./theme";
@@ -215,7 +215,8 @@ function SwipeActions({
   actions: readonly SwipeAction[];
   side: "leading" | "trailing";
   translation: SharedValue<number>;
-  width: number;
+  /** The row's width, written on layout without a render. */
+  width: SharedValue<number>;
   armed: SharedValue<boolean>;
   close: () => void;
 }) {
@@ -223,9 +224,9 @@ function SwipeActions({
   const fill = (tone: SwipeAction["tone"]) =>
     tone === "neutral" ? "#8E8E93" : colors[tone];
   const outer = side === "trailing" ? actions[actions.length - 1] : actions[0];
-  const full = outer?.full && width > 0;
+  const fullAction = !!outer?.full;
   useAnimatedReaction(
-    () => full && Math.abs(translation.get()) > width * 0.6,
+    () => fullAction && width.get() > 0 && Math.abs(translation.get()) > width.get() * 0.6,
     (now, before) => {
       if (now === before) return;
       armed.set(!!now);
@@ -236,22 +237,25 @@ function SwipeActions({
   // overswipe reads as one surface (Mail). Crossing the threshold lifts its icon.
   const lift = useAnimatedStyle(() => ({
     transform: [
-      { scale: withTiming(full && armed.get() ? 1.15 : 1, { duration: DURATION.press }) },
+      { scale: withTiming(fullAction && width.get() > 0 && armed.get() ? 1.15 : 1, { duration: DURATION.press }) },
     ],
   }));
+  const fillWidth = useAnimatedStyle(() => ({ width: Math.max(width.get(), ACTION_WIDTH * actions.length) }));
   return (
     <View style={{ flexDirection: "row", alignSelf: "stretch" }}>
       {outer && (
-        <View
+        <Animated.View
           pointerEvents="none"
-          style={{
-            position: "absolute",
-            top: 0,
-            bottom: 0,
-            width: Math.max(width, ACTION_WIDTH * actions.length),
-            ...(side === "trailing" ? { end: 0 } : { start: 0 }),
-            backgroundColor: fill(outer.tone),
-          }}
+          style={[
+            {
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              ...(side === "trailing" ? { end: 0 } : { start: 0 }),
+              backgroundColor: fill(outer.tone),
+            },
+            fillWidth,
+          ]}
         />
       )}
       {actions.map((action) => (
@@ -287,6 +291,12 @@ function SwipeActions({
  * Swipe actions on a row (gesture-handler's ReanimatedSwipeable). Release
  * velocity carries into the settle spring; Reduce Motion still reveals the
  * actions but without the rubber band.
+ *
+ * While an Android push slides the page in, the row is drawn without them:
+ * the swipeable is about two thirds of a row's mount cost, and rows mounted
+ * under a moving page delayed its first frame. They attach when the page
+ * lands (`usePageSettled`); the rows drawn during the slide mount once more
+ * then, after the motion, which is cheaper than holding the slide back.
  */
 export function Swipeable({
   leading,
@@ -298,8 +308,28 @@ export function Swipeable({
   trailing?: readonly SwipeAction[];
   background: string;
 }>) {
+  const settled = usePageSettled();
+  if (!settled) return <View>{children}</View>;
+  return (
+    <SwipeableRow leading={leading} trailing={trailing} background={background}>
+      {children}
+    </SwipeableRow>
+  );
+}
+
+function SwipeableRow({
+  leading,
+  trailing,
+  children,
+  background,
+}: PropsWithChildren<{
+  leading?: readonly SwipeAction[];
+  trailing?: readonly SwipeAction[];
+  background: string;
+}>) {
   const ref = useRef<SwipeableMethods>(null);
-  const [width, setWidth] = useState(0);
+  // A shared value, not state: as state, every row rendered a second time on mount, for its own width.
+  const width = useSharedValue(0);
   const armed = useSharedValue(false);
   const close = () => ref.current?.close();
   const commit = (side: "leading" | "trailing") => {
@@ -313,7 +343,7 @@ export function Swipeable({
     action.onPress();
   };
   return (
-    <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+    <View onLayout={(e) => width.set(e.nativeEvent.layout.width)}>
       <ReanimatedSwipeable
         ref={ref}
         friction={1}
