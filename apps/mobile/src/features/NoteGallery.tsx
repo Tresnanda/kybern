@@ -50,7 +50,8 @@ export function NoteChips({
       contentContainerStyle={{ paddingHorizontal: 24, gap: space.sm, alignItems: "center" }}
     >
       <SpaceSwitcher compact />
-      {chips.map((chip) => {
+      {/* A lone "All" filters nothing, so it is left out. */}
+      {(chips.length > 1 ? chips : []).map((chip) => {
         const selected = chip.scope === scope;
         return (
           <Tap
