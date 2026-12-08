@@ -350,3 +350,28 @@ test("the project filter keeps Global notes, or every note of one project", () =
   assert.equal(model.saveStatusText("saved", true), "Waiting for machine");
   assert.equal(model.saveStatusText("saved", false), "Saved");
 });
+
+test("note chips list All, Global and each project with live notes, keeping the active one", () => {
+  const projects = [{ id: "p1", name: "kybern" }, { id: "p2", name: "Atlas" }, { id: "p3", name: "elsewhere" }];
+  const notes = [
+    summary("g"),
+    summary("a", { scope: "project", project_id: "p1" }),
+    summary("b", { scope: "thread", project_id: "p2", thread_id: "t" }),
+    summary("chat", { scope: "thread", project_id: "free", thread_id: "c" }),
+    summary("gone", { scope: "project", project_id: "p3", deleted_at: "2026-10-04T00:00:00Z" }),
+    summary("away", { scope: "project", project_id: "p4" }),
+  ];
+  const inSpace = (id) => id !== "p4";
+  const free = (id) => id === "free";
+  const chips = (scope, list = notes) => model.noteChips(list, projects, scope, inSpace, free).map((c) => c.label);
+  assert.deepEqual(chips("all"), ["All", "Global", "Atlas", "kybern"], "projects by name; chats, deleted-only and other spaces' projects have no chip");
+  assert.deepEqual(chips("p3"), ["All", "Global", "Atlas", "elsewhere", "kybern"], "the active project keeps its chip");
+  assert.deepEqual(chips("global", notes.slice(1)), ["All", "Global", "Atlas", "kybern"], "the active Global keeps its chip");
+  assert.deepEqual(chips("all", notes.slice(1)), ["All", "Atlas", "kybern"]);
+});
+
+test("pinned cards fill rows left to right, the last row short", () => {
+  assert.deepEqual(model.rowsOf([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
+  assert.deepEqual(model.rowsOf([1, 2], 1), [[1], [2]]);
+  assert.deepEqual(model.rowsOf([], 2), []);
+});
