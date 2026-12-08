@@ -1,10 +1,10 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, RefreshControl, View } from "react-native";
+import { Platform, RefreshControl, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { noteMenuItems, attempt } from "../src/features/noteActions";
 import { ContextMenu } from "../src/ui/ActionMenu";
-import { ScopeBar } from "../src/features/ScopeBar";
+import { CARD_GAP, NoteCard, NoteChips, SectionHeader } from "../src/features/NoteGallery";
 import { ChromeList, PageChrome } from "../src/ui/glass/PageChrome";
 import { previewWithoutTitle } from "../src/features/noteText";
 import { Toast } from "../src/ui/Toast";
@@ -26,7 +26,9 @@ import {
   daysLeft,
   filterNotes,
   groupNotes,
+  noteChips,
   noteTitle,
+  rowsOf,
   scopeNotes,
   type SearchHit,
 } from "../src/state/notesModel";
@@ -44,17 +46,17 @@ import {
   Empty,
   ErrorBanner,
   Icon,
-  IconButton,
   styles,
   T,
   Tap,
 } from "../src/ui/primitives";
-import { space, useTheme, useType } from "../src/ui/theme";
+import { space, useTheme, useType, useTextScale } from "../src/ui/theme";
 import { TextInput } from "../src/ui/Text";
 
 type Row =
-  | { key: string; kind: "header"; title: string; subtitle?: string; count?: number; onAdd?: () => void; addLabel?: string; onToggle?: () => void; open?: boolean }
-  | { key: string; kind: "note"; note: NoteSummary; first: boolean; context?: string; snippet?: string }
+  | { key: string; kind: "header"; title: string; dot?: string | null; subtitle?: string; count?: number; onAdd?: () => void; addLabel?: string; onToggle?: () => void; open?: boolean }
+  | { key: string; kind: "cards"; notes: { note: NoteSummary; place: string; snippet?: string }[] }
+  | { key: string; kind: "note"; note: NoteSummary; context?: string; snippet?: string }
   | { key: string; kind: "disclosure"; label: string; open: boolean; onToggle: () => void }
   | { key: string; kind: "footnote"; text: string }
   | { key: string; kind: "empty"; ids: string[] }
@@ -112,12 +114,10 @@ function swipeFor(note: NoteSummary): { leading: SwipeAction[]; trailing: SwipeA
 
 function NoteRow({
   note,
-  first,
   context,
   snippet,
 }: {
   note: NoteSummary;
-  first: boolean;
   context?: string;
   snippet?: string;
 }) {
@@ -146,10 +146,8 @@ function NoteRow({
       }
       onLongPress={onLongPress}
       style={{
-        paddingVertical: 14,
-        borderTopWidth: first ? 0 : 0.5,
-        borderColor: colors.line,
-        gap: 4,
+        paddingVertical: 10,
+        gap: 2,
         opacity: deleted ? 0.8 : 1,
       }}
     >
@@ -212,10 +210,9 @@ function NoteRow({
 
 /** Untitled notes with nothing in them fold into one line with a way to clear them. */
 function EmptyNotes({ ids }: { ids: string[] }) {
-  const { colors } = useTheme();
   const label = count(ids.length, "empty note");
   return (
-    <View style={[styles.spread, { minHeight: 44, borderTopWidth: 0.5, borderColor: colors.line }]}>
+    <View style={[styles.spread, { minHeight: 44 }]}>
       <T variant="caption" tone="secondary" style={{ flex: 1 }}>
         {label}
       </T>
@@ -229,58 +226,6 @@ function EmptyNotes({ ids }: { ids: string[] }) {
           Delete
         </T>
       </Tap>
-    </View>
-  );
-}
-
-function Header({ row }: { row: Extract<Row, { kind: "header" }> }) {
-  const { colors } = useTheme();
-  const body = (
-    <View style={{ flex: 1, gap: 2 }}>
-      <View style={[styles.line, { gap: 8 }]}>
-        <T variant="sectionHeader" accessibilityRole="header">
-          {row.title}
-        </T>
-        {row.count ? (
-          <T variant="count" tone="muted">
-            {row.count}
-          </T>
-        ) : null}
-        {row.onToggle ? (
-          <Icon
-            name={row.open ? "chevron.down" : "chevron.right"}
-            size={11}
-            color={colors.muted}
-          />
-        ) : null}
-      </View>
-      {row.subtitle ? (
-        <T variant="caption" tone="muted" numberOfLines={1}>
-          {row.subtitle}
-        </T>
-      ) : null}
-    </View>
-  );
-  return (
-    // Top-aligned with 12 pt above the heading, so the 44 pt "+" centres on the
-    // heading's line, not on the heading and its subtitle together.
-    <View style={[styles.spread, { alignItems: "flex-start", marginTop: 24, marginBottom: 4, gap: 4 }]}>
-      {row.onToggle ? (
-        <Tap
-          label={`${row.title}, ${row.open ? "expanded" : "collapsed"}`}
-          expanded={row.open}
-          static
-          onPress={row.onToggle}
-          style={{ flex: 1, paddingVertical: 12 }}
-        >
-          {body}
-        </Tap>
-      ) : (
-        <View style={{ flex: 1, paddingVertical: 12 }}>{body}</View>
-      )}
-      {row.onAdd ? (
-        <IconButton name="plus" label={row.addLabel ?? "New note"} onPress={row.onAdd} />
-      ) : null}
     </View>
   );
 }
@@ -312,6 +257,10 @@ export default function Notes() {
   const { colors } = useTheme();
   const type = useType();
   const insets = useSafeAreaInsets();
+  // Two cards a row, one when large text would squeeze a card under ~150 pt.
+  const { width, fontScale } = useWindowDimensions();
+  const { textScale } = useTextScale();
+  const columns = (Math.min(width, 760) - 48 - CARD_GAP) / 2 / (fontScale * textScale) >= 150 ? 2 : 1;
   // Notes read and write through the network: another member answers while this computer is away.
   const connected = useNetworkLive();
   const [query, setQuery] = useState("");
@@ -374,25 +323,28 @@ export default function Notes() {
       items: NoteSummary[],
       context?: (n: NoteSummary) => string | undefined,
     ) =>
-      items.forEach((note, i) =>
+      items.forEach((note) =>
         out.push({
           key: `${prefix}:${note.id}`,
           kind: "note",
           note,
-          first: i === 0,
           context: context?.(note),
           snippet: snippets.get(note.id),
         }),
       );
     const placeOf = (n: NoteSummary) =>
       n.scope === "global"
-        ? `Global · on ${computer}`
+        ? "Global"
         : (lists.projects.find((p) => p.id === n.project_id)?.name ??
-          (n.project_id && isFreeChatProject(n.project_id) ? "Chats" : "Project")) +
-          (n.scope === "thread" ? " · Thread note" : "");
+          (n.project_id && isFreeChatProject(n.project_id) ? "Chats" : "Project"));
     if (groups.pinned.length) {
       out.push({ key: "h:pinned", kind: "header", title: "Pinned", count: groups.pinned.length });
-      list("pin", groups.pinned, placeOf);
+      for (const row of rowsOf(groups.pinned, columns))
+        out.push({
+          key: `c:${row.map((n) => n.id).join(",")}`,
+          kind: "cards",
+          notes: row.map((note) => ({ note, place: placeOf(note), snippet: snippets.get(note.id) })),
+        });
     }
     // Always offer Global (and the scoped project) so there is somewhere obvious to add a note.
     if (!scopeProject && (groups.global.length || !searching)) {
@@ -400,6 +352,8 @@ export default function Notes() {
         key: "h:global",
         kind: "header",
         title: "Global",
+        dot: null,
+        count: groups.global.length,
         subtitle: `On ${computer}`,
         onAdd: connected ? () => newNote() : undefined,
         addLabel: "New global note",
@@ -413,6 +367,8 @@ export default function Notes() {
         key: `h:${group.projectId}`,
         kind: "header",
         title: group.name,
+        dot: group.projectId,
+        count: group.notes.length + group.threadNotes.length,
         onAdd: connected ? () => newNote(group.projectId) : undefined,
         addLabel: `New note in ${group.name}`,
       });
@@ -473,10 +429,14 @@ export default function Notes() {
       }
     }
     return out;
-  }, [notes, hits, query, open, lists.projects, scope, scopeProject, hasNotes, computer, connected, searching, newNote, inSpace]);
+  }, [notes, hits, query, open, lists.projects, scope, scopeProject, hasNotes, computer, connected, searching, newNote, inSpace, columns]);
+  const chips = useMemo(
+    () => noteChips(notes, lists.projects, scope, inSpace, isFreeChatProject),
+    [notes, lists.projects, scope, inSpace],
+  );
 
   const nothing = loaded && !unsupported && !hasNotes;
-  const noMatch = searching && !rows.some((r) => r.kind === "note");
+  const noMatch = searching && !rows.some((r) => r.kind === "note" || r.kind === "cards");
 
   return (
     <PageChrome
@@ -540,9 +500,9 @@ export default function Notes() {
               style={[type.body, { color: colors.ink, flex: 1, minHeight: 48 }]}
             />
           </View>
-          {loaded && !unsupported && (
-            <View style={{ marginBottom: space.sm }}>
-              <ScopeBar inset={false} scope={scope} onChange={setScope} />
+          {loaded && !unsupported && notes.length > 0 && (
+            <View style={{ marginBottom: space.xs }}>
+              <NoteChips chips={chips} scope={scope} onChange={setScope} />
             </View>
           )}
           </View>
@@ -550,12 +510,32 @@ export default function Notes() {
         renderItem={({ item }) => {
           switch (item.kind) {
             case "header":
-              return <Header row={item} />;
+              return (
+                <SectionHeader
+                  title={item.title}
+                  count={item.count}
+                  dot={item.dot}
+                  subtitle={item.subtitle}
+                  onAdd={item.onAdd}
+                  addLabel={item.addLabel}
+                  open={item.open}
+                  onToggle={item.onToggle}
+                />
+              );
+            case "cards":
+              return (
+                <View style={{ flexDirection: "row", gap: CARD_GAP, marginBottom: CARD_GAP }}>
+                  {item.notes.map(({ note, place, snippet }) => (
+                    <NoteCard key={note.id} note={note} place={place} snippet={snippet} />
+                  ))}
+                  {/* A short last row keeps its card at one column's width. */}
+                  {item.notes.length < columns ? <View style={{ flex: columns - item.notes.length }} /> : null}
+                </View>
+              );
             case "note":
               return (
                 <NoteRow
                   note={item.note}
-                  first={item.first}
                   context={item.context}
                   snippet={item.snippet}
                 />
@@ -567,7 +547,7 @@ export default function Notes() {
                   expanded={item.open}
                   static
                   onPress={item.onToggle}
-                  style={[styles.line, { gap: 8, borderTopWidth: 0.5, borderColor: colors.line }]}
+                  style={[styles.line, { gap: 8, minHeight: 44 }]}
                 >
                   <Icon
                     name={item.open ? "chevron.down" : "chevron.right"}

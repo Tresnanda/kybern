@@ -104,6 +104,50 @@ export function scopeNotes(
   return notes.filter((n) => n.scope !== "global" && n.project_id === scope);
 }
 
+export interface NoteChip {
+  /** The project filter this chip sets: "all", "global" or a project id. */
+  scope: string;
+  label: string;
+}
+
+/**
+ * The filter chips above the list: All, then Global and each project that has
+ * live notes in the space (projects by name), so a chip never opens on
+ * nothing. The active filter keeps its chip even when it is empty (a project
+ * page's link, or the last note moved away). Chats are not a project here.
+ */
+export function noteChips(
+  notes: NoteSummary[],
+  projects: Pick<Project, "id" | "name">[],
+  scope: string,
+  inSpace: (projectId: string | null | undefined) => boolean,
+  isFreeChat: (projectId: string) => boolean,
+): NoteChip[] {
+  let global = scope === "global";
+  const ids = new Set<string>();
+  for (const note of notes) {
+    if (note.deleted_at || !inSpace(note.project_id)) continue;
+    if (note.scope === "global") global = true;
+    else if (note.project_id && !isFreeChat(note.project_id)) ids.add(note.project_id);
+  }
+  if (scope !== "all" && scope !== "global") ids.add(scope);
+  const named = [...ids]
+    .map((id) => ({ scope: id, label: projects.find((p) => p.id === id)?.name ?? "Project" }))
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
+  return [
+    { scope: "all", label: "All" },
+    ...(global ? [{ scope: "global", label: "Global" }] : []),
+    ...named,
+  ];
+}
+
+/** Items in rows of `size`, the last row short: the pinned cards' grid. */
+export function rowsOf<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += Math.max(1, size)) out.push(items.slice(i, i + Math.max(1, size)));
+  return out;
+}
+
 export interface ProjectNotes {
   projectId: string;
   name: string;
