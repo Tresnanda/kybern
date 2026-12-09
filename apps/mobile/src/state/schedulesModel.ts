@@ -238,4 +238,34 @@ export function runsOnChoices(machines: readonly MachineFacts[]): { machine: Sch
   ];
 }
 
+// ---- an agent's schedule proposal ----
+//
+// The card and the editor it opens speak for the machine whose agent asked: the proposal's project is that machine's own id and
+// "home" is that machine. The phone has no "this computer", so the editor starts from the machine named and the project as listed,
+// and the answer goes back in the terms of the machine that asked (`scheduleTools.ts` builds the answer itself).
+
+/** A computer's name as the card words it on a phone: the daemon calls its own machine "this computer", and a phone is none. */
+export const proposalComputerLabel = (label: string): string => label.replace(/\s*\(this computer\)$/, "");
+
+/** The proposal's draft (or the part a link carries) as the editor starts from it: its project as listed, and "this computer" as the machine that asked. */
+export function proposalLink<T extends { project_id?: ProjectId; machine?: ScheduleMachine }>(link: T, keeper: MachineFacts, projects: readonly ProjectCopies[]): T {
+  return {
+    ...link,
+    ...(link.project_id ? { project_id: listedProject(link.project_id, keeper.machineId, [...projects]) } : {}),
+    ...(link.machine?.kind === "home" ? { machine: { kind: "fixed", machine_id: keeper.machineId, name: keeper.name } as ScheduleMachine } : {}),
+  };
+}
+
+/**
+ * The editor's draft as the answer to the card. The machine that asked keeps the project under its own id, and it reads its own
+ * name as "home". A project the phone doesn't know stays as the proposal had it.
+ */
+export function proposalAnswerDraft(input: { draft: ScheduleDraft; proposedProject?: ProjectId; keeper: MachineFacts; projects: readonly ProjectCopies[]; m: Machines }): Plan<{ draft: ScheduleDraft }> {
+  const { draft, proposedProject, keeper, projects, m } = input;
+  const project = projectOn(draft.project_id, keeper.machineId, m, [...projects]) ?? (draft.project_id === proposedProject ? proposedProject : null);
+  if (!project) return { ok: false, reason: noProject(keeper.name) };
+  const own = draft.machine.kind === "fixed" && draft.machine.machine_id === keeper.machineId;
+  return { ok: true, draft: { ...draft, project_id: project, machine: own ? { kind: "home" } : draft.machine } };
+}
+
 export { listKey };
