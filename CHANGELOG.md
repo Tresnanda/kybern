@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.30.1
+
+<!-- kybern-release-title: Schedules on Windows, and the right timing after an edit -->
+<!-- kybern-release-summary: The Windows app gets agent schedules, an approved schedule shows the timing you chose, and "Ask for approval" has a padlock instead of a hand. -->
+
+- **Agent schedules reach Windows.** The 0.30.0 Windows installer didn't build because Microsoft replaced its WebView2 installer. This release brings 0.30.0's schedules to Windows.
+- **An approved schedule shows the timing you chose.** If you change a proposal's timing before approving, the line left in the thread shows the new timing, and a cron timing reads in words ("every weekday at 8:30 AM").
+- **"Ask for approval" has a padlock.** The permission picker no longer uses a hand icon.
+- **The right computer is "this computer".** In a proposal for a thread on another computer, the computer menu marks the one you're using, not the thread's.
+
 ## 0.30.0
 
 <!-- kybern-release-title: Agents can set up schedules for you -->
