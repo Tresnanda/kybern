@@ -73,13 +73,15 @@ import { FloatingHeader, HEADER_ROW } from "./FloatingHeader";
 import { GlassCircleButton } from "./GlassCircleButton";
 import { DonePill } from "./GlassPill";
 import { GLASS_HIDDEN } from "./mode";
-import { SHEET_EDGE } from "./ProgressiveEdge";
+import { ProgressiveEdge, SHEET_EDGE } from "./ProgressiveEdge";
 import { useSheetFit } from "../AndroidNavigation";
 
 /** Space between the chrome and the first content (the large title or the page). */
 const GAP = { large: 4, inline: 16 } as const;
 /** Large title's breathing room before the content. */
 const TITLE_BOTTOM = 16;
+/** How far the bottom bar's edge reaches above it, clear at its top. */
+const EDGE_FADE = 24;
 
 export type PageAction =
   | { icon: IconName; label: string; onPress: () => void; disabled?: boolean; selected?: boolean }
@@ -95,6 +97,8 @@ type Chrome = {
   large: boolean;
   title: string;
   titleHeight: SharedValue<number>;
+  /** The bottom bar's measured height (safe area included), 0 without one. */
+  bottom: number;
 };
 const ChromeContext = createContext<Chrome | null>(null);
 
@@ -222,6 +226,8 @@ export function PageChrome({
   center,
   accessory,
   titleAfter,
+  bottom,
+  solidHeader,
   children,
 }: PropsWithChildren<{
   title: string;
@@ -239,6 +245,13 @@ export function PageChrome({
    * project): the small title fades in once this many points have scrolled.
    */
   titleAfter?: number;
+  /**
+   * A bar pinned to the bottom (an editor's full-width Save): the page dissolves into it through a ProgressiveEdge and
+   * the content pads to clear it.
+   */
+  bottom?: ReactNode;
+  /** Keep scrolled content from showing through the header row (a form whose fields pass under the title). */
+  solidHeader?: boolean;
 }>) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -246,10 +259,12 @@ export function PageChrome({
   const scrollY = useSharedValue(0);
   const titleHeight = useSharedValue(0);
   const [top, setTop] = useState(insets.top + HEADER_ROW);
+  const [barHeight, setBarHeight] = useState(0);
+  const bar = bottom ? barHeight : 0;
   const large = variant === "large";
   const chrome = useMemo<Chrome>(
-    () => ({ scrollY, top, large, title, titleHeight }),
-    [scrollY, top, large, title, titleHeight],
+    () => ({ scrollY, top, large, title, titleHeight, bottom: bar }),
+    [scrollY, top, large, title, titleHeight, bar],
   );
   const leading = left !== undefined ? left : navigation.canGoBack() ? <BackCircle /> : null;
   return (
@@ -261,12 +276,25 @@ export function PageChrome({
         <FloatingHeader
           scrollY={scrollY}
           onHeight={setTop}
+          solidRow={solidHeader}
           left={leading}
           center={center ?? <SmallTitle chrome={chrome} after={titleAfter} />}
           right={<PageActions actions={actions} />}
         >
           {accessory}
         </FloatingHeader>
+        {bottom ? (
+          <>
+            <ProgressiveEdge edge="bottom" height={bar + EDGE_FADE} solid={Math.max(0, bar - 12)} blur={false} />
+            <View
+              pointerEvents="box-none"
+              onLayout={(event) => setBarHeight(Math.round(event.nativeEvent.layout.height))}
+              style={{ position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: 24, paddingTop: 12, paddingBottom: insets.bottom + 12 }}
+            >
+              <View style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center" }}>{bottom}</View>
+            </View>
+          </>
+        ) : null}
       </View>
     </ChromeContext.Provider>
   );
@@ -285,7 +313,7 @@ function useChrome() {
  */
 export function useChromeScroll() {
   const chrome = useChrome();
-  const { scrollY, top, large } = chrome;
+  const { scrollY, top, large, bottom } = chrome;
   const onScroll = useAnimatedScrollHandler({
     onScroll: (event) => {
       scrollY.set(event.contentOffset.y);
@@ -296,12 +324,13 @@ export function useChromeScroll() {
     top,
     contentTop: top + (large ? GAP.large : GAP.inline),
     refreshOffset: top,
+    bottom,
     scrollProps: {
       onScroll,
       scrollEventThrottle: 16,
       contentInsetAdjustmentBehavior: "never" as const,
       automaticallyAdjustContentInsets: false,
-      scrollIndicatorInsets: { top },
+      scrollIndicatorInsets: { top, bottom },
     },
   };
 }
@@ -359,7 +388,7 @@ export function ChromePage({
   const content: ViewStyle = {
     padding: 24,
     paddingTop: chrome.contentTop,
-    paddingBottom: insets.bottom + 28,
+    paddingBottom: chrome.bottom ? chrome.bottom + 16 : insets.bottom + 28,
     width: "100%",
     maxWidth: CONTENT_MAX_WIDTH,
     alignSelf: "center",

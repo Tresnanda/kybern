@@ -50,7 +50,15 @@ test("a machine that is away keeps its last list, marked unavailable", () => {
   const [group] = groupSchedules(listed, machines, { projects });
   assert.equal(group.offline, true);
   assert.equal(group.schedules[0].unavailable, true);
-  assert.equal(scheduleRow(group.schedules[0], { machineName: group.name, now }).subtitle, "old box is offline");
+  assert.equal(scheduleRow(group.schedules[0], { machineName: group.name, projectName: "kybern", now }).subtitle, `${scheduleRow(group.schedules[0], { machineName: group.name, now }).subtitle} · kybern`);
+  assert.equal(scheduleRow(group.schedules[0], { machineName: group.name, now }).unavailable, true);
+});
+
+test("a machine that still says online but whose list didn't load is away", () => {
+  const listed = mergeLists({ fedora: { schedules: [schedule("cached", { project_id: "p-fed" })], offline: true } });
+  const [group] = groupSchedules(listed, machines, { projects });
+  assert.equal(group.name, "fedora");
+  assert.equal(group.offline, true);
 });
 
 test("a project filter finds the schedule whichever machine's checkout it uses", () => {
@@ -67,21 +75,22 @@ test("a row says the timing and the next run, or that it is paused, and names a 
   const next = new Date(2026, 11, 10, 9, 0).toISOString();
   const kept = { ...schedule("ci", { next_run_at: next }), holder: "mac" };
   const row = scheduleRow(kept, { machineName: "MacBook", projectName: "kybern", now });
-  assert.match(row.subtitle, /^Weekdays at .+ · Next Tomorrow .+\nkybern$/);
+  assert.match(row.subtitle, /^Weekdays at .+ · kybern\nNext tomorrow .+$/);
   assert.equal(row.failure, undefined);
   const paused = scheduleRow({ ...kept, enabled: false }, { machineName: "MacBook", now });
-  assert.match(paused.subtitle, /^Weekdays at .+ · Paused$/);
+  assert.match(paused.subtitle, /^Weekdays at .+\nPaused$/);
+  assert.equal(paused.paused, true);
   const failed = scheduleRow({ ...kept, last_run: { id: "r", schedule_id: "ci", occurrences: 1, trigger: "scheduled", started_at: next, machine_name: "MacBook", outcome: "failed", reason: "fedora is offline" } }, { machineName: "MacBook", now });
-  assert.equal(failed.failure, "Last run didn’t start: fedora is offline");
+  assert.equal(failed.failure, "Last run didn’t start · fedora is offline");
   const ranFailed = scheduleRow({ ...kept, last_run: { ...failed, id: "r", schedule_id: "ci", occurrences: 1, trigger: "scheduled", started_at: next, machine_name: "MacBook", outcome: "failed", thread_id: "t1" } }, { machineName: "MacBook", now });
   assert.equal(ranFailed.failure, "Last run failed");
 });
 
 test("a row names a machine other than the one that keeps it, and a one-time schedule that has run is done", () => {
   const elsewhere = { ...schedule("x", { machine: { kind: "fixed", machine_id: "fedora", name: "fedora" } }), holder: "mac" };
-  assert.match(scheduleRow(elsewhere, { machineName: "MacBook", projectName: "kybern", machineNameOf: () => "fedora", now }).subtitle, /\nkybern · on fedora$/);
+  assert.match(scheduleRow(elsewhere, { machineName: "MacBook", projectName: "kybern", machineNameOf: () => "fedora", now }).subtitle, /^Weekdays at .+ · kybern · on fedora$/);
   const any = { ...schedule("y", { machine: { kind: "any" } }), holder: "mac" };
-  assert.match(scheduleRow(any, { machineName: "MacBook", now }).subtitle, /\non any computer$/);
+  assert.match(scheduleRow(any, { machineName: "MacBook", now }).subtitle, / · on any computer$/);
   const once = { ...schedule("z", { timing: { kind: "once", at: "2026-12-01T09:00:00Z" } }), holder: "mac" };
   assert.match(scheduleRow(once, { machineName: "MacBook", now }).subtitle, /Done$/);
 });

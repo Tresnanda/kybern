@@ -572,15 +572,27 @@ return `{ phase, word, tone, active }`. Words are sentence case (“Running”,
 `status={…}`): queued dashed ring, idle ring, working half pie, waiting
 three-quarter pie, done check, failed “!”, stopped cross.
 
-### Schedules (`app/schedules.tsx`, `schedule.tsx`, `ScheduleParts.tsx`, `Wheel.tsx`)
+### Schedules (`app/schedules.tsx`, `schedule.tsx`, `ScheduleParts.tsx`, `ScheduleProposal.tsx`, `Wheel.tsx`)
 
-Settings → Schedules is an inset list grouped by computer. `ListRow` takes `warning`
-for the failed-last-run line (danger text under the subtitle). The editor is a
-`ChromePage` of `InsetGroup`s; agent and time are `FitSheet` routes that share the
-draft through `state/scheduleEdit.ts`. `Wheel` is a snapping picker column (44 pt
-rows, five visible, an adjustable accessibility value) used in pairs or triples for
-date and time, with no native date picker. Day pills are 40 pt. Menus and the
-delete confirmation use the shared opaque menu and `confirm`.
+Settings → Schedules is a flat list grouped by computer: a `SectionHeader` with the
+count and, for an away machine, a muted `tag` ("Offline") plus a footer saying changes
+wait. Each row is the name (`quiet` when paused) over two subtitle lines (how often ·
+project, then the next run or "Paused"), `warning` for the failed-last-run line, and a
+trailing `Toggle`; its actions are a long-press menu. The editor is a `ChromePage` with
+a solid header and a pinned bottom bar (`PageChrome bottom`, shown only while the draft
+has changes): Name and prompt `Field`s, When (`Segmented` Days / Hours / Once, 32 pt day
+circles or a `Stepper`, the next runs as a footer), Runs with, a collapsible More
+options and Past runs. Agent and time are `FitSheet` routes that share the draft through
+`state/scheduleEdit.ts`. `Wheel` is a snapping picker column (44 pt rows, five visible,
+an adjustable accessibility value) used in pairs or triples for date and time, with no
+native date picker. An agent's proposal is a `RequestCardShell` card: clock tile, name
+over timing, the prompt in a `raised` quote, `Chip`s for computer, model and More, then
+Decline · Edit · Approve. Menus and the delete confirmation use the shared opaque menu
+and `confirm`.
+
+`Chip` (`src/ui/Chip.tsx`) is a 28 pt capsule fact (`raised`, or `outlined` for a
+toggle); `Stepper` (`src/ui/Stepper.tsx`) is two 32 pt raised circles with a selection
+haptic and an adjustable accessibility value.
 
 ### Filters (`Segmented.tsx`)
 

@@ -1,72 +1,45 @@
-// The pieces of a schedule's page (`app/schedule.tsx`): the card that says what happens next, the day pills, the next runs and
-// the past runs. Words come from the shared `scheduleFormat.ts`, so the phone says what the desktop says.
+// The pieces of the schedule screens (`app/schedules.tsx`, `app/schedule.tsx`): a row's on/paused toggle, the day chips, the
+// next runs under the timing and the past runs. Words come from the shared `scheduleFormat.ts`, so the phone says what the
+// desktop says.
 import { useEffect, useState } from "react";
 import { View } from "react-native";
-import { countdown, daysCaption, fullWhen, outcomeLabel, whenLabel, DAY_NAMES } from "../../../../packages/kybern-client/src/scheduleFormat.ts";
+import { DAY_NAMES, fullWhen, nextRunsLine, outcomeLabel, whenLabel } from "../../../../packages/kybern-client/src/scheduleFormat.ts";
 import type { ScheduleRun } from "../../../../packages/kybern-client/src/types";
-import { loadRuns, openScheduleThread, type ListedSchedule } from "../state/schedules";
+import { loadRuns, openScheduleThread, setScheduleEnabled, type ListedSchedule } from "../state/schedules";
 import { runThread } from "../state/schedulesModel";
 import { problemFor } from "../state/runtime";
 import { ErrorBanner } from "../ui/Problem";
-import { InsetGroup, ListRow, SectionHeader } from "../ui/List";
+import { InsetGroup, ListRow, SectionFooter, SectionHeader } from "../ui/List";
 import { haptics } from "../ui/haptics";
-import { Empty, Icon, T, Tap, type IconName } from "../ui/primitives";
-import { radius, space, useTheme } from "../ui/theme";
+import { Toggle } from "../ui/Toggle";
+import { Icon, T, Tap, type IconName } from "../ui/primitives";
+import { radius, useTheme } from "../ui/theme";
 
-/** The current time, moved on twice a minute, for countdowns. */
-function useMinute(): Date {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const handle = setInterval(() => setNow(new Date()), 30_000);
-    return () => clearInterval(handle);
-  }, []);
-  return now;
-}
-
-export type SummaryTone = "on" | "paused" | "failed" | "offline";
-
-/** What happens next: the next run with a countdown, then how often, where and what a sleeping computer means. */
-export function ScheduleSummary({ headline, detail, next, tone }: { headline: string; detail: string; next: string | null; tone: SummaryTone }) {
-  const { colors } = useTheme();
-  const now = useMinute();
-  const until = next ? countdown(next, now) : null;
-  const icon: IconName = tone === "paused" ? "pause.circle" : tone === "failed" ? "exclamationmark.circle" : tone === "offline" ? "wifi.slash" : "clock";
-  const tint = tone === "failed" ? colors.negative : tone === "on" ? colors.accent : colors.secondary;
+/** A row's on/paused switch. It flips at once and settles on what the machine answers (a failure flips it back with a toast). */
+export function ScheduleToggle({ schedule, name }: { schedule: ListedSchedule; name: string }) {
+  const [pending, setPending] = useState<boolean | null>(null);
+  const value = pending ?? schedule.enabled;
   return (
-    <View
-      accessible
-      accessibilityLabel={[headline, until, detail].filter(Boolean).join(". ")}
-      style={{ flexDirection: "row", alignItems: "flex-start", gap: space.md, padding: space.lg, borderRadius: radius.lg, backgroundColor: colors.card }}
-    >
-      <View style={{ paddingTop: 1 }}>
-        <Icon name={icon} size={22} color={tint} />
-      </View>
-      <View style={{ flex: 1, gap: space.xs }}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: space.sm }}>
-          <T variant="rowTitle">{headline}</T>
-          {until ? (
-            <T variant="label" tone="accent">
-              {until}
-            </T>
-          ) : null}
-        </View>
-        <T variant="footnote" tone="secondary">
-          {detail}
-        </T>
-      </View>
-    </View>
+    <Toggle
+      accessibilityLabel={`Run ${name}`}
+      value={value}
+      onValueChange={(on) => {
+        haptics.select();
+        setPending(on);
+        void setScheduleEnabled(schedule, on).finally(() => setPending(null));
+      }}
+    />
   );
 }
 
 const LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
-const PILL = 40;
+const CHIP = 32;
 
-/** The seven days as round pills: tap to add or drop one. Under them, what the chosen days amount to ("Every weekday"). */
-export function DayPills({ days, onChange }: { days: readonly number[]; onChange: (days: number[]) => void }) {
+/** The seven days as 32 pt circles, the chosen ones filled: tap to add or drop one. With none chosen, it says to pick one. */
+export function DayChips({ days, onChange, disabled }: { days: readonly number[]; onChange: (days: number[]) => void; disabled?: boolean }) {
   const { colors } = useTheme();
-  const caption = daysCaption(days);
   return (
-    <View style={{ gap: space.sm }}>
+    <View style={{ gap: 8 }}>
       <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
         {LETTERS.map((letter, day) => {
           const on = days.includes(day);
@@ -75,47 +48,46 @@ export function DayPills({ days, onChange }: { days: readonly number[]; onChange
               key={day}
               label={DAY_NAMES[day]!}
               selected={on}
-              hitSlop={2}
+              disabled={disabled}
+              hitSlop={6}
               onPress={() => {
                 haptics.select();
                 onChange(on ? days.filter((d) => d !== day) : [...days, day].sort());
               }}
-              style={{ width: PILL, height: PILL, minWidth: 0, minHeight: PILL, borderRadius: radius.full, alignItems: "center", justifyContent: "center", backgroundColor: on ? colors.accent : colors.raised }}
+              style={{ width: CHIP, height: CHIP, minWidth: 0, minHeight: CHIP, borderRadius: radius.full, alignItems: "center", justifyContent: "center", backgroundColor: on ? colors.prominent : colors.raised }}
             >
-              <T variant="label" tone={on ? "onAccent" : "secondary"}>
+              <T variant="caption" tone={on ? "onProminent" : "secondary"} style={{ fontWeight: "600" }}>
                 {letter}
               </T>
             </Tap>
           );
         })}
       </View>
-      <T variant="footnote" tone={days.length ? "secondary" : "warning"}>
-        {caption}
-      </T>
+      {days.length ? null : (
+        <T variant="footnote" tone="warning">
+          Pick at least one day
+        </T>
+      )}
     </View>
   );
 }
 
-/** The next runs under the timing, or why the timing isn't valid. */
+/** Under the timing: the next runs in one line, or why the timing isn't valid. */
 export function NextRuns({ times, error }: { times: string[] | null; error?: string | null }) {
   if (error)
     return (
-      <T variant="footnote" tone="negative">
+      <T variant="footnote" tone="negative" style={{ paddingTop: 8 }}>
         {error}
       </T>
     );
   if (!times) return null;
   if (!times.length)
     return (
-      <T variant="footnote" tone="negative">
+      <T variant="footnote" tone="negative" style={{ paddingTop: 8 }}>
         That time has passed. Pick one in the future.
       </T>
     );
-  return (
-    <T variant="footnote" tone="secondary" accessibilityLabel={`Next runs: ${times.slice(0, 3).map(fullWhen).join(", ")}`}>
-      Next: {times.slice(0, 3).map((iso) => whenLabel(iso)).join(" · ")}
-    </T>
-  );
+  return <SectionFooter>{nextRunsLine(times)}</SectionFooter>;
 }
 
 const RUN_ICON: Record<ScheduleRun["outcome"], IconName> = {
@@ -125,7 +97,7 @@ const RUN_ICON: Record<ScheduleRun["outcome"], IconName> = {
   starting: "clock",
 };
 
-/** The schedule's past runs: when, how it started (scheduled, late, run now), how it went, and its thread. */
+/** The schedule's past runs: when, how it went (and why, when it failed), and its thread. */
 export function PastRuns({ schedule }: { schedule: ListedSchedule }) {
   const { colors } = useTheme();
   const [runs, setRuns] = useState<ScheduleRun[] | null>(null);
@@ -150,24 +122,24 @@ export function PastRuns({ schedule }: { schedule: ListedSchedule }) {
   }, [schedule.holder, schedule.id, schedule.last_run?.id, schedule.last_run?.outcome]);
   return (
     <View>
-      <SectionHeader title="Past runs" count={runs?.length || undefined} />
+      <SectionHeader title="Past runs" />
       {error ? <ErrorBanner error={error} /> : null}
-      {runs && !runs.length ? <Empty variant="inline" title="No runs yet." /> : null}
+      {runs && !runs.length ? <SectionFooter>No runs yet.</SectionFooter> : null}
       {runs?.length ? (
         <InsetGroup>
           {runs.map((run) => {
             const thread = runThread(run, schedule.holder);
-            const tint = run.outcome === "started" ? colors.positive : run.outcome === "failed" ? colors.negative : colors.secondary;
+            const tint = run.outcome === "started" ? colors.positive : run.outcome === "failed" ? colors.negative : colors.muted;
+            const outcome = outcomeLabel(run);
             return (
               <ListRow
                 key={run.id}
-                title={outcomeLabel(run)}
-                subtitle={[fullWhen(run.started_at), run.outcome === "failed" ? run.machine_name : (run.reason ?? run.machine_name)].filter(Boolean).join(" · ")}
-                subtitleLines={3}
+                title={whenLabel(run.started_at)}
+                subtitle={outcome}
                 warning={run.outcome === "failed" && run.reason ? run.reason : undefined}
                 leading={<Icon name={RUN_ICON[run.outcome]} size={20} color={tint} />}
                 chevron={!!thread}
-                label={`${outcomeLabel(run)}, ${fullWhen(run.started_at)}${thread ? ". Opens the thread" : ""}`}
+                label={`${outcome}, ${fullWhen(run.started_at)}${thread ? ". Opens the thread" : ""}`}
                 onPress={thread ? () => openScheduleThread(thread.threadId, thread.machineId) : undefined}
               />
             );

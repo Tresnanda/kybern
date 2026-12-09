@@ -104,8 +104,11 @@ export function SectionHeader({
   onToggle,
   inset = false,
   first = false,
+  tag,
 }: {
   title: string;
+  /** A muted word on the trailing edge that describes the whole group ("Offline"). */
+  tag?: string;
   /** A 15–16 pt glyph before the label (a shelf's icon, a task status). */
   leading?: ReactNode;
   count?: number;
@@ -163,6 +166,11 @@ export function SectionHeader({
       ) : (
         label
       )}
+      {tag && !action ? (
+        <T variant="caption" tone="muted" numberOfLines={1}>
+          {tag}
+        </T>
+      ) : null}
       {action ? (
         <Tap
           label={action.label ?? action.title}
@@ -424,6 +432,8 @@ export type ListRowProps = {
   disabled?: boolean;
   /** Greyed but still pressable: a machine that is offline and shown from its cache. */
   dimmed?: boolean;
+  /** The title in `secondary`: an item that is switched off (a paused schedule). */
+  quiet?: boolean;
   onPress?: () => void;
   /** Accessible name when the title alone says too little. */
   label?: string;
@@ -456,6 +466,7 @@ export function ListRow(props: ListRowProps) {
     destructive,
     disabled,
     dimmed,
+    quiet,
     onPress,
     label,
     menu,
@@ -517,7 +528,7 @@ export function ListRow(props: ListRowProps) {
       <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.sm }}>
         <T
           variant="label"
-          tone={destructive ? "negative" : "ink"}
+          tone={destructive ? "negative" : quiet ? "secondary" : "ink"}
           numberOfLines={titleLines}
           style={[{ flex: 1 }, mono ? MONO_TITLE : null]}
         >

@@ -13,7 +13,8 @@ import { hookWarningDetails, hookWarningHelp } from "../../../../packages/kybern
 import { Details } from "../ui/Problem";
 import { coordinatorCardLine } from "../../../../packages/kybern-client/src/coordinatorCards";
 import { secretRequestInput } from "../../../../packages/kybern-client/src/secretRequest";
-import { scheduleProposalInput, scheduleProposalLine, scheduleProposalOutcome } from "../../../../packages/kybern-client/src/scheduleTools.ts";
+import { scheduleProposalInput, scheduleProposalRecord, scheduleProposalSaved } from "../../../../packages/kybern-client/src/scheduleTools.ts";
+import { plainTiming, timingPhrase } from "../../../../packages/kybern-client/src/scheduleFormat.ts";
 import { agentResultItems, threadMessagePart } from "../../../../packages/kybern-client/src/delegations";
 import {
   chosenAnswers,
@@ -31,7 +32,7 @@ import type { LoginRecipe } from "../../../../packages/kybern-client/src/loginRe
 import { sendFollowUp } from "../state/followUp";
 import { createNote } from "../state/notes";
 import { type ApprovalDecision, type ApprovalRequest } from "../state/protocol";
-import { errorText, getState, problemFor, rpc, threadSupports } from "../state/runtime";
+import { errorText, getState, problemFor, rpc, threadStatus, threadSupports } from "../state/runtime";
 import { agentImageSource } from "../state/machineRequests";
 import { type Block } from "../state/transcript";
 import type { ThreadRow, TreeRow } from "./workTreeModel";
@@ -164,8 +165,7 @@ function SystemRowMessage({ block, threadId }: { block: Extract<Block, { kind: "
   );
 }
 
-const threadLive = (threadId: string) =>
-  ["running", "awaiting-approval"].includes(getState().threads.find((thread) => thread.id === threadId)?.status ?? "");
+const threadLive = (threadId: string) => ["running", "awaiting-approval"].includes(threadStatus(threadId) ?? "");
 
 /** One virtual row of the conversation. Each block keeps its own September margins. */
 export const TranscriptRow = memo(function TranscriptRow({
@@ -301,14 +301,12 @@ function SettledApproval({
   if (secret) return <SecretRequestLine input={secret} decision={decision} />;
   const schedule = scheduleProposalInput(approval);
   if (schedule) {
-    const outcome = scheduleProposalOutcome(decision);
-    return (
-      <SettledLine
-        icon={outcome === "approved" ? "checkmark.circle" : outcome === "declined" || outcome === "ended" ? "xmark.circle" : "clock"}
-        tone={outcome === "approved" ? "positive" : "secondary"}
-        text={scheduleProposalLine(schedule, decision, live)}
-      />
-    );
+    // Drawn once the card was answered or its turn ended, so never the waiting card: `live` is false for the words.
+    const record = scheduleProposalRecord(schedule, decision, false)!;
+    // The daemon's words describe the proposal as made; the timing that was saved (edited, or a plain cron line) reads
+    // from the timing itself.
+    const saved = scheduleProposalSaved(schedule, decision);
+    return <RequestRecordLine record={record.tone === "done" ? { ...record, detail: timingPhrase(plainTiming((saved ?? schedule.draft).timing)) } : record} />;
   }
   const card = decision ? coordinatorCardLine(approval, decision) : null;
   if (card) return <CoordinatorCardLine parts={card} decision={decision} />;

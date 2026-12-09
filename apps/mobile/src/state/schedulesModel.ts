@@ -17,7 +17,7 @@ import {
 } from "../../../../packages/kybern-client/src/scheduleHomes.ts";
 import { sanitizeDraft, scheduleTitle } from "../../../../packages/kybern-client/src/scheduleDraft.ts";
 import { sameScheduleMachine } from "../../../../packages/kybern-client/src/scheduleTools.ts";
-import { timingShort, whenLabel } from "../../../../packages/kybern-client/src/scheduleFormat.ts";
+import { plainTiming, timingShort, whenLabel } from "../../../../packages/kybern-client/src/scheduleFormat.ts";
 import type { MachineId, ProjectId, ScheduleComputerChoice, ScheduleDraft, ScheduleMachine } from "../../../../packages/kybern-client/src/types.ts";
 
 export type { ListedSchedule, Machines, ProjectCopies };
@@ -62,7 +62,10 @@ export function groupSchedules(
   for (const machine of machines) {
     const own = Object.values(schedules).filter((s) => s.holder === machine.machineId);
     const shown = options.project ? own.filter((s) => listedProject(s.project_id, s.holder, [...options.projects]) === options.project) : own;
-    if (shown.length) groups.push({ machineId: machine.machineId, name: machine.name, offline: !machine.live, schedules: newestFirst(shown) });
+    // A machine whose list the phone couldn't read now is away, even while its status still says online (the paired
+    // computer can't report itself gone).
+    const away = !machine.live || (own.length > 0 && own.every((s) => s.unavailable));
+    if (shown.length) groups.push({ machineId: machine.machineId, name: machine.name, offline: away, schedules: newestFirst(shown) });
   }
   return groups;
 }
@@ -77,12 +80,17 @@ export function projectCopiesOf(projects: readonly { primary: { project: { id: P
 
 export interface ScheduleRow {
   title: string;
-  /** Timing in words and the next run (or "Paused"), then the project and where it runs when that isn't the machine's own. */
+  /**
+   * Two lines: how often and where ("Weekdays at 9:00 AM · kybern", plus "on fedora" when another machine runs it), then the
+   * next run ("Next tomorrow 9:00 AM") or "Paused". A schedule on a machine that is away keeps only the first line.
+   */
   subtitle: string;
-  /** The last run's trouble, in the danger tone. */
+  /** The last run's trouble, in the danger tone: "Last run didn’t start · Claude is signed out". */
   failure?: string;
   /** Kept on a machine that is away. */
   unavailable: boolean;
+  /** Switched off: the row's title goes quiet. */
+  paused: boolean;
 }
 
 /** The first sentence of a run's reason, cut to something a row can show. */
@@ -91,23 +99,25 @@ function short(reason: string, max = 120): string {
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
 }
 
+/** "Today 9:00 AM" → "today 9:00 AM", so it reads inside "Next …"; a weekday or a date keeps its capital. */
+const inSentence = (label: string) => label.replace(/^(Today|Tomorrow)\b/, (word) => word.toLowerCase());
+
 /** What the list says about a schedule. `machineName` is the machine that keeps it, `projectName` its project as listed. */
 export function scheduleRow(schedule: ListedSchedule, ctx: { machineName: string; projectName?: string; machineNameOf?: (id: MachineId) => string | undefined; now?: Date }): ScheduleRow {
   const now = ctx.now ?? new Date();
   const title = scheduleTitle(schedule);
-  if (schedule.unavailable) return { title, subtitle: `${ctx.machineName} is offline`, unavailable: true };
-  const next = !schedule.enabled ? "Paused" : schedule.next_run_at ? `Next ${whenLabel(schedule.next_run_at, now)}` : schedule.timing.kind === "once" ? "Done" : "";
-  const when = [timingShort(schedule.timing), next].filter(Boolean).join(" · ");
   const where =
     schedule.machine.kind === "any"
       ? "any computer"
       : schedule.machine.kind === "fixed" && schedule.machine.machine_id !== schedule.holder
         ? (ctx.machineNameOf?.(schedule.machine.machine_id) ?? schedule.machine.name)
         : "";
-  const place = [ctx.projectName, where && `on ${where}`].filter(Boolean).join(" · ");
+  const how = [timingShort(plainTiming(schedule.timing)), ctx.projectName, where && `on ${where}`].filter(Boolean).join(" · ");
+  if (schedule.unavailable) return { title, subtitle: how, unavailable: true, paused: !schedule.enabled };
+  const next = !schedule.enabled ? "Paused" : schedule.next_run_at ? `Next ${inSentence(whenLabel(schedule.next_run_at, now))}` : schedule.timing.kind === "once" ? "Done" : "";
   const last = schedule.last_run;
-  const failure = last?.outcome === "failed" ? `${last.thread_id ? "Last run failed" : "Last run didn’t start"}${last.reason ? `: ${short(last.reason)}` : ""}` : undefined;
-  return { title, subtitle: place ? `${when}\n${place}` : when, ...(failure ? { failure } : {}), unavailable: false };
+  const failure = last?.outcome === "failed" ? `${last.thread_id ? "Last run failed" : "Last run didn’t start"}${last.reason ? ` · ${short(last.reason)}` : ""}` : undefined;
+  return { title, subtitle: next ? `${how}\n${next}` : how, ...(failure ? { failure } : {}), unavailable: false, paused: !schedule.enabled };
 }
 
 /** The thread to open from a schedule: its kept thread, else the last run's. */

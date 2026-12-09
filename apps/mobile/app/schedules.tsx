@@ -4,7 +4,7 @@ import { View } from "react-native";
 import { SCHEDULE_EXAMPLES, encodeDraftParam, exampleTiming } from "../../../packages/kybern-client/src/scheduleDraft.ts";
 import { timingShort } from "../../../packages/kybern-client/src/scheduleFormat.ts";
 import { listedProject, listKey } from "../../../packages/kybern-client/src/scheduleHomes.ts";
-import { MachineGlyph } from "../src/features/MachineGlyph";
+import { ScheduleToggle } from "../src/features/ScheduleParts";
 import { scheduleMenuItems } from "../src/features/scheduleActions";
 import { ValueCapsule } from "../src/features/Spaces";
 import { isFreeChatProject } from "../src/state/protocol";
@@ -13,7 +13,7 @@ import { refreshSchedules, useSchedulesFeed, useSchedulesState } from "../src/st
 import { groupSchedules, projectCopiesOf, scheduleRow } from "../src/state/schedulesModel";
 import { MenuButton } from "../src/ui/ActionMenu";
 import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
-import { InsetGroup, ListRow, SectionHeader } from "../src/ui/List";
+import { InsetGroup, ListRow, SectionFooter, SectionHeader } from "../src/ui/List";
 import type { MenuItem } from "../src/ui/menuModel";
 import { Empty, Group } from "../src/ui/primitives";
 import { ProjectDot } from "../src/ui/TaskGlyphs";
@@ -41,7 +41,6 @@ export default function SchedulesScreen() {
   const chosen = project && used.some((p) => p.primary.project.id === project) ? project : null;
   const groups = useMemo(() => groupSchedules(schedules, machines, { project: chosen, projects: copies }), [schedules, machines, chosen, copies]);
   const projectName = (holder: string, id: string) => view.projects.find((p) => p.instances.some((i) => i.machineId === holder && i.project.id === id))?.name;
-  const several = machines.length > 1;
 
   const create = (draft?: Parameters<typeof encodeDraftParam>[0]) =>
     router.push({ pathname: "/schedule", params: draft ? { draft: encodeDraftParam(draft) } : {} });
@@ -53,7 +52,7 @@ export default function SchedulesScreen() {
 
   const nothing = loaded && !all.length;
   return (
-    <PageChrome title="Schedules" actions={[{ icon: "plus", label: "New schedule", onPress: () => create() }]}>
+    <PageChrome title="Schedules" variant="large" actions={[{ icon: "plus", label: "New schedule", onPress: () => create() }]}>
       <ChromePage pull={{ refreshing: false, onRefresh: () => void refreshSchedules(), label: "Refreshing schedules" }}>
         {failed ? (
           <Empty
@@ -93,45 +92,43 @@ export default function SchedulesScreen() {
                 </MenuButton>
               </View>
             ) : null}
-            {groups.map((group, index) => {
-              const glyph = view.machines.find((m) => m.machineId === group.machineId)?.glyph;
-              return (
-                <View key={group.machineId}>
-                  {several ? (
-                    <SectionHeader
-                      first={index === 0 && used.length <= 1}
-                      title={group.name}
-                      leading={group.offline ? undefined : glyph ? <MachineGlyph glyph={glyph} size={18} /> : undefined}
-                    />
-                  ) : null}
-                  <InsetGroup>
-                    {group.schedules.map((schedule) => {
-                      const row = scheduleRow(schedule, {
-                        machineName: group.name,
-                        projectName: projectName(schedule.holder, schedule.project_id),
-                        machineNameOf: (id) => machines.find((m) => m.machineId === id)?.name,
-                      });
-                      const items = scheduleMenuItems(schedule);
-                      return (
-                        <ListRow
-                          key={listKey(schedule.holder, schedule.id)}
-                          title={row.title}
-                          subtitle={row.subtitle}
-                          subtitleLines={3}
-                          warning={row.failure}
-                          leading={schedule.unavailable ? "wifi.slash" : schedule.enabled ? "clock" : "pause.circle"}
-                          dimmed={row.unavailable}
-                          onPress={() => router.push({ pathname: "/schedule", params: { key: listKey(schedule.holder, schedule.id) } })}
-                          menu={items.length ? items : undefined}
-                          menuTitle={row.title}
-                          trailing={items.length ? <MenuButton items={items} title={row.title} label={`${row.title}. Actions`} /> : undefined}
-                        />
-                      );
-                    })}
-                  </InsetGroup>
-                </View>
-              );
-            })}
+            {groups.map((group, index) => (
+              <View key={group.machineId}>
+                <SectionHeader
+                  first={index === 0 && used.length <= 1}
+                  title={group.name}
+                  count={group.schedules.length}
+                  tag={group.offline ? "Offline" : undefined}
+                />
+                <InsetGroup>
+                  {group.schedules.map((schedule) => {
+                    const row = scheduleRow(schedule, {
+                      machineName: group.name,
+                      projectName: projectName(schedule.holder, schedule.project_id),
+                      machineNameOf: (id) => machines.find((m) => m.machineId === id)?.name,
+                    });
+                    const items = scheduleMenuItems(schedule);
+                    return (
+                      <ListRow
+                        key={listKey(schedule.holder, schedule.id)}
+                        title={row.title}
+                        quiet={row.paused}
+                        subtitle={row.subtitle}
+                        subtitleLines={3}
+                        warning={row.failure}
+                        dimmed={row.unavailable}
+                        chevron={row.unavailable}
+                        onPress={() => router.push({ pathname: "/schedule", params: { key: listKey(schedule.holder, schedule.id) } })}
+                        menu={items.length ? items : undefined}
+                        menuTitle={row.title}
+                        trailing={row.unavailable ? undefined : <ScheduleToggle schedule={schedule} name={row.title} />}
+                      />
+                    );
+                  })}
+                </InsetGroup>
+                {group.offline ? <SectionFooter>{`Changes wait until ${group.name} is back.`}</SectionFooter> : null}
+              </View>
+            ))}
             {!groups.length && chosen ? <Empty variant="inline" title={`No schedules in ${filterName}.`} action={{ title: "Show all", onPress: () => setProject(null) }} /> : null}
           </>
         )}

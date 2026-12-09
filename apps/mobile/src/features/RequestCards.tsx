@@ -49,6 +49,7 @@ import { ProblemRow } from "../ui/Problem";
 import { Button, ErrorBanner, Icon, T, Tap, styles, type IconName } from "../ui/primitives";
 import { haptics } from "../ui/haptics";
 import { MONO, radius, space, useType, useTheme } from "../ui/theme";
+import { taskColors } from "../ui/TaskGlyphs";
 import { Text, TextInput } from "../ui/Text";
 
 /** The harness's short name in card copy ("Decline and tell Claude …"). */
@@ -89,25 +90,34 @@ export function RequestCardShell({ children, label, live = true }: { children: R
   );
 }
 
-/** The September card title: an accent glyph and a heading, with an optional chip ("gh", "macOS") and meta line. */
+/**
+ * The September card title: an accent glyph and a heading, with an optional chip ("gh", "macOS") and meta line. `dot` puts
+ * a small amber status dot in the glyph's place: a card that waits for a yes or no, its title worded as the question.
+ */
 export function RequestHeader({
   icon,
+  dot,
   title,
   chip,
   meta,
   tone = "ink",
 }: {
-  icon: IconName;
+  icon?: IconName;
+  dot?: boolean;
   title: string;
   chip?: { label: string; mono?: boolean };
   meta?: string;
   tone?: "ink" | "positive";
 }) {
-  const { colors } = useTheme();
+  const { colors, dark } = useTheme();
   return (
     <View style={{ gap: 6 }}>
       <View style={[styles.line, { flexWrap: "wrap" }]}>
-        <Icon name={icon} size={19} color={tone === "positive" ? colors.positive : colors.accent} />
+        {dot ? (
+          <View style={{ width: 8, height: 8, borderRadius: radius.full, backgroundColor: taskColors(dark).review, marginHorizontal: 2 }} />
+        ) : icon ? (
+          <Icon name={icon} size={19} color={tone === "positive" ? colors.positive : colors.accent} />
+        ) : null}
         <T variant="heading" style={{ flexShrink: 1 }}>
           {title}
         </T>
