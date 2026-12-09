@@ -181,7 +181,7 @@ export function ComposerControls({
 }
 
 export const MODE_ICON: Record<PermissionMode, IconName> = {
-  supervised: "hand.raised",
+  supervised: "lock",
   "accept-edits": "pencil",
   auto: "checkmark.shield",
   "full-access": "lock.open",

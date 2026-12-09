@@ -41,6 +41,16 @@ export function taskColors(dark: boolean) {
       };
 }
 
+/** The amber dot that marks something waiting on you, as approval cards ask with it; centred in a `box`-point square. */
+export function AttentionDot({ box = 8 }: { box?: number }) {
+  const { dark } = useTheme();
+  return (
+    <View style={{ width: box, height: box, alignItems: "center", justifyContent: "center" }}>
+      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: taskColors(dark).review }} />
+    </View>
+  );
+}
+
 const RUNNING_PIE = "M7 7V3.6A3.4 3.4 0 0 1 7 10.4Z";
 const REVIEW_PIE = "M7 7V3.6A3.4 3.4 0 1 1 3.6 7Z";
 

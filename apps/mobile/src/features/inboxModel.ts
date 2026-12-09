@@ -41,11 +41,11 @@ export const STATUS_SPOKEN: Record<RowStatus, string> = {
 /** Lower is more urgent: approval, input, working, failed, unread. */
 export const STATUS_RANK: Record<RowStatus, number> = { approval: 0, input: 1, working: 2, failed: 3, done: 4 };
 
-/** Each shelf's heading and its 12 pt glyph. */
-export const SHELF: Record<Shelf, { title: string; icon: "pin" | "bolt" | "hand.raised" | "clock" }> = {
+/** Each shelf's heading and its 12 pt glyph; `dot` is the amber dot approval cards ask with. */
+export const SHELF: Record<Shelf, { title: string; icon: "pin" | "bolt" | "dot" | "clock" }> = {
   pinned: { title: "Pinned", icon: "pin" },
   running: { title: "Running", icon: "bolt" },
-  attention: { title: "Needs you", icon: "hand.raised" },
+  attention: { title: "Needs you", icon: "dot" },
   recent: { title: "Recent", icon: "clock" },
 };
 
@@ -193,7 +193,7 @@ export type InboxEmptyFilter = {
 };
 
 export type InboxEmpty = {
-  icon: "magnifyingglass" | "bolt" | "hand.raised" | "checkmark.circle" | "folder" | "archivebox" | "text.bubble";
+  icon: "magnifyingglass" | "bolt" | "bell" | "checkmark.circle" | "folder" | "archivebox" | "text.bubble";
   title: string;
   detail: string;
   /** `clear` drops every filter; `search` only the search; `older` pages in the unlisted threads. */
@@ -218,7 +218,7 @@ export function inboxEmpty(f: InboxEmptyFilter): InboxEmpty {
   if (f.show === "review")
     return { icon: "checkmark.circle", title: `Nothing to review${where}`, detail: "Finished threads you haven't opened yet show up here.", action: showAll };
   if (f.show === "needs")
-    return { icon: "hand.raised", title: `Nothing needs you${where}`, detail: "Threads waiting for an approval, an answer or a retry show up here.", action: showAll };
+    return { icon: "bell", title: `Nothing needs you${where}`, detail: "Threads waiting for an approval, an answer or a retry show up here.", action: showAll };
   if (f.show === "running")
     return { icon: "bolt", title: `No agents are working${where}`, detail: "Threads with an agent at work show up here.", action: showAll };
   const agent = f.agent ? `${f.agent} ` : "";

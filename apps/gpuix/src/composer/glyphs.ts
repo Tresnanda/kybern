@@ -11,13 +11,13 @@ import {
   FlashIcon,
   GitBranchIcon,
   GitForkIcon,
-  HandIcon,
   File01Icon,
   Edit02Icon,
   CursorPointer01Icon,
   FolderLibraryIcon,
   Image01Icon,
   Key01Icon,
+  LockKeyholeIcon,
   Target02Icon,
   Upload01Icon,
   WorkflowSquare01Icon,
@@ -38,8 +38,8 @@ export const G = {
   folder: ICONS.folder,
   /** `DeviceLaptopIcon` (Checkout). */
   laptop: ICONS.laptop,
-  /** `HandRaisedIcon` (Ask for approval). */
-  hand: glyph(HandIcon),
+  /** `LockKeyholeIcon` (Ask for approval): nothing runs until you say so; the padlock mobile draws for this mode. */
+  lock: glyph(LockKeyholeIcon),
   /** `PencilIcon` = Edit03 (Approve edits). */
   pencil: glyph(Edit03Icon),
   /** `ShieldCheckIcon` (Approve for me). */

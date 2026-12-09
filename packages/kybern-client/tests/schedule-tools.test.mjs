@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  scheduleChoiceLabel,
   scheduleProposalAgent,
   scheduleProposalAnswer,
   scheduleProposalInput,
@@ -16,6 +17,7 @@ import {
   withScheduleComputer,
 } from "../src/scheduleTools.ts";
 import { toolLine } from "../src/toolActivity.ts";
+import { clockLabel } from "../src/scheduleFormat.ts";
 
 const draft = {
   name: "Morning CI check",
@@ -94,4 +96,34 @@ test("a settled card leaves one line, and the chips name the model without its h
   assert.equal(scheduleProposalRecord(input, null, false).tone, "ended");
   assert.equal(scheduleProposalZone(input.draft, "UTC"), null, "the viewer's own zone is not worth a row");
   assert.match(scheduleProposalZone({ time_zone: "Asia/Makassar" }, "UTC"), /^Makassar time/);
+});
+
+test("the settled line says the timing the user saved, in words, not the one the agent proposed", () => {
+  const input = scheduleProposalInput(approval({ draft, words: { name: draft.name, timing: "Every day at 09:00 (UTC)" } }));
+  const settled = (timing) => scheduleProposalRecord(input, scheduleProposalAnswer({ ...draft, timing })).detail;
+  // Edited in the card or the editor, then approved: the edit wins.
+  assert.equal(settled({ kind: "weekly", days: [5, 1], time: "18:30" }), `every Monday and Friday at ${clockLabel("18:30")}`);
+  assert.equal(settled({ kind: "every_hours", hours: 4, from: "" }), "every 4 hours");
+  // A cron line reads in words where it says no more than a day and a time, and never as bare cron text otherwise.
+  assert.equal(settled({ kind: "cron", expr: "30 8 * * 1-5" }), `every weekday at ${clockLabel("08:30")}`);
+  assert.equal(settled({ kind: "cron", expr: "*/15 * * * *" }), "on the cron line “*/15 * * * *”");
+  // The card's own line names the zone of an edited clock time; an unchanged timing keeps the daemon's words.
+  assert.equal(scheduleProposalTiming(input, { ...draft, timing: { kind: "daily", time: "07:00" } }), `Every day at ${clockLabel("07:00")} (UTC)`);
+  assert.equal(settled(draft.timing), "every day at 09:00");
+  // An agent's own cron proposal, approved as it was, reads in words too.
+  const cron = scheduleProposalInput(approval({ draft: { ...draft, timing: { kind: "cron", expr: "0 9 * * 1" } }, words: { name: draft.name, timing: "Cron “0 9 * * 1” (UTC)" } }));
+  assert.equal(scheduleProposalRecord(cron, { decision: "allow_once" }).detail, `every Monday at ${clockLabel("09:00")}`);
+});
+
+test("“this computer” is the reader's own machine, not the one whose daemon asked", () => {
+  const home = { machine: { kind: "home" }, label: "satyamas (this computer)" };
+  const fedora = { machine: { kind: "fixed", machine_id: "f", name: "fedora" }, label: "fedora" };
+  const any = { machine: { kind: "any" }, label: "Any computer with this project" };
+  // The thread runs here.
+  assert.equal(scheduleChoiceLabel(home, { askerIsHere: true, hereId: "s" }), "satyamas (this computer)");
+  // The thread runs on satyamas and the reader is at fedora.
+  const there = { askerIsHere: false, hereId: "f" };
+  assert.deepEqual([home, fedora, any].map((choice) => scheduleChoiceLabel(choice, there)), ["satyamas", "fedora (this computer)", "Any computer with this project"]);
+  // A phone is never "this computer".
+  assert.equal(scheduleChoiceLabel(home, { askerIsHere: false }), "satyamas");
 });

@@ -66,7 +66,6 @@ import GitPullRequestIcon from "@hugeicons/core-free-icons/GitPullRequestIcon";
 import Globe02Icon from "@hugeicons/core-free-icons/Globe02Icon";
 import GridViewIcon from "@hugeicons/core-free-icons/GridViewIcon";
 import Hammer01Icon from "@hugeicons/core-free-icons/Hammer01Icon";
-import HandIcon from "@hugeicons/core-free-icons/HandIcon";
 import HashtagIcon from "@hugeicons/core-free-icons/HashtagIcon";
 import HelpCircleIcon from "@hugeicons/core-free-icons/HelpCircleIcon";
 import HistoryIcon from "@hugeicons/core-free-icons/HistoryIcon";
@@ -196,7 +195,6 @@ export const androidIcons = {
   gearshape: Settings02Icon,
   globe: Globe02Icon,
   hammer: Hammer01Icon,
-  "hand.raised": HandIcon,
   iphone: SmartphoneIcon,
   italic: TextItalicIcon,
   key: Key01Icon,
