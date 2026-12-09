@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mergeLists } from "../../../packages/kybern-client/src/scheduleHomes.ts";
 import { clockLabel } from "../../../packages/kybern-client/src/scheduleFormat.ts";
-import { agentMachine, draftOf, groupSchedules, moveTarget, openableThread, phoneMachines, planCreate, planSave, projectCopiesOf, runThread, runsOnChoices, scheduleRow } from "../src/state/schedulesModel.ts";
+import { agentMachine, draftOf, groupSchedules, moveTarget, openableThread, phoneMachines, planCreate, planSave, projectCopiesOf, encodeComputersParam, parseComputersParam, proposalAnswerDraft, proposalComputerLabel, proposalLink, proposalZone, runThread, runsOnChoices, scheduleRow } from "../src/state/schedulesModel.ts";
 import { dayItems, dayItemsFor, hourItems, joinTime, onceAt, splitTime } from "../src/state/scheduleTime.ts";
 
 const schedule = (id, patch = {}) => ({
@@ -220,4 +220,54 @@ test("the date wheel starts today, covers a year, and keeps a date that is past 
   assert.equal(dayItemsFor("2026-12-10", new Date(2026, 11, 9)).length, 366);
   assert.equal(new Date(onceAt("2026-12-10", "09:30")).getHours(), 9);
   assert.equal(onceAt("nonsense", "09:30"), null);
+});
+
+// ---- an agent's proposal, opened in the editor and answered from it ----
+
+test("a proposal opens in the editor as its machine's project and computer, and goes back in that machine's terms", () => {
+  const keeper = { machineId: "fedora", name: "fedora", live: true };
+  const proposed = { ...draftOf(schedule("p"), projects, machines, keeping()), project_id: "p-fed", machine: { kind: "home" } };
+  const link = proposalLink(proposed, keeper, projects);
+  assert.equal(link.project_id, "p-mac");
+  assert.deepEqual(link.machine, { kind: "fixed", machine_id: "fedora", name: "fedora" });
+  // Another computer, or any, stays as chosen.
+  assert.deepEqual(proposalLink({ ...proposed, machine: { kind: "any" } }, keeper, projects).machine, { kind: "any" });
+  // The editor's draft answers in the terms of the machine that asked: its own project id, and "home" for itself.
+  const answer = proposalAnswerDraft({ draft: link, proposedProject: "p-fed", keeper, projects, m: keeping() });
+  assert.deepEqual(answer.ok && [answer.draft.project_id, answer.draft.machine], ["p-fed", { kind: "home" }]);
+  const elsewhere = proposalAnswerDraft({ draft: { ...link, machine: { kind: "fixed", machine_id: "mac", name: "MacBook" } }, proposedProject: "p-fed", keeper, projects, m: keeping() });
+  assert.deepEqual(elsewhere.ok && elsewhere.draft.machine, { kind: "fixed", machine_id: "mac", name: "MacBook" });
+});
+
+test("a proposal's project the phone doesn't know stays as proposed; another one the machine doesn't have is refused", () => {
+  const keeper = { machineId: "fedora", name: "fedora", live: true };
+  const unknown = { ...draftOf(schedule("p"), projects, machines, keeping()), project_id: "p-unlisted", machine: { kind: "home" } };
+  const link = proposalLink(unknown, keeper, projects);
+  assert.equal(link.project_id, "p-unlisted");
+  const kept = proposalAnswerDraft({ draft: link, proposedProject: "p-unlisted", keeper, projects, m: keeping() });
+  assert.equal(kept.ok && kept.draft.project_id, "p-unlisted");
+  const refused = proposalAnswerDraft({ draft: { ...link, project_id: "p-only-mac" }, proposedProject: "p-unlisted", keeper, projects, m: keeping() });
+  assert.equal(refused.ok, false);
+});
+
+test("the daemon's own machine is not 'this computer' on a phone", () => {
+  assert.equal(proposalComputerLabel("MacBook (this computer)"), "MacBook");
+  assert.equal(proposalComputerLabel("Any computer with this project"), "Any computer with this project");
+});
+
+test("changing a proposal's computer takes the zone its card gave that computer, and nothing when it gave none", () => {
+  const choices = [
+    { machine: { kind: "home" }, label: "fedora", time_zone: "Asia/Makassar" },
+    { machine: { kind: "fixed", machine_id: "mac", name: "MacBook" }, label: "MacBook", time_zone: "Europe/Berlin" },
+    { machine: { kind: "any" }, label: "Any computer" },
+  ];
+  const view = (machine) => proposalZone(machine, "fedora", choices, keeping());
+  assert.equal(view({ kind: "fixed", machine_id: "fedora", name: "fedora" }), "Asia/Makassar");
+  assert.equal(view({ kind: "fixed", machine_id: "mac", name: "MacBook" }), "Europe/Berlin");
+  assert.equal(view({ kind: "any" }), null);
+  // The editor gets the zones through its route param, and nothing else of the card's choices.
+  const back = parseComputersParam(encodeComputersParam(choices));
+  assert.deepEqual(back.map((c) => [c.machine, c.time_zone]), [[{ kind: "home" }, "Asia/Makassar"], [{ kind: "fixed", machine_id: "mac", name: "MacBook" }, "Europe/Berlin"]]);
+  assert.deepEqual(parseComputersParam("not json"), []);
+  assert.deepEqual(parseComputersParam(JSON.stringify([{ machine: { kind: "bogus" }, time_zone: "UTC" }, { machine: { kind: "any" } }])), []);
 });

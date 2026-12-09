@@ -7,6 +7,7 @@ import {
   homeFor,
   listedProject,
   listKey,
+  machineOn,
   moveOffer,
   projectOn,
   viewMachine,
@@ -14,9 +15,10 @@ import {
   type Machines,
   type ProjectCopies,
 } from "../../../../packages/kybern-client/src/scheduleHomes.ts";
-import { scheduleTitle } from "../../../../packages/kybern-client/src/scheduleDraft.ts";
+import { sanitizeDraft, scheduleTitle } from "../../../../packages/kybern-client/src/scheduleDraft.ts";
+import { sameScheduleMachine } from "../../../../packages/kybern-client/src/scheduleTools.ts";
 import { timingShort, whenLabel } from "../../../../packages/kybern-client/src/scheduleFormat.ts";
-import type { MachineId, ProjectId, ScheduleDraft, ScheduleMachine } from "../../../../packages/kybern-client/src/types.ts";
+import type { MachineId, ProjectId, ScheduleComputerChoice, ScheduleDraft, ScheduleMachine } from "../../../../packages/kybern-client/src/types.ts";
 
 export type { ListedSchedule, Machines, ProjectCopies };
 
@@ -236,6 +238,64 @@ export function runsOnChoices(machines: readonly MachineFacts[]): { machine: Sch
     })),
     { machine: { kind: "any" } as ScheduleMachine, title: "Any computer that’s online", detail: "The first online computer that has the project", live: true },
   ];
+}
+
+// ---- an agent's schedule proposal ----
+//
+// The card and the editor it opens speak for the machine whose agent asked: the proposal's project is that machine's own id and
+// "home" is that machine. The phone has no "this computer", so the editor starts from the machine named and the project as listed,
+// and the answer goes back in the terms of the machine that asked (`scheduleTools.ts` builds the answer itself).
+
+/** A computer's name as the card words it on a phone: the daemon calls its own machine "this computer", and a phone is none. */
+export const proposalComputerLabel = (label: string): string => label.replace(/\s*\(this computer\)$/, "");
+
+/** The proposal's draft (or the part a link carries) as the editor starts from it: its project as listed, and "this computer" as the machine that asked. */
+export function proposalLink<T extends { project_id?: ProjectId; machine?: ScheduleMachine }>(link: T, keeper: MachineFacts, projects: readonly ProjectCopies[]): T {
+  return {
+    ...link,
+    ...(link.project_id ? { project_id: listedProject(link.project_id, keeper.machineId, [...projects]) } : {}),
+    ...(link.machine?.kind === "home" ? { machine: { kind: "fixed", machine_id: keeper.machineId, name: keeper.name } as ScheduleMachine } : {}),
+  };
+}
+
+/**
+ * The editor's draft as the answer to the card. The machine that asked keeps the project under its own id, and it reads its own
+ * name as "home". A project the phone doesn't know stays as the proposal had it.
+ */
+export function proposalAnswerDraft(input: { draft: ScheduleDraft; proposedProject?: ProjectId; keeper: MachineFacts; projects: readonly ProjectCopies[]; m: Machines }): Plan<{ draft: ScheduleDraft }> {
+  const { draft, proposedProject, keeper, projects, m } = input;
+  const project = projectOn(draft.project_id, keeper.machineId, m, [...projects]) ?? (draft.project_id === proposedProject ? proposedProject : null);
+  if (!project) return { ok: false, reason: noProject(keeper.name) };
+  return { ok: true, draft: { ...draft, project_id: project, machine: machineOn(draft.machine, keeper.machineId, m, () => undefined) } };
+}
+
+/**
+ * The zone a proposal takes when the editor's Runs on changes to `view`: the zone its card gave that computer (nobody set one on
+ * purpose), or `null` to keep the zone it has. The card's computers are in the terms of the machine that asked.
+ */
+export function proposalZone(view: ScheduleMachine, keeper: MachineId, computers: readonly ScheduleComputerChoice[], m: Machines): string | null {
+  const asked = machineOn(view, keeper, m, () => undefined);
+  return computers.find((choice) => choice.time_zone && sameScheduleMachine(choice.machine, asked))?.time_zone ?? null;
+}
+
+/** The card's computers that carry a zone, as the route param that takes them to the editor. */
+export const encodeComputersParam = (computers: readonly ScheduleComputerChoice[]): string =>
+  JSON.stringify(computers.filter((choice) => choice.time_zone).map((choice) => ({ machine: choice.machine, time_zone: choice.time_zone })));
+
+/** The route param back into computers; anything that isn't a computer with a zone is dropped. */
+export function parseComputersParam(raw: string | string[] | undefined): ScheduleComputerChoice[] {
+  const text = Array.isArray(raw) ? raw[0] : raw;
+  if (!text || text.length > 20_000) return [];
+  try {
+    const list: unknown = JSON.parse(text);
+    if (!Array.isArray(list)) return [];
+    return list.flatMap((item): ScheduleComputerChoice[] => {
+      const machine = sanitizeDraft({ machine: item?.machine }).machine;
+      return machine && typeof item?.time_zone === "string" && item.time_zone ? [{ machine, label: "", time_zone: item.time_zone }] : [];
+    });
+  } catch {
+    return [];
+  }
 }
 
 export { listKey };

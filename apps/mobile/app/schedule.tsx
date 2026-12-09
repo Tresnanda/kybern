@@ -1,3 +1,4 @@
+import * as Haptics from "expo-haptics";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
@@ -6,6 +7,7 @@ import { findModel, triggerTraits } from "../../../packages/kybern-client/src/mo
 import { missedDefault, parseDraftParam, scheduleTitle, timingFor, firstLine } from "../../../packages/kybern-client/src/scheduleDraft.ts";
 import { clockLabel, fullWhen, presetOf, summaryParts, type Preset } from "../../../packages/kybern-client/src/scheduleFormat.ts";
 import { homeFor, listKey } from "../../../packages/kybern-client/src/scheduleHomes.ts";
+import { scheduleProposalAnswer } from "../../../packages/kybern-client/src/scheduleTools.ts";
 import type { PermissionMode, ScheduleDraft } from "../../../packages/kybern-client/src/types";
 import { DayPills, NextRuns, PastRuns, ScheduleSummary } from "../src/features/ScheduleParts";
 import { MODE_ICON, permissionChoices } from "../src/features/ComposerControls";
@@ -14,10 +16,10 @@ import { pillModelName, effortLabel } from "../src/features/modelPickerModel";
 import { getDraft } from "../src/state/draft";
 import { useProviders } from "../src/state/machineProviders";
 import { isFreeChatProject, providerDisplayName } from "../src/state/protocol";
-import { machineHub, problemFor, useMachineView } from "../src/state/runtime";
+import { machineHub, problemFor, respondApproval, threadMachine, useMachineView } from "../src/state/runtime";
 import { editingNow, patchDraft, setEditing, startEditing, stopEditing, useEditing } from "../src/state/scheduleEdit";
 import { createSchedule, machinesNow, machinesThatStayOn, moveSchedule, openScheduleThread, previewTiming, runScheduleNow, saveSchedule, useSchedulesFeed, useSchedulesState } from "../src/state/schedules";
-import { agentMachine, draftOf, moveTarget, openableThread, projectCopiesOf, runsOnChoices } from "../src/state/schedulesModel";
+import { agentMachine, draftOf, moveTarget, openableThread, projectCopiesOf, parseComputersParam, proposalAnswerDraft, proposalLink, proposalZone, runsOnChoices } from "../src/state/schedulesModel";
 import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 import { InsetGroup, ListRow, SectionHeader } from "../src/ui/List";
 import { ErrorBanner } from "../src/ui/Problem";
@@ -50,7 +52,7 @@ const MISSED_CHOICES: { value: ScheduleDraft["missed"]; title: string; detail: s
 
 /** A schedule's page: what it asks, when it runs, where, and which agent runs it, one button to save, and its past runs. */
 export default function ScheduleScreen() {
-  const params = useLocalSearchParams<{ key?: string; draft?: string }>();
+  const params = useLocalSearchParams<{ key?: string; draft?: string; proposal?: string; thread?: string; computers?: string }>();
   const { key } = params;
   useSchedulesFeed();
   const { colors } = useTheme();
@@ -62,6 +64,11 @@ export default function ScheduleScreen() {
   const copies = useMemo(() => projectCopiesOf(view.projects), [view.projects]);
   const machines = useMemo(() => view.machines.map((m) => ({ machineId: m.machineId, name: m.name, live: LIVE.has(m.status) })), [view.machines]);
   const projects = useMemo(() => view.projects.filter((p) => !isFreeChatProject(p.primary.project.id)), [view.projects]);
+  // An agent's proposal opened from its card: saving answers that card with the edited draft instead of creating a schedule.
+  const proposal = !key && params.proposal && params.thread ? { approvalId: params.proposal, threadId: params.thread } : null;
+  const askerId = proposal ? (threadMachine(proposal.threadId) ?? machineHub().homeMachineId ?? machines[0]?.machineId ?? "") : "";
+  const proposedComputers = useMemo(() => parseComputersParam(params.computers), [params.computers]);
+  const asker = { machineId: askerId, name: machines.find((m) => m.machineId === askerId)?.name ?? askerId, live: true };
 
   // ---- the draft: the schedule's own, or a new one (prefilled by a link's `draft` param) ----
   const existing = !!key;
@@ -74,7 +81,8 @@ export default function ScheduleScreen() {
       startEditing({ key: session, draft, preset: presetOf(draft.timing), saved: draft, holder: schedule.holder });
       return;
     }
-    const fromLink = parseDraftParam(params.draft);
+    const linked0 = parseDraftParam(params.draft);
+    const fromLink = proposal ? proposalLink(linked0, asker, copies) : linked0;
     const last = getDraft();
     const home = machineHub().homeMachineId ?? machines[0]?.machineId ?? "";
     const timing = fromLink.timing ?? { kind: "weekly" as const, days: [1, 2, 3, 4, 5], time: "09:00" };
@@ -173,6 +181,14 @@ export default function ScheduleScreen() {
     setError(null);
     try {
       const body = { ...draft, permission_mode: permission };
+      if (proposal) {
+        const answer = proposalAnswerDraft({ draft: body, proposedProject: parseDraftParam(params.draft).project_id, keeper: asker, projects: copies, m: machinesNow() });
+        if (!answer.ok) return setError(answer.reason);
+        await respondApproval({ id: proposal.approvalId, thread_id: proposal.threadId }, scheduleProposalAnswer(answer.draft));
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        router.back();
+        return;
+      }
       const done = schedule ? await saveSchedule(schedule, body) : await createSchedule(body);
       if (!done.ok) return setError(done.reason);
       if (schedule) {
@@ -180,7 +196,7 @@ export default function ScheduleScreen() {
         setEditing({ draft: saved, saved, preset: presetOf(saved.timing) });
       } else router.replace({ pathname: "/schedule", params: { key: listKey(done.schedule.holder, done.schedule.id) } });
     } catch (e) {
-      setError(problemFor(e, schedule ? "save the schedule" : "create the schedule", { machineId: schedule?.holder }));
+      setError(problemFor(e, schedule ? "save the schedule" : proposal ? "approve the schedule" : "create the schedule", { machineId: schedule?.holder ?? (proposal ? askerId : undefined) }));
     } finally {
       setSaving(false);
     }
@@ -225,7 +241,7 @@ export default function ScheduleScreen() {
   };
 
   // ---- the page ----
-  const title = schedule ? scheduleTitle(schedule) : "New schedule";
+  const title = schedule ? scheduleTitle(schedule) : proposal ? "Approve schedule" : "New schedule";
   const menu = schedule ? scheduleMenuItems(schedule, { edit: false, afterDelete: () => router.back() }) : [];
   if (existing && loaded && !schedule && !draft)
     return (
@@ -250,7 +266,11 @@ export default function ScheduleScreen() {
     subtitle: c.detail,
     icon: c.machine.kind === "any" ? "globe" : "laptopcomputer",
     checked: JSON.stringify(c.machine) === JSON.stringify(draft.machine) || (c.machine.kind === "fixed" && draft.machine.kind === "fixed" && c.machine.machine_id === draft.machine.machine_id),
-    onPress: () => patch({ machine: c.machine }),
+    onPress: () => {
+      // A proposal whose card gave each computer's zone takes the zone of the computer chosen.
+      const zone = proposal && proposedComputers.length ? proposalZone(c.machine, askerId, proposedComputers, machinesNow()) : null;
+      patch({ machine: c.machine, ...(zone ? { time_zone: zone } : {}) });
+    },
   }));
   const projectItems: MenuItem[] = projects.map((p) => ({ title: p.name, icon: "folder", checked: p.primary.project.id === draft.project_id, onPress: () => patch({ project_id: p.primary.project.id }) }));
   const modes = permissionChoices(draft.provider.kind).filter((m) => !status || status.supported_permission_modes.includes(m.value));
@@ -456,7 +476,7 @@ export default function ScheduleScreen() {
         {!unavailable && (!schedule || dirty) ? (
           <View style={{ gap: space.sm }}>
             <Button role="prominent" busy={saving} disabled={!dirty || !!timingError} onPress={() => void save()}>
-              {schedule ? "Save changes" : "Create schedule"}
+              {schedule ? "Save changes" : proposal ? "Approve schedule" : "Create schedule"}
             </Button>
             {schedule ? (
               <Button

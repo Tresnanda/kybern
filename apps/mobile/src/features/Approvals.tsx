@@ -20,6 +20,8 @@ import { errorText, loadThread, rpc } from "../state/runtime";
 import { ApprovalCard, QuestionChoices } from "../components/beui/ApprovalCard";
 import { secretRequestInput } from "../../../../packages/kybern-client/src/secretRequest";
 import { SecretRequestCard } from "./SecretRequest";
+import { scheduleProposalInput } from "../../../../packages/kybern-client/src/scheduleTools.ts";
+import { ScheduleProposalCard } from "./ScheduleProposal";
 import { briefProposalInput, leadGitCardInput, settingsProposalInput } from "../../../../packages/kybern-client/src/coordinatorCards";
 import { BriefProposalCard, GitApprovalCard, SettingsProposalCard } from "./CoordinatorCards";
 import {
@@ -124,6 +126,9 @@ export function ApprovalPanel({ approval }: { approval: ApprovalRequest }) {
   // A secret request has its own card: a masked field, and the value never stays here.
   const secret = secretRequestInput(approval);
   if (secret) return <SecretRequestCard approval={approval} input={secret} />;
+  // An agent's schedule proposal: edit the name, prompt and computer, then approve or decline.
+  const schedule = scheduleProposalInput(approval);
+  if (schedule) return <ScheduleProposalCard approval={approval} input={schedule} />;
   // The Coordinator's own cards: the brief and settings proposals, and git approvals.
   const brief = briefProposalInput(approval);
   if (brief) return <BriefProposalCard approval={approval} input={brief} />;

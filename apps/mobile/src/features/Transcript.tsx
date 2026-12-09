@@ -13,6 +13,7 @@ import { hookWarningDetails, hookWarningHelp } from "../../../../packages/kybern
 import { Details } from "../ui/Problem";
 import { coordinatorCardLine } from "../../../../packages/kybern-client/src/coordinatorCards";
 import { secretRequestInput } from "../../../../packages/kybern-client/src/secretRequest";
+import { scheduleProposalInput, scheduleProposalLine, scheduleProposalOutcome } from "../../../../packages/kybern-client/src/scheduleTools.ts";
 import { agentResultItems, threadMessagePart } from "../../../../packages/kybern-client/src/delegations";
 import {
   chosenAnswers,
@@ -298,6 +299,17 @@ function SettledApproval({
   const live = threadLive(threadId);
   const secret = secretRequestInput(approval);
   if (secret) return <SecretRequestLine input={secret} decision={decision} />;
+  const schedule = scheduleProposalInput(approval);
+  if (schedule) {
+    const outcome = scheduleProposalOutcome(decision);
+    return (
+      <SettledLine
+        icon={outcome === "approved" ? "checkmark.circle" : outcome === "declined" || outcome === "ended" ? "xmark.circle" : "clock"}
+        tone={outcome === "approved" ? "positive" : "secondary"}
+        text={scheduleProposalLine(schedule, decision, live)}
+      />
+    );
+  }
   const card = decision ? coordinatorCardLine(approval, decision) : null;
   if (card) return <CoordinatorCardLine parts={card} decision={decision} />;
   const record = requestRecord(approval, decision, live, undefined, answeredBy);
@@ -515,7 +527,7 @@ export const TranscriptBlock = memo(function TranscriptBlock({
       );
     case "approval": {
       // A summoned card whose turn ended unanswered reads as its record ("ended with the turn").
-      const ended = !block.decision && !threadLive(threadId) && !!requestRecord(block.approval, null, false);
+      const ended = !block.decision && !threadLive(threadId) && (!!requestRecord(block.approval, null, false) || !!scheduleProposalInput(block.approval));
       if (block.decision || ended)
         return (
           <View style={{ paddingVertical: 8 }}>
