@@ -84,6 +84,7 @@ import Link01Icon from "@hugeicons/core-free-icons/Link01Icon";
 import LockKeyholeIcon from "@hugeicons/core-free-icons/LockKeyholeIcon";
 import LockKeyholeOpenIcon from "@hugeicons/core-free-icons/LockKeyholeOpenIcon";
 import MinusSignCircleIcon from "@hugeicons/core-free-icons/MinusSignCircleIcon";
+import MinusSignIcon from "@hugeicons/core-free-icons/MinusSignIcon";
 import MoreHorizontalIcon from "@hugeicons/core-free-icons/MoreHorizontalIcon";
 import MusicNote01Icon from "@hugeicons/core-free-icons/MusicNote01Icon";
 import NoteEditIcon from "@hugeicons/core-free-icons/NoteEditIcon";
@@ -207,6 +208,7 @@ export const androidIcons = {
   "lock.open": LockKeyholeOpenIcon,
   "lock.shield": SecurityLockIcon,
   magnifyingglass: Search01Icon,
+  minus: MinusSignIcon,
   "minus.circle": MinusSignCircleIcon,
   number: HashtagIcon,
   paperclip: Attachment01Icon,

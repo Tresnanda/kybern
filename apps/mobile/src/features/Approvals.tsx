@@ -37,7 +37,8 @@ import { pickRequestInput } from "../../../../packages/kybern-client/src/pickReq
 import { answerKind, answerStubTitle, visualAnswerInput, ANSWER_COPY } from "../../../../packages/kybern-client/src/visualAnswer";
 import { displayCommand } from "../../../../packages/kybern-client/src/displayCommand";
 import { commandOf } from "../../../../packages/kybern-client/src/signIn";
-import { toolLine, unwrapShellCommand } from "../../../../packages/kybern-client/src/toolActivity";
+import { toolLine, toolTarget, unwrapShellCommand } from "../../../../packages/kybern-client/src/toolActivity";
+import { approvalQuestion } from "./approvalHeadline";
 import type { QuestionDeadline } from "../state/protocol";
 import { actOnRequest, useRequestProgress } from "../state/requestProgress";
 import {
@@ -91,8 +92,8 @@ export function AsyncQuestions({
     }
   }
   return (
-    <RequestCardShell label="A quick question">
-      <RequestHeader icon="text.bubble" title="A quick question" />
+    <RequestCardShell label={`${agentFor(threadId)} has a question`}>
+      <RequestHeader dot title={`${agentFor(threadId)} has a question`} />
       <ApprovalCard
         busy={busy}
         questions={request.questions.map((q, i) => ({
@@ -335,21 +336,17 @@ function DecisionPanel({ approval }: { approval: ApprovalRequest }) {
       setError(errorText(e, "submit your answer"));
     }
   }
-  const activity = toolLine({ id: approval.id, name: approval.tool_name, input: approval.input }, false);
+  const call = { id: approval.id, name: approval.tool_name, input: approval.input };
+  const activity = toolLine(call, false);
   const command = activity.kind === "command" ? unwrapShellCommand(commandOf(approval.input)) : "";
+  const target = toolTarget(call, activity);
+  const headline = userInput
+    ? `${agentFor(approval.thread_id)} has a question`
+    : approvalQuestion({ kind: activity.kind, files: target?.kind === "files" ? target.paths.length : 0, connector: connector ? { name: connector.connector, app: connector.app } : null });
   return (
-    <RequestCardShell label={userInput ? "Question from agent" : "Approval needed"}>
-      <RequestHeader
-        icon={userInput ? "text.bubble" : "hand.raised"}
-        title={userInput ? "Question from agent" : "Approval needed"}
-      />
-      {(connector || approval.summary !== approval.tool_name) && (
-        <T>
-          {connector
-            ? `${connector.connector} wants to use ${connector.app ?? "an app on your computer"}.`
-            : approval.summary}
-        </T>
-      )}
+    <RequestCardShell label={headline}>
+      <RequestHeader dot title={headline} />
+      {!connector && approval.summary !== approval.tool_name && <T>{approval.summary}</T>}
       {connector?.subtitle && (
         <T variant="footnote" tone="secondary">
           {connector.subtitle}

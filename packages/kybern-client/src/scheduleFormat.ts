@@ -234,3 +234,102 @@ export function summaryParts({ draft, machine, keeper, projectName, next, creati
   const often = draft.timing.kind === 'daily' || draft.timing.kind === 'weekly' ? how.replace(` at ${clockLabel(draft.timing.time)}`, '') : how
   return { headline, detail: draft.timing.kind === 'once' ? missed : `${often} ${missed}`, next }
 }
+
+/** "today", "tomorrow", "Fri" within a week, else "Dec 4": the day part of a run, for a list of runs. */
+function dayWord(at: Date, now: Date): string {
+  const tomorrow = new Date(now)
+  tomorrow.setDate(now.getDate() + 1)
+  if (sameDay(at, now)) return 'today'
+  if (sameDay(at, tomorrow)) return 'tomorrow'
+  const ahead = (at.getTime() - now.getTime()) / 86_400_000
+  if (ahead > 0 && ahead < 6) return shortWeekday.format(at)
+  return monthDay.format(at)
+}
+const shortWeekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' })
+const monthDay = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
+
+/**
+ * The next runs in one line: "Next: tomorrow, Fri, Mon at 9:00 AM" when they share a time of day, "Next: today at 2:43 PM,
+ * 3:43 PM, 4:43 PM" when they share a day, else "Next: today 11:00 PM, tomorrow 3:00 AM". At most three runs.
+ */
+export function nextRunsLine(times: readonly string[], now = new Date()): string {
+  const runs = times.slice(0, 3).map((iso) => new Date(iso))
+  if (!runs.length) return ''
+  const clocks = runs.map((at) => timeFormat.format(at))
+  const dayWords = runs.map((at) => dayWord(at, now))
+  if (clocks.every((c) => c === clocks[0])) return `Next: ${dayWords.join(', ')} at ${clocks[0]}`
+  if (dayWords.every((d) => d === dayWords[0])) return `Next: ${dayWords[0]} at ${clocks.join(', ')}`
+  return `Next: ${runs.map((_, i) => `${dayWords[i]} ${clocks[i]}`).join(', ')}`
+}
+
+/** A zone's offset from UTC at `at`, in minutes, read through `Intl` (Hermes has no `shortOffset`). */
+function zoneOffset(zone: string, at: Date): number | null {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }).formatToParts(at)
+    const get = (type: string) => Number(parts.find((p) => p.type === type)?.value)
+    const local = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour') % 24, get('minute'))
+    const utc = Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate(), at.getUTCHours(), at.getUTCMinutes())
+    const minutes = Math.round((local - utc) / 60_000)
+    return Number.isFinite(minutes) ? minutes : null
+  } catch {
+    return null
+  }
+}
+
+/** "GMT+8", "GMT−3:30", "GMT". */
+function offsetLabel(minutes: number): string {
+  if (minutes === 0) return 'GMT'
+  const sign = minutes > 0 ? '+' : '−'
+  const abs = Math.abs(minutes)
+  const rest = abs % 60
+  return `GMT${sign}${Math.floor(abs / 60)}${rest ? `:${String(rest).padStart(2, '0')}` : ''}`
+}
+
+/**
+ * A time zone as people say it: "Makassar time (GMT+8)", "New York time (GMT−5)", "UTC". Never the raw IANA id; an id `Intl`
+ * doesn't know is shown by its city alone.
+ */
+export function zoneLabel(zone: string, at = new Date()): string {
+  const id = zone.trim()
+  if (!id) return ''
+  if (/^(?:Etc\/)?(?:UTC|GMT|Zulu|UCT)$/i.test(id)) return 'UTC'
+  const city = (id.split('/').pop() ?? id).replace(/_/g, ' ')
+  const offset = zoneOffset(id, at)
+  return offset == null ? `${city} time` : `${city} time (${offsetLabel(offset)})`
+}
+
+/** The zone this device keeps, or "" when it can't say. */
+export function deviceZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone ?? ''
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * A cron line that says no more than a day-and-time timing, read as one (`30 8 * * 1-5` → weekdays at 08:30), so it can be
+ * worded like the editor's own. Every other timing, and any cron line with more in it, comes back unchanged.
+ */
+export function plainTiming(timing: ScheduleTiming): ScheduleTiming {
+  if (timing.kind !== 'cron') return timing
+  const fields = timing.expr.trim().split(/\s+/)
+  if (fields.length !== 5) return timing
+  const [minute, hour, dom, month, dow] = fields as [string, string, string, string, string]
+  if (dom !== '*' || month !== '*' || !/^\d{1,2}$/.test(minute) || !/^\d{1,2}$/.test(hour)) return timing
+  const m = Number(minute)
+  const h = Number(hour)
+  if (m > 59 || h > 23) return timing
+  const time = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+  if (dow === '*') return { kind: 'daily', time }
+  const picked = new Set<number>()
+  for (const part of dow.split(',')) {
+    const range = /^(\d)(?:-(\d))?$/.exec(part)
+    if (!range) return timing
+    const from = Number(range[1])
+    const to = range[2] === undefined ? from : Number(range[2])
+    if (from > 7 || to > 7 || to < from) return timing
+    for (let d = from; d <= to; d++) picked.add(d % 7)
+  }
+  return { kind: 'weekly', days: [...picked].sort((a, b) => a - b), time }
+}

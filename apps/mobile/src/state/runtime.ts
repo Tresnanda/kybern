@@ -737,6 +737,13 @@ export function useThreadConnection(threadId: string | null | undefined): Machin
   const read = useCallback(() => memoConnection(threadConnection(threadId)), [threadId]);
   return useSyncExternalStore(subscribeConnections, read, read);
 }
+/**
+ * A thread's status: from the environment's list, else from its open copy. A thread opened from a link, or another
+ * machine's, may be missing from the list while its page shows it.
+ */
+export function threadStatus(threadId: string): Thread["status"] | undefined {
+  return state.threads.find((thread) => thread.id === threadId)?.status ?? snapshots.get(threadId)?.thread?.status;
+}
 /** True while the machine a thread lives on answers. */
 export function useThreadLive(threadId: string | null | undefined): boolean {
   const read = useCallback(() => threadConnection(threadId).open, [threadId]);

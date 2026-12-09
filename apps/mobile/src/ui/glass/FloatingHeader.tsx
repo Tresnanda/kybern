@@ -40,6 +40,7 @@ export function FloatingHeader({
   edge = true,
   onHeight,
   avoidWindowControls = true,
+  solidRow = false,
 }: PropsWithChildren<{
   left?: ReactNode;
   center?: ReactNode;
@@ -50,6 +51,8 @@ export function FloatingHeader({
   edge?: boolean;
   onHeight?: (height: number) => void;
   avoidWindowControls?: boolean;
+  /** Hold the edge solid through the header row too, so text scrolling under a centred title never shows through it. */
+  solidRow?: boolean;
 }>) {
   const insets = useSafeAreaInsets();
   const windowControls = useWindowControlsInset();
@@ -73,7 +76,7 @@ export function FloatingHeader({
         <ProgressiveEdge
           edge="top"
           height={height + HEADER_EDGE_SPILL}
-          solid={insets.top}
+          solid={solidRow ? Math.max(insets.top, height - 8) : insets.top}
           scrollY={scrollY}
         />
       )}
