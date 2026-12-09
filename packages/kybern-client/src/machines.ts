@@ -21,6 +21,7 @@ import {
   type MergedThreads,
 } from "./machineMerge.ts";
 import { friendlyMachineName } from "./forkMachine.ts";
+import { isInboundThread } from "./subagents.ts";
 import {
   IDENTITY_MISMATCH_MESSAGE,
   MAX_ROUTES_PER_MACHINE,
@@ -973,7 +974,8 @@ export class MachineSet {
     const threads = slot.lists.threads;
     const index = threads.findIndex((t) => t.id === thread.id);
     if (index >= 0 && threads[index]!.last_seq > thread.last_seq) return false;
-    if (thread.status === "archived") return this.removeThread(machineId, thread.id);
+    // An inbound thread (another machine's forwarded tool calls) is never listed, as `threads.list` leaves it out.
+    if (thread.status === "archived" || isInboundThread(thread)) return this.removeThread(machineId, thread.id);
     // Rows inside thread events never carry the reply preview (it stays out of the daemon's log): keep the listed one.
     const listed = index >= 0 ? threads[index]! : undefined;
     const row =

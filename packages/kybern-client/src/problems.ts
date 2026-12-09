@@ -211,6 +211,9 @@ function copyFor(problem: Problem, message: string, context: ProblemContext): Co
         return { title: `Couldn't ${context.action}`, body: "Kybern is busy with other work. Try again in a moment.", action: retry(), retryable: true }
       return { title: `Couldn't ${context.action}`, body: plain ?? "Something changed at the same time. Refresh, then try again.", action: retry(), retryable: true }
     case "invalid_input":
+      // A send or settings change aimed at the thread that records another machine's tool calls: the daemon names it.
+      if (subject === "inbound_thread")
+        return { title: problem.title ?? "This thread only records tool calls", body: plainSentence(problem.hint ?? "") ?? "Message the thread that made the calls instead.", retryable: false }
       return { title: `Couldn't ${context.action}`, body: plain ?? "Kybern didn't accept that. Check what you entered, then try again.", secondary: copyDetail, retryable: false }
     case "not_found":
       // "clipboard.png didn't upload to fedora": the draft's machine changed after the upload, or the upload failed.

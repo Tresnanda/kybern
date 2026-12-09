@@ -866,6 +866,9 @@ test("patchThread and removeThread follow a machine's live events without anothe
   assert.equal(set.merged().threads.byKey.get(scopedKey("b", "t")).thread.status, "idle");
   assert.equal(set.patchThread("b", { ...thread("n", "p", "2026-10-28T11:00:00Z"), last_seq: 1 }), true, "a new thread is listed");
   assert.equal(set.merged().threads.all.length, 2);
+  const inbound = { ...thread("i", "p", "2026-10-28T12:00:00Z"), last_seq: 2, inbound: { machine_id: "a", thread_id: "caller", title: "Caller" } };
+  assert.equal(set.patchThread("b", inbound), false, "an inbound thread (another machine's tool calls) is never listed");
+  assert.equal(set.merged().threads.all.length, 2);
   assert.equal(set.patchThread("b", { ...running, status: "archived", last_seq: 9 }), true);
   assert.deepEqual(set.merged().threads.all.map((t) => t.thread.id), ["n"]);
   assert.equal(set.removeThread("b", "n"), true);
