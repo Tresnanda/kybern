@@ -59,6 +59,7 @@ impl NetworkHub {
             // moment after the link closed, and an attempt then would claim the item for nothing.
             online: status.online && self.network.peers.link(id).is_some(),
             paused: entry.paused,
+            time_zone: status.presence.as_ref().and_then(|presence| presence.time_zone.clone()),
             features: status.presence.map(|presence| presence.features),
         })
     }

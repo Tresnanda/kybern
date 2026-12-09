@@ -474,6 +474,7 @@ mod tests {
             harnesses: vec![HarnessSummary { kind: ProviderKind::ClaudeCode, available: true, signed_in: Some(false), version: None }],
             load: Some(0.5),
             battery: None,
+            time_zone: None,
             at: Utc::now(),
         }
     }

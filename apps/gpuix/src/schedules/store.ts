@@ -11,7 +11,9 @@ import type {
 import type {
   ProjectId,
   Schedule,
+  ScheduleComputerChoice,
   ScheduleDraft,
+  ScheduleMachine,
   ScheduleRun,
   ScheduleTiming,
   SchedulesChangedNotification,
@@ -20,11 +22,12 @@ import { NETWORK_FEATURES } from '../../../../packages/kybern-client/src/types.t
 import { OfflineError } from '../../../../packages/kybern-client/src/machineClient.ts'
 import { failure, type Failure } from '../problems/Line.tsx'
 import { toastProblem } from '../problems/toast.ts'
-import { getClient, useApp } from '../state.ts'
+import { getClient, machineOfThreadId, useApp } from '../state.ts'
 import { machineHub, useMachines } from '../machines/index.ts'
 import { toast } from '../shell/toasts.tsx'
 import { openThread } from '../nav/history.ts'
-import { listKey, mergeLists, type Holder, type ListedSchedule, type MachineList, type Machines, type ProjectCopies } from './homes.ts'
+import { sameScheduleMachine } from '../../../../packages/kybern-client/src/scheduleTools.ts'
+import { homeFor, listedProject, listKey, machineOn, mergeLists, projectOn, viewMachine, type Holder, type ListedSchedule, type MachineList, type Machines, type ProjectCopies } from './homes.ts'
 
 export type { ListedSchedule } from './homes.ts'
 
@@ -38,7 +41,19 @@ export interface NewSchedule {
   name?: string
   timing?: ScheduleTiming
   /** An agent's proposal opened from its card: saving answers the card with the edited draft instead of creating. */
-  proposal?: { approvalId: string; threadId: string; draft: ScheduleDraft }
+  proposal?: Proposal
+}
+
+/** An agent's proposal as the editor holds it. */
+export interface Proposal {
+  approvalId: string
+  threadId: string
+  /** As the card holds it: in the terms of the machine the thread is on. */
+  draft: ScheduleDraft
+  /** The machine the thread is on, which creates the schedule: `''` is this computer. */
+  holder: Holder
+  /** The card's computers, with the zone each brings when nobody set one on purpose. */
+  computers: ScheduleComputerChoice[]
 }
 
 interface State {
@@ -75,6 +90,8 @@ export function useSchedules<T>(selector: (s: State) => T) {
 /** Each machine's last list: `''` is this computer. The other machines' lists are saved, so a machine that is away when the app
  * starts still shows its rows, marked unavailable. */
 const lists: Record<Holder, MachineList> = {}
+/** Each other machine's time zone, from its last schedule list: the default zone of a schedule it keeps. */
+const zones: Record<Holder, string> = {}
 const cacheFile = () => path.join(configDir(), 'schedules-cache.json')
 let cacheLoaded = false
 function loadCache() {
@@ -116,8 +133,45 @@ export function newSchedule(prompt = '', projectId: ProjectId | null = null, exa
 }
 
 /** "Open in editor" on an agent's schedule proposal: the editor starts from the card's draft. */
-export function editProposal(approvalId: string, threadId: string, draft: ScheduleDraft) {
-  setSchedules({ openId: null, creating: { prompt: draft.prompt, projectId: draft.project_id, nonce: Date.now(), proposal: { approvalId, threadId, draft } } })
+export function editProposal(approvalId: string, threadId: string, draft: ScheduleDraft, computers: ScheduleComputerChoice[] = []) {
+  const holder = machineOfThreadId(threadId) ?? ''
+  const proposal: Proposal = { approvalId, threadId, draft, holder, computers }
+  setSchedules({ openId: null, creating: { prompt: draft.prompt, projectId: draft.project_id, nonce: Date.now(), proposal } })
+}
+
+const machineNames = (id: string) => machineHub().set.displayName(id)
+
+/** A proposal's draft as this window edits it: the project as listed here and Runs on as this computer says it, for a
+ * thread on another machine (`homes.ts`). */
+export function proposalDraft(proposal: Proposal): ScheduleDraft {
+  const { draft, holder } = proposal
+  if (!holder) return draft
+  return { ...draft, project_id: listedProject(draft.project_id, holder, projectCopies()), machine: viewMachine(draft.machine, holder, machinesNow(), machineNames) }
+}
+
+/** The edited draft in the terms of the machine the proposal came from, which creates the schedule. Throws a readable error
+ * when that machine has no copy of the chosen project. */
+export function proposalAnswer(proposal: Proposal, draft: ScheduleDraft): ScheduleDraft {
+  const { holder } = proposal
+  if (!holder) return draft
+  const m = machinesNow()
+  const project = projectOn(draft.project_id, holder, m, projectCopies())
+  if (!project) throw new Error(`${machineNames(holder)} doesn’t have this project. Add it there, or choose another project.`)
+  return { ...draft, project_id: project, machine: machineOn(draft.machine, holder, m, machineNames) }
+}
+
+/**
+ * The zone a new schedule (or a proposal whose zone nobody set) takes when Runs on changes to `view`: the zone of the machine
+ * that will keep it, read with that machine's schedule list, or from the proposal's computers. `null`: not known, keep it.
+ */
+export function zoneFor(view: ScheduleMachine, proposal: Proposal | undefined): string | null {
+  const holder = proposal?.holder ?? ''
+  const keeper = homeFor(view, proposal ? holder : undefined, machinesNow())
+  if (!keeper) return state.timeZone || null
+  if (zones[keeper]) return zones[keeper]!
+  // The proposal's computers name machines in the terms of the machine it came from.
+  const asked = proposal ? machineOn(view, holder, machinesNow(), machineNames) : view
+  return proposal?.computers.find((choice) => choice.time_zone && sameScheduleMachine(choice.machine, asked))?.time_zone ?? null
 }
 
 /** Newest first by creation, as the list shows them. */
@@ -170,6 +224,7 @@ async function readList(holder: Holder, token: number): Promise<void> {
     const result = await holderClient(holder).call('schedules.list', {})
     if (token !== generation) return
     lists[holder] = { schedules: result.schedules, offline: false }
+    if (holder && result.time_zone) zones[holder] = result.time_zone
     if (!holder) publish({ timeZone: result.time_zone, loaded: true, error: null })
     else {
       saveCache()

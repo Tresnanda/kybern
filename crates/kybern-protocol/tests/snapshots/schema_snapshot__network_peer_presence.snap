@@ -57,6 +57,13 @@ expression: schema_for!(PeerPresence)
       ],
       "format": "float"
     },
+    "time_zone": {
+      "description": "The machine's IANA time zone, such as `Europe/Berlin`: the default zone of a schedule it keeps.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "at": {
       "type": "string",
       "format": "date-time"

@@ -5,6 +5,7 @@
 mod schedule_tool_tests {
     use super::*;
     use crate::network::harness::{Cluster, NodeSpec, WAIT, eventually as wait_until};
+    use crate::orchestrator::remote_delegation::{CallFailure, RemoteHub, RemoteTarget};
 
     /// A thread of the fixture's project in `mode` on `model`, with an active turn.
     async fn schedule_thread(fixture: &Fixture, mode: PermissionMode, model: Option<&str>) -> (Thread, Arc<LiveSession>) {
@@ -22,6 +23,110 @@ mod schedule_tool_tests {
             "timing": { "kind": "weekly", "days": [1, 2, 3, 4, 5], "time": "09:00" },
             "time_zone": "UTC"
         })
+    }
+
+    /// The project's last Claude Code catalog: one model, `id`, shown as `name`.
+    fn catalog(id: &str, name: &str) -> ProviderStatus {
+        ProviderStatus {
+            kind: ProviderKind::ClaudeCode,
+            display_name: "Claude Code".into(),
+            available: true,
+            binary_path: None,
+            version: None,
+            unavailable_reason: None,
+            supported_permission_modes: PermissionMode::ALL.to_vec(),
+            supports_fork: false,
+            supports_model_switch: true,
+            supports_effort_switch: true,
+            supported_efforts: vec![],
+            models: vec![serde_json::from_value(json!({"id": id, "display_name": name, "is_default": true})).unwrap()],
+            instances: vec!["default".into()],
+        }
+    }
+
+    /// Two other members as a proposal sees them: `b` keeps its own schedules and lives in Tokyo, `c` runs a Kybern that
+    /// keeps them where they were made.
+    struct Zoned;
+
+    #[async_trait::async_trait]
+    impl RemoteHub for Zoned {
+        fn self_id(&self) -> String {
+            "a".into()
+        }
+        fn self_name(&self) -> String {
+            "Mac".into()
+        }
+        fn resolve(&self, query: &str) -> Result<RemoteTarget, String> {
+            self.targets().into_iter().find(|target| target.name.eq_ignore_ascii_case(query) || target.id == query).ok_or_else(|| "none".into())
+        }
+        fn target(&self, id: &str) -> Option<RemoteTarget> {
+            let (name, features, zone) = match id {
+                "b" => ("Box B", vec![features::SCHEDULES_HOME_V1.to_string()], "Asia/Tokyo"),
+                "c" => ("Box C", vec![], "America/New_York"),
+                _ => return None,
+            };
+            Some(RemoteTarget { id: id.into(), name: name.into(), online: true, paused: false, features: Some(features), time_zone: Some(zone.into()) })
+        }
+        fn targets(&self) -> Vec<RemoteTarget> {
+            ["b", "c"].iter().filter_map(|id| self.target(id)).collect()
+        }
+        async fn call(&self, _target: &str, _method: &str, _params: serde_json::Value) -> Result<serde_json::Value, CallFailure> {
+            Err(CallFailure::Offline("not used here".into()))
+        }
+        fn changes(&self) -> tokio::sync::broadcast::Receiver<()> {
+            tokio::sync::broadcast::channel(1).1
+        }
+        fn kick(&self) {}
+        async fn kicked(&self) {}
+        fn shutdown(&self) -> tokio_util::sync::CancellationToken {
+            tokio_util::sync::CancellationToken::new()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_proposal_pinned_to_a_machine_that_keeps_it_takes_that_machines_zone_unless_the_agent_named_one() {
+        let mut fixture = Fixture::new();
+        std::fs::create_dir_all(&fixture.root).unwrap();
+        let paths = Paths::resolve(Some(fixture.root.clone())).unwrap();
+        let settings = SettingsStore::load(&paths.settings).unwrap();
+        let (events_tx, _) = crate::bounded_broadcast::channel(64, 8 * 1024 * 1024);
+        let placeholder = Orchestrator::new(Store::open_in_memory().unwrap(), DriverRegistry::default(), events_tx, paths, settings);
+        let orchestrator = std::mem::replace(&mut fixture.orchestrator, placeholder);
+        fixture.orchestrator = orchestrator.with_remote_hub(Arc::new(Zoned));
+        let (thread, live) = schedule_thread(&fixture, PermissionMode::Supervised, None).await;
+        let here = crate::schedules::timing::local_zone_name();
+
+        let mut on_b = weekday_mornings();
+        on_b.as_object_mut().unwrap().remove("time_zone");
+        on_b["computer"] = json!("Box B");
+        let call = start_tool_call(&fixture, &thread, &live, "z1", "kybern_schedule", on_b.clone());
+        let card = secret_card(&live).await;
+        let input: ScheduleProposalInput = serde_json::from_value(fixture.store.approval_get(card).unwrap().unwrap().0.input).unwrap();
+        assert_eq!(input.draft.time_zone, "Asia/Tokyo", "b keeps it, so 09:00 is b's morning");
+        assert_eq!(input.words.timing, "Every weekday at 09:00 (Asia/Tokyo)");
+        // Each computer carries the zone the schedule takes when it is chosen: c keeps none of its own, so it stays here.
+        let zones: Vec<_> = input.computers.iter().map(|choice| (choice.label.as_str(), choice.time_zone.as_deref())).collect();
+        assert_eq!(
+            zones,
+            vec![
+                ("Mac (this computer)", Some(here.as_str())),
+                ("Any computer with this project", Some(here.as_str())),
+                ("Box B", Some("Asia/Tokyo")),
+                ("Box C", Some(here.as_str())),
+            ]
+        );
+        fixture.orchestrator.respond_approval(card, ApprovalDecision::Deny { reason: None }).await.unwrap();
+        call.await.unwrap().unwrap();
+
+        // A zone the agent named stays, wherever it runs.
+        on_b["time_zone"] = json!("Europe/Berlin");
+        let call = start_tool_call(&fixture, &thread, &live, "z2", "kybern_schedule", on_b);
+        let card = secret_card(&live).await;
+        let input: ScheduleProposalInput = serde_json::from_value(fixture.store.approval_get(card).unwrap().unwrap().0.input).unwrap();
+        assert_eq!(input.draft.time_zone, "Europe/Berlin");
+        assert!(input.computers.iter().all(|choice| choice.time_zone.is_none()), "an explicit zone doesn't follow the computer");
+        fixture.orchestrator.respond_approval(card, ApprovalDecision::Deny { reason: None }).await.unwrap();
+        call.await.unwrap().unwrap();
     }
 
     fn existing(fixture: &Fixture, mode: PermissionMode) -> Schedule {
@@ -50,6 +155,7 @@ mod schedule_tool_tests {
         let fixture = Fixture::new();
         std::fs::create_dir_all(&fixture.root).unwrap();
         let (thread, live) = schedule_thread(&fixture, PermissionMode::FullAccess, Some("claude-haiku-4-5")).await;
+        fixture.orchestrator.inner.provider_catalogs.remember(&thread.project_id.to_string(), &[catalog("claude-haiku-4-5", "Claude Haiku 4.5")]);
         let call = start_tool_call(&fixture, &thread, &live, "s1", "kybern_schedule", weekday_mornings());
         let card = secret_card(&live).await;
         let (request, _) = fixture.store.approval_get(card).unwrap().unwrap();
@@ -64,6 +170,8 @@ mod schedule_tool_tests {
         assert_eq!((&input.draft.machine, input.draft.missed), (&ScheduleMachine::Home, ScheduleMissed::Skip));
         assert_eq!(input.words.timing, "Every weekday at 09:00 (UTC)");
         assert_eq!(input.words.permissions, "Full access");
+        // The card names the model as the model pickers do, not by its id.
+        assert_eq!((input.words.agent.as_str(), input.words.model_name.as_deref()), ("Claude Code · Claude Haiku 4.5", Some("Claude Haiku 4.5")));
 
         // An older client shows it as a permission card; its Allow saves the proposal as it is.
         fixture.orchestrator.respond_approval(card, ApprovalDecision::AllowOnce).await.unwrap();
@@ -206,6 +314,9 @@ mod schedule_tool_tests {
             a.state.orchestrator.remote_hub().and_then(|hub| hub.target(&b.id())).is_some_and(|target| target.features.is_some())
         })
         .await;
+        // b's presence names its time zone, the default of a schedule b keeps.
+        let b_zone = a.state.orchestrator.remote_hub().and_then(|hub| hub.target(&b.id())).and_then(|target| target.time_zone);
+        assert_eq!(b_zone, Some(crate::schedules::timing::local_zone_name()));
         let on_b = b
             .state
             .orchestrator

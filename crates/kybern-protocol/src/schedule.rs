@@ -441,8 +441,12 @@ pub struct ScheduleProposalWords {
     /// Where it runs, such as "fedora (this computer)".
     pub computer: String,
     pub project: String,
-    /// Harness, account, model and effort, such as "Claude Code · Haiku 4.5 · low".
+    /// Harness, account, model and effort, such as "Claude Code · Claude Haiku 4.5 · Low".
     pub agent: String,
+    /// The model's display name from the harness's model catalog ("Claude Haiku 4.5"), when the catalog names it.
+    /// `agent` already uses it; this is for a client that lays out the agent itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_name: Option<String>,
     pub permissions: String,
     /// What each run does with threads.
     pub each_run: String,
@@ -458,6 +462,10 @@ pub struct ScheduleComputerChoice {
     /// The machine can't be reached now; a run there would be skipped.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub offline: bool,
+    /// The time zone the schedule takes when this computer is chosen: the zone of the machine that would keep it.
+    /// Absent when the zone was set on purpose (or the timing is an instant), so it stays as the draft has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
 }
 
 /// What an agent changes on an existing schedule (`kybern_schedule` with an id, `kybern_schedule_delete`,

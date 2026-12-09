@@ -1,12 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  scheduleProposalAgent,
   scheduleProposalAnswer,
   scheduleProposalInput,
+  scheduleProposalTiming,
   scheduleProposalLine,
   scheduleProposalSaved,
   scheduleTool,
   scheduleToolLabel,
+  withScheduleComputer,
 } from "../src/scheduleTools.ts";
 import { toolLine } from "../src/toolActivity.ts";
 
@@ -51,4 +54,27 @@ test("schedule tools read as what they did, under any harness's spelling", () =>
   assert.equal(scheduleToolLabel("schedule", { schedule_id: "s", enabled: false, operation_id: "o" }, true), "Paused a schedule");
   assert.equal(scheduleToolLabel("schedule", { schedule_id: "s", enabled: true, prompt: "x" }, false), "Updating a schedule");
   assert.equal(toolLine({ id: "1", name: "mcp__kybern__kybern_schedule_delete", input: {} }).verb, "Deleted a schedule");
+});
+
+test("a default zone follows the computer that will keep the schedule; one set on purpose stays", () => {
+  const tokyo = { machine: { kind: "fixed", machine_id: "b", name: "Box B" }, label: "Box B", time_zone: "Asia/Tokyo" };
+  const input = scheduleProposalInput(approval({ draft, words: { timing: "Every day at 09:00 (UTC)" }, computers: [tokyo, { machine: { kind: "home" }, label: "Mac", time_zone: "" }] }));
+  assert.equal(input.computers[0].time_zone, "Asia/Tokyo");
+  assert.equal(input.computers[1].time_zone, undefined, "an empty zone is no zone");
+  const moved = withScheduleComputer(input.draft, input.computers[0]);
+  assert.deepEqual([moved.machine, moved.time_zone], [tokyo.machine, "Asia/Tokyo"]);
+  assert.equal(scheduleProposalTiming(input, moved), "Every day at 09:00 (Asia/Tokyo)");
+  // A choice without a zone (the agent named one, or the timing is an instant) keeps the draft's.
+  assert.equal(withScheduleComputer(moved, input.computers[1]).time_zone, "Asia/Tokyo");
+  assert.equal(scheduleProposalTiming(input, input.draft), "Every day at 09:00 (UTC)");
+});
+
+test("the card names the model by its display name, from the daemon or the client's catalog", () => {
+  const withModel = { ...draft, model: "claude-haiku-5-5" };
+  const older = scheduleProposalInput(approval({ draft: withModel, words: { agent: "Claude Code · claude-haiku-5-5 · low" } }));
+  assert.equal(scheduleProposalAgent(older, "Claude Haiku 5.5"), "Claude Code · Claude Haiku 5.5 · low");
+  assert.equal(scheduleProposalAgent(older, null), "Claude Code · claude-haiku-5-5 · low");
+  const newer = scheduleProposalInput(approval({ draft: withModel, words: { agent: "Claude Code · Claude Haiku 5.5 · Low", model_name: "Claude Haiku 5.5" } }));
+  assert.equal(newer.words.model_name, "Claude Haiku 5.5");
+  assert.equal(scheduleProposalAgent(newer, "Something else"), "Claude Code · Claude Haiku 5.5 · Low");
 });

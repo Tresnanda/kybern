@@ -63,6 +63,8 @@ pub struct RemoteTarget {
     pub paused: bool,
     /// The features it listed in its last presence, `None` until one arrived.
     pub features: Option<Vec<String>>,
+    /// The time zone it named in its last presence; `None` until one arrived, and from a Kybern that doesn't say.
+    pub time_zone: Option<String>,
 }
 
 /// A member of the network as `kybern_machines` shows it (design §6.3). Never carries an address or a key.

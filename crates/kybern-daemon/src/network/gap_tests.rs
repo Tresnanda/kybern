@@ -57,6 +57,7 @@ fn presence(version: &str, features: &[&str]) -> PeerPresence {
         harnesses: vec![],
         load: None,
         battery: None,
+        time_zone: None,
         at: Utc::now(),
     }
 }

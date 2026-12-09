@@ -44,7 +44,7 @@ import { useControls } from '../kit/controls.ts'
 import { withAlpha } from '../kit/Switch.tsx'
 import { settingsCardStyle, useGlass } from '../platform/glass.ts'
 import { clockLabel, countdown, daysCaption, fullWhen, outcomeLabel, presetOf, summaryParts, type Preset } from './format.ts'
-import { createSchedule, loadRuns, machinesNow, moveSchedule, projectCopies, runScheduleNow, saveSchedule, scheduleState, setSchedules, useSchedules, type ListedSchedule } from './store.ts'
+import { createSchedule, loadRuns, machinesNow, moveSchedule, projectCopies, proposalAnswer, proposalDraft, runScheduleNow, saveSchedule, scheduleState, setSchedules, useSchedules, zoneFor, type ListedSchedule } from './store.ts'
 import { respondApprovalIn } from '../transcript/store.ts'
 import { scheduleProposalAnswer } from '../../../../packages/kybern-client/src/scheduleTools.ts'
 import { draftFor, homeFor, holderMachine, listedProject, moveOffer, projectOn, viewMachine } from './homes.ts'
@@ -163,7 +163,7 @@ export function ScheduleEditor({ schedule }: { schedule: ListedSchedule | null }
 
   const initial = (): ScheduleDraft => {
     if (schedule) return draftOf(schedule)
-    if (creating?.proposal) return creating.proposal.draft
+    if (creating?.proposal) return proposalDraft(creating.proposal)
     const fallback = available.find((p) => p.kind === settings?.default_provider) ?? available[0]
     const timing: ScheduleTiming = creating?.timing ?? { kind: 'weekly', days: [1, 2, 3, 4, 5], time: '09:00' }
     const projectId = creating?.projectId ?? projects[0]?.id ?? ''
@@ -184,6 +184,13 @@ export function ScheduleEditor({ schedule }: { schedule: ListedSchedule | null }
     }
   }
   const [draft, setDraft] = useState<ScheduleDraft>(initial)
+  // A new schedule's zone is the zone of the machine that will keep it, until someone sets one on purpose: a proposal whose
+  // agent named a zone brings no zones with its computers, and an existing schedule keeps the zone it has.
+  const zoneFollows = !schedule && (!creating?.proposal || creating.proposal.computers.some((choice) => !!choice.time_zone))
+  const chooseMachine = (machine: ScheduleMachine) => {
+    const zone = zoneFollows ? zoneFor(machine, creating?.proposal) : null
+    patch({ machine, ...(zone ? { time_zone: zone } : {}) })
+  }
   // "Certain days" and "Every weekday" are both weekly timings: the choice stays what was picked, even on Monday to Friday.
   const [preset, setPreset] = useState<Preset>(() => presetOf(draft.timing))
   const [saving, setSaving] = useState(false)
@@ -252,10 +259,10 @@ export function ScheduleEditor({ schedule }: { schedule: ListedSchedule | null }
       const proposal = schedule ? undefined : creating?.proposal
       if (schedule) await saveTo(schedule, body)
       else if (proposal) {
-        // The agent's card is answered with this draft; the daemon creates it and tells the agent.
-        await respondApprovalIn(proposal.threadId, proposal.approvalId, scheduleProposalAnswer(body))
+        // The agent's card is answered with this draft, in the terms of the thread's machine, which creates it and tells the agent.
+        await respondApprovalIn(proposal.threadId, proposal.approvalId, scheduleProposalAnswer(proposalAnswer(proposal, body)))
         setSchedules({ creating: null })
-        openThread(proposal.threadId)
+        openThread(proposal.threadId, proposal.holder || undefined)
       } else await createSchedule(body)
     } catch (e) {
       setError(problemLine(e, { action: schedule ? 'save the schedule' : creating?.proposal ? 'approve the schedule' : 'create the schedule' }))
@@ -363,7 +370,7 @@ export function ScheduleEditor({ schedule }: { schedule: ListedSchedule | null }
 
       <div style={{ ...card, display: 'flex', flexDirection: 'column', paddingLeft: 14, paddingRight: 14, paddingTop: 4, paddingBottom: 4, marginTop: 12 }}>
         <CardRow icon={N.laptop} label="Computer" testId="schedule-runs-on">
-          <MachinePicker value={draft.machine} projectName={projectName} onChange={(machine) => patch({ machine })} />
+          <MachinePicker value={draft.machine} projectName={projectName} onChange={chooseMachine} />
         </CardRow>
         <CardRow icon={N.folder} label="Project" divided>
           <ProjectPickChip projectId={draft.project_id || null} projects={projects} onPick={(project_id) => patch({ project_id })} />
