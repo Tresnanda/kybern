@@ -31,6 +31,18 @@ impl Pair {
         self.b.state.store.events_for_thread(thread_id).unwrap().into_iter().map(|event| event.payload).collect()
     }
 
+    /// The inbound thread's turns, in order: `true` for a start, `false` for an end.
+    fn turns_on_b(&self, thread_id: Uuid) -> Vec<bool> {
+        self.events_on_b(thread_id)
+            .into_iter()
+            .filter_map(|event| match event {
+                EventPayload::TurnStarted { .. } => Some(true),
+                EventPayload::TurnCompleted { .. } => Some(false),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// What `peer.tool.call` carries from a, for tests that talk to machine b's side directly.
     fn call_params(&self, tool: &str, args: serde_json::Value, cap: PermissionMode) -> PeerToolCallParams {
         PeerToolCallParams {
@@ -169,6 +181,13 @@ async fn a_forwarded_read_runs_on_the_other_machine_and_leaves_audit_events_on_a
     assert_eq!(started[0].input["from"]["permission_cap"], "auto");
     let completed = events.iter().filter(|event| matches!(event, EventPayload::ToolCallCompleted { is_error: false, .. })).count();
     assert_eq!(completed, 2);
+    // Each call's turn ends with it (no "working" thread on b), and its bubble names the calling thread once.
+    assert_eq!(p.turns_on_b(thread.id), [true, false, true, false]);
+    let bubble = events.iter().find_map(|event| match event {
+        EventPayload::TurnStarted { message, .. } => Some(message.plain_text()),
+        _ => None,
+    });
+    assert_eq!(bubble.as_deref(), Some(format!("Tool calls from {} · Parent on a", crate::rpc::hostname()).as_str()));
 
     // Nothing can message it (`threads.list` leaves it out unless `include_inbound`).
     let error = p.b.state.orchestrator.send(thread.id, UserMessage::text("hello?")).await.unwrap_err();
@@ -404,6 +423,8 @@ async fn kybern_machines_lists_the_network_without_addresses_or_keys() {
     assert!(other["features"].as_array().unwrap().iter().any(|f| f == "tools.forward.v1"));
     let projects = other["projects"].as_array().expect("b answered about itself");
     assert!(projects.iter().any(|project| project["name"] == "repo-b" && project["repo"]["root_commit"].is_string()), "{other}");
+    // A listing changes nothing on b, so b keeps no inbound thread (and no turn) for it.
+    assert!(p.inbound_on_b().is_empty(), "{:?}", p.inbound_on_b());
     let text = listing.to_string();
     for forbidden in ["signing_key", "sealing_key", "127.", "token", "address"] {
         assert!(!text.contains(forbidden), "kybern_machines must not show {forbidden}: {text}");
@@ -656,4 +677,94 @@ async fn idle_inbound_session_is_not_counted_as_busy_and_undeliverable_queued_me
     let (_, ()) = tokio::join!(call, check_busy);
     let after = p.b.state.orchestrator.session_activity().await.unwrap();
     assert_eq!((after.live, after.idle), (0, 0), "once the call finishes, inbound session is idle again");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_inbound_turn_stays_open_only_while_a_card_waits_and_closes_once() {
+    let Some(p) = Pair::new().await else { return };
+    // A card nobody answers before the call's deadline: the call ends, the turn stays open for its retry.
+    let mut asked = p.call_params("kybern_preview_open", json!({"target": "https://example.com/waiting"}), PermissionMode::Supervised);
+    asked.deadline_ms = Some(1_000);
+    assert!(p.serve_on_b(asked.clone()).await.is_err());
+    let thread = p.inbound_on_b().remove(0);
+    let card = p.pending_on_b().into_iter().next().expect("the card waits on b");
+    assert_eq!(p.turns_on_b(thread.id), [true], "an unanswered card keeps the turn open");
+
+    // Answered, the agent's retry of the same operation finds the card in that turn, runs, and ends it.
+    p.b.state.orchestrator.respond_approval(card.id, ApprovalDecision::AllowOnce).await.unwrap();
+    asked.deadline_ms = None;
+    p.serve_on_b(asked).await.unwrap();
+    assert_eq!(p.turns_on_b(thread.id), [true, false]);
+
+    // Stop on a turn that waits ends it once and declines the card; nothing ends it a second time.
+    let mut waiting = p.call_params("kybern_preview_open", json!({"target": "https://example.com/stopped"}), PermissionMode::Supervised);
+    waiting.deadline_ms = Some(1_000);
+    assert!(p.serve_on_b(waiting).await.is_err());
+    assert_eq!(p.turns_on_b(thread.id), [true, false, true]);
+    p.b.state.orchestrator.stop_thread(thread.id, "test").await.unwrap();
+    assert!(p.pending_on_b().is_empty(), "Stop declined the card");
+    assert_eq!(p.turns_on_b(thread.id), [true, false, true, false]);
+    p.b.state.orchestrator.archive_inbound_threads(&p.a.id(), p.parent.id).await.unwrap();
+    assert_eq!(p.turns_on_b(thread.id), [true, false, true, false], "archiving after Stop ends no turn twice");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restart_closes_open_inbound_turns_and_archives_listing_only_inbound_threads() {
+    let Some(p) = Pair::new().await else { return };
+    let mut asked = p.call_params("kybern_preview_open", json!({"target": "https://example.com/restart"}), PermissionMode::Supervised);
+    asked.deadline_ms = Some(1_000);
+    assert!(p.serve_on_b(asked).await.is_err());
+    let open = p.inbound_on_b().remove(0);
+    assert_eq!(p.turns_on_b(open.id), [true]);
+
+    // What an older version left for every `kybern_machines` listing: an inbound thread holding only that call.
+    let origin_thread = Uuid::now_v7();
+    let mut stray = open.clone();
+    stray.id = Uuid::now_v7();
+    stray.inbound.as_mut().unwrap().thread_id = origin_thread;
+    p.b.state.store.thread_upsert(&stray).unwrap();
+    let turn = Uuid::now_v7();
+    let orchestrator = &p.b.state.orchestrator;
+    orchestrator.emit(stray.id, Some(turn), EventPayload::TurnStarted { message_id: Uuid::now_v7(), message: UserMessage::text("Tool calls") }).unwrap();
+    let call = ToolCall { id: "fwd:listing".into(), name: "kybern_machines".into(), input: json!({}), parent_id: None };
+    orchestrator.emit(stray.id, Some(turn), EventPayload::ToolCallStarted { call, origin: EventOrigin::Root }).unwrap();
+
+    orchestrator.recover_after_restart().await.unwrap();
+    assert_eq!(p.turns_on_b(open.id), [true, false], "the open inbound turn was closed");
+    assert!(p.pending_on_b().is_empty(), "its card was declined");
+    let open = p.b.state.store.thread_get(open.id).unwrap().unwrap();
+    assert_eq!(open.status, ThreadStatus::Idle, "a thread that recorded real calls stays");
+    let stray = p.b.state.store.thread_get(stray.id).unwrap().unwrap();
+    assert_eq!(stray.status, ThreadStatus::Archived, "a listing-only inbound thread is archived");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn settings_and_messages_aimed_at_an_inbound_thread_are_refused_with_a_problem() {
+    let Some(p) = Pair::new().await else { return };
+    let inbound = p.serve_on_b(p.call_params("kybern_threads_search", json!({}), PermissionMode::Auto)).await.unwrap().inbound_thread_id;
+    let before = p.b.state.store.thread_get(inbound).unwrap().unwrap();
+    let update = |permission_mode: Option<PermissionMode>, model: Option<String>| methods::ThreadsUpdateParams {
+        thread_id: inbound,
+        title: None,
+        pinned: None,
+        permission_mode,
+        model,
+        effort: None,
+        keep_out_of_older: None,
+        move_out_of_older: false,
+    };
+    let orchestrator = &p.b.state.orchestrator;
+    let refusals = [
+        orchestrator.update_session_fields(update(Some(PermissionMode::FullAccess), None)).await.unwrap_err(),
+        orchestrator.update_session_fields(update(None, Some("other-model".into()))).await.unwrap_err(),
+        orchestrator.update_thread_fields(update(Some(PermissionMode::FullAccess), None)).unwrap_err(),
+        orchestrator.send(inbound, UserMessage::text("hello?")).await.unwrap_err(),
+    ];
+    for error in refusals {
+        let problem = crate::problem::typed(&error).unwrap_or_else(|| panic!("an untyped refusal: {error:#}"));
+        assert_eq!(problem.subject.as_deref(), Some(super::inbound::INBOUND_SUBJECT), "{error:#}");
+        assert!(error.to_string().contains("only records"), "{error:#}");
+    }
+    let after = p.b.state.store.thread_get(inbound).unwrap().unwrap();
+    assert_eq!((after.permission_mode, after.model), (before.permission_mode, before.model));
 }

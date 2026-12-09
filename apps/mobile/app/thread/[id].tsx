@@ -21,6 +21,7 @@ import { ApprovalPanel, AsyncQuestions } from "../../src/features/Approvals";
 import { Composer, ComposerBottomSpace, useKeyboardSettle } from "../../src/features/Composer";
 import Animated from "react-native-reanimated";
 import { ArchivedBar } from "../../src/features/ArchivedBar";
+import { InboundBanner } from "../../src/features/InboundBanner";
 import { InspectorColumn } from "../../src/features/Inspector";
 import { TranscriptRow } from "../../src/features/Transcript";
 import { ThreadPanels } from "../../src/features/ThreadPanels";
@@ -782,6 +783,13 @@ export default function ThreadScreen() {
               </View>
             </FooterCard>
           )}
+          {thread?.inbound && (
+            <FooterCard>
+              <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
+                <InboundBanner thread={thread} />
+              </View>
+            </FooterCard>
+          )}
           {/* The dock: the composer card and the space under it. The bottom edge
               lives behind the card only: solid at the screen edge (and under the
               card's lower part), clear by the card's middle, so it never reaches
@@ -808,12 +816,15 @@ export default function ThreadScreen() {
                   !snapshot.loaded ||
                   thread?.status === "archived" ||
                   !!thread?.moved ||
+                  !!thread?.inbound ||
                   (subagent && !subagentWorking)
                 }
                 placeholder={
                   thread?.moved
                     ? "This thread is moving or has moved to another machine"
-                    : subagent
+                    : thread?.inbound
+                      ? "This thread takes no messages"
+                      : subagent
                       ? subagentWorking
                         ? "Message this subagent…"
                         : "This subagent has finished"

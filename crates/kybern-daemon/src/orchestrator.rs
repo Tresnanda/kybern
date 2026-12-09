@@ -1505,6 +1505,10 @@ impl Orchestrator {
                 }
             }
         }
+        // Inbound threads rest as idle between calls, so the loop below never sees their open turns.
+        if let Err(error) = self.inbound_recover_after_restart().await {
+            tracing::warn!(%error, "could not close the inbound turns left open");
+        }
         for mut t in self.inner.store.threads_running()? {
             let last_turn = self.inner.store.events_for_thread(t.id)?.iter().rev().find_map(|e| match e.payload {
                 EventPayload::TurnStarted { .. } => e.turn_id,
@@ -2243,6 +2247,9 @@ impl Orchestrator {
         if t.subagent.is_some() {
             return Err(anyhow!(subagents::READ_ONLY_ERROR));
         }
+        if t.inbound.is_some() {
+            return Err(inbound::read_only(&t));
+        }
         if let Some(title) = params.title {
             t.title = title;
         }
@@ -2354,7 +2361,7 @@ impl Orchestrator {
                 return Err(anyhow!(subagents::READ_ONLY_ERROR));
             }
             if current.inbound.is_some() {
-                return Err(anyhow!(inbound::INBOUND_READ_ONLY));
+                return Err(inbound::read_only(&current));
             }
             if let Some(moved) = &current.moved {
                 return Err(anyhow!(move_thread::moved_message(moved)));
@@ -3470,6 +3477,11 @@ impl Orchestrator {
         // Interrupting a subagent thread stops that subagent, not its parent.
         if self.inner.store.thread_get(thread_id)?.is_some_and(|thread| thread.subagent.is_some()) {
             self.stop_runtime_task(thread_id, "").await?;
+            return Ok(());
+        }
+        // An inbound thread has no agent to interrupt: Stop closes its open turn.
+        if self.inner.store.thread_get(thread_id)?.is_some_and(|thread| thread.inbound.is_some()) {
+            self.stop_inbound(thread_id).await;
             return Ok(());
         }
         // The thread is flagged (it cannot delegate any more) and interrupted
@@ -6466,6 +6478,7 @@ fn sentence_case(title: &str) -> String {
 pub(crate) use askpass::PromptReply;
 pub(crate) use groups::{member_dir, pr_repo_dir, probe_member};
 /// What `kybern askpass` gets back for a prompt.
+pub(crate) use inbound::InboundReadOnly;
 pub(crate) use session_clear::{ClearRefused, cleared_sessions_by_thread};
 
 /// The wait budget of the summoned-card tools (sign-in, question, permission, terminal).

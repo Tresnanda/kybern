@@ -146,10 +146,11 @@ fn clip(text: &str, max: usize) -> String {
 }
 
 impl Orchestrator {
-    /// Reject a mutation of a subagent thread.
+    /// Reject a mutation of a subagent or inbound thread.
     pub(super) fn ensure_not_subagent(&self, thread_id: ThreadId) -> Result<()> {
         match self.inner.store.thread_get(thread_id)? {
             Some(thread) if thread.subagent.is_some() => Err(anyhow!(READ_ONLY_ERROR)),
+            Some(thread) if thread.inbound.is_some() => Err(super::inbound::read_only(&thread)),
             _ => Ok(()),
         }
     }
