@@ -50,6 +50,17 @@ export function viewMachine(machine: ScheduleMachine, holder: Holder, m: Machine
   return machine
 }
 
+/**
+ * Runs on as `holder` says it: the reverse of `viewMachine`, for a draft sent to another machine's daemon to create there
+ * (an agent's proposal from a thread on that machine). "This computer" here is this one by id; that machine is its "home".
+ */
+export function machineOn(view: ScheduleMachine, holder: Holder, m: Machines, names: (id: string) => string | undefined): ScheduleMachine {
+  if (!holder) return view
+  if (view.kind === 'home') return m.localId ? { kind: 'fixed', machine_id: m.localId, name: names(m.localId) ?? m.localId } : view
+  if (view.kind === 'fixed' && view.machine_id === holder) return { kind: 'home' }
+  return view
+}
+
 /** The machine a schedule with this Runs on is kept by. `current` is where it is now (`undefined` for a new one). */
 export function homeFor(view: ScheduleMachine, current: Holder | undefined, m: Machines): Holder {
   if (view.kind === 'home') return ''

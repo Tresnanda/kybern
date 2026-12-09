@@ -254,7 +254,7 @@ impl Orchestrator {
 
     /// The member a schedule with this Runs on is kept by, when that isn't this machine: a fixed member that lists
     /// `schedules.home.v1`. One that doesn't (or hasn't said yet) leaves the schedule here.
-    fn adopting_member(&self, machine: &ScheduleMachine) -> Option<super::remote_delegation::RemoteTarget> {
+    pub(super) fn adopting_member(&self, machine: &ScheduleMachine) -> Option<super::remote_delegation::RemoteTarget> {
         let ScheduleMachine::Fixed { machine_id, .. } = machine else { return None };
         let hub = self.remote_hub()?;
         if hub.self_id() == *machine_id {

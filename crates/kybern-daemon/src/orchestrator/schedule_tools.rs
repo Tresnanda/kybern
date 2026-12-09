@@ -7,6 +7,9 @@
 //! account, model, effort and permission mode, runs on the thread's machine unless the agent names another one or
 //! "any", and is not tied to the calling thread. The user may change it in the card or the editor; the agent gets back
 //! the schedule as saved. A wait that runs out leaves the card open, and the agent calls again with the same arguments.
+//! Without a zone from the agent, the zone is the one of the machine that will keep the schedule (a member that keeps its
+//! own names its zone in its presence), and each computer in the card carries the zone it would bring. The card names the
+//! model by the display name in this machine's last catalog.
 //! A retried call with the same operation returns the first result (an operation receipt), so nothing is made twice.
 //!
 //! **Changing** (edit, pause, resume, delete, run now) asks nothing, as in T3, but only for a schedule whose permission
@@ -309,6 +312,17 @@ fn timing_words(timing: &ScheduleTiming, zone_name: &str) -> String {
     }
 }
 
+/// An effort as the desktop shows it: `xhigh` is "X-High", the rest capitalized.
+fn effort_label(effort: &str) -> String {
+    match effort.trim() {
+        "xhigh" => "X-High".into(),
+        other => {
+            let mut chars = other.chars();
+            chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+        }
+    }
+}
+
 fn lower_first(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map(|first| first.to_lowercase().chain(chars).collect()).unwrap_or_default()
@@ -415,14 +429,17 @@ impl Orchestrator {
         let (Some(prompt), Some(timing_args)) = (args.prompt.filter(|prompt| !prompt.trim().is_empty()), args.timing) else {
             bail!("To propose a schedule, pass prompt and timing. To change one, pass its schedule_id.");
         };
-        let zone_name =
-            args.time_zone.map(|zone| zone.trim().to_owned()).filter(|zone| !zone.is_empty()).unwrap_or_else(timing::local_zone_name);
-        let zone = timing::zone(&zone_name).map_err(|error| anyhow!(error))?;
-        let timing = timing_args.timing(&zone)?;
         let machine = match args.computer.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
             Some(text) => self.resolve_computer(text, None)?,
             None => ScheduleMachine::Home,
         };
+        // A zone the agent names stays; otherwise the zone of the machine that will keep the schedule, which follows a
+        // change of computer in the card.
+        let explicit_zone = args.time_zone.map(|zone| zone.trim().to_owned()).filter(|zone| !zone.is_empty());
+        let zone_follows = explicit_zone.is_none();
+        let zone_name = explicit_zone.unwrap_or_else(|| self.keeper_zone(&machine));
+        let zone = timing::zone(&zone_name).map_err(|error| anyhow!(error))?;
+        let timing = timing_args.timing(&zone)?;
         let draft = ScheduleDraft {
             name: args.name.unwrap_or_default(),
             prompt,
@@ -441,7 +458,7 @@ impl Orchestrator {
         // Checked before the user is asked, so the card never shows a schedule that can't be saved.
         let checked = self.new_schedule(draft)?;
         let draft = checked.draft();
-        let input = self.proposal_input(&draft, &checked)?;
+        let input = self.proposal_input(&draft, &checked, zone_follows)?;
         let summary = format!("Schedule “{}”, {}?", draft.name, lower_first(&input.words.timing));
         let key = format!("schedule:{}", digest(&json!([&draft])));
         let input = serde_json::to_value(&input)?;
@@ -527,8 +544,18 @@ impl Orchestrator {
         }
     }
 
-    /// The card's input: the draft, the same in words, the next times and the computers to choose from.
-    fn proposal_input(&self, draft: &ScheduleDraft, checked: &Schedule) -> Result<ScheduleProposalInput> {
+    /// The zone a schedule with this Runs on gets when nobody named one: the zone of the machine that will keep it (a
+    /// member that keeps its own schedules and said its zone), else this machine's.
+    fn keeper_zone(&self, machine: &ScheduleMachine) -> String {
+        self.adopting_member(machine)
+            .and_then(|target| target.time_zone)
+            .filter(|zone| !zone.trim().is_empty())
+            .unwrap_or_else(timing::local_zone_name)
+    }
+
+    /// The card's input: the draft, the same in words, the next times and the computers to choose from. `zone_follows`:
+    /// nobody named the zone, so each computer carries the zone the schedule takes when it is chosen.
+    fn proposal_input(&self, draft: &ScheduleDraft, checked: &Schedule, zone_follows: bool) -> Result<ScheduleProposalInput> {
         let zone = timing::zone(&draft.time_zone).unwrap_or(jiff::tz::TimeZone::UTC);
         let next_runs = match checked.next_run_at {
             Some(first) => {
@@ -541,8 +568,18 @@ impl Orchestrator {
         let project = self.inner.store.project_get(draft.project_id)?.map(|project| project.name).unwrap_or_default();
         let here = self.schedule_home_name();
         let mut computers = vec![
-            ScheduleComputerChoice { machine: ScheduleMachine::Home, label: format!("{here} (this computer)"), offline: false },
-            ScheduleComputerChoice { machine: ScheduleMachine::Any, label: "Any computer with this project".into(), offline: false },
+            ScheduleComputerChoice {
+                machine: ScheduleMachine::Home,
+                label: format!("{here} (this computer)"),
+                offline: false,
+                time_zone: None,
+            },
+            ScheduleComputerChoice {
+                machine: ScheduleMachine::Any,
+                label: "Any computer with this project".into(),
+                offline: false,
+                time_zone: None,
+            },
         ];
         if let Some(hub) = self.remote_hub() {
             let mut targets = hub.targets();
@@ -551,15 +588,25 @@ impl Orchestrator {
                 offline: !target.online || target.paused,
                 label: target.name.clone(),
                 machine: ScheduleMachine::Fixed { machine_id: target.id, name: target.name },
+                time_zone: None,
             }));
         }
+        // An instant (once, every few hours) runs when it runs whatever the zone, so only clock times follow the computer.
+        let clock_time = matches!(draft.timing, ScheduleTiming::Daily { .. } | ScheduleTiming::Weekly { .. } | ScheduleTiming::Cron { .. });
+        if zone_follows && clock_time {
+            for choice in &mut computers {
+                choice.time_zone = Some(self.keeper_zone(&choice.machine));
+            }
+        }
+        let model_name = self.model_display_name(draft.project_id, draft.provider.kind, draft.model.as_deref());
         let words = ScheduleProposalWords {
             name: draft.name.clone(),
             prompt: draft.prompt.clone(),
             timing: timing_words(&draft.timing, &draft.time_zone),
             computer: self.computer_words(&draft.machine, None),
             project,
-            agent: self.agent_words(&draft.provider, draft.model.as_deref(), draft.effort.as_deref()),
+            agent: self.card_agent_words(&draft.provider, model_name.as_deref().or(draft.model.as_deref()), draft.effort.as_deref()),
+            model_name,
             permissions: mode_label(draft.permission_mode.unwrap_or(PermissionMode::Supervised)).into(),
             each_run: policy_words(draft.thread_policy).into(),
             if_missed: missed_words(draft.missed).into(),
@@ -602,6 +649,37 @@ impl Orchestrator {
             parts.push(effort.to_owned());
         }
         parts.join(" · ")
+    }
+
+    /// The agent as the card and the desktop editor show it: "Claude Code · work · Claude Haiku 4.5 · Low". `model` is
+    /// the model's display name where the catalog has one.
+    fn card_agent_words(&self, provider: &ProviderInstance, model: Option<&str>, effort: Option<&str>) -> String {
+        let effort = effort.map(effort_label);
+        self.agent_words(provider, model, effort.as_deref())
+    }
+
+    /// The display name of `model` (`None`: the harness's default) in this machine's last catalog for the project. The
+    /// catalog is the one saved after the last model list; nothing is probed here.
+    fn model_display_name(&self, project_id: ProjectId, kind: ProviderKind, model: Option<&str>) -> Option<String> {
+        let (statuses, _) = self.inner.provider_catalogs.last_known(&project_id.to_string())?;
+        let models = &statuses.iter().find(|status| status.kind == kind)?.models;
+        let found = match model.map(str::trim).filter(|model| !model.is_empty()) {
+            None => models.iter().find(|entry| entry.is_default),
+            Some(id) => {
+                let base = id.split('[').next().unwrap_or(id);
+                models
+                    .iter()
+                    .find(|entry| entry.id == id)
+                    .or_else(|| models.iter().find(|entry| entry.variants.iter().any(|variant| variant.id == id)))
+                    .or_else(|| models.iter().find(|entry| entry.resolved_id.as_deref() == Some(id)))
+                    .or_else(|| {
+                        models
+                            .iter()
+                            .find(|entry| entry.resolved_id.as_deref().is_some_and(|resolved| resolved.split('[').next() == Some(base)))
+                    })
+            }
+        };
+        found.map(|entry| entry.display_name.trim().to_owned()).filter(|name| !name.is_empty())
     }
 
     /// An agent's name for a computer as a [`ScheduleMachine`] in the terms of the machine that keeps the schedule:

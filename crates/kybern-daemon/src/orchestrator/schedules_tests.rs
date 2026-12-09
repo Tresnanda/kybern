@@ -378,6 +378,7 @@ mod schedule_tests {
                 online: self.online.lock().unwrap().contains(&id),
                 paused: false,
                 features: None,
+                time_zone: None,
             })
         }
         fn targets(&self) -> Vec<RemoteTarget> {

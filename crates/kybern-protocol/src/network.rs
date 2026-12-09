@@ -972,6 +972,9 @@ pub struct PeerPresence {
     /// Percent, absent without a battery.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub battery: Option<f32>,
+    /// The machine's IANA time zone, such as `Europe/Berlin`: the default zone of a schedule it keeps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
     pub at: DateTime<Utc>,
 }
 

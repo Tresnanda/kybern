@@ -182,7 +182,7 @@ pub fn summarize(statuses: &[ProviderStatus]) -> Vec<HarnessSummary> {
 }
 
 /// The status of every harness on this machine, from the cache `providers.list` shares. With a
-/// `project_id` and `cwd`, a project's own settings apply.
+/// `project_id` and `cwd`, a project's own settings apply, and a fresh catalog is kept as the project's last good one.
 pub async fn provider_statuses(
     state: &AppState,
     project_id: Option<kybern_protocol::ProjectId>,
@@ -228,7 +228,13 @@ pub async fn provider_statuses(
                     }
                 }
             });
-            futures::future::join_all(probes).await
+            let statuses = futures::future::join_all(probes).await;
+            // A project's catalog is also its last good one, which reads that work without a probe use (the model names on a
+            // schedule card, Cursor's catalog), as the orchestrator's own refresh keeps it.
+            if let Some(project_id) = project_id {
+                state.provider_catalogs.remember(&project_id.to_string(), &statuses);
+            }
+            statuses
         })
         .await
 }

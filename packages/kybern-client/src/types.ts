@@ -2785,8 +2785,10 @@ export interface ScheduleProposalWords {
   timing: string;
   computer: string;
   project: string;
-  /** Agent · account · model · effort. */
+  /** Agent · account · model · effort, the model by its display name where the daemon's catalog has one. */
   agent: string;
+  /** The model's display name ("Claude Haiku 4.5"), when the daemon's catalog names it. Newer daemons only. */
+  model_name?: string | null;
   permissions: string;
   /** "Starts a new thread each time", … */
   each_run: string;
@@ -2799,6 +2801,9 @@ export interface ScheduleComputerChoice {
   machine: ScheduleMachine;
   label: string;
   offline?: boolean;
+  /** The zone the schedule takes when this computer is chosen (the machine that would keep it). Absent: keep the draft's
+   * zone, because it was set on purpose or the timing is an instant. Newer daemons only. */
+  time_zone?: string | null;
 }
 
 /** The `input` of a `SCHEDULE_PROPOSAL_TOOL` approval. */
@@ -4781,6 +4786,8 @@ export interface PeerPresence {
   harnesses: HarnessSummary[];
   load?: number | null;
   battery?: number | null;
+  /** The machine's IANA time zone: the default zone of a schedule it keeps. */
+  time_zone?: string | null;
   at: DateTime;
 }
 export type RelayStreamKind = "ws" | "http";

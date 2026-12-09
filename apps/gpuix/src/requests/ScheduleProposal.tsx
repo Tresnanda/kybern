@@ -3,7 +3,9 @@
 // the schedule editor, whose save approves this card with the edited draft (`schedules/ScheduleEditor.tsx`).
 import { useEffect, useState } from 'react'
 import type { ApprovalDecision, ApprovalRequest, ScheduleProposalInput } from '../../../../packages/kybern-client/src/types.ts'
-import { sameScheduleMachine, scheduleProposalAnswer, scheduleProposalProblem } from '../../../../packages/kybern-client/src/scheduleTools.ts'
+import { sameScheduleMachine, scheduleProposalAgent, scheduleProposalAnswer, scheduleProposalProblem, scheduleProposalTiming, withScheduleComputer } from '../../../../packages/kybern-client/src/scheduleTools.ts'
+import { findModel } from '../../../../packages/kybern-client/src/models.ts'
+import { useComposer } from '../composer/store.ts'
 import { problemSentence } from '../problems/sentence.ts'
 import { Button } from '../kit/Button.tsx'
 import { TextField } from '../kit/Field.tsx'
@@ -27,6 +29,9 @@ export function ScheduleProposalPanel({ approval, input, count }: { approval: Ap
   const computers = input.computers ?? []
   const chosen = computers.findIndex((choice) => sameScheduleMachine(choice.machine, draft.machine))
   const problem = scheduleProposalProblem(draft)
+  // A daemon that names the model already did; for an older one, the model's name from this window's catalog.
+  const models = useComposer((s) => s.providers).find((p) => p.kind === draft.provider.kind)?.models
+  const modelName = input.words.model_name ? null : findModel(models ?? [], draft.model)?.display_name
   const respond = async (decision: ApprovalDecision) => {
     if (busy) return
     setBusy(true); setError('')
@@ -38,13 +43,13 @@ export function ScheduleProposalPanel({ approval, input, count }: { approval: Ap
     keyboardAnswer(); approve(); return true
   }), [busy, problem, draft])
   const openEditor = () => {
-    editProposal(approval.id, approval.thread_id, draft)
+    editProposal(approval.id, approval.thread_id, draft, computers)
     goPage('schedules')
   }
   const rows = [
-    { key: 'When', value: input.words.timing },
+    { key: 'When', value: scheduleProposalTiming(input, draft) },
     { key: 'Project', value: input.words.project },
-    { key: 'Agent', value: input.words.agent },
+    { key: 'Agent', value: scheduleProposalAgent(input, modelName) },
     { key: 'Permissions', value: input.words.permissions },
     { key: 'Each run', value: input.words.each_run },
     { key: 'If it can’t run', value: input.words.if_missed },
@@ -66,7 +71,7 @@ export function ScheduleProposalPanel({ approval, input, count }: { approval: Ap
               value={chosen >= 0 ? key(chosen) : null}
               placeholder={input.words.computer}
               options={computers.map((choice, i) => ({ value: key(i), label: choice.offline ? `${choice.label} · offline` : choice.label }))}
-              onValueChange={(value) => { const choice = computers[Number(value)]; if (choice) setDraft((d) => ({ ...d, machine: choice.machine })) }}
+              onValueChange={(value) => { const choice = computers[Number(value)]; if (choice) setDraft((d) => withScheduleComputer(d, choice)) }}
             />
           )}
         </div>

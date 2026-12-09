@@ -832,6 +832,7 @@ impl Network {
             harnesses: Vec::new(),
             load: None,
             battery: None,
+            time_zone: Some(crate::schedules::timing::local_zone_name()),
             at: Utc::now(),
         }
     }

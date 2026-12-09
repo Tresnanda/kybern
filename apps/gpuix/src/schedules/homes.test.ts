@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { Schedule } from '../../../../packages/kybern-client/src/types.ts'
 import { listLine } from './format.ts'
-import { homeFor, listedProject, mergeLists, moveOffer, projectOn, viewMachine, type Machines } from './homes.ts'
+import { homeFor, listedProject, machineOn, mergeLists, moveOffer, projectOn, viewMachine, type Machines } from './homes.ts'
 
 const schedule = (id: string, patch: Partial<Schedule> = {}) =>
   ({ id, name: id, prompt: 'x', project_id: 'p', provider: { kind: 'claude-code', instance: 'default' }, machine: { kind: 'home' }, timing: { kind: 'daily', time: '08:00' }, time_zone: 'UTC', thread_policy: 'new_each', missed: 'skip', enabled: true, created_at: '', updated_at: '', ...patch }) as Schedule
@@ -43,6 +43,16 @@ describe('where a schedule lives', () => {
     expect(viewMachine({ kind: 'home' }, 'fedora', machines, names)).toEqual({ kind: 'fixed', machine_id: 'fedora', name: 'fedora' })
     expect(viewMachine({ kind: 'fixed', machine_id: 'mac', name: 'Mac' }, 'fedora', machines, names)).toEqual({ kind: 'home' })
     expect(viewMachine({ kind: 'home' }, '', machines, names)).toEqual({ kind: 'home' })
+  })
+  test('a proposal from a thread on fedora goes back in fedora’s terms', () => {
+    const fedora = { kind: 'fixed', machine_id: 'fedora', name: 'fedora' } as const
+    for (const asked of [{ kind: 'home' }, { kind: 'any' }, { kind: 'fixed', machine_id: 'mac', name: 'Mac' }, { kind: 'fixed', machine_id: 'old', name: 'old box' }] as const) {
+      expect(machineOn(viewMachine(asked, 'fedora', machines, names), 'fedora', machines, names)).toEqual(asked)
+    }
+    // Picked here: "This computer" is the Mac, and fedora is fedora's own "home".
+    expect(machineOn({ kind: 'home' }, 'fedora', machines, names)).toEqual({ kind: 'fixed', machine_id: 'mac', name: 'Mac' })
+    expect(machineOn(fedora, 'fedora', machines, names)).toEqual({ kind: 'home' })
+    expect(machineOn(fedora, '', machines, names)).toEqual(fedora)
   })
   test('a schedule made before, kept here but running on fedora, offers a move there', () => {
     const fixed = { ...schedule('s', { machine: { kind: 'fixed', machine_id: 'fedora', name: 'fedora' } }), holder: '' }

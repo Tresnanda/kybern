@@ -75,7 +75,8 @@ export function scheduleProposalInput(approval: Approvalish): ScheduleProposalIn
         const choice = record(value)
         const machine = record(choice?.machine)
         if (!choice || !machine || typeof machine.kind !== "string") return []
-        return [{ machine: machine as unknown as ScheduleMachine, label: text(choice.label), offline: choice.offline === true }]
+        const zone = text(choice.time_zone)
+        return [{ machine: machine as unknown as ScheduleMachine, label: text(choice.label), offline: choice.offline === true, ...(zone ? { time_zone: zone } : {}) }]
       })
     : []
   return {
@@ -87,6 +88,7 @@ export function scheduleProposalInput(approval: Approvalish): ScheduleProposalIn
       computer: word("computer"),
       project: word("project"),
       agent: word("agent"),
+      ...(word("model_name") ? { model_name: word("model_name") } : {}),
       permissions: word("permissions"),
       each_run: word("each_run"),
       if_missed: word("if_missed"),
@@ -100,6 +102,33 @@ export function scheduleProposalInput(approval: Approvalish): ScheduleProposalIn
 export function sameScheduleMachine(a: ScheduleMachine, b: ScheduleMachine): boolean {
   if (a.kind !== b.kind) return false
   return a.kind !== "fixed" || (b.kind === "fixed" && a.machine_id === b.machine_id)
+}
+
+/**
+ * The draft with `choice` as its computer. A choice that carries a zone (nobody set one on purpose) brings the zone of the
+ * machine that would keep the schedule; otherwise the zone stays.
+ */
+export function withScheduleComputer(draft: ScheduleDraft, choice: ScheduleComputerChoice): ScheduleDraft {
+  return { ...draft, machine: choice.machine, ...(choice.time_zone ? { time_zone: choice.time_zone } : {}) }
+}
+
+/** The card's timing in words for `draft`: the daemon's words, naming the draft's zone when a change of computer moved it. */
+export function scheduleProposalTiming(input: ScheduleProposalInput, draft: Pick<ScheduleDraft, "time_zone">): string {
+  const from = input.draft.time_zone
+  const suffix = ` (${from})`
+  if (!from || !draft.time_zone || draft.time_zone === from || !input.words.timing.endsWith(suffix)) return input.words.timing
+  return `${input.words.timing.slice(0, -suffix.length)} (${draft.time_zone})`
+}
+
+/**
+ * The agent in words with the model by its display name. A daemon that names it already did (`words.model_name`); for an
+ * older one, or a catalog it hadn't loaded, `displayName` replaces the model id the words carry.
+ */
+export function scheduleProposalAgent(input: ScheduleProposalInput, displayName?: string | null): string {
+  const words = input.words.agent
+  const id = input.draft.model?.trim()
+  if (input.words.model_name || !id || !displayName || displayName === id) return words
+  return words.split(" · ").map((part) => (part === id ? displayName : part)).join(" · ")
 }
 
 /** The answer that saves `draft`: the proposal with the user's edits. */
