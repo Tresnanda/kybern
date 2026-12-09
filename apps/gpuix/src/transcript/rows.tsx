@@ -9,6 +9,7 @@ import { SentToRow } from './Messages.tsx'
 import { openThread } from '../nav/history.ts'
 import { pickRecordText, pickRequestInput } from '../../../../packages/kybern-client/src/pickRequest.ts'
 import { secretRequestInput, secretOutcomeLine, secretPartsText } from '../../../../packages/kybern-client/src/secretRequest.ts'
+import { scheduleProposalInput, scheduleProposalLine } from '../../../../packages/kybern-client/src/scheduleTools.ts'
 import { provisionCardInput, provisionRecordText } from '../../../../packages/kybern-client/src/provision.ts'
 import { answerRowText, visualAnswerInput } from '../../../../packages/kybern-client/src/visualAnswer.ts'
 import { coordinatorCardLine, cardPartsText } from '../../../../packages/kybern-client/src/coordinatorCards.ts'
@@ -162,6 +163,9 @@ export function approvalRowText(approval: ApprovalRequest, decision: ApprovalDec
   if (auto) return `Allowed by Full access — ${approval.summary || approval.tool_name}`
   const secret = secretRequestInput(approval)
   if (secret) return secretPartsText(secretOutcomeLine(secret, decision, live))
+  const schedule = scheduleProposalInput(approval)
+  // The daemon resolves every card when its turn ends, so an undecided one is still waiting.
+  if (schedule) return scheduleProposalLine(schedule, decision)
   const provision = provisionCardInput(approval)
   if (provision) return provisionRecordText(provision, decision)
   const asked = visualAnswerInput(approval)

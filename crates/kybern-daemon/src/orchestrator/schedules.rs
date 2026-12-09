@@ -449,7 +449,7 @@ impl Orchestrator {
     }
 
     /// A new schedule from `draft`, validated, not stored yet.
-    fn new_schedule(&self, mut draft: ScheduleDraft) -> Result<Schedule> {
+    pub(super) fn new_schedule(&self, mut draft: ScheduleDraft) -> Result<Schedule> {
         let zone = self.validate_draft(&mut draft)?;
         let now = Utc::now();
         if let ScheduleTiming::EveryHours { from, .. } = &mut draft.timing

@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 
 /// Bumped with every wording change so a changed guide is a deliberate act.
-pub(crate) const GUIDE_VERSION: u32 = 24;
+pub(crate) const GUIDE_VERSION: u32 = 25;
 
 /// Hard ceiling for the rendered guide (about 1.5k tokens at 4 bytes a token).
 #[cfg(test)]
@@ -93,7 +93,7 @@ pub(crate) fn render(tools: &GuideTools) -> String {
              Put findings in the conversation. Answer ordinary questions in plain text. For a substantial comparison, plan, diagram or visual report, prefer an inline page from `kybern_html_publish` over a Markdown file or an external link. Write a report file only when the user asks or the task needs one, and still give the findings here. Publish elsewhere only when the user wants a shareable link.\n\
              \n\
              ## Visual replies\n\
-             Write one self-contained HTML document; call `kybern_html_preview` for a screenshot and console diagnostics, then `kybern_html_publish` before your final written reply. The page appears above that reply, stored with its absolute local images embedded. Preview installs a small headless browser on first use; retry in a minute if it is installing. Pages run sandboxed and follow the reader’s theme through CSS variables (see the tool description). The page is live inline and fits its content: keep width fluid and height content-driven, never use `vh` units, and keep the main content out of inner scrolling boxes. Kybern captions the page with your title: add no title, page background or outer card. The reader sees the page: add only what it does not explain in the final reply.\n\
+             Write one self-contained HTML document; call `kybern_html_preview` for a screenshot and console diagnostics, then `kybern_html_publish` before your final written reply. The page appears above that reply, stored with its absolute local images embedded. Pages follow the reader’s theme through CSS variables. The page is live inline and fits its content: keep width fluid and height content-driven, never use `vh` units, and keep the main content out of inner scrolling boxes. Kybern captions the page with your title: add no title, page background or outer card. The reader sees the page: add only what it does not explain in the final reply.\n\
              For a choice before you go on, publish with `await_answer` and `answer_schema`: the call waits, the page calls `kybern.answer.draft(value, {label})`, and Kybern draws the send button. You get answered, replied, skipped, cancelled or timed_out.\n",
         );
     }
@@ -144,6 +144,12 @@ pub(crate) fn render(tools: &GuideTools) -> String {
              - For quick work on your own harness, prefer its built-in subagents; use `kybern_agent_delegate` for other harnesses or models, or for work Kybern should track.\n\
              - `kybern_agent_status` lists your agents; `kybern_agent_cancel` stops one.\n\
              - A question from an agent ends `kybern_agent_wait` (`has_pending_question`) or arrives as a notice; answer with `kybern_answer_question` only if your task or the user settled it, else leave it to the user.\n",
+        );
+    }
+    if tools.has("kybern_schedule") {
+        out.push_str(
+            "\n## Schedules\n\
+             Propose later or recurring work with `kybern_schedule`; the user approves a card. Asked only to schedule it, don't do the work now.\n",
         );
     }
     if tools.has("kybern_machines") {
@@ -240,7 +246,7 @@ mod tests {
             include_str!("agent_guide_full.golden.txt").replace("\r\n", "\n"),
             "guide wording changed: bump GUIDE_VERSION and update the golden file (KYBERN_UPDATE_GOLDEN=1)"
         );
-        assert_eq!(GUIDE_VERSION, 24);
+        assert_eq!(GUIDE_VERSION, 25);
     }
 
     #[test]
@@ -308,6 +314,9 @@ mod tests {
         assert!(!machines.contains("kybern_agent_delegate"), "the queueing hint needs the delegation tool");
         assert!(guide_for(&["kybern_machines", "kybern_agent_delegate"]).contains("queues work for it"));
         assert!(!none.contains("## Machines") && !guide_for(&["kybern_thread_read"]).contains("## Machines"));
+
+        assert!(guide_for(&["kybern_schedule"]).contains("don't do the work now"));
+        assert!(!none.contains("## Schedules"));
 
         let computer = guide_for(&["kybern_computer_act"]);
         assert!(computer.contains("kybern_computer_apps") && !computer.contains("## Notes and tasks"));

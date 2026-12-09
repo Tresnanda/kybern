@@ -2769,6 +2769,47 @@ export interface SchedulesPreviewResult {
   error?: string | null;
 }
 
+/**
+ * `kybern_schedule` without an id opens this card; nothing exists until the user answers, in every permission mode.
+ * The answer is `submit` with `{ draft: ScheduleDraft }` (the whole draft, as the user edited it in the card or the
+ * schedule editor), `allow_once`/`allow_always` (an older client: save it as proposed) or `deny`. The card is not a
+ * user-input card, so a client that doesn't know it shows a permission card whose Allow saves the proposal.
+ */
+export const SCHEDULE_PROPOSAL_TOOL = "kybern_schedule_proposal";
+
+/** The proposal in plain words, worded by the daemon so every client reads the same. */
+export interface ScheduleProposalWords {
+  name: string;
+  prompt: string;
+  /** "Every weekday at 09:00 (Europe/Berlin)". */
+  timing: string;
+  computer: string;
+  project: string;
+  /** Agent · account · model · effort. */
+  agent: string;
+  permissions: string;
+  /** "Starts a new thread each time", … */
+  each_run: string;
+  /** What happens when the computer can't run it on time. */
+  if_missed: string;
+}
+
+/** A computer the user can pick in the card. */
+export interface ScheduleComputerChoice {
+  machine: ScheduleMachine;
+  label: string;
+  offline?: boolean;
+}
+
+/** The `input` of a `SCHEDULE_PROPOSAL_TOOL` approval. */
+export interface ScheduleProposalInput {
+  draft: ScheduleDraft;
+  words: ScheduleProposalWords;
+  /** The first few times it would run. */
+  next_runs?: string[];
+  computers?: ScheduleComputerChoice[];
+}
+
 export interface TaskItemsChangedNotification {
   task?: TaskItem | null;
   deleted_id?: TaskItemId | null;
@@ -4377,6 +4418,8 @@ export const NETWORK_FEATURES = {
   relayPage: "relay.page.v1",
   /** The machine keeps the schedules that run on it (`schedules.move`, `peer.schedules.adopt`); older ones are asked to start runs. */
   schedulesHome: "schedules.home.v1",
+  /** Agents propose, list and change schedules (`kybern_schedule`, `peer.schedules.list`, `peer.schedules.change`). */
+  schedulesAgent: "schedules.agent.v1",
 } as const;
 
 /** Scopes only a daemon-to-daemon grant carries, never a device token. */

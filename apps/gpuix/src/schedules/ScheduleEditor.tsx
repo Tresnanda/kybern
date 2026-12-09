@@ -44,7 +44,9 @@ import { useControls } from '../kit/controls.ts'
 import { withAlpha } from '../kit/Switch.tsx'
 import { settingsCardStyle, useGlass } from '../platform/glass.ts'
 import { clockLabel, countdown, daysCaption, fullWhen, outcomeLabel, presetOf, summaryParts, type Preset } from './format.ts'
-import { createSchedule, loadRuns, machinesNow, moveSchedule, projectCopies, runScheduleNow, saveSchedule, scheduleState, useSchedules, type ListedSchedule } from './store.ts'
+import { createSchedule, loadRuns, machinesNow, moveSchedule, projectCopies, runScheduleNow, saveSchedule, scheduleState, setSchedules, useSchedules, type ListedSchedule } from './store.ts'
+import { respondApprovalIn } from '../transcript/store.ts'
+import { scheduleProposalAnswer } from '../../../../packages/kybern-client/src/scheduleTools.ts'
 import { draftFor, homeFor, holderMachine, listedProject, moveOffer, projectOn, viewMachine } from './homes.ts'
 import { useAlwaysOn } from './alwaysOn.ts'
 
@@ -161,6 +163,7 @@ export function ScheduleEditor({ schedule }: { schedule: ListedSchedule | null }
 
   const initial = (): ScheduleDraft => {
     if (schedule) return draftOf(schedule)
+    if (creating?.proposal) return creating.proposal.draft
     const fallback = available.find((p) => p.kind === settings?.default_provider) ?? available[0]
     const timing: ScheduleTiming = creating?.timing ?? { kind: 'weekly', days: [1, 2, 3, 4, 5], time: '09:00' }
     const projectId = creating?.projectId ?? projects[0]?.id ?? ''
@@ -246,10 +249,16 @@ export function ScheduleEditor({ schedule }: { schedule: ListedSchedule | null }
     setError('')
     try {
       const body = { ...draft, permission_mode: permission }
+      const proposal = schedule ? undefined : creating?.proposal
       if (schedule) await saveTo(schedule, body)
-      else await createSchedule(body)
+      else if (proposal) {
+        // The agent's card is answered with this draft; the daemon creates it and tells the agent.
+        await respondApprovalIn(proposal.threadId, proposal.approvalId, scheduleProposalAnswer(body))
+        setSchedules({ creating: null })
+        openThread(proposal.threadId)
+      } else await createSchedule(body)
     } catch (e) {
-      setError(problemLine(e, { action: schedule ? 'save the schedule' : 'create the schedule' }))
+      setError(problemLine(e, { action: schedule ? 'save the schedule' : creating?.proposal ? 'approve the schedule' : 'create the schedule' }))
     } finally {
       setSaving(false)
     }
@@ -443,7 +452,7 @@ export function ScheduleEditor({ schedule }: { schedule: ListedSchedule | null }
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: schedule ? 'flex-start' : 'flex-end', gap: 10, paddingTop: 14 }}>
           {schedule && <Button testId="schedule-revert" variant="ghost" onClick={() => { setError(''); setDraft(draftOf(schedule)); setPreset(presetOf(schedule.timing)) }}>Discard changes</Button>}
           <Button testId="schedule-save" variant="primary" size="lg" icon={schedule ? undefined : N.clock} busy={saving} disabled={!dirty || !!timingError || !!schedule?.unavailable} onClick={() => void save()}>
-            {schedule ? 'Save changes' : 'Create schedule'}
+            {schedule ? 'Save changes' : creating?.proposal ? 'Approve schedule' : 'Create schedule'}
           </Button>
         </div>
       )}

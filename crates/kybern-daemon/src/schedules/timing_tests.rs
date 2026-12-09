@@ -106,3 +106,20 @@ fn missed_due_times_coalesce_into_one_run_and_the_next_time_is_after_now() {
     let (missed, next) = catch_up(&cron("* * * * *"), &tz("UTC"), utc("2026-10-01T00:00:00Z"), utc("2026-11-29T10:35:30Z"), 50).unwrap();
     assert_eq!((missed, next), (50, Some(utc("2026-11-29T10:36:00Z"))));
 }
+
+#[test]
+fn an_agents_wall_clock_time_is_read_in_the_schedules_zone_and_timings_read_as_words() {
+    assert_eq!(parse_at("2026-12-24T09:00", &tz("Europe/Berlin")).unwrap(), utc("2026-12-24T08:00:00Z"));
+    assert_eq!(parse_at("2026-12-24 09:00", &tz("UTC")).unwrap(), utc("2026-12-24T09:00:00Z"));
+    assert_eq!(parse_at("2026-12-24T09:00:00+02:00", &tz("UTC")).unwrap(), utc("2026-12-24T07:00:00Z"));
+    // 02:30 does not exist in Berlin on the spring-forward day: the moment after the gap.
+    assert_eq!(parse_at("2027-03-28T02:30", &tz("Europe/Berlin")).unwrap(), utc("2027-03-28T01:30:00Z"));
+    assert!(parse_at("tomorrow", &tz("UTC")).is_err());
+
+    let weekly = |days: &[u8]| ScheduleTiming::Weekly { days: days.to_vec(), time: "09:00".into() };
+    assert_eq!(describe(&weekly(&[5, 1, 2, 3, 4]), &tz("UTC")), "Every weekday at 09:00");
+    assert_eq!(describe(&weekly(&[1, 3]), &tz("UTC")), "Every Monday and Wednesday at 09:00");
+    assert_eq!(describe(&weekly(&[0, 2, 4]), &tz("UTC")), "Every Sunday, Tuesday and Thursday at 09:00");
+    assert_eq!(describe(&ScheduleTiming::EveryHours { hours: 48, from: utc("2026-12-01T00:00:00Z") }, &tz("UTC")), "Every 2 days");
+    assert_eq!(describe(&ScheduleTiming::Once { at: utc("2026-12-24T08:00:00Z") }, &tz("Europe/Berlin")), "Once, Thu 2026-12-24 09:00");
+}

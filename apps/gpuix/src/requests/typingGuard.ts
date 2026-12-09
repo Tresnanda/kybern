@@ -7,6 +7,7 @@
 // composer (`useBlockingRequest`) and the countdown of a question with a deadline, which does not run while the card is unseen
 // (`RequestStack` pauses it for as long as the card is held). Keyed by approval id. A decision is made once, when the card is
 // first seen: a card that was not held never becomes held later, and one that was released stays released.
+import { scheduleProposalInput } from '../../../../packages/kybern-client/src/scheduleTools.ts'
 import { useSyncExternalStore } from 'react'
 import type { ApprovalRequest } from '../../../../packages/kybern-client/src/types.ts'
 import { isUserInput } from '../../../../packages/kybern-client/src/userInput.ts'
@@ -135,6 +136,7 @@ export function holdTitle(approval: ApprovalRequest, provider: string | undefine
   const pick = pickRequestInput(approval)
   if (pick && !isElementPick(pick.kind)) return `${cap} needs you to choose something`
   if (briefProposalInput(approval) || settingsProposalInput(approval) || noteChangesProposalInput(approval)) return `${cap} has a proposal`
+  if (scheduleProposalInput(approval)) return `${cap} proposes a schedule`
   if (isUserInput(approval)) return `${cap} has a question`
   return `${cap} needs your input`
 }
