@@ -2318,6 +2318,13 @@ impl ApprovalRequest {
                     return Err(invalid());
                 }
             }
+            // The user's final schedule; Allow (as proposed) and Deny need no response.
+            crate::SCHEDULE_PROPOSAL_TOOL => {
+                let draft = response.get("draft").cloned().and_then(|draft| serde_json::from_value::<crate::ScheduleDraft>(draft).ok());
+                if !draft.is_some_and(|draft| !draft.prompt.trim().is_empty()) {
+                    return Err("Write what the agent should do each time, or decline.".into());
+                }
+            }
             // Kybern's computer-use consent: `{"scope":"always"}` remembers the app.
             "kybern_computer_use" => {
                 if response.get("scope").and_then(Value::as_str) != Some("always") {
@@ -4187,6 +4194,27 @@ mod orchestration_tests {
             suggestions: vec![],
             created_at: Utc::now(),
             questions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_schedule_proposal_takes_an_older_clients_allow_as_the_proposal_and_an_edit_as_a_whole_draft() {
+        let draft = serde_json::json!({
+            "name": "Morning CI check", "prompt": "Check CI", "project_id": Uuid::nil(),
+            "provider": { "kind": "claude-code", "instance": "default" },
+            "machine": { "kind": "home" }, "timing": { "kind": "daily", "time": "09:00" }
+        });
+        let proposal = card(crate::SCHEDULE_PROPOSAL_TOOL, serde_json::json!({ "draft": draft.clone(), "words": {} }));
+        // An older client shows it as a permission card: its Allow is the proposal as it is.
+        assert!(!proposal.is_user_input());
+        assert!(proposal.validate_decision(&ApprovalDecision::AllowOnce).is_ok());
+        assert!(proposal.validate_decision(&ApprovalDecision::AllowAlways).is_ok());
+        assert!(proposal.validate_decision(&ApprovalDecision::Deny { reason: None }).is_ok());
+        assert!(proposal.validate_decision(&ApprovalDecision::Submit { response: serde_json::json!({ "draft": draft }) }).is_ok());
+        let mut empty = draft;
+        empty["prompt"] = serde_json::json!("  ");
+        for bad in [serde_json::json!({}), serde_json::json!({ "draft": { "prompt": "x" } }), serde_json::json!({ "draft": empty })] {
+            assert!(proposal.validate_decision(&ApprovalDecision::Submit { response: bad }).is_err());
         }
     }
 

@@ -1900,7 +1900,7 @@ pub(crate) fn task_err(e: anyhow::Error) -> RpcError {
     }
 }
 
-fn schedule_err(e: anyhow::Error) -> RpcError {
+pub(crate) fn schedule_err(e: anyhow::Error) -> RpcError {
     use crate::orchestrator::ScheduleError;
     match e.downcast_ref::<ScheduleError>() {
         Some(ScheduleError::NotFound) => crate::problem::rpc_error(codes::NOT_FOUND, &e),

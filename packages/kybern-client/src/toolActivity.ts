@@ -5,6 +5,7 @@ import type { JsonValue, ToolCall } from "./types.ts"
 import { isPreviewOpenTool, previewToolLabel } from "./previewTool.ts"
 import { orchestrationLabel, orchestrationTool } from "./orchestrationTools.ts"
 import { agentItemLabel, agentItemTool } from "./agentItemTools.ts"
+import { scheduleTool, scheduleToolLabel } from "./scheduleTools.ts"
 import { toolSurface } from "./toolSurface.ts"
 
 type JsonRecord = Record<string, unknown>
@@ -265,6 +266,7 @@ export function humanizeToolName(name: string): string {
   if (lower === "web__run") return "Web search"
   const item = agentItemTool(name)
   if (item) return item.kind === "note" ? "Notes" : "Tasks"
+  if (scheduleTool(name)) return "Schedules"
   const namespaced = name.split("__").filter(Boolean)
   const slashNamespaced = name.startsWith("mcp:")
     ? name.slice(4).split("/").filter(Boolean)
@@ -696,6 +698,8 @@ export function toolLine(call: ToolCall, complete = true): ToolActivityLine {
 
   const item = agentItemTool(name)
   if (item) return line("other", "", complete, false, agentItemLabel(item, input, null, complete, false))
+  const schedule = scheduleTool(name)
+  if (schedule) return line("other", "", complete, false, scheduleToolLabel(schedule, input, complete))
   const orchestration = orchestrationTool(name)
   if (orchestration) return line("delegate", "", complete, false, orchestrationLabel(orchestration, complete, false))
   if (isPreviewOpenTool(name)) return line("other", "", complete, false, previewToolLabel(input, complete, false))

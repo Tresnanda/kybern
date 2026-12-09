@@ -1,5 +1,6 @@
 // What a row, a digit or a key does to a pending approval. One path for the card's clicks, its own key handler and the
 // composer's, so the same choice sends the same RPC however it was made.
+import { scheduleProposalInput } from '../../../../packages/kybern-client/src/scheduleTools.ts'
 import type { ApprovalDecision, ApprovalRequest, ThreadId } from '../../../../packages/kybern-client/src/types.ts'
 import { isUserInput, connectorApproval } from '../../../../packages/kybern-client/src/userInput.ts'
 import { pickRequestInput } from '../../../../packages/kybern-client/src/pickRequest.ts'
@@ -20,7 +21,7 @@ export const SUMMONED_TOOLS: ReadonlySet<string> = new Set([LOGIN_REQUEST_TOOL, 
 
 /** Whether the first pending request is a tool approval or consent the card answers with numbered rows (not a form or question). */
 export function isRowCard(approval: ApprovalRequest): boolean {
-  if (secretRequestInput(approval) || pickRequestInput(approval) || briefProposalInput(approval) || settingsProposalInput(approval) || noteChangesProposalInput(approval) || leadGitCardInput(approval)) return false
+  if (secretRequestInput(approval) || scheduleProposalInput(approval) || pickRequestInput(approval) || briefProposalInput(approval) || settingsProposalInput(approval) || noteChangesProposalInput(approval) || leadGitCardInput(approval)) return false
   if (SUMMONED_TOOLS.has(approval.tool_name)) return false
   return !isUserInput(approval) || !!connectorApproval(approval)
 }

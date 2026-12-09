@@ -37,6 +37,8 @@ export interface NewSchedule {
   /** An example's name and timing (the empty page's examples). */
   name?: string
   timing?: ScheduleTiming
+  /** An agent's proposal opened from its card: saving answers the card with the edited draft instead of creating. */
+  proposal?: { approvalId: string; threadId: string; draft: ScheduleDraft }
 }
 
 interface State {
@@ -111,6 +113,11 @@ export function openSchedule(key: string | null) {
 /** "New schedule", or "Schedule…" on a task with its text as the prompt. */
 export function newSchedule(prompt = '', projectId: ProjectId | null = null, example?: { name: string; timing: ScheduleTiming }) {
   setSchedules({ openId: null, creating: { prompt, projectId, nonce: Date.now(), ...example } })
+}
+
+/** "Open in editor" on an agent's schedule proposal: the editor starts from the card's draft. */
+export function editProposal(approvalId: string, threadId: string, draft: ScheduleDraft) {
+  setSchedules({ openId: null, creating: { prompt: draft.prompt, projectId: draft.project_id, nonce: Date.now(), proposal: { approvalId, threadId, draft } } })
 }
 
 /** Newest first by creation, as the list shows them. */

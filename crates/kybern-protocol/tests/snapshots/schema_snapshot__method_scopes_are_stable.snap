@@ -588,6 +588,10 @@ expression: scopes
   - "orchestration:operate"
 - - peer.schedules.adopt
   - "machine:delegate"
+- - peer.schedules.list
+  - "machine:delegate"
+- - peer.schedules.change
+  - "machine:delegate"
 - - threads.fork_note
   - "orchestration:read"
 - - threads.fork_to_machine

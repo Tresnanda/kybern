@@ -89,6 +89,11 @@ const LEAD_TOOLS: &[&str] = &[
     "kybern_task_create",
     "kybern_task_update",
     "kybern_task_claim",
+    // Schedules: proposing one always asks the user.
+    "kybern_schedule",
+    "kybern_schedules_list",
+    "kybern_schedule_delete",
+    "kybern_schedule_run_now",
     // Delegation and other threads.
     "kybern_agent_capabilities",
     "kybern_agent_delegate",

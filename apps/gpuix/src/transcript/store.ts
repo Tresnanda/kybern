@@ -111,6 +111,11 @@ export async function respondApproval(id: string, decision: ApprovalDecision) {
   await rpc(approvalThread(id)).call('approvals.respond', { approval_id: id, ...decision })
 }
 
+/** As `respondApproval`, for a card answered away from its thread (the schedule editor answering a proposal). */
+export async function respondApprovalIn(threadId: ThreadId, id: string, decision: ApprovalDecision) {
+  await rpc(threadId).call('approvals.respond', { approval_id: id, ...decision })
+}
+
 export async function interrupt(threadId: ThreadId) {
   await rpc(threadId).call('threads.interrupt', { thread_id: threadId })
 }

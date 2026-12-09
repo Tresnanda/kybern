@@ -5584,6 +5584,9 @@ method!(PeerSchedulesReport, "peer.schedules.report", Some(Scope::MachineDelegat
 // Hand a schedule to the machine it runs on (`schedules.home.v1`), with its run history.
 method!(SchedulesMove, "schedules.move", Some(Scope::OrchestrationOperate), SchedulesMoveParams, Schedule);
 method!(PeerSchedulesAdopt, "peer.schedules.adopt", Some(Scope::MachineDelegate), PeerSchedulesAdoptParams, Schedule);
+// An agent's schedule tools on another machine (`schedules.agent.v1`): read the schedules it keeps, change one.
+method!(PeerSchedulesList, "peer.schedules.list", Some(Scope::MachineDelegate), PeerSchedulesListParams, PeerSchedulesListResult);
+method!(PeerSchedulesChange, "peer.schedules.change", Some(Scope::MachineDelegate), PeerSchedulesChangeParams, PeerSchedulesChangeResult);
 
 // ---- user tasks ----
 
@@ -6528,6 +6531,8 @@ registry!(
     PeerSchedulesReport,
     SchedulesMove,
     PeerSchedulesAdopt,
+    PeerSchedulesList,
+    PeerSchedulesChange,
     ThreadsForkNote,
     ThreadsForkToMachine,
     PeerFork,

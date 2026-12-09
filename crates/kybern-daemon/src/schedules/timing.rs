@@ -308,6 +308,55 @@ pub fn catch_up(
     }
 }
 
+/// A one-time moment as an agent writes it: RFC 3339 with an offset, or a wall-clock `YYYY-MM-DDTHH:MM[:SS]` (a space
+/// works too) read in `tz`. A wall-clock time that a spring-forward gap skips is read as the moment after the gap.
+pub fn parse_at(text: &str, tz: &TimeZone) -> Result<DateTime<Utc>, String> {
+    let text = text.trim();
+    if let Ok(at) = DateTime::parse_from_rfc3339(text) {
+        return Ok(at.with_timezone(&Utc));
+    }
+    let invalid = || format!("“{text}” isn't a date and time. Use YYYY-MM-DDTHH:MM, such as 2026-12-24T09:00.");
+    let civil: jiff::civil::DateTime = text.replacen(' ', "T", 1).parse().map_err(|_| invalid())?;
+    let zoned = tz.to_ambiguous_zoned(civil).compatible().map_err(|_| invalid())?;
+    from_jiff(zoned.timestamp()).ok_or_else(invalid)
+}
+
+/// A moment as a person reads it in `tz`: "Thu 2026-12-24 09:00".
+pub fn local_words(at: DateTime<Utc>, tz: &TimeZone) -> String {
+    to_jiff(at).to_zoned(tz.clone()).strftime("%a %Y-%m-%d %H:%M").to_string()
+}
+
+/// When a timing runs, in words: "Every weekday at 09:00", "Every 2 hours", "Once, Thu 2026-12-24 09:00".
+pub fn describe(timing: &ScheduleTiming, tz: &TimeZone) -> String {
+    const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    match timing {
+        ScheduleTiming::Once { at } => format!("Once, {}", local_words(*at, tz)),
+        ScheduleTiming::EveryHours { hours: 1, .. } => "Every hour".into(),
+        ScheduleTiming::EveryHours { hours, .. } if hours % 24 == 0 && *hours > 24 => format!("Every {} days", hours / 24),
+        ScheduleTiming::EveryHours { hours, .. } => format!("Every {hours} hours"),
+        ScheduleTiming::Daily { time } => format!("Every day at {time}"),
+        ScheduleTiming::Weekly { days, time } => {
+            let mut days: Vec<u8> = days.clone();
+            days.sort_unstable();
+            days.dedup();
+            let named = match days.as_slice() {
+                [1, 2, 3, 4, 5] => "Every weekday".to_string(),
+                [0, 6] => "Every weekend day".to_string(),
+                [0, 1, 2, 3, 4, 5, 6] => "Every day".to_string(),
+                days => {
+                    let names: Vec<&str> = days.iter().filter_map(|day| DAYS.get(*day as usize)).copied().collect();
+                    match names.split_last() {
+                        Some((last, rest)) if !rest.is_empty() => format!("Every {} and {last}", rest.join(", ")),
+                        _ => format!("Every {}", names.join("")),
+                    }
+                }
+            };
+            format!("{named} at {time}")
+        }
+        ScheduleTiming::Cron { expr } => format!("Cron “{}”", expr.trim()),
+    }
+}
+
 #[cfg(test)]
 #[path = "timing_tests.rs"]
 mod tests;

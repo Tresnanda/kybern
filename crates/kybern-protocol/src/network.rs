@@ -144,6 +144,10 @@ pub mod features {
     /// on another, or moved here with `schedules.move`), and its timer fires here. A schedule for a machine that
     /// doesn't list it stays on the machine where it was made, which asks it to start each run.
     pub const SCHEDULES_HOME_V1: &str = "schedules.home.v1";
+    /// Agents' schedule tools reach the schedules this machine keeps: `peer.schedules.list` (a read that creates
+    /// nothing) and `peer.schedules.change`. Clients may also read it as "agents can propose schedules here"
+    /// (the `kybern_schedule_proposal` card).
+    pub const SCHEDULES_AGENT_V1: &str = "schedules.agent.v1";
 
     /// Every feature the network design names, in design order.
     pub const ALL: [&str; 40] = [

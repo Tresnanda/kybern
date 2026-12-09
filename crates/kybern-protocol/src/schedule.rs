@@ -402,3 +402,154 @@ pub enum ScheduleLaunchResult {
     /// The kept thread is still busy with the previous run.
     Busy,
 }
+
+// ---- agents (`kybern_schedule`, `kybern_schedules_list`, `kybern_schedule_delete`, `kybern_schedule_run_now`) ----
+
+/// `tool_name` of the daemon-raised approval behind `kybern_schedule` when it creates a schedule. Creating always asks,
+/// in every permission mode (Full access included): the card shows the proposed schedule in plain words, and the user
+/// can edit the name and the prompt, choose another computer, or open it in the schedule editor, then approve or
+/// decline. Edits, pauses and resumes of an existing schedule ask nothing.
+///
+/// `input` is a [`ScheduleProposalInput`]. The answer is `ApprovalDecision::Submit { response: {"draft": <ScheduleDraft>} }`
+/// (the user's final schedule, in the terms `schedules.create` takes on the thread's machine), `AllowOnce` or
+/// `AllowAlways` (the proposal as it is: what a client that doesn't know this card sends from its Allow button), or
+/// `Deny`.
+pub const SCHEDULE_PROPOSAL_TOOL: &str = "kybern_schedule_proposal";
+
+/// The `input` of a [`SCHEDULE_PROPOSAL_TOOL`] approval.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ScheduleProposalInput {
+    /// The proposed schedule, as `schedules.create` takes it on the thread's machine.
+    pub draft: ScheduleDraft,
+    /// The same schedule in plain words, one line per row of the card.
+    pub words: ScheduleProposalWords,
+    /// The next due times, at most three; empty for a timing that has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub next_runs: Vec<DateTime<Utc>>,
+    /// The computers the card offers to run it on: this computer, any computer, then the network's other members.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub computers: Vec<ScheduleComputerChoice>,
+}
+
+/// A proposed schedule in plain words, for any client (older ones show `input` as it is).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ScheduleProposalWords {
+    pub name: String,
+    pub prompt: String,
+    /// When it runs, such as "Every weekday at 09:00 (Europe/Berlin)".
+    pub timing: String,
+    /// Where it runs, such as "fedora (this computer)".
+    pub computer: String,
+    pub project: String,
+    /// Harness, account, model and effort, such as "Claude Code · Haiku 4.5 · low".
+    pub agent: String,
+    pub permissions: String,
+    /// What each run does with threads.
+    pub each_run: String,
+    /// What happens to a run that can't start on time.
+    pub if_missed: String,
+}
+
+/// One computer a proposal card offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ScheduleComputerChoice {
+    pub machine: ScheduleMachine,
+    pub label: String,
+    /// The machine can't be reached now; a run there would be skipped.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub offline: bool,
+}
+
+/// What an agent changes on an existing schedule (`kybern_schedule` with an id, `kybern_schedule_delete`,
+/// `kybern_schedule_run_now`). None of it changes the harness, account, model, effort or permission mode.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ScheduleAgentChange {
+    /// Replace the given fields; `enabled` pauses or resumes.
+    Update {
+        patch: ScheduleAgentPatch,
+    },
+    Delete,
+    RunNow,
+}
+
+/// The fields an agent may change on a schedule. Absent fields stay as they are.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ScheduleAgentPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<ScheduleTiming>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
+    /// In the terms of the machine that keeps the schedule: `home` is that machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<ScheduleMachine>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_policy: Option<ScheduleThreadPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missed: Option<ScheduleMissed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+/// `peer.schedules.list` (`schedules.agent.v1`): the schedules this machine keeps, for an agent's
+/// `kybern_schedules_list` on another machine. A read: nothing is created here, no inbound thread either.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PeerSchedulesListParams {
+    /// Only this schedule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<ScheduleId>,
+    /// Recent runs per schedule, newest first; default 5, at most 20.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PeerSchedulesListResult {
+    pub schedules: Vec<PeerListedSchedule>,
+    /// This machine's time zone.
+    #[serde(default)]
+    pub time_zone: String,
+}
+
+/// One schedule with what the asking machine needs to match its project and show its runs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PeerListedSchedule {
+    pub schedule: Schedule,
+    /// The schedule's project here.
+    pub project_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<RepoIdentity>,
+    /// A group's members' identities.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<RepoIdentity>,
+    /// Its recent runs, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<ScheduleRun>,
+}
+
+/// `peer.schedules.change` (`schedules.agent.v1`): an agent on another machine changes one of the schedules this machine
+/// keeps. Checked here as for an agent of this machine: the schedule's permission mode must be no wider than
+/// `caller_mode`, and Run now needs Full access. A schedule this machine doesn't keep is `not_found`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PeerSchedulesChangeParams {
+    pub id: ScheduleId,
+    pub change: ScheduleAgentChange,
+    /// The permission mode of the calling agent's thread.
+    pub caller_mode: PermissionMode,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PeerSchedulesChangeResult {
+    /// The schedule after an update (it may have moved to another machine).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<Schedule>,
+    /// The run Run now started (or skipped).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<ScheduleRun>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+}
