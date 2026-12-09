@@ -259,11 +259,16 @@ impl AgentDriver for ClaudeDriver {
             // Kybern asks per-app consent for computer use, and approves note
             // and task writes, itself, so a second harness prompt for the same
             // call would only add noise. Note and task reads are harmless.
+            // The schedule tools are the same: `kybern_schedule` always shows the
+            // daemon's own proposal card (that card is the consent), and the other
+            // calls follow the daemon's permission-mode limits, which it enforces
+            // whatever the harness allows (Run now only from Full access).
             for tool in bridge.tools().filter(|tool| {
                 tool.name.starts_with("kybern_html_")
                     || tool.name.starts_with("kybern_computer_")
                     || tool.name.starts_with("kybern_note")
                     || tool.name.starts_with("kybern_task")
+                    || tool.name.starts_with("kybern_schedule")
             }) {
                 cmd.args(["--allowedTools", &claude_tool_name(bridge, &tool.name)]);
             }
@@ -3255,6 +3260,59 @@ mod tests {
                 "ordinary MCP availability must not replace system prompts or disable native plugins"
             );
         }
+    }
+
+    /// The daemon's schedule card is the consent for `kybern_schedule`, so a supervised session must not get the
+    /// harness's own permission prompt for it too: the tool is on `--allowedTools`, and another Kybern tool is not.
+    #[tokio::test]
+    async fn a_supervised_session_pre_approves_the_schedule_tools_so_the_harness_does_not_ask_twice() {
+        use crate::{AgentDriver, NativeToolDefinition, SessionConfig};
+        let root = tempfile::tempdir().unwrap();
+        let bridge = NativeToolBridge {
+            server_name: "kybern".into(),
+            endpoint: Some("http://127.0.0.1:4199/native-tools/mcp".into()),
+            authorization: Some("fixture-capability".into()),
+            coordinator_instructions: None,
+            guide: None,
+            tools: ["kybern_schedule", "kybern_schedules_list", "kybern_schedule_delete", "kybern_schedule_run_now", "kybern_thread_read"]
+                .into_iter()
+                .map(|name| NativeToolDefinition { name: name.into(), description: name.into(), input_schema: json!({"type":"object"}) })
+                .collect(),
+            restrictions: Default::default(),
+        };
+        let spawned = super::ClaudeDriver::default()
+            .spawn(SessionConfig {
+                cwd: root.path().into(),
+                model: None,
+                effort: None,
+                permission_mode: kybern_protocol::PermissionMode::Supervised,
+                native_tool_bridge: Some(bridge),
+                resume_session_id: None,
+                resume_lacks_instructions: false,
+                fork: false,
+                rewind: None,
+                binary: Some(crate::test_process::binary().to_path_buf()),
+                env: Default::default(),
+                compaction: Default::default(),
+            })
+            .await
+            .unwrap();
+        let argv_path = root.path().join("argv.json");
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while !argv_path.exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let args: Vec<String> = serde_json::from_slice(&std::fs::read(argv_path).unwrap()).unwrap();
+        spawned.session.close().await.unwrap();
+        let allowed: Vec<&str> = args.windows(2).filter(|pair| pair[0] == "--allowedTools").map(|pair| pair[1].as_str()).collect();
+        for tool in ["kybern_schedule", "kybern_schedules_list", "kybern_schedule_delete", "kybern_schedule_run_now"] {
+            assert!(allowed.contains(&format!("mcp__kybern__{tool}").as_str()), "{tool} in {allowed:?}");
+        }
+        assert!(!allowed.iter().any(|name| name.ends_with("kybern_thread_read")), "only the tools Kybern asks for itself: {allowed:?}");
+        assert!(!args.iter().any(|arg| arg == "--allow-dangerously-skip-permissions"), "still supervised");
     }
 
     #[tokio::test]

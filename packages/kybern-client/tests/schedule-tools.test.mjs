@@ -6,7 +6,11 @@ import {
   scheduleProposalInput,
   scheduleProposalTiming,
   scheduleProposalLine,
+  scheduleProposalModel,
+  scheduleProposalRecord,
   scheduleProposalSaved,
+  scheduleProposalZone,
+  scheduleTimingWords,
   scheduleTool,
   scheduleToolLabel,
   withScheduleComputer,
@@ -77,4 +81,17 @@ test("the card names the model by its display name, from the daemon or the clien
   const newer = scheduleProposalInput(approval({ draft: withModel, words: { agent: "Claude Code · Claude Haiku 5.5 · Low", model_name: "Claude Haiku 5.5" } }));
   assert.equal(newer.words.model_name, "Claude Haiku 5.5");
   assert.equal(scheduleProposalAgent(newer, "Something else"), "Claude Code · Claude Haiku 5.5 · Low");
+});
+
+test("a settled card leaves one line, and the chips name the model without its harness", () => {
+  const input = scheduleProposalInput(approval({ draft: { ...draft, model: "claude-haiku-5-5" }, words: { name: draft.name, timing: "Every weekday at 09:00 (UTC)", agent: "Claude Code · Claude Haiku 5.5 · Low", model_name: "Claude Haiku 5.5" } }));
+  assert.equal(scheduleTimingWords(input.words.timing), "Every weekday at 09:00");
+  assert.equal(scheduleProposalModel(input), "Claude Haiku 5.5 · Low");
+  const done = scheduleProposalRecord(input, scheduleProposalAnswer({ ...draft, name: "CI at nine" }));
+  assert.deepEqual([done.tone, done.glyph, done.parts, done.detail], ["done", "check", [{ text: "Scheduled " }, { text: "CI at nine", strong: true }], "every weekday at 09:00"]);
+  assert.equal(scheduleProposalRecord(input, { decision: "deny", reason: null }).parts[0].text, "Declined schedule “Morning CI check”");
+  assert.equal(scheduleProposalRecord(input, null, true), null, "a card still waiting on a live turn is the card");
+  assert.equal(scheduleProposalRecord(input, null, false).tone, "ended");
+  assert.equal(scheduleProposalZone(input.draft, "UTC"), null, "the viewer's own zone is not worth a row");
+  assert.match(scheduleProposalZone({ time_zone: "Asia/Makassar" }, "UTC"), /^Makassar time/);
 });

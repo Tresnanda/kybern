@@ -9,7 +9,7 @@ import { SentToRow } from './Messages.tsx'
 import { openThread } from '../nav/history.ts'
 import { pickRecordText, pickRequestInput } from '../../../../packages/kybern-client/src/pickRequest.ts'
 import { secretRequestInput, secretOutcomeLine, secretPartsText } from '../../../../packages/kybern-client/src/secretRequest.ts'
-import { scheduleProposalInput, scheduleProposalLine } from '../../../../packages/kybern-client/src/scheduleTools.ts'
+import { scheduleProposalInput, scheduleProposalLine, scheduleProposalRecord } from '../../../../packages/kybern-client/src/scheduleTools.ts'
 import { provisionCardInput, provisionRecordText } from '../../../../packages/kybern-client/src/provision.ts'
 import { answerRowText, visualAnswerInput } from '../../../../packages/kybern-client/src/visualAnswer.ts'
 import { coordinatorCardLine, cardPartsText } from '../../../../packages/kybern-client/src/coordinatorCards.ts'
@@ -165,7 +165,7 @@ export function approvalRowText(approval: ApprovalRequest, decision: ApprovalDec
   if (secret) return secretPartsText(secretOutcomeLine(secret, decision, live))
   const schedule = scheduleProposalInput(approval)
   // The daemon resolves every card when its turn ends, so an undecided one is still waiting.
-  if (schedule) return scheduleProposalLine(schedule, decision)
+  if (schedule) { const settled = scheduleProposalRecord(schedule, decision); return settled ? recordText(settled) : scheduleProposalLine(schedule, decision) }
   const provision = provisionCardInput(approval)
   if (provision) return provisionRecordText(provision, decision)
   const asked = visualAnswerInput(approval)
@@ -403,7 +403,8 @@ export const WorkRow = memo(function WorkRow({
       return <RuntimeTaskRow task={block.task} thread={block.task.kind === 'agent' ? launchThread(block, ctx) : undefined} />
     case 'approval': {
       // An undecided card is waiting: the daemon resolves it when the turn ends.
-      const record = block.auto ? null : requestRecord(block.approval, block.decision, true, undefined, block.answeredBy && answererNow(block.answeredBy))
+      const schedule = block.auto ? null : scheduleProposalInput(block.approval)
+      const record = block.auto ? null : (schedule && scheduleProposalRecord(schedule, block.decision)) || requestRecord(block.approval, block.decision, true, undefined, block.answeredBy && answererNow(block.answeredBy))
       if (record) return (
         <div paintTransform={tree.rise} style={{ position: 'relative', display: 'flex', alignItems: 'center', paddingTop: 4, paddingBottom: 4, minWidth: 0 }}>
           <RequestRecordRow approval={block.approval} decision={block.decision} record={record} />
