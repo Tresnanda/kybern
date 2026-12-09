@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.30.0
+
+<!-- kybern-release-title: Agents can set up schedules for you -->
+<!-- kybern-release-summary: Ask an agent to run something on a schedule and it proposes one for you to approve; it can also list, edit, pause and delete your schedules. Stray "From <computer>" threads no longer show up. -->
+
+- **Agents can set up schedules.** Ask an agent to check CI every morning or write a weekly changelog, and it proposes a schedule in the thread. Approve it as it is, change the computer, model or other details in the card, or open it in the editor. Nothing is created without your approval, even in Full access.
+- **Agents can manage your schedules.** They can list your schedules on every computer and edit, pause or delete them within the thread's permissions. Running one right away needs Full access.
+- **A cleaner approval card.** Schedule proposals show the timing, the instructions, the computer and the model, with the rest under More. Cards waiting for you are marked with a dot instead of a hand.
+- **No more stray "From <computer>" threads.** Tool calls another computer forwards to this one no longer appear as a thread stuck on "Working…".
+
 ## 0.29.1
 
 <!-- kybern-release-title: Threads on other computers show their own account -->
