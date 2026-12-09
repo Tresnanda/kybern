@@ -7,6 +7,7 @@ import {
   homeFor,
   listedProject,
   listKey,
+  machineOn,
   moveOffer,
   projectOn,
   viewMachine,
@@ -14,9 +15,10 @@ import {
   type Machines,
   type ProjectCopies,
 } from "../../../../packages/kybern-client/src/scheduleHomes.ts";
-import { scheduleTitle } from "../../../../packages/kybern-client/src/scheduleDraft.ts";
+import { sanitizeDraft, scheduleTitle } from "../../../../packages/kybern-client/src/scheduleDraft.ts";
+import { sameScheduleMachine } from "../../../../packages/kybern-client/src/scheduleTools.ts";
 import { timingShort, whenLabel } from "../../../../packages/kybern-client/src/scheduleFormat.ts";
-import type { MachineId, ProjectId, ScheduleDraft, ScheduleMachine } from "../../../../packages/kybern-client/src/types.ts";
+import type { MachineId, ProjectId, ScheduleComputerChoice, ScheduleDraft, ScheduleMachine } from "../../../../packages/kybern-client/src/types.ts";
 
 export type { ListedSchedule, Machines, ProjectCopies };
 
@@ -264,8 +266,36 @@ export function proposalAnswerDraft(input: { draft: ScheduleDraft; proposedProje
   const { draft, proposedProject, keeper, projects, m } = input;
   const project = projectOn(draft.project_id, keeper.machineId, m, [...projects]) ?? (draft.project_id === proposedProject ? proposedProject : null);
   if (!project) return { ok: false, reason: noProject(keeper.name) };
-  const own = draft.machine.kind === "fixed" && draft.machine.machine_id === keeper.machineId;
-  return { ok: true, draft: { ...draft, project_id: project, machine: own ? { kind: "home" } : draft.machine } };
+  return { ok: true, draft: { ...draft, project_id: project, machine: machineOn(draft.machine, keeper.machineId, m, () => undefined) } };
+}
+
+/**
+ * The zone a proposal takes when the editor's Runs on changes to `view`: the zone its card gave that computer (nobody set one on
+ * purpose), or `null` to keep the zone it has. The card's computers are in the terms of the machine that asked.
+ */
+export function proposalZone(view: ScheduleMachine, keeper: MachineId, computers: readonly ScheduleComputerChoice[], m: Machines): string | null {
+  const asked = machineOn(view, keeper, m, () => undefined);
+  return computers.find((choice) => choice.time_zone && sameScheduleMachine(choice.machine, asked))?.time_zone ?? null;
+}
+
+/** The card's computers that carry a zone, as the route param that takes them to the editor. */
+export const encodeComputersParam = (computers: readonly ScheduleComputerChoice[]): string =>
+  JSON.stringify(computers.filter((choice) => choice.time_zone).map((choice) => ({ machine: choice.machine, time_zone: choice.time_zone })));
+
+/** The route param back into computers; anything that isn't a computer with a zone is dropped. */
+export function parseComputersParam(raw: string | string[] | undefined): ScheduleComputerChoice[] {
+  const text = Array.isArray(raw) ? raw[0] : raw;
+  if (!text || text.length > 20_000) return [];
+  try {
+    const list: unknown = JSON.parse(text);
+    if (!Array.isArray(list)) return [];
+    return list.flatMap((item): ScheduleComputerChoice[] => {
+      const machine = sanitizeDraft({ machine: item?.machine }).machine;
+      return machine && typeof item?.time_zone === "string" && item.time_zone ? [{ machine, label: "", time_zone: item.time_zone }] : [];
+    });
+  } catch {
+    return [];
+  }
 }
 
 export { listKey };

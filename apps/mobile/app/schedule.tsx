@@ -19,7 +19,7 @@ import { isFreeChatProject, providerDisplayName } from "../src/state/protocol";
 import { machineHub, problemFor, respondApproval, threadMachine, useMachineView } from "../src/state/runtime";
 import { editingNow, patchDraft, setEditing, startEditing, stopEditing, useEditing } from "../src/state/scheduleEdit";
 import { createSchedule, machinesNow, machinesThatStayOn, moveSchedule, openScheduleThread, previewTiming, runScheduleNow, saveSchedule, useSchedulesFeed, useSchedulesState } from "../src/state/schedules";
-import { agentMachine, draftOf, moveTarget, openableThread, projectCopiesOf, proposalAnswerDraft, proposalLink, runsOnChoices } from "../src/state/schedulesModel";
+import { agentMachine, draftOf, moveTarget, openableThread, projectCopiesOf, parseComputersParam, proposalAnswerDraft, proposalLink, proposalZone, runsOnChoices } from "../src/state/schedulesModel";
 import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
 import { InsetGroup, ListRow, SectionHeader } from "../src/ui/List";
 import { ErrorBanner } from "../src/ui/Problem";
@@ -52,7 +52,7 @@ const MISSED_CHOICES: { value: ScheduleDraft["missed"]; title: string; detail: s
 
 /** A schedule's page: what it asks, when it runs, where, and which agent runs it, one button to save, and its past runs. */
 export default function ScheduleScreen() {
-  const params = useLocalSearchParams<{ key?: string; draft?: string; proposal?: string; thread?: string }>();
+  const params = useLocalSearchParams<{ key?: string; draft?: string; proposal?: string; thread?: string; computers?: string }>();
   const { key } = params;
   useSchedulesFeed();
   const { colors } = useTheme();
@@ -67,6 +67,7 @@ export default function ScheduleScreen() {
   // An agent's proposal opened from its card: saving answers that card with the edited draft instead of creating a schedule.
   const proposal = !key && params.proposal && params.thread ? { approvalId: params.proposal, threadId: params.thread } : null;
   const askerId = proposal ? (threadMachine(proposal.threadId) ?? machineHub().homeMachineId ?? machines[0]?.machineId ?? "") : "";
+  const proposedComputers = useMemo(() => parseComputersParam(params.computers), [params.computers]);
   const asker = { machineId: askerId, name: machines.find((m) => m.machineId === askerId)?.name ?? askerId, live: true };
 
   // ---- the draft: the schedule's own, or a new one (prefilled by a link's `draft` param) ----
@@ -265,7 +266,11 @@ export default function ScheduleScreen() {
     subtitle: c.detail,
     icon: c.machine.kind === "any" ? "globe" : "laptopcomputer",
     checked: JSON.stringify(c.machine) === JSON.stringify(draft.machine) || (c.machine.kind === "fixed" && draft.machine.kind === "fixed" && c.machine.machine_id === draft.machine.machine_id),
-    onPress: () => patch({ machine: c.machine }),
+    onPress: () => {
+      // A proposal whose card gave each computer's zone takes the zone of the computer chosen.
+      const zone = proposal && proposedComputers.length ? proposalZone(c.machine, askerId, proposedComputers, machinesNow()) : null;
+      patch({ machine: c.machine, ...(zone ? { time_zone: zone } : {}) });
+    },
   }));
   const projectItems: MenuItem[] = projects.map((p) => ({ title: p.name, icon: "folder", checked: p.primary.project.id === draft.project_id, onPress: () => patch({ project_id: p.primary.project.id }) }));
   const modes = permissionChoices(draft.provider.kind).filter((m) => !status || status.supported_permission_modes.includes(m.value));

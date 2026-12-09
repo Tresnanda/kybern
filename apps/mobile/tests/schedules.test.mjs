@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mergeLists } from "../../../packages/kybern-client/src/scheduleHomes.ts";
 import { clockLabel } from "../../../packages/kybern-client/src/scheduleFormat.ts";
-import { agentMachine, draftOf, groupSchedules, moveTarget, openableThread, phoneMachines, planCreate, planSave, projectCopiesOf, proposalAnswerDraft, proposalComputerLabel, proposalLink, runThread, runsOnChoices, scheduleRow } from "../src/state/schedulesModel.ts";
+import { agentMachine, draftOf, groupSchedules, moveTarget, openableThread, phoneMachines, planCreate, planSave, projectCopiesOf, encodeComputersParam, parseComputersParam, proposalAnswerDraft, proposalComputerLabel, proposalLink, proposalZone, runThread, runsOnChoices, scheduleRow } from "../src/state/schedulesModel.ts";
 import { dayItems, dayItemsFor, hourItems, joinTime, onceAt, splitTime } from "../src/state/scheduleTime.ts";
 
 const schedule = (id, patch = {}) => ({
@@ -253,4 +253,21 @@ test("a proposal's project the phone doesn't know stays as proposed; another one
 test("the daemon's own machine is not 'this computer' on a phone", () => {
   assert.equal(proposalComputerLabel("MacBook (this computer)"), "MacBook");
   assert.equal(proposalComputerLabel("Any computer with this project"), "Any computer with this project");
+});
+
+test("changing a proposal's computer takes the zone its card gave that computer, and nothing when it gave none", () => {
+  const choices = [
+    { machine: { kind: "home" }, label: "fedora", time_zone: "Asia/Makassar" },
+    { machine: { kind: "fixed", machine_id: "mac", name: "MacBook" }, label: "MacBook", time_zone: "Europe/Berlin" },
+    { machine: { kind: "any" }, label: "Any computer" },
+  ];
+  const view = (machine) => proposalZone(machine, "fedora", choices, keeping());
+  assert.equal(view({ kind: "fixed", machine_id: "fedora", name: "fedora" }), "Asia/Makassar");
+  assert.equal(view({ kind: "fixed", machine_id: "mac", name: "MacBook" }), "Europe/Berlin");
+  assert.equal(view({ kind: "any" }), null);
+  // The editor gets the zones through its route param, and nothing else of the card's choices.
+  const back = parseComputersParam(encodeComputersParam(choices));
+  assert.deepEqual(back.map((c) => [c.machine, c.time_zone]), [[{ kind: "home" }, "Asia/Makassar"], [{ kind: "fixed", machine_id: "mac", name: "MacBook" }, "Europe/Berlin"]]);
+  assert.deepEqual(parseComputersParam("not json"), []);
+  assert.deepEqual(parseComputersParam(JSON.stringify([{ machine: { kind: "bogus" }, time_zone: "UTC" }, { machine: { kind: "any" } }])), []);
 });

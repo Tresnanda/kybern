@@ -6,15 +6,20 @@ import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
+import { findModel } from "../../../../packages/kybern-client/src/models";
 import { encodeDraftParam } from "../../../../packages/kybern-client/src/scheduleDraft.ts";
 import {
   sameScheduleMachine,
+  scheduleProposalAgent,
   scheduleProposalAnswer,
   scheduleProposalProblem,
+  scheduleProposalTiming,
+  withScheduleComputer,
 } from "../../../../packages/kybern-client/src/scheduleTools.ts";
 import type { ApprovalDecision, ApprovalRequest, ScheduleProposalInput } from "../state/protocol";
-import { errorText, respondApproval } from "../state/runtime";
-import { proposalComputerLabel } from "../state/schedulesModel";
+import { useProviders } from "../state/machineProviders";
+import { errorText, machineHub, respondApproval, threadMachine } from "../state/runtime";
+import { encodeComputersParam, proposalComputerLabel } from "../state/schedulesModel";
 import { ValueMenu, type MenuItem } from "../ui/ActionMenu";
 import { Button, ErrorBanner, Field, Icon, T } from "../ui/primitives";
 import { radius, space, useTheme } from "../ui/theme";
@@ -51,6 +56,10 @@ export function ScheduleProposalCard({ approval, input }: { approval: ApprovalRe
   const computerText = proposalComputerLabel(chosen >= 0 ? computers[chosen]!.label : input.words.computer);
   const edited = draft.prompt !== input.draft.prompt;
   const problem = scheduleProposalProblem(draft);
+  // A daemon that names the model already did; for an older one, the model's name from the catalog of the computer that asked.
+  const askerId = threadMachine(approval.thread_id) ?? machineHub().homeMachineId;
+  const providers = useProviders(askerId ? { machineId: askerId, reachable: true } : undefined);
+  const modelName = input.words.model_name ? null : findModel(providers.find((p) => p.kind === draft.provider.kind)?.models ?? [], draft.model)?.display_name;
 
   async function respond(decision: ApprovalDecision) {
     if (busy) return;
@@ -73,15 +82,15 @@ export function ScheduleProposalCard({ approval, input }: { approval: ApprovalRe
     checked: index === chosen,
     onPress: () => {
       setError("");
-      setDraft((d) => ({ ...d, machine: choice.machine }));
+      setDraft((d) => withScheduleComputer(d, choice));
     },
   }));
 
   const rows = [
     ...(picks ? [] : [{ key: "Computer", value: computerText }]),
-    { key: "When", value: input.words.timing },
+    { key: "When", value: scheduleProposalTiming(input, draft) },
     { key: "Project", value: input.words.project },
-    { key: "Agent", value: input.words.agent },
+    { key: "Agent", value: scheduleProposalAgent(input, modelName) },
     { key: "Permissions", value: input.words.permissions },
     { key: "Each run", value: input.words.each_run },
     { key: "If it can’t run", value: input.words.if_missed },
@@ -163,7 +172,7 @@ export function ScheduleProposalCard({ approval, input }: { approval: ApprovalRe
         onPress={() =>
           router.push({
             pathname: "/schedule",
-            params: { draft: encodeDraftParam(draft), proposal: approval.id, thread: approval.thread_id },
+            params: { draft: encodeDraftParam(draft), proposal: approval.id, thread: approval.thread_id, computers: encodeComputersParam(computers) },
           })
         }
       >
