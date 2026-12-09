@@ -33,6 +33,7 @@ export type CategoryId =
   | "general"
   | "agents"
   | "delegation"
+  | "schedules"
   | "accounts"
   | "usage"
   | "integrations"
@@ -49,6 +50,7 @@ export const TITLES: Record<CategoryId, string> = {
   general: "Thread defaults",
   agents: "Agents",
   delegation: "Delegation",
+  schedules: "Schedules",
   accounts: "Accounts",
   usage: "Usage",
   integrations: "Connectors and plugins",
@@ -97,6 +99,7 @@ export function useCategories(): { phone: Category[]; computer: Category[]; comp
       subtitle: live && loaded && accounts.length ? `Sign-ins for each agent · ${count(accounts.length, "account")}` : "Sign-ins for each agent",
     },
     { id: "delegation", title: TITLES.delegation, icon: "person.2", subtitle: "Coordinator, helper agents and limits" },
+    { id: "schedules", title: TITLES.schedules, icon: "calendar.badge.clock", subtitle: "Run an agent at set times" },
     { id: "usage", title: TITLES.usage, icon: "chart.bar", subtitle: "Costs, tokens, and plan limits" },
     { id: "integrations", title: TITLES.integrations, icon: "puzzlepiece.extension", subtitle: "MCP servers and plugins for each agent" },
     {
@@ -126,6 +129,9 @@ export function SettingsBody({ category }: { category: CategoryId }): ReactNode 
       return <AgentsSettings />;
     case "delegation":
       return <DelegationSettings />;
+    case "schedules":
+      // Its own page (it lists every machine's schedules): the rail opens it, so there is no body here.
+      return null;
     case "accounts":
       return <AccountsSettings />;
     case "usage":
@@ -144,6 +150,7 @@ export function SettingsBody({ category }: { category: CategoryId }): ReactNode 
 /** Open a category on the phone, where each is its own page. */
 export function openCategory(id: CategoryId) {
   if (id === "updates") router.push("/app-updates");
+  else if (id === "schedules") router.push("/schedules");
   else if (id === "integrations") router.push("/integrations");
   else router.push({ pathname: "/settings-detail", params: { category: id } });
 }

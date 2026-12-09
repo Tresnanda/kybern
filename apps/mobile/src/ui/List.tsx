@@ -398,6 +398,8 @@ export type ListRowProps = {
   title: string;
   subtitle?: string;
   subtitleLines?: number;
+  /** A trouble line under the subtitle, in the danger tone (a schedule whose last run failed). */
+  warning?: string;
   /** "middle" for paths: ~/projects/…/mobile. */
   subtitleEllipsize?: "tail" | "middle";
   titleLines?: number;
@@ -439,6 +441,7 @@ export function ListRow(props: ListRowProps) {
     title,
     subtitle,
     subtitleLines = 2,
+    warning,
     subtitleEllipsize = "tail",
     titleLines = 1,
     mono,
@@ -531,6 +534,11 @@ export function ListRow(props: ListRowProps) {
           {subtitle}
         </T>
       ) : null}
+      {warning ? (
+        <T variant="caption" tone="negative" numberOfLines={2}>
+          {warning}
+        </T>
+      ) : null}
     </View>
   );
   const body = (
@@ -542,7 +550,7 @@ export function ListRow(props: ListRowProps) {
     </View>
   );
   const hairline = null;
-  const a11y = label ?? [title, subtitle, value, meta, checked ? "selected" : ""].filter(Boolean).join(", ");
+  const a11y = label ?? [title, subtitle, warning, value, meta, checked ? "selected" : ""].filter(Boolean).join(", ");
   let row: ReactNode;
   if (valueMenu) {
     // The menu grows out of the value and returns into it; the row's name stays put.
