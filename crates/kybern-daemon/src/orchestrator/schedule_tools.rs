@@ -21,6 +21,11 @@
 //! creates nothing there (no inbound thread). A member's last full answer is kept, so a member that is offline lists
 //! its schedules as unavailable; one never read is named as unreachable.
 //!
+//! The daemon's card is the consent for creating, so a harness that has a pre-approval list leaves these tools off its own
+//! permission prompt (Claude: `--allowedTools`, `kybern_schedule*` in `claude.rs`); the limits above are checked here
+//! whatever the harness allowed, Run now included. A harness that asks for every MCP tool in a supervised thread (OpenCode, the
+//! ACP agents) still shows its own prompt first.
+//!
 //! Every agent thread gets the tools, the project's Coordinator and delegated children included; provider subagent
 //! threads and inbound threads get none ([`offered_to`]).
 

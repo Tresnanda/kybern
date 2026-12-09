@@ -12,6 +12,7 @@ import {
   type ScheduleMachine,
   type ScheduleProposalInput,
 } from "./types.ts"
+import type { RequestRecord } from "./requestCards.ts"
 
 export type ScheduleToolName = "schedule" | "schedules_list" | "schedule_delete" | "schedule_run_now"
 
@@ -177,4 +178,66 @@ export function scheduleProposalLine(input: ScheduleProposalInput, decision: App
     case "ended":
       return "Proposal ended: the agent stopped before you answered"
   }
+}
+
+// ---- the card's short forms (header, chips, the settled line) ----
+
+/** The timing in words without its trailing " (zone)": "Every Monday at 08:00 (Asia/Makassar)" → "Every Monday at 08:00". */
+export function scheduleTimingWords(words: string): string {
+  return words.replace(/\s*\([^()]*\)$/, "").trim()
+}
+
+/** A computer as a chip names it: "fedora (this computer)" → "fedora". */
+export function scheduleComputerName(label: string): string {
+  return label.replace(/\s*\(this computer\)$/i, "").trim() || label
+}
+
+/**
+ * The agent's chip: the model and its effort ("Claude Haiku 5.5 · Low"), without the harness (its mark leads the chip) or
+ * the account name (named in the editor). `displayName` is as in [`scheduleProposalAgent`].
+ */
+export function scheduleProposalModel(input: ScheduleProposalInput, displayName?: string | null): string {
+  const parts = scheduleProposalAgent(input, displayName).split(" · ")
+  parts.shift()
+  if (input.draft.provider.instance && input.draft.provider.instance !== "default") parts.shift()
+  return parts.join(" · ") || "Default model"
+}
+
+/**
+ * A zone as people say it: "Makassar time (GMT+8)". Falls back to the id where the runtime can't name an offset.
+ */
+export function scheduleZoneLabel(zone: string): string {
+  const city = (zone.split("/").pop() ?? zone).replace(/_/g, " ")
+  try {
+    const offset = new Intl.DateTimeFormat("en", { timeZone: zone, timeZoneName: "shortOffset" }).formatToParts(new Date()).find((part) => part.type === "timeZoneName")?.value
+    return offset ? `${city} time (${offset})` : zone
+  } catch {
+    return zone
+  }
+}
+
+/** The draft's zone in words when it differs from `viewerZone` (this computer's), else null. */
+export function scheduleProposalZone(draft: Pick<ScheduleDraft, "time_zone">, viewerZone?: string): string | null {
+  const zone = draft.time_zone?.trim()
+  if (!zone || zone === viewerZone) return null
+  return scheduleZoneLabel(zone)
+}
+
+const lowerFirst = (value: string) => (value ? value[0].toLowerCase() + value.slice(1) : value)
+
+/**
+ * The one line a settled card leaves, with its parts: "✓ Scheduled **Morning CI check** · weekdays 9:00 AM", or "Declined
+ * schedule “X”". Null while the card is still waiting on a live turn; its words are [`scheduleProposalLine`].
+ */
+export function scheduleProposalRecord(input: ScheduleProposalInput, decision: ApprovalDecision | null, live = true): RequestRecord | null {
+  const outcome = scheduleProposalOutcome(decision)
+  const saved = scheduleProposalSaved(input, decision)
+  const name = saved?.name || input.draft.name || input.words.name
+  if (outcome === "pending" && live) return null
+  if (outcome === "approved") {
+    const timing = lowerFirst(scheduleTimingWords(scheduleProposalTiming(input, saved ?? input.draft)))
+    return { glyph: "check", parts: [{ text: "Scheduled " }, { text: name, strong: true }], ...(timing ? { detail: timing } : {}), tone: "done" }
+  }
+  if (outcome === "declined") return { glyph: "cross", parts: [{ text: `Declined schedule ${quoted(name)}` }], tone: "declined" }
+  return { glyph: "cross", parts: [{ text: scheduleProposalLine(input, decision, false) }], tone: "ended" }
 }
