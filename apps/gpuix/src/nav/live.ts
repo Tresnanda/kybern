@@ -17,7 +17,7 @@ import { environmentKey } from '../shell/environment.ts'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { isChildThread, isRemoteChildThread } from '../../../../packages/kybern-client/src/subagents.ts'
+import { isChildThread, isInboundThread, isRemoteChildThread } from '../../../../packages/kybern-client/src/subagents.ts'
 import { isChildWorking } from '../../../../packages/kybern-client/src/delegations.ts'
 import { IdleCompactionTurns } from '../../../../packages/kybern-client/src/compaction.ts'
 import {
@@ -68,6 +68,12 @@ export function markUnarchived(id: ThreadId) {
 function upsertThread(thread: Thread) {
   if (thread.status === 'archived') { markArchived(thread.id); forgetThreadTranscript(thread.id) }
   else if (archived.has(thread.id)) return
+  // An inbound thread records another machine's tool calls here: never listed, as `threads.list` leaves it out.
+  if (isInboundThread(thread)) {
+    const threads = getState().threads
+    if (threads.some((t) => t.id === thread.id && !t.machineId)) set({ threads: threads.filter((t) => t.id !== thread.id || !!t.machineId) })
+    return
+  }
   if (isChildThread(thread)) {
     // A child a thread of another machine started here is nested under that thread with the merged lists (`state.ts`).
     if (isRemoteChildThread(thread) && noteOriginChild(thread)) return

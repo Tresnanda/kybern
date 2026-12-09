@@ -1758,7 +1758,7 @@ function ensureRemoteEvents(machineId: MachineId) {
         else if (snapshot && !hydrating.has(event.thread_id)) snapshots.invalidate(event.thread_id);
         // The machine's own list row follows the event (status, title, pin), as on the desktop; children stay out of
         // the lists, as `applyIndexEvent` keeps them out of the primary's.
-        if ((event.kind === "thread_created" || event.kind === "thread_updated") && !event.thread.subagent && !event.thread.delegation)
+        if ((event.kind === "thread_created" || event.kind === "thread_updated") && !event.thread.subagent && !event.thread.delegation && !event.thread.inbound)
           hub?.set.patchThread(machineId, event.thread);
         else if (event.kind === "thread_archived") hub?.set.removeThread(machineId, event.thread_id);
         // Queued prompts of this machine's threads follow its events (the lists stay the machine set's).

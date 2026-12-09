@@ -881,6 +881,27 @@ impl Store {
         })
     }
 
+    /// Every inbound thread that is not archived.
+    pub fn inbound_threads_open(&self) -> Result<Vec<Thread>> {
+        self.with(|c| {
+            let mut st =
+                c.prepare(&format!("{THREAD_SELECT} WHERE inbound IS NOT NULL AND status != 'archived' ORDER BY created_at, id"))?;
+            Ok(known_threads(st.query_map([], row_to_thread)?)?)
+        })
+    }
+
+    /// The distinct names of the tools a thread's events record a call of.
+    pub fn thread_tool_call_names(&self, thread_id: ThreadId) -> Result<Vec<String>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT DISTINCT json_extract(payload, '$.call.name') FROM events
+                 WHERE thread_id = ?1 AND kind = 'tool_call_started' AND json_extract(payload, '$.call.name') IS NOT NULL",
+            )?;
+            let names = st.query_map([thread_id.to_string()], |row| row.get::<_, String>(0))?;
+            Ok(names.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+    }
+
     /// Set or clear a thread's move record (`threads.moved`). Returns the thread as it is afterwards, or
     /// `None` when there is no such thread. Nothing else writes the column.
     pub fn thread_set_moved(&self, id: ThreadId, moved: Option<&MoveInfo>) -> Result<Option<Thread>> {

@@ -22,6 +22,7 @@ import Atom02Icon from "@hugeicons/core-free-icons/Atom02Icon";
 import Attachment01Icon from "@hugeicons/core-free-icons/Attachment01Icon";
 import Book02Icon from "@hugeicons/core-free-icons/Book02Icon";
 import Briefcase01Icon from "@hugeicons/core-free-icons/Briefcase01Icon";
+import Calendar03Icon from "@hugeicons/core-free-icons/Calendar03Icon";
 import BubbleChatIcon from "@hugeicons/core-free-icons/BubbleChatIcon";
 import InboxIcon from "@hugeicons/core-free-icons/InboxIcon";
 import Notification01Icon from "@hugeicons/core-free-icons/Notification01Icon";
@@ -89,6 +90,7 @@ import NoteEditIcon from "@hugeicons/core-free-icons/NoteEditIcon";
 import PackageIcon from "@hugeicons/core-free-icons/PackageIcon";
 import PaintBrush01Icon from "@hugeicons/core-free-icons/PaintBrush01Icon";
 import PauseCircleIcon from "@hugeicons/core-free-icons/PauseCircleIcon";
+import PlayCircleIcon from "@hugeicons/core-free-icons/PlayCircleIcon";
 import PencilEdit01Icon from "@hugeicons/core-free-icons/PencilEdit01Icon";
 import PinIcon from "@hugeicons/core-free-icons/PinIcon";
 import PinOffIcon from "@hugeicons/core-free-icons/PinOffIcon";
@@ -158,6 +160,7 @@ export const androidIcons = {
   "arrow.up": ArrowUp02Icon,
   "arrow.up.left": ArrowUpLeft01Icon,
   "arrow.up.right": ArrowUpRight01Icon,
+  "calendar.badge.clock": Calendar03Icon,
   camera: Camera01Icon,
   "chart.bar": ChartColumnIcon,
   checkmark: Tick02Icon,
@@ -208,6 +211,7 @@ export const androidIcons = {
   number: HashtagIcon,
   paperclip: Attachment01Icon,
   "pause.circle": PauseCircleIcon,
+  "play.circle": PlayCircleIcon,
   pencil: PencilEdit01Icon,
   "person.2": UserGroupIcon,
   "person.crop.circle": UserCircleIcon,

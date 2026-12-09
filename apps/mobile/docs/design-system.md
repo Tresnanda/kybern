@@ -572,6 +572,16 @@ return `{ phase, word, tone, active }`. Words are sentence case (“Running”,
 `status={…}`): queued dashed ring, idle ring, working half pie, waiting
 three-quarter pie, done check, failed “!”, stopped cross.
 
+### Schedules (`app/schedules.tsx`, `schedule.tsx`, `ScheduleParts.tsx`, `Wheel.tsx`)
+
+Settings → Schedules is an inset list grouped by computer. `ListRow` takes `warning`
+for the failed-last-run line (danger text under the subtitle). The editor is a
+`ChromePage` of `InsetGroup`s; agent and time are `FitSheet` routes that share the
+draft through `state/scheduleEdit.ts`. `Wheel` is a snapping picker column (44 pt
+rows, five visible, an adjustable accessibility value) used in pairs or triples for
+date and time, with no native date picker. Day pills are 40 pt. Menus and the
+delete confirmation use the shared opaque menu and `confirm`.
+
 ### Filters (`Segmented.tsx`)
 
 `<Segmented compact options value onChange label />` for list scopes (All /

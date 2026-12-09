@@ -51,6 +51,34 @@ fn forwarded_key(thread_id: ThreadId) -> String {
 pub(super) const INBOUND_READ_ONLY: &str =
     "This thread only records tool calls another machine made here. It has no agent to message; message the thread that called instead.";
 
+/// The `Problem` subject of a refused write to an inbound thread; clients word it from this.
+pub(crate) const INBOUND_SUBJECT: &str = "inbound_thread";
+
+/// A send, steer or settings change aimed at an inbound thread. `problem::typed` reads it, so the client
+/// says what the thread is and where to go instead of a generic failure.
+#[derive(Debug)]
+pub(crate) struct InboundReadOnly(pub(crate) kybern_protocol::rpc::Problem);
+
+impl std::fmt::Display for InboundReadOnly {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(INBOUND_READ_ONLY)
+    }
+}
+
+impl std::error::Error for InboundReadOnly {}
+
+/// The refusal for a write to `thread`, an inbound thread.
+pub(crate) fn read_only(thread: &Thread) -> anyhow::Error {
+    use kybern_protocol::rpc::{Problem, ProblemKind};
+    let machine =
+        thread.origin.as_ref().map(|origin| origin.machine_name.as_str()).filter(|name| !name.is_empty()).unwrap_or("the other machine");
+    InboundReadOnly(Problem::new(ProblemKind::InvalidInput, INBOUND_READ_ONLY).with_subject(INBOUND_SUBJECT).with_copy(
+        "This thread only records tool calls",
+        format!("It has no agent. Message the thread on {machine} that made the calls instead."),
+    ))
+    .into()
+}
+
 /// The inbound threads' live sessions and the results kept for retries.
 #[derive(Default)]
 pub(super) struct InboundState {
@@ -442,6 +470,11 @@ impl Orchestrator {
         if let Some(cached) = self.inbound_cached(from, params.origin.operation_id) {
             return Ok(cached);
         }
+        // `kybern_machines` asks every online member what it has. That listing changes nothing, so it leaves no
+        // inbound thread behind (no audit trail, no project, no turn); the id is nil because nothing recorded it.
+        if class == ToolClass::Machines {
+            return Ok(PeerToolCallResult { result: self.machine_about_self().await, inbound_thread_id: Uuid::nil() });
+        }
         self.inbound_sweep().await;
         let cap = params.origin.permission_cap;
 
@@ -465,11 +498,15 @@ impl Orchestrator {
         let project = self.inbound_project(&params, &tool, &hub.self_name()).await?;
         let thread = self.inbound_thread(from, &from_name, &params, &project).await?;
         let mode = forward::effective_mode(cap, class);
+        // The session counts this call as in flight from here on, so a call that ends meanwhile can't close the turn.
         let (live, turn_id) = self.inbound_session(&thread, &from_name).await.map_err(rpc_internal)?;
         let mut call_thread = thread.clone();
         call_thread.permission_mode = mode;
-        if thread.permission_mode != mode {
-            self.update_thread(call_thread.clone()).map_err(rpc_internal)?;
+        if thread.permission_mode != mode
+            && let Err(error) = self.update_thread(call_thread.clone())
+        {
+            self.inbound_leave(thread.id).await;
+            return Err(rpc_internal(error));
         }
         live.touch();
 
@@ -478,7 +515,7 @@ impl Orchestrator {
             "machine": from_name, "machine_id": from, "thread_id": origin_thread, "thread_title": params.thread_title,
             "permission_cap": cap, "operation_id": params.origin.operation_id,
         });
-        self.emit(
+        let started = self.emit(
             thread.id,
             Some(turn_id),
             EventPayload::ToolCallStarted {
@@ -490,18 +527,19 @@ impl Orchestrator {
                 },
                 origin: EventOrigin::Root,
             },
-        )
-        .map_err(rpc_internal)?;
+        );
+        if let Err(error) = started {
+            self.inbound_leave(thread.id).await;
+            return Err(rpc_internal(error));
+        }
         tracing::info!(machine = from, %tool, ?cap, thread_id = %thread.id, "running a tool for another machine");
 
-        self.inbound_enter(thread.id);
         let deadline = Duration::from_millis(params.deadline_ms.unwrap_or(TOOL_CALL_MAX_MS).clamp(1_000, TOOL_CALL_MAX_MS));
         let ran = tokio::time::timeout(
             deadline,
             self.run_inbound(&hub.self_name(), &call_thread, turn_id, &live, class, cap, &from_name, &params, &tool, args),
         )
         .await;
-        self.inbound_leave(thread.id).await;
         let outcome: Result<Value, RpcError> = match ran {
             Ok(outcome) => outcome,
             Err(_) => Err(RpcError::new(
@@ -518,6 +556,8 @@ impl Orchestrator {
             Some(turn_id),
             EventPayload::ToolCallCompleted { tool_call_id: call_id, output, output_omitted: false, stream_recoverable: false, is_error },
         );
+        // After the call's own result, so the turn it may close ends after everything it recorded.
+        self.inbound_leave(thread.id).await;
         let result = PeerToolCallResult { result: outcome?, inbound_thread_id: thread.id };
         self.inbound_remember(from, params.origin.operation_id, &result);
         Ok(result)
@@ -538,9 +578,6 @@ impl Orchestrator {
         tool: &str,
         args: Value,
     ) -> Result<Value, RpcError> {
-        if class == ToolClass::Machines {
-            return Ok(self.machine_about_self().await);
-        }
         // Operate tools have no consent of their own, so the table's "ask on B" is a card here. Terminal
         // commands, note and task writes and computer use already ask by their own rules, which read the
         // mode the thread carries for this call.
@@ -689,8 +726,10 @@ impl Orchestrator {
         Ok(thread)
     }
 
-    /// The inert session and the turn that carry an inbound thread's calls. Created with the first call
-    /// and retired when it has been idle for a while, when its thread is archived or on restart.
+    /// The inert session and the turn that carry an inbound thread's calls, with this call counted as in
+    /// flight. A turn opens with a call and closes when the last call in flight ends and no approval waits for
+    /// an answer; the next call opens a new one. Stop, archiving the thread, a long idle spell with an
+    /// unanswered card, or a restart close it too.
     async fn inbound_session(&self, thread: &Thread, from_name: &str) -> Result<(Arc<LiveSession>, TurnId)> {
         let _creating = self.inner.inbound.create.lock().await;
         let existing = self.inner.sessions.lock().await.get(&thread.id).cloned();
@@ -699,6 +738,15 @@ impl Orchestrator {
         {
             let current = live.turn.lock().await.as_ref().filter(|turn| !turn.completed).map(|turn| turn.id);
             if let Some(turn) = current {
+                let mut sessions = self.inner.inbound.sessions.lock().unwrap_or_else(|error| error.into_inner());
+                let session = sessions.entry(thread.id).or_insert_with(|| InboundSession {
+                    turn_id: turn,
+                    in_flight: 0,
+                    last_call: Instant::now(),
+                    started: Instant::now(),
+                });
+                session.in_flight += 1;
+                session.last_call = Instant::now();
                 return Ok((live, turn));
             }
         }
@@ -744,7 +792,9 @@ impl Orchestrator {
             instructions_unconfirmed: std::sync::atomic::AtomicBool::new(false),
             steers: super::SteerTracker::default(),
         });
-        let message = UserMessage::text(format!("Tool calls from {from_name} · {}", display_title(&thread.title)));
+        // The thread's own title already reads "From <machine> · …": the bubble names the calling thread once.
+        let origin_title = thread.inbound.as_ref().map(|info| info.title.as_str()).unwrap_or(thread.title.as_str());
+        let message = UserMessage::text(format!("Tool calls from {from_name} · {}", display_title(origin_title)));
         self.emit(thread.id, Some(turn_id), EventPayload::TurnStarted { message_id: Uuid::now_v7(), message })?;
         self.inner.sessions.lock().await.insert(thread.id, live.clone());
         self.inner
@@ -752,19 +802,14 @@ impl Orchestrator {
             .sessions
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .insert(thread.id, InboundSession { turn_id, in_flight: 0, last_call: Instant::now(), started: Instant::now() });
+            .insert(thread.id, InboundSession { turn_id, in_flight: 1, last_call: Instant::now(), started: Instant::now() });
         Ok((live, turn_id))
     }
 
-    fn inbound_enter(&self, thread_id: ThreadId) {
-        if let Some(session) = self.inner.inbound.sessions.lock().unwrap_or_else(|error| error.into_inner()).get_mut(&thread_id) {
-            session.in_flight += 1;
-            session.last_call = Instant::now();
-        }
-    }
-
-    /// A call ended: with none left in flight the thread rests as idle (an approval leaves it running).
+    /// A call ended. With none left in flight its turn closes, unless an approval card still waits for an
+    /// answer: the agent repeats the call to keep waiting, and that call must find the card in this turn.
     async fn inbound_leave(&self, thread_id: ThreadId) {
+        let _creating = self.inner.inbound.create.lock().await;
         let idle = {
             let mut sessions = self.inner.inbound.sessions.lock().unwrap_or_else(|error| error.into_inner());
             sessions.get_mut(&thread_id).is_some_and(|session| {
@@ -773,8 +818,19 @@ impl Orchestrator {
                 session.in_flight == 0
             })
         };
-        if idle
-            && let Ok(Some(mut thread)) = self.inner.store.thread_get(thread_id)
+        if !idle {
+            return;
+        }
+        let live = self.inner.sessions.lock().await.get(&thread_id).cloned();
+        let waiting = match &live {
+            Some(live) => live.daemon_approvals.lock().await.values().any(|entry| entry.decision.borrow().is_none()),
+            None => false,
+        };
+        if !waiting {
+            self.retire_inbound_session(thread_id, StopReason::Completed).await;
+            return;
+        }
+        if let Ok(Some(mut thread)) = self.inner.store.thread_get(thread_id)
             && matches!(thread.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval)
         {
             thread.status = ThreadStatus::Idle;
@@ -799,45 +855,107 @@ impl Orchestrator {
     /// Retire the inbound sessions nobody has called for a while. A session with a call in flight, or an
     /// approval nobody answered yet, stays.
     pub(super) async fn inbound_sweep(&self) {
-        let stale: Vec<(ThreadId, TurnId, Instant)> = {
+        let _creating = self.inner.inbound.create.lock().await;
+        let stale: Vec<ThreadId> = {
             let sessions = self.inner.inbound.sessions.lock().unwrap_or_else(|error| error.into_inner());
             sessions
                 .iter()
                 .filter(|(_, session)| session.in_flight == 0 && session.last_call.elapsed() >= SESSION_IDLE)
-                .map(|(id, session)| (*id, session.turn_id, session.started))
+                .map(|(id, _)| *id)
                 .collect()
         };
-        for (thread_id, turn_id, started) in stale {
+        for thread_id in stale {
             let live = self.inner.sessions.lock().await.get(&thread_id).cloned();
             if let Some(live) = &live
                 && live.daemon_approvals.lock().await.values().any(|entry| entry.decision.borrow().is_none())
             {
                 continue;
             }
-            self.retire_inbound_session(thread_id, turn_id, started.elapsed()).await;
+            self.retire_inbound_session(thread_id, StopReason::Completed).await;
         }
     }
 
-    async fn retire_inbound_session(&self, thread_id: ThreadId, turn_id: TurnId, ran_for: Duration) {
-        self.inner.inbound.sessions.lock().unwrap_or_else(|error| error.into_inner()).remove(&thread_id);
+    /// Stop on an inbound thread: its open turn ends now, and a card nobody answered is declined.
+    pub(super) async fn stop_inbound(&self, thread_id: ThreadId) {
+        let _creating = self.inner.inbound.create.lock().await;
+        self.retire_inbound_session(thread_id, StopReason::Interrupted).await;
+    }
+
+    /// Close an inbound thread's open turn once: release its inert session, decline what is still asked and
+    /// rest the thread as idle. Nothing happens when no turn is open, so Stop and a later sweep never end the
+    /// same turn twice.
+    async fn retire_inbound_session(&self, thread_id: ThreadId, stop_reason: StopReason) {
+        let Some(session) = self.inner.inbound.sessions.lock().unwrap_or_else(|error| error.into_inner()).remove(&thread_id) else {
+            return;
+        };
         if let Some(live) = self.inner.sessions.lock().await.remove(&thread_id) {
             live.mark_released();
             if let Some(turn) = live.turn.lock().await.as_mut() {
                 turn.completed = true;
             }
-            let _ = self.resolve_finished_requests(thread_id, turn_id, &live).await;
+            let _ = self.resolve_finished_requests(thread_id, session.turn_id, &live).await;
         }
         let _ = self.emit(
             thread_id,
-            Some(turn_id),
+            Some(session.turn_id),
             EventPayload::TurnCompleted {
-                stop_reason: StopReason::Completed,
+                stop_reason,
                 usage: Usage::default(),
                 cost_usd: None,
-                duration_ms: ran_for.as_millis() as u64,
+                duration_ms: session.started.elapsed().as_millis() as u64,
                 terminal_message_id: None,
             },
         );
+        if let Ok(Some(mut thread)) = self.inner.store.thread_get(thread_id)
+            && matches!(thread.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval)
+        {
+            thread.status = ThreadStatus::Idle;
+            let _ = self.update_thread(thread);
+        }
+    }
+
+    /// After a restart no inbound call is in flight: close every inbound turn left open (declining its cards),
+    /// and archive the inbound threads that only ever recorded `kybern_machines` listings, which older
+    /// versions left behind for every listing.
+    pub(super) async fn inbound_recover_after_restart(&self) -> Result<()> {
+        for thread in self.inner.store.inbound_threads_open()? {
+            let calls = self.inner.store.thread_tool_call_names(thread.id)?;
+            let listing_only = !calls.is_empty() && calls.iter().all(|name| name == MACHINES_TOOL);
+            let last = self.inner.store.latest_event_of_kinds(thread.id, &["turn_started", "turn_completed", "turn_failed"])?;
+            if let Some(event) = last.filter(|event| matches!(event.payload, EventPayload::TurnStarted { .. })) {
+                for approval in self.inner.store.approvals_pending(Some(thread.id))? {
+                    let decision = ApprovalDecision::Deny { reason: Some("daemon restarted".into()) };
+                    self.inner.store.approval_resolve(approval.id, &decision)?;
+                    self.emit(
+                        thread.id,
+                        Some(approval.turn_id),
+                        EventPayload::ApprovalResolved { approval_id: approval.id, decision, answered_by: None },
+                    )?;
+                }
+                self.emit(
+                    thread.id,
+                    event.turn_id,
+                    EventPayload::TurnCompleted {
+                        stop_reason: if listing_only { StopReason::Completed } else { StopReason::Interrupted },
+                        usage: Usage::default(),
+                        cost_usd: None,
+                        duration_ms: 0,
+                        terminal_message_id: None,
+                    },
+                )?;
+            }
+            if listing_only {
+                self.archive_single(thread.id).await?;
+                continue;
+            }
+            if let Some(mut current) = self.inner.store.thread_get(thread.id)?
+                && matches!(current.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval)
+            {
+                current.status = ThreadStatus::Idle;
+                self.update_thread(current)?;
+            }
+        }
+        Ok(())
     }
 
     /// `peer.thread.archive_inbound`: the origin thread on `from` was archived.
@@ -846,10 +964,7 @@ impl Orchestrator {
             if thread.status == ThreadStatus::Archived {
                 continue;
             }
-            let session = self.inner.inbound.sessions.lock().unwrap_or_else(|error| error.into_inner()).remove(&thread.id);
-            if let Some(session) = session {
-                self.retire_inbound_session(thread.id, session.turn_id, session.started.elapsed()).await;
-            }
+            self.retire_inbound_session(thread.id, StopReason::Completed).await;
             self.archive_single(thread.id).await.map_err(rpc_internal)?;
         }
         Ok(())

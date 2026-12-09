@@ -46,7 +46,7 @@ const modes: { value: PermissionMode; label: string; detail: string }[] = [
     detail: "Allow commands and edits without asking.",
   },
 ];
-function permissionChoices(kind: string, sessionId?: string | null) {
+export function permissionChoices(kind: string, sessionId?: string | null) {
   if (kind !== "cursor" || (sessionId && !sessionId.startsWith("cursor-sdk:"))) return modes;
   return modes.filter((m) => m.value === "auto" || m.value === "full-access").map((m) => m.value === "auto"
     ? { ...m, label: "Auto-review", detail: "Run in Cursor’s sandbox with automatic review; no approval prompts." }
@@ -180,7 +180,7 @@ export function ComposerControls({
   );
 }
 
-const MODE_ICON: Record<PermissionMode, IconName> = {
+export const MODE_ICON: Record<PermissionMode, IconName> = {
   supervised: "hand.raised",
   "accept-edits": "pencil",
   auto: "checkmark.shield",
