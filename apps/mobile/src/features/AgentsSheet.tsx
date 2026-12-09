@@ -22,7 +22,7 @@ import { Segmented } from "../ui/Segmented";
 import { agentSections, agentsSegments, liveProcessesOnly, rowParts, shownSegment, type AgentsSegment } from "./agentsListModel";
 import { Empty, Icon, T, Tap } from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
-import { StatusGlyph } from "../ui/TaskGlyphs";
+import { AttentionDot, StatusGlyph } from "../ui/TaskGlyphs";
 import { MONO, radius, space, useTheme } from "../ui/theme";
 
 export type { AgentsSegment };
@@ -200,7 +200,7 @@ export function AgentsList({
         ];
   const headerIcon = (key: string) =>
     key === "needs" ? (
-      <Icon name="hand.raised" size={13} color={colors.secondary} />
+      <AttentionDot box={13} />
     ) : (
       <StatusGlyph phase="working" size={12} animated />
     );

@@ -11,8 +11,10 @@ import {
   type ScheduleDraft,
   type ScheduleMachine,
   type ScheduleProposalInput,
+  type ScheduleTiming,
 } from "./types.ts"
 import type { RequestRecord } from "./requestCards.ts"
+import { plainTiming, timingPhrase } from "./scheduleFormat.ts"
 
 export type ScheduleToolName = "schedule" | "schedules_list" | "schedule_delete" | "schedule_run_now"
 
@@ -113,12 +115,26 @@ export function withScheduleComputer(draft: ScheduleDraft, choice: ScheduleCompu
   return { ...draft, machine: choice.machine, ...(choice.time_zone ? { time_zone: choice.time_zone } : {}) }
 }
 
-/** The card's timing in words for `draft`: the daemon's words, naming the draft's zone when a change of computer moved it. */
-export function scheduleProposalTiming(input: ScheduleProposalInput, draft: Pick<ScheduleDraft, "time_zone">): string {
+const sameTiming = (a: ScheduleTiming, b: ScheduleTiming) => JSON.stringify(plainTiming(a)) === JSON.stringify(plainTiming(b))
+
+/**
+ * The card's timing in words for `draft`. The daemon worded the proposal as the agent made it; that stays (naming the draft's
+ * zone when a change of computer moved it) until the user changes the timing. A changed timing, and any cron line (the daemon
+ * gives its raw text), is worded here like the schedule editor words it.
+ */
+export function scheduleProposalTiming(input: ScheduleProposalInput, draft: Pick<ScheduleDraft, "time_zone" | "timing">): string {
   const from = input.draft.time_zone
-  const suffix = ` (${from})`
-  if (!from || !draft.time_zone || draft.time_zone === from || !input.words.timing.endsWith(suffix)) return input.words.timing
-  return `${input.words.timing.slice(0, -suffix.length)} (${draft.time_zone})`
+  if (input.draft.timing.kind !== "cron" && sameTiming(draft.timing, input.draft.timing)) {
+    const suffix = ` (${from})`
+    if (!from || !draft.time_zone || draft.time_zone === from || !input.words.timing.endsWith(suffix)) return input.words.timing
+    return `${input.words.timing.slice(0, -suffix.length)} (${draft.time_zone})`
+  }
+  const timing = plainTiming(draft.timing)
+  const words = timingPhrase(timing)
+  const phrase = words[0]!.toUpperCase() + words.slice(1)
+  // An instant (once, every few hours) is worded in this device's time and runs whatever the zone.
+  const zone = timing.kind === "once" || timing.kind === "every_hours" ? "" : draft.time_zone?.trim()
+  return zone ? `${phrase} (${zone})` : phrase
 }
 
 /**
@@ -190,6 +206,17 @@ export function scheduleTimingWords(words: string): string {
 /** A computer as a chip names it: "fedora (this computer)" → "fedora". */
 export function scheduleComputerName(label: string): string {
   return label.replace(/\s*\(this computer\)$/i, "").trim() || label
+}
+
+/**
+ * A computer choice as the reader's device names it. The daemon that asked calls its own machine "(this computer)", which is
+ * only true when the reader is at that machine (`askerIsHere`); otherwise the reader's own machine (`hereId`, none on a phone)
+ * is the one that says so.
+ */
+export function scheduleChoiceLabel(choice: Pick<ScheduleComputerChoice, "machine" | "label">, here: { askerIsHere: boolean; hereId?: string | undefined }): string {
+  if (choice.machine.kind === "home") return here.askerIsHere ? choice.label : scheduleComputerName(choice.label)
+  const name = scheduleComputerName(choice.label)
+  return choice.machine.kind === "fixed" && here.hereId && choice.machine.machine_id === here.hereId ? `${name} (this computer)` : name
 }
 
 /**

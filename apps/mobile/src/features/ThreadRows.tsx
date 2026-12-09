@@ -38,6 +38,7 @@ import { ContextMenu } from "../ui/ActionMenu";
 import { Swipeable, type SwipeAction } from "../ui/List";
 import type { MenuItem } from "../ui/menuModel";
 import { Icon, styles, T, Tap } from "../ui/primitives";
+import { AttentionDot } from "../ui/TaskGlyphs";
 import type { IconName } from "../ui/icons";
 import { ProviderMark } from "../ui/ProviderMark";
 import { radius, useTheme } from "../ui/theme";
@@ -332,7 +333,8 @@ export function ShelfHeader({
   compact = false,
 }: {
   title: string;
-  icon: IconName;
+  /** `dot`: the amber dot approval cards ask with ("Needs you"). */
+  icon: IconName | "dot";
   count: number;
   first?: boolean;
   compact?: boolean;
@@ -340,7 +342,7 @@ export function ShelfHeader({
   const { colors } = useTheme();
   return (
     <View style={{ paddingHorizontal: compact ? 10 : 12 }}>
-      <SectionHeader title={title} count={n} first={first} leading={<Icon name={icon} size={15} color={colors.ink} />} />
+      <SectionHeader title={title} count={n} first={first} leading={icon === "dot" ? <AttentionDot box={15} /> : <Icon name={icon} size={15} color={colors.ink} />} />
     </View>
   );
 }

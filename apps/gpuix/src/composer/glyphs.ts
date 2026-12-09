@@ -11,7 +11,6 @@ import {
   FlashIcon,
   GitBranchIcon,
   GitForkIcon,
-  HandIcon,
   File01Icon,
   Edit02Icon,
   CursorPointer01Icon,
@@ -38,8 +37,8 @@ export const G = {
   folder: ICONS.folder,
   /** `DeviceLaptopIcon` (Checkout). */
   laptop: ICONS.laptop,
-  /** `HandRaisedIcon` (Ask for approval). */
-  hand: glyph(HandIcon),
+  /** `LockIcon` (Ask for approval): nothing runs until you say so. */
+  lock: ICONS.lock,
   /** `PencilIcon` = Edit03 (Approve edits). */
   pencil: glyph(Edit03Icon),
   /** `ShieldCheckIcon` (Approve for me). */

@@ -4,7 +4,7 @@
 // editor, whose save approves this card with the edited draft (`schedules/ScheduleEditor.tsx`).
 import { useEffect, useState } from 'react'
 import type { ApprovalDecision, ApprovalRequest, ScheduleProposalInput } from '../../../../packages/kybern-client/src/types.ts'
-import { sameScheduleMachine, scheduleComputerName, scheduleProposalAnswer, scheduleProposalModel, scheduleProposalProblem, scheduleProposalTiming, scheduleProposalZone, scheduleTimingWords, withScheduleComputer } from '../../../../packages/kybern-client/src/scheduleTools.ts'
+import { sameScheduleMachine, scheduleChoiceLabel, scheduleComputerName, scheduleProposalAnswer, scheduleProposalModel, scheduleProposalProblem, scheduleProposalTiming, scheduleProposalZone, scheduleTimingWords, withScheduleComputer } from '../../../../packages/kybern-client/src/scheduleTools.ts'
 import { findModel } from '../../../../packages/kybern-client/src/models.ts'
 import { CheckMark, PickerItem, PickerMenu } from '../composer/Menu.tsx'
 import { useComposer } from '../composer/store.ts'
@@ -20,6 +20,8 @@ import { addWindowKeyHandler } from '../nav/keys.ts'
 import { isPrimary } from '../platform/keys.ts'
 import { problemSentence } from '../problems/sentence.ts'
 import { editProposal } from '../schedules/store.ts'
+import { machineHub } from '../machines/index.ts'
+import { machineOfThreadId } from '../state.ts'
 import { T } from '../transcript/glyphs.ts'
 import { Para } from '../transcript/kit.tsx'
 import { respondApproval } from '../transcript/store.ts'
@@ -78,6 +80,8 @@ export function ScheduleProposalPanel({ approval, input, count }: { approval: Ap
     ...(zone ? [{ key: 'Time zone', value: zone }] : []),
   ].filter((row) => row.value)
   const computerName = scheduleComputerName(chosen >= 0 ? computers[chosen]!.label : input.words.computer)
+  // "(this computer)" is the machine this window runs on, not the one whose daemon asked (a thread on another machine).
+  const here = { askerIsHere: machineOfThreadId(approval.thread_id) === undefined, hereId: machineHub().localMachineId }
   const computerChip = (open: boolean) => (
     <PickerChip size="sm" icon={T.laptop} open={open} chevron={computers.length > 1} disabled={busy} label={`Computer: ${computerName}`} testId="schedule-proposal-computer" truncate maxWidth={240}>{computerName}</PickerChip>
   )
@@ -128,7 +132,7 @@ export function ScheduleProposalPanel({ approval, input, count }: { approval: Ap
             {computers.map((choice, i) => (
               <PickerItem key={key(i)} id={key(i)} testId={`schedule-proposal-computer-${i}`} onSelect={() => setDraft((d) => withScheduleComputer(d, choice))} style={{ minHeight: 30, paddingLeft: 10, paddingRight: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexGrow: 1, minWidth: 0 }}>
-                  <Label color={t.text} weight={500} lineHeight={17.5} truncate>{choice.label}</Label>
+                  <Label color={t.text} weight={500} lineHeight={17.5} truncate>{scheduleChoiceLabel(choice, here)}</Label>
                   {choice.offline && <Label color={t.textTertiary} size={12} lineHeight={16}>offline</Label>}
                 </div>
                 <CheckMark color={t.text} visible={i === chosen} />
