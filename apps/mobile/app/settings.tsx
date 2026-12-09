@@ -111,7 +111,7 @@ function SettingsSplit({ selected, onSelect }: { selected: CategoryId; onSelect:
           showsVerticalScrollIndicator={false}
         >
           <SettingsRail label="On this phone" items={phone} selected={selected} onSelect={onSelect} />
-          <SettingsRail label={`On ${computerName}`} items={computer} selected={selected} onSelect={onSelect}>
+          <SettingsRail label={`On ${computerName}`} items={computer} selected={selected} onSelect={(id) => (id === "schedules" ? openCategory(id) : onSelect(id))}>
             <MachineChoice />
           </SettingsRail>
         </ScrollView>

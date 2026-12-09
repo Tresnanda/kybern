@@ -206,6 +206,27 @@ the background; **Start and open** opens the run. A `kybern://task/<id>` link in
 note renders as the task's live glyph and key. The thread screen's runtime work
 list is titled **Agents & processes** to keep it apart from Tasks.
 
+## Schedules
+
+**Settings → Schedules** (routes `schedules`, `schedule`, `schedule-agent`,
+`schedule-time`) lists every connected computer's schedules (`schedules.*`) under
+the computer that keeps them; the phone is a client, so there is no "this
+computer". A project filter appears when schedules span projects. A row says the
+timing in words, then **Next …** or **Paused**, and a failed last run says why.
+A computer that is away keeps its last list, marked unavailable. Its menu is
+**Edit**, **Open thread**, **Pause** or **Resume**, **Run now**, **Delete**.
+
+The editor has the desktop's fields: name, prompt, **Runs on**, project, agent
+(account, model, effort), **When** (days, every few hours, once; cron under **More
+options**), time zone, each run, if it can't run, permissions. Next runs come from
+`schedules.preview`, and **Move to <computer>** appears when the desktop offers
+it. Time and date use the JavaScript `Wheel`, so no native module is involved and
+Schedules ship in an OTA update. The editor opens prefilled from a `draft` route
+param (`parseDraftParam`), the hook for a later "Open in editor". Pure rules are
+in `src/state/schedulesModel.ts`, `scheduleTime.ts` and, shared with the desktop,
+`packages/kybern-client/src/schedule*.ts`. Schedules need a daemon with the
+`schedules.*` methods.
+
 ## Follow-ups
 
 During a turn, **Queue follow-up** sends the prompt after the current work

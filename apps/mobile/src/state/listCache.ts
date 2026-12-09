@@ -9,8 +9,8 @@ const MAX_MACHINES = 8;
 const MAX_ITEMS = 500;
 const MAX_BYTES = 1024 * 1024;
 
-/** Notes, tasks, and the agents with their model catalogs (`providers.list`), each per machine. */
-export type ListKind = "notes" | "tasks" | "providers";
+/** Notes, tasks, the agents with their model catalogs (`providers.list`) and the schedules a machine keeps, each per machine. */
+export type ListKind = "notes" | "tasks" | "providers" | "schedules";
 
 export interface ListCacheStorage {
   read(): string | null;

@@ -368,6 +368,10 @@ function Navigation() {
         <Stack.Screen name="computer-note" options={page({ title: "App note" }, withHeader)} />
         <Stack.Screen name="computer-live" options={page({ title: "Live view" }, withHeader)} />
         <Stack.Screen name="app-updates" options={page({ title: "App updates" })} />
+        <Stack.Screen name="schedules" options={page({ title: "Schedules" })} />
+        <Stack.Screen name="schedule" options={page({ title: "Schedule" })} />
+        <Stack.Screen name="schedule-agent" options={{ title: "Agent", ...sheet }} />
+        <Stack.Screen name="schedule-time" options={{ title: "Time", ...smallSheet }} />
         <Stack.Screen name="projects" options={page({ title: "Projects" })} />
         <Stack.Screen name="project" options={page({ title: "Project" })} />
         <Stack.Screen name="spaces" options={page({ title: "Spaces" })} />
