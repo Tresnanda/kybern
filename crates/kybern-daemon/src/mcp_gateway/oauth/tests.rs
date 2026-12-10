@@ -208,10 +208,10 @@ async fn only_a_server_that_refuses_without_a_sign_in_needs_one() {
     let base = format!("http://{}", listener.local_addr().unwrap());
     let app = Router::new().route("/mcp", post(|| async { axum::http::StatusCode::UNAUTHORIZED }));
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let keyed = OAuthServer { name: "keyed".into(), url: format!("{base}/mcp"), oauth: None };
+    let keyed = OAuthServer { name: "keyed".into(), url: format!("{base}/mcp"), oauth: None, account: None };
     assert_eq!(client.status(&keyed).await, OAuthStatus::Refused);
     assert!(!client.offered_sign_in(&keyed.url));
-    let gone = OAuthServer { name: "gone".into(), url: "http://127.0.0.1:9/mcp".into(), oauth: None };
+    let gone = OAuthServer { name: "gone".into(), url: "http://127.0.0.1:9/mcp".into(), oauth: None, account: None };
     assert_eq!(client.status(&gone).await, OAuthStatus::Unreachable);
 }
 
