@@ -69,7 +69,7 @@ repo=https://github.com/Tresnanda/gpuix.git
 # `simulatePinch` for the checks. No shader change. Fast-forwarded into both forks' `next` and `kybern`.
 # gpuix `clip-text` (#451): one commit on 848621a: the renderer's writeClipboardText and readClipboardText (GPUI
 # write_to_clipboard / read_from_clipboard text), which platform/os.ts uses on Windows instead of a PowerShell child per
-# copy. No zed or shader change. Until it is merged into gpuix `next` and `kybern`.
+# copy. No zed or shader change. Fast-forwarded into gpuix `next` and `kybern` (27f53ff, 2026-12-10).
 commit=27f53ff5f3d0a4b86705120ef1e37a72aba5aba1
 # The zed submodule commit `commit` records; update.sh refuses a checkout that differs.
 zed=87404afbd96468f1e69a73dbd8952fed8a4c45ce
