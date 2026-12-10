@@ -168,7 +168,8 @@ export function approvalRowText(approval: ApprovalRequest, decision: ApprovalDec
   // The daemon resolves every card when its turn ends, so an undecided one is still waiting.
   if (schedule) { const settled = scheduleProposalRecord(schedule, decision); return settled ? recordText(settled) : scheduleProposalLine(schedule, decision) }
   const mcp = mcpProposalInput(approval)
-  if (mcp) { const settled = mcpProposalRecord(mcp, decision, live); if (settled) return recordText(settled) }
+  // As a schedule proposal's: the daemon resolves every card when its turn ends, so an undecided one is still waiting.
+  if (mcp) { const settled = mcpProposalRecord(mcp, decision); if (settled) return recordText(settled) }
   const provision = provisionCardInput(approval)
   if (provision) return provisionRecordText(provision, decision)
   const asked = visualAnswerInput(approval)
@@ -408,7 +409,7 @@ export const WorkRow = memo(function WorkRow({
       // An undecided card is waiting: the daemon resolves it when the turn ends.
       const schedule = block.auto ? null : scheduleProposalInput(block.approval)
       const mcp = block.auto ? null : mcpProposalInput(block.approval)
-      const record = block.auto ? null : (schedule && scheduleProposalRecord(schedule, block.decision)) || (mcp && mcpProposalRecord(mcp, block.decision, live)) || requestRecord(block.approval, block.decision, true, undefined, block.answeredBy && answererNow(block.answeredBy))
+      const record = block.auto ? null : (schedule && scheduleProposalRecord(schedule, block.decision)) || (mcp && mcpProposalRecord(mcp, block.decision)) || requestRecord(block.approval, block.decision, true, undefined, block.answeredBy && answererNow(block.answeredBy))
       if (record) return (
         <div paintTransform={tree.rise} style={{ position: 'relative', display: 'flex', alignItems: 'center', paddingTop: 4, paddingBottom: 4, minWidth: 0 }}>
           <RequestRecordRow approval={block.approval} decision={block.decision} record={record} />
