@@ -270,6 +270,10 @@ async fn another_machines_servers_run_there_keep_their_secrets_and_follow_its_ch
         assert_eq!(headers["x-api-key"], HEADER_SECRET, "the host adds its own credential");
         assert!(!format!("{headers:?}").contains(&picked.token), "the agent's session token never leaves b");
     }
+    // b's second session uses a's memory too: a runs one process for both, keyed by a's home as their project.
+    let (status, answer) = call(&base, &picked, "memory", 4, "tools/call").await;
+    assert_eq!((status, answer.contains("stdio-pong")), (StatusCode::OK, true), "{answer}");
+    assert_eq!(a.state.native_tools.mcp().pool.processes("memory"), 1, "b's two sessions share a's process");
 
     // Use both: b's own keeps the name, a's gets its machine's.
     let both_thread = Uuid::new_v4();

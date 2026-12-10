@@ -678,6 +678,12 @@ impl StdioPool {
         stop(slots.iter().filter_map(|slot| slot.take_tree()).collect()).await;
     }
 
+    /// How many processes of `server` run now.
+    #[cfg(all(test, unix))]
+    pub fn processes(&self, server: &str) -> usize {
+        self.slots.lock().unwrap().iter().filter(|(key, slot)| key.server() == server && slot.current().is_some()).count()
+    }
+
     #[cfg(all(test, unix))]
     fn is_starting(&self, key: &PoolKey) -> bool {
         self.slots.lock().unwrap().get(key).is_some_and(|slot| slot.starting.try_lock().is_err())
