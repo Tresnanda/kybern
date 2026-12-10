@@ -1,7 +1,7 @@
-// The MCP gateway in Settings → Tools, without React: how servers group and read, what a found server's button says, the
+// The MCP gateway in Settings → Tools, without React: how servers sort and read, what a found server's button says, the
 // edit form's draft and its checks, and how a per-project or per-thread switch changes the settings. The wire types and their
 // meaning are in `crates/kybern-protocol/src/mcp.rs` (mirrored in `packages/kybern-client/src/types.ts`).
-import { MCP_MAX_SERVERS, MCP_SERVER_NAME, type McpFoundServer, type McpServersListResult, type McpSelection, type McpServer, type McpServerEntry, type McpServerStatus, type McpTransport, type McpVariable } from '../../../../packages/kybern-client/src/types.ts'
+import { MCP_MAX_SERVERS, MCP_SERVER_NAME, PROVIDER_DISPLAY_NAME, type McpFoundServer, type McpServersListResult, type McpSelection, type McpServer, type McpServerEntry, type McpServerStatus, type McpTransport, type McpVariable } from '../../../../packages/kybern-client/src/types.ts'
 import type { Tone } from '../kit/tone.ts'
 
 /** `daemon.info.features`: the daemon has the gateway (Settings → Tools, the Sign in card, the per-project and per-thread switches). */
@@ -11,21 +11,13 @@ export const isFull = (count: number) => count >= MCP_MAX_SERVERS
 
 // ---- the list ----
 
-export type ServerGroup = 'signed_in' | 'needs_sign_in' | 'other'
-const GROUP_LABEL: Record<ServerGroup, string> = { signed_in: 'Signed in', needs_sign_in: 'Needs sign-in', other: 'Other' }
-
-/** T3's grouping: a held sign-in first, then the ones waiting for one, then the rest. */
-export function groupOf(entry: Pick<McpServerEntry, 'signed_in' | 'status'>): ServerGroup {
-  if (entry.signed_in) return 'signed_in'
-  if (entry.status === 'needs_sign_in') return 'needs_sign_in'
-  return 'other'
+/** A server waiting for a sign-in needs the reader, so it leads; the rest keep the list's order. */
+export function needsSignIn(entry: Pick<McpServerEntry, 'signed_in' | 'status'>): boolean {
+  return entry.status === 'needs_sign_in' && !entry.signed_in
 }
 
-/** The non-empty groups in their order, each keeping the list's order. */
-export function groupServers<T extends Pick<McpServerEntry, 'signed_in' | 'status'>>(entries: readonly T[]): { group: ServerGroup; label: string; entries: T[] }[] {
-  return (['signed_in', 'needs_sign_in', 'other'] as const)
-    .map((group) => ({ group, label: GROUP_LABEL[group], entries: entries.filter((entry) => groupOf(entry) === group) }))
-    .filter((group) => group.entries.length > 0)
+export function sortServers<T extends Pick<McpServerEntry, 'signed_in' | 'status'>>(entries: readonly T[]): T[] {
+  return [...entries.filter(needsSignIn), ...entries.filter((entry) => !needsSignIn(entry))]
 }
 
 /**
@@ -47,20 +39,21 @@ export function keepStatuses(shown: McpServersListResult | null, next: McpServer
   }
 }
 
-export function statusLabel(status: McpServerStatus): string {
-  switch (status) {
+/** The row's one line of status. A stdio server no session uses yet starts on demand, which is not a problem. */
+export function statusLabel(entry: Pick<McpServerEntry, 'status' | 'server'>): string {
+  switch (entry.status) {
     case 'connected': return 'Connected'
-    case 'needs_sign_in': return 'Needs sign-in'
-    case 'failed': return 'Failed'
-    case 'not_running': return 'Not running'
+    case 'needs_sign_in': return 'Sign in required'
+    case 'failed': return entry.server.transport.type === 'stdio' ? 'Couldn’t start' : 'Couldn’t connect'
+    case 'not_running': return 'Starts when needed'
     case 'off': return 'Off'
     default: return 'Not checked yet'
   }
 }
 
+/** Colour only where the reader has something to do. */
 export function statusTone(status: McpServerStatus): Tone {
   switch (status) {
-    case 'connected': return 'success'
     case 'needs_sign_in': return 'warning'
     case 'failed': return 'danger'
     default: return 'neutral'
@@ -80,10 +73,30 @@ export function foundAction(found: Pick<McpFoundServer, 'added' | 'unsupported' 
   return { label: 'Add', disabled: full }
 }
 
-/** Why an Unsupported server can't be added, for its tooltip. */
+/** Why an Unsupported server can't be added, in its row. */
 export function unsupportedWhy(reason: string | null | undefined): string {
-  return reason === 'sse' ? 'It only speaks the old SSE transport' : 'Kybern can’t run this server'
+  return reason === 'sse' ? 'Uses the old SSE transport' : 'Kybern can’t run it'
 }
+
+/** The agents whose configs name it ("Claude Code, Codex"), each once. */
+export function foundAgents(found: Pick<McpFoundServer, 'sources'>): string {
+  const names = found.sources.map((source) => (source.provider ? PROVIDER_DISPLAY_NAME[source.provider] : null) ?? source.agent)
+  return [...new Set(names)].join(', ')
+}
+
+/** Where it was found, one line per config, for the tooltip. */
+export function foundFiles(found: Pick<McpFoundServer, 'sources'>): string {
+  return found.sources.map((source) => [source.file, source.project, source.disabled ? 'off there' : null].filter(Boolean).join(' · ')).join('\n')
+}
+
+/** The found servers a reader can still add lead; added and unsupported ones follow. */
+export function sortFound<T extends Pick<McpFoundServer, 'added' | 'unsupported' | 'transport'>>(found: readonly T[]): T[] {
+  const open = (server: T) => !server.added && !server.unsupported && !!server.transport
+  return [...found.filter(open), ...found.filter((server) => !open(server))]
+}
+
+/** How many found servers show before "Show all". */
+export const FOUND_SHOWN = 5
 
 // ---- per-project and per-thread switches ----
 

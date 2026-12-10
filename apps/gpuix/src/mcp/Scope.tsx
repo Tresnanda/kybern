@@ -10,6 +10,7 @@ import { toastProblem } from '../problems/toast.ts'
 import { Row, Section } from '../settings/controls.tsx'
 import { S } from '../settings/glyphs.ts'
 import { latestSettings, setSettings, updateSettings, useSettings } from '../settings/store.ts'
+import { AgentTile } from '../kit/AgentTile.tsx'
 import { Switch } from '../kit/Switch.tsx'
 import { getClient, threadClientOrNull, useApp, useThreadLive } from '../state.ts'
 import { MCP_GATEWAY_FEATURE, withScopeChoice } from './model.ts'
@@ -42,7 +43,7 @@ export function ProjectTools({ projectId }: { projectId: string }) {
     void updateSettings({ mcp_gateway: { ...gateway, projects: withScopeChoice(gateway?.projects, projectId, entry.name, enabled, inheritedOf(entry)) } }).then(() => setGeneration((value) => value + 1))
   }
   return <Section title="MCP servers">
-    {list.servers.map((entry) => <Row key={entry.name} title={entry.name} testId={`project-mcp-${entry.name}`}>
+    {list.servers.map((entry) => <Row key={entry.name} title={entry.name} lead={<AgentTile name={entry.name} size={28} />} testId={`project-mcp-${entry.name}`}>
       <Switch aria-label={`Use ${entry.name} in this project`} testId={`project-mcp-switch-${entry.name}`} checked={effective(entry)} onCheckedChange={(enabled) => toggle(entry, enabled)} />
     </Row>)}
   </Section>

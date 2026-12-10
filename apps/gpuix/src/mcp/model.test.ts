@@ -1,16 +1,15 @@
-// The gateway's list groups and reads like T3's, a found server's button says why it can't be added, a switch back to the level
+// The gateway's list puts servers waiting for a sign-in first, a found server's button says why it can't be added, a switch back to the level
 // above removes the choice, and the form keeps saved secrets unless a new value is typed.
 import { describe, expect, test } from 'bun:test'
 import type { McpServer, McpServerEntry, McpServersListResult } from '../../../../packages/kybern-client/src/types.ts'
-import { draftErrors, draftFromFound, draftFromServer, firstToEnter, foundAction, groupServers, hasErrors, keepStatuses, serverFromDraft, withScopeChoice } from './model.ts'
+import { draftErrors, draftFromFound, draftFromServer, firstToEnter, foundAction, hasErrors, sortServers, keepStatuses, serverFromDraft, withScopeChoice } from './model.ts'
 
 const http = (url = 'https://mcp.example.com/mcp'): McpServer => ({ transport: { type: 'http', url } })
 const entry = (name: string, patch: Partial<McpServerEntry> = {}): McpServerEntry => ({ name, server: http(), status: 'connected', ...patch })
 
-test('groups: signed in first, then needs sign-in, then the rest; empty groups are left out', () => {
-  const groups = groupServers([entry('a'), entry('b', { status: 'needs_sign_in' }), entry('c', { signed_in: true }), entry('d', { status: 'failed' })])
-  expect(groups.map((group) => [group.label, group.entries.map((e) => e.name)])).toEqual([['Signed in', ['c']], ['Needs sign-in', ['b']], ['Other', ['a', 'd']]])
-  expect(groupServers([entry('a')]).map((group) => group.group)).toEqual(['other'])
+test('servers waiting for a sign-in lead; the rest keep their order', () => {
+  const sorted = sortServers([entry('a'), entry('b', { status: 'needs_sign_in' }), entry('c', { signed_in: true }), entry('d', { status: 'failed' }), entry('e', { status: 'needs_sign_in', signed_in: true })])
+  expect(sorted.map((e) => e.name)).toEqual(['b', 'a', 'c', 'd', 'e'])
 })
 
 test('found: Added and Unsupported are disabled; Add is disabled only when the list is full', () => {

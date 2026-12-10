@@ -39,7 +39,7 @@ export const TABS = [
   ['notifications', 'Notifications', 'Choose when Kybern gets your attention.', N.bell, 'alerts sound permission finishes fails input'],
   ['agents', 'Agent providers', 'Manage the coding agents on your connected machine.', S.terminal, 'harness install updates claude codex cursor opencode pi omp profiles sdk delegation coordinator autonomy models compaction compact idle cache auto-compact threshold acp registry agent client protocol goose gemini local command api key'],
   ['accounts', 'Accounts', '', N.users, 'login sign in out email plan default project color work personal machines limit switch automatically share'],
-  ['integrations', 'Tools', 'MCP servers, plugins and connectors for your agents.', S.plugin, 'integrations mcp gateway servers sign in oauth found plugins connectors skills authentication'],
+  ['integrations', 'Tools', '', S.plugin, 'mcp servers plugins connectors agents integrations gateway servers sign in oauth found plugins connectors skills authentication'],
   ['skills', 'Skills', 'Your skills on every machine, in the folders each agent reads. Copy one where it’s missing; nothing copies by itself.', S.skills, 'skills skill.md claude codex agents cursor opencode pi omp copy sync machines different missing replace'],
   ['plugins', 'Plugins', 'Your agents’ plugins and marketplaces across machines. Review what they bring, then choose where to install them.', S.plugin, 'plugins packages marketplaces extensions copy sync machines missing different'],
   ['projects', 'Projects', 'What happens when a project’s threads settle, and the space its worktrees take.', N.folder, 'project settle idle archive stop dev server port process worktree disk space build output clean target node_modules'],

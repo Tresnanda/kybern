@@ -1,14 +1,20 @@
-// Add server and Edit in Settings → Tools: a name, then a command (arguments, working folder, environment) or a URL (headers, an
-// optional OAuth client). Secret values show hidden; a saved one shows as "Saved" and is kept unless a new value is typed. A server
+// A server's sheet in Settings → Tools, opened by Add server, a found server's Add or a click on a saved server's row. A saved server
+// leads with its tile, status and Sign in or Sign out; then the form: a name, then a command (arguments, working folder, environment) or
+// a URL (headers, an optional OAuth client); then how its process runs and whether other machines get it; Remove (asked first) sits on
+// the footer's leading edge. Secret values show hidden; a saved one shows as "Saved" and is kept unless a new value is typed. A server
 // found in an agent's config opens here prefilled, with the values that config had written in asked for again (the first one focused).
 import { useState } from 'react'
-import type { McpServersListResult } from '../../../../packages/kybern-client/src/types.ts'
+import type { McpServerEntry, McpServersListResult } from '../../../../packages/kybern-client/src/types.ts'
 import { Disclosure, DialogBody, DialogFooter, Field, Hint } from '../environments/kit.tsx'
+import { AgentTile } from '../kit/AgentTile.tsx'
+import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../kit/AlertDialog.tsx'
 import { Button } from '../kit/Button.tsx'
 import { Checkbox } from '../kit/Checkbox.tsx'
 import { TextField } from '../kit/Field.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
 import { Segmented } from '../kit/Segmented.tsx'
+import { Switch } from '../kit/Switch.tsx'
+import { useControls } from '../kit/controls.ts'
 import { TextArea } from '../kit/TextArea.tsx'
 import { N } from '../nav/glyphs.ts'
 import { Dialog, DialogHeader } from '../nav/overlay.tsx'
@@ -17,19 +23,24 @@ import { useSettingsModal } from '../settings/controls.tsx'
 import { requireClient } from '../state.ts'
 import { FONT_MONO } from '../theme.ts'
 import { Label, useTheme } from '../ui.tsx'
-import { draftErrors, firstToEnter, hasErrors, serverFromDraft, variableDraft, type ServerDraft, type VariableDraft } from './model.ts'
+import { draftErrors, firstToEnter, hasErrors, needsSignIn, serverFromDraft, serverSummary, statusLabel, statusTone, variableDraft, type ServerDraft, type VariableDraft } from './model.ts'
+import { signInTo, usePendingSignIn } from './signIn.ts'
 
 export interface ServerDialogProps {
   initial: ServerDraft
+  /** The saved server this sheet shows, as the list last read it; null for a new one. */
+  entry?: McpServerEntry | null
   /** The other servers' names. */
   taken: readonly string[]
   /** Settings of the agent's entry Kybern doesn't carry over (a found server). */
   dropped?: readonly string[]
   onClose: () => void
   onSaved: (list: McpServersListResult) => void
+  onSignOut?: (name: string) => Promise<void>
+  onRemove?: (name: string) => Promise<void>
 }
 
-export function ServerDialog({ initial, taken, dropped = [], onClose, onSaved }: ServerDialogProps) {
+export function ServerDialog({ initial, entry, taken, dropped = [], onClose, onSaved, onSignOut, onRemove }: ServerDialogProps) {
   const t = useTheme()
   useSettingsModal(true)
   const [draft, setDraft] = useState(initial)
@@ -37,6 +48,7 @@ export function ServerDialog({ initial, taken, dropped = [], onClose, onSaved }:
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<Failure | null>(null)
   const [focusRow] = useState(() => firstToEnter(initial))
+  const [confirming, setConfirming] = useState(false)
   const errors = draftErrors(draft, taken)
   const change = (patch: Partial<ServerDraft>) => { setDraft((current) => ({ ...current, ...patch })); setError(null) }
   const editing = !!initial.previousName
@@ -58,8 +70,9 @@ export function ServerDialog({ initial, taken, dropped = [], onClose, onSaved }:
   const variables = draft.kind === 'stdio' ? draft.env : draft.headers
   const setVariables = (next: VariableDraft[]) => change(draft.kind === 'stdio' ? { env: next } : { headers: next })
   return <Dialog onClose={onClose} width={560} testId="mcp-server-dialog">
-    <DialogHeader title={editing ? `Edit ${initial.previousName}` : 'Add server'} onClose={onClose} />
+    <DialogHeader title={editing ? initial.previousName! : initial.name ? `Add ${initial.name}` : 'Add server'} onClose={onClose} />
     <DialogBody footer scroll>
+      {entry && <StatusWell entry={entry} onSignOut={onSignOut} />}
       <Field label="Name">
         <TextField testId="mcp-server-name" label="Name" mono placeholder="github" value={draft.name} invalid={!!nameError} autoFocus={!focusRow} {...{ spellcheck: false, autocomplete: 'off' }} onChange={(value) => change({ name: value.toLowerCase() })} onSubmit={() => void save()} width="100%" />
         {nameError && <FieldError>{nameError}</FieldError>}
@@ -105,13 +118,31 @@ export function ServerDialog({ initial, taken, dropped = [], onClose, onSaved }:
           </Field>
         </>}
       </>}
+      {draft.kind === 'stdio' && <Field label="Process">
+        <Segmented testId="mcp-server-process" aria-label="Process" value={draft.base?.process === 'per_session' ? 'per_session' : 'shared'} onChange={(process) => change({ base: { ...draft.base, process: process as 'shared' | 'per_session' } })} options={[{ value: 'shared', label: 'Shared' }, { value: 'per_session', label: 'One per session' }]} />
+      </Field>}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 28 }}>
+        <Label color={t.text} size={13} lineHeight={19.5}>Available to your other machines</Label>
+        <Switch testId="mcp-server-share" aria-label="Available to your other machines" checked={draft.base?.share_with_machines !== false} onCheckedChange={(share_with_machines) => change({ base: { ...draft.base, share_with_machines } })} />
+      </div>
       {dropped.length > 0 && <Hint>{`Kybern doesn’t carry over ${dropped.join(', ')}.`}</Hint>}
       {error && <ProblemLine error={error.error} action={error.action} testId="mcp-server-save-problem" />}
     </DialogBody>
     <DialogFooter>
+      {editing && onRemove && <div style={{ display: 'flex', flexGrow: 1 }}><Button size="lg" danger testId="mcp-server-remove" onClick={() => setConfirming(true)}>Remove server</Button></div>}
       <Button size="lg" testId="mcp-server-cancel" onClick={onClose}>Cancel</Button>
       <Button size="lg" variant="primary" testId="mcp-server-save" busy={busy} disabled={busy} onClick={() => void save()}>{editing ? 'Save' : 'Add server'}</Button>
     </DialogFooter>
+    {editing && onRemove && <AlertDialog open={confirming} onOpenChange={setConfirming} width={420} testId="mcp-server-remove-confirm-dialog">
+      <AlertDialogHeader>
+        <AlertDialogTitle>{`Remove ${initial.previousName}?`}</AlertDialogTitle>
+        <AlertDialogDescription>{entry?.signed_in ? 'Agents lose it in their next session, and Kybern forgets its sign-in and saved values.' : 'Agents lose it in their next session, and Kybern forgets its saved values.'}</AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogClose variant="outline" testId="mcp-server-remove-cancel">Cancel</AlertDialogClose>
+        <AlertDialogClose variant="destructive" testId="mcp-server-remove-confirm" onClick={() => void onRemove(initial.previousName!)}>{`Remove ${initial.previousName}`}</AlertDialogClose>
+      </AlertDialogFooter>
+    </AlertDialog>}
   </Dialog>
 }
 
@@ -138,4 +169,25 @@ function VariableRow({ row, kind, autoFocus, error, onChange, onRemove }: { row:
 function FieldError({ children }: { children: string }) {
   const t = useTheme()
   return <div role="alert"><Label color={t.red} size={12} lineHeight={17}>{children}</Label></div>
+}
+
+/** A saved server's tile and status, with Sign in or Sign out. */
+function StatusWell({ entry, onSignOut }: { entry: McpServerEntry; onSignOut?: (name: string) => Promise<void> }) {
+  const t = useTheme()
+  const c = useControls()
+  const sign = usePendingSignIn(entry.name)
+  const [busy, setBusy] = useState(false)
+  const tone = statusTone(entry.status)
+  const status = sign ? 'Waiting for your browser…' : entry.signed_in && entry.status === 'connected' ? 'Connected and signed in' : statusLabel(entry)
+  const color = sign ? t.text : tone === 'danger' ? t.red : tone === 'warning' ? t.warning : t.text
+  const signOut = async () => { setBusy(true); try { await onSignOut?.(entry.name) } finally { setBusy(false) } }
+  return <div testId="mcp-server-status" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 12, borderRadius: 12, backgroundColor: c.chip.bg }}>
+    <AgentTile name={entry.name} size={36} />
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+      <Label color={color} size={14} lineHeight={20} weight={500} truncate>{status}</Label>
+      <Label color={t.textSecondary} size={12} lineHeight={17} truncate>{serverSummary(entry.server.transport)}</Label>
+    </div>
+    {needsSignIn(entry) && !sign && <Button testId="mcp-server-status-sign-in" size="sm" onClick={() => void signInTo(entry.name)}>Sign in</Button>}
+    {entry.signed_in && onSignOut && <Button testId="mcp-server-sign-out" size="sm" busy={busy} disabled={busy} onClick={() => void signOut()}>Sign out</Button>}
+  </div>
 }
