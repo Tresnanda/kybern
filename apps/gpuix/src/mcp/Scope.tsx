@@ -14,7 +14,7 @@ import { S } from '../settings/glyphs.ts'
 import { latestSettings, setSettings, updateSettings, useSettings } from '../settings/store.ts'
 import { Switch } from '../kit/Switch.tsx'
 import { getClient, threadClientOrNull, useApp, useThreadLive } from '../state.ts'
-import { choiceSummary, hasChoices, pickHost, toolChoices, withSelection, type ToolChoice } from './choices.ts'
+import { choiceSummary, hasChoices, onlyElsewhere, pickHost, toolChoices, withSelection, type ToolChoice } from './choices.ts'
 import { MCP_GATEWAY_FEATURE } from './model.ts'
 import { ServerTile } from './ServerTile.tsx'
 
@@ -60,7 +60,7 @@ export function ProjectTools({ projectId }: { projectId: string }) {
       .finally(() => setGeneration((value) => value + 1))
   }
   return <Section title="MCP servers">
-    {choices.map((choice) => <Row key={choice.name} title={choice.name} lead={<ServerTile name={choice.name} transport={choice.local?.server.transport} size={28} />} testId={`project-mcp-${choice.name}`}>
+    {choices.map((choice) => <Row key={choice.name} title={choice.name} description={onlyElsewhere(choice) ?? undefined} lead={<ServerTile name={choice.name} transport={choice.local?.server.transport} size={28} />} testId={`project-mcp-${choice.name}`}>
       {hasChoices(choice) && <ChoiceMenu choice={choice} here={list.machine_name} testId={`project-mcp-pick-${choice.name}`} onChange={(patch) => change(choice, patch)} />}
       <Switch aria-label={`Use ${choice.name} in this project`} testId={`project-mcp-switch-${choice.name}`} checked={choice.enabled} onCheckedChange={(enabled) => change(choice, turn(choice, enabled))} />
     </Row>)}
@@ -69,7 +69,7 @@ export function ProjectTools({ projectId }: { projectId: string }) {
 
 /** The compact picker beside a project's switch: the summary on a chip, the choices in its menu. */
 function ChoiceMenu({ choice, here, testId, onChange }: { choice: ToolChoice; here: string; testId: string; onChange: (patch: Patch) => void }) {
-  const summary = choiceSummary(choice)
+  const summary = choiceSummary(choice, here)
   return <Menu testId={testId} align="end" minWidth={232} trigger={(open) => <PickerChip size="sm" open={open} maxWidth={200} label={`${choice.name}: ${summary}`} testId={`${testId}-chip`}>{summary}</PickerChip>}>
     <ChoiceItems choice={choice} here={here} testId={testId} onChange={onChange} />
   </Menu>
@@ -93,7 +93,7 @@ function ChoiceItems({ choice, here, testId, onChange }: { choice: ToolChoice; h
     </>}
     {(accounts || (machines && (choice.local ? 1 : 0) + choice.peers.length > 1)) && <>
       <MenuSeparator />
-      <MenuCheckboxItem id="both" testId={`${testId}-both`} label="Use both" checked={choice.both} onCheckedChange={(both) => onChange({ use_both: both || null })} />
+      <MenuCheckboxItem id="both" testId={`${testId}-both`} label="Use both" checked={choice.both} onCheckedChange={(both) => onChange(both ? { use_both: true, host: null } : { use_both: null })} />
     </>}
   </>
 }
@@ -137,12 +137,12 @@ export function ThreadToolsMenu({ threadId, machineId }: { threadId: ThreadId; m
     <MenuSeparator />
     <MenuSub id="tools" testId="header-tools" icon={S.mcp} label="Tools" width={232} maxHeight={360}>
       {choices.map((choice) => hasChoices(choice)
-        ? <MenuSub key={choice.name} id={`tool:${choice.name}`} testId={`header-tool-${choice.name}`} label={choice.name} hint={choice.enabled ? choiceSummary(choice) : 'Off'} width={240}>
+        ? <MenuSub key={choice.name} id={`tool:${choice.name}`} testId={`header-tool-${choice.name}`} label={choice.name} hint={choice.enabled ? choiceSummary(choice, list.machine_name) : 'Off'} width={240}>
             <MenuCheckboxItem id="on" testId={`header-tool-${choice.name}-on`} label="Use in this thread" checked={choice.enabled} onCheckedChange={(enabled) => change(choice, turn(choice, enabled))} />
             <MenuSeparator />
             <ChoiceItems choice={choice} here={list.machine_name} testId={`header-tool-${choice.name}`} onChange={(patch) => change(choice, patch)} />
           </MenuSub>
-        : <MenuCheckboxItem key={choice.name} id={`tool:${choice.name}`} testId={`header-tool-${choice.name}`} label={choice.name} checked={choice.enabled} onCheckedChange={(enabled) => change(choice, turn(choice, enabled))} />)}
+        : <MenuItem key={choice.name} id={`tool:${choice.name}`} testId={`header-tool-${choice.name}`} label={choice.name} detail={onlyElsewhere(choice) ?? undefined} checked={choice.enabled} keepOpen onSelect={() => change(choice, turn(choice, !choice.enabled))} />)}
     </MenuSub>
   </>
 }

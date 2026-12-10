@@ -160,7 +160,7 @@ impl AppState {
         };
         let (events, _) = crate::bounded_broadcast::channel(8192, 8 * 1024 * 1024);
         // Secret store (S3): move plaintext provider keys out of settings.json before it is read.
-        crate::secret_store::start(&paths.root, &paths.settings, &store);
+        let secrets = crate::secret_store::start(&paths.root, &paths.settings, &store);
         let settings = SettingsStore::load(&paths.settings)?;
         settings.attach_stamps(store.clone());
         let harness_updates = crate::harness_updates::HarnessUpdates::new(&store)?;
@@ -171,6 +171,9 @@ impl AppState {
         // The network comes first: remote delegation reaches other machines through it.
         let network = Arc::new(crate::network::Network::new(&paths.root, &store, &environment_id, tailscale, timing));
         native_tools.mcp().attach_network(network.clone());
+        if let Some(secrets) = secrets {
+            native_tools.mcp().oauth.attach_store(secrets);
+        }
         network.ports.attach_tickets(previews.clone());
         daemon_updates.attach_network(&network);
         let shutdown = CancellationToken::new();

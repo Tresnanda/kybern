@@ -319,8 +319,11 @@ fn name_choice<'a>(gateway: &'a McpGatewaySettings, scope: &Scope, name: &str) -
     } else {
         thread.and_then(|choice| choice.enabled).or_else(|| project.and_then(|choice| choice.enabled)).unwrap_or(true)
     };
-    let host = thread.and_then(|choice| choice.host.as_deref()).or_else(|| project.and_then(|choice| choice.host.as_deref()));
-    let both = thread.is_some_and(|choice| choice.use_both) || project.is_some_and(|choice| choice.use_both);
+    // The machine and Use both are one choice: a thread that makes it replaces the project's whole.
+    let places = |choice: &&McpSelection| choice.host.is_some() || choice.use_both;
+    let level = thread.filter(places).or_else(|| project.filter(places));
+    let host = level.and_then(|choice| choice.host.as_deref());
+    let both = level.is_some_and(|choice| choice.use_both);
     (enabled, host, both)
 }
 
@@ -920,6 +923,16 @@ mod tests {
             routes(&resolve_with_peers(&settings, &scope, &peers, &env, &secrets)),
             vec![("github", Some("m1")), ("github-vps", Some("m2"))]
         );
+        // The project picks a machine and the thread asks for Use both: the thread's choice replaces the project's.
+        settings
+            .projects
+            .insert("p".into(), [("github".to_string(), McpSelection { host: Some("m2".into()), ..Default::default() })].into());
+        choose(&mut settings, "t", "github", McpSelection { use_both: true, ..Default::default() });
+        assert_eq!(
+            routes(&resolve_with_peers(&settings, &scope, &peers, &env, &secrets)),
+            vec![("github", None), ("github-mac-mini", Some("m1")), ("github-vps", Some("m2"))]
+        );
+        assert_eq!(routes(&resolve_with_peers(&settings, &other, &peers, &env, &secrets)), vec![("github", Some("m2"))]);
         assert_eq!(remote_route_name("github", "  Treshnanda's MacBook Pro (2) "), "github-treshnanda-s-mac");
     }
 

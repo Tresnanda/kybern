@@ -18,7 +18,7 @@ function nextStep(peer: McpPeerServerEntry): string {
   if (!peer.online) return `Wake ${machine} to use it. Agents carry on without it meanwhile.`
   if (peer.server.status === 'needs_sign_in') return `Sign in to it in Kybern on ${machine}, in Settings → Tools.`
   if (peer.also_local) return `This machine has its own ${peer.server.name}, which agents get unless a project or thread picks ${machine}.`
-  return `${machine} runs it and keeps its sign-ins. Change it in Kybern on ${machine}.`
+  return `${machine} runs it and keeps its sign-ins, so change it there.`
 }
 
 export function PeerServerSheet({ peer, onClose }: { peer: McpPeerServerEntry; onClose: () => void }) {
@@ -35,7 +35,7 @@ export function PeerServerSheet({ peer, onClose }: { peer: McpPeerServerEntry; o
         <ServerTile name={server.name} transport={server.transport === 'stdio' ? { type: 'stdio', command: '' } : null} />
         <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
           <Label color={warn ? t.warning : t.text} size={14} lineHeight={20} weight={500} truncate>{peerLine(peer)}</Label>
-          <Label color={t.textSecondary} size={13} lineHeight={18} truncate>{server.transport === 'stdio' ? (server.process === 'per_session' ? 'Command · One per session' : 'Command · Shared') : 'URL'}</Label>
+          {server.transport === 'stdio' && <Label color={t.textSecondary} size={13} lineHeight={18} truncate>{server.process === 'per_session' ? 'One per session' : 'Shared'}</Label>}
         </div>
       </div>
       {accounts.length > 0 && <Field label="Accounts">

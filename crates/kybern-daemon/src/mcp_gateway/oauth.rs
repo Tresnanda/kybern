@@ -340,27 +340,40 @@ pub trait TokenStore: Send + Sync {
     fn get(&self, name: &str) -> Option<String>;
     fn set(&self, name: &str, value: &str) -> anyhow::Result<()>;
     fn remove(&self, name: &str) -> anyhow::Result<()>;
+    /// The daemon's own secret store, once it is open (several daemons share a process in tests).
+    fn attach(&self, _store: crate::secret_store::SecretStore) {}
 }
 
-/// The daemon's secret store.
-pub struct SecretTokens;
+/// The daemon's secret store: the one this daemon opened at start ([`OAuthClient::attach_store`]), else the
+/// process's current one.
+#[derive(Default)]
+pub struct SecretTokens(std::sync::OnceLock<crate::secret_store::SecretStore>);
+
+impl SecretTokens {
+    fn store(&self) -> Option<crate::secret_store::SecretStore> {
+        self.0.get().cloned().or_else(crate::secret_store::current)
+    }
+}
 
 impl TokenStore for SecretTokens {
     fn get(&self, name: &str) -> Option<String> {
-        crate::secret_store::current()?.get(name).ok().flatten().map(|value| value.expose().to_string())
+        self.store()?.get(name).ok().flatten().map(|value| value.expose().to_string())
     }
     fn set(&self, name: &str, value: &str) -> anyhow::Result<()> {
-        crate::secret_store::current().ok_or_else(|| anyhow::anyhow!("The secret store isn't available"))?.put(
+        self.store().ok_or_else(|| anyhow::anyhow!("The secret store isn't available"))?.put(
             name,
             value,
             &crate::secret_store::SecretSource::Local,
         )
     }
     fn remove(&self, name: &str) -> anyhow::Result<()> {
-        if let Some(store) = crate::secret_store::current() {
+        if let Some(store) = self.store() {
             store.delete(name)?;
         }
         Ok(())
+    }
+    fn attach(&self, store: crate::secret_store::SecretStore) {
+        let _ = self.0.set(store);
     }
 }
 
@@ -444,6 +457,11 @@ impl OAuthClient {
             unsaved: Mutex::default(),
             sign_outs: Mutex::default(),
         }
+    }
+
+    /// Keep grants in this daemon's own secret store.
+    pub fn attach_store(&self, store: crate::secret_store::SecretStore) {
+        self.store.attach(store);
     }
 
     /// Name, URL and account: two servers can share a name on different addresses, each with its own grant, and

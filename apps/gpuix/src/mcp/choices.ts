@@ -27,8 +27,11 @@ export interface ToolChoice {
   both: boolean
 }
 
-/** Whether a name has anything to pick besides on or off: a second account, or another machine. */
-export const hasChoices = (choice: ToolChoice) => choice.accounts.length > 1 || choice.peers.length > 0
+/** Whether a name has anything to pick besides on or off: a second account, or a second machine. */
+export const hasChoices = (choice: ToolChoice) => choice.accounts.length > 1 || (choice.local ? 1 : 0) + choice.peers.length > 1
+
+/** Where a name runs when there is nothing to pick: the one other machine that has it. */
+export const onlyElsewhere = (choice: ToolChoice) => (!choice.local && choice.peers.length === 1 ? choice.peers[0]!.machine_name : null)
 
 /** Every name the level gets or could get, this machine's first in list order, then other machines' by name. */
 export function toolChoices(list: McpServersListResult): ToolChoice[] {
@@ -58,13 +61,14 @@ function defaultAccount(local: McpServerEntry | null): string | undefined {
   return server.accounts.some((account) => account.id === server.default_account) ? server.default_account! : server.accounts[0]!.id
 }
 
-/** The picker's label: the account, then the machine when it isn't this one, or "Both". */
-export function choiceSummary(choice: ToolChoice): string {
+/** The picker's label: the account, then the machine when it isn't this one (`here`, named only when nothing else is), or "Both". */
+export function choiceSummary(choice: ToolChoice, here = 'This machine'): string {
   const parts: string[] = []
-  if (choice.accounts.length > 1) parts.push(choice.accounts.find((account) => account.id === choice.account)?.label ?? choice.accounts[0]!.label)
+  // Another machine's server uses that machine's account, so this machine's choice of one doesn't show.
+  if (choice.accounts.length > 1 && !(choice.host && !choice.both)) parts.push(choice.accounts.find((account) => account.id === choice.account)?.label ?? choice.accounts[0]!.label)
   if (choice.both) parts.push('Both')
   else if (choice.host) parts.push(choice.peers.find((peer) => peer.machine_id === choice.host)?.machine_name ?? 'Another machine')
-  else if (choice.peers.length) parts.push('This machine')
+  else if (!parts.length) parts.push(here)
   return parts.join(' · ')
 }
 
@@ -98,6 +102,8 @@ export function peerLine(peer: Pick<McpPeerServerEntry, 'machine_name' | 'online
     case 'failed': return `${peer.machine_name} · Couldn’t connect`
     case 'off': return `${peer.machine_name} · Off`
     case 'not_running': return `${peer.machine_name} · Starts when needed`
-    default: return `${peer.machine_name} · Connected`
+    case 'connected': return `${peer.machine_name} · Connected`
+    // Not checked there lately: only where it runs.
+    default: return peer.machine_name
   }
 }

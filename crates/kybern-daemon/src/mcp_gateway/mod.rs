@@ -100,7 +100,7 @@ pub struct McpRuntime {
 
 impl Default for McpRuntime {
     fn default() -> Self {
-        Self::with_tokens(Arc::new(oauth::SecretTokens))
+        Self::with_tokens(Arc::new(oauth::SecretTokens::default()))
     }
 }
 

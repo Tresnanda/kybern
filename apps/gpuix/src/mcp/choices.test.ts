@@ -2,7 +2,7 @@
 // machine sessions use, and a change writes only the fields it names.
 import { expect, test } from 'bun:test'
 import type { McpPeerServerEntry, McpServerEntry, McpServersListResult } from '../../../../packages/kybern-client/src/types.ts'
-import { choiceSummary, hasChoices, peerLine, toolChoices, withSelection } from './choices.ts'
+import { choiceSummary, hasChoices, onlyElsewhere, peerLine, toolChoices, withSelection } from './choices.ts'
 
 const local = (name: string, patch: Partial<McpServerEntry> = {}): McpServerEntry => ({ name, server: { transport: { type: 'http', url: 'https://x' } }, status: 'connected', ...patch })
 const peer = (name: string, machine: string, patch: Partial<McpPeerServerEntry> = {}): McpPeerServerEntry => ({ machine_id: `id-${machine}`, machine_name: machine, online: true, server: { name, transport: 'http', status: 'connected' }, ...patch })
@@ -15,10 +15,11 @@ test('a name gathers this machine’s server and other machines’; only names w
     [peer('github', 'Mac', { route: 'github' }), peer('memory', 'Mac')],
   ))
   expect(choices.map((choice) => choice.name)).toEqual(['linear', 'memory', 'github'])
-  expect(choices.map(hasChoices)).toEqual([true, true, true])
-  expect(choiceSummary(choices[0]!)).toBe('Work')
-  expect(choiceSummary(choices[1]!)).toBe('This machine')
-  expect(choiceSummary(choices[2]!)).toBe('Mac')
+  // github runs only on the Mac: nothing to pick, the row says where.
+  expect(choices.map(hasChoices)).toEqual([true, true, false])
+  expect(onlyElsewhere(choices[2]!)).toBe('Mac')
+  expect(choiceSummary(choices[0]!, 'fedora')).toBe('Work')
+  expect(choiceSummary(choices[1]!, 'fedora')).toBe('fedora')
   expect(hasChoices(toolChoices(list([local('solo')]))[0]!)).toBe(false)
 })
 
@@ -26,6 +27,9 @@ test('the machine is the one whose server takes the plain name; Use both shows a
   const picked = toolChoices(list([local('github', { scope: { enabled: true, inherited: true, selection: { host: 'id-Mac' } } })], [peer('github', 'Mac', { route: 'github', also_local: true })]))[0]!
   expect(picked.host).toBe('id-Mac')
   expect(choiceSummary(picked)).toBe('Mac')
+  const withAccounts = { ...picked, accounts: [{ id: 'a1', label: 'Ana' }, { id: 'a2', label: 'Bo' }], account: 'a2' }
+  expect(choiceSummary(withAccounts)).toBe('Mac')
+  expect(choiceSummary({ ...withAccounts, host: null })).toBe('Bo')
   const both = toolChoices(list([local('github', { scope: { enabled: true, inherited: true, selection: { use_both: true } } })], [peer('github', 'Mac', { route: 'github-mac', also_local: true })]))[0]!
   expect(both.host).toBeNull()
   expect(both.both).toBe(true)
@@ -48,4 +52,5 @@ test('a shared server’s line names its machine and what to do', () => {
   expect(row('connected')).toBe('Mac · Connected')
   expect(row('needs_sign_in')).toBe('Sign in required on Mac')
   expect(row('connected', false)).toBe('Mac · Offline')
+  expect(row('unknown')).toBe('Mac')
 })
