@@ -890,6 +890,16 @@ pub async fn dispatch(state: &AppState, link: &Arc<PeerLink>, method: &str, para
             let answer = state.orchestrator.browser_callback(request.thread_id, request.request_id, &request.path_and_query).await;
             ok(answer.map_err(|error| RpcError::invalid_params(error.to_string()))?)
         }
+        // An MCP gateway sign-in waiting here, whose browser is on that member's computer.
+        PeerMcpSignInPeek::NAME => {
+            let request: kybern_protocol::PeerMcpSignInPeekParams = parse(params)?;
+            ok(crate::mcp_gateway::signin::peek(state, &request.login_id)?)
+        }
+        PeerMcpSignInCallback::NAME => {
+            let request: kybern_protocol::PeerMcpSignInCallbackParams = parse(params)?;
+            tracing::info!(target: SESSION_TARGET, machine = %link.machine_id, "a member handed back an MCP sign-in's redirect");
+            ok(crate::mcp_gateway::signin::callback(state, &request.login_id, &request.path_and_query).await?)
+        }
         PeerGroupsSync::NAME => ok(super::group_sync::serve(state, parse(params)?).await?),
         PeerGroupBundle::NAME => ok(super::group_sync::serve_bundle(state, &link.machine_id, parse(params)?).await?),
         PeerItemEdit::NAME => super::item_edits::serve(state, &link.machine_id, parse(params)?),

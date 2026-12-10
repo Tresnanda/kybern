@@ -189,6 +189,8 @@ const SLOW_PREFIXES: &[&str] = &[
     "skills.network",
     "skills.copy",
     "integrations.",
+    // Probes, sign-ins and the harness-config scan reach MCP servers and read files.
+    "mcp.",
     "harness_updates.",
     "daemon_update.",
     "sessions.",

@@ -111,9 +111,28 @@ const openSettings: ProblemActionHandler = {
       // The daemon's `section` names a Settings tab, and `anchor` a section on it to land on.
       const section = text(action, 'section') ?? 'general'
       const anchor = text(action, 'anchor')
-      openSettings({ tab: TABS.find((tab) => tab[0] === section)?.[0] ?? 'general', ...(anchor === 'acp-agents' ? { section: anchor } : {}) })
+      openSettings({ tab: TABS.find((tab) => tab[0] === (section === 'tools' ? 'integrations' : section))?.[0] ?? 'general', ...(anchor === 'acp-agents' ? { section: anchor } : {}) })
     }).catch(() => {})
   },
+}
+
+/** Sign in to an MCP gateway server (`params.server`): the same flow as its Settings row and Sign in card (`mcp/signIn.ts`). */
+const mcpSignIn: ProblemActionHandler = {
+  available: (action) => !!text(action, 'server'),
+  run: (action, context) => {
+    const server = text(action, 'server')
+    if (!server) return
+    void (async () => {
+      const [{ signInTo }, { machineOfProjectId }] = await Promise.all([import('../mcp/signIn.ts'), import('../state.ts')])
+      await signInTo(server, context.projectId ? machineOfProjectId(context.projectId) : undefined)
+    })().catch(() => {})
+  },
+}
+
+/** Settings → Tools, at the server's row when `params.server` names one. */
+const openTools: ProblemActionHandler = {
+  available: () => true,
+  run: (action) => { void import('../mcp/focus.ts').then(({ openToolsSettings }) => openToolsSettings(text(action, 'server'))).catch(() => {}) },
 }
 
 const retry: ProblemActionHandler = { available: (_, context) => !!context.retry, run: (_, context) => context.retry?.() }
@@ -145,6 +164,8 @@ export const PROBLEM_ACTIONS: Readonly<Record<string, ProblemActionHandler>> = {
   use_another_account: useAnotherAccount,
   update_agent: updateAgent,
   open_settings: openSettings,
+  mcp_sign_in: mcpSignIn,
+  open_tools_settings: openTools,
   open_machines: { available: () => true, run: () => openSettings.run({ id: 'open_settings', label: '', params: { section: 'machines' } }, {}) },
   retry,
   choose_model: chooseModel,

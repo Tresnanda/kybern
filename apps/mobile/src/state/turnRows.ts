@@ -164,6 +164,8 @@ export function createTurnRows(threadId: string) {
       const group = rotations.length ? { ...grouped, work: grouped.work.filter((block) => block.kind !== "rotation") } : grouped;
       const rows: TurnRow[] = [];
       const chips = signInRows(group.work);
+      // A Sign in card someone dismissed leaves no row.
+      const signIns = (group.signIns ?? []).filter((block) => block.resolution !== "dismissed");
       // A visual that asks is answered under the visual itself, not by a separate card.
       const underVisual = (block: Block) => {
         const asks = block.kind === "approval" && !block.decision ? visualAnswerInput(block.approval) : null;
@@ -229,7 +231,7 @@ export function createTurnRows(threadId: string) {
           }
           run = [];
         };
-        const work = [...group.work, ...group.images, ...(group.visuals ?? []), ...(group.pages ?? [])].sort((a, b) => a.seq - b.seq);
+        const work = [...group.work, ...group.images, ...(group.visuals ?? []), ...(group.pages ?? []), ...signIns].sort((a, b) => a.seq - b.seq);
         for (const block of work) {
           if (runningProcess(block) || shadowed(block)) continue;
           if (agentLaunch(block)) {
@@ -270,6 +272,8 @@ export function createTurnRows(threadId: string) {
         group.visuals?.forEach((block) => add(block));
         // Pages a command asked to open stay in view: they wait for Open or Dismiss.
         group.pages?.forEach((block) => add(block));
+        // MCP gateway Sign in cards: where to sign in, or that it is done.
+        signIns.forEach((block) => add(block));
         group.images.forEach((block) => add(block));
         if (group.answer) add(group.answer);
         if (group.work.some(edits))

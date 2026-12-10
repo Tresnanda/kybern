@@ -49,6 +49,7 @@ mod lead_proposals;
 mod login_borrow;
 mod login_request;
 mod mcp_apps;
+mod mcp_gateway;
 mod messaging;
 pub(crate) mod move_thread;
 mod note_claims;
@@ -4867,6 +4868,21 @@ impl Orchestrator {
                 provider_settings.env.insert("KYBERN_CURSOR_CATALOG".into(), serde_json::to_string(&status.models)?);
             }
         }
+        // The MCP gateway's servers, on the relay with this session's own token (Settings → Tools).
+        let mcp_gateway = match self
+            .mcp_gateway_session(
+                thread,
+                session_instance_id,
+                native_tool_bridge.as_ref().and_then(|bridge| bridge.authorization.as_deref()),
+            )
+            .await
+        {
+            Ok(session) => session,
+            Err(error) => {
+                tracing::warn!(target: "kybern::mcp", %error, "the session starts without the MCP gateway's servers");
+                None
+            }
+        };
         let config = SessionConfig {
             cwd: PathBuf::from(&thread.cwd),
             model: thread.model.clone(),
@@ -4880,6 +4896,7 @@ impl Orchestrator {
             env: provider_settings.env.into_iter().collect(),
             native_tool_bridge,
             compaction: self.compaction_launch(&thread.provider),
+            mcp_gateway,
         };
         let spawned = driver.spawn(config).await;
         // The drivers resolved the lent login's handle while spawning; nothing needs it afterwards.
@@ -5453,6 +5470,21 @@ impl Orchestrator {
             if request_id.len() <= 512 {
                 reject_app_tool_request(live, request_id, "invalid app tool request id");
             }
+            return;
+        }
+        // One of the MCP gateway's tools, flattened for a harness that takes one tool list (Pi, OMP).
+        if self.mcp_gateway_tool(live.session_instance_id, &name) {
+            if self.owns_app_tool_turn(thread_id, &live, None).await.is_none() {
+                reject_app_tool_request(live, request_id, "app tool request has no active owning turn");
+                return;
+            }
+            let this = self.clone();
+            tokio::spawn(async move {
+                let result = this.mcp_gateway_tool_call(thread_id, live.session_instance_id, &name, arguments).await;
+                if let Err(error) = live.session.respond_app_tool(&request_id, result).await {
+                    tracing::debug!(target: "kybern::mcp", %error, "the session ended before a gateway tool answered");
+                }
+            });
             return;
         }
         if name.is_empty() || name.len() > 64 || !name.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'_') {

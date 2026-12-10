@@ -99,6 +99,31 @@ expression: schema_for!(Problem)
           "description": "A machine or service can't be reached.",
           "type": "string",
           "const": "offline"
+        },
+        {
+          "description": "An MCP gateway server needs Kybern to sign in to it (subject: the server).",
+          "type": "string",
+          "const": "mcp_sign_in_required"
+        },
+        {
+          "description": "An MCP gateway server failed to start or answer (subject: the server).",
+          "type": "string",
+          "const": "mcp_server_failed"
+        },
+        {
+          "description": "An MCP gateway server names an environment variable that isn't set (subject: the server).",
+          "type": "string",
+          "const": "mcp_missing_variable"
+        },
+        {
+          "description": "An MCP gateway server answered with a redirect, which Kybern never follows (subject: the server).",
+          "type": "string",
+          "const": "mcp_upstream_redirect"
+        },
+        {
+          "description": "The machine that runs an MCP gateway server is offline (subject: the machine).",
+          "type": "string",
+          "const": "machine_offline"
         }
       ]
     },

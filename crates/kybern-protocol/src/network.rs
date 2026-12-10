@@ -151,6 +151,10 @@ pub mod features {
     /// (the `kybern_schedule_proposal` card).
     pub const SCHEDULES_AGENT_V1: &str = "schedules.agent.v1";
 
+    /// The MCP gateway (Settings → Tools): `mcp.servers.*`, `mcp.found`, `mcp.signin`, `mcp.signout`, `mcp.check`,
+    /// and `peer.mcp.signin.peek` / `peer.mcp.signin.callback` for a sign-in whose browser is on another computer.
+    pub const MCP_GATEWAY_V1: &str = "mcp.gateway.v1";
+
     /// Every feature the network design names, in design order.
     pub const ALL: [&str; 41] = [
         NETWORK_V1,

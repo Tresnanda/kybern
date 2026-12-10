@@ -612,7 +612,7 @@ pub fn store_of(state: &crate::state::AppState) -> Result<SecretStore> {
     SecretStore::open(state.store.clone(), &state.paths.root.join(keys::NETWORK_DIR))
 }
 
-fn current() -> Option<SecretStore> {
+pub(crate) fn current() -> Option<SecretStore> {
     CURRENT.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
 }
 

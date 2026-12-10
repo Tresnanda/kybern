@@ -695,6 +695,45 @@ expression: schema_for!(ThreadEvent)
       ]
     },
     {
+      "description": "A server the thread's sessions reach through the MCP gateway needs Kybern to sign in to it: the\nthread shows a Sign in card.",
+      "type": "object",
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/McpSignInRequest"
+        },
+        "kind": {
+          "type": "string",
+          "const": "mcp_sign_in_requested"
+        }
+      },
+      "required": [
+        "kind",
+        "request"
+      ]
+    },
+    {
+      "description": "A Sign in card was signed in or dismissed; it settles into a quiet row.",
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "resolution": {
+          "$ref": "#/$defs/McpSignInResolution"
+        },
+        "kind": {
+          "type": "string",
+          "const": "mcp_sign_in_resolved"
+        }
+      },
+      "required": [
+        "kind",
+        "request_id",
+        "resolution"
+      ]
+    },
+    {
       "description": "An MCP tool call opened an MCP App; its document was snapshotted with the thread.",
       "type": "object",
       "properties": {
@@ -3610,6 +3649,44 @@ expression: schema_for!(ThreadEvent)
         "dismissed"
       ]
     },
+    "McpSignInRequest": {
+      "description": "A thread's Sign in card: a server the thread's sessions need Kybern to sign in to.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "server": {
+          "type": "string"
+        },
+        "machine_id": {
+          "description": "The machine whose list holds the server, when it is in a machine network.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "machine_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "server"
+      ]
+    },
+    "McpSignInResolution": {
+      "description": "How a Sign in card ended.",
+      "type": "string",
+      "enum": [
+        "signed_in",
+        "dismissed"
+      ]
+    },
     "McpApp": {
       "description": "An MCP App (SEP-1865) that an MCP tool call opened. Its `ui://` document is\nsnapshotted with the thread (in `html_visuals`, under `id`), so it stays viewable\nafter the agent stops; it is interactive only while the thread's session is live.",
       "type": "object",
@@ -4248,6 +4325,31 @@ expression: schema_for!(ThreadEvent)
           "description": "A machine or service can't be reached.",
           "type": "string",
           "const": "offline"
+        },
+        {
+          "description": "An MCP gateway server needs Kybern to sign in to it (subject: the server).",
+          "type": "string",
+          "const": "mcp_sign_in_required"
+        },
+        {
+          "description": "An MCP gateway server failed to start or answer (subject: the server).",
+          "type": "string",
+          "const": "mcp_server_failed"
+        },
+        {
+          "description": "An MCP gateway server names an environment variable that isn't set (subject: the server).",
+          "type": "string",
+          "const": "mcp_missing_variable"
+        },
+        {
+          "description": "An MCP gateway server answered with a redirect, which Kybern never follows (subject: the server).",
+          "type": "string",
+          "const": "mcp_upstream_redirect"
+        },
+        {
+          "description": "The machine that runs an MCP gateway server is offline (subject: the machine).",
+          "type": "string",
+          "const": "machine_offline"
         }
       ]
     },

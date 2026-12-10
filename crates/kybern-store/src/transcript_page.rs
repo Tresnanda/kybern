@@ -6,6 +6,7 @@ fn seq(entry: &TranscriptEntry) -> EventSeq {
     match entry {
         TranscriptEntry::Visual { seq, .. }
         | TranscriptEntry::BrowserOpen { seq, .. }
+        | TranscriptEntry::McpSignIn { seq, .. }
         | TranscriptEntry::Image { seq, .. }
         | TranscriptEntry::User { seq, .. }
         | TranscriptEntry::Assistant { seq, .. }
@@ -165,6 +166,7 @@ fn turn(entry: &TranscriptEntry) -> TurnId {
     match entry {
         TranscriptEntry::Visual { turn_id, .. }
         | TranscriptEntry::BrowserOpen { turn_id, .. }
+        | TranscriptEntry::McpSignIn { turn_id, .. }
         | TranscriptEntry::Image { turn_id, .. }
         | TranscriptEntry::User { turn_id, .. }
         | TranscriptEntry::Assistant { turn_id, .. }

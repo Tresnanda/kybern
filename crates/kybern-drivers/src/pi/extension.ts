@@ -121,6 +121,40 @@ function configuredAppTools(fallback) {
   }
 }
 
+const GATEWAY_TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+
+// The MCP gateway's tools (`<server>__<tool>`). They are not Kybern's own tools:
+// they go through the same permission check as any other tool.
+function configuredGatewayTools(appToolNames) {
+  if (!process.env.KYBERN_PI_GATEWAY_TOOLS) return [];
+  try {
+    const value = JSON.parse(process.env.KYBERN_PI_GATEWAY_TOOLS);
+    if (!Array.isArray(value)) return [];
+    const names = new Set();
+    return value.filter((tool) => {
+      if (
+        !tool ||
+        typeof tool !== "object" ||
+        typeof tool.name !== "string" ||
+        !GATEWAY_TOOL_NAME.test(tool.name) ||
+        APP_TOOL_NAMES.has(tool.name) ||
+        appToolNames.has(tool.name) ||
+        names.has(tool.name) ||
+        typeof tool.description !== "string" ||
+        !tool.parameters ||
+        typeof tool.parameters !== "object" ||
+        Array.isArray(tool.parameters)
+      ) {
+        return false;
+      }
+      names.add(tool.name);
+      return true;
+    });
+  } catch {
+    return [];
+  }
+}
+
 function normalizeMode(value) {
   switch (String(value || "").trim().toLowerCase().replaceAll("-", "_")) {
     case "supervised":
@@ -275,7 +309,32 @@ function resultContent(data) {
   return content.length ? content : [{ type: "text", text: "" }];
 }
 
-async function executeAppTool(name, toolCallId, args, signal, ctx) {
+// An MCP `CallToolResult` from a gateway server. A result the server marked as an
+// error fails the call with its text instead of reading as success.
+function gatewayResultContent(data) {
+  const blocks = data && typeof data === "object" && Array.isArray(data.content) ? data.content : undefined;
+  if (!blocks) return resultContent(data);
+  const content = [];
+  for (const block of blocks) {
+    if (block?.type === "text" && typeof block.text === "string") content.push({ type: "text", text: block.text });
+    else if (block?.type === "image" && typeof block.data === "string" && typeof block.mimeType === "string") {
+      content.push({ type: "image", data: block.data, mimeType: block.mimeType });
+    } else if (block && typeof block === "object") content.push({ type: "text", text: JSON.stringify(block) });
+  }
+  if (!content.length && data.structuredContent !== undefined) {
+    content.push({ type: "text", text: JSON.stringify(data.structuredContent, null, 2) });
+  }
+  if (data.isError === true) {
+    const text = content
+      .filter((block) => block.type === "text" && block.text)
+      .map((block) => block.text)
+      .join("\n");
+    throw new Error(text || "The MCP server reported an error.");
+  }
+  return content.length ? content : [{ type: "text", text: "" }];
+}
+
+async function executeAppTool(name, toolCallId, args, signal, ctx, render = resultContent) {
   if (signal?.aborted) throw new Error("Kybern app tool was cancelled.");
   if (ctx.mode !== "rpc" || !ctx.hasUI) {
     throw new Error("Kybern app tools require a Kybern RPC session.");
@@ -310,7 +369,7 @@ async function executeAppTool(name, toolCallId, args, signal, ctx) {
       throw new Error(typeof result.error === "string" && result.error ? result.error : "Kybern app tool failed.");
     }
     return {
-      content: resultContent(result.data),
+      content: render(result.data),
       details: { requestId: id, source: "kybern" },
     };
   } catch (error) {
@@ -407,6 +466,8 @@ export default function kybernExtension(pi) {
   const exactCallGrants = new Set();
   const configuredTools = configuredAppTools(appTools);
   const appToolNames = new Set(configuredTools.map((tool) => tool.name));
+  const gatewayTools = configuredGatewayTools(appToolNames);
+  const gatewayToolNames = new Set(gatewayTools.map((tool) => tool.name));
   const deniedTools = configuredToolSet("KYBERN_PI_DENIED_TOOLS");
   const allowedMcpServers = configuredToolSet("KYBERN_PI_ALLOWED_MCP_SERVERS");
   const coordinatorOnly = process.env.KYBERN_PI_COORDINATOR_ONLY === "1";
@@ -507,6 +568,18 @@ export default function kybernExtension(pi) {
     });
   }
 
+  for (const tool of gatewayTools) {
+    pi.registerTool({
+      ...tool,
+      label: tool.name,
+      executionMode: "parallel",
+      loadMode: "essential",
+      async execute(toolCallId, args, signal, _onUpdate, ctx) {
+        return executeAppTool(tool.name, toolCallId, args, signal, ctx, gatewayResultContent);
+      },
+    });
+  }
+
   pi.on("tool_call", async (event, ctx) => {
     try {
       const toolName = String(event.toolName || "");
@@ -517,7 +590,14 @@ export default function kybernExtension(pi) {
       // Resolve provenance from the harness registry, never a model-supplied name prefix.
       const toolInfo = coordinatorOnly && allowedMcpServers.size ? pi.getAllTools?.().find((tool) => tool.name === toolName) : undefined;
       const allowedMcp = toolInfo?.sourceInfo?.source === "mcp" && allowedMcpServers.has(toolInfo.mcpServerName);
-      if (coordinatorOnly && !allowedMcp && !appToolNames.has(toolName) && !(leadReadOnlyBuiltins && LEAD_READ_ONLY_TOOLS.has(toolName))) {
+      // A Coordinator only gets the gateway servers its own thread turned on.
+      if (
+        coordinatorOnly &&
+        !allowedMcp &&
+        !appToolNames.has(toolName) &&
+        !gatewayToolNames.has(toolName) &&
+        !(leadReadOnlyBuiltins && LEAD_READ_ONLY_TOOLS.has(toolName))
+      ) {
         return { block: true, reason: "Kybern coordinator policy permits only Kybern tools and read-only file tools." };
       }
       if (isAllowedWithoutPrompt(mode, toolName, appToolNames)) return;

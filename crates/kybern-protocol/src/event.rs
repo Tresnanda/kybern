@@ -177,6 +177,16 @@ pub enum EventPayload {
         request_id: uuid::Uuid,
         resolution: BrowserOpenResolution,
     },
+    /// A server the thread's sessions reach through the MCP gateway needs Kybern to sign in to it: the
+    /// thread shows a Sign in card.
+    McpSignInRequested {
+        request: crate::mcp::McpSignInRequest,
+    },
+    /// A Sign in card was signed in or dismissed; it settles into a quiet row.
+    McpSignInResolved {
+        request_id: uuid::Uuid,
+        resolution: crate::mcp::McpSignInResolution,
+    },
     /// An MCP tool call opened an MCP App; its document was snapshotted with the thread.
     McpAppAttached {
         tool_call_id: String,
@@ -456,6 +466,8 @@ impl EventPayload {
             Self::VisualAnswered { .. } => "visual_answered",
             Self::BrowserOpenRequested { .. } => "browser_open_requested",
             Self::BrowserOpenResolved { .. } => "browser_open_resolved",
+            Self::McpSignInRequested { .. } => "mcp_sign_in_requested",
+            Self::McpSignInResolved { .. } => "mcp_sign_in_resolved",
             Self::McpAppAttached { .. } => "mcp_app_attached",
             Self::ToolCallStarted { .. } => "tool_call_started",
             Self::ToolCallOutputDelta { .. } => "tool_call_output_delta",

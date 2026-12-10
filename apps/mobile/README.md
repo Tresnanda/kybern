@@ -147,6 +147,13 @@ use the sign-in link and paste the redirect URL when prompted. Codex connector
 setup opens the provider’s browser page. Provider installation restrictions and
 plugin scopes are preserved.
 
+That page is **Settings → Tools**. When the computer runs the MCP gateway
+(`mcp.gateway.v1`, switched on), it first lists the gateway's servers with their
+status (`src/features/settings/McpServers.tsx`, words in `src/state/mcpServers.ts`).
+The phone only shows them: servers are added, switched and signed in to on the
+computer, so a server that needs a sign-in reads "Sign in on <machine>", and a
+thread's Sign in card is a line naming that computer.
+
 Choose **Artifacts** from the conversation menu to preview a generated file,
 request Claude publication, or reopen/republish a native publication. The HTML/SVG
 WebView receives only a short-lived preview URL and no daemon credentials.

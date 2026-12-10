@@ -326,7 +326,7 @@ function Navigation() {
         <Stack.Screen name="preview" options={page({ title: "Preview" }, withHeader)} />
         <Stack.Screen
           name="integrations"
-          options={page({ title: "Connectors and plugins" })}
+          options={page({ title: "Tools" })}
         />
         <Stack.Screen name="artifact" options={page({ title: "Artifact" }, withHeader)} />
         <Stack.Screen name="visual" options={{ title: "Visual", presentation: "fullScreenModal" }} />

@@ -38,6 +38,10 @@ export const LOGIN_BORROW_SUBJECT = "login_borrow"
 export const LOGIN_REQUEST_SUBJECT = "login_request"
 /** "Sign in on <machine> instead": stop borrowing, sign the account in on `params.machine_id` itself. */
 export const SIGN_IN_HERE_ACTION = "sign_in_here"
+/** Start the MCP gateway sign-in of `params.server` (Settings → Tools, or a thread's Sign in card). */
+export const MCP_SIGN_IN_ACTION = "mcp_sign_in"
+/** Open Settings → Tools, at `params.server` when given. */
+export const OPEN_TOOLS_ACTION = "open_tools_settings"
 /** `Problem.subject` of a named Antigravity sign-in that `agy` failed for a reason other than the code. */
 export const ANTIGRAVITY_LOGIN_SUBJECT = "antigravity_login"
 /** `Problem.subject` of a named Antigravity sign-in during which the computer's own `agy` login changed. */
@@ -226,6 +230,52 @@ function copyFor(problem: Problem, message: string, context: ProblemContext): Co
       return { title: `Couldn't ${context.action}`, body: notFoundBody(subject, plain), action: retry("Refresh"), retryable: false }
     case "update_needed":
       return { title: `Update Kybern to ${goal}`, body: plain ?? `This needs a newer Kybern on ${where}.`, action: { id: "update", label: "Update" }, retryable: false }
+    // The MCP gateway (Settings → Tools). `subject` is the server, or the machine for `machine_offline`.
+    case "mcp_sign_in_required": {
+      const server = subject ?? "this server"
+      const on = context.machine ? ` on ${context.machine}` : ""
+      return {
+        title: `Sign in to ${server}${on}`,
+        body: plainSentence(problem.hint ?? "") ?? "Kybern keeps this sign-in for your agents, so they never see it. Sign in, then try again.",
+        action: { id: MCP_SIGN_IN_ACTION, label: "Sign in", params: subject ? { server: subject } : {} },
+        secondary: retry("Check again"),
+        retryable: true,
+      }
+    }
+    case "mcp_server_failed":
+      return {
+        title: subject ? `${subject} isn't working` : "An MCP server isn't working",
+        body: plainSentence(problem.hint ?? "") ?? "Check its command or address in Settings → Tools, then try again.",
+        action: { id: OPEN_TOOLS_ACTION, label: "Open Settings", params: subject ? { server: subject } : {} },
+        secondary: retry(),
+        retryable: true,
+      }
+    case "mcp_missing_variable":
+      return {
+        title: subject ? `${subject} needs a variable that isn't set` : "An MCP server needs a variable that isn't set",
+        body: plainSentence(problem.hint ?? "") ?? `Set it where Kybern runs on ${where}, or enter the value in Settings → Tools. New sessions get the server then.`,
+        action: { id: OPEN_TOOLS_ACTION, label: "Open Settings", params: subject ? { server: subject } : {} },
+        secondary: copyDetail,
+        retryable: false,
+      }
+    case "mcp_upstream_redirect":
+      return {
+        title: subject ? `${subject} sent Kybern somewhere else` : "An MCP server sent Kybern somewhere else",
+        body: "Kybern never follows a redirect with your sign-in. Check the server's address in Settings → Tools.",
+        action: { id: OPEN_TOOLS_ACTION, label: "Open Settings", params: subject ? { server: subject } : {} },
+        secondary: copyDetail,
+        retryable: false,
+      }
+    case "machine_offline": {
+      const machine = subject ?? context.machine
+      return {
+        title: machine ? `${machine} is offline` : "That computer is offline",
+        body: plainSentence(problem.hint ?? "") ?? "Wake it, or use a server on another machine in this thread.",
+        action: retry(),
+        secondary: { id: "open_machines", label: "Machine settings" },
+        retryable: true,
+      }
+    }
     case "internal":
     default:
       return {

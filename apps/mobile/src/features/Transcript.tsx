@@ -32,7 +32,8 @@ import type { LoginRecipe } from "../../../../packages/kybern-client/src/loginRe
 import { sendFollowUp } from "../state/followUp";
 import { createNote } from "../state/notes";
 import { type ApprovalDecision, type ApprovalRequest } from "../state/protocol";
-import { errorText, getState, problemFor, rpc, threadStatus, threadSupports } from "../state/runtime";
+import { errorText, getState, problemFor, rpc, threadStatus, threadSupports, useThreadConnection } from "../state/runtime";
+import { mcpSignInLine } from "../state/mcpServers";
 import { agentImageSource } from "../state/machineRequests";
 import { type Block } from "../state/transcript";
 import type { ThreadRow, TreeRow } from "./workTreeModel";
@@ -149,6 +150,23 @@ function PageRow({ block, threadId }: { block: Extract<Block, { kind: "browser_o
         </Tap>
       </View>
       {error ? <T variant="caption" tone="negative">{error}</T> : null}
+    </View>
+  );
+}
+
+/** An MCP gateway Sign in card, as a line: the sign-in is done on a computer, never from the phone (D15). */
+function McpSignInRow({ block, threadId }: { block: Extract<Block, { kind: "mcp_sign_in" }>; threadId: string }) {
+  const { colors } = useTheme();
+  const machine = useThreadConnection(threadId).name;
+  const line = mcpSignInLine(block.request, block.resolution, machine);
+  if (!line) return null;
+  if (line.done) return <SettledLine icon="checkmark" text={line.text} />;
+  return (
+    <View style={[styles.line, { gap: space.sm, minHeight: 28 }]}>
+      <Icon name="key" size={14} color={colors.muted} />
+      <T variant="caption" tone="secondary" style={{ flex: 1 }}>
+        {line.text}
+      </T>
     </View>
   );
 }
@@ -601,6 +619,12 @@ export const TranscriptBlock = memo(function TranscriptBlock({
       return (
         <View style={{ marginVertical: 8 }}>
           <PageRow block={block} threadId={threadId} />
+        </View>
+      );
+    case "mcp_sign_in":
+      return (
+        <View style={{ marginVertical: 8 }}>
+          <McpSignInRow block={block} threadId={threadId} />
         </View>
       );
     case "pull_request":

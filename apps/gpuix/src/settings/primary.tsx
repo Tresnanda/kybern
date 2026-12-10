@@ -182,13 +182,14 @@ function OmpProfiles() {
 
 export { About } from './About.tsx'
 
-/** Server names come from native configuration; toggles persist a machine-local allowlist. */
+/** Server names come from native configuration; toggles persist a machine-local allowlist. Hidden while the MCP gateway is on. */
 export function CoordinatorMcpTools() {
   const { settings: s } = useSettings()
   const projectId = useApp((s) => s.open.thread?.project_id ?? s.draft.projectId)
   const catalog = useResource('providers.list', projectId ? { project_id: projectId } : {})
   const servers = catalog.data?.coordinator_mcp_servers ?? {}
-  if (!s || !Object.values(servers).some((names) => names?.length)) return null
+  // With the MCP gateway on, the daemon folds these choices into each thread's Tools switches.
+  if (!s || s.mcp_gateway?.enabled || !Object.values(servers).some((names) => names?.length)) return null
   return <CoordinatorMcpToolsView servers={servers} allowed={s.coordinator_mcp_servers ?? {}} onChange={(provider, name, checked) => {
     const current = latestSettings()!.coordinator_mcp_servers ?? {}
     const allowed = current[provider] ?? []

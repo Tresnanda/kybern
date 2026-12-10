@@ -29,8 +29,8 @@ pub(crate) use v2::Server as V2Server;
 
 use crate::binary::{at_least, parse_semver, resolve, version_of};
 use crate::{
-    AgentDriver, AgentSession, DriverError, DriverEvent, DriverRuntimeTask, DriverRuntimeTaskUpdate, NativeToolBridge, ProbeContext,
-    Result, SessionConfig, SpawnedSession, summarize_tool_call,
+    AgentDriver, AgentSession, DriverError, DriverEvent, DriverRuntimeTask, DriverRuntimeTaskUpdate, McpGatewayRoute, McpGatewaySession,
+    NativeToolBridge, ProbeContext, Result, SessionConfig, SpawnedSession, summarize_tool_call,
 };
 
 const MIN_VERSION: (u64, u64, u64) = (1, 10, 0);
@@ -393,11 +393,11 @@ impl AgentDriver for OpencodeDriver {
         if api_of(&bin).await.map_err(DriverError::Unsupported)? == Api::V2 {
             return v2::spawn(&bin, config).await;
         }
-        let native_config = config
-            .native_tool_bridge
-            .as_ref()
-            .map(|bridge| opencode_config_content(config.env.get("OPENCODE_CONFIG_CONTENT"), bridge))
-            .transpose()?;
+        let native_config = opencode_config_content(
+            config.env.get("OPENCODE_CONFIG_CONTENT"),
+            config.native_tool_bridge.as_ref(),
+            config.mcp_gateway.as_ref(),
+        )?;
         let native_config = with_compaction(
             native_config,
             config.env.get("OPENCODE_CONFIG_CONTENT"),
@@ -836,10 +836,14 @@ impl StderrTail {
     }
 }
 
-fn opencode_config_content(base: Option<&String>, bridge: &NativeToolBridge) -> Result<String> {
-    let mut config = mcp_config(base, bridge)?;
+fn opencode_config_content(
+    base: Option<&String>,
+    bridge: Option<&NativeToolBridge>,
+    gateway: Option<&McpGatewaySession>,
+) -> Result<Option<String>> {
+    let Some(mut config) = mcp_config(base, bridge, gateway)? else { return Ok(None) };
     let config_object = config.as_object_mut().expect("mcp_config returns an object");
-    if bridge.restrictions.require_enforcement {
+    if let Some(bridge) = bridge.filter(|bridge| bridge.restrictions.require_enforcement) {
         let tools = config_object.entry("tools").or_insert_with(|| json!({}));
         let Some(tool_permissions) = tools.as_object_mut() else {
             return Err(DriverError::Unsupported("OpenCode inline config has a non-object tools section".into()));
@@ -853,6 +857,10 @@ fn opencode_config_content(base: Option<&String>, bridge: &NativeToolBridge) -> 
         for server in bridge.restrictions.allowed_mcp_servers.keys() {
             tool_permissions.insert(format!("{server}_*"), json!(true));
         }
+        // A Coordinator only gets the gateway servers its own thread turned on.
+        for route in gateway_routes(gateway, &bridge.server_name) {
+            tool_permissions.insert(format!("{}_*", route.name), json!(true));
+        }
         tool_permissions.insert(format!("{}_*", bridge.server_name), json!(true));
         if bridge.restrictions.allow_read_only_builtins {
             for tool in OPENCODE_READ_ONLY_TOOLS {
@@ -860,7 +868,7 @@ fn opencode_config_content(base: Option<&String>, bridge: &NativeToolBridge) -> 
             }
         }
     }
-    serde_json::to_string(&config).map_err(|error| DriverError::Other(error.into()))
+    serde_json::to_string(&config).map(Some).map_err(|error| DriverError::Other(error.into()))
 }
 
 /// Context windows OpenCode reported, by `provider/model`. A later launch turns
@@ -902,16 +910,45 @@ pub(super) fn with_compaction(native: Option<String>, base: Option<&String>, com
     serde_json::to_string(&config).map(Some).map_err(|error| DriverError::Other(error.into()))
 }
 
-/// The inline config with the Kybern MCP server added. Both APIs read this
-/// v1 `mcp` shape.
-fn mcp_config(base: Option<&String>, bridge: &NativeToolBridge) -> Result<Value> {
-    bridge.validate()?;
-    let endpoint =
-        bridge.endpoint.as_deref().ok_or_else(|| DriverError::Unsupported("OpenCode Kybern tools require a daemon MCP endpoint".into()))?;
-    let authorization = bridge
-        .authorization
-        .as_deref()
-        .ok_or_else(|| DriverError::Unsupported("OpenCode Kybern tools require a scoped MCP authorization capability".into()))?;
+/// Tool execution timeout for the servers Kybern adds. Kybern owns person-facing
+/// waits; both config APIs map this to tool execution.
+const MCP_TIMEOUT_MS: u64 = 21_600_000;
+
+/// Where a gateway server switched off for this thread points. Never dialled: the entry is disabled.
+const DISABLED_MCP_URL: &str = "http://127.0.0.1:9/";
+
+/// The inline config with the Kybern MCP server and the MCP gateway's servers
+/// added, or `None` when Kybern adds neither. Both APIs read this v1 `mcp` shape.
+///
+/// A gateway server replaces the user's own server of the same name (D12): the
+/// inline config ranks above `opencode.json`, and OpenCode 1 deep-merges an entry
+/// while OpenCode 2 replaces it whole. A replaced name with no route here (switched
+/// off for this thread) becomes a disabled remote entry. A bare `{"enabled": false}`
+/// would do for OpenCode 1, but OpenCode 2 drops an entry without a `type`.
+pub(super) fn mcp_config(
+    base: Option<&String>,
+    bridge: Option<&NativeToolBridge>,
+    gateway: Option<&McpGatewaySession>,
+) -> Result<Option<Value>> {
+    let gateway = gateway.filter(|gateway| !gateway.routes.is_empty() || !gateway.replaced.is_empty());
+    if bridge.is_none() && gateway.is_none() {
+        return Ok(None);
+    }
+    let own = match bridge {
+        Some(bridge) => {
+            bridge.validate()?;
+            let endpoint = bridge
+                .endpoint
+                .as_deref()
+                .ok_or_else(|| DriverError::Unsupported("OpenCode Kybern tools require a daemon MCP endpoint".into()))?;
+            let authorization = bridge
+                .authorization
+                .as_deref()
+                .ok_or_else(|| DriverError::Unsupported("OpenCode Kybern tools require a scoped MCP authorization capability".into()))?;
+            Some((bridge.server_name.as_str(), remote_mcp_entry(endpoint, authorization)))
+        }
+        None => None,
+    };
     let mut config = match base {
         Some(raw) => serde_json::from_str::<Value>(raw)
             .map_err(|error| DriverError::Unsupported(format!("OPENCODE_CONFIG_CONTENT is not valid JSON: {error}")))?,
@@ -924,19 +961,37 @@ fn mcp_config(base: Option<&String>, bridge: &NativeToolBridge) -> Result<Value>
     let Some(mcp_servers) = mcp.as_object_mut() else {
         return Err(DriverError::Unsupported("OpenCode inline config has a non-object mcp section".into()));
     };
-    mcp_servers.insert(
-        bridge.server_name.clone(),
-        json!({
-            "type": "remote",
-            "url": endpoint,
-            "enabled": true,
-            "oauth": false,
-            // Kybern owns person-facing waits; both config APIs map this to tool execution.
-            "timeout": 21_600_000,
-            "headers": { "Authorization": format!("Bearer {authorization}") },
-        }),
-    );
-    Ok(config)
+    let own_name = own.as_ref().map_or("", |(name, _)| *name);
+    for route in gateway_routes(gateway, own_name) {
+        mcp_servers.insert(route.name.clone(), remote_mcp_entry(&route.url, &route.authorization));
+    }
+    for name in gateway.iter().flat_map(|gateway| &gateway.replaced) {
+        if name != own_name && !gateway.is_some_and(|gateway| gateway.routes.iter().any(|route| &route.name == name)) {
+            mcp_servers.insert(name.clone(), json!({ "type": "remote", "url": DISABLED_MCP_URL, "enabled": false, "oauth": false }));
+        }
+    }
+    if let Some((name, entry)) = own {
+        mcp_servers.insert(name.to_string(), entry);
+    }
+    Ok(Some(config))
+}
+
+/// The gateway's routes, without one that would shadow Kybern's own server.
+pub(super) fn gateway_routes<'a>(gateway: Option<&'a McpGatewaySession>, own: &'a str) -> impl Iterator<Item = &'a McpGatewayRoute> + 'a {
+    gateway.into_iter().flat_map(|gateway| &gateway.routes).filter(move |route| route.name != own)
+}
+
+/// A remote MCP entry that sends the session's capability. OAuth is off: the
+/// daemon holds the server's own credentials.
+fn remote_mcp_entry(url: &str, authorization: &str) -> Value {
+    json!({
+        "type": "remote",
+        "url": url,
+        "enabled": true,
+        "oauth": false,
+        "timeout": MCP_TIMEOUT_MS,
+        "headers": { "Authorization": format!("Bearer {authorization}") },
+    })
 }
 
 /// Built-in tools a project Coordinator keeps: reading, searching and web lookups,
@@ -2853,7 +2908,7 @@ mod tests {
             tools: vec![],
             restrictions: crate::NativeToolRestrictions { require_enforcement: true, ..Default::default() },
         };
-        let config = opencode_config_content(Some(&r#"{"theme":"dark"}"#.to_string()), &bridge).unwrap();
+        let config = opencode_config_content(Some(&r#"{"theme":"dark"}"#.to_string()), Some(&bridge), None).unwrap().unwrap();
         let value: Value = serde_json::from_str(&config).unwrap();
         assert_eq!(value["theme"], "dark");
         assert_eq!(value["mcp"]["kybern"]["type"], "remote");
@@ -2874,7 +2929,7 @@ mod tests {
             tools: vec![],
             restrictions: crate::NativeToolRestrictions { require_enforcement: true, allow_read_only_builtins: true, ..Default::default() },
         };
-        let value: Value = serde_json::from_str(&opencode_config_content(None, &bridge).unwrap()).unwrap();
+        let value: Value = serde_json::from_str(&opencode_config_content(None, Some(&bridge), None).unwrap().unwrap()).unwrap();
         assert_eq!(value["tools"]["*"], false);
         assert_eq!(value["tools"]["kybern_*"], true);
         for name in ["read", "grep", "glob", "list", "webfetch", "question", "skill"] {
@@ -2891,8 +2946,56 @@ mod tests {
             },
             ..bridge
         };
-        let value: Value = serde_json::from_str(&opencode_config_content(None, &without).unwrap()).unwrap();
+        let value: Value = serde_json::from_str(&opencode_config_content(None, Some(&without), None).unwrap().unwrap()).unwrap();
         assert!(value.get("tools").is_none(), "an unenforced harness keeps all of its tools");
+    }
+
+    #[test]
+    fn gateway_servers_replace_the_users_own_by_name() {
+        let route = |name: &str| crate::McpGatewayRoute {
+            name: name.into(),
+            url: format!("http://127.0.0.1:4199/mcp/up/{name}"),
+            authorization: "session-capability".into(),
+        };
+        let gateway = crate::McpGatewaySession {
+            routes: vec![route("github"), route("kybern")],
+            replaced: vec!["github".into(), "linear".into(), "kybern".into()],
+            ..Default::default()
+        };
+        // Routes alone, without Kybern's own tools.
+        let base = json!({"mcp":{"linear":{"type":"local","command":["linear-mcp"]}}}).to_string();
+        let value: Value = serde_json::from_str(&opencode_config_content(Some(&base), None, Some(&gateway)).unwrap().unwrap()).unwrap();
+        assert_eq!(
+            value["mcp"]["github"],
+            json!({
+                "type": "remote",
+                "url": "http://127.0.0.1:4199/mcp/up/github",
+                "enabled": true,
+                "oauth": false,
+                "timeout": 21_600_000,
+                "headers": { "Authorization": "Bearer session-capability" },
+            })
+        );
+        // Switched off for this thread: typed, so OpenCode 2 replaces the user's entry instead of dropping it.
+        assert_eq!(value["mcp"]["linear"], json!({"type":"remote","url":"http://127.0.0.1:9/","enabled":false,"oauth":false}));
+        assert!(value.get("tools").is_none());
+
+        let bridge = NativeToolBridge {
+            server_name: "kybern".into(),
+            endpoint: Some("http://127.0.0.1:4199/native-tools/mcp".into()),
+            authorization: Some("native-capability".into()),
+            coordinator_instructions: None,
+            guide: None,
+            tools: vec![],
+            restrictions: crate::NativeToolRestrictions { require_enforcement: true, ..Default::default() },
+        };
+        let value: Value = serde_json::from_str(&opencode_config_content(None, Some(&bridge), Some(&gateway)).unwrap().unwrap()).unwrap();
+        assert_eq!(value["mcp"]["kybern"]["url"], "http://127.0.0.1:4199/native-tools/mcp", "a gateway server never shadows Kybern's own");
+        assert_eq!(value["mcp"]["github"]["enabled"], true);
+        assert_eq!(value["tools"]["github_*"], true, "a Coordinator keeps the servers its thread turned on");
+        assert!(value["tools"].get("linear_*").is_none());
+
+        assert!(opencode_config_content(None, None, Some(&crate::McpGatewaySession::default())).unwrap().is_none());
     }
 
     use super::{opencode_child_session, opencode_child_task, opencode_config_content, parse_skills, skill_command};
@@ -3130,13 +3233,13 @@ mod orchestration_part_tests {
         bridge.restrictions.allowed_mcp_servers.insert("memory".into(), json!({"command":"memory"}));
         let base = json!({"tools":{"other_*":true,"bash":true}}).to_string();
         bridge.restrictions.require_enforcement = true;
-        let value: Value = serde_json::from_str(&opencode_config_content(Some(&base), &bridge).unwrap()).unwrap();
+        let value: Value = serde_json::from_str(&opencode_config_content(Some(&base), Some(&bridge), None).unwrap().unwrap()).unwrap();
         assert_eq!(value["tools"]["memory_*"], true);
         assert_eq!(value["tools"]["*"], false);
         assert!(value["tools"].get("other_*").is_none());
         assert!(value["tools"].get("bash").is_none());
         bridge.restrictions.require_enforcement = false;
-        let value: Value = serde_json::from_str(&opencode_config_content(Some(&base), &bridge).unwrap()).unwrap();
+        let value: Value = serde_json::from_str(&opencode_config_content(Some(&base), Some(&bridge), None).unwrap().unwrap()).unwrap();
         assert_eq!(value["tools"]["other_*"], true);
         assert!(value["tools"].get("memory_*").is_none());
     }

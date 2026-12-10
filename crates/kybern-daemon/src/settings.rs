@@ -204,7 +204,8 @@ fn merge_value(current: Option<&Value>, base: Option<&Value>, client: Option<Val
     }
 }
 
-/// Values with their own RPC (`network.set_enabled`, `network.keep_reachable.set`, `access.exposure.set`) that
+/// Values with their own RPC (`network.set_enabled`, `network.keep_reachable.set`, `access.exposure.set`,
+/// `mcp.servers.save`) that
 /// a whole-document save never changes: those RPCs act on them (listeners, login items, sessions), a plain save
 /// would only flip the saved value behind their back.
 fn keep_owned_fields(current: &Settings, next: &mut Settings) {
@@ -212,6 +213,10 @@ fn keep_owned_fields(current: &Settings, next: &mut Settings) {
     next.network.configured = current.network.configured;
     next.network.keep_reachable = current.network.keep_reachable;
     next.access.tailscale = current.access.tailscale;
+    // The MCP gateway's servers change only through `mcp.servers.save` and `mcp.servers.remove`, which keep
+    // their secret values in the secret store; a document carries them redacted.
+    next.mcp_gateway.servers = current.mcp_gateway.servers.clone();
+    next.mcp_gateway.coordinator_folded = current.mcp_gateway.coordinator_folded;
 }
 
 /// Delegation limits must stay in the ranges the settings screen offers.

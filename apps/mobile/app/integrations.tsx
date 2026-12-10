@@ -1,4 +1,5 @@
 import { useLocalSearchParams } from "expo-router";
+import { TITLES } from "../src/features/settings/categories";
 import { IntegrationsSettings } from "../src/features/settings/Integrations";
 import type { ProviderKind } from "../src/state/protocol";
 import { useApp, useThread } from "../src/state/runtime";
@@ -10,7 +11,7 @@ export default function Integrations() {
   const snapshot = useThread(params.threadId ?? "");
   const thread = app.threads.find((t) => t.id === params.threadId) ?? snapshot.thread ?? undefined;
   return (
-    <PageChrome title={"Connectors and plugins"}>
+    <PageChrome title={TITLES.integrations}>
         <ChromePage>
           <IntegrationsSettings
             thread={thread}

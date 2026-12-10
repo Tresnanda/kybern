@@ -583,6 +583,7 @@ mod tests {
                 ("USERPROFILE".into(), home.path().display().to_string()),
             ]),
             compaction: Default::default(),
+            mcp_gateway: None,
         };
         let Err(error) = CursorDriver.spawn(config).await else { panic!("a session started without the pinned SDK") };
         assert_eq!(reason(error), runtime::outdated("1.2.0"));
@@ -643,6 +644,7 @@ for line in sys.stdin:
                     ("KYBERN_CURSOR_SDK_DIR".into(), root.path().display().to_string()),
                 ]),
                 compaction: Default::default(),
+                mcp_gateway: None,
             };
             // Other concurrently forked tests can briefly inherit an open script
             // descriptor on Linux, producing ETXTBSY until their child execs.
@@ -788,6 +790,7 @@ for line in sys.stdin:
                 ("KYBERN_CURSOR_SDK_DIR".into(), root.path().display().to_string()),
             ]),
             compaction: Default::default(),
+            mcp_gateway: None,
         };
         let mut spawned = CursorDriver.spawn(config).await.unwrap();
         async fn wait_turn(events: &mut tokio::sync::mpsc::Receiver<DriverEvent>) {
@@ -890,6 +893,7 @@ for line in sys.stdin:
                 ("KYBERN_CURSOR_SDK_DIR".into(), root.path().display().to_string()),
             ]),
             compaction: Default::default(),
+            mcp_gateway: None,
         };
         let mut spawned = CursorDriver.spawn(config).await.unwrap();
         assert!(spawned.session.steer_may_pend());
@@ -1022,6 +1026,7 @@ for line in sys.stdin:
                 ("KYBERN_CURSOR_SDK_DIR".into(), root.path().display().to_string()),
             ]),
             compaction: Default::default(),
+            mcp_gateway: None,
         };
         let mut spawned = CursorDriver.spawn(config).await.unwrap();
         async fn wait_turn(events: &mut tokio::sync::mpsc::Receiver<DriverEvent>) {

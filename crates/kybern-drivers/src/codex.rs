@@ -620,6 +620,11 @@ impl AgentDriver for CodexDriver {
         for (k, v) in config.env.iter().filter(|(k, _)| k.as_str() != crate::login_lend::BORROW_ENV) {
             cmd.env(k, v);
         }
+        // The MCP gateway's session token, read by Codex (`bearer_token_env_var`) and by `kybern mcp-bridge`
+        // (`env_vars`), never written into config or arguments.
+        if let Some(route) = config.mcp_gateway.as_ref().and_then(|gateway| gateway.routes.first()) {
+            cmd.env(GATEWAY_TOKEN_ENV, &route.authorization).env(GATEWAY_BRIDGE_TOKEN_ENV, &route.authorization);
+        }
         tracing::info!(bin = %bin.display(), cwd = %config.cwd.display(), "spawning codex app-server");
         let child = Arc::new(NdjsonChild::spawn(cmd)?);
 
@@ -672,12 +677,28 @@ impl AgentDriver for CodexDriver {
         }
 
         let policy = policy_for(config.permission_mode);
+        let mut thread_config = thread_config();
+        if let Some(gateway) = &config.mcp_gateway {
+            // The user's own servers of the same name decide the shape: Codex merges thread config into
+            // config.toml, and a table with both `command` and `url` doesn't load.
+            let user = session
+                .call("config/read", json!({ "cwd": config.cwd, "includeLayers": false }))
+                .await
+                .ok()
+                .and_then(|response| response.pointer("/config/mcp_servers").cloned())
+                .unwrap_or(Value::Null);
+            if let Value::Object(entries) = gateway_thread_config(gateway, &user)
+                && let Value::Object(target) = &mut thread_config
+            {
+                target.extend(entries);
+            }
+        }
         let mut params = json!({
             "cwd": config.cwd,
             "approvalPolicy": policy.approval,
             "approvalsReviewer": policy.reviewer,
             "sandbox": policy.sandbox,
-            "config": thread_config(),
+            "config": thread_config,
         });
         if let Some(bridge) = config.native_tool_bridge.as_ref() {
             params["dynamicTools"] = Value::Array(
@@ -816,6 +837,49 @@ fn sandbox_policy_for(mode: PermissionMode, configured: Option<&Value>) -> Value
         (_, Some(configured)) => configured.clone(),
         (_, None) => json!({ "type": "workspaceWrite" }),
     }
+}
+
+/// The variable holding the MCP gateway's session token for `bearer_token_env_var`.
+const GATEWAY_TOKEN_ENV: &str = "KYBERN_MCP_TOKEN";
+/// The same token under the name `kybern mcp-bridge` reads, passed through with `env_vars`.
+const GATEWAY_BRIDGE_TOKEN_ENV: &str = "KYBERN_MCP_AUTHORIZATION";
+
+/// The MCP gateway's servers as `mcp_servers.<name>` thread-config keys, which leave other servers alone
+/// (T3). Each route keeps the transport of the user's own server of that name, since Codex merges this
+/// over config.toml: a stdio one runs `kybern mcp-bridge` pointed at the route, anything else is a URL with
+/// the token from the environment. A name the gateway replaces but doesn't route here is turned off (D12).
+fn gateway_thread_config(gateway: &crate::McpGatewaySession, user: &Value) -> Value {
+    let mut entries = serde_json::Map::new();
+    for route in &gateway.routes {
+        // Codex splits config keys on every dot.
+        if route.name.contains('.') {
+            continue;
+        }
+        let user_stdio = user.get(&route.name).and_then(|entry| entry.get("command")).is_some_and(Value::is_string);
+        let entry = if user_stdio {
+            let Some(bridge) = &gateway.bridge_command else {
+                entries.insert(format!("mcp_servers.{}", route.name), json!({ "enabled": false }));
+                continue;
+            };
+            json!({
+                "command": bridge,
+                "args": ["mcp-bridge"],
+                "env": { "KYBERN_MCP_URL": route.url },
+                "env_vars": [GATEWAY_BRIDGE_TOKEN_ENV],
+                "enabled": true,
+            })
+        } else {
+            json!({ "url": route.url, "bearer_token_env_var": GATEWAY_TOKEN_ENV, "enabled": true })
+        };
+        entries.insert(format!("mcp_servers.{}", route.name), entry);
+    }
+    for name in &gateway.replaced {
+        let routed = gateway.routes.iter().any(|route| &route.name == name);
+        if !routed && !name.contains('.') && user.get(name).is_some() {
+            entries.insert(format!("mcp_servers.{name}"), json!({ "enabled": false }));
+        }
+    }
+    Value::Object(entries)
 }
 
 /// Per-thread config for this process: Codex 0.152 made the plan tool opt-in.
@@ -2531,6 +2595,11 @@ fn input_items(message: &UserMessage) -> Vec<Value> {
 
 #[async_trait]
 impl AgentSession for Handle {
+    /// Codex reconnects every loaded thread's servers from their config, the thread's gateway entries
+    /// included (T3).
+    async fn mcp_reconnect(&self, _server: &str) -> Result<()> {
+        self.0.call("config/mcpServer/reload", json!({})).await.map(|_| ())
+    }
     async fn mcp_app_tools(&self, server: &str) -> Result<Vec<Value>> {
         let thread_id = self.0.state.lock().await.thread_id.clone().ok_or_else(|| DriverError::Protocol("no Codex thread".into()))?;
         let response = self
@@ -3264,6 +3333,7 @@ wait
                 binary: Some(binary),
                 env: HashMap::from([("REQUESTS".into(), requests.to_string_lossy().into_owned())]),
                 compaction: Default::default(),
+                mcp_gateway: None,
             })
             .await
             .unwrap();
@@ -3315,6 +3385,7 @@ wait
             binary: Some(binary),
             env: HashMap::new(),
             compaction: Default::default(),
+            mcp_gateway: None,
         })
         .await;
         let error = match result {
@@ -3686,6 +3757,39 @@ mod gap_tests {
         std::iter::from_fn(|| rx.try_recv().ok()).collect()
     }
 
+    #[test]
+    fn gateway_routes_keep_the_users_transport_and_never_carry_the_token() {
+        let gateway = crate::McpGatewaySession {
+            routes: vec![
+                crate::McpGatewayRoute {
+                    name: "github".into(),
+                    url: "http://127.0.0.1:9/mcp/up/github".into(),
+                    authorization: "s3cr3t-session".into(),
+                },
+                crate::McpGatewayRoute {
+                    name: "memory".into(),
+                    url: "http://127.0.0.1:9/mcp/up/memory".into(),
+                    authorization: "s3cr3t-session".into(),
+                },
+            ],
+            replaced: vec!["github".into(), "linear".into(), "memory".into()],
+            flattened_tools: vec![],
+            bridge_command: Some("/opt/kybern/kybern".into()),
+        };
+        let user =
+            json!({ "memory": { "command": "npx", "args": ["mem"] }, "linear": { "url": "https://l" }, "other": { "command": "x" } });
+        let config = gateway_thread_config(&gateway, &user);
+        assert_eq!(
+            config["mcp_servers.github"],
+            json!({ "url": "http://127.0.0.1:9/mcp/up/github", "bearer_token_env_var": "KYBERN_MCP_TOKEN", "enabled": true })
+        );
+        assert_eq!(config["mcp_servers.memory"]["command"], "/opt/kybern/kybern");
+        assert_eq!(config["mcp_servers.memory"]["env_vars"], json!(["KYBERN_MCP_AUTHORIZATION"]));
+        assert_eq!(config["mcp_servers.linear"], json!({ "enabled": false }));
+        assert!(config.get("mcp_servers.other").is_none());
+        assert!(!config.to_string().contains("s3cr3t-session"), "the token stays in the environment");
+    }
+
     fn fixture_config(root: &std::path::Path, binary: PathBuf, mode: PermissionMode, env: HashMap<String, String>) -> SessionConfig {
         SessionConfig {
             cwd: root.into(),
@@ -3700,6 +3804,7 @@ mod gap_tests {
             binary: Some(binary),
             env,
             compaction: Default::default(),
+            mcp_gateway: None,
         }
     }
 

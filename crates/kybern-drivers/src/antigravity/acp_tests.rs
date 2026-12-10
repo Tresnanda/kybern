@@ -466,6 +466,7 @@ mod session {
                 binary: Some(self.binary.clone()),
                 env: vars,
                 compaction: Default::default(),
+                mcp_gateway: None,
             }
         }
 

@@ -195,6 +195,8 @@ pub(crate) enum Source {
     Request,
     /// A page row (`kybern open-url`); the id is `<thread_id>/<request_id>`.
     Browser,
+    /// An MCP gateway sign-in (`mcp.signin`); the id is its login id.
+    Mcp,
 }
 
 impl Source {
@@ -206,6 +208,7 @@ impl Source {
                 let (thread_id, request_id) = browser_id(id)?;
                 serde_json::to_value(PeerBrowserPeekParams { thread_id, request_id })
             }
+            Source::Mcp => serde_json::to_value(kybern_protocol::PeerMcpSignInPeekParams { login_id: id.to_string() }),
         };
         Ok((self.peek_method(), params.map_err(RpcError::internal)?))
     }
@@ -215,6 +218,7 @@ impl Source {
             Source::Account => PeerAccountsLoginPeek::NAME,
             Source::Request => PeerRequestsLoginPeek::NAME,
             Source::Browser => PeerBrowserPeek::NAME,
+            Source::Mcp => PeerMcpSignInPeek::NAME,
         }
     }
 
@@ -237,13 +241,18 @@ impl Source {
                         .map_err(RpcError::internal)?,
                 )
             }
+            Source::Mcp => (
+                PeerMcpSignInCallback::NAME,
+                serde_json::to_value(kybern_protocol::PeerMcpSignInCallbackParams { login_id: id.to_string(), path_and_query })
+                    .map_err(RpcError::internal)?,
+            ),
         })
     }
 
     /// The page and redirect, as the other machine reported them, still agree.
     fn agrees(self, peek: &PeerLoginPeek) -> bool {
         match self {
-            Source::Account => loopback_redirect(&peek.url) == Some((peek.handoff.clone(), peek.state.clone())),
+            Source::Account | Source::Mcp => loopback_redirect(&peek.url) == Some((peek.handoff.clone(), peek.state.clone())),
             Source::Request | Source::Browser => {
                 let state = (!peek.state.is_empty()).then(|| peek.state.clone());
                 loopback_callback(&peek.url) == Some((peek.handoff.clone(), state))
@@ -322,6 +331,26 @@ pub async fn start_browser(state: &AppState, params: BrowserHandoffParams) -> Re
     }
     let login_id = browser_handoff_id(params.thread_id, params.request_id);
     start_with(hub, Source::Browser, AccountLoginHandoffParams { machine_id: params.machine_id, login_id }, LISTEN_FOR, WATCH_EVERY).await
+}
+
+/// `mcp.signin.handoff`: the same catch for an MCP gateway sign-in started on another machine.
+pub async fn start_mcp(state: &AppState, params: kybern_protocol::McpSignInHandoffParams) -> Result<AccountLoginHandoffResult, RpcError> {
+    let hub = state
+        .orchestrator
+        .remote_hub()
+        .cloned()
+        .ok_or_else(|| failure(codes::NOT_AVAILABLE, "This daemon cannot reach other machines."))?;
+    if params.machine_id == hub.self_id() {
+        return Err(RpcError::invalid_params("This computer signs in with its browser directly; no handoff is needed."));
+    }
+    start_with(
+        hub,
+        Source::Mcp,
+        AccountLoginHandoffParams { machine_id: params.machine_id, login_id: params.login_id },
+        LISTEN_FOR,
+        WATCH_EVERY,
+    )
+    .await
 }
 
 pub(crate) async fn start_with(

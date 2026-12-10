@@ -80,6 +80,22 @@ impl ProcessTree {
         std::mem::forget(self);
     }
 
+    /// Stop the tree and wait for it: ask it to exit, then kill what is left after `grace`. For an owner
+    /// that is about to exit itself, where the detached reaper `Drop` starts might never run. Blocks.
+    pub fn stop_blocking(mut self, grace: Duration) {
+        self.terminate();
+        let reaper = self.take_reaper();
+        std::mem::forget(self);
+        let deadline = std::time::Instant::now() + grace;
+        while std::time::Instant::now() < deadline {
+            if !reaper.alive() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        reaper.force_kill();
+    }
+
     fn take_reaper(&mut self) -> Reaper {
         Reaper {
             pid: self.pid,

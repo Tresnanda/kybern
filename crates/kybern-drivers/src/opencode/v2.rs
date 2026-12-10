@@ -24,12 +24,12 @@ use tokio::sync::{Mutex, mpsc};
 
 use super::{
     CHILD_RULES_TIMEOUT, FIRST_SUBSCRIBE_TIMEOUT, MAX_LISTED_CHILDREN, OPENCODE_READ_ONLY_TOOLS, RECONCILE_CALL_TIMEOUT, RULE_WRITE_TRIES,
-    SILENT_STREAM_TIMEOUT, SUBSCRIBE_TIMEOUT, StartFailure, StderrTail, is_database_locked, mcp_config, model_window, net, read_frames,
-    retry_locked_start, split_model, unruled_child_notice,
+    SILENT_STREAM_TIMEOUT, SUBSCRIBE_TIMEOUT, StartFailure, StderrTail, gateway_routes, is_database_locked, mcp_config, model_window, net,
+    read_frames, retry_locked_start, split_model, unruled_child_notice,
 };
 use crate::{
-    AgentSession, DriverError, DriverEvent, DriverRuntimeTask, DriverRuntimeTaskUpdate, NativeToolBridge, Result, SessionConfig,
-    SpawnedSession,
+    AgentSession, DriverError, DriverEvent, DriverRuntimeTask, DriverRuntimeTaskUpdate, McpGatewaySession, NativeToolBridge, Result,
+    SessionConfig, SpawnedSession,
 };
 
 /// Sessions asked for per page when listing a thread's subagents, and the most pages read.
@@ -251,12 +251,14 @@ fn ruleset(mode: PermissionMode) -> Vec<Value> {
 }
 
 /// Rules appended after the mode so a coordinator keeps only Kybern's tools.
-fn restriction_rules(bridge: Option<&NativeToolBridge>) -> Vec<Value> {
+fn restriction_rules(bridge: Option<&NativeToolBridge>, gateway: Option<&McpGatewaySession>) -> Vec<Value> {
     let Some(bridge) = bridge.filter(|bridge| bridge.restrictions.require_enforcement) else { return Vec::new() };
     let rule = |action: &str, effect: &str| json!({ "action": action, "resource": "*", "effect": effect });
     // MCP tools are named `<server>_<tool>`; the gateway already filters the server's list.
     let mut rules = vec![rule("*", "deny"), rule(&format!("{}_*", bridge.server_name), "allow")];
     rules.extend(bridge.restrictions.allowed_mcp_servers.keys().map(|name| rule(&format!("{name}_*"), "allow")));
+    // A Coordinator only gets the MCP gateway servers its own thread turned on.
+    rules.extend(gateway_routes(gateway, &bridge.server_name).map(|route| rule(&format!("{}_*", route.name), "allow")));
     if bridge.restrictions.allow_read_only_builtins {
         rules.extend(OPENCODE_READ_ONLY_TOOLS.iter().map(|tool| rule(tool, "allow")));
     }
@@ -280,11 +282,11 @@ fn model_key(model: &Value) -> Option<String> {
 
 pub(super) async fn spawn(bin: &Path, config: SessionConfig) -> Result<SpawnedSession> {
     let bridge = config.native_tool_bridge.as_ref();
+    let gateway = config.mcp_gateway.as_ref();
     let mut extra = Vec::new();
-    let native_config = match bridge {
-        Some(bridge) => {
-            let mut value = mcp_config(config.env.get("OPENCODE_CONFIG_CONTENT"), bridge)?;
-            let rules = restriction_rules(Some(bridge));
+    let native_config = match mcp_config(config.env.get("OPENCODE_CONFIG_CONTENT"), bridge, gateway)? {
+        Some(mut value) => {
+            let rules = restriction_rules(bridge, gateway);
             if !rules.is_empty() {
                 // Also in the global config so subagents and agents loaded from
                 // files cannot widen a coordinator's tool scope.
@@ -308,7 +310,7 @@ pub(super) async fn spawn(bin: &Path, config: SessionConfig) -> Result<SpawnedSe
     }
     let server = Server::start(bin, Some(&config.cwd), &config.env, &extra).await?;
     let dir = config.cwd.to_string_lossy().to_string();
-    let restrictions = restriction_rules(bridge);
+    let restrictions = restriction_rules(bridge, gateway);
     let permissions = |mode| ruleset(mode).into_iter().chain(restrictions.iter().cloned()).collect::<Vec<_>>();
 
     // Subscribe before the session exists so no event of the first turn is missed.

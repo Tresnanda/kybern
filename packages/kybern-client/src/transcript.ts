@@ -38,6 +38,8 @@ import type {
 export type Block =
   | { kind: "visual"; id: string; turnId: TurnId; at: string; seq: number; visual: import("./types.ts").HtmlVisual; answer?: import("./types.ts").VisualAnswerRecord | null }
   | { kind: "browser_open"; id: string; turnId: TurnId; at: string; seq: number; request: import("./types.ts").BrowserOpenRequest; resolution: import("./types.ts").BrowserOpenResolution | null }
+  /** A server the MCP gateway needs a sign-in for: a Sign in card that settles into a quiet row. */
+  | { kind: "mcp_sign_in"; id: string; turnId: TurnId; at: string; seq: number; request: import("./types.ts").McpSignInRequest; resolution: import("./types.ts").McpSignInResolution | null }
   | { kind: "image"; id: string; turnId: TurnId; at: string; seq: number; source: string }
   | { kind: "user"; id: string; turnId: TurnId; at: string; seq: number; message: UserMessage }
   | {
@@ -259,6 +261,7 @@ function entryToBlock(e: TranscriptEntry): Block | null {
   switch (e.role) {
     case "visual": return { kind: "visual", id: e.visual.id, turnId: e.turn_id, at: e.at, seq: e.seq, visual: e.visual, answer: e.answer ?? null }
     case "browser_open": return { kind: "browser_open", id: e.request.id, turnId: e.turn_id, at: e.at, seq: e.seq, request: e.request, resolution: e.resolution ?? null }
+    case "mcp_sign_in": return { kind: "mcp_sign_in", id: e.request.id, turnId: e.turn_id, at: e.at, seq: e.seq, request: e.request, resolution: e.resolution ?? null }
     case "image": return e.origin.kind === "root" ? { kind: "image", id: e.id, turnId: e.turn_id, at: e.at, seq: e.seq, source: e.media ? mediaSource(e.media) : e.source } : null
     case "approval":
       return { kind: "approval", id: `approval:${e.approval.id}`, turnId: e.turn_id, at: e.approval.created_at, seq: e.seq ?? 0, approval: e.approval, decision: e.decision ?? null, ...(e.auto ? { auto: true } : {}), ...(e.answered_by ? { answeredBy: e.answered_by } : {}) }
@@ -550,6 +553,17 @@ export function applyEvent(state: ThreadState, ev: ThreadEvent): ThreadState {
       const idx = blocks.findIndex(block => block.kind === "browser_open" && block.id === ev.request_id)
       const b = blocks[idx]
       if (b && b.kind === "browser_open" && !b.resolution) blocks = replaceAt(blocks, idx, { ...b, resolution: ev.resolution })
+      break
+    }
+    case "mcp_sign_in_requested": {
+      const owner = ev.turn_id ?? latestTurnId(blocks)
+      if (owner && !blocks.some(block => block.kind === "mcp_sign_in" && block.id === ev.request.id)) blocks = [...blocks, { kind: "mcp_sign_in", id: ev.request.id, turnId: owner, at, seq: ev.seq, request: ev.request, resolution: null }]
+      break
+    }
+    case "mcp_sign_in_resolved": {
+      const idx = blocks.findIndex(block => block.kind === "mcp_sign_in" && block.id === ev.request_id)
+      const b = blocks[idx]
+      if (b && b.kind === "mcp_sign_in" && !b.resolution) blocks = replaceAt(blocks, idx, { ...b, resolution: ev.resolution })
       break
     }
     case "html_published": {
@@ -968,6 +982,7 @@ export function isHiddenBetweenText(
       return taskNestsUnderKnownParent(block.task, hasTool, hasTask)
     case "visual":
     case "browser_open":
+    case "mcp_sign_in":
     case "outside_repo_changed":
     case "pull_request":
       return true
@@ -1181,6 +1196,8 @@ export interface TurnGroup {
   visuals?: Extract<Block, { kind: "visual" }>[]
   /** Pages a command asked to open (`browser_open`). Shown under the turn whether or not its work is folded. */
   pages?: Extract<Block, { kind: "browser_open" }>[]
+  /** MCP gateway Sign in cards (`mcp_sign_in`), shown under the turn like pages. */
+  signIns?: Extract<Block, { kind: "mcp_sign_in" }>[]
   /** How many `work` blocks preceded the first visual. GPUIX does not use it: it renders a turn's
    * visuals, apps and pages in one slot after the work, live or settled (`Turn.tsx`), so a card
    * that waits is at the bottom and never moves; mobile orders live rows by `seq`. */
@@ -1534,6 +1551,9 @@ export function groupTurns(blocks: Block[]): TurnGroup[] {
         break
       case "browser_open":
         (g.pages ??= []).push(b)
+        break
+      case "mcp_sign_in":
+        (g.signIns ??= []).push(b)
         break
       case "visual":
         if (!g.visuals) {

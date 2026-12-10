@@ -6,6 +6,7 @@ import { useWorkspaceProgress } from '../groups/store.ts'
 import { editedFilesTitle, groupFilesByRepo, includedMembers, stripRepoPrefix, workspaceProgressLabel } from '../../../../packages/kybern-client/src/groups.ts'
 import { OutsideChange } from './OutsideChange.tsx'
 import { PageRow } from './PageRow.tsx'
+import { McpSignInRow } from './McpSignInRow.tsx'
 import { PrCard } from './PrCard.tsx'
 import { openTab } from '../tabs/open.ts'
 import { expiredQuestion } from '../../../../packages/kybern-client/src/requestCards.ts'
@@ -271,13 +272,14 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
         </div>
       )}
 
-      {/* Visuals, MCP apps and pages a command asked to open: one slot after the work, live or settled. A card that waits
+      {/* Visuals, MCP apps, pages a command asked to open and MCP gateway sign-ins: one slot after the work, live or settled. A card that waits
           on the reader is the newest thing in the turn, right above the composer, and the list's tail follow brings it
           into view like any new output. The slot is the same child of this row before and after the turn settles (the
           live work folds above it and the answer rows follow it), so a card never remounts and its page keeps its
           state: a half-picked option, its scroll and the answer draft. */}
       {group.visuals?.map(block => <VisualCard key={block.id} visual={block.visual} answer={block.answer} threadId={threadId} />)}
       {group.pages?.map(block => <PageRow key={block.id} threadId={threadId} request={block.request} resolution={block.resolution} />)}
+      {group.signIns?.map(block => <McpSignInRow key={block.id} threadId={threadId} request={block.request} resolution={block.resolution} />)}
       {group.apps?.map(block => <McpAppCard key={block.id} block={block} threadId={threadId} />)}
 
     </div>

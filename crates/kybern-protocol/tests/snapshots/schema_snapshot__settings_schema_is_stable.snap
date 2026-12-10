@@ -262,6 +262,10 @@ expression: schema_for!(Settings)
       "additionalProperties": {
         "$ref": "#/$defs/ThreadCleanupSettings"
       }
+    },
+    "mcp_gateway": {
+      "description": "The MCP gateway (Settings → Tools): this machine's MCP servers for every harness, and the\nper-project and per-thread choices. Per machine.",
+      "$ref": "#/$defs/McpGatewaySettings"
     }
   },
   "$defs": {
@@ -1100,6 +1104,317 @@ expression: schema_for!(Settings)
           "const": "never"
         }
       ]
+    },
+    "McpGatewaySettings": {
+      "description": "The gateway's settings on one machine. Not shared between machines (D5).",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "The switch at the top of Settings → Tools. Off by default.",
+          "type": "boolean",
+          "default": false
+        },
+        "servers": {
+          "description": "This machine's servers, by name. Changed only through `mcp.servers.save` and `mcp.servers.remove`.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/McpServer"
+          }
+        },
+        "projects": {
+          "description": "Per-project choices, by project id, then server name.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/McpSelection"
+            }
+          }
+        },
+        "threads": {
+          "description": "Per-thread choices, by thread id, then server name. They win over the project's.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/McpSelection"
+            }
+          }
+        },
+        "coordinator_folded": {
+          "description": "The Coordinator's old allow-list (`coordinator_mcp_servers`) was carried into the selections (D13).",
+          "type": "boolean"
+        }
+      }
+    },
+    "McpServer": {
+      "description": "One server in a machine's list.",
+      "type": "object",
+      "properties": {
+        "transport": {
+          "$ref": "#/$defs/McpTransport"
+        },
+        "enabled": {
+          "description": "Off keeps the server in the list without giving it to any session.",
+          "type": "boolean"
+        },
+        "share_with_machines": {
+          "description": "\"Available to my other machines\" (D6). On by default.",
+          "type": "boolean"
+        },
+        "process": {
+          "description": "Stdio servers only: one process for the project, or one per session (D4).",
+          "$ref": "#/$defs/McpProcessMode"
+        },
+        "oauth": {
+          "description": "An OAuth client registered with the server by hand. Absent: discovery and dynamic registration.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpOAuthConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "default_account": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "accounts": {
+          "description": "The sign-ins this server has, without their secrets (D10).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/McpAccount"
+          }
+        }
+      },
+      "required": [
+        "transport"
+      ]
+    },
+    "McpTransport": {
+      "description": "How Kybern reaches a server.",
+      "oneOf": [
+        {
+          "description": "A command Kybern starts. `env` values may name variables as `${NAME}`, `${NAME:-default}` or `${env:NAME}`.",
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "cwd": {
+              "description": "The folder it starts in. Absent: the project's folder.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "env": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/McpVariable"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "stdio"
+            }
+          },
+          "required": [
+            "type",
+            "command"
+          ]
+        },
+        {
+          "description": "A Streamable HTTP server.",
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "headers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/McpVariable"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "http"
+            }
+          },
+          "required": [
+            "type",
+            "url"
+          ]
+        }
+      ]
+    },
+    "McpVariable": {
+      "description": "An env value or header. A secret one is kept in the daemon's secret store: settings keep `value`\nempty with `value_redacted`, and a client that sends it back that way keeps the stored value.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string",
+          "default": ""
+        },
+        "secret": {
+          "description": "Shown hidden and stored outside settings.json.",
+          "type": "boolean"
+        },
+        "value_redacted": {
+          "description": "The value is in the secret store; `value` is empty.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "McpProcessMode": {
+      "description": "Stdio servers: one process shared by the project's sessions, or one per session (D4).",
+      "type": "string",
+      "enum": [
+        "shared",
+        "per_session"
+      ]
+    },
+    "McpOAuthConfig": {
+      "description": "How Kybern signs in to an HTTP server with OAuth (T3's `McpClientOAuth`).",
+      "oneOf": [
+        {
+          "description": "Discovery and dynamic client registration, the same as no `oauth` at all.",
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "const": "automatic"
+            }
+          },
+          "required": [
+            "mode"
+          ]
+        },
+        {
+          "description": "A client the user registered with the server themselves.",
+          "type": "object",
+          "properties": {
+            "client_id": {
+              "type": "string"
+            },
+            "client_secret": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/McpSecretValue"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "issuer": {
+              "description": "Pins where the sign-in may go; a client secret is only ever sent there.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "token_endpoint": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mode": {
+              "type": "string",
+              "const": "manual"
+            }
+          },
+          "required": [
+            "mode",
+            "client_id"
+          ]
+        }
+      ]
+    },
+    "McpSecretValue": {
+      "description": "A value that may be kept in the secret store, like [`McpVariable`]'s.",
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string",
+          "default": ""
+        },
+        "value_redacted": {
+          "type": "boolean"
+        }
+      }
+    },
+    "McpAccount": {
+      "description": "One sign-in of a server, without its secrets.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "identity": {
+          "description": "What the issuer said about it (an email or a name), when it said anything.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ]
+    },
+    "McpSelection": {
+      "description": "A project's or thread's choice for one server.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Turn the server on or off here. Absent: as the level above says.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "account": {
+          "description": "The account to use here (D10).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "host": {
+          "description": "Use the server on this machine instead of the local one of the same name (D7).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "use_both": {
+          "description": "Give the agent every account or host under its own name (D7, D10).",
+          "type": "boolean"
+        }
+      }
     }
   }
 }

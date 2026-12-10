@@ -380,6 +380,13 @@ pub fn transcript(r: &ThreadsGetResult) {
                 };
                 println!("  [Page to open ({state}): {} — id {}]", request.url, request.id)
             }
+            TranscriptEntry::McpSignIn { request, resolution, .. } => match resolution {
+                Some(kybern_protocol::McpSignInResolution::SignedIn) => println!("  [Signed in to {}]", request.server),
+                Some(kybern_protocol::McpSignInResolution::Dismissed) => {
+                    println!("  [Sign in to {} (dismissed)]", request.server)
+                }
+                None => println!("  [Sign in to {} (waiting) — run `kybern mcp signin {}`]", request.server, request.server),
+            },
             TranscriptEntry::User { message, .. } => println!("\n> {}\n", message.plain_text()),
             TranscriptEntry::Assistant { text, thinking, .. } => {
                 if let Some(th) = thinking {

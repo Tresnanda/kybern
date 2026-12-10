@@ -303,7 +303,9 @@ impl Orchestrator {
         }
         let mut restrictions = lead_restrictions(thread.provider.kind);
         let settings = self.inner.settings.get();
+        // With the MCP gateway on, its per-thread switches decide the Coordinator's servers instead (D13).
         if restrictions.require_enforcement
+            && !settings.mcp_gateway.enabled
             && let Some(allowed) = settings.coordinator_mcp_servers.get(&thread.provider.kind).filter(|names| !names.is_empty())
         {
             let context =

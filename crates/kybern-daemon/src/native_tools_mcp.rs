@@ -41,6 +41,8 @@ pub(crate) struct NativeToolsGateway {
     /// `kybern open-url` capabilities, one per agent session (see `browser_open.rs`).
     browser: Arc<Mutex<HashMap<String, AskpassSession>>>,
     endpoint: Arc<RwLock<Option<String>>>,
+    /// The MCP gateway (`mcp_gateway`): its relay takes the same per-session tokens as this endpoint.
+    mcp: Arc<crate::mcp_gateway::McpRuntime>,
 }
 
 #[derive(Clone, Copy)]
@@ -55,6 +57,9 @@ struct NativeToolSession {
     tools: Vec<NativeToolDefinition>,
     instructions: Option<String>,
     permits: Semaphore,
+    /// The MCP gateway's tools as `<server>__<tool>`, for harnesses that reach every server through this one
+    /// endpoint (Antigravity, Cursor). Set once the session's routes are bound; not limited like `tools`.
+    gateway_tools: RwLock<Vec<NativeToolDefinition>>,
 }
 
 impl NativeToolsGateway {
@@ -111,6 +116,7 @@ impl NativeToolsGateway {
                 tools: bridge.tools().cloned().collect(),
                 instructions: mcp_instructions(&bridge),
                 permits: Semaphore::new(4),
+                gateway_tools: RwLock::default(),
             }),
         );
         Ok(bridge)
@@ -154,7 +160,35 @@ impl NativeToolsGateway {
         self.askpass.lock().unwrap_or_else(|error| error.into_inner()).get(&crate::auth::hash(credential)).copied()
     }
 
+    /// The MCP gateway's state.
+    pub(crate) fn mcp(&self) -> Arc<crate::mcp_gateway::McpRuntime> {
+        self.mcp.clone()
+    }
+
+    /// The thread and session a gateway token belongs to: the gateway takes the same per-session tokens.
+    pub(crate) fn session_of(&self, credential: &str) -> Option<(ThreadId, Uuid)> {
+        self.authenticate(credential).map(|session| (session.thread_id, session.session_instance_id))
+    }
+
+    /// The relay address of a gateway route: `http://127.0.0.1:<port>/mcp/up/<name>`.
+    pub(crate) fn relay_url(&self, name: &str) -> Option<String> {
+        let endpoint = self.endpoint.read().unwrap_or_else(|error| error.into_inner()).clone()?;
+        endpoint.strip_suffix("/native-tools/mcp").map(|base| format!("{base}{}{name}", kybern_protocol::MCP_GATEWAY_PATH_PREFIX))
+    }
+
+    /// Serve the gateway's flattened tools on this session's endpoint too.
+    pub(crate) fn set_gateway_tools(&self, session_instance_id: Uuid, tools: Vec<NativeToolDefinition>) {
+        let sessions = self.sessions.lock().unwrap_or_else(|error| error.into_inner());
+        for session in sessions.values().filter(|session| session.session_instance_id == session_instance_id) {
+            *session.gateway_tools.write().unwrap_or_else(|error| error.into_inner()) = tools.clone();
+        }
+    }
+
     pub(crate) fn revoke(&self, session_instance_id: Uuid) {
+        let mcp = self.mcp.clone();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move { mcp.revoke(session_instance_id).await });
+        }
         self.browser
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -388,7 +422,8 @@ async fn handle(State(state): State<AppState>, headers: HeaderMap, body: Bytes) 
             if params.get("cursor").is_some_and(|value| !value.is_null()) {
                 return rpc_error(id, -32602, "The tool catalog has no additional page", StatusCode::BAD_REQUEST);
             }
-            let mut catalog = json!({ "tools": session.tools.iter().map(|tool| {
+            let gateway_tools = session.gateway_tools.read().unwrap_or_else(|error| error.into_inner()).clone();
+            let mut catalog = json!({ "tools": session.tools.iter().chain(gateway_tools.iter()).map(|tool| {
                 let mut definition = json!({"name": tool.name, "description": tool.description, "inputSchema": tool.input_schema});
                 if matches!(tool.name.as_str(), "kybern_html_preview" | "kybern_html_publish") {
                     definition["annotations"] = json!({"readOnlyHint":true,"destructiveHint":false,"idempotentHint":tool.name == "kybern_html_preview","openWorldHint":true});
@@ -408,6 +443,16 @@ async fn handle(State(state): State<AppState>, headers: HeaderMap, body: Bytes) 
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return rpc_error(id, -32602, "Tool name is required", StatusCode::BAD_REQUEST);
             };
+            let gateway_tool = session.gateway_tools.read().unwrap_or_else(|error| error.into_inner()).iter().any(|tool| tool.name == name);
+            if gateway_tool {
+                let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                // The server's own result, as it sent it.
+                return match state.orchestrator.mcp_gateway_tool_call(session.thread_id, session.session_instance_id, name, arguments).await
+                {
+                    Ok(result) => rpc_result(id.unwrap(), result, modern),
+                    Err(message) => rpc_result(id.unwrap(), tool_result(bounded_text(&message, 4096), true), modern),
+                };
+            }
             if !session.tools.iter().any(|tool| tool.name == name) {
                 return rpc_error(id, -32602, "Tool is unavailable in this session", StatusCode::BAD_REQUEST);
             }

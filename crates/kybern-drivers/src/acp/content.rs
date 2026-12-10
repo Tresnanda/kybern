@@ -1,13 +1,14 @@
 //! What goes over the wire: a user message as ACP blocks (with Kybern's guide once), Kybern's MCP
-//! server, and the generic names for tools and commands.
+//! server and the MCP gateway's servers, and the generic names for tools and commands.
 
 use agent_client_protocol::schema::v1::{
-    AvailableCommandsUpdate, ContentBlock, HttpHeader, ImageContent, McpServer, McpServerHttp, PermissionOption, TextContent, ToolKind,
+    AvailableCommandsUpdate, ContentBlock, EnvVariable, HttpHeader, ImageContent, McpServer, McpServerHttp, McpServerStdio,
+    PermissionOption, TextContent, ToolKind,
 };
 use kybern_protocol::{ContentPart, ProviderCommand, UserMessage, thread_reference_text};
 use serde_json::{Value, json};
 
-use crate::{DriverError, DriverEvent, NativeToolBridge, Result};
+use crate::{DriverError, DriverEvent, McpGatewaySession, NativeToolBridge, Result};
 
 /// Where the composer files an ACP agent's `$name` command (`agentCommandSkills` in `packages/kybern-client`).
 pub(crate) const AGENT_SKILL_PREFIX: &str = "acp://skill/";
@@ -114,6 +115,31 @@ pub(crate) fn mcp_servers(name: &str, bridge: Option<&NativeToolBridge>) -> Resu
     )])
 }
 
+/// The MCP gateway's servers for a session, one per route: HTTP with the session's token when the agent
+/// takes HTTP servers (`mcpCapabilities.http`), else `kybern mcp-bridge` over stdio with the route in its
+/// environment. A route neither can carry is left out, as is one named like Kybern's own server (`own`).
+///
+/// ACP has no way to switch off a server from the agent's own config, so a same-named one there stays.
+pub(crate) fn gateway_mcp_servers(gateway: Option<&McpGatewaySession>, http: bool, own: Option<&str>) -> Vec<McpServer> {
+    let Some(gateway) = gateway else { return Vec::new() };
+    let mut servers = Vec::new();
+    for route in gateway.routes.iter().filter(|route| Some(route.name.as_str()) != own) {
+        if http {
+            servers.push(McpServer::Http(
+                McpServerHttp::new(route.name.clone(), route.url.clone())
+                    .headers(vec![HttpHeader::new("Authorization", format!("Bearer {}", route.authorization))]),
+            ));
+        } else if let Some(command) = &gateway.bridge_command {
+            let env = McpGatewaySession::bridge_env(route).into_iter().map(|(name, value)| EnvVariable::new(name, value)).collect();
+            servers
+                .push(McpServer::Stdio(McpServerStdio::new(route.name.clone(), command.clone()).args(vec!["mcp-bridge".into()]).env(env)));
+        } else {
+            tracing::debug!(server = %route.name, "MCP gateway server left out: the agent takes no HTTP servers and no kybern CLI was found");
+        }
+    }
+    servers
+}
+
 /// A tool's name from ACP alone: its kind (when it says something), else the call's title.
 pub(crate) fn tool_name(kind: &ToolKind, title: &str) -> String {
     let kind = serde_json::to_value(kind).ok().and_then(|kind| kind.as_str().map(str::to_string));
@@ -196,6 +222,36 @@ mod tests {
         assert_eq!(server.url, "http://127.0.0.1:4199/native-tools/mcp");
         assert_eq!(server.headers[0].name, "Authorization");
         assert_eq!(server.headers[0].value, "Bearer session-capability");
+    }
+
+    #[test]
+    fn gateway_servers_use_http_when_the_agent_takes_it_and_the_stdio_bridge_otherwise() {
+        let route = |name: &str| crate::McpGatewayRoute {
+            name: name.into(),
+            url: format!("http://127.0.0.1:4199/mcp/up/{name}"),
+            authorization: "session-capability".into(),
+        };
+        let mut gateway = McpGatewaySession {
+            routes: vec![route("github"), route("kybern")],
+            replaced: vec!["github".into()],
+            bridge_command: Some("/opt/kybern/kybern".into()),
+            ..Default::default()
+        };
+        let servers = gateway_mcp_servers(Some(&gateway), true, Some("kybern"));
+        let [McpServer::Http(server)] = servers.as_slice() else { panic!("expected one HTTP server: {servers:?}") };
+        assert_eq!((server.name.as_str(), server.url.as_str()), ("github", "http://127.0.0.1:4199/mcp/up/github"));
+        assert_eq!((server.headers[0].name.as_str(), server.headers[0].value.as_str()), ("Authorization", "Bearer session-capability"));
+
+        let servers = gateway_mcp_servers(Some(&gateway), false, Some("kybern"));
+        let [McpServer::Stdio(server)] = servers.as_slice() else { panic!("expected one stdio server: {servers:?}") };
+        assert_eq!(server.name, "github");
+        assert_eq!(server.command, std::path::PathBuf::from("/opt/kybern/kybern"));
+        assert_eq!(server.args, ["mcp-bridge"]);
+        let env: Vec<_> = server.env.iter().map(|var| (var.name.as_str(), var.value.as_str())).collect();
+        assert_eq!(env, [("KYBERN_MCP_URL", "http://127.0.0.1:4199/mcp/up/github"), ("KYBERN_MCP_AUTHORIZATION", "session-capability")]);
+
+        gateway.bridge_command = None;
+        assert!(gateway_mcp_servers(Some(&gateway), false, None).is_empty(), "no transport, no server");
     }
 
     #[test]
