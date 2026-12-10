@@ -60,14 +60,24 @@ Options: `--out`, `--addon`, `--makensis`, `--no-installer` (stop after the app 
 `--no-vc-runtime`, `--nsis-ansi`, `--webview <dll>` / `--no-webview` (the embedded web view
 host, default `native/build/kybern-webview.dll` from `native/update.sh`), and
 `--webview2-bootstrapper <exe>` / `--no-webview2-bootstrapper` (default: the copy cached in
-the user cache folder's `kybern-gpuix-packaging`, else downloaded from Microsoft; either way it
-must match the SHA-256 pinned in `windows/webview2.ts`, and on Windows its Authenticode
-signature must be Microsoft Corporation's from a Microsoft Code Signing PCA. When Microsoft
-replaces the file the build fails until `bun packaging/windows/webview2.ts --accept`, on
-Windows, has checked the new one and printed the pin to update). It compiles `packaging/entry-windows.ts` with
+the user cache folder's `kybern-gpuix-packaging`, else downloaded; see below). It compiles `packaging/entry-windows.ts` with
 `bun build --compile --target=bun-windows-x64` (a GUI-subsystem exe, no console window;
 the icon and file properties are set only when built on Windows, since Bun needs Windows
 APIs for them), lays out the app folder, and runs `makensis` on `windows/installer.nsi`.
+
+**The WebView2 bootstrapper** is pinned by SHA-256 and size in `windows/webview2.ts`, and
+on Windows its Authenticode signature must be Microsoft Corporation's from a Microsoft Code
+Signing PCA. Builds download that exact file from this repository's `build-deps` prerelease
+(`MicrosoftEdgeWebview2Setup-<first 16 of SHA-256>.exe`), and from Microsoft's permanent link
+only when that asset is missing and Microsoft still serves the pinned file. Microsoft replaces
+the file behind its link every few weeks, which used to fail the Windows bundle until someone
+re-pinned it; now an older pin keeps building (the bootstrapper fetches the current runtime
+when it runs, and its signature is timestamped). The weekly `webview2-watch.yml` notices a new
+file, checks its signature, uploads it to `build-deps` beside the old ones (never delete
+those: older commits fetch them) and proposes the new pin as a `webview2/<hash>` branch with a
+PR, or an issue labelled `webview2` while the repository does not let Actions open PRs. By
+hand, on Windows: `bun packaging/windows/webview2.ts --refresh --out <dir>` re-pins this file
+and leaves the new bootstrapper in `<dir>` to upload with `gh release upload build-deps`.
 
 A Mac or Linux machine can cross-build everything except the C++ runtime copy, to prove
 the packaging compiles. Homebrew's makensis 3.13 aborts writing a Unicode installer, so

@@ -1,0 +1,117 @@
+# Weekly watch on Microsoft's WebView2 bootstrapper, so a replaced file never
+# breaks a release.
+#
+# The Windows installer carries MicrosoftEdgeWebview2Setup.exe, pinned by
+# SHA-256 in apps/gpuix/packaging/windows/webview2.ts. Release builds fetch that
+# exact file from the `build-deps` prerelease, not from Microsoft's permanent
+# link, whose file Microsoft replaces every few weeks. This job downloads the
+# link's current file and:
+#
+#   unchanged   makes sure the pinned file is on `build-deps` (uploads it if not)
+#   replaced    checks its Authenticode signature (Microsoft Corporation, from a
+#               Microsoft Code Signing PCA), uploads it to `build-deps` beside the
+#               older ones (releases built from older commits still fetch those),
+#               pushes `webview2/<sha256 first 16>` with the new pin and opens a
+#               PR, or an issue labelled `webview2` with the compare link when
+#               Actions may not open PRs. Only runs on main propose a pin.
+#
+# Assets are never replaced or deleted: each name carries its hash.
+name: WebView2 watch
+
+on:
+  schedule:
+    - cron: '29 6 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: webview2-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # upload to build-deps, push the proposal branch
+      pull-requests: write
+      issues: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE: build-deps
+    steps:
+      - name: Keep LF line endings (the watcher rewrites webview2.ts)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.3
+          no-cache: true
+      - id: refresh
+        name: Download Microsoft's bootstrapper (re-pins it when replaced and signed by Microsoft)
+        working-directory: apps/gpuix
+        run: bun packaging/windows/webview2.ts --refresh --out "$RUNNER_TEMP/webview2"
+      - name: Host it on the build-deps release
+        env:
+          FILE: ${{ steps.refresh.outputs.file }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$RELEASE" >/dev/null 2>&1; then
+            gh release create "$RELEASE" --prerelease --latest=false --target "$GITHUB_SHA" --title "Build inputs (not a release)" \
+              --notes "Third-party files the release builds fetch by pinned SHA-256 instead of from their moving upstream links. Not an app release: install Kybern from a vX.Y.Z release."
+          fi
+          name="$(basename "$FILE")"
+          if gh release view "$RELEASE" --json assets --jq '.assets[].name' | grep -qxF "$name"; then
+            echo "$RELEASE already has $name"
+          else
+            gh release upload "$RELEASE" "$FILE"
+            echo "uploaded $name to $RELEASE"
+          fi
+      - name: Propose the new pin
+        if: steps.refresh.outputs.changed == 'true'
+        env:
+          SHA256: ${{ steps.refresh.outputs.sha256 }}
+          SIZE: ${{ steps.refresh.outputs.size }}
+          PREVIOUS: ${{ steps.refresh.outputs.previous }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ]; then
+            echo "::notice::Microsoft replaced the bootstrapper ($SHA256); only a run on $DEFAULT_BRANCH proposes the new pin"
+            exit 0
+          fi
+          short="${SHA256:0:16}"
+          branch="webview2/$short"
+          title="Pin Microsoft's new WebView2 bootstrapper ($short)"
+          if ! git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git switch -c "$branch"
+            git add apps/gpuix/packaging/windows/webview2.ts
+            git commit -m "$title" -m "Microsoft replaced MicrosoftEdgeWebview2Setup.exe ($SIZE bytes, SHA-256 $SHA256; was $PREVIOUS). Its Authenticode signature was checked and the file is on the $RELEASE release. $RUN_URL"
+            git push origin "$branch"
+          fi
+          if [ -n "$(gh pr list --head "$branch" --state all --json number --jq '.[].number')" ] \
+            || [ -n "$(gh issue list --label webview2 --state all --search "$short in:title" --json number --jq '.[].number')" ]; then
+            echo "$branch is already proposed"
+            exit 0
+          fi
+          body="$RUNNER_TEMP/body.md"
+          {
+            echo "Microsoft replaced \`MicrosoftEdgeWebview2Setup.exe\` behind its permanent link. The new file ($SIZE bytes, SHA-256 \`$SHA256\`) is signed by Microsoft and is on the [\`$RELEASE\`]($REPO_URL/releases/tag/$RELEASE) release; \`$branch\` pins it in \`apps/gpuix/packaging/windows/webview2.ts\`."
+            echo
+            echo "Releases keep building from the old pin (\`${PREVIOUS:0:16}\`, still on \`$RELEASE\`) until this merges, so there is no hurry. Found by $RUN_URL."
+          } > "$body"
+          cp "$body" "$body.pr"
+          printf '\nA PR opened by Actions starts no workflows: close and reopen it to run CI.\n' >> "$body.pr"
+          if gh pr create --base "$DEFAULT_BRANCH" --head "$branch" --title "$title" --body-file "$body.pr"; then exit 0; fi
+          # The repository does not let Actions open PRs: ask a person to open it.
+          printf '\nOpen the PR: %s/compare/%s...%s?expand=1\n' "$REPO_URL" "$DEFAULT_BRANCH" "$branch" >> "$body"
+          gh label create webview2 --color 0e8a16 --description "Microsoft replaced the WebView2 bootstrapper: a new pin to merge" 2>/dev/null || true
+          gh issue create --label webview2 --title "$title" --body-file "$body"

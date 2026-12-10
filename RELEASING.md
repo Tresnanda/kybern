@@ -120,6 +120,16 @@ Keychain helper check. `scripts/check-release-ci.test.mjs` keeps this wiring.
 Before 0.25.1, a failed beta failed the whole release: an Ubuntu mirror outage
 in v0.25.0's WPE job held it back until a third attempt.
 
+The Windows installer's WebView2 bootstrapper comes from the `build-deps`
+prerelease, pinned by SHA-256 in `apps/gpuix/packaging/windows/webview2.ts`,
+not from Microsoft's link, whose file Microsoft replaces every few weeks (that
+forced eight follow-up releases up to 0.30.1). The weekly `webview2-watch.yml` uploads
+a replaced file there after checking Microsoft's signature and proposes the new
+pin; merging it is never urgent. `build-deps` is a prerelease, never `latest`,
+and its tag matches no release trigger, like `mobile-android` and `dev-feed`.
+Never delete its assets: a release built from an older commit fetches its own
+pin. `apps/gpuix/packaging/README.md` has the details.
+
 Every `apt-get` in CI and the release goes through `scripts/ci-apt-install.sh`.
 It retries with short timeouts and caps each attempt. If the runner's Azure
 mirror does not answer, it switches the sources to `archive.ubuntu.com` and
