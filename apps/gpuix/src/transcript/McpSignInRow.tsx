@@ -49,7 +49,7 @@ export function McpSignInRow({ threadId, request, resolution }: { threadId: Thre
 
   const border = t.variant === 'dark' ? alpha(t.borderLight, 0.55) : t.borderLight
   return (
-    <div testId={`mcp-sign-in-row:${request.id}`} role="status" style={{ position: 'relative', display: 'flex', flexDirection: 'column', marginTop: 8, marginBottom: 4, borderRadius: RADIUS, overflow: 'hidden', borderWidth: 1, borderColor: raisedRim(g, border), backgroundColor: g.on ? g.raised : undefined }}>
+    <div testId={`mcp-sign-in-row:${request.id}`} role="status" style={{ position: 'relative', display: 'flex', flexDirection: 'column', marginTop: 8, marginBottom: 12, borderRadius: RADIUS, overflow: 'hidden', borderWidth: 1, borderColor: raisedRim(g, border), backgroundColor: g.on ? g.raised : undefined }}>
       <GlassEdge radius={RADIUS} color={g.highlight} />
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingLeft: 10, paddingRight: 8, paddingTop: 9, paddingBottom: 9, backgroundColor: g.on ? g.band : over(alpha(t.codeSurface, 0.4), t.surface) }}>
         <AgentTile name={request.server} size={28} />

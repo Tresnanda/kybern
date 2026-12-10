@@ -261,7 +261,7 @@ function FoundRow({ server, full, onAdd }: { server: McpFoundServer; full: boole
 }
 
 function ShowAll({ open, hidden, onToggle }: { open: boolean; hidden: number; onToggle: () => void }) {
-  return <div style={{ display: 'flex', paddingLeft: 10, paddingTop: 6, paddingBottom: 6 }}>
+  return <div style={{ display: 'flex', paddingLeft: 50, paddingTop: 6, paddingBottom: 6 }}>
     <Button testId="mcp-found-show-all" variant="ghost" size="sm" onClick={onToggle}>{open ? 'Show less' : `Show ${hidden} more`}</Button>
   </div>
 }

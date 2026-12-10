@@ -23,7 +23,7 @@ import { useSettingsModal } from '../settings/controls.tsx'
 import { requireClient } from '../state.ts'
 import { FONT_MONO } from '../theme.ts'
 import { Label, useTheme } from '../ui.tsx'
-import { draftErrors, firstToEnter, hasErrors, needsSignIn, serverFromDraft, serverSummary, statusLabel, statusTone, variableDraft, type ServerDraft, type VariableDraft } from './model.ts'
+import { draftErrors, firstToEnter, hasErrors, needsSignIn, serverFromDraft, statusLabel, statusTone, variableDraft, type ServerDraft, type VariableDraft } from './model.ts'
 import { signInTo, usePendingSignIn } from './signIn.ts'
 
 export interface ServerDialogProps {
@@ -181,12 +181,9 @@ function StatusWell({ entry, onSignOut }: { entry: McpServerEntry; onSignOut?: (
   const status = sign ? 'Waiting for your browser…' : entry.signed_in && entry.status === 'connected' ? 'Connected and signed in' : statusLabel(entry)
   const color = sign ? t.text : tone === 'danger' ? t.red : tone === 'warning' ? t.warning : t.text
   const signOut = async () => { setBusy(true); try { await onSignOut?.(entry.name) } finally { setBusy(false) } }
-  return <div testId="mcp-server-status" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 12, borderRadius: 12, backgroundColor: c.chip.bg }}>
-    <AgentTile name={entry.name} size={36} />
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-      <Label color={color} size={14} lineHeight={20} weight={500} truncate>{status}</Label>
-      <Label color={t.textSecondary} size={12} lineHeight={17} truncate>{serverSummary(entry.server.transport)}</Label>
-    </div>
+  return <div testId="mcp-server-status" style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 52, paddingLeft: 12, paddingRight: 12, borderRadius: 12, backgroundColor: c.chip.bg }}>
+    <AgentTile name={entry.name} size={28} />
+    <Label color={color} size={14} lineHeight={20} weight={500} truncate style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{status}</Label>
     {needsSignIn(entry) && !sign && <Button testId="mcp-server-status-sign-in" size="sm" onClick={() => void signInTo(entry.name)}>Sign in</Button>}
     {entry.signed_in && onSignOut && <Button testId="mcp-server-sign-out" size="sm" busy={busy} disabled={busy} onClick={() => void signOut()}>Sign out</Button>}
   </div>
