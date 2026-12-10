@@ -9,7 +9,7 @@ import { useControls } from '../kit/controls.ts'
 import { Dialog, DialogHeader } from '../nav/overlay.tsx'
 import { useSettingsModal } from '../settings/controls.tsx'
 import { Label, useTheme } from '../ui.tsx'
-import { peerLine } from './choices.ts'
+import { peerLine, peerTransport } from './choices.ts'
 import { ServerTile } from './ServerTile.tsx'
 
 /** What the reader can do about it, in one sentence. */
@@ -32,7 +32,7 @@ export function PeerServerSheet({ peer, onClose }: { peer: McpPeerServerEntry; o
     <DialogHeader title={server.name} onClose={onClose} />
     <DialogBody footer>
       <div testId="mcp-peer-status" style={{ display: 'flex', alignItems: 'center', gap: 12, paddingTop: 10, paddingBottom: 10, paddingLeft: 10, paddingRight: 12, borderRadius: 14, backgroundColor: c.chip.bg }}>
-        <ServerTile name={server.name} transport={server.transport === 'stdio' ? { type: 'stdio', command: '' } : null} />
+        <ServerTile name={server.name} transport={peerTransport(server.transport)} />
         <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
           <Label color={warn ? t.warning : t.text} size={14} lineHeight={20} weight={500} truncate>{peerLine(peer)}</Label>
           {server.transport === 'stdio' && <Label color={t.textSecondary} size={13} lineHeight={18} truncate>{server.process === 'per_session' ? 'One per session' : 'Shared'}</Label>}

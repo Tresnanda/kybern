@@ -16,7 +16,7 @@ import { Icon } from '../icons.tsx'
 import { CATALOG, catalogEntryOf, catalogLeft, catalogName, catalogServer, matchesSearch, type CatalogEntry } from '../mcp/catalog.ts'
 import { clearFocusedServer, useFocusedServer } from '../mcp/focus.ts'
 import { draftFromFound, draftFromServer, emptyDraft, foundAction, foundAgents, foundFiles, isFull, keepStatuses, MCP_GATEWAY_FEATURE, needsSignIn, sortFound, sortServers, statusLabel, statusTone, unsupportedWhy, type ServerDraft } from '../mcp/model.ts'
-import { peerLine } from '../mcp/choices.ts'
+import { peerLine, peerTransport } from '../mcp/choices.ts'
 import { PeerServerSheet } from '../mcp/PeerServerSheet.tsx'
 import { ServerDialog } from '../mcp/ServerDialog.tsx'
 import { ServerTile } from '../mcp/ServerTile.tsx'
@@ -348,7 +348,7 @@ function ServerRow({ entry, actions }: { entry: McpServerEntry; actions: ServerA
 /** A server another machine shares: its mark, the machine and its state, and no switch (that machine owns it). */
 function PeerRow({ peer, onOpen }: { peer: McpPeerServerEntry; onOpen: () => void }) {
   const t = useTheme()
-  const transport = peer.server.transport === 'stdio' ? { type: 'stdio' as const, command: '' } : null
+  const transport = peerTransport(peer.server.transport)
   const warn = peer.online && peer.server.status === 'needs_sign_in'
   const color = warn ? t.warning : peer.online && peer.server.status === 'failed' ? t.red : t.textSecondary
   return <Cell

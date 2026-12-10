@@ -135,9 +135,9 @@ export function ThreadToolsMenu({ threadId, machineId }: { threadId: ThreadId; m
   }
   return <>
     <MenuSeparator />
-    <MenuSub id="tools" testId="header-tools" icon={S.mcp} label="Tools" width={232} maxHeight={360}>
+    <MenuSub id="tools" testId="header-tools" icon={S.mcp} label="Tools" width={248} maxHeight={360}>
       {choices.map((choice) => hasChoices(choice)
-        ? <MenuSub key={choice.name} id={`tool:${choice.name}`} testId={`header-tool-${choice.name}`} label={choice.name} hint={choice.enabled ? choiceSummary(choice, list.machine_name) : 'Off'} width={240}>
+        ? <MenuSub key={choice.name} id={`tool:${choice.name}`} testId={`header-tool-${choice.name}`} label={choice.name} hint={choice.enabled ? choiceSummary(choice, list.machine_name).split(' · ').at(-1) : 'Off'} width={240}>
             <MenuCheckboxItem id="on" testId={`header-tool-${choice.name}-on`} label="Use in this thread" checked={choice.enabled} onCheckedChange={(enabled) => change(choice, turn(choice, enabled))} />
             <MenuSeparator />
             <ChoiceItems choice={choice} here={list.machine_name} testId={`header-tool-${choice.name}`} onChange={(patch) => change(choice, patch)} />

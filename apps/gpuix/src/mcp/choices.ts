@@ -2,7 +2,7 @@
 // whether it is on, which account and which machine it uses, and "Use both". A name can be this machine's, another machine's, or
 // both; `mcp.servers.list { project_id | thread_id }` says what the level asked for gets (`scope`, and each peer's `route`), and a
 // choice is saved as `settings.mcp_gateway.projects|threads.<id>.<name>` (`McpSelection`).
-import type { McpAccount, McpPeerServerEntry, McpSelection, McpServerEntry, McpServersListResult, McpServerStatus } from '../../../../packages/kybern-client/src/types.ts'
+import type { McpAccount, McpPeerServerEntry, McpSelection, McpServerEntry, McpServersListResult, McpServerStatus, McpTransport } from '../../../../packages/kybern-client/src/types.ts'
 
 type Selections = Record<string, Record<string, McpSelection>>
 
@@ -107,3 +107,6 @@ export function peerLine(peer: Pick<McpPeerServerEntry, 'machine_name' | 'online
     default: return peer.machine_name
   }
 }
+
+/** Another machine's server as a tile draws it: only its kind is known here, which picks the fallback glyph. */
+export const peerTransport = (kind: string): McpTransport => (kind === 'stdio' ? { type: 'stdio', command: '' } : { type: 'http', url: '' })
