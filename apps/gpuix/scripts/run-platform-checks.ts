@@ -157,8 +157,8 @@ const CHECKS: Record<string, Check> = {
     }] : [],
   },
   'visual-send': {
-    description: '#476 (Linux): the real app with the embedded web view and a stand-in Claude; a prompt sent with Enter while a live visual is on screen, and its document stays placed over its slot through the new message, the running turn and the reply',
-    runs: ({ kybernd, scratch, capture }) => platform === 'linux' && capture !== 'none' ? [{
+    description: '#476 (Linux, macOS): the real app with the embedded web view and a stand-in Claude; a prompt sent with Enter while a live visual is on screen, and its document stays placed over its slot through the new message, the running turn and the reply. macOS also checks where the WKWebView is drawn (its presentation layer) and, in captures of the real window, the page against the caption GPUI draws under it',
+    runs: ({ kybernd, scratch, capture }) => (platform === 'linux' || platform === 'macos') && capture !== 'none' ? [{
       name: 'visual-send',
       args: [script('visual-send-check.ts'), 'dark'],
       env: { KYBERND: kybernd, VISUAL_SCRATCH: path.join(scratch, 'visual-send') },

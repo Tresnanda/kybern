@@ -480,7 +480,18 @@ void kybern_web_command(const char *json) {
     }
     if ([op isEqual:@"probe"]) {
       CALayer *shown = host.clip.layer.presentationLayer ?: host.clip.layer;
-      emit(@{@"id":identifier,@"type":@"probe",@"data":@{@"opacity":@(shown.opacity),@"scale":@(shown.transform.m11),@"animating":@([host.clip.layer animationForKey:@"kybern-present-opacity"] != nil || [host.clip.layer animationForKey:@"kybern-present-transform"] != nil)}}); return;
+      // Where the clip is (the view's frame) and where Core Animation draws it (its layer in the window's layer tree), in
+      // window points from the top-left: the checks compare both with the slot the document was placed over.
+      NSView *root = host.clip.window.contentView;
+      NSRect view = root ? [root convertRect:host.clip.bounds fromView:host.clip] : NSZeroRect;
+      CALayer *base = root.layer.presentationLayer ?: root.layer;
+      CGRect drawn = base ? [shown convertRect:shown.bounds toLayer:base] : CGRectZero;
+      if (root && !root.isFlipped) view.origin.y = root.bounds.size.height - view.origin.y - view.size.height;
+      if (base && !base.contentsAreFlipped) drawn.origin.y = base.bounds.size.height - drawn.origin.y - drawn.size.height;
+      emit(@{@"id":identifier,@"type":@"probe",@"data":@{@"opacity":@(shown.opacity),@"scale":@(shown.transform.m11),@"animating":@([host.clip.layer animationForKey:@"kybern-present-opacity"] != nil || [host.clip.layer animationForKey:@"kybern-present-transform"] != nil),
+        @"hidden":@(host.clip.isHiddenOrHasHiddenAncestor),@"frame":@{@"x":@(view.origin.x),@"y":@(view.origin.y),@"width":@(view.size.width),@"height":@(view.size.height)},
+        @"layer":@{@"x":@(drawn.origin.x),@"y":@(drawn.origin.y),@"width":@(drawn.size.width),@"height":@(drawn.size.height)},
+        @"superview":NSStringFromClass(host.clip.superview.class) ?: @"",@"superlayer":@(host.clip.layer.superlayer == host.clip.superview.layer)}}); return;
     }
     if ([op isEqual:@"post"]) { [host.web evaluateJavaScript:cmd[@"script"] completionHandler:nil]; return; }
     if ([op isEqual:@"snapshot"]) {

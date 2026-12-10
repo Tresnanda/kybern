@@ -68,7 +68,7 @@ let sentZoom = 1
 /** Test seam for the on-screen checks: with `KYBERN_WEBVIEW_PLACE_LOG` set, every placement and hide is appended to that
  * file as a JSON line (content pixels), so a check can compare where a document was put with its placeholder's bounds. */
 const PLACE_LOG = process.env.KYBERN_WEBVIEW_PLACE_LOG
-const logPlacement = (entry: Record<string, unknown>) => { if (PLACE_LOG) try { appendFileSync(PLACE_LOG, JSON.stringify(entry) + '\n') } catch { /* The check reads what arrived. */ } }
+const logPlacement = (entry: Record<string, unknown>) => { if (PLACE_LOG) try { appendFileSync(PLACE_LOG, JSON.stringify({ ...entry, at: Date.now() }) + '\n') } catch { /* The check reads what arrived. */ } }
 function load(file: string) {
   return dlopen(file, {
     kybern_web_init: { args: [FFIType.ptr], returns: FFIType.void },
@@ -107,10 +107,14 @@ function initialize() {
       const event = JSON.parse(String(raw)) as WebEvent
       if (event.type === 'outsidePress' && IN_OS_POINTS) { const z = getUiZoom(); if (event.x !== undefined) event.x /= z; if (event.y !== undefined) event.y /= z }
       if (event.type === 'frameResult' || event.type === 'snapshotRect') settle(event)
+      if (PLACE_LOG && event.type === 'probe' && event.data?.frame) logPlacement({ id: event.id, native: event.data })
       for (const listener of listeners) { try { listener(event) } catch (e) { console.error('[webview]', e) } }
     }
   }, { args: [], returns: FFIType.void, threadsafe: true })
   loaded.symbols.kybern_web_init(wake.ptr); bridge = loaded
+  // With the placement log on (checks only), macOS also reports where each shown document's view is and where Core Animation
+  // draws it, five times a second (`webview.m` `probe`): what JS sent is not proof that the page moved (#476).
+  if (PLACE_LOG && process.platform === 'darwin') setInterval(() => { for (const [id, args] of placements) if (args[4]) command({ op: 'probe', id }) }, 200).unref?.()
   sentZoom = zoomFactor()
   if (sentZoom !== 1) command({ op: 'zoom', id: '', zoom: sentZoom })
   for (const [layer, value] of occlusions) sendOcclusion(layer, value)
@@ -229,7 +233,7 @@ export const webHost = {
    */
   place(id: string, rect: LayoutRect, clip: LayoutRect, logical: { width: number; height: number; scale: number; left: number; top: number; radius?: number; roundedClips?: RoundedLayoutClip[] | null; slot?: string; slotRect?: LayoutRect }, visible = true, layer = 0) {
     if (!bridge) return
-    logPlacement({ id, rect, visible })
+    logPlacement({ id, rect, clip, visible })
     placed.set(id, rect)
     placements.set(id, [id, rect, clip, logical, visible, layer])
     const slot = logical.slotRect ?? rect
