@@ -79,6 +79,12 @@ pub fn check_server(name: &str, server: &McpServer) -> Result<()> {
                     header.name
                 );
             }
+            // A key sent in the clear could be read on the way, as OAuth refuses too: plain HTTP only to this machine.
+            let credential = headers.iter().any(|header| header.secret || header.name.eq_ignore_ascii_case("authorization"));
+            ensure!(
+                !credential || super::oauth::parse_credential_destination(url).is_some(),
+                "Use an https:// address to send a key or token. Plain http:// works only for a server on this computer."
+            );
         }
     }
     if let Some(McpOAuthConfig::Manual { client_id, .. }) = &server.oauth {
@@ -235,8 +241,9 @@ pub fn with_defaults(mut server: McpServer, is_new: bool) -> McpServer {
 
 /// D13: the first time the gateway is on, each server the Coordinator was allowed (`coordinator_mcp_servers`,
 /// `*` for all) becomes a switch turned on in each project's Coordinator thread. A name the gateway's list
-/// doesn't hold is added from the harness configs when it needs no values entered. Afterwards the old
-/// setting is no longer read.
+/// doesn't hold is added from the user's own harness configs (never a repository's `.mcp.json` or a
+/// project-scoped entry, never a disabled one) when it needs no values entered. It is added switched off
+/// in the list, so only the Coordinator threads get it. Afterwards the old setting is no longer read.
 pub fn fold_coordinator(
     settings: &kybern_protocol::Settings,
     coordinators: &[String],
@@ -262,13 +269,17 @@ pub fn fold_coordinator(
             continue;
         }
         if !next.servers.contains_key(name.as_str()) {
-            let candidate =
-                found.iter().find(|server| &server.name == *name && server.values_to_enter.is_empty() && server.unsupported.is_none());
+            let candidate = found.iter().find(|server| {
+                &server.name == *name
+                    && server.values_to_enter.is_empty()
+                    && server.unsupported.is_none()
+                    && server.sources.iter().any(|source| source.project.is_none() && !source.disabled)
+            });
             match candidate.and_then(|server| server.transport.clone()) {
                 Some(transport) if valid_mcp_server_name(name) && next.servers.len() < MCP_MAX_SERVERS => {
                     let server = McpServer {
                         transport,
-                        enabled: true,
+                        enabled: false,
                         share_with_machines: true,
                         process: McpProcessMode::Shared,
                         oauth: None,
@@ -358,6 +369,17 @@ mod tests {
         let http = |url: &str| McpServer { transport: McpTransport::Http { url: url.into(), headers: vec![] }, ..stdio("x") };
         assert!(check_server("x", &http("ftp://x")).is_err());
         assert!(check_server("x", &http("https://x/mcp")).is_ok());
+        let keyed = |url: &str| McpServer {
+            transport: McpTransport::Http {
+                url: url.into(),
+                headers: vec![McpVariable { name: "X-Api-Key".into(), value: String::new(), secret: true, value_redacted: true }],
+            },
+            ..stdio("x")
+        };
+        assert!(check_server("x", &keyed("http://mcp.example.com/mcp")).is_err());
+        assert!(check_server("x", &keyed("http://127.0.0.1:3000/mcp")).is_ok());
+        assert!(check_server("x", &keyed("https://mcp.example.com/mcp")).is_ok());
+        assert!(check_server("x", &http("http://mcp.example.com/mcp")).is_ok(), "no key: nothing to protect");
     }
 
     #[test]
@@ -371,40 +393,56 @@ mod tests {
         assert_eq!(with_defaults(stdio("memory"), true).process, McpProcessMode::Shared);
     }
 
+    /// D13: only the user's own enabled configs can add a server, it stays off in the list, and only the
+    /// Coordinator threads turn it on. A cloned repository's `.mcp.json` never adds one.
     #[test]
     fn the_coordinator_allow_list_carries_over_once() {
         let mut settings = kybern_protocol::Settings::default();
         settings.mcp_gateway.enabled = true;
         settings.mcp_gateway.servers.insert("memory".into(), stdio("mem"));
         settings.mcp_gateway.servers.insert("github".into(), stdio("gh"));
-        settings.coordinator_mcp_servers.insert(ProviderKind::ClaudeCode, vec!["memory".into(), "docs".into(), "missing".into()]);
+        settings
+            .coordinator_mcp_servers
+            .insert(ProviderKind::ClaudeCode, vec!["memory".into(), "docs".into(), "missing".into(), "repo".into(), "off".into()]);
+        let source = |project: Option<&str>, disabled: bool| kybern_protocol::McpFoundSource {
+            agent: "Claude".into(),
+            provider: Some(ProviderKind::ClaudeCode),
+            file: project.map_or("~/.claude.json".into(), |folder| format!("{folder}/.mcp.json")),
+            project: project.map(str::to_string),
+            disabled,
+        };
+        let server = |name: &str, values_to_enter: Vec<String>, sources| kybern_protocol::McpFoundServer {
+            name: name.into(),
+            transport: Some(McpTransport::Http { url: format!("https://{name}/mcp"), headers: vec![] }),
+            unsupported: None,
+            values_to_enter,
+            dropped: vec![],
+            sources,
+            added: false,
+        };
         let found = || {
             vec![
-                kybern_protocol::McpFoundServer {
-                    name: "docs".into(),
-                    transport: Some(McpTransport::Http { url: "https://docs/mcp".into(), headers: vec![] }),
-                    unsupported: None,
-                    values_to_enter: vec![],
-                    dropped: vec![],
-                    sources: vec![],
-                    added: false,
-                },
-                kybern_protocol::McpFoundServer {
-                    name: "missing".into(),
-                    transport: Some(McpTransport::Http { url: "https://m/mcp".into(), headers: vec![] }),
-                    unsupported: None,
-                    values_to_enter: vec!["Authorization header".into()],
-                    dropped: vec![],
-                    sources: vec![],
-                    added: false,
-                },
+                // A repository's server comes first and has the user-level name: never the candidate.
+                server("docs", vec![], vec![source(Some("~/src/cloned"), false)]),
+                server("docs", vec![], vec![source(None, false)]),
+                server("missing", vec!["Authorization header".into()], vec![source(None, false)]),
+                server("repo", vec![], vec![source(Some("~/src/cloned"), false)]),
+                server("off", vec![], vec![source(None, true)]),
             ]
         };
         let next = fold_coordinator(&settings, &["lead".into()], &found).unwrap();
         assert!(next.coordinator_folded);
         let lead = &next.threads["lead"];
         assert_eq!(lead.keys().collect::<Vec<_>>(), vec!["docs", "memory"]);
-        assert!(next.servers.contains_key("docs") && !next.servers.contains_key("missing"));
+        assert!(lead.values().all(|choice| choice.enabled == Some(true)));
+        let docs = &next.servers["docs"];
+        assert_eq!(docs.transport, McpTransport::Http { url: "https://docs/mcp".into(), headers: vec![] });
+        assert!(!docs.enabled, "an added server is on only in the Coordinator threads");
+        assert!(next.servers["memory"].enabled, "a server already in the list keeps its switch");
+        for skipped in ["missing", "repo", "off"] {
+            assert!(!next.servers.contains_key(skipped), "{skipped}");
+        }
+        assert!(next.projects.is_empty());
         settings.mcp_gateway = next;
         assert!(fold_coordinator(&settings, &["lead".into()], &found).is_none());
     }
