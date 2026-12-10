@@ -75,7 +75,7 @@ async fn handle(
     // The transport allows no browser Origin; refuse it before credentials, as the MCP spec requires. Agents
     // run on this machine: the Tailscale listener serves the same routes, and never these.
     let peer = extensions.get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|info| info.0);
-    if headers.contains_key(header::ORIGIN) || peer.is_some_and(|peer| !peer.ip().is_loopback()) {
+    if headers.contains_key(header::ORIGIN) || !peer.is_some_and(|peer| peer.ip().is_loopback()) {
         return empty(StatusCode::FORBIDDEN);
     }
     if !matches!(method, Method::POST | Method::GET | Method::DELETE) {
@@ -112,6 +112,8 @@ async fn handle(
     let started = std::time::Instant::now();
     let incoming = Incoming { method, headers, body };
     let ended = runtime.route_ended(&binding, &route.server);
+    // Dropped with the response body: an answered request, or a stream the agent hung up on, ends its watch.
+    let answered = ended.clone().drop_guard();
     let authorized = {
         let (state, token, binding, route) = (state.clone(), token.clone(), binding.clone(), route.clone());
         move || {
@@ -126,7 +128,12 @@ async fn handle(
         McpTransport::Stdio { .. } => stdio_relay(&runtime, &binding, &route, incoming, ended).await,
     };
     tracing::debug!(target: "kybern::mcp", server = %route.server, status = response.status().as_u16(), ms = started.elapsed().as_millis() as u64, "gateway request");
-    response
+    let (parts, body) = response.into_parts();
+    let body = body.map_frame(move |frame| {
+        let _answered = &answered;
+        frame
+    });
+    Response::from_parts(parts, Body::new(body))
 }
 
 fn invalid_credential() -> Response {
@@ -320,6 +327,12 @@ fn rpc_error(id: &Value, code: i64, message: &str) -> Response {
     no_store(Json(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })).into_response())
 }
 
+/// A stdio server that failed or stopped, as the agent hears it: one fixed sentence. Its stderr stays in
+/// the daemon, behind Show details on the server's card, and never reaches the transcript.
+fn server_failed(id: &Value, error: &super::pool::StdioError) -> Response {
+    rpc_error(id, -32000, &error.agent_message())
+}
+
 /// The process spec of a resolved stdio server for `binding`'s session.
 pub fn stdio_spec(binding: &Binding, route: &ResolvedServer) -> Option<StdioSpec> {
     let McpTransport::Stdio { command, args, cwd, env } = &route.transport else { return None };
@@ -376,7 +389,7 @@ async fn stdio_relay(
     };
     let process = match runtime.pool.get_or_start(&key, &spec).await {
         Ok(process) => process,
-        Err(error) => return rpc_error(&id, -32000, &error.detail),
+        Err(error) => return server_failed(&id, &error),
     };
     let answer = if method == "initialize" {
         // `initialize` ran once against the server; each session gets its capabilities back.
@@ -384,11 +397,33 @@ async fn stdio_relay(
     } else {
         match process.request(&method, params, &ended).await {
             Ok(answer) => answer,
-            Err(error) => return rpc_error(&id, -32000, &error.detail),
+            Err(error) => return server_failed(&id, &error),
         }
     };
     match answer {
         Some(answer) => no_store(Json(rpc_reply(&id, answer)).into_response()),
         None => empty(StatusCode::NOT_FOUND),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A server's stderr can hold anything, a token included: the agent's answer never carries it.
+    #[tokio::test]
+    async fn a_failed_server_answers_the_agent_without_its_stderr() {
+        let error = super::super::pool::StdioError {
+            server: "memory".into(),
+            stopped: false,
+            detail: "memory refused to start: token=ghp_SECRET".into(),
+        };
+        let response = server_failed(&json!(7), &error);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        assert!(!text.contains("ghp_SECRET"), "{text}");
+        let value: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["error"]["message"], "memory failed to start. Open Settings → Tools in Kybern for details.");
+        assert_eq!(value["id"], 7);
     }
 }

@@ -450,6 +450,8 @@ async fn serve() -> Result<()> {
     let _ = update_worker.await;
     let _ = self_update_worker.await;
     let _ = app_update_worker.await;
+    // Before the sessions close: nothing restarts a server from here on, and every one is stopped and waited for.
+    state.native_tools.mcp().pool.shutdown().await;
     state.orchestrator.shutdown().await;
     state.terminals.shutdown().await;
     release_endpoint_files(&paths, addr);

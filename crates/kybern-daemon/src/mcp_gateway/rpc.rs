@@ -296,17 +296,35 @@ pub async fn check(state: &AppState, name: &str) -> Result<McpServerEntry, RpcEr
 /// Every settings change ends open relays (they are checked again on their next request), and the first
 /// time the gateway is on, the Coordinator's old allow-list carries over (D13).
 pub fn watch_settings(state: AppState) {
-    let mut changes = state.settings.subscribe();
+    let changes = state.settings.subscribe();
     tokio::spawn(async move {
         fold(&state);
         settle_cards_signed_in(&state);
-        while let Ok(settings) = changes.recv().await {
+        follow_settings(changes, || {
             state.native_tools.mcp().policy_changed();
+            let settings = state.settings.get();
             if settings.mcp_gateway.enabled && !settings.mcp_gateway.coordinator_folded {
                 fold(&state);
             }
-        }
+        })
+        .await;
     });
+}
+
+/// Calls `changed` for each settings change until the store closes. Changes missed while the channel
+/// lagged count as one: the handler reads the current settings, so nothing is lost by skipping them.
+async fn follow_settings<T: Clone>(mut changes: tokio::sync::broadcast::Receiver<T>, mut changed: impl FnMut()) {
+    use tokio::sync::broadcast::error::RecvError;
+    loop {
+        match changes.recv().await {
+            Ok(_) => changed(),
+            Err(RecvError::Lagged(missed)) => {
+                tracing::debug!(target: "kybern::mcp", missed, "settings changes lagged; checking the current settings");
+                changed();
+            }
+            Err(RecvError::Closed) => break,
+        }
+    }
 }
 
 /// Cards left open by the last run: those whose server has been signed in to since settle at once.
@@ -339,5 +357,30 @@ fn fold(state: &AppState) {
     });
     if let Err(error) = result {
         tracing::warn!(target: "kybern::mcp", %error, "could not carry the Coordinator's MCP servers over to the gateway");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A burst past the channel's capacity must not stop the watcher: open relays would otherwise keep
+    /// running after later settings changes turned their server off.
+    #[tokio::test]
+    async fn the_settings_watcher_survives_a_lag() {
+        let (sender, receiver) = tokio::sync::broadcast::channel::<u32>(2);
+        for change in 0..5 {
+            sender.send(change).unwrap();
+        }
+        let (seen, seen_out) = tokio::sync::mpsc::unbounded_channel();
+        let watcher = tokio::spawn(super::follow_settings(receiver, move || seen.send(()).unwrap()));
+        let mut seen_out = seen_out;
+        // The lag, then the two changes still buffered.
+        for _ in 0..3 {
+            seen_out.recv().await.unwrap();
+        }
+        sender.send(5).unwrap();
+        seen_out.recv().await.unwrap();
+        drop(sender);
+        watcher.await.unwrap();
+        assert!(seen_out.recv().await.is_none(), "the watcher ends only when the store closes");
     }
 }

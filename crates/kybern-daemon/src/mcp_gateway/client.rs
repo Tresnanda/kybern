@@ -90,6 +90,12 @@ fn session_key(route: &Route) -> String {
     format!("{}\0{}", route.url, crate::auth::hash(&route.authorization))
 }
 
+/// The session token ended: forget the MCP sessions it opened.
+pub fn forget(authorization: &str) {
+    let suffix = format!("\0{}", crate::auth::hash(authorization));
+    sessions().lock().unwrap().retain(|key, _| !key.ends_with(&suffix));
+}
+
 /// Open an MCP session with the route (or reuse one) and send `method`.
 async fn request(route: &Route, method: &str, params: Value) -> Result<Value, String> {
     let key = session_key(route);
@@ -193,6 +199,22 @@ pub async fn call_tool(route: &Route, tool: &str, arguments: Value) -> Result<Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ended_token_forgets_its_sessions() {
+        let route = |authorization: &str| Route {
+            name: "x".into(),
+            url: "http://127.0.0.1:9/mcp/up/x".into(),
+            authorization: authorization.into(),
+        };
+        let (ended, live) = (route("ended-token-for-forget"), route("live-token-for-forget"));
+        sessions().lock().unwrap().insert(session_key(&ended), "a".into());
+        sessions().lock().unwrap().insert(session_key(&live), "b".into());
+        forget(&ended.authorization);
+        let held = sessions().lock().unwrap().clone();
+        assert!(!held.contains_key(&session_key(&ended)) && held.contains_key(&session_key(&live)));
+        forget(&live.authorization);
+    }
 
     #[test]
     fn flattened_names_fit_what_harnesses_take() {

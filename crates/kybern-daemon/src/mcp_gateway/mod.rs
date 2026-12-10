@@ -106,6 +106,7 @@ impl McpRuntime {
             let keep = existing.thread_id != binding.thread_id;
             if !keep {
                 existing.revoked.cancel();
+                client::forget(&existing.token);
             }
             keep
         });
@@ -122,6 +123,7 @@ impl McpRuntime {
         let removed = self.bindings.lock().unwrap().remove(&session);
         if let Some(binding) = removed {
             binding.revoked.cancel();
+            client::forget(&binding.token);
         }
         self.pool.release_session(session).await;
     }
@@ -142,6 +144,8 @@ impl McpRuntime {
     }
 
     /// Ends when the route stops being authorized: the session ended, settings changed, or the server did.
+    /// The caller cancels it when its request is answered (the relay ties it to the response body), which
+    /// also ends the task watching the other tokens.
     pub fn route_ended(&self, binding: &Binding, server: &str) -> CancellationToken {
         let policy = self.policy.lock().unwrap().clone();
         let server = self.servers.lock().unwrap().entry(server.to_string()).or_default().clone();
