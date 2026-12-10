@@ -13,7 +13,7 @@ import { SearchField } from '../kit/SearchField.tsx'
 import { Switch } from '../kit/Switch.tsx'
 import { useControls } from '../kit/controls.ts'
 import { Icon } from '../icons.tsx'
-import { CATALOG, catalogEntryOf, catalogLeft, catalogName, catalogServer, matchesSearch, type CatalogEntry } from '../mcp/catalog.ts'
+import { CATALOG, catalogEntryOf, catalogLeft, catalogName, catalogServer, matchesSearch, shownName, type CatalogEntry } from '../mcp/catalog.ts'
 import { clearFocusedServer, useFocusedServer } from '../mcp/focus.ts'
 import { draftFromFound, draftFromServer, emptyDraft, foundAction, foundAgents, foundFiles, isFull, keepStatuses, MCP_GATEWAY_FEATURE, needsSignIn, sortFound, sortServers, statusLabel, statusTone, unsupportedWhy, type ServerDraft } from '../mcp/model.ts'
 import { peerLine, peerTransport } from '../mcp/choices.ts'
@@ -96,12 +96,6 @@ interface Editing { draft: ServerDraft; dropped?: readonly string[]; name?: stri
 const TWO_COLUMNS = 600
 /** `PageBlock`'s side padding, which the measured block includes. */
 const BLOCK_PADDING = 80
-
-/** The name a row shows: a catalog service keeps its proper name while its list name is the catalog's. */
-function shownName(entry: Pick<McpServerEntry, 'name' | 'server'>): string {
-  const service = catalogEntryOf(entry)
-  return service && entry.name === service.id ? service.name : entry.name
-}
 
 function Gateway() {
   const t = useTheme()

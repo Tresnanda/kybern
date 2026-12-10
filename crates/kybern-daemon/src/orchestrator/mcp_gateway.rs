@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use anyhow::Result;
 use kybern_drivers::McpGatewaySession;
-use kybern_protocol::{EventPayload, McpSignInRequest, McpSignInResolution, NoticeLevel, ProviderKind, Thread, ThreadId};
+use kybern_protocol::{EventPayload, McpSignInRequest, McpSignInResolution, McpTransport, NoticeLevel, ProviderKind, Thread, ThreadId};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -137,7 +137,11 @@ impl Orchestrator {
         if runtime.card_open(thread_id, server).is_some() {
             return;
         }
-        let request = McpSignInRequest { id: Uuid::new_v4(), server: server.to_string(), machine_id: None, machine_name: None };
+        let url = match self.inner.settings.get().mcp_gateway.servers.get(server).map(|entry| &entry.transport) {
+            Some(McpTransport::Http { url, .. }) => Some(url.clone()),
+            _ => None,
+        };
+        let request = McpSignInRequest { id: Uuid::new_v4(), server: server.to_string(), machine_id: None, machine_name: None, url };
         runtime.remember_card(thread_id, server, request.id);
         // Kept in the store too, so a sign-in after a restart still settles the card.
         if let Err(error) = self.inner.store.meta_set(&card_key(thread_id, request.id), server) {

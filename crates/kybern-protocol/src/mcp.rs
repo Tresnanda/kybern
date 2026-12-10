@@ -507,6 +507,9 @@ pub struct McpSignInRequest {
     pub machine_id: Option<crate::MachineId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine_name: Option<String>,
+    /// The server's address when the card was shown, so the card can draw its catalog tile and name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 /// How a Sign in card ended.

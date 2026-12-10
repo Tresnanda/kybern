@@ -1025,6 +1025,13 @@ expression: schema_for!(TranscriptEntry)
             "string",
             "null"
           ]
+        },
+        "url": {
+          "description": "The server's address when the card was shown, so the card can draw its catalog tile and name.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

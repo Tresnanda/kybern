@@ -69,6 +69,12 @@ export function catalogEntryOf(server: Pick<McpServerEntry, 'name' | 'server'>):
   return null
 }
 
+/** The name a server goes by: a catalog service keeps its proper name while its list name is the catalog's. */
+export function shownName(entry: Pick<McpServerEntry, 'name' | 'server'>): string {
+  const service = catalogEntryOf(entry)
+  return service && entry.name === service.id ? service.name : entry.name
+}
+
 /** The catalog without the services already in the list (by address, or by the name they would get). */
 export function catalogLeft(servers: readonly Pick<McpServerEntry, 'name' | 'server'>[]): CatalogEntry[] {
   return CATALOG.filter((entry) => !servers.some((server) => server.name === entry.id || catalogEntryOf(server)?.id === entry.id))

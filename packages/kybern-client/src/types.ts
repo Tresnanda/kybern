@@ -3349,7 +3349,7 @@ export interface McpFoundServer {
   sources: McpFoundSource[];
   added: boolean;
 }
-export interface McpSignInRequest { id: Uuid; server: string; machine_id?: MachineId | null; machine_name?: string | null }
+export interface McpSignInRequest { id: Uuid; server: string; machine_id?: MachineId | null; machine_name?: string | null; url?: string | null }
 export type McpSignInResolution = "signed_in" | "dismissed";
 
 /** How long a top-level thread goes without a turn before it moves to its project's Older group. */
