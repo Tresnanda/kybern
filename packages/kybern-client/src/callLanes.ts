@@ -124,6 +124,11 @@ export interface CallBudget {
 
 export const DEFAULT_CALL_BUDGET: CallBudget = { standard: 12, slow: 6 };
 
+/** Calls that can start a turn (a steer falls back to one), which first waits for its agent to finish updating: the
+ *  daemon gives up after 10 minutes (`HARNESS_UPDATE_WAIT`), so these wait a minute longer for its answer. */
+export const HARNESS_WAIT_METHODS: ReadonlySet<string> = new Set(["threads.send", "threads.steer", "threads.create", "tasks.items.send"]);
+export const HARNESS_WAIT_TIMEOUT_MS = 11 * 60_000;
+
 /** How long a refused call keeps trying, and how many times, however long its own deadline is. */
 export const BUSY_RETRY_WINDOW_MS = 5_000;
 export const BUSY_RETRY_ATTEMPTS = 6;

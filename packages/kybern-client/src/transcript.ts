@@ -172,6 +172,8 @@ export interface ThreadState {
   providerCommands?: import("./types.ts").ProviderCommand[]
   providerUsage?: ProviderUsage
   subagentMessages?: import("./types.ts").SubagentMessage[]
+  /** Sends waiting for their harness to finish updating, by message id: the harness each one waits for. */
+  harnessWaits?: Readonly<Record<string, import("./types.ts").ProviderKind>>
   lastSeq: number
   loaded: boolean
   nextBeforeSeq?: number | null
@@ -193,6 +195,7 @@ export function seedFromGet(res: ThreadsGetResult, prev?: ThreadState): ThreadSt
   return {
     notes: res.notes,
     subagentMessages: prev?.subagentMessages,
+    ...(prev?.harnessWaits ? { harnessWaits: prev.harnessWaits } : {}),
     providerCommands: res.provider_commands ?? [],
     providerUsage: res.provider_usage ?? {},
     thread: res.thread,
@@ -382,8 +385,20 @@ export function applyEvent(state: ThreadState, ev: ThreadEvent): ThreadState {
   let checkpoints = state.checkpoints
   let thread = state.thread
   let notes = state.notes
+  let harnessWaits = state.harnessWaits
+  const waitEnded = (messageId: string) => {
+    if (!harnessWaits || !(messageId in harnessWaits)) return
+    const { [messageId]: _ended, ...rest } = harnessWaits
+    harnessWaits = Object.keys(rest).length ? rest : undefined
+  }
 
   switch (ev.kind) {
+    case "send_waiting_for_harness":
+      harnessWaits = { ...harnessWaits, [ev.message_id]: ev.harness }
+      break
+    case "send_wait_ended":
+      waitEnded(ev.message_id)
+      break
     case "thread_notes_updated":
       if (!notes || ev.notes.revision >= notes.revision) notes = ev.notes
       break
@@ -409,6 +424,7 @@ export function applyEvent(state: ThreadState, ev: ThreadEvent): ThreadState {
       break
     case "turn_started":
       blocks = [...blocks, { kind: "user", id: ev.message_id, turnId, at, seq: ev.seq, message: ev.message }]
+      waitEnded(ev.message_id)
       break
     case "image_received":
       if (ev.turn_id && ev.origin.kind === "root" && !blocks.some((block) => block.kind === "image" && block.id === ev.id && block.turnId === ev.turn_id)) blocks = [...blocks, { kind: "image", id: ev.id, turnId: ev.turn_id, at, seq: ev.seq, source: ev.media ? mediaSource(ev.media) : ev.source }]
@@ -769,7 +785,7 @@ export function applyEvent(state: ThreadState, ev: ThreadEvent): ThreadState {
     default:
       break
   }
-  return { subagentMessages: state.subagentMessages, notes, pendingQuestions, providerCommands: state.providerCommands, providerUsage: state.providerUsage, thread, blocks, pendingApprovals: pending, checkpoints, lastSeq: ev.seq, loaded: state.loaded, nextBeforeSeq: state.nextBeforeSeq, loadingEarlier: state.loadingEarlier }
+  return { subagentMessages: state.subagentMessages, ...(harnessWaits ? { harnessWaits } : {}), notes, pendingQuestions, providerCommands: state.providerCommands, providerUsage: state.providerUsage, thread, blocks, pendingApprovals: pending, checkpoints, lastSeq: ev.seq, loaded: state.loaded, nextBeforeSeq: state.nextBeforeSeq, loadingEarlier: state.loadingEarlier }
 }
 
 /** A model or effort change between turns: what it was and what it is now (absent: the harness default). */

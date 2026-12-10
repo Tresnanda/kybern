@@ -385,7 +385,7 @@ pub async fn tick(state: AppState) {
                 continue;
             }
         };
-        let guard = match state.orchestrator.idle_harness_for_update(kind).await {
+        let mut guard = match state.orchestrator.idle_harness_for_update(kind).await {
             Ok(Some(guard)) => guard,
             Ok(None) => {
                 record.status = Status::Waiting;
@@ -445,6 +445,9 @@ pub async fn tick(state: AppState) {
             }
         }
         record.update_available = compare(&record);
+        if record.status == Status::Failed {
+            guard.mark_failed();
+        }
         state.harness_updates.save(&state.store, record);
         state.harness_updates.requested.lock().unwrap().remove(&kind);
         drop(guard);

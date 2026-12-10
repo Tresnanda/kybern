@@ -3,8 +3,8 @@
 // The daemon's `turn_started`/`message_steered` block carries that id, so the transcript swaps the pending block for the
 // real one by id, under the same row (clients key the turn by the user id): no duplicate, jump or replayed entrance. A
 // rejected send stays as a failed bubble with Retry and Edit. The model is plain data; each client owns one store.
-import type { Block } from "./transcript.ts";
-import type { MachineId, OutboxItem, ThreadId, TurnId, UserMessage } from "./types.ts";
+import type { Block, ThreadState } from "./transcript.ts";
+import { providerDisplayName, type MachineId, type OutboxItem, type ThreadId, type TurnId, type UserMessage } from "./types.ts";
 
 export interface PendingSend {
   id: string;
@@ -131,6 +131,13 @@ function pendingBlock(send: PendingSend, turnId: TurnId): Block {
 
 /** What the person reads on a send waiting for a machine: "Waiting for satyamas". */
 export const waitingLabel = (machineName: string): string => `Waiting for ${machineName}`;
+
+/** What the person reads on a send waiting for its agent's update (`ThreadState.harnessWaits`), or `null` when it
+ *  doesn't wait: "Waiting for Claude Code to finish updating…". */
+export function harnessWaitLabel(waits: ThreadState["harnessWaits"], messageId: string): string | null {
+  const harness = waits?.[messageId];
+  return harness ? `Waiting for ${providerDisplayName(harness)} to finish updating…` : null;
+}
 
 /** Where a queued send stands, from its outbox item. */
 export type QueuedPhase =

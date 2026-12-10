@@ -29,6 +29,8 @@ import {
   BUSY_RETRY_ATTEMPTS,
   BUSY_RETRY_WINDOW_MS,
   CallScheduler,
+  HARNESS_WAIT_METHODS,
+  HARNESS_WAIT_TIMEOUT_MS,
   busyDelay,
   laneFor,
   type CallBudget,
@@ -334,7 +336,9 @@ export class KybernClient {
   callRaw(
     method: string,
     params: unknown,
-    timeoutMs = this.options.requestTimeoutMs ?? 120_000,
+    timeoutMs = HARNESS_WAIT_METHODS.has(method)
+      ? Math.max(HARNESS_WAIT_TIMEOUT_MS, this.options.requestTimeoutMs ?? 0)
+      : (this.options.requestTimeoutMs ?? 120_000),
   ): Promise<unknown> {
     if (!this.canSend(method)) return Promise.reject(this.notConnected());
     const lane = laneFor(method, params);
