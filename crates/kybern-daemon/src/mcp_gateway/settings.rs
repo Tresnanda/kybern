@@ -161,8 +161,8 @@ pub fn externalize(name: &str, server: &mut McpServer, previous_name: &str, prev
                 let header_name = header.name.clone();
                 keep_or_store(
                     header,
-                    SecretKey::Header { server: name, name: &header_name },
-                    before.map(|_| SecretKey::Header { server: previous_name, name: &header_name }),
+                    SecretKey::Header { server: name, name: &header_name, account: None },
+                    before.map(|_| SecretKey::Header { server: previous_name, name: &header_name, account: None }),
                     before,
                     &mut changes,
                 )?;
@@ -183,6 +183,23 @@ pub fn externalize(name: &str, server: &mut McpServer, previous_name: &str, prev
                     .ok_or_else(|| anyhow::anyhow!("Enter the OAuth client secret again."))?;
                 changes.put.push((key, value));
                 changes.delete.push(old);
+            }
+        }
+    }
+    // A rename moves each account's own values to the new name.
+    if let (Some(previous), McpTransport::Http { headers, .. }) = (previous, &server.transport)
+        && previous_name != name
+    {
+        for account in previous.accounts.iter().filter(|account| account.values) {
+            for header in headers.iter().filter(|header| header.value_redacted) {
+                let account = Some(account.id.as_str());
+                let old = SecretKey::Header { server: previous_name, name: &header.name, account };
+                let new = SecretKey::Header { server: name, name: &header.name, account };
+                if old.store_name() != new.store_name()
+                    && let Some(value) = super::secret_lookup(&old)
+                {
+                    changes.put.push((new.store_name(), value));
+                }
             }
         }
     }
@@ -207,12 +224,19 @@ pub fn secret_names(name: &str, server: &McpServer) -> Vec<String> {
                 .filter(|variable| variable.value_redacted)
                 .map(|variable| SecretKey::Env { server: name, name: &variable.name }.store_name()),
         ),
-        McpTransport::Http { headers, .. } => names.extend(
-            headers
-                .iter()
-                .filter(|header| header.value_redacted)
-                .map(|header| SecretKey::Header { server: name, name: &header.name }.store_name()),
-        ),
+        McpTransport::Http { headers, .. } => {
+            // The server's own values (its first account's), then each other account's.
+            let own = server.accounts.iter().filter(|account| account.values && account.id != kybern_protocol::MCP_FIRST_ACCOUNT);
+            let accounts = std::iter::once(None).chain(own.map(|account| Some(account.id.as_str())));
+            for account in accounts {
+                names.extend(
+                    headers
+                        .iter()
+                        .filter(|header| header.value_redacted)
+                        .map(|header| SecretKey::Header { server: name, name: &header.name, account }.store_name()),
+                );
+            }
+        }
     }
     if let Some(McpOAuthConfig::Manual { client_secret: Some(secret), .. }) = &server.oauth
         && secret.value_redacted
@@ -339,7 +363,7 @@ mod tests {
         assert_eq!(headers[1].value, "core");
         assert_eq!(
             changes.put,
-            vec![(SecretKey::Header { server: "linear", name: "Authorization" }.store_name(), "Bearer abc".to_string())]
+            vec![(SecretKey::Header { server: "linear", name: "Authorization", account: None }.store_name(), "Bearer abc".to_string())]
         );
         // Saved again as it came back: nothing changes in the store.
         let previous = server.clone();
@@ -357,7 +381,7 @@ mod tests {
             headers.remove(0);
         }
         let changes = externalize("linear", &mut fewer, "linear", Some(&previous)).unwrap();
-        assert_eq!(changes.delete, vec![SecretKey::Header { server: "linear", name: "Authorization" }.store_name()]);
+        assert_eq!(changes.delete, vec![SecretKey::Header { server: "linear", name: "Authorization", account: None }.store_name()]);
     }
 
     #[test]

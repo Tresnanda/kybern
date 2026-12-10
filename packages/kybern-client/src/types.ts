@@ -3259,11 +3259,14 @@ export type McpOAuthConfig =
   | { mode: "automatic" }
   | { mode: "manual"; client_id: string; client_secret?: McpSecretValue | null; issuer?: string | null; token_endpoint?: string | null };
 export type McpProcessMode = "shared" | "per_session";
-export interface McpAccount { id: string; label: string; identity?: string | null }
+/** One account of a server (D10): an OAuth sign-in, or a set of its secret header values (`values`). The first account
+ *  (`a1`) holds what a server without accounts held. */
+export interface McpAccount { id: string; label: string; identity?: string | null; values?: boolean }
+export const MCP_FIRST_ACCOUNT = "a1";
 export interface McpSelection { enabled?: boolean | null; account?: string | null; host?: string | null; use_both?: boolean }
 export type McpServerStatus = "connected" | "needs_sign_in" | "failed" | "not_running" | "off" | "unknown";
 /** A project's or thread's view of one server. `inherited`: what the level above says. */
-export interface McpServerScope { enabled: boolean; inherited: boolean; selection?: McpSelection | null }
+export interface McpServerScope { enabled: boolean; inherited: boolean; selection?: McpSelection | null; /** The account sessions here use. */ account?: string | null }
 export interface McpServerEntry {
   name: string;
   /** Secret values redacted. */
@@ -3272,6 +3275,8 @@ export interface McpServerEntry {
   signed_in?: boolean;
   /** It offers an OAuth sign-in; optional unless `status` is `needs_sign_in`. */
   can_sign_in?: boolean;
+  /** Accounts whose sign-in Kybern no longer holds. */
+  signed_out_accounts?: string[];
   problem?: Problem | null;
   scope?: McpServerScope | null;
 }
@@ -3323,12 +3328,15 @@ export interface McpProposalInput {
   /** A catalog service that signs in with OAuth: Kybern will ask for a sign-in once it is added. */
   sign_in?: boolean;
 }
-export interface McpSignInParams { name: string; callback?: string | null }
+/** `account`: sign that account in again (absent: the default). `add_account`: sign in as another account. */
+export interface McpSignInParams { name: string; callback?: string | null; account?: string | null; add_account?: boolean }
+export interface McpAccountAddParams { name: string; label: string; values: McpVariable[] }
+export interface McpAccountUpdateParams { name: string; account: string; label?: string | null; make_default?: boolean }
 /** `mcp.icon`: a listed HTTP server's own icon (a PNG data URL of at most 64 px), or none. `ink` says which backgrounds it is hard to see on. */
 export interface McpIconParams { name: string; theme?: "light" | "dark" | null }
 export interface McpIconResult { icon?: string | null; luminance?: number | null; ink?: "dark" | "light" | "mixed" | "color" | null }
 /** `listening`: the daemon also waits on its own loopback port, so a browser on its machine needs no paste. */
-export interface McpSignInResult { authorization_url?: string | null; login_id?: string | null; listening: boolean; signed_in: boolean }
+export interface McpSignInResult { authorization_url?: string | null; login_id?: string | null; listening: boolean; signed_in: boolean; account?: string | null }
 export interface McpFoundSource { agent: string; provider?: ProviderKind | null; file: string; project?: string | null; disabled?: boolean }
 /** A server a harness config names. Values written straight into that config come back empty and secret. */
 export interface McpFoundServer {
@@ -4569,6 +4577,8 @@ export const NETWORK_FEATURES = {
   schedulesAgent: "schedules.agent.v1",
   /** MCP servers on other machines: `mcp.servers.list` `peers`, and routes to servers other machines share. */
   mcpGatewayPeers: "mcp.gateway.peers.v1",
+  /** Several accounts per MCP server: `mcp.accounts.*`, `mcp.signin` `add_account`, `McpSelection.account`. */
+  mcpGatewayAccounts: "mcp.gateway.accounts.v1",
 } as const;
 
 /** Scopes only a daemon-to-daemon grant carries, never a device token. */
@@ -5767,6 +5777,9 @@ export interface Methods {
   /** On the computer with the browser: catch the redirect of a sign-in from `mcp.signin` on `machine_id`. */
   "mcp.signin.handoff": [{ machine_id: MachineId; login_id: string }, LoginHandoffResult];
   "mcp.signin.dismiss": [{ thread_id: ThreadId; request_id: Uuid }, Empty];
+  "mcp.accounts.add": [McpAccountAddParams, McpServersListResult];
+  "mcp.accounts.update": [McpAccountUpdateParams, McpServersListResult];
+  "mcp.accounts.remove": [{ name: string; account: string }, McpServersListResult];
   "mcp.signout": [{ name: string }, McpServersListResult];
   "mcp.check": [{ name: string }, McpServerEntry];
   "mcp.icon": [McpIconParams, McpIconResult];

@@ -4,7 +4,8 @@
 //! - settings and resolution: [`resolve`] (pure: which servers a session gets, and `still_allows`),
 //!   [`vars`] (`${NAME}` references), [`settings`] (validation, secrets, the Coordinator carry-over);
 //! - import: [`found`] (the harness configs, read only);
-//! - sign-ins: [`oauth`] (T3's `McpClientOAuth`) and [`signin`] (loopback listener, handoff, cards);
+//! - sign-ins: [`oauth`] (T3's `McpClientOAuth`) and [`signin`] (loopback listener, handoff, cards), and
+//!   [`accounts`] (several accounts per server, D10);
 //! - the pool: [`pool`] (stdio processes, shared by a project's sessions or one per session) and [`mux`]
 //!   (many sessions over one process: ids, notifications, requests from the server, subscriptions);
 //! - relay forwarding: [`relay`] (`/mcp/up/<name>`) and [`client`] (the daemon's own MCP client of a route,
@@ -14,6 +15,7 @@
 //! - [`rpc`]: `mcp.*` methods; [`icons`]: `mcp.icon` (a server's own icon for Settings → Tools);
 //! - across machines: [`peers`] (other machines' shared lists, forwarding a route to its host, and serving
 //!   other machines' sessions here).
+pub mod accounts;
 pub mod catalog;
 pub mod client;
 pub mod found;
@@ -254,9 +256,12 @@ pub fn secret_lookup(key: &SecretKey) -> Option<String> {
 /// The OAuth view of a resolved HTTP server.
 pub fn oauth_server(route: &ResolvedServer) -> Option<oauth::OAuthServer> {
     match &route.transport {
-        McpTransport::Http { url, .. } => {
-            Some(oauth::OAuthServer { name: route.server.clone(), url: url.clone(), oauth: route.oauth.clone() })
-        }
+        McpTransport::Http { url, .. } => Some(oauth::OAuthServer {
+            name: route.server.clone(),
+            url: url.clone(),
+            oauth: route.oauth.clone(),
+            account: route.account.clone(),
+        }),
         McpTransport::Stdio { .. } => None,
     }
 }

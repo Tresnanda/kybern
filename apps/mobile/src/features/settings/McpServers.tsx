@@ -3,7 +3,7 @@
 // with it off, so the page stays as it was.
 import { Fragment, useEffect, useState } from "react";
 import type { McpServersListResult, Thread } from "../../state/protocol";
-import { MCP_GATEWAY_FEATURE, mcpSectionTitle, mcpServerRow } from "../../state/mcpServers";
+import { MCP_GATEWAY_FEATURE, mcpPeerRow, mcpSectionTitle, mcpServerRow } from "../../state/mcpServers";
 import { settingsClient, settingsRpc, useSettingsChoice, useSettingsLive } from "../../state/machineChoice";
 import { problemModel } from "../../state/problems";
 import { rpc, threadSupports, useThreadLive } from "../../state/runtime";
@@ -38,10 +38,12 @@ export function McpServersSection({ thread }: { thread?: Thread }) {
       live = false;
     };
   }, [thread?.id, online, choice?.machineId, reload]);
-  if (!list?.enabled || !list.servers.length) return null;
+  const peers = [...(list?.peers ?? [])].sort((a, b) => a.server.name.localeCompare(b.server.name) || a.machine_name.localeCompare(b.machine_name));
+  if (!list?.enabled || (!list.servers.length && !peers.length)) return null;
   const machine = list.machine_name;
   return (
-    <Section title={mcpSectionTitle(machine)}>
+    <>
+    {list.servers.length ? <Section title={mcpSectionTitle(machine)}>
       {list.servers.map((entry) => {
         const row = mcpServerRow(entry, machine || "that computer");
         return (
@@ -59,6 +61,15 @@ export function McpServersSection({ thread }: { thread?: Thread }) {
           </Fragment>
         );
       })}
-    </Section>
+    </Section> : null}
+    {peers.length ? (
+      <Section title="From your other machines">
+        {peers.map((peer) => {
+          const row = mcpPeerRow(peer);
+          return <ListRow key={row.key} title={row.title} subtitle={row.subtitle} leading="server.rack" value={row.value} quiet={row.quiet} />;
+        })}
+      </Section>
+    ) : null}
+    </>
   );
 }

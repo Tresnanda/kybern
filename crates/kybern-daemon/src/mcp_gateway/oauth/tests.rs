@@ -20,6 +20,7 @@ struct Issuer {
     forms: Mutex<Vec<HashMap<String, String>>>,
     /// Its MCP endpoint answers without a sign-in too (Hugging Face, Context7).
     anonymous: Mutex<bool>,
+    registered: Mutex<u32>,
 }
 
 /// An MCP endpoint: Kybern's own tokens are taken; without one it answers only when `anonymous`, else 401.
@@ -58,7 +59,13 @@ async fn fake_issuer() -> Arc<Issuer> {
             }),
         )
         .route("/mcp", post(mcp_endpoint).delete(|| async { axum::http::StatusCode::NO_CONTENT }))
-        .route("/register", post(|| async { Json(json!({"client_id": "dyn-client"})) }))
+        .route(
+            "/register",
+            post(|State(issuer): State<Arc<Issuer>>| async move {
+                *issuer.registered.lock().unwrap() += 1;
+                Json(json!({"client_id": "dyn-client"}))
+            }),
+        )
         .route(
             "/token",
             post(|State(issuer): State<Arc<Issuer>>, Form(form): Form<HashMap<String, String>>| async move {
@@ -75,10 +82,13 @@ async fn fake_issuer() -> Arc<Issuer> {
                 }
                 let mut issued = issuer.issued.lock().unwrap();
                 *issued += 1;
-                (
-                    axum::http::StatusCode::OK,
-                    Json(json!({"access_token": format!("access-{issued}"), "refresh_token": format!("refresh-{issued}"), "expires_in": 3600})),
-                )
+                let mut body = json!({"access_token": format!("access-{issued}"), "refresh_token": format!("refresh-{issued}"), "expires_in": 3600});
+                // A code `as-<email>` signs that person in: the token response names them in an ID token.
+                if let Some(email) = form.get("code").and_then(|code| code.strip_prefix("as-")) {
+                    let claims = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&json!({"sub": email, "email": email})).unwrap());
+                    body["id_token"] = json!(format!("e30.{claims}.sig"));
+                }
+                (axum::http::StatusCode::OK, Json(body))
             }),
         )
         .with_state(issuer.clone());
@@ -87,7 +97,7 @@ async fn fake_issuer() -> Arc<Issuer> {
 }
 
 fn server(issuer: &Issuer) -> OAuthServer {
-    OAuthServer { name: "tracker".into(), url: format!("{}/mcp", issuer.base), oauth: None }
+    OAuthServer { name: "tracker".into(), url: format!("{}/mcp", issuer.base), oauth: None, account: None }
 }
 
 /// Approve on the page as a browser would: the issuer remembers the challenge and redirects with a code.
@@ -132,7 +142,7 @@ async fn signs_in_with_pkce_and_offline_access_then_refreshes() {
     *issuer.refuse_refresh.lock().unwrap() = true;
     assert_eq!(client.access_token(&server, Some("access-2")).await, None);
     assert!(!client.holds_token(&server));
-    assert!(tokens.0.lock().unwrap().is_empty());
+    assert!(tokens.0.lock().unwrap().keys().all(|key| !key.starts_with("mcp.oauth.")), "the grant is gone");
 }
 
 #[tokio::test]
@@ -212,4 +222,75 @@ fn credentials_go_only_over_https_or_to_this_machine() {
     assert!(parse_credential_destination("http://localhost:9/mcp").is_some());
     assert!(parse_credential_destination("http://example.com/mcp").is_none());
     assert!(parse_credential_destination("https://user:pw@example.com/mcp").is_none());
+}
+
+/// Approve as `email`: the issuer's ID token names them.
+fn approve_as(issuer: &Issuer, page: &str, email: &str) -> String {
+    approve(issuer, page).replace("code=abc", &format!("code=as-{email}"))
+}
+
+#[tokio::test]
+async fn each_account_has_its_own_grant_and_the_first_keeps_the_one_saved_before_accounts() {
+    let issuer = fake_issuer().await;
+    let tokens = Arc::new(MemoryTokens::default());
+    let client = OAuthClient::new(tokens.clone());
+    let redirect = "http://127.0.0.1:45690/callback";
+
+    // Signed in before accounts existed: no account named.
+    let before = server(&issuer);
+    let started = client.start(&before, redirect).await.unwrap();
+    let who = client.complete(&before, &approve_as(&issuer, &started.authorization_url, "ana@example.test")).await.unwrap();
+    assert_eq!(who.and_then(|identity| identity.label()).as_deref(), Some("ana@example.test"));
+
+    // That grant is the first account's.
+    let first = before.for_account(Some(kybern_protocol::MCP_FIRST_ACCOUNT));
+    assert!(client.holds_token(&first));
+    assert_eq!(client.access_token(&first, None).await.as_deref(), Some("access-1"));
+
+    // A second account signs in with the client registered for the first: same address, no new registration.
+    assert_eq!(client.registered_redirect(&before).as_deref(), Some(redirect));
+    let second = before.for_account(Some("a2"));
+    assert!(!client.holds_token(&second));
+    let started = client.start(&second, redirect).await.unwrap();
+    let page: HashMap<String, String> = Url::parse(&started.authorization_url).unwrap().query_pairs().into_owned().collect();
+    assert_eq!(page["client_id"], "dyn-client");
+    let who = client.complete(&second, &approve_as(&issuer, &started.authorization_url, "bo@example.test")).await.unwrap();
+    assert_eq!(who.and_then(|identity| identity.label()).as_deref(), Some("bo@example.test"));
+    assert_eq!(*issuer.registered.lock().unwrap(), 1, "one client for every account");
+
+    // Each account sends its own token; signing one out leaves the other.
+    assert_eq!(client.access_token(&first, None).await.as_deref(), Some("access-1"));
+    assert_eq!(client.access_token(&second, None).await.as_deref(), Some("access-2"));
+    client.sign_out(&second).await.unwrap();
+    assert!(!client.holds_token(&second));
+    assert!(client.holds_token(&first));
+
+    // Another loopback address registers again (the registered one would refuse it).
+    let third = before.for_account(Some("a3"));
+    client.start(&third, "http://127.0.0.1:45691/callback").await.unwrap();
+    assert_eq!(*issuer.registered.lock().unwrap(), 2);
+}
+
+#[tokio::test]
+async fn a_grant_moves_to_the_account_the_same_person_already_had() {
+    let issuer = fake_issuer().await;
+    let client = OAuthClient::new(Arc::new(MemoryTokens::default()));
+    let base = server(&issuer);
+    let (kept, added) = (base.for_account(Some("a1")), base.for_account(Some("a2")));
+    let started = client.start(&added, "http://127.0.0.1:45692/callback").await.unwrap();
+    client.complete(&added, &approve(&issuer, &started.authorization_url)).await.unwrap();
+    client.move_grant(&added, &kept).await.unwrap();
+    assert!(client.holds_token(&kept));
+    assert!(!client.holds_token(&added));
+}
+
+#[test]
+fn an_accounts_label_is_its_email_then_its_name() {
+    let claims = |value: serde_json::Value| value.as_object().cloned().unwrap();
+    assert_eq!(Identity::from_claims(&claims(json!({"email": "a@b.c", "name": "A"}))).unwrap().label().as_deref(), Some("a@b.c"));
+    assert_eq!(Identity::from_claims(&claims(json!({"name": "Ana"}))).unwrap().label().as_deref(), Some("Ana"));
+    assert_eq!(Identity::from_claims(&claims(json!({"login": "octo"}))).unwrap().label().as_deref(), Some("octo"));
+    assert_eq!(Identity::from_claims(&claims(json!({"email": " ", "sub": "x"}))), None);
+    let token = format!("e30.{}.sig", URL_SAFE_NO_PAD.encode(br#"{"email":"z@y.x"}"#));
+    assert_eq!(id_token_claims(&token).and_then(|claims| Identity::from_claims(&claims)).unwrap().email.as_deref(), Some("z@y.x"));
 }

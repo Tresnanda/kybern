@@ -5,13 +5,13 @@
 // older one, a busy port) the person pastes the address the browser ended on, which every surface offers while a sign-in waits.
 import { useSyncExternalStore } from 'react'
 import type { KybernClient } from '../../../../packages/kybern-client/src/client.ts'
-import type { MachineId } from '../../../../packages/kybern-client/src/types.ts'
+import type { MachineId, McpServerEntry } from '../../../../packages/kybern-client/src/types.ts'
 import { machineHub } from '../machines/index.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { openExternal } from '../settings/external.ts'
 import { activeEnvironment } from '../shell/environment.ts'
 import { getClient, requireClient } from '../state.ts'
-import { beginSignIn, type SignInDeps } from './signInFlow.ts'
+import { beginSignIn, type SignInAccount, type SignInDeps } from './signInFlow.ts'
 
 /** `machineId` when it names another machine than the one this window is at, else undefined. */
 export function otherMachine(machineId: MachineId | null | undefined): MachineId | undefined {
@@ -40,6 +40,18 @@ export interface PendingSignIn {
   /** The page that was opened. */
   url: string
   caught: boolean
+  /** Add account: how many accounts the server had when it began, so the sign-in ends when one more is listed. */
+  adding?: { known: number }
+}
+
+/** Whether a waiting sign-in has finished, by what the server's entry says now. */
+export function signInFinished(sign: PendingSignIn, entry: Pick<McpServerEntry, 'signed_in' | 'server'>): boolean {
+  return sign.adding ? (entry.server.accounts?.length ?? 0) > sign.adding.known : !!entry.signed_in
+}
+
+/** The sign-in of `server` that waits, outside React. */
+export function pendingSignIn(server: string, machineId?: MachineId | null): PendingSignIn | null {
+  return pending.get(keyOf(server, otherMachine(machineId))) ?? null
 }
 
 let pending = new Map<string, PendingSignIn>()
@@ -71,19 +83,21 @@ function signedIn(server: string, machineId: MachineId | undefined) {
   for (const listener of signedInListeners) listener(server, machineId)
 }
 
-/** Sign in to `server` from `machineId`'s list (absent: the connected daemon's). A failure is shown as a toast. */
-export async function signInTo(server: string, machineId?: MachineId | null): Promise<void> {
+/** Sign in to `server` from `machineId`'s list (absent: the connected daemon's); `which` adds an account or signs one in again. A
+ *  failure is shown as a toast. */
+export async function signInTo(server: string, machineId?: MachineId | null, which: SignInAccount & { known?: number } = {}): Promise<void> {
   const machine = otherMachine(machineId)
   const key = keyOf(server, machine)
   if (pending.get(key)?.phase === 'starting') return
-  put(key, { server, ...(machine ? { machineId: machine } : {}), phase: 'starting', url: '', caught: false })
+  const adding = which.addAccount ? { adding: { known: which.known ?? 0 } } : {}
+  put(key, { server, ...(machine ? { machineId: machine } : {}), phase: 'starting', url: '', caught: false, ...adding })
   try {
-    const started = await beginSignIn(server, depsFor(machine))
+    const started = await beginSignIn(server, depsFor(machine), which)
     if (started.signedIn) return signedIn(server, machine)
-    put(key, { server, ...(machine ? { machineId: machine } : {}), phase: 'waiting', url: started.url, caught: started.caught })
+    put(key, { server, ...(machine ? { machineId: machine } : {}), phase: 'waiting', url: started.url, caught: started.caught, ...adding })
   } catch (error) {
     put(key, null)
-    toastProblem(error, { action: `sign in to ${server}` })
+    toastProblem(error, { action: which.addAccount ? `add an account to ${server}` : `sign in to ${server}` })
   }
 }
 

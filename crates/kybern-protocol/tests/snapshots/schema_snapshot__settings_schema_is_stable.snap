@@ -1363,13 +1363,14 @@ expression: schema_for!(Settings)
       }
     },
     "McpAccount": {
-      "description": "One sign-in of a server, without its secrets.",
+      "description": "One account of a server: an OAuth sign-in or a set of secret header values (D10), without its secrets.",
       "type": "object",
       "properties": {
         "id": {
           "type": "string"
         },
         "label": {
+          "description": "What people see; the issuer's email or name at first, renamable.",
           "type": "string"
         },
         "identity": {
@@ -1378,6 +1379,10 @@ expression: schema_for!(Settings)
             "string",
             "null"
           ]
+        },
+        "values": {
+          "description": "A set of the server's secret header values rather than a sign-in (`mcp.accounts.add`).",
+          "type": "boolean"
         }
       },
       "required": [

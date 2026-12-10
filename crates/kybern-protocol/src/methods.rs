@@ -4741,6 +4741,27 @@ method!(McpFound, "mcp.found", Some(Scope::OrchestrationRead), Empty, crate::mcp
 method!(McpSignIn, "mcp.signin", Some(Scope::OrchestrationOperate), crate::mcp::McpSignInParams, crate::mcp::McpSignInResult);
 method!(McpSignInHandoff, "mcp.signin.handoff", Some(Scope::AccessWrite), crate::mcp::McpSignInHandoffParams, AccountLoginHandoffResult);
 method!(McpSignInDismiss, "mcp.signin.dismiss", Some(Scope::OrchestrationOperate), crate::mcp::McpSignInDismissParams, Empty);
+method!(
+    McpAccountsAdd,
+    "mcp.accounts.add",
+    Some(Scope::OrchestrationOperate),
+    crate::mcp::McpAccountAddParams,
+    crate::mcp::McpServersListResult
+);
+method!(
+    McpAccountsUpdate,
+    "mcp.accounts.update",
+    Some(Scope::OrchestrationOperate),
+    crate::mcp::McpAccountUpdateParams,
+    crate::mcp::McpServersListResult
+);
+method!(
+    McpAccountsRemove,
+    "mcp.accounts.remove",
+    Some(Scope::OrchestrationOperate),
+    crate::mcp::McpAccountRemoveParams,
+    crate::mcp::McpServersListResult
+);
 method!(McpSignOut, "mcp.signout", Some(Scope::OrchestrationOperate), crate::mcp::McpServerNameParams, crate::mcp::McpServersListResult);
 method!(McpCheck, "mcp.check", Some(Scope::OrchestrationRead), crate::mcp::McpServerNameParams, crate::mcp::McpServerEntry);
 method!(McpIcon, "mcp.icon", Some(Scope::OrchestrationRead), crate::mcp::McpIconParams, crate::mcp::McpIconResult);
@@ -6530,6 +6551,9 @@ registry!(
     McpSignIn,
     McpSignInHandoff,
     McpSignInDismiss,
+    McpAccountsAdd,
+    McpAccountsUpdate,
+    McpAccountsRemove,
     McpSignOut,
     McpCheck,
     McpIcon,

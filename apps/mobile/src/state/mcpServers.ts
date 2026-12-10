@@ -1,7 +1,7 @@
 // The MCP gateway on the phone, status only (D15): Settings → Tools lists each server a computer runs and how it is, and a
 // thread's Sign in card says where to sign in. The phone never adds, edits, switches or signs in to a server; that is done
 // on the computer. Pure, so the words are tested.
-import type { McpServerEntry, McpServerStatus, McpSignInRequest, McpSignInResolution } from "../../../../packages/kybern-client/src/types.ts";
+import type { McpPeerServerEntry, McpServerEntry, McpServerStatus, McpSignInRequest, McpSignInResolution } from "../../../../packages/kybern-client/src/types.ts";
 
 /** `daemon.info.features` of a daemon with the gateway (`mcp.servers.*`). */
 export const MCP_GATEWAY_FEATURE = "mcp.gateway.v1";
@@ -49,13 +49,21 @@ export interface McpServerRow {
   showsProblem: boolean;
 }
 
-/** One server's row on `machine` (the `machine_name` of its list). */
+/** A server's accounts (D10), the default first: "ana@example.test, Work". Empty without accounts. */
+export function mcpAccountsLine(server: Pick<McpServerEntry["server"], "accounts" | "default_account">): string {
+  const accounts = server.accounts ?? [];
+  const first = accounts.find((account) => account.id === server.default_account) ?? accounts[0];
+  return first ? [first, ...accounts.filter((account) => account !== first)].map((account) => account.label).join(", ") : "";
+}
+
+/** One server's row on `machine` (the `machine_name` of its list). Its accounts, when it has several, replace what it is. */
 export function mcpServerRow(entry: McpServerEntry, machine: string): McpServerRow {
   const signIn = entry.status === "needs_sign_in";
+  const accounts = (entry.server.accounts?.length ?? 0) > 1 ? mcpAccountsLine(entry.server) : "";
   return {
     key: entry.name,
     title: entry.name,
-    subtitle: mcpServerSummary(entry),
+    subtitle: accounts || mcpServerSummary(entry),
     value: signIn ? `Sign in on ${machine}` : mcpStatusLabel(entry.status, entry.server.transport.type),
     quiet: entry.status === "off",
     showsProblem: !!entry.problem && !signIn && entry.problem.kind !== "mcp_sign_in_required",
@@ -80,4 +88,19 @@ export function mcpSignInLine(
   if (resolution === "signed_in") return { text: `Signed in to ${request.server}`, done: true };
   const machine = request.machine_name?.trim() || threadMachine.trim();
   return { text: machine ? `Sign in to ${request.server} on ${machine}` : `Sign in to ${request.server}`, done: false };
+}
+
+/** A server another computer shares ("From your other machines"): which computer runs it, its accounts, and its state there. It is
+ *  signed in to on that computer, never through this one. */
+export function mcpPeerRow(peer: Pick<McpPeerServerEntry, "machine_id" | "machine_name" | "online" | "server">): McpServerRow {
+  const signIn = peer.online && peer.server.status === "needs_sign_in";
+  const accounts = (peer.server.accounts ?? []).join(", ");
+  return {
+    key: `${peer.machine_id}:${peer.server.name}`,
+    title: peer.server.name,
+    subtitle: accounts ? `${peer.machine_name} · ${accounts}` : peer.machine_name,
+    value: !peer.online ? "Offline" : signIn ? `Sign in on ${peer.machine_name}` : mcpStatusLabel(peer.server.status, peer.server.transport === "stdio" ? "stdio" : "http"),
+    quiet: !peer.online || peer.server.status === "off",
+    showsProblem: false,
+  };
 }

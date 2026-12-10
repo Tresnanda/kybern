@@ -67,6 +67,7 @@ pub(super) async fn entry(state: &AppState, name: &str, probe: bool, fresh: bool
         status: McpServerStatus::Unknown,
         signed_in: false,
         can_sign_in: false,
+        signed_out_accounts: vec![],
         problem: None,
         scope: None,
     };
@@ -116,6 +117,14 @@ pub(super) async fn entry(state: &AppState, name: &str, probe: bool, fresh: bool
             };
             entry.signed_in = target.as_ref().is_some_and(|target| runtime.oauth.holds_token(target));
             entry.can_sign_in = !static_key && target.as_ref().is_some_and(|target| runtime.oauth.offered_sign_in(&target.url));
+            if let Some(target) = &target {
+                entry.signed_out_accounts = server
+                    .accounts
+                    .iter()
+                    .filter(|account| !account.values && !runtime.oauth.holds_token(&target.for_account(Some(&account.id))))
+                    .map(|account| account.id.clone())
+                    .collect();
+            }
             match entry.status {
                 McpServerStatus::Failed => entry.problem = Some(failed_problem(name, &format!("{name} couldn't be reached."))),
                 McpServerStatus::NeedsSignIn => {
@@ -163,8 +172,12 @@ pub async fn list(state: &AppState, params: McpServersListParams) -> Result<McpS
         if project_id.is_some() || thread_key.is_some() {
             let scope = Scope { project_id: project_id.as_deref(), thread_id: thread_key.as_deref(), coordinator };
             let effective = effective(&gateway, &scope, &entry.name, &gateway.servers[&entry.name]);
-            entry.scope =
-                Some(McpServerScope { enabled: effective.enabled, inherited: effective.inherited, selection: effective.selection });
+            entry.scope = Some(McpServerScope {
+                enabled: effective.enabled,
+                inherited: effective.inherited,
+                selection: effective.selection,
+                account: effective.account,
+            });
         }
         servers.push(entry);
     }
@@ -203,6 +216,9 @@ pub async fn save(state: &AppState, params: McpServerSaveParams) -> Result<McpSe
         return Err(invalid(anyhow::anyhow!("A server named {name} is already in the list. Choose another name.")));
     }
     let mut server = super::settings::with_defaults(server, previous.is_none());
+    // Accounts change only through sign-ins and `mcp.accounts.*`.
+    server.accounts = previous.as_ref().map(|previous| previous.accounts.clone()).unwrap_or_default();
+    server.default_account = previous.as_ref().and_then(|previous| previous.default_account.clone());
     let changes = super::settings::externalize(&name, &mut server, &previous_name, previous.as_ref()).map_err(invalid)?;
     changes.apply().map_err(internal)?;
     state
@@ -234,9 +250,14 @@ pub async fn remove(state: &AppState, name: &str) -> Result<McpServersListResult
     let Some(server) = current.mcp_gateway.servers.get(name).cloned() else {
         return list(state, McpServersListParams::default()).await;
     };
-    // The sign-in goes with it.
+    // Every account's sign-in goes with it, and the client registered for it.
     if let Ok(target) = super::signin::oauth_target(state, name) {
-        let _ = state.native_tools.mcp().oauth.sign_out(&target).await;
+        let oauth = &state.native_tools.mcp().oauth;
+        let accounts = std::iter::once(None).chain(server.accounts.iter().map(|account| Some(account.id.as_str())));
+        for account in accounts {
+            let _ = oauth.sign_out(&target.for_account(account)).await;
+        }
+        oauth.forget_registration(&target);
     }
     state
         .settings
@@ -277,11 +298,52 @@ pub fn found(state: &AppState) -> Result<McpFoundResult, RpcError> {
 pub async fn sign_in(state: &AppState, params: McpSignInParams) -> Result<McpSignInResult, RpcError> {
     match params.callback {
         Some(callback) => {
-            super::signin::finish(state, &params.name, &callback).await?;
-            Ok(McpSignInResult { authorization_url: None, login_id: None, listening: false, signed_in: true })
+            let account = super::signin::finish(state, &params.name, params.account.as_deref(), &callback).await?;
+            Ok(McpSignInResult { authorization_url: None, login_id: None, listening: false, signed_in: true, account: Some(account) })
         }
-        None => super::signin::start(state, &params.name).await,
+        None => super::signin::start(state, &params.name, params.account.as_deref(), params.add_account).await,
     }
+}
+
+fn account_error(name: &str, action: &str, error: anyhow::Error) -> RpcError {
+    let message = format!("{error:#}");
+    let problem = Problem::new(ProblemKind::InvalidInput, message.clone())
+        .with_subject(name)
+        .with_copy(format!("Couldn't {action}"), message.clone());
+    RpcError::invalid_params(message).with_problem(&problem)
+}
+
+/// An account changed: sessions using the server reconnect with what they get now.
+async fn accounts_changed(state: &AppState, name: &str) -> Result<McpServersListResult, RpcError> {
+    let runtime = state.native_tools.mcp();
+    runtime.server_changed(name);
+    for thread in runtime.threads_routing(name) {
+        state.orchestrator.mcp_reconnect(thread, name).await;
+    }
+    list(state, McpServersListParams::default()).await
+}
+
+/// `mcp.accounts.add`.
+pub async fn accounts_add(state: &AppState, params: kybern_protocol::McpAccountAddParams) -> Result<McpServersListResult, RpcError> {
+    super::accounts::add_values(state, &params.name, &params.label, &params.values)
+        .map_err(|error| account_error(&params.name, &format!("add an account to {}", params.name), error))?;
+    accounts_changed(state, &params.name).await
+}
+
+/// `mcp.accounts.update`.
+pub async fn accounts_update(state: &AppState, params: kybern_protocol::McpAccountUpdateParams) -> Result<McpServersListResult, RpcError> {
+    super::accounts::update(state, &params.name, &params.account, params.label.as_deref(), params.make_default)
+        .map_err(|error| account_error(&params.name, &format!("change the account of {}", params.name), error))?;
+    // A new default changes what sessions without a choice get; a new label only what Use both names it.
+    accounts_changed(state, &params.name).await
+}
+
+/// `mcp.accounts.remove`.
+pub async fn accounts_remove(state: &AppState, params: kybern_protocol::McpAccountRemoveParams) -> Result<McpServersListResult, RpcError> {
+    super::accounts::remove(state, &params.name, &params.account)
+        .await
+        .map_err(|error| account_error(&params.name, &format!("remove the account from {}", params.name), error))?;
+    accounts_changed(state, &params.name).await
 }
 
 /// `mcp.signin.handoff`.
@@ -296,11 +358,34 @@ pub fn dismiss(state: &AppState, params: McpSignInDismissParams) -> Result<Empty
     Ok(Empty {})
 }
 
-/// `mcp.signout`.
+/// `mcp.signout`: every account's sign-in is forgotten, and those accounts leave the list.
 pub async fn sign_out(state: &AppState, name: &str) -> Result<McpServersListResult, RpcError> {
     let target = super::signin::oauth_target(state, name)?;
     let runtime = state.native_tools.mcp();
-    runtime.oauth.sign_out(&target).await.map_err(super::signin::oauth_error)?;
+    let signed: Vec<String> = state
+        .settings
+        .get()
+        .mcp_gateway
+        .servers
+        .get(name)
+        .map(|server| server.accounts.iter().filter(|account| !account.values).map(|account| account.id.clone()).collect())
+        .unwrap_or_default();
+    runtime.oauth.sign_out(&target.for_account(None)).await.map_err(super::signin::oauth_error)?;
+    for account in &signed {
+        runtime.oauth.sign_out(&target.for_account(Some(account))).await.map_err(super::signin::oauth_error)?;
+    }
+    if !signed.is_empty() {
+        state
+            .settings
+            .update(|settings| {
+                let mut next = settings.clone();
+                for account in &signed {
+                    super::accounts::without_account(&mut next.mcp_gateway, name, account);
+                }
+                Some((next, ()))
+            })
+            .map_err(internal)?;
+    }
     runtime.server_changed(name);
     list(state, McpServersListParams::default()).await
 }
@@ -317,6 +402,7 @@ pub fn watch_settings(state: AppState) {
     tokio::spawn(async move {
         fold(&state);
         settle_cards_signed_in(&state);
+        super::accounts::adopt_all(&state);
         super::peers::settings_changed(&state);
         follow_settings(changes, || {
             state.native_tools.mcp().policy_changed();

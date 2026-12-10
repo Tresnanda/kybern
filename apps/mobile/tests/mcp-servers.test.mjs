@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mcpSectionTitle, mcpServerRow, mcpServerSummary, mcpSignInLine, mcpStatusLabel } from "../src/state/mcpServers.ts";
+import { mcpPeerRow, mcpSectionTitle, mcpServerRow, mcpServerSummary, mcpSignInLine, mcpStatusLabel } from "../src/state/mcpServers.ts";
 import { problemModel, visibleActions } from "../src/state/problems.ts";
 import { createTurnRows } from "../src/state/turnRows.ts";
 
@@ -70,4 +70,14 @@ test("a turn keeps its Sign in card under the answer and drops a dismissed one",
   assert.deepEqual(kinds([user, card("s1", 2, null), card("s2", 3, "dismissed"), answer, end]), ["user", "mcp_sign_in:s1", "assistant", "turn_end"]);
   // While the turn runs the card sits where it came, in order.
   assert.deepEqual(kinds([user, card("s1", 2, null), card("s2", 3, "dismissed"), answer]), ["user", "mcp_sign_in:s1", "assistant"]);
+});
+
+test("a server with several accounts lists them, the default first; another computer's says where it runs and where to sign in", () => {
+  const accounts = [{ id: "a1", label: "ana@example.test" }, { id: "a2", label: "Work" }];
+  const entry = { name: "linear", server: { transport: { type: "http", url: "https://mcp.linear.app/mcp" }, accounts, default_account: "a2" }, status: "connected" };
+  assert.equal(mcpServerRow(entry, "fedora").subtitle, "Work, ana@example.test");
+  const peer = (patch) => ({ machine_id: "m", machine_name: "Mac", online: true, server: { name: "github", transport: "http", status: "connected", accounts: ["octo"] }, ...patch });
+  assert.deepEqual([mcpPeerRow(peer()).subtitle, mcpPeerRow(peer()).value], ["Mac · octo", "Connected"]);
+  assert.equal(mcpPeerRow(peer({ server: { name: "github", transport: "http", status: "needs_sign_in" } })).value, "Sign in on Mac");
+  assert.deepEqual([mcpPeerRow(peer({ online: false })).value, mcpPeerRow(peer({ online: false })).quiet], ["Offline", true]);
 });

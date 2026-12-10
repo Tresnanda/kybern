@@ -58,12 +58,21 @@ impl std::fmt::Display for OAuthError {
 impl std::error::Error for OAuthError {}
 
 /// The server a sign-in is for: its name, address and the OAuth client the user configured, with any
-/// client secret already read from the secret store.
+/// client secret already read from the secret store, and which of its accounts (D10).
 #[derive(Debug, Clone, PartialEq)]
 pub struct OAuthServer {
     pub name: String,
     pub url: String,
     pub oauth: Option<McpOAuthConfig>,
+    /// Absent: the first account, whose grant is kept where a server without accounts kept it.
+    pub account: Option<String>,
+}
+
+impl OAuthServer {
+    /// The same server, another of its accounts.
+    pub fn for_account(&self, account: Option<&str>) -> Self {
+        Self { account: account.map(str::to_string), ..self.clone() }
+    }
 }
 
 /// A client the user configured in settings rather than one registered on the fly.
@@ -186,6 +195,9 @@ struct Discovery {
     token_endpoint: String,
     registration_endpoint: Option<String>,
     scopes: Vec<String>,
+    /// OpenID's user info, on the issuer's own origin: where an account's label comes from when the token
+    /// response carries no ID token.
+    userinfo_endpoint: Option<String>,
     /// The authorization server lists `offline_access` (T3 #51838, SEP-2207).
     offline_access: bool,
     basic_auth_only: bool,
@@ -220,6 +232,8 @@ fn discovery_from(issuer: &str, resource: Option<&Map<String, Value>>, server: O
         authorization_endpoint: endpoint("authorization_endpoint")?,
         token_endpoint: endpoint("token_endpoint")?,
         registration_endpoint: endpoint("registration_endpoint"),
+        // The access token goes there, so only to the issuer itself.
+        userinfo_endpoint: endpoint("userinfo_endpoint").filter(|url| origin(url).is_some() && origin(url) == origin(issuer)),
         scopes: strings(resource.and_then(|resource| resource.get("scopes_supported"))),
         offline_access: strings(server.get("scopes_supported")).iter().any(|scope| scope == "offline_access"),
         basic_auth_only,
@@ -249,6 +263,64 @@ struct StoredToken {
     resource: String,
     /// The server's URL when it was signed in; a changed URL needs a new sign-in.
     url: String,
+}
+
+/// A client the server registered for Kybern on the fly (RFC 7591). Every account of the server signs in with it
+/// (design §10), as long as the sign-in comes back to the same loopback address.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Registration {
+    client_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    issued_client_secret: Option<String>,
+    redirect_uri: String,
+    issuer: String,
+}
+
+/// What the token response or the issuer's user info says about who signed in, for the account's label.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Identity {
+    pub email: Option<String>,
+    pub name: Option<String>,
+}
+
+impl Identity {
+    fn from_claims(claims: &Map<String, Value>) -> Option<Self> {
+        let text = |key: &str| {
+            claims
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty() && value.len() <= 200)
+                .map(str::to_string)
+        };
+        let identity = Self {
+            email: text("email"),
+            name: text("name").or_else(|| text("preferred_username")).or_else(|| text("login")).or_else(|| text("username")),
+        };
+        (identity.email.is_some() || identity.name.is_some()).then_some(identity)
+    }
+
+    /// The label an account starts with: the email, else the name.
+    pub fn label(&self) -> Option<String> {
+        self.email.clone().or_else(|| self.name.clone())
+    }
+}
+
+/// The claims of an ID token, read without checking its signature: it came straight from the token endpoint
+/// over the connection Kybern opened, and only names the account.
+fn id_token_claims(token: &str) -> Option<Map<String, Value>> {
+    let payload = token.split('.').nth(1)?;
+    let bytes = URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
+    serde_json::from_slice::<Value>(&bytes).ok()?.as_object().cloned()
+}
+
+/// A token endpoint's answer.
+struct Granted {
+    access: String,
+    refresh: Option<String>,
+    expires: Option<i64>,
+    identity: Option<Identity>,
 }
 
 struct Pending {
@@ -374,10 +446,36 @@ impl OAuthClient {
         }
     }
 
-    /// Name and URL: two servers can share a name on different addresses, each with its own grant.
+    /// Name, URL and account: two servers can share a name on different addresses, each with its own grant, and
+    /// each account has its own. The grant itself records the client, issuer and token endpoint it was issued
+    /// for, and a change of any retires it ([`grant_matches`]). The first account keeps the key a server had
+    /// before accounts, so a grant saved then is that account's.
     fn key(server: &OAuthServer) -> String {
-        let digest = Sha256::digest(format!("{}\0{}", server.name, server.url).as_bytes());
+        let text = match server.account.as_deref().filter(|account| *account != kybern_protocol::MCP_FIRST_ACCOUNT) {
+            None => format!("{}\0{}", server.name, server.url),
+            Some(account) => format!("{}\0{}\0{account}", server.name, server.url),
+        };
+        let digest = Sha256::digest(text.as_bytes());
         format!("mcp.oauth.{}", digest.iter().take(16).map(|byte| format!("{byte:02x}")).collect::<String>())
+    }
+
+    /// Where the client registered for a server is kept: one for all its accounts.
+    fn registration_key(server: &OAuthServer) -> String {
+        let digest = Sha256::digest(format!("{}\0{}", server.name, server.url).as_bytes());
+        format!("mcp.oauth-client.{}", digest.iter().take(16).map(|byte| format!("{byte:02x}")).collect::<String>())
+    }
+
+    fn registration(&self, server: &OAuthServer) -> Option<Registration> {
+        self.store.get(&Self::registration_key(server)).and_then(|text| serde_json::from_str(&text).ok())
+    }
+
+    /// The loopback address the server's registered client was registered with: a sign-in that comes back
+    /// there reuses that client instead of registering another (design §10).
+    pub fn registered_redirect(&self, server: &OAuthServer) -> Option<String> {
+        if server.manual().is_some() {
+            return None;
+        }
+        self.registration(server).map(|registration| registration.redirect_uri)
     }
 
     fn lock_for(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -509,7 +607,7 @@ impl OAuthClient {
         client_id: &str,
         secret: Option<&str>,
         basic_auth_only: bool,
-    ) -> Result<(String, Option<String>, Option<i64>), OAuthError> {
+    ) -> Result<Granted, OAuthError> {
         form.push(("client_id", client_id.to_string()));
         let mut request = self.http.post(endpoint);
         if let Some(secret) = secret {
@@ -531,7 +629,9 @@ impl OAuthClient {
         {
             let refresh = body.get("refresh_token").and_then(Value::as_str).map(str::to_string);
             let expires = body.get("expires_in").and_then(Value::as_f64).map(|seconds| now_ms() + (seconds * 1000.0) as i64);
-            return Ok((access.to_string(), refresh, expires));
+            let identity =
+                body.get("id_token").and_then(Value::as_str).and_then(id_token_claims).and_then(|claims| Identity::from_claims(&claims));
+            return Ok(Granted { access: access.to_string(), refresh, expires, identity });
         }
         // The server's error code only: some descriptions echo the request.
         let code = body.get("error").and_then(Value::as_str).filter(|code| OAUTH_ERROR_CODES.contains(code)).unwrap_or("");
@@ -586,12 +686,27 @@ impl OAuthClient {
                 }
                 (client_id.to_string(), None, true)
             }
-            None => match &discovery.registration_endpoint {
-                Some(endpoint) => {
+            None => match (&discovery.registration_endpoint, self.registration(server)) {
+                // Another account registered a client that comes back to this address: it signs in with that one.
+                (Some(_), Some(registration))
+                    if registration.redirect_uri == redirect_uri && same_identifier(&registration.issuer, &discovery.issuer) =>
+                {
+                    (registration.client_id, registration.issued_client_secret, false)
+                }
+                (Some(endpoint), _) => {
                     let (client_id, secret) = self.register(server, endpoint, redirect_uri).await?;
+                    let registration = Registration {
+                        client_id: client_id.clone(),
+                        issued_client_secret: secret.clone(),
+                        redirect_uri: redirect_uri.to_string(),
+                        issuer: discovery.issuer.clone(),
+                    };
+                    if let Ok(text) = serde_json::to_string(&registration) {
+                        let _ = self.store.set(&Self::registration_key(server), &text);
+                    }
                     (client_id, secret, false)
                 }
-                None => {
+                (None, _) => {
                     return Err(server.fail(format!(
                         "{} needs a client you register with it. Add its client ID (and secret) to the server.",
                         server.name
@@ -648,8 +763,9 @@ impl OAuthClient {
         Ok(Started { authorization_url: authorization.to_string(), state })
     }
 
-    /// Finish a sign-in with the address the browser went to after approving.
-    pub async fn complete(&self, server: &OAuthServer, callback_url: &str) -> Result<(), OAuthError> {
+    /// Finish a sign-in with the address the browser went to after approving. Who signed in, when the issuer
+    /// says (its ID token, else its user info).
+    pub async fn complete(&self, server: &OAuthServer, callback_url: &str) -> Result<Option<Identity>, OAuthError> {
         let key = Self::key(server);
         let attempt = self.pending.lock().unwrap().get(&key).cloned();
         let stale = || server.fail(format!("Start the sign-in to {} again.", server.name));
@@ -688,7 +804,7 @@ impl OAuthClient {
             .issued_client_secret
             .clone()
             .or_else(|| attempt.configured_client.then(|| server.configured_secret().map(str::to_string)).flatten());
-        let (access, refresh, expires) = self
+        let Granted { access, refresh, expires, identity } = self
             .token_request(
                 server,
                 &attempt.discovery.token_endpoint,
@@ -704,6 +820,10 @@ impl OAuthClient {
                 attempt.discovery.basic_auth_only,
             )
             .await?;
+        let identity = match identity {
+            Some(identity) => Some(identity),
+            None => self.user_info(attempt.discovery.userinfo_endpoint.as_deref(), &access).await,
+        };
         let grant = StoredToken {
             access_token: access,
             refresh_token: refresh,
@@ -730,7 +850,44 @@ impl OAuthClient {
         if pending.get(&key).is_some_and(|current| Arc::ptr_eq(current, &attempt)) {
             pending.remove(&key);
         }
+        Ok(identity)
+    }
+
+    /// The issuer's user info for a token (OpenID Connect Core §5.3), when it offers it.
+    async fn user_info(&self, endpoint: Option<&str>, access: &str) -> Option<Identity> {
+        let (status, body) = self.send(self.http.get(endpoint?).bearer_auth(access)).await?;
+        (status == 200).then_some(())?;
+        Identity::from_claims(&body?)
+    }
+
+    /// Who a held sign-in belongs to, asked of the issuer's user info; for a sign-in saved before accounts had
+    /// labels.
+    pub async fn identity(&self, server: &OAuthServer) -> Option<Identity> {
+        let token = self.access_token(server, None).await?;
+        let discovery = self.discover(&server.url).await?;
+        self.user_info(discovery.userinfo_endpoint.as_deref(), &token).await
+    }
+
+    /// Move the grant of `from` to `to` (the same person signed in again as a new account: the account they
+    /// had keeps the new grant).
+    pub async fn move_grant(&self, from: &OAuthServer, to: &OAuthServer) -> anyhow::Result<()> {
+        let (from_key, to_key) = (Self::key(from), Self::key(to));
+        if from_key == to_key {
+            return Ok(());
+        }
+        let lock = self.lock_for(&to_key);
+        let _guard = lock.lock().await;
+        let grant = self.unsaved.lock().unwrap().remove(&from_key).map(|token| serde_json::to_string(&token)).transpose()?;
+        let Some(text) = grant.or_else(|| self.store.get(&from_key)) else { return Ok(()) };
+        self.store.set(&to_key, &text)?;
+        self.unsaved.lock().unwrap().remove(&to_key);
+        self.store.remove(&from_key)?;
         Ok(())
+    }
+
+    /// Forget the client registered for the server, once no account signs in with it.
+    pub fn forget_registration(&self, server: &OAuthServer) {
+        let _ = self.store.remove(&Self::registration_key(server));
     }
 
     /// A token good for a few more minutes, refreshed when it isn't or when the upstream just refused
@@ -782,7 +939,7 @@ impl OAuthClient {
                 }
                 usable.then_some(token.access_token)
             }
-            Ok((access, refresh, expires)) => {
+            Ok(Granted { access, refresh, expires, .. }) => {
                 // A refresh without `expires_in` leaves no expiry, not the old token's.
                 let next = StoredToken {
                     access_token: access.clone(),
