@@ -4,9 +4,11 @@ import { load, save } from '../shell/persist.ts'
 import { addPending, pendingFor, removePending, updatePending, type PendingSend } from './pending.ts'
 import { asSendFailure, sendFailure } from './failure.ts'
 import { newChats } from './newChats.ts'
-import { queueSend, watchOutbox } from './outbox.ts'
+import { queueSend, reportHeld, watchOutbox } from './outbox.ts'
 import type { NewChatCreate, QueuedCreate } from '../../../../packages/kybern-client/src/newChat.ts'
-import { queuedCreate, type MachineChoice } from '../../../../packages/kybern-client/src/machineTarget.ts'
+import { ATTACHMENT_LIMIT_BYTES, attachmentBytes, queuedCreate, type MachineChoice } from '../../../../packages/kybern-client/src/machineTarget.ts'
+import { HELD_CREATE_PREFIX } from '../../../../packages/kybern-client/src/pendingSends.ts'
+import { problemOf } from '../../../../packages/kybern-client/src/problem.ts'
 import { OfflineError } from '../../../../packages/kybern-client/src/machines.ts'
 import type { KybernClient } from '../../../../packages/kybern-client/src/client.ts'
 // Composer data and actions: the agent catalog, settings and accounts, the open
@@ -19,7 +21,7 @@ import type { KybernClient } from '../../../../packages/kybern-client/src/client
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { useRef, useSyncExternalStore } from 'react'
-import { clientFor } from '../machines/index.ts'
+import { clientFor, machineHub } from '../machines/index.ts'
 import { localClient, threadClient, projectClient, machineOfThreadId, getState, refreshLists, selectPaneThread, getFocusedPaneId, getPane, getPaneState, setPane, usePaneAccess, useApp } from '../state.ts'
 import type { MentionPart } from '../../../../packages/kybern-client/src/userInput.ts'
 import type {
@@ -547,8 +549,57 @@ export async function createOnMachine(target: Pick<MachineChoice, 'machineId' | 
   if (target.state === 'online') {
     try { return await clientFor(target.machineId).call('threads.create', params) } catch (error) { if (!(error instanceof OfflineError)) throw error }
   }
-  const item = await need(localClient()).call('outbox.enqueue', { target: target.machineId, operation: queuedCreate(params) })
-  return { queued: { outboxId: item.id } }
+  // The machine the user is at keeps the attachments for the outbox up to the upload limit (#446); above it the app holds
+  // the chat and sends it, attachments and all, when the machine is back.
+  if (attachmentBytes(params.message) > ATTACHMENT_LIMIT_BYTES) return holdCreate(target.machineId, params)
+  try {
+    const item = await need(localClient()).call('outbox.enqueue', { target: target.machineId, operation: queuedCreate(params) })
+    return { queued: { outboxId: item.id } }
+  } catch (error) {
+    if (problemOf(error)?.subject === QUEUED_ATTACHMENTS) return holdCreate(target.machineId, params)
+    throw error
+  }
+}
+
+/** The daemon's word for a queued send whose attachments are over the limit (`network/asset_push.rs`). */
+const QUEUED_ATTACHMENTS = 'queued_attachments'
+
+/** A new chat whose attachments are too large for the outbox: it waits here, as `held:<thread>`, until its machine is back,
+ *  then its attachments upload there from the machine the user is at and the chat is made. Only while the app is open. */
+function holdCreate(machineId: MachineId, params: ThreadsCreateParams & { thread_id: ThreadId }): QueuedCreate {
+  const id = `${HELD_CREATE_PREFIX}${params.thread_id}`
+  const source = need(localClient())
+  void (async () => {
+    for (;;) {
+      const owner = await reachable(machineId)
+      try {
+        const parts = []
+        for (const part of params.message?.parts ?? []) parts.push(part.type === 'attachment' ? { ...part, asset_id: (await copyAsset(source, part, machineId)).id } : part)
+        await owner.call('threads.create', { ...params, ...(params.message ? { message: { parts } } : {}) })
+        return reportHeld(id, 'delivered')
+      } catch (error) {
+        // It went away again mid-way: wait for it once more.
+        if (!(error instanceof OfflineError)) throw error
+      }
+    }
+  })().catch((error) => reportHeld(id, 'failed', sendFailure(error)))
+  return { queued: { outboxId: id } }
+}
+
+/** The machine's client once it can be reached. */
+function reachable(machineId: MachineId): Promise<KybernClient> {
+  return new Promise((resolve) => {
+    let off: (() => void) | undefined
+    const now = () => { try { const owner = clientFor(machineId); off?.(); resolve(owner); return true } catch { return false } }
+    if (!now()) off = machineHub().onMachinesChanged(() => { now() })
+  })
+}
+
+/** An upload on `source`, uploaded again to `machineId`. */
+async function copyAsset(source: KybernClient, part: { asset_id: string; name: string; media_type: string }, machineId: MachineId): Promise<UploadedAsset> {
+  const response = await source.fetch(`/assets/${part.asset_id}`, { headers: { origin: 'tauri://localhost' } })
+  if (!response.ok) throw new Error(`${part.name} is no longer on this computer. Attach it again.`)
+  return uploadBytes(part.name, part.media_type, await response.arrayBuffer(), undefined, machineId)
 }
 
 /** The daemon made the thread under its own id (one that ignores ours): its copy replaces the optimistic one, and a page

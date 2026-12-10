@@ -132,6 +132,12 @@ function pendingBlock(send: PendingSend, turnId: TurnId): Block {
 /** What the person reads on a send waiting for a machine: "Waiting for satyamas". */
 export const waitingLabel = (machineName: string): string => `Waiting for ${machineName}`;
 
+/** A new chat whose attachments are over what the outbox keeps (#446) waits in the app instead, under this id: it goes
+ *  only while the app stays open, so its line says so. */
+export const HELD_CREATE_PREFIX = "held:";
+export const isHeldCreate = (outboxId: string | null | undefined): boolean => !!outboxId?.startsWith(HELD_CREATE_PREFIX);
+export const heldWaitingLabel = (machineName: string): string => `${waitingLabel(machineName)}. Keep Kybern open to send the attachments.`;
+
 /** Where a queued send stands, from its outbox item. */
 export type QueuedPhase =
   | { phase: "waiting"; label: string; attempts: number }

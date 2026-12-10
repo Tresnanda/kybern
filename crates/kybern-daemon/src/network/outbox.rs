@@ -318,8 +318,16 @@ async fn pass(state: &AppState, hub: &Arc<dyn RemoteHub>, in_flight: &InFlight) 
 async fn deliver(state: &AppState, item: &OutboxItem) -> Delivery {
     match item.kind {
         OutboxKind::Delegate => state.orchestrator.remote_deliver_delegate(item).await,
-        OutboxKind::ThreadCreate => state.orchestrator.remote_deliver_call(item, PeerThreadCreate::NAME).await,
-        OutboxKind::ThreadSend => state.orchestrator.remote_deliver_call(item, PeerThreadSend::NAME).await,
+        OutboxKind::ThreadCreate | OutboxKind::ThreadSend => {
+            // The attachments it names that wait here go first, so the target has them when the send arrives.
+            if let Some(hub) = state.orchestrator.remote_hub()
+                && let Err(delivery) = super::asset_push::carry(state, &**hub, item).await
+            {
+                return delivery;
+            }
+            let method = if item.kind == OutboxKind::ThreadCreate { PeerThreadCreate::NAME } else { PeerThreadSend::NAME };
+            state.orchestrator.remote_deliver_call(item, method).await
+        }
         OutboxKind::Fork => state.orchestrator.remote_deliver_fork(item).await,
         OutboxKind::Move => state.orchestrator.remote_deliver_move(item).await,
         OutboxKind::SettingsPatch => crate::settings_share::deliver(state, item).await,
@@ -475,6 +483,7 @@ pub fn enqueue(state: &AppState, params: OutboxEnqueueParams) -> Result<OutboxIt
             ));
         }
     }
+    super::asset_push::check_queued(state, params.operation.kind, &payload)?;
     queue(state, &params.target, params.operation.kind, operation_id, payload)
 }
 

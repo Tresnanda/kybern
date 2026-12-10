@@ -603,7 +603,8 @@ export interface ComposerViewProps {
   /** Attachments upload to this machine's assets (a new chat that runs there); unset is the machine the user is at. When it
    *  changes, the attachments already there upload again to the new one (#432). */
   uploadMachine?: MachineId
-  /** `uploadMachine` is offline: attachments that must move wait until it is back. */
+  /** `uploadMachine` is offline: attachments upload to the machine the user is at instead, where a send queued for it keeps
+   *  them until it is back (#446), and move to it once it is. */
   uploadWaits?: boolean
   /** The machine a new chat runs on when it is not this one: the agent picker lists that machine's agents and sign-ins. */
   agentsOn?: string
@@ -649,8 +650,10 @@ export function ComposerView(input: ComposerViewProps) {
   attachmentsNow.current = attachments
   const pendingPaths = useRef(new Set<string>())
   const pendingHashes = useRef(new Set<string>())
-  // Attachments uploading again to the machine a new chat moved to (#432): each tile dims until its copy is there.
-  const uploadTo = props.uploadMachine ?? ''
+  // Attachments uploading again to the machine a new chat moved to (#432): each tile dims until its copy is there. While that
+  // machine is away they stay on (or move to) the machine the user is at, which keeps them for a queued send (#446).
+  const uploadMachine = props.uploadWaits ? undefined : props.uploadMachine
+  const uploadTo = uploadMachine ?? ''
   const [moving, setMoving] = useState<ReadonlySet<string>>(() => new Set())
   const movingNow = useRef(new Set<string>())
   // A Finder drag over the card (`dragOver` in the desktop composer), eased by `DropHighlight`.
@@ -946,14 +949,14 @@ export function ComposerView(input: ComposerViewProps) {
   // A new chat's machine changed after its attachments uploaded: they upload again there, or the chat would get only their
   // names (#432). One that fails keeps its error here; the daemon refuses a send that still names it.
   useEffect(() => {
-    if (props.readOnly || props.uploadWaits) return
+    if (props.readOnly) return
     for (const a of attachments) {
       if ((a.machine ?? '') === uploadTo || movingNow.current.has(a.id)) continue
       const target = uploadTo
       movingNow.current.add(a.id)
       setMoving((ids) => new Set(ids).add(a.id))
       setUploading((n) => n + 1)
-      void uploadAgain(a, props.currentThreadId, props.uploadMachine)
+      void uploadAgain(a, props.currentThreadId, uploadMachine)
         .then((info) => setAttachments((list) => list.map((b) => (b.id === a.id ? { ...b, asset: info.id, machine: target } : b))))
         .catch((e) => setError(problemLine(e, { action: `attach ${a.name} again` })))
         .finally(() => {
@@ -962,7 +965,7 @@ export function ComposerView(input: ComposerViewProps) {
           setUploading((n) => n - 1)
         })
     }
-  }, [uploadTo, attachments, props.uploadWaits, props.readOnly])
+  }, [uploadTo, attachments, props.readOnly])
 
   const addClipboardImage = async (image: ClipboardImage) => {
     const hash = contentHash(image.data)
@@ -973,7 +976,7 @@ export function ComposerView(input: ComposerViewProps) {
     const name = image.name ?? 'pasted-image.png'
     const machine = uploadTo
     try {
-      const info = await uploadBytes(name, image.mediaType, image.data, props.currentThreadId, props.uploadMachine)
+      const info = await uploadBytes(name, image.mediaType, image.data, props.currentThreadId, uploadMachine)
       // Native images accept data URIs, so previews need no temporary file.
       const path = `data:${image.mediaType};base64,${Buffer.from(image.data).toString('base64')}`
       setAttachments((list) => list.some((a) => a.hash === hash) ? list : [...list, { ...info, path, hash, machine, label: nextAttachmentLabel(info.media_type, list.map((a) => a.label)) }])
@@ -993,7 +996,7 @@ export function ComposerView(input: ComposerViewProps) {
     const machine = uploadTo
     for (const path of fresh) {
       try {
-        const info = await uploadPath(path, props.currentThreadId, props.uploadMachine)
+        const info = await uploadPath(path, props.currentThreadId, uploadMachine)
         // Checked again as it lands: another add may have raced it between this upload and the next render.
         setAttachments((list) => newFiles(list, [path]).fresh.length ? [...list, { ...info, path, machine, label: nextAttachmentLabel(info.media_type, list.map((a) => a.label)) }] : list)
       } catch (e) {

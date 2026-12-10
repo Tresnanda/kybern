@@ -949,6 +949,11 @@ pub async fn dispatch(state: &AppState, link: &Arc<PeerLink>, method: &str, para
             let result = state.orchestrator.serve_tool_call(&link.machine_id, &granted, parse(params)?).await?;
             ok(result)
         }
+        // The attachments of a send queued for this machine while it was away (#446).
+        PeerAssetPut::NAME => {
+            let (state, request) = (state.clone(), parse(params)?);
+            ok(tokio::task::spawn_blocking(move || super::asset_push::serve(&state, request)).await.map_err(RpcError::internal)??)
+        }
         // Files pushed to this machine (U1) and ports forwarded from it (U3).
         PeerFilesBegin::NAME | PeerFilesChunk::NAME | PeerFilesFinish::NAME | PeerFilesAbort::NAME => {
             super::files_push::serve(state, link, method, params).await

@@ -8,7 +8,7 @@
 import { completeProvisionProject } from "./provision.ts";
 import type { LogicalProject, ProjectInstance } from "./machineMerge.ts";
 import type { MachineSummary } from "./machines.ts";
-import type { MachineId, OutboxOp, Project, ProjectId, ThreadsCreateParams } from "./types.ts";
+import type { MachineId, OutboxOp, Project, ProjectId, ThreadsCreateParams, UserMessage } from "./types.ts";
 
 /** The key a free chat's last machine is remembered under (it has no project). */
 export const FREE_CHAT_MACHINE_KEY = "free";
@@ -104,6 +104,22 @@ export const machineMemoryKey = (project: Pick<LogicalProject, "key"> | null | u
 export function resolveMachine(choices: readonly MachineChoice[], picked: MachineId | null | undefined, remembered: MachineId | null | undefined): MachineChoice | undefined {
   const id = (picked && choices.find((choice) => choice.machineId === picked && choice.selectable)?.machineId) ?? defaultMachine({ choices, lastUsed: remembered });
   return choices.find((choice) => choice.machineId === id);
+}
+
+/** The largest attachment upload, and the most attachment bytes a send queued for an away machine keeps on the machine the
+ *  user is at until it is back (`MAX_ASSET_BYTES` in the daemon, #446). */
+export const ATTACHMENT_LIMIT_BYTES = 50 * 1024 * 1024;
+
+/** The bytes of the attachments a message names, each counted once. */
+export function attachmentBytes(message: UserMessage | null | undefined): number {
+  const seen = new Set<string>();
+  let total = 0;
+  for (const part of message?.parts ?? []) {
+    if (part.type !== "attachment" || seen.has(part.asset_id)) continue;
+    seen.add(part.asset_id);
+    total += part.size;
+  }
+  return total;
 }
 
 /** The outbox operation for a new thread an away machine will make: the composer's `threads.create` parameters, with ids fixed now. */

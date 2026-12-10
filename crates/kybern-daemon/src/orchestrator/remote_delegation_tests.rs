@@ -840,6 +840,69 @@ async fn a_send_queued_for_an_offline_machine_arrives_when_it_returns_exactly_on
     assert_eq!(error.code, codes::INVALID_PARAMS);
 }
 
+/// An upload on machine `node`, as `POST /assets` stores it.
+fn upload(node: &Node, name: &str, media_type: &str, bytes: &[u8]) -> ContentPart {
+    let id = Uuid::now_v7();
+    std::fs::create_dir_all(&node.state.paths.assets).unwrap();
+    std::fs::write(node.state.paths.assets.join(id.to_string()), bytes).unwrap();
+    let info = kybern_protocol::methods::AssetInfo { id, name: name.into(), media_type: media_type.into(), size: bytes.len() as u64, created_at: chrono::Utc::now() };
+    node.state.store.asset_insert(&info).unwrap();
+    ContentPart::Attachment { asset_id: id, name: name.into(), media_type: media_type.into(), size: info.size }
+}
+
+/// #446: a new chat sent while its machine is away keeps its attachments on the machine the user is at, and they reach
+/// the agent when the machine returns, even with no client open by then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_chat_queued_for_an_offline_machine_brings_its_attachments() {
+    let Some(p) = Pair::new().await else { return };
+    p.b_offline().await;
+    let project = p.b.state.store.projects_list().unwrap().remove(0);
+    let image: Vec<u8> = (0..3000u32).map(|i| (i.wrapping_mul(2654435761) >> 7) as u8).collect();
+    // Larger than one `peer.asset.put` chunk, so it arrives in several.
+    let file: Vec<u8> = (0..(kybern_protocol::methods::ASSET_PUT_CHUNK_BYTES as u32 + 700_000)).map(|i| (i.wrapping_mul(40503) >> 5) as u8).collect();
+    let shot = upload(&p.a, "clipboard.png", "image/png", &image);
+    let notes = upload(&p.a, "notes.bin", "application/octet-stream", &file);
+    let message = UserMessage { parts: vec![ContentPart::Text { text: "What is in the picture?".into() }, shot.clone(), notes.clone()] };
+    let create = json!({ "project_id": project.id, "provider": {"kind": "claude-code", "instance": "default"}, "message": message });
+    let item = crate::network::outbox::enqueue(
+        &p.a.state,
+        OutboxEnqueueParams { target: p.b.id(), operation: OutboxOp { kind: OutboxKind::ThreadCreate, payload: create, operation_id: None } },
+    )
+    .unwrap();
+    assert!(!item.payload.to_string().contains(&base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &image)), "the outbox names the bytes, never holds them");
+    let thread_id: Uuid = item.payload["thread_id"].as_str().unwrap().parse().unwrap();
+
+    p.b_online().await;
+    eventually(|| async { (p.a.state.store.outbox_get(item.id).unwrap().unwrap().state == OutboxState::Delivered).then_some(()) }).await;
+    for (part, bytes) in [(&shot, &image), (&notes, &file)] {
+        let ContentPart::Attachment { asset_id, .. } = part else { unreachable!() };
+        assert!(p.b.state.store.asset_get(*asset_id).unwrap().is_some(), "b recorded the upload under the same id");
+        assert_eq!(&std::fs::read(p.b.state.paths.assets.join(asset_id.to_string())).unwrap(), bytes, "every byte arrived");
+    }
+    assert!(p.b.state.store.thread_get(thread_id).unwrap().is_some());
+    let agent = p.agent("What is in the picture?").await;
+    let transcript = agent.transcript().await;
+    assert!(transcript.contains(&base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &image)), "the agent got the image itself, not its name");
+    assert!(transcript.contains("[attached file notes.bin, read it at"), "and the file as a path on b");
+
+    // More than a send may keep while its machine is away is refused in words; the client keeps those until it is back.
+    p.b_offline().await;
+    // The record says how big it is; the bytes on disk don't matter for the check.
+    let asset_id = Uuid::now_v7();
+    std::fs::write(p.a.state.paths.assets.join(asset_id.to_string()), b"a stand-in").unwrap();
+    let size = kybern_protocol::methods::MAX_ASSET_BYTES + 1;
+    let record = kybern_protocol::methods::AssetInfo { id: asset_id, name: "huge.mov".into(), media_type: "video/quicktime".into(), size, created_at: chrono::Utc::now() };
+    p.a.state.store.asset_insert(&record).unwrap();
+    let big = ContentPart::Attachment { asset_id, name: record.name, media_type: record.media_type, size };
+    let send = json!({"thread_id": thread_id, "message": UserMessage { parts: vec![big] }});
+    let error = crate::network::outbox::enqueue(
+        &p.a.state,
+        OutboxEnqueueParams { target: p.b.id(), operation: OutboxOp { kind: OutboxKind::ThreadSend, payload: send, operation_id: None } },
+    )
+    .unwrap_err();
+    assert_eq!(error.problem().and_then(|problem| problem.subject).as_deref(), Some(crate::network::asset_push::ATTACHMENTS_TOO_LARGE));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stopping_the_parent_stops_its_remote_children_too() {
     let Some(p) = Pair::new().await else { return };

@@ -37,7 +37,7 @@ import { buildWorkHierarchy, shouldRevealLiveText, type Block, type TurnGroup } 
 import type { ContentPart, Diff, Problem, RuntimeTask, ThreadId } from '../../../../packages/kybern-client/src/types.ts'
 import { removePending, usePendingSend } from '../composer/pending.ts'
 import { machineName } from '../composer/outbox.ts'
-import { waitingLabel } from '../../../../packages/kybern-client/src/pendingSends.ts'
+import { heldWaitingLabel, isHeldCreate, waitingLabel } from '../../../../packages/kybern-client/src/pendingSends.ts'
 import { useNewChat } from '../composer/newChats.ts'
 import { PREPARING_WORKTREE } from '../../../../packages/kybern-client/src/newChat.ts'
 import { restoreToComposer, retryPending } from '../composer/store.ts'
@@ -144,7 +144,8 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
   // A group's worktrees are made one repository at a time: "Preparing worktrees… 2 of 3" (`threads.workspace_progress`).
   const progress = useWorkspaceProgress(preparing ? threadId : null)
   // A send queued for a machine that is away: "Waiting for satyamas" until it takes it (`composer/outbox.ts`).
-  const waiting = send?.state === 'waiting' ? waitingLabel(chat?.machineName ?? machineName(send.machineId)) : null
+  // One whose attachments are too large for the outbox waits in the app, which has to stay open (#446).
+  const waiting = send?.state === 'waiting' ? (isHeldCreate(chat?.outboxId) ? heldWaitingLabel : waitingLabel)(chat?.machineName ?? machineName(send.machineId)) : null
   // A long live turn can start before the loaded page, so its user message (and
   // with it `running`) is missing; the thread's status still says it is live.
   const running = !failed && (group.running || (threadRunning && isLast && !group.end))
@@ -316,7 +317,7 @@ export const TurnFooter = memo(function TurnFooter({ group, threadId, isLast }: 
   }, [threadId, group.work, group.end])
   const diff = useTurnDiff(threadId, group.turnId, !!group.end)
   return <div style={{ display: 'flex', flexDirection: 'column', paddingBottom: 10 }}>
-          {group.end && cards.below.map(card => <AgentItemCard key={card.id} result={card.result} inset={false} />)}
+          {group.end && cards.below.map(card => <AgentItemCard key={card.id} result={card.result} inset={false} threadId={threadId} />)}
           {group.end?.error && (
             <FailedTurn threadId={threadId} error={group.end.error} problem={group.end.problem} parts={group.user?.message.parts} projectId={projectId} />
           )}

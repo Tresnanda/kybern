@@ -4972,6 +4972,8 @@ export interface PeerFilesBeginParams { transfer_id: Uuid; name: string; is_fold
 export interface PeerFilesBeginResult { offsets: number[]; complete?: boolean; dest_path?: string | null }
 export interface PeerFilesChunkParams { transfer_id: Uuid; index: number; offset: number; data: string }
 export interface PeerFilesFinishResult { dest_path: string; files: number; bytes: number; skill?: SkillLanded | null }
+/** `peer.asset.put`: one chunk of an attachment a queued send names, stored on the target under the same id (#446). */
+export interface PeerAssetPutParams { asset_id: AssetId; name: string; media_type: string; size: number; sha256: string; offset: number; data: string }
 
 // ---- user skills on every machine (ADE-86; skill_sync.rs) ----
 
@@ -5782,6 +5784,7 @@ export interface Methods {
   "peer.git.import": [PeerGitImportParams, { commit: string; imported_ref: string }];
   "peer.thread.create": [ThreadsCreateParams, Thread];
   "peer.thread.send": [ThreadsSendParams, ThreadsSendResult];
+  "peer.asset.put": [PeerAssetPutParams, { have: number }];
   "threads.fork_note": [{ thread_id: ThreadId }, ThreadsForkNoteResult];
   "threads.fork_to_machine": [ThreadsForkToMachineParams, ThreadsForkToMachineResult];
   "peer.fork": [PeerForkParams, PeerForkResult];

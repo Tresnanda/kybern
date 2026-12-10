@@ -156,7 +156,7 @@ fn bearer(headers: &HeaderMap) -> Option<String> {
     headers.get(header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ").map(str::to_string)
 }
 
-const MAX_ASSET_BYTES: usize = 50 * 1024 * 1024;
+const MAX_ASSET_BYTES: usize = kybern_protocol::methods::MAX_ASSET_BYTES as usize;
 
 async fn upload_asset(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
     let origin = allowed_asset_origin(&headers);

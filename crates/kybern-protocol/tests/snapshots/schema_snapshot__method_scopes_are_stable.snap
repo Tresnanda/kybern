@@ -564,6 +564,8 @@ expression: scopes
   - "machine:delegate"
 - - peer.thread.send
   - "machine:delegate"
+- - peer.asset.put
+  - "machine:delegate"
 - - schedules.list
   - "orchestration:read"
 - - schedules.get
