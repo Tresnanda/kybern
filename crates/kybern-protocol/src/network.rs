@@ -157,6 +157,9 @@ pub mod features {
     /// Servers on other machines (design `mcp-gateway` §9): `peer.mcp.servers`, `peer.mcp.open` and its stream,
     /// `peer.mcp.release`, `peer.mcp.changed`, and `mcp.servers.list` `peers`. A machine without it shares nothing.
     pub const MCP_GATEWAY_PEERS_V1: &str = "mcp.gateway.peers.v1";
+    /// Several accounts per server (design `mcp-gateway` §10): `mcp.accounts.*`, `mcp.signin` `account` and
+    /// `add_account`, and `McpSelection.account` honoured.
+    pub const MCP_GATEWAY_ACCOUNTS_V1: &str = "mcp.gateway.accounts.v1";
 
     /// Every feature the network design names, in design order.
     pub const ALL: [&str; 41] = [

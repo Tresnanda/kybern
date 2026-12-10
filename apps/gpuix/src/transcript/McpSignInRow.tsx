@@ -1,13 +1,15 @@
 // A server the thread's sessions reach through the MCP gateway needs a sign-in (`mcp_sign_in_requested`). While it waits it is a card
-// under the turn, built like the pull request card (`PrCard.tsx`: the raised rim, the band, a 28 tile): the server's tile, "Sign in to
-// tracker to use its tools", Sign in and an icon-only Dismiss. While the browser is open the card holds the sign-in's own controls
+// under the turn, built like the pull request card (`PrCard.tsx`: the raised rim, the band, a 28 tile): the server's tile as
+// Settings → Tools draws it (the brand's mark, else a globe), "Sign in to Sentry to use its tools" (a catalog service by its
+// proper name), Sign in and an icon-only Dismiss. While the browser is open the card holds the sign-in's own controls
 // (`mcp/SignInPanel.tsx`). Signed in, or dismissed, it settles to one quiet line.
 import { useEffect, useState } from 'react'
 import type { McpSignInRequest, McpSignInResolution, ThreadId } from '../../../../packages/kybern-client/src/types.ts'
-import { AgentTile } from '../kit/AgentTile.tsx'
 import { Button } from '../kit/Button.tsx'
 import { GlassEdge } from '../kit/GlassEdge.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
+import { shownName } from '../mcp/catalog.ts'
+import { ServerTile } from '../mcp/ServerTile.tsx'
 import { SignInPanel } from '../mcp/SignInPanel.tsx'
 import { forgetSignIn, signInTo, usePendingSignIn } from '../mcp/signIn.ts'
 import { N } from '../nav/glyphs.ts'
@@ -38,9 +40,12 @@ export function McpSignInRow({ threadId, request, resolution }: { threadId: Thre
     finally { setDismissing(false) }
   }
   const on = request.machine_name ? ` on ${request.machine_name}` : ''
+  // A card shown before the request carried the address has only the name: it draws the MCP mark.
+  const transport = request.url ? { type: 'http' as const, url: request.url } : null
+  const name = transport ? shownName({ name: request.server, server: { transport } }) : request.server
 
   if (resolution) {
-    const line = resolution === 'signed_in' ? `Signed in to ${request.server}${on}` : `Dismissed the sign-in to ${request.server}${on}`
+    const line = resolution === 'signed_in' ? `Signed in to ${name}${on}` : `Dismissed the sign-in to ${name}${on}`
     return <div testId={`mcp-sign-in-row:${request.id}`} role="status" style={{ display: 'flex', alignItems: 'center', gap: 8, height: ROW_LINE, marginTop: 6, marginBottom: 6, minWidth: 0 }}>
       <RowIcon source={resolution === 'signed_in' ? T.check : N.x} color={muted(t)} />
       <Label color={muted(t)} lineHeight={ROW_LINE} truncate style={{ flexShrink: 1, minWidth: 0 }}>{line}</Label>
@@ -52,8 +57,8 @@ export function McpSignInRow({ threadId, request, resolution }: { threadId: Thre
     <div testId={`mcp-sign-in-row:${request.id}`} role="status" style={{ position: 'relative', display: 'flex', flexDirection: 'column', marginTop: 8, marginBottom: 12, borderRadius: RADIUS, overflow: 'hidden', borderWidth: 1, borderColor: raisedRim(g, border), backgroundColor: g.on ? g.raised : undefined }}>
       <GlassEdge radius={RADIUS} color={g.highlight} />
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingLeft: 10, paddingRight: 8, paddingTop: 9, paddingBottom: 9, backgroundColor: g.on ? g.band : over(alpha(t.codeSurface, 0.4), t.surface) }}>
-        <AgentTile name={request.server} size={28} />
-        <Label color={fg(t, 0.94)} lineHeight={TEXT.lineHeight} weight={500} truncate style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{`Sign in to ${request.server}${on} to use its tools`}</Label>
+        <ServerTile name={request.server} transport={transport} size={28} />
+        <Label color={fg(t, 0.94)} lineHeight={TEXT.lineHeight} weight={500} truncate style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{`Sign in to ${name}${on} to use its tools`}</Label>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
           {!sign && <Button testId="mcp-sign-in-row-sign-in" variant="primary" size="sm" onClick={() => void signInTo(request.server, holder)}>Sign in</Button>}
           <IconButton testId="mcp-sign-in-row-dismiss" icon={N.x} label="Dismiss" size="sm" disabled={dismissing} onClick={() => void dismiss()} />

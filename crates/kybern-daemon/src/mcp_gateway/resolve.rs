@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use kybern_protocol::rpc::{Problem, ProblemAction, ProblemKind};
 use kybern_protocol::{
-    McpGatewaySettings, McpOAuthConfig, McpProcessMode, McpSecretValue, McpSelection, McpServer, McpSharedServer, McpTransport, McpVariable,
+    MCP_FIRST_ACCOUNT, McpGatewaySettings, McpOAuthConfig, McpProcessMode, McpSecretValue, McpSelection, McpServer, McpSharedServer,
+    McpTransport, McpVariable,
 };
 use sha2::{Digest, Sha256};
 
@@ -24,9 +25,20 @@ pub struct Scope<'a> {
 /// Where a secret value of a server lives in the secret store.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SecretKey<'a> {
-    Env { server: &'a str, name: &'a str },
-    Header { server: &'a str, name: &'a str },
-    ClientSecret { server: &'a str },
+    Env {
+        server: &'a str,
+        name: &'a str,
+    },
+    /// `account`: an account of its own values (`McpAccount::values`); absent for the server's own values,
+    /// which are its first account's.
+    Header {
+        server: &'a str,
+        name: &'a str,
+        account: Option<&'a str>,
+    },
+    ClientSecret {
+        server: &'a str,
+    },
 }
 
 impl SecretKey<'_> {
@@ -39,7 +51,13 @@ impl SecretKey<'_> {
         };
         match self {
             Self::Env { server, name } => format!("mcp.{server}.env.{}", short(name)),
-            Self::Header { server, name } => format!("mcp.{server}.header.{}", short(&name.to_ascii_lowercase())),
+            Self::Header { server, name, account } => {
+                let base = format!("mcp.{server}.header.{}", short(&name.to_ascii_lowercase()));
+                match account.filter(|account| *account != MCP_FIRST_ACCOUNT) {
+                    Some(account) => format!("{base}.{account}"),
+                    None => base,
+                }
+            }
             Self::ClientSecret { server } => format!("mcp.{server}.oauth.client-secret"),
         }
     }
@@ -134,11 +152,28 @@ pub fn effective(gateway: &McpGatewaySettings, scope: &Scope, name: &str, server
         Some(_) => thread.and_then(|choice| choice.enabled).unwrap_or(in_project),
         None => in_project,
     };
+    let held = |account: &String| server.accounts.iter().any(|held| &held.id == account);
+    // A choice naming an account that was removed falls back to the default, then the first.
     let account = thread
         .and_then(|choice| choice.account.clone())
-        .or_else(|| project.and_then(|choice| choice.account.clone()))
-        .or_else(|| server.default_account.clone());
+        .filter(held)
+        .or_else(|| project.and_then(|choice| choice.account.clone()).filter(held))
+        .or_else(|| server.default_account.clone().filter(held))
+        .or_else(|| server.accounts.first().map(|account| account.id.clone()));
     Effective { enabled, inherited, selection: own.cloned(), account }
+}
+
+/// Whether a project or thread asked for Use both on `name` (either level).
+fn use_both(gateway: &McpGatewaySettings, scope: &Scope, name: &str) -> bool {
+    selection(&gateway.threads, scope.thread_id, name).is_some_and(|choice| choice.use_both)
+        || selection(&gateway.projects, scope.project_id, name).is_some_and(|choice| choice.use_both)
+}
+
+/// The account whose header values a route of `account` sends: its own for an account of values, else the
+/// server's own (the first account's).
+fn values_account<'a>(server: &'a McpServer, account: Option<&'a str>) -> Option<&'a str> {
+    let account = account?;
+    server.accounts.iter().find(|held| held.id == account && held.values).map(|held| held.id.as_str())
 }
 
 /// The servers a session of `scope` gets (design §5). `env` reads the daemon's environment and
@@ -160,23 +195,37 @@ pub fn resolve(
         if !effective.enabled {
             continue;
         }
-        let mut missing = Vec::new();
-        let mut unsaved = Vec::new();
-        let transport = expand_transport(name, &server.transport, env, secret, &mut missing, &mut unsaved);
-        let oauth = server.oauth.as_ref().map(|oauth| expand_oauth(name, oauth, env, secret, &mut missing, &mut unsaved));
-        if let Some(problem) = missing_problem(name, &missing, &unsaved) {
-            resolution.left_out.push(LeftOut { server: name.clone(), problem });
-            continue;
+        // The chosen account under the plain name; with Use both, each other account under `<name>-<label>` (D10).
+        let mut accounts = vec![(name.clone(), effective.account.clone())];
+        if use_both(gateway, scope, name) {
+            for account in server.accounts.iter().filter(|account| Some(&account.id) != effective.account.as_ref()) {
+                let mut route = remote_route_name(name, &account.label);
+                if gateway.servers.contains_key(&route) || accounts.iter().any(|(taken, _)| taken == &route) {
+                    route = format!("{name}-{}", account.id);
+                }
+                accounts.push((route, Some(account.id.clone())));
+            }
         }
-        resolution.servers.push(ResolvedServer {
-            route: name.clone(),
-            server: name.clone(),
-            transport,
-            process: server.process,
-            oauth,
-            account: effective.account,
-            host: None,
-        });
+        for (route, account) in accounts {
+            let mut missing = Vec::new();
+            let mut unsaved = Vec::new();
+            let values = values_account(server, account.as_deref());
+            let transport = expand_transport(name, values, &server.transport, env, secret, &mut missing, &mut unsaved);
+            let oauth = server.oauth.as_ref().map(|oauth| expand_oauth(name, oauth, env, secret, &mut missing, &mut unsaved));
+            if let Some(problem) = missing_problem(name, &missing, &unsaved) {
+                resolution.left_out.push(LeftOut { server: route, problem });
+                continue;
+            }
+            resolution.servers.push(ResolvedServer {
+                route,
+                server: name.clone(),
+                transport,
+                process: server.process,
+                oauth,
+                account,
+                host: None,
+            });
+        }
     }
     resolution
 }
@@ -270,8 +319,11 @@ fn name_choice<'a>(gateway: &'a McpGatewaySettings, scope: &Scope, name: &str) -
     } else {
         thread.and_then(|choice| choice.enabled).or_else(|| project.and_then(|choice| choice.enabled)).unwrap_or(true)
     };
-    let host = thread.and_then(|choice| choice.host.as_deref()).or_else(|| project.and_then(|choice| choice.host.as_deref()));
-    let both = thread.is_some_and(|choice| choice.use_both) || project.is_some_and(|choice| choice.use_both);
+    // The machine and Use both are one choice: a thread that makes it replaces the project's whole.
+    let places = |choice: &&McpSelection| choice.host.is_some() || choice.use_both;
+    let level = thread.filter(places).or_else(|| project.filter(places));
+    let host = level.and_then(|choice| choice.host.as_deref());
+    let both = level.is_some_and(|choice| choice.use_both);
     (enabled, host, both)
 }
 
@@ -365,8 +417,16 @@ pub fn still_allows(
     if !effective(gateway, scope, &routed.server, server).enabled {
         return false;
     }
+    // A removed account's route ends with it.
+    if let Some(account) = &routed.account
+        && !server.accounts.is_empty()
+        && !server.accounts.iter().any(|held| &held.id == account)
+    {
+        return false;
+    }
     // Settings keep references; the route keeps what the session expanded. Secrets are compared as stored.
-    let template = template_transport(&routed.server, &server.transport, secret);
+    let values = values_account(server, routed.account.as_deref());
+    let template = template_transport(&routed.server, values, &server.transport, secret);
     let Some(template) = template else { return false };
     if !expands_to_transport(&template, &routed.transport) {
         return false;
@@ -402,6 +462,7 @@ fn variable_value<'a>(
 
 fn expand_transport(
     server: &str,
+    account: Option<&str>,
     transport: &McpTransport,
     env: &dyn Fn(&str) -> Option<String>,
     secret: &dyn Fn(&SecretKey) -> Option<String>,
@@ -430,7 +491,7 @@ fn expand_transport(
             let url = expand(url);
             let mut out = Vec::new();
             for header in headers {
-                let raw = variable_value(server, header, |server, name| SecretKey::Header { server, name }, secret, unsaved);
+                let raw = variable_value(server, header, |server, name| SecretKey::Header { server, name, account }, secret, unsaved);
                 out.push(McpVariable {
                     name: header.name.clone(),
                     value: vars::expand(&raw, env, missing),
@@ -504,7 +565,12 @@ fn missing_problem(server: &str, missing: &[String], unsaved: &[String]) -> Opti
 }
 
 /// The transport as settings say, secrets read from the store but references kept.
-fn template_transport(server: &str, transport: &McpTransport, secret: &dyn Fn(&SecretKey) -> Option<String>) -> Option<McpTransport> {
+fn template_transport(
+    server: &str,
+    account: Option<&str>,
+    transport: &McpTransport,
+    secret: &dyn Fn(&SecretKey) -> Option<String>,
+) -> Option<McpTransport> {
     let read = |variable: &McpVariable, key: SecretKey| -> Option<McpVariable> {
         let value = if variable.value_redacted { secret(&key)? } else { variable.value.clone() };
         Some(McpVariable { name: variable.name.clone(), value, secret: variable.secret, value_redacted: false })
@@ -518,7 +584,10 @@ fn template_transport(server: &str, transport: &McpTransport, secret: &dyn Fn(&S
         },
         McpTransport::Http { url, headers } => McpTransport::Http {
             url: url.clone(),
-            headers: headers.iter().map(|header| read(header, SecretKey::Header { server, name: &header.name })).collect::<Option<_>>()?,
+            headers: headers
+                .iter()
+                .map(|header| read(header, SecretKey::Header { server, name: &header.name, account }))
+                .collect::<Option<_>>()?,
         },
     })
 }
@@ -630,7 +699,7 @@ mod tests {
     }
 
     fn secrets(key: &SecretKey) -> Option<String> {
-        (key == &SecretKey::Header { server: "linear", name: "X-Api-Key" }).then(|| "stored".to_string())
+        (key == &SecretKey::Header { server: "linear", name: "X-Api-Key", account: None }).then(|| "stored".to_string())
     }
 
     fn names(resolution: &Resolution) -> Vec<&str> {
@@ -691,9 +760,15 @@ mod tests {
         assert!(resolution.left_out[0].problem.detail.as_deref().unwrap().contains("UNSET"));
     }
 
+    fn account(id: &str, label: &str) -> kybern_protocol::McpAccount {
+        kybern_protocol::McpAccount { id: id.into(), label: label.into(), identity: None, values: false }
+    }
+
     #[test]
     fn the_account_comes_from_the_thread_then_the_project_then_the_default() {
-        let mut settings = gateway(vec![("linear", McpServer { default_account: Some("work".into()), ..http("https://l", vec![]) })]);
+        let accounts = vec![account("home", "Home"), account("work", "Work"), account("side", "Side")];
+        let mut settings =
+            gateway(vec![("linear", McpServer { default_account: Some("work".into()), accounts, ..http("https://l", vec![]) })]);
         let scope = Scope { project_id: Some("p"), thread_id: Some("t"), coordinator: false };
         assert_eq!(resolve(&settings, &scope, &env, &secrets).servers[0].account.as_deref(), Some("work"));
         settings
@@ -704,6 +779,60 @@ mod tests {
             .threads
             .insert("t".into(), [("linear".to_string(), McpSelection { account: Some("side".into()), ..Default::default() })].into());
         assert_eq!(resolve(&settings, &scope, &env, &secrets).servers[0].account.as_deref(), Some("side"));
+        // A choice naming a removed account falls back to the default, then to the first account.
+        settings.servers.get_mut("linear").unwrap().accounts.retain(|account| account.id != "side" && account.id != "home");
+        assert_eq!(resolve(&settings, &scope, &env, &secrets).servers[0].account.as_deref(), Some("work"));
+        let server = settings.servers.get_mut("linear").unwrap();
+        server.default_account = Some("gone".into());
+        server.accounts.insert(0, account("a1", "First"));
+        assert_eq!(resolve(&settings, &scope, &env, &secrets).servers[0].account.as_deref(), Some("a1"));
+        // No accounts at all: none named, so the server's own sign-in and values.
+        settings.servers.get_mut("linear").unwrap().accounts.clear();
+        assert_eq!(resolve(&settings, &scope, &env, &secrets).servers[0].account, None);
+    }
+
+    #[test]
+    fn use_both_gives_each_account_its_own_name_with_its_own_values() {
+        let accounts = vec![account("a1", "ana@example.test"), kybern_protocol::McpAccount { values: true, ..account("a2", "Work") }];
+        let mut settings = gateway(vec![(
+            "linear",
+            McpServer { default_account: Some("a2".into()), accounts, ..http("https://l", vec![saved("X-Api-Key")]) },
+        )]);
+        let values = |key: &SecretKey| match key {
+            SecretKey::Header { server: "linear", account: None, .. } => Some("first".to_string()),
+            SecretKey::Header { server: "linear", account: Some("a2"), .. } => Some("work".to_string()),
+            _ => None,
+        };
+        let header = |route: &ResolvedServer| match &route.transport {
+            McpTransport::Http { headers, .. } => headers[0].value.clone(),
+            McpTransport::Stdio { .. } => unreachable!(),
+        };
+        let scope = Scope { project_id: Some("p"), thread_id: Some("t"), coordinator: false };
+        // The default account's values under the one name: agents never see which.
+        let resolution = resolve(&settings, &scope, &env, &values);
+        assert_eq!(names(&resolution), vec!["linear"]);
+        assert_eq!((resolution.servers[0].account.as_deref(), header(&resolution.servers[0]).as_str()), (Some("a2"), "work"));
+        // The thread picks the first account: the first account's values (the server's own).
+        let pick = McpSelection { account: Some("a1".into()), ..Default::default() };
+        settings.threads.insert("t".into(), [("linear".to_string(), pick)].into());
+        let resolution = resolve(&settings, &scope, &env, &values);
+        assert_eq!(header(&resolution.servers[0]), "first");
+        // Use both: the chosen one keeps the name, the other gets `<name>-<label>`.
+        settings.threads.get_mut("t").unwrap().get_mut("linear").unwrap().use_both = true;
+        let resolution = resolve(&settings, &scope, &env, &values);
+        assert_eq!(names(&resolution), vec!["linear", "linear-work"]);
+        assert_eq!(resolution.servers.iter().map(header).collect::<Vec<_>>(), vec!["first", "work"]);
+        assert!(resolution.servers.iter().all(|route| still_allows(&settings, &scope, route, &env, &values)));
+        // Removing an account ends its route.
+        let routed = resolution.servers[1].clone();
+        settings.servers.get_mut("linear").unwrap().accounts.retain(|account| account.id != "a2");
+        assert!(!still_allows(&settings, &scope, &routed, &env, &values));
+        // An account of values whose value is gone is left out on its own.
+        let only_first = |key: &SecretKey| matches!(key, SecretKey::Header { account: None, .. }).then(|| "first".to_string());
+        settings.servers.get_mut("linear").unwrap().accounts.push(kybern_protocol::McpAccount { values: true, ..account("a3", "Lost") });
+        let resolution = resolve(&settings, &scope, &env, &only_first);
+        assert_eq!(names(&resolution), vec!["linear"]);
+        assert_eq!(resolution.left_out.iter().map(|left| left.server.as_str()).collect::<Vec<_>>(), vec!["linear-lost"]);
     }
 
     #[test]
@@ -794,6 +923,16 @@ mod tests {
             routes(&resolve_with_peers(&settings, &scope, &peers, &env, &secrets)),
             vec![("github", Some("m1")), ("github-vps", Some("m2"))]
         );
+        // The project picks a machine and the thread asks for Use both: the thread's choice replaces the project's.
+        settings
+            .projects
+            .insert("p".into(), [("github".to_string(), McpSelection { host: Some("m2".into()), ..Default::default() })].into());
+        choose(&mut settings, "t", "github", McpSelection { use_both: true, ..Default::default() });
+        assert_eq!(
+            routes(&resolve_with_peers(&settings, &scope, &peers, &env, &secrets)),
+            vec![("github", None), ("github-mac-mini", Some("m1")), ("github-vps", Some("m2"))]
+        );
+        assert_eq!(routes(&resolve_with_peers(&settings, &other, &peers, &env, &secrets)), vec![("github", Some("m2"))]);
         assert_eq!(remote_route_name("github", "  Treshnanda's MacBook Pro (2) "), "github-treshnanda-s-mac");
     }
 
@@ -856,11 +995,11 @@ mod tests {
 
     #[test]
     fn secret_names_fit_the_store() {
-        let name = SecretKey::Header { server: "github", name: "X-Weird Header!" }.store_name();
+        let name = SecretKey::Header { server: "github", name: "X-Weird Header!", account: None }.store_name();
         assert!(name.starts_with("mcp.github.header.") && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')));
         assert_eq!(
-            SecretKey::Header { server: "a", name: "Authorization" }.store_name(),
-            SecretKey::Header { server: "a", name: "authorization" }.store_name()
+            SecretKey::Header { server: "a", name: "Authorization", account: None }.store_name(),
+            SecretKey::Header { server: "a", name: "authorization", account: Some(MCP_FIRST_ACCOUNT) }.store_name()
         );
     }
 }

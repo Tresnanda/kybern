@@ -102,6 +102,34 @@ enum McpCmd {
         name: String,
         #[arg(long)]
         callback: Option<String>,
+        /// Sign this account in again (its id, from `kybern mcp list`).
+        #[arg(long, conflicts_with = "add_account")]
+        account: Option<String>,
+        /// Sign in as another account, kept next to the others.
+        #[arg(long)]
+        add_account: bool,
+    },
+    /// Add an account of a server's secret header values: `--value Header=value` for each secret header.
+    AccountAdd {
+        name: String,
+        #[arg(long)]
+        label: String,
+        #[arg(long = "value")]
+        values: Vec<String>,
+    },
+    /// Rename an account, or make it the server's default.
+    AccountUpdate {
+        name: String,
+        account: String,
+        #[arg(long)]
+        label: Option<String>,
+        #[arg(long)]
+        make_default: bool,
+    },
+    /// Forget an account's sign-in or values.
+    AccountRemove {
+        name: String,
+        account: String,
     },
     Signout {
         name: String,
@@ -136,8 +164,11 @@ enum McpCmd {
         #[arg(long)]
         project: Option<String>,
         /// The machine, by name or id.
-        #[arg(long, conflicts_with_all = ["both", "here"], required_unless_present_any = ["both", "here"])]
+        #[arg(long, conflicts_with_all = ["both", "here"], required_unless_present_any = ["both", "here", "account"])]
         machine: Option<String>,
+        /// The account, by id or label (D10).
+        #[arg(long)]
+        account: Option<String>,
         #[arg(long, conflicts_with = "here")]
         both: bool,
         #[arg(long)]
@@ -3021,14 +3052,35 @@ pub async fn run() -> Result<()> {
                 let result = client.call::<McpFound>(Empty {}).await?;
                 println!("{}", serde_json::to_string_pretty(&result)?);
             }
-            McpCmd::Signin { name, callback } => {
-                let result = client.call::<McpSignIn>(kybern_protocol::McpSignInParams { name, callback }).await?;
+            McpCmd::Signin { name, callback, account, add_account } => {
+                let result = client.call::<McpSignIn>(kybern_protocol::McpSignInParams { name, callback, account, add_account }).await?;
                 match result.authorization_url {
                     Some(url) => {
                         println!("Open this page and approve, then run again with --callback <the address your browser ended on>:\n{url}")
                     }
                     None => println!("Signed in."),
                 }
+            }
+            McpCmd::AccountAdd { name, label, values } => {
+                let values = values
+                    .iter()
+                    .map(|pair| {
+                        let (header, value) = pair.split_once('=').ok_or_else(|| anyhow::anyhow!("Write each value as Header=value."))?;
+                        Ok(kybern_protocol::McpVariable { name: header.into(), value: value.into(), secret: true, value_redacted: false })
+                    })
+                    .collect::<anyhow::Result<Vec<_>>>()?;
+                let result = client.call::<McpAccountsAdd>(kybern_protocol::McpAccountAddParams { name, label, values }).await?;
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            }
+            McpCmd::AccountUpdate { name, account, label, make_default } => {
+                let result = client
+                    .call::<McpAccountsUpdate>(kybern_protocol::McpAccountUpdateParams { name, account, label, make_default })
+                    .await?;
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            }
+            McpCmd::AccountRemove { name, account } => {
+                let result = client.call::<McpAccountsRemove>(kybern_protocol::McpAccountRemoveParams { name, account }).await?;
+                println!("{}", serde_json::to_string_pretty(&result)?);
             }
             McpCmd::Signout { name } => {
                 let result = client.call::<McpSignOut>(kybern_protocol::McpServerNameParams { name }).await?;
@@ -3049,7 +3101,19 @@ pub async fn run() -> Result<()> {
                 let result = client.call::<McpServersList>(kybern_protocol::McpServersListParams { probe, project_id, thread_id }).await?;
                 println!("{}", serde_json::to_string_pretty(&result.peers)?);
             }
-            McpCmd::Use { name, thread, project, machine, both, here } => {
+            McpCmd::Use { name, thread, project, machine, both, here, account } => {
+                let account = match account {
+                    Some(account) => {
+                        let listed = client.call::<McpServersList>(kybern_protocol::McpServersListParams::default()).await?;
+                        let server = listed.servers.iter().find(|entry| entry.name == name).map(|entry| &entry.server);
+                        let held = server.and_then(|server| {
+                            server.accounts.iter().find(|held| held.id == account || held.label.eq_ignore_ascii_case(&account))
+                        });
+                        Some(held.map(|held| held.id.clone()).ok_or_else(|| anyhow::anyhow!("{name} has no account {account}."))?)
+                    }
+                    None => None,
+                };
+                let moves = machine.is_some() || here || both;
                 let host = match machine {
                     Some(machine) => {
                         let listed = client.call::<McpServersList>(kybern_protocol::McpServersListParams::default()).await?;
@@ -3074,8 +3138,13 @@ pub async fn run() -> Result<()> {
                 };
                 let choices = level.entry(key.clone()).or_default();
                 let mut choice = choices.remove(&name).unwrap_or_default();
-                choice.host = if here { None } else { host };
-                choice.use_both = both;
+                if moves {
+                    choice.host = if here { None } else { host };
+                    choice.use_both = both;
+                }
+                if account.is_some() {
+                    choice.account = account.clone();
+                }
                 if choice != kybern_protocol::McpSelection::default() {
                     choices.insert(name.clone(), choice);
                 }
@@ -3083,16 +3152,21 @@ pub async fn run() -> Result<()> {
                     level.remove(&key);
                 }
                 client.call::<SettingsUpdate>(SettingsUpdateParams { settings, base: Some(base) }).await?;
-                println!(
-                    "{name}: {}",
-                    if here {
-                        "this machine's wins"
-                    } else if both {
-                        "every machine's, each under its own name"
-                    } else {
-                        "the chosen machine's"
-                    }
-                );
+                if let Some(account) = &account {
+                    println!("{name}: account {account}");
+                }
+                if moves {
+                    println!(
+                        "{name}: {}",
+                        if here {
+                            "this machine's wins"
+                        } else if both {
+                            "every machine's, each under its own name"
+                        } else {
+                            "the chosen machine's"
+                        }
+                    );
+                }
             }
         },
         Cmd::Preview { cmd } => preview_cmd(&client, cmd, json).await?,

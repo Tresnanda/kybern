@@ -180,14 +180,22 @@ impl McpProcessMode {
     }
 }
 
-/// One sign-in of a server, without its secrets.
+/// The id of a server's first account. Its sign-in and secret values are kept under the names a server without
+/// accounts uses, so a server signed in before accounts existed keeps its sign-in as this account.
+pub const MCP_FIRST_ACCOUNT: &str = "a1";
+
+/// One account of a server: an OAuth sign-in or a set of secret header values (D10), without its secrets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct McpAccount {
     pub id: String,
+    /// What people see; the issuer's email or name at first, renamable.
     pub label: String,
     /// What the issuer said about it (an email or a name), when it said anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<String>,
+    /// A set of the server's secret header values rather than a sign-in (`mcp.accounts.add`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub values: bool,
 }
 
 /// A project's or thread's choice for one server.
@@ -233,6 +241,9 @@ pub struct McpServerScope {
     pub inherited: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selection: Option<McpSelection>,
+    /// The account sessions here use: this level's choice, the level above's, the server's default, else its first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 /// One server in `mcp.servers.list`.
@@ -242,12 +253,15 @@ pub struct McpServerEntry {
     /// Its settings, with secret values redacted.
     pub server: McpServer,
     pub status: McpServerStatus,
-    /// Kybern holds a usable OAuth sign-in for it.
+    /// Kybern holds a usable OAuth sign-in for it (its default account's).
     #[serde(default, skip_serializing_if = "is_false")]
     pub signed_in: bool,
     /// It offers an OAuth sign-in. Optional while it answers without one: only `needs_sign_in` requires it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub can_sign_in: bool,
+    /// Accounts whose OAuth sign-in Kybern no longer holds: each needs signing in again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signed_out_accounts: Vec<String>,
     /// What to fix, when it can't be used (a missing variable, a failed start).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<crate::rpc::Problem>,
@@ -364,6 +378,12 @@ pub struct McpServerNameParams {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct McpSignInParams {
     pub name: String,
+    /// Sign this account in again. Absent: the server's default account (its first, for a server without one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// Add an account: the same sign-in, kept next to the others (D10).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub add_account: bool,
     /// The address the browser went to after approving, pasted back (RFC 8252 loopback redirect).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callback: Option<String>,
@@ -382,6 +402,36 @@ pub struct McpSignInResult {
     #[serde(default)]
     pub listening: bool,
     pub signed_in: bool,
+    /// The account this sign-in is for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
+/// `mcp.accounts.add`: another set of a server's secret header values, as an account of its own (D10).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct McpAccountAddParams {
+    pub name: String,
+    pub label: String,
+    /// A value for each of the server's secret headers, by header name.
+    pub values: Vec<McpVariable>,
+}
+
+/// `mcp.accounts.update`: rename an account, or make it the server's default.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct McpAccountUpdateParams {
+    pub name: String,
+    pub account: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub make_default: bool,
+}
+
+/// `mcp.accounts.remove`: forget an account's sign-in or values; projects and threads that chose it use the default.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct McpAccountRemoveParams {
+    pub name: String,
+    pub account: String,
 }
 
 /// `mcp.signin.handoff`, sent to the daemon on the computer with the browser: catch the redirect of
@@ -457,6 +507,9 @@ pub struct McpSignInRequest {
     pub machine_id: Option<crate::MachineId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine_name: Option<String>,
+    /// The server's address when the card was shown, so the card can draw its catalog tile and name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 /// How a Sign in card ended.

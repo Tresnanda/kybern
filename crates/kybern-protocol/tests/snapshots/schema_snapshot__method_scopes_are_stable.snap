@@ -428,6 +428,12 @@ expression: scopes
   - "access:write"
 - - mcp.signin.dismiss
   - "orchestration:operate"
+- - mcp.accounts.add
+  - "orchestration:operate"
+- - mcp.accounts.update
+  - "orchestration:operate"
+- - mcp.accounts.remove
+  - "orchestration:operate"
 - - mcp.signout
   - "orchestration:operate"
 - - mcp.check

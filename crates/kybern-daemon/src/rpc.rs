@@ -1232,6 +1232,9 @@ async fn dispatch_part_13(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
         McpSignIn::NAME => ok(crate::mcp_gateway::rpc::sign_in(state, parse(params)?).await?),
         McpSignInHandoff::NAME => ok(crate::mcp_gateway::rpc::handoff(state, parse(params)?).await?),
         McpSignInDismiss::NAME => ok(crate::mcp_gateway::rpc::dismiss(state, parse(params)?)?),
+        McpAccountsAdd::NAME => ok(crate::mcp_gateway::rpc::accounts_add(state, parse(params)?).await?),
+        McpAccountsUpdate::NAME => ok(crate::mcp_gateway::rpc::accounts_update(state, parse(params)?).await?),
+        McpAccountsRemove::NAME => ok(crate::mcp_gateway::rpc::accounts_remove(state, parse(params)?).await?),
         McpSignOut::NAME => {
             let p: kybern_protocol::McpServerNameParams = parse(params)?;
             ok(crate::mcp_gateway::rpc::sign_out(state, &p.name).await?)

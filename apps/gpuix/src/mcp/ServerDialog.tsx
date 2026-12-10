@@ -26,6 +26,7 @@ import { requireClient } from '../state.ts'
 import { FONT_MONO } from '../theme.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { draftErrors, firstToEnter, hasErrors, offersSignIn, serverFromDraft, statusLabel, statusTone, variableDraft, type ServerDraft, type VariableDraft } from './model.ts'
+import { AccountsField, showsAccounts } from './Accounts.tsx'
 import { ServerTile } from './ServerTile.tsx'
 import { SignInPanel } from './SignInPanel.tsx'
 import { signInTo, usePendingSignIn } from './signIn.ts'
@@ -44,9 +45,11 @@ export interface ServerDialogProps {
   onRemove?: (name: string) => Promise<void>
   /** Check the saved server again (its problem's Try again). */
   onCheck?: (name: string) => Promise<void>
+  /** An account was added, renamed, made the default or removed: the list the daemon answered with. */
+  onAccountsChanged?: (list: McpServersListResult) => void
 }
 
-export function ServerDialog({ initial, entry, taken, dropped = [], onClose, onSaved, onSignOut, onRemove, onCheck }: ServerDialogProps) {
+export function ServerDialog({ initial, entry, taken, dropped = [], onClose, onSaved, onSignOut, onRemove, onCheck, onAccountsChanged }: ServerDialogProps) {
   const t = useTheme()
   useSettingsModal(true)
   const [draft, setDraft] = useState(initial)
@@ -78,7 +81,8 @@ export function ServerDialog({ initial, entry, taken, dropped = [], onClose, onS
   return <Dialog onClose={onClose} width={560} testId="mcp-server-dialog">
     <DialogHeader title={editing ? initial.previousName! : initial.name ? `Add ${initial.name}` : 'Add server'} onClose={onClose} />
     <DialogBody footer scroll>
-      {entry && <StatusWell entry={entry} onSignOut={onSignOut} onCheck={onCheck} />}
+      {entry && <StatusWell entry={entry} onSignOut={(entry.server.accounts?.length ?? 0) > 0 ? undefined : onSignOut} onCheck={onCheck} />}
+      {entry && onAccountsChanged && showsAccounts(entry) && <AccountsField entry={entry} onChanged={onAccountsChanged} />}
       <Field label="Name">
         <TextField testId="mcp-server-name" label="Name" placeholder="github" value={draft.name} invalid={!!nameError} autoFocus={!focusRow} {...{ spellcheck: false, autocomplete: 'off' }} onChange={(value) => change({ name: value.toLowerCase() })} onSubmit={() => void save()} width="100%" />
         {nameError && <FieldError>{nameError}</FieldError>}

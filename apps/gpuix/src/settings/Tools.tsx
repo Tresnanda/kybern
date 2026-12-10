@@ -6,19 +6,21 @@
 import { createPortal, type PublicInstance } from '@gpuix/react'
 import { useContext, useEffect, useState, type ReactNode } from 'react'
 import { asError } from '../../../../packages/kybern-client/src/problem.ts'
-import type { McpFoundServer, McpServer, McpServerEntry, McpServersListResult } from '../../../../packages/kybern-client/src/types.ts'
+import type { McpFoundServer, McpPeerServerEntry, McpServer, McpServerEntry, McpServersListResult } from '../../../../packages/kybern-client/src/types.ts'
 import { Button } from '../kit/Button.tsx'
 import { GlassEdge } from '../kit/GlassEdge.tsx'
 import { SearchField } from '../kit/SearchField.tsx'
 import { Switch } from '../kit/Switch.tsx'
 import { useControls } from '../kit/controls.ts'
 import { Icon } from '../icons.tsx'
-import { CATALOG, catalogEntryOf, catalogLeft, catalogName, catalogServer, matchesSearch, type CatalogEntry } from '../mcp/catalog.ts'
+import { CATALOG, catalogEntryOf, catalogLeft, catalogName, catalogServer, matchesSearch, shownName, type CatalogEntry } from '../mcp/catalog.ts'
 import { clearFocusedServer, useFocusedServer } from '../mcp/focus.ts'
 import { draftFromFound, draftFromServer, emptyDraft, foundAction, foundAgents, foundFiles, isFull, keepStatuses, MCP_GATEWAY_FEATURE, needsSignIn, sortFound, sortServers, statusLabel, statusTone, unsupportedWhy, type ServerDraft } from '../mcp/model.ts'
+import { peerLine, peerTransport } from '../mcp/choices.ts'
+import { PeerServerSheet } from '../mcp/PeerServerSheet.tsx'
 import { ServerDialog } from '../mcp/ServerDialog.tsx'
 import { ServerTile } from '../mcp/ServerTile.tsx'
-import { forgetSignIn, onSignedIn, signInTo, usePendingSignIn } from '../mcp/signIn.ts'
+import { forgetSignIn, onSignedIn, pendingSignIn, signInFinished, signInTo, usePendingSignIn } from '../mcp/signIn.ts'
 import { TokenDialog } from '../mcp/TokenDialog.tsx'
 import { N } from '../nav/glyphs.ts'
 import { Tip } from '../nav/overlay.tsx'
@@ -95,12 +97,6 @@ const TWO_COLUMNS = 600
 /** `PageBlock`'s side padding, which the measured block includes. */
 const BLOCK_PADDING = 80
 
-/** The name a row shows: a catalog service keeps its proper name while its list name is the catalog's. */
-function shownName(entry: Pick<McpServerEntry, 'name' | 'server'>): string {
-  const service = catalogEntryOf(entry)
-  return service && entry.name === service.id ? service.name : entry.name
-}
-
 function Gateway() {
   const t = useTheme()
   const servers = useServerList()
@@ -108,6 +104,7 @@ function Gateway() {
   const layer = useContext(SettingsLayer)
   const [editing, setEditing] = useState<Editing | null>(null)
   const [token, setToken] = useState<CatalogEntry | null>(null)
+  const [shared, setShared] = useState<McpPeerServerEntry | null>(null)
   const [adding, setAdding] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [toolbar, width] = useBoxWidth()
@@ -135,7 +132,8 @@ function Gateway() {
       try {
         const entry = await requireClient().call('mcp.check', { name })
         servers.patch(name, entry)
-        if (entry.signed_in) forgetSignIn(name)
+        const sign = pendingSignIn(name)
+        if (sign && signInFinished(sign, entry)) forgetSignIn(name)
       } catch (error) { if (!quiet) toastProblem(error, { action: `check ${name}` }) }
     },
     open: (entry) => setEditing({ draft: draftFromServer(entry.name, entry.server), name: entry.name }),
@@ -160,11 +158,16 @@ function Gateway() {
     const transport = entry.server.transport
     return matchesSearch(query, entry.name, service?.name, service?.description, transport.type === 'http' ? transport.url : [transport.command, ...(transport.args ?? [])].join(' '))
   })
+  // Other machines' servers, by name then machine; the host owns each, so its row has no switch.
+  const theirs = [...(servers.list?.peers ?? [])]
+    .sort((a, b) => a.server.name.localeCompare(b.server.name) || a.machine_name.localeCompare(b.machine_name))
+    .filter((peer) => matchesSearch(query, peer.server.name, peer.machine_name, catalogEntryOf({ name: peer.server.name, server: { transport: { type: 'http', url: '' } } })?.name))
   const foundServers = sortFound((found.data?.servers ?? []).filter((server) => !server.added))
     .filter((server) => matchesSearch(query, server.name, foundAgents(server), server.transport?.type === 'http' ? server.transport.url : server.transport?.command))
   const services = (servers.list ? catalogLeft(entries) : [...CATALOG]).filter((entry) => matchesSearch(query, entry.name, entry.description, entry.url))
   const sheetEntry = editing?.name ? entries.find((entry) => entry.name === editing.name) ?? null : null
-  const nothing = !!query && !yours.length && !foundServers.length && !services.length
+  const nothing = !!query && !yours.length && !theirs.length && !foundServers.length && !services.length
+  const sharedNow = shared ? servers.list?.peers?.find((peer) => peer.machine_id === shared.machine_id && peer.server.name === shared.server.name) ?? shared : null
   return <>
     <PageBlock blockRef={toolbar}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 32 }}>
@@ -176,6 +179,10 @@ function Gateway() {
     {yours.length > 0 && <>
       <SectionHeading id="mcp-servers" title="Your servers" />
       <Grid id="yours" columns={columns}>{yours.map((entry) => <ServerRow key={entry.name} entry={entry} actions={actions} />)}</Grid>
+    </>}
+    {theirs.length > 0 && <>
+      <SectionHeading title="From your other machines" />
+      <Grid id="theirs" columns={columns}>{theirs.map((peer) => <PeerRow key={`${peer.machine_id}:${peer.server.name}`} peer={peer} onOpen={() => setShared(peer)} />)}</Grid>
     </>}
     {foundServers.length > 0 && <>
       <SectionHeading title="Found in your agents" />
@@ -200,7 +207,9 @@ function Gateway() {
       onSignOut={(name) => actions.signOut(name)}
       onRemove={(name) => actions.remove(name)}
       onCheck={(name) => actions.check(name)}
+      onAccountsChanged={changed}
     />}
+    {sharedNow && <PeerServerSheet peer={sharedNow} onClose={() => setShared(null)} />}
     {token && <TokenDialog entry={token} onClose={() => setToken(null)} onSave={(value) => addService(token, value)} />}</>)}
   </>
 }
@@ -298,7 +307,8 @@ function ServerRow({ entry, actions }: { entry: McpServerEntry; actions: ServerA
     const timer = setInterval(() => void actions.check(name, true), 3000)
     return () => clearInterval(timer)
   }, [waiting, name])
-  useEffect(() => { if (entry.signed_in) forgetSignIn(name) }, [entry.signed_in, name])
+  const accounts = entry.server.accounts?.length ?? 0
+  useEffect(() => { if (sign && signInFinished(sign, entry)) forgetSignIn(name) }, [entry.signed_in, accounts, name, !!sign])
   // "Open Settings" on this server's problem: light the row once.
   useEffect(() => {
     if (focused !== name) return
@@ -326,6 +336,22 @@ function ServerRow({ entry, actions }: { entry: McpServerEntry; actions: ServerA
       {needsSignIn(entry) && !sign && <Button testId={`mcp-server-sign-in-${name}`} size="sm" onClick={() => void signInTo(name)}>Sign in</Button>}
       <Switch aria-label={`Use ${title}`} testId={`mcp-server-enabled-${name}`} checked={server.enabled !== false} onCheckedChange={(enabled) => void actions.save(entry, { enabled })} />
     </>}
+  />
+}
+
+/** A server another machine shares: its mark, the machine and its state, and no switch (that machine owns it). */
+function PeerRow({ peer, onOpen }: { peer: McpPeerServerEntry; onOpen: () => void }) {
+  const t = useTheme()
+  const transport = peerTransport(peer.server.transport)
+  const warn = peer.online && peer.server.status === 'needs_sign_in'
+  const color = warn ? t.warning : peer.online && peer.server.status === 'failed' ? t.red : t.textSecondary
+  return <Cell
+    testId={`mcp-peer-${peer.machine_name}-${peer.server.name}`}
+    tile={<ServerTile name={peer.server.name} transport={transport} />}
+    title={peer.server.name}
+    line={<Line color={color}>{peerLine(peer)}</Line>}
+    onPress={onOpen}
+    pressLabel={`Show ${peer.server.name} on ${peer.machine_name}`}
   />
 }
 

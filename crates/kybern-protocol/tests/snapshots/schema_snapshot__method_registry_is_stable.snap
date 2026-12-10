@@ -215,6 +215,9 @@ expression: names
 - mcp.signin
 - mcp.signin.handoff
 - mcp.signin.dismiss
+- mcp.accounts.add
+- mcp.accounts.update
+- mcp.accounts.remove
 - mcp.signout
 - mcp.check
 - mcp.icon

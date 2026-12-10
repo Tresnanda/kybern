@@ -20,9 +20,12 @@ export type SignInStart = { signedIn: true } | { signedIn: false; url: string; c
 
 const knows = (client: KybernClient | null) => !!client?.info?.features?.includes(MCP_GATEWAY_FEATURE)
 
+/** Which account a sign-in is for: another one (Add account), one that needs signing in again, else the default. */
+export interface SignInAccount { account?: string; addAccount?: boolean }
+
 /** Start the sign-in and open its page here. `caught`: a daemon will get the redirect, so nothing needs pasting. */
-export async function beginSignIn(server: string, deps: SignInDeps): Promise<SignInStart> {
-  const result = await deps.theirs.call('mcp.signin', { name: server })
+export async function beginSignIn(server: string, deps: SignInDeps, which: SignInAccount = {}): Promise<SignInStart> {
+  const result = await deps.theirs.call('mcp.signin', { name: server, ...(which.account ? { account: which.account } : {}), ...(which.addAccount ? { add_account: true } : {}) })
   if (result.signed_in) return { signedIn: true }
   if (!result.authorization_url) throw new Error('The server sent no sign-in page')
   let url = result.authorization_url

@@ -333,6 +333,9 @@ fn main() {
     method::<McpSignIn>(&mut methods);
     method::<McpSignInHandoff>(&mut methods);
     method::<McpSignInDismiss>(&mut methods);
+    method::<McpAccountsAdd>(&mut methods);
+    method::<McpAccountsUpdate>(&mut methods);
+    method::<McpAccountsRemove>(&mut methods);
     method::<McpSignOut>(&mut methods);
     method::<McpCheck>(&mut methods);
     method::<McpIcon>(&mut methods);
