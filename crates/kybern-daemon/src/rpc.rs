@@ -1666,6 +1666,12 @@ async fn dispatch_part_16(state: &AppState, ctx: &ConnectionCtx, method: &str, s
         | PeerRelayOpen::NAME
         | PeerRelayData::NAME
         | PeerRelayClose::NAME
+        | PeerMcpServers::NAME
+        | PeerMcpOpen::NAME
+        | PeerMcpData::NAME
+        | PeerMcpClose::NAME
+        | PeerMcpRelease::NAME
+        | PeerMcpChanged::NAME
         | PeerUpdateStart::NAME
         | PeerHarnessUpdatesRun::NAME => Err(RpcError::new(codes::NOT_AVAILABLE, format!("{method} is only available between machines."))),
         _ => {

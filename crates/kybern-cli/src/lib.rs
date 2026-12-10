@@ -117,6 +117,32 @@ enum McpCmd {
         #[arg(long)]
         dark: bool,
     },
+    /// Servers your other machines share, and the name agents get for each in a thread or project.
+    Peers {
+        /// Ask each machine for its list again.
+        #[arg(long)]
+        probe: bool,
+        #[arg(long, conflicts_with = "project")]
+        thread: Option<String>,
+        #[arg(long)]
+        project: Option<String>,
+    },
+    /// Choose where a thread's or project's server runs: another machine's (`--machine`), every machine's under
+    /// its own name (`--both`), or back to this machine's winning (`--here`).
+    Use {
+        name: String,
+        #[arg(long, conflicts_with = "project", required_unless_present = "project")]
+        thread: Option<String>,
+        #[arg(long)]
+        project: Option<String>,
+        /// The machine, by name or id.
+        #[arg(long, conflicts_with_all = ["both", "here"], required_unless_present_any = ["both", "here"])]
+        machine: Option<String>,
+        #[arg(long, conflicts_with = "here")]
+        both: bool,
+        #[arg(long)]
+        here: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -3016,6 +3042,57 @@ pub async fn run() -> Result<()> {
                 let theme = Some(if dark { kybern_protocol::McpIconTheme::Dark } else { kybern_protocol::McpIconTheme::Light });
                 let result = client.call::<McpIcon>(kybern_protocol::McpIconParams { name, theme }).await?;
                 println!("{}", serde_json::to_string_pretty(&result)?);
+            }
+            McpCmd::Peers { probe, thread, project } => {
+                let thread_id = thread.map(|thread| thread.parse()).transpose()?;
+                let project_id = project.map(|project| project.parse()).transpose()?;
+                let result = client.call::<McpServersList>(kybern_protocol::McpServersListParams { probe, project_id, thread_id }).await?;
+                println!("{}", serde_json::to_string_pretty(&result.peers)?);
+            }
+            McpCmd::Use { name, thread, project, machine, both, here } => {
+                let host = match machine {
+                    Some(machine) => {
+                        let listed = client.call::<McpServersList>(kybern_protocol::McpServersListParams::default()).await?;
+                        let found = listed
+                            .peers
+                            .iter()
+                            .find(|peer| {
+                                peer.server.name == name && (peer.machine_id == machine || peer.machine_name.eq_ignore_ascii_case(&machine))
+                            })
+                            .map(|peer| peer.machine_id.clone());
+                        Some(found.ok_or_else(|| anyhow::anyhow!("{machine} doesn't share {name}. See `kybern mcp peers`."))?)
+                    }
+                    None => None,
+                };
+                let base = client.call::<SettingsGet>(Empty {}).await?;
+                let mut settings = base.clone();
+                let gateway = &mut settings.mcp_gateway;
+                let (level, key) = match (thread, project) {
+                    (Some(thread), _) => (&mut gateway.threads, thread),
+                    (None, Some(project)) => (&mut gateway.projects, project),
+                    (None, None) => anyhow::bail!("Name a --thread or a --project."),
+                };
+                let choices = level.entry(key.clone()).or_default();
+                let mut choice = choices.remove(&name).unwrap_or_default();
+                choice.host = if here { None } else { host };
+                choice.use_both = both;
+                if choice != kybern_protocol::McpSelection::default() {
+                    choices.insert(name.clone(), choice);
+                }
+                if choices.is_empty() {
+                    level.remove(&key);
+                }
+                client.call::<SettingsUpdate>(SettingsUpdateParams { settings, base: Some(base) }).await?;
+                println!(
+                    "{name}: {}",
+                    if here {
+                        "this machine's wins"
+                    } else if both {
+                        "every machine's, each under its own name"
+                    } else {
+                        "the chosen machine's"
+                    }
+                );
             }
         },
         Cmd::Preview { cmd } => preview_cmd(&client, cmd, json).await?,

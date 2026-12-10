@@ -923,6 +923,8 @@ pub async fn dispatch(state: &AppState, link: &Arc<PeerLink>, method: &str, para
             link.set_peer_features(&presence.features);
             network.peers.set_presence(&link.machine_id, presence);
             network.notify_changed();
+            // Servers it shares through the MCP gateway: asked for when its presence first arrives on a session.
+            crate::mcp_gateway::peers::presence_heard(state, link);
             ok(Empty {})
         }
         PeerRelayOpen::NAME => super::relay::handle_open(state, link, parse(params)?).await,
@@ -994,6 +996,23 @@ pub async fn dispatch(state: &AppState, link: &Arc<PeerLink>, method: &str, para
         PeerPortsOpen::NAME => super::ports::handle_open(state, link, parse(params)?).await,
         PeerPortsData::NAME => super::relay::handle_data(link, parse(params)?, StreamKind::Ports).await,
         PeerPortsClose::NAME => super::relay::handle_close(link, parse(params)?, StreamKind::Ports),
+        // Servers this machine's MCP gateway shares, and the agent requests of other machines' sessions for them.
+        PeerMcpServers::NAME => ok(crate::mcp_gateway::peers::shared(state).await),
+        PeerMcpOpen::NAME => {
+            crate::mcp_gateway::peers::serve_open(state, link, parse(params)?).await?;
+            ok(Empty {})
+        }
+        PeerMcpData::NAME => super::relay::handle_data(link, parse(params)?, StreamKind::Mcp).await,
+        PeerMcpClose::NAME => super::relay::handle_close(link, parse(params)?, StreamKind::Mcp),
+        PeerMcpRelease::NAME => {
+            let release: kybern_protocol::PeerMcpReleaseParams = parse(params)?;
+            crate::mcp_gateway::peers::release(state, &link.machine_id, &release.session).await;
+            ok(Empty {})
+        }
+        PeerMcpChanged::NAME => {
+            crate::mcp_gateway::peers::changed(state, link);
+            ok(Empty {})
+        }
         PeerThreadArchiveInbound::NAME => {
             let archive: PeerThreadArchiveInboundParams = parse(params)?;
             state.orchestrator.archive_inbound_threads(&link.machine_id, archive.thread_id).await?;
@@ -1106,7 +1125,11 @@ fn refused(network: &Network, link: &PeerLink, scope: Scope) -> RpcError {
 /// How long a request may wait for one of a session's [`MAX_INBOUND_REQUESTS`] places: no longer than its caller waits
 /// for the answer. A stream open is given up after 15 s ([`super::relay`], [`super::ports`]); any other call after 60 s.
 fn queue_deadline(method: &str) -> Duration {
-    if [PeerRelayOpen::NAME, PeerPortsOpen::NAME].contains(&method) { Duration::from_secs(15) } else { Duration::from_secs(60) }
+    if [PeerRelayOpen::NAME, PeerPortsOpen::NAME, PeerMcpOpen::NAME].contains(&method) {
+        Duration::from_secs(15)
+    } else {
+        Duration::from_secs(60)
+    }
 }
 
 /// Handle one text frame from a peer: an answer to our request, a request, or a notification.
@@ -1125,8 +1148,16 @@ pub async fn inbound(state: &AppState, link: &Arc<PeerLink>, text: &str) {
     // Relay data is hot and ordered: it is handled inline. Other requests run on their own task,
     // bounded per link.
     // Presence must stay in wire order: a delayed initial snapshot must not erase update progress.
-    let ordered = [PeerPresenceMethod::NAME, PeerRelayData::NAME, PeerRelayClose::NAME, PeerPortsData::NAME, PeerPortsClose::NAME]
-        .contains(&method.as_str());
+    let ordered = [
+        PeerPresenceMethod::NAME,
+        PeerRelayData::NAME,
+        PeerRelayClose::NAME,
+        PeerPortsData::NAME,
+        PeerPortsClose::NAME,
+        PeerMcpData::NAME,
+        PeerMcpClose::NAME,
+    ]
+    .contains(&method.as_str());
     let state = state.clone();
     let link = link.clone();
     let busy_link = link.clone();
@@ -1194,6 +1225,7 @@ pub fn inbound_binary(state: &AppState, link: &Arc<PeerLink>, frame: &[u8]) {
     let method = match kind {
         StreamKind::Relay => PeerRelayData::NAME,
         StreamKind::Ports => PeerPortsData::NAME,
+        StreamKind::Mcp => PeerMcpData::NAME,
     };
     let Some(Some(scope)) = scope_for(method) else { return };
     if effective_scopes(&state.network, link).contains(&scope) {
@@ -1563,6 +1595,7 @@ pub async fn run(state: AppState) {
                 super::preferences::sync(&state, &link).await;
                 super::accounts_sync::sync(&state, &link).await;
                 super::group_sync::sync(&state, &link).await;
+                crate::mcp_gateway::peers::sync(&state, &link).await;
             }
             super::group_sync::reconcile(&state).await;
         };

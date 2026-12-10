@@ -3274,7 +3274,27 @@ export interface McpServerEntry {
   scope?: McpServerScope | null;
 }
 export interface McpServersListParams { probe?: boolean; project_id?: ProjectId | null; thread_id?: ThreadId | null }
-export interface McpServersListResult { enabled: boolean; servers: McpServerEntry[]; machine_name: string }
+export interface McpServersListResult {
+  enabled: boolean;
+  servers: McpServerEntry[];
+  machine_name: string;
+  /** "From your other machines": what each member shares, as last heard (daemons with `mcp.gateway.peers.v1`). */
+  peers?: McpPeerServerEntry[];
+}
+/** A server another machine shares: never its address, headers, env values or tokens. `transport`: `stdio` or `http`. */
+export interface McpSharedServer { name: string; transport: string; status: McpServerStatus; accounts?: string[]; process?: McpProcessMode }
+/** One shared server of another machine. `route`: the name agents get in the asked-for project or thread (`github`, or
+ *  `github-<machine>` with Use both), absent when they don't get it there. `also_local`: this machine has one of the same
+ *  name, which wins unless a selection's `host` picks this machine. Pick it with `McpSelection.host` / `use_both`
+ *  in `settings.mcp_gateway.projects` or `.threads`. */
+export interface McpPeerServerEntry {
+  machine_id: MachineId;
+  machine_name: string;
+  online: boolean;
+  server: McpSharedServer;
+  route?: string | null;
+  also_local?: boolean;
+}
 export interface McpServerSaveParams { name: string; server: McpServer; previous_name?: string | null }
 export interface McpSignInParams { name: string; callback?: string | null }
 /** `mcp.icon`: a listed HTTP server's own icon (a PNG data URL of at most 64 px), or none. `ink` says which backgrounds it is hard to see on. */
@@ -4520,6 +4540,8 @@ export const NETWORK_FEATURES = {
   schedulesHome: "schedules.home.v1",
   /** Agents propose, list and change schedules (`kybern_schedule`, `peer.schedules.list`, `peer.schedules.change`). */
   schedulesAgent: "schedules.agent.v1",
+  /** MCP servers on other machines: `mcp.servers.list` `peers`, and routes to servers other machines share. */
+  mcpGatewayPeers: "mcp.gateway.peers.v1",
 } as const;
 
 /** Scopes only a daemon-to-daemon grant carries, never a device token. */

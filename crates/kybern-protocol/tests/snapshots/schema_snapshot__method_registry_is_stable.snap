@@ -220,6 +220,12 @@ expression: names
 - mcp.icon
 - peer.mcp.signin.peek
 - peer.mcp.signin.callback
+- peer.mcp.servers
+- peer.mcp.open
+- peer.mcp.data
+- peer.mcp.close
+- peer.mcp.release
+- peer.mcp.changed
 - integrations.list
 - threads.visuals.publish
 - threads.visuals.preview

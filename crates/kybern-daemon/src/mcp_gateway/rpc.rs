@@ -46,7 +46,7 @@ fn failed_problem(name: &str, detail: &str) -> Problem {
 
 /// One server's card: its status, sign-in and problem. `probe` checks an HTTP server's address and sign-in
 /// (at most every 10 s); without it only what is known is reported. Servers that are off are never contacted.
-async fn entry(state: &AppState, name: &str, probe: bool, fresh: bool) -> Option<McpServerEntry> {
+pub(super) async fn entry(state: &AppState, name: &str, probe: bool, fresh: bool) -> Option<McpServerEntry> {
     let settings = state.settings.get();
     let gateway = &settings.mcp_gateway;
     let server = gateway.servers.get(name)?.clone();
@@ -127,10 +127,6 @@ async fn entry(state: &AppState, name: &str, probe: bool, fresh: bool) -> Option
     Some(entry)
 }
 
-fn machine_name() -> String {
-    crate::rpc::hostname()
-}
-
 /// `mcp.servers.list`.
 pub async fn list(state: &AppState, params: McpServersListParams) -> Result<McpServersListResult, RpcError> {
     let settings = state.settings.get();
@@ -145,6 +141,13 @@ pub async fn list(state: &AppState, params: McpServersListParams) -> Result<McpS
         _ => None,
     };
     let thread_key = params.thread_id.map(|thread| thread.to_string());
+    let runtime = state.native_tools.mcp();
+    // Asked to check: what the other machines share is read again too.
+    if params.probe
+        && let Some(network) = runtime.network()
+    {
+        futures::future::join_all(network.peers.links().iter().map(|link| super::peers::refresh(&runtime, link))).await;
+    }
     let names: Vec<String> = gateway.servers.keys().cloned().collect();
     let entries = futures::future::join_all(names.iter().map(|name| entry(state, name, params.probe, false))).await;
     let mut servers = Vec::new();
@@ -157,7 +160,13 @@ pub async fn list(state: &AppState, params: McpServersListParams) -> Result<McpS
         }
         servers.push(entry);
     }
-    Ok(McpServersListResult { enabled: gateway.enabled, servers, machine_name: machine_name() })
+    let scope = (project_id.is_some() || thread_key.is_some()).then_some(Scope {
+        project_id: project_id.as_deref(),
+        thread_id: thread_key.as_deref(),
+        coordinator,
+    });
+    let peers = super::peers::list_entries(state, scope.as_ref());
+    Ok(McpServersListResult { enabled: gateway.enabled, servers, machine_name: super::peers::this_machine_name(state), peers })
 }
 
 fn rename_choices(
@@ -300,8 +309,10 @@ pub fn watch_settings(state: AppState) {
     tokio::spawn(async move {
         fold(&state);
         settle_cards_signed_in(&state);
+        super::peers::settings_changed(&state);
         follow_settings(changes, || {
             state.native_tools.mcp().policy_changed();
+            super::peers::settings_changed(&state);
             let settings = state.settings.get();
             if settings.mcp_gateway.enabled && !settings.mcp_gateway.coordinator_folded {
                 fold(&state);

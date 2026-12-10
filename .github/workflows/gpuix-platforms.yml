@@ -45,7 +45,7 @@ on:
   workflow_dispatch:
     inputs:
       checks:
-        description: 'Checks to run: all, or a comma list of focus, problem, clip, rounded, backdrop, markdown-document, text, smoke, nowebview, webview (Windows, Linux), webview-app (Linux), window-chrome, frame-wake, notify, editor, skill-pick, skill-token, conversation'
+        description: 'Checks to run: all, or a comma list of focus, problem, clip, rounded, backdrop, markdown-document, text, smoke, nowebview, webview (Windows, Linux), webview-app (Linux), visual-send (Linux), window-chrome, frame-wake, notify, editor, skill-pick, skill-token, conversation'
         required: false
         type: string
         default: all
@@ -329,9 +329,9 @@ jobs:
           STRICT: ${{ inputs.strict && '--strict' || '' }}
         run: |
           if [ "$CHECKS" = all ]; then
-            selected=nowebview,webview,webview-app,webview-sandbox
+            selected=nowebview,webview,webview-app,visual-send,webview-sandbox
           else
-            selected=$(echo "$CHECKS" | tr ',' '\n' | tr -d ' ' | grep -xE 'nowebview|webview|webview-app|webview-sandbox' | paste -sd, - || true)
+            selected=$(echo "$CHECKS" | tr ',' '\n' | tr -d ' ' | grep -xE 'nowebview|webview|webview-app|visual-send|webview-sandbox' | paste -sd, - || true)
           fi
           if [ -z "$selected" ]; then echo "No web view check selected"; exit 0; fi
           xvfb-run -a -s '-screen 0 1440x1300x24' \

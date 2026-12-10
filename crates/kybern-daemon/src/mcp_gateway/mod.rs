@@ -5,14 +5,19 @@
 //!   [`vars`] (`${NAME}` references), [`settings`] (validation, secrets, the Coordinator carry-over);
 //! - import: [`found`] (the harness configs, read only);
 //! - sign-ins: [`oauth`] (T3's `McpClientOAuth`) and [`signin`] (loopback listener, handoff, cards);
-//! - the pool: [`pool`] (stdio processes; one per session in step 1);
+//! - the pool: [`pool`] (stdio processes, shared by a project's sessions or one per session) and [`mux`]
+//!   (many sessions over one process: ids, notifications, requests from the server, subscriptions);
 //! - relay forwarding: [`relay`] (`/mcp/up/<name>`) and [`client`] (the daemon's own MCP client of a route,
 //!   for harnesses that take a flattened tool list);
-//! - [`rpc`]: `mcp.*` methods; [`icons`]: `mcp.icon` (a server's own icon for Settings → Tools).
+//! - [`rpc`]: `mcp.*` methods; [`icons`]: `mcp.icon` (a server's own icon for Settings → Tools);
+//! - across machines: [`peers`] (other machines' shared lists, forwarding a route to its host, and serving
+//!   other machines' sessions here).
 pub mod client;
 pub mod found;
 pub mod icons;
+pub mod mux;
 pub mod oauth;
+pub mod peers;
 pub mod pool;
 pub mod relay;
 pub mod resolve;
@@ -23,7 +28,7 @@ pub mod vars;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use kybern_protocol::{McpServerStatus, McpTransport, ThreadId};
@@ -55,6 +60,9 @@ pub struct Binding {
     pub flattened: Mutex<BTreeMap<String, (String, String)>>,
     /// The session's token, for the daemon's own calls through the relay (flattened tools). Memory only.
     pub token: String,
+    /// Set when the session is another machine's (`peer.mcp.open`): that machine's id. It has no thread here,
+    /// so a sign-in is asked for on this machine's Settings → Tools, not in a card.
+    pub peer: Option<String>,
 }
 
 impl Binding {
@@ -77,6 +85,11 @@ pub struct McpRuntime {
     pub sign_ins: signin::SignIns,
     /// Open Sign in cards, by thread and server.
     cards: Mutex<HashMap<(ThreadId, String), Uuid>>,
+    /// What the other machines share, as last heard.
+    pub peer_lists: peers::PeerLists,
+    /// Other machines' sessions using the servers this machine shares.
+    pub hosted: peers::Hosted,
+    network: OnceLock<Arc<crate::network::Network>>,
 }
 
 impl Default for McpRuntime {
@@ -96,6 +109,27 @@ impl McpRuntime {
             probes: Mutex::default(),
             sign_ins: signin::SignIns::default(),
             cards: Mutex::default(),
+            peer_lists: peers::PeerLists::default(),
+            hosted: peers::Hosted::default(),
+            network: OnceLock::new(),
+        }
+    }
+
+    /// The machine network, for routes to servers on other machines.
+    pub fn attach_network(&self, network: Arc<crate::network::Network>) {
+        let _ = self.network.set(network);
+    }
+
+    pub fn network(&self) -> Option<&Arc<crate::network::Network>> {
+        self.network.get()
+    }
+
+    /// A session's binding ended: its relays end, and the machines hosting its remote routes are told.
+    fn end_binding(&self, binding: &Binding) {
+        binding.revoked.cancel();
+        client::forget(&binding.token);
+        if let Some(network) = self.network() {
+            peers::release_remote(network, binding);
         }
     }
 
@@ -106,8 +140,7 @@ impl McpRuntime {
         bindings.retain(|_, existing| {
             let keep = existing.thread_id != binding.thread_id;
             if !keep {
-                existing.revoked.cancel();
-                client::forget(&existing.token);
+                self.end_binding(existing);
             }
             keep
         });
@@ -123,8 +156,7 @@ impl McpRuntime {
     pub async fn revoke(&self, session: Uuid) {
         let removed = self.bindings.lock().unwrap().remove(&session);
         if let Some(binding) = removed {
-            binding.revoked.cancel();
-            client::forget(&binding.token);
+            self.end_binding(&binding);
         }
         self.pool.release_session(session).await;
     }
