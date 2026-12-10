@@ -1441,12 +1441,25 @@ async fn harness_updates_wait_for_turns_and_block_new_sends_during_installation(
     }
     thread.status = ThreadStatus::Idle;
     host.state.store.thread_upsert(&thread).unwrap();
-    let guard = host.state.orchestrator.idle_harness_for_update(thread.provider.kind).await.unwrap().unwrap();
-    let error = host.state.orchestrator.send(thread.id, UserMessage::text("do not launch a real CLI")).await.unwrap_err();
-    assert!(error.to_string().contains("updating"));
-    assert!(host.state.store.events_for_thread(thread.id).unwrap().is_empty());
+    let mut guard = host.state.orchestrator.idle_harness_for_update(thread.provider.kind).await.unwrap().unwrap();
+    // A send waits for the installation; one whose update failed does not launch the CLI.
+    let mut events = host.state.events.subscribe();
+    let orchestrator = host.state.orchestrator.clone();
+    let sending = tokio::spawn(async move { orchestrator.send(thread.id, UserMessage::text("do not launch a real CLI")).await });
+    while !matches!(events.recv().await.unwrap().payload, EventPayload::SendWaitingForHarness { .. }) {}
     assert!(host.state.orchestrator.idle_harness_for_update(thread.provider.kind).await.unwrap().is_none());
+    guard.mark_failed();
     drop(guard);
+    assert!(sending.await.unwrap().unwrap_err().to_string().contains("update failed"));
+    assert!(
+        !host
+            .state
+            .store
+            .events_for_thread(thread.id)
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event.payload, EventPayload::TurnStarted { .. }))
+    );
     let now = chrono::Utc::now();
     let turn_id = Uuid::now_v7();
     let mut task = RuntimeTask {

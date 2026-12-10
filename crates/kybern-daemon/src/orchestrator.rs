@@ -38,6 +38,9 @@ pub(crate) mod group_git;
 mod group_pr;
 mod group_transfer;
 mod groups;
+mod harness_wait;
+pub(crate) use harness_wait::HarnessUpdateWait;
+pub use harness_wait::{HarnessGate, HarnessUpdateGuard};
 mod idle_compaction;
 pub(crate) mod inbound;
 mod lead;
@@ -620,7 +623,7 @@ struct Inner {
     sessions: Mutex<HashMap<ThreadId, Arc<LiveSession>>>,
     retained_sessions: Mutex<RetainedSessions>,
     releasing: Mutex<HashMap<ThreadId, tokio::sync::watch::Receiver<()>>>,
-    harness_gates: HashMap<ProviderKind, Arc<tokio::sync::RwLock<()>>>,
+    harness_gates: HashMap<ProviderKind, Arc<tokio::sync::RwLock<HarnessGate>>>,
     /// Threads whose next session must fork the provider conversation at this point.
     pending_rewinds: Mutex<HashMap<ThreadId, RewindPoint>>,
     /// Woken whenever a queued follow-up may have become dispatchable, so the
@@ -1170,7 +1173,10 @@ impl Orchestrator {
                 sessions: Mutex::new(HashMap::new()),
                 retained_sessions: Mutex::new(HashMap::new()),
                 releasing: Mutex::new(HashMap::new()),
-                harness_gates: ProviderKind::EVERY.into_iter().map(|kind| (kind, Arc::new(tokio::sync::RwLock::new(())))).collect(),
+                harness_gates: ProviderKind::EVERY
+                    .into_iter()
+                    .map(|kind| (kind, Arc::new(tokio::sync::RwLock::new(HarnessGate::default()))))
+                    .collect(),
                 pending_rewinds: Mutex::new(HashMap::new()),
                 queue_wakeup: Notify::new(),
                 shutting_down: std::sync::atomic::AtomicBool::new(false),
@@ -1451,9 +1457,10 @@ impl Orchestrator {
         Ok(released)
     }
 
-    /// The write guard prevents sends and one-shot jobs from racing an update.
-    pub async fn idle_harness_for_update(&self, kind: ProviderKind) -> Result<Option<tokio::sync::OwnedRwLockWriteGuard<()>>> {
+    /// The write guard holds sends and one-shot jobs back until the update ends; sends wait for it.
+    pub async fn idle_harness_for_update(&self, kind: ProviderKind) -> Result<Option<HarnessUpdateGuard>> {
         let Ok(guard) = self.inner.harness_gates[&kind].clone().try_write_owned() else { return Ok(None) };
+        let guard = HarnessUpdateGuard::new(guard, self.clone());
         let threads = self.inner.store.threads_list(None, true)?;
         for thread in threads.iter().filter(|thread| thread.provider.kind == kind) {
             if matches!(thread.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval)
@@ -1977,7 +1984,7 @@ impl Orchestrator {
     }
 
     /// Hold back harness updates while a helper process of `kind` reads sessions.
-    pub(crate) async fn harness_read_gate(&self, kind: ProviderKind) -> Option<tokio::sync::OwnedRwLockReadGuard<()>> {
+    pub(crate) async fn harness_read_gate(&self, kind: ProviderKind) -> Option<tokio::sync::OwnedRwLockReadGuard<HarnessGate>> {
         Some(self.inner.harness_gates.get(&kind)?.clone().read_owned().await)
     }
 
@@ -2357,6 +2364,8 @@ impl Orchestrator {
         // A new message is the thread's next step: a wait for a limit reset no longer applies.
         self.cancel_account_wait(thread_id, "Stopped waiting: a new message was sent.")?;
         let mut _workspace = None;
+        // The read side of the selected harness's gate: an update of that harness waits for this send to start.
+        let mut harness: Option<(ProviderKind, tokio::sync::OwnedRwLockReadGuard<HarnessGate>)> = None;
         let (_admission, current, selected_target, selected_mode) = loop {
             let admission = self.session_admission(thread_id).await.lock_owned().await;
             let current = self.inner.store.thread_get(thread_id)?.ok_or_else(|| anyhow!("Thread not found."))?;
@@ -2400,6 +2409,24 @@ impl Orchestrator {
                     .transpose()?
                     .or(self.pending_permission_for(&current, &selected_target.provider)?)
             };
+            let kind = selected_target.provider.kind;
+            if harness.as_ref().is_none_or(|(held, _)| *held != kind) {
+                // A send that switches harness lets the update of the one it no longer uses go.
+                drop(harness.take());
+                if let Some(gate) = self.try_harness_gate(kind) {
+                    harness = Some((kind, gate));
+                } else if queued {
+                    // The queue worker tries again once the update ends.
+                    return Err(ThreadBusy.into());
+                } else {
+                    // The harness is updating: wait for it without this thread's locks, so nothing else on the thread
+                    // (or, with the workspace lock, on any other) waits for the update with this send.
+                    drop(admission);
+                    _workspace = None;
+                    harness = Some((kind, self.wait_for_harness_update(thread_id, message_id, kind).await?));
+                    continue;
+                }
+            }
             let changes_permission = selected_target.provider == current.provider
                 && !matches!(current.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval)
                 && selected_mode.is_some_and(|mode| mode != current.permission_mode);
@@ -2419,10 +2446,6 @@ impl Orchestrator {
             self.apply_permission_admitted(thread_id, mode).await?;
         }
         let kind = selected_target.provider.kind;
-        let _harness = self.inner.harness_gates[&kind]
-            .clone()
-            .try_read_owned()
-            .map_err(|_| anyhow!("This agent is updating. Try sending again after the update finishes."))?;
         let _command = self.inner.commands.lock().map_err(|_| anyhow!("command lock poisoned"))?;
         if queued {
             // Read under the command gate: the user may have edited this item
@@ -3152,6 +3175,16 @@ impl Orchestrator {
         Ok(())
     }
 
+    /// The harness a queued follow-up was queued for (`send_with_id` reads the same target).
+    fn queued_harness(&self, thread_id: ThreadId, message_id: MessageId) -> Result<ProviderKind> {
+        let saved: Option<SessionTarget> =
+            self.inner.store.meta_get(&format!("queue_target:{message_id}"))?.map(|s| serde_json::from_str(&s)).transpose()?;
+        Ok(match saved {
+            Some(target) => target.provider.kind,
+            None => self.thread_target(thread_id)?.target.provider.kind,
+        })
+    }
+
     pub async fn drain_queues(&self) -> Result<bool> {
         let mut waiting = false;
         for queued in self.inner.store.queue_list(None)? {
@@ -3171,6 +3204,10 @@ impl Orchestrator {
             }
             if thread.status != ThreadStatus::Idle {
                 waiting |= matches!(thread.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval);
+                continue;
+            }
+            // A follow-up for a harness that is updating stays queued; the end of the update wakes this worker.
+            if self.harness_updating(self.queued_harness(thread.id, queued.id)?) {
                 continue;
             }
             self.schedule_before_queued_send(thread.id, queued.id).await;
@@ -7099,14 +7136,34 @@ mod tests {
         assert!(nil.is_err());
     }
 
+    /// Waits for the send of `message_id` to announce that it waits for a harness update.
+    async fn until_send_waits(events: &mut crate::bounded_broadcast::Receiver<ThreadEvent>, message_id: MessageId) {
+        loop {
+            let event = events.recv().await.unwrap();
+            if matches!(event.payload, EventPayload::SendWaitingForHarness { message_id: id, .. } if id == message_id) {
+                return;
+            }
+        }
+    }
+
     #[tokio::test]
     async fn retrying_a_create_whose_message_failed_reuses_the_thread() {
         let fixture = Fixture::new();
         let (thread_id, message_id) = (Uuid::now_v7(), Uuid::now_v7());
-        // The thread is created, then its first message is refused (the harness is updating).
-        let gate = fixture.orchestrator.inner.harness_gates[&ProviderKind::Codex].clone().write_owned().await;
-        let failed = fixture.orchestrator.create_thread(client_create(&fixture, thread_id, Some(message_id), "hello")).await;
-        assert!(failed.unwrap_err().to_string().contains("updating"));
+        // The thread is created, then its first message waits for a harness update that outlasts the bound.
+        let gate = fixture.orchestrator.idle_harness_for_update(ProviderKind::Codex).await.unwrap().unwrap();
+        let mut events = fixture.orchestrator.inner.events.subscribe();
+        let orchestrator = fixture.orchestrator.clone();
+        let params = client_create(&fixture, thread_id, Some(message_id), "hello");
+        let creating = tokio::spawn(async move { orchestrator.create_thread(params).await });
+        until_send_waits(&mut events, message_id).await;
+        tokio::time::pause();
+        tokio::time::advance(super::harness_wait::HARNESS_UPDATE_WAIT).await;
+        let failed = creating.await.unwrap().unwrap_err();
+        let problem = crate::problem::problem_from(&failed);
+        assert_eq!((problem.kind, problem.subject.as_deref()), (ProblemKind::Conflict, Some(super::harness_wait::HARNESS_UPDATE_SUBJECT)));
+        assert_eq!(problem.title.as_deref(), Some("Codex is still updating"));
+        tokio::time::resume();
         drop(gate);
         assert!(fixture.store.thread_get(thread_id).unwrap().is_some());
         assert_eq!(turns_started(&fixture.store, thread_id), 0);
@@ -7115,6 +7172,40 @@ mod tests {
         assert_eq!(retried.id, thread_id);
         assert_eq!(fixture.store.threads_list(None, true).unwrap().len(), 1, "the retry fills the same row");
         assert_eq!(turns_started(&fixture.store, thread_id), 1);
+    }
+
+    #[tokio::test]
+    async fn a_send_during_a_harness_update_waits_without_the_thread_locks_then_goes_out() {
+        let fixture = Fixture::new();
+        let thread = fixture.thread_with_provider(ThreadStatus::Idle, ProviderKind::Codex);
+        let gate = fixture.orchestrator.idle_harness_for_update(ProviderKind::Codex).await.unwrap().unwrap();
+        let mut events = fixture.orchestrator.inner.events.subscribe();
+        let message_id = Uuid::now_v7();
+        let orchestrator = fixture.orchestrator.clone();
+        let sending = tokio::spawn(async move {
+            orchestrator.send_with_id(thread.id, message_id, UserMessage::text("after the update"), false, true).await
+        });
+        until_send_waits(&mut events, message_id).await;
+        assert_eq!(turns_started(&fixture.store, thread.id), 0);
+        assert!(
+            fixture.orchestrator.session_admission(thread.id).await.try_lock().is_ok(),
+            "the waiting send holds none of the thread's locks"
+        );
+        // A follow-up queued meanwhile waits for the update too, instead of failing.
+        let queued = methods::QueuedMessage { id: Uuid::now_v7(), thread_id: thread.id, message: UserMessage::text("queued") };
+        fixture.orchestrator.enqueue(queued.clone()).unwrap();
+        assert!(!fixture.orchestrator.drain_queues().await.unwrap());
+        assert!(fixture.store.queue_is_pending(queued.id).unwrap());
+
+        drop(gate);
+        let (turn_id, _, admission) = sending.await.unwrap().unwrap();
+        assert_eq!(admission, super::Admission::Started);
+        let log = fixture.store.events_for_thread(thread.id).unwrap();
+        let ended =
+            log.iter().position(|event| matches!(event.payload, EventPayload::SendWaitEnded { message_id: id } if id == message_id));
+        let started =
+            log.iter().position(|event| event.turn_id == Some(turn_id) && matches!(event.payload, EventPayload::TurnStarted { .. }));
+        assert!(ended.unwrap() < started.unwrap(), "the wait ends before the turn starts");
     }
 
     #[test]

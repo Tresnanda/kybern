@@ -1540,11 +1540,17 @@ mod tests {
         let params =
             TaskItemsSendParams { thread_id: Some(thread_id), message_id: Some(Uuid::now_v7()), ..fixture.send_params(&task, vec![]) };
 
-        // The first message cannot go out (the harness is updating): the run is undone, but the
-        // thread the client named stays for the retry.
-        let gate = fixture.orchestrator.inner.harness_gates[&ProviderKind::ClaudeCode].clone().write_owned().await;
-        assert!(fixture.orchestrator.task_item_send(params.clone()).await.is_err());
+        // The first message waits for a harness update that then fails, so it cannot go out: the run
+        // is undone, but the thread the client named stays for the retry.
+        let mut gate = fixture.orchestrator.idle_harness_for_update(ProviderKind::ClaudeCode).await.unwrap().unwrap();
+        let mut events = fixture.orchestrator.inner.events.subscribe();
+        let (orchestrator, first) = (fixture.orchestrator.clone(), params.clone());
+        let sending = tokio::spawn(async move { orchestrator.task_item_send(first).await });
+        while !matches!(events.recv().await.unwrap().payload, EventPayload::SendWaitingForHarness { .. }) {}
+        gate.mark_failed();
         drop(gate);
+        let failed = sending.await.unwrap().unwrap_err();
+        assert_eq!(crate::problem::problem_from(&failed).title.as_deref(), Some("Claude Code couldn't update"));
         assert!(fixture.store.thread_get(thread_id).unwrap().is_some_and(|thread| thread.status == ThreadStatus::Idle));
         assert!(fixture.current(&task).runs.is_empty());
 

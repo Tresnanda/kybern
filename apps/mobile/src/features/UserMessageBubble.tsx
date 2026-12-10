@@ -23,10 +23,10 @@ import { ContextMenu, type MenuItem } from "../ui/ActionMenu";
 import { showToast } from "../ui/Toast";
 import { groupInlineParts, inlineTextRuns } from "../state/inlineMessage";
 import { createNote } from "../state/notes";
-import { errorText, getState } from "../state/runtime";
+import { errorText, getState, useThreadValue } from "../state/runtime";
 import { editPending, retryPending, usePendingSend } from "../state/pendingSends";
 import { machineName } from "../state/outbox";
-import { waitingLabel } from "../../../../packages/kybern-client/src/pendingSends";
+import { harnessWaitLabel, waitingLabel } from "../../../../packages/kybern-client/src/pendingSends";
 import { AuthedImage } from "../ui/AuthedImage";
 import { Lightbox } from "./Lightbox";
 import { LongPressArea } from "./LongPressArea";
@@ -86,6 +86,8 @@ export function UserMessageBubble({
   const { flight, outgoing, land } = useSendTransition();
   // A follow-up that failed (or waits for its machine) keeps its bubble with what to do next.
   const failed = usePendingSend(threadId, block.id);
+  // A send the computer holds while its agent updates: "Waiting for Claude Code to finish updating…".
+  const harnessWait = useThreadValue(threadId, (state) => harnessWaitLabel(state.harnessWaits, block.id));
   const pending =
     outgoing?.key === block.id && outgoing.threadId === threadId
       ? outgoing
@@ -280,7 +282,7 @@ export function UserMessageBubble({
             accessibilityLiveRegion="polite"
             style={{ position: "absolute", right: 0, bottom: -23 }}
           >
-            {failed.state === "waiting" ? waitingLabel(machineName(failed.machineId)) : "Sending…"}
+            {failed.state === "waiting" ? waitingLabel(machineName(failed.machineId)) : (harnessWait ?? "Sending…")}
           </T>
         )}
         {!failed && pending && !pending.receipt && !matching && (
@@ -290,7 +292,7 @@ export function UserMessageBubble({
             accessibilityLiveRegion="polite"
             style={{ position: "absolute", right: 0, bottom: -23 }}
           >
-            Sending…
+            {harnessWait ?? "Sending…"}
           </T>
         )}
       </Animated.View>

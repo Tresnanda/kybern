@@ -223,6 +223,46 @@ expression: schema_for!(ThreadEvent)
       ]
     },
     {
+      "description": "A send is waiting for `harness` to finish updating before it starts its turn. Clients show the\nmessage as waiting until its `turn_started` or `send_wait_ended`.",
+      "type": "object",
+      "properties": {
+        "message_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "harness": {
+          "$ref": "#/$defs/ProviderKind"
+        },
+        "kind": {
+          "type": "string",
+          "const": "send_waiting_for_harness"
+        }
+      },
+      "required": [
+        "kind",
+        "message_id",
+        "harness"
+      ]
+    },
+    {
+      "description": "The wait `send_waiting_for_harness` announced is over: the send went on (its `turn_started`\nfollows) or failed (the send's caller has the error).",
+      "type": "object",
+      "properties": {
+        "message_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "type": "string",
+          "const": "send_wait_ended"
+        }
+      },
+      "required": [
+        "kind",
+        "message_id"
+      ]
+    },
+    {
       "type": "object",
       "properties": {
         "notes": {

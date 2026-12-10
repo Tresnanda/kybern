@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createPendingStore, isComposerOutbox, isWaitingOutbox, outboxThreadId, queuedPhase, settledPending, waitingLabel, withPending } from "../src/pendingSends.ts";
+import { createPendingStore, harnessWaitLabel, isComposerOutbox, isWaitingOutbox, outboxThreadId, queuedPhase, settledPending, waitingLabel, withPending } from "../src/pendingSends.ts";
+import { applyEvent, emptyThreadState } from "../src/transcript.ts";
 
 const message = { parts: [{ type: "text", text: "Ship it" }] };
 const send = (id, delivery = "send") => ({ id, threadId: "thread", message, at: "2026-10-21T10:00:00.000Z", delivery, state: "sending" });
@@ -116,4 +117,17 @@ test("a composer send in the outbox names its thread", () => {
   assert.equal(outboxThreadId({ kind: "delegate", payload: { thread_id: "t7" } }), undefined);
   assert.equal(outboxThreadId({ kind: "thread_create", payload: null }), undefined);
   assert.equal(isComposerOutbox({ kind: "fork" }), false);
+});
+
+test("a send waiting for its agent's update reads as waiting until its turn starts or the wait ends", () => {
+  const event = (seq, payload) => ({ seq, thread_id: "thread", at: "2026-12-10T10:00:00.000Z", ...payload });
+  let state = applyEvent(emptyThreadState(), event(1, { kind: "send_waiting_for_harness", message_id: "m1", harness: "claude-code" }));
+  state = applyEvent(state, event(2, { kind: "send_waiting_for_harness", message_id: "m2", harness: "codex" }));
+  assert.equal(harnessWaitLabel(state.harnessWaits, "m1"), "Waiting for Claude Code to finish updating…");
+  assert.equal(harnessWaitLabel(state.harnessWaits, "m3"), null);
+  // The update ended: m1 goes out as its turn, m2 gave up.
+  state = applyEvent(state, event(3, { kind: "turn_started", turn_id: "t1", message_id: "m1", message }));
+  assert.equal(harnessWaitLabel(state.harnessWaits, "m1"), null);
+  state = applyEvent(state, event(4, { kind: "send_wait_ended", message_id: "m2" }));
+  assert.equal(state.harnessWaits, undefined);
 });

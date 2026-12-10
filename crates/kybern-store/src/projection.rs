@@ -932,6 +932,9 @@ fn apply_transcript_event(
             | EventPayload::ThreadMessageUpdated { .. }
             | EventPayload::SubagentMessageUpdated { .. }
             | EventPayload::MessageRemoved { .. }
+            // A send's wait for its harness update is live state; its message joins the transcript with `TurnStarted`.
+            | EventPayload::SendWaitingForHarness { .. }
+            | EventPayload::SendWaitEnded { .. }
             | EventPayload::WorktreeCleaned { .. }
             | EventPayload::WorktreeRestored { .. }
             | EventPayload::ThreadArchived

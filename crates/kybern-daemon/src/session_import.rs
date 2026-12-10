@@ -699,7 +699,7 @@ impl ScanState {
 
 /// One reader per harness account, opened on first use and kept for the job.
 enum Slot {
-    Ready { reader: Box<dyn SessionReader>, _gate: Option<tokio::sync::OwnedRwLockReadGuard<()>> },
+    Ready { reader: Box<dyn SessionReader>, _gate: Option<tokio::sync::OwnedRwLockReadGuard<crate::orchestrator::HarnessGate>> },
     Failed(String),
 }
 
