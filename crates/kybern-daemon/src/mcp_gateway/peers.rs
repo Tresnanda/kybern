@@ -334,7 +334,7 @@ impl Hosted {
     }
 
     /// How many sessions of other machines are held here.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn len(&self) -> usize {
         self.bindings.lock().unwrap().len()
     }
