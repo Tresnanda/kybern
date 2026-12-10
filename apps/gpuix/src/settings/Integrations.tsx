@@ -1,7 +1,8 @@
 // Settings › Tools with the MCP gateway off (or on a daemon without it), once Settings › Integrations: `views/Integrations.tsx`. Plugins and connectors for Claude Code
 // and Codex in one project: agent and project pickers, Add connector and Refresh, the
 // Plugins/Connectors switch with search, and one card row per integration with its
-// actions, Connect and Sign in chips.
+// actions, Connect and Sign in chips. `only="codex-connectors"`: Codex's connectors alone, the quiet section at the bottom of
+// Tools with the gateway on (design `mcp-gateway` D19): the project picker, Refresh and the list.
 import { openTab } from '../tabs/open.ts'
 import { useEffect, useState } from 'react'
 import type { Integration, IntegrationAction, IntegrationsCatalog, ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
@@ -24,7 +25,8 @@ import { S } from './glyphs.ts'
 const LABELS: Record<IntegrationAction, string> = { install: 'Install', uninstall: 'Uninstall', enable: 'Enable', disable: 'Disable', update: 'Update' }
 const CONNECTORS_URL = 'https://claude.ai/settings/connectors'
 
-export function Integrations() {
+export function Integrations({ only }: { only?: 'codex-connectors' } = {}) {
+  const codexOnly = only === 'codex-connectors'
   const t = useTheme()
   const g = useGlass()
   const projects = useApp((s) => s.projects)
@@ -32,8 +34,8 @@ export function Integrations() {
   const thread = useApp((s) => s.threads.find((th) => th.id === s.selectedId))
   const draftProject = useApp((s) => (s.selectedId ? undefined : s.draft.projectId))
   const [projectId, setProjectId] = useState(thread?.project_id ?? draftProject ?? projects[0]?.id ?? '')
-  const [provider, setProvider] = useState<ProviderKind>(thread?.provider.kind === 'codex' ? 'codex' : 'claude-code')
-  const [category, setCategory] = useState<'plugin' | 'connector'>('plugin')
+  const [provider, setProvider] = useState<ProviderKind>(codexOnly || thread?.provider.kind === 'codex' ? 'codex' : 'claude-code')
+  const [category, setCategory] = useState<'plugin' | 'connector'>(codexOnly ? 'connector' : 'plugin')
   const [query, setQuery] = useState('')
   const [catalog, setCatalog] = useState<IntegrationsCatalog>({ items: [], warnings: [] })
   const [loadedKey, setLoadedKey] = useState('')
@@ -96,23 +98,24 @@ export function Integrations() {
   const canSignIn = provider === 'claude-code' && category === 'connector'
   const emptyTitle = !projectId ? 'Select a project' : !connected ? 'Not connected' : query ? 'No matches' : `No ${noun}s yet`
   const emptyBody = !projectId ? 'Choose a project to manage its plugins and connectors.' : !connected ? 'Connect your computer to load integrations.' : query ? `Nothing matches “${query}”. Try a different search.` : category === 'plugin' ? 'Install a plugin skill in your agent, then refresh to see it here.' : 'Connect an app in your agent, then refresh to see it here.'
-  return <PageBlock><div testId="integrations" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+  return <PageBlock><div testId={codexOnly ? 'integrations-codex-connectors' : 'integrations'} style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-      <Select compact testId="integrations-agent" label="Agent" value={provider} disabled={!!busy} onChange={(value) => { setProvider(value as ProviderKind); setNotice('') }} options={[{ value: 'claude-code', label: 'Claude Code', mark: 'claude-code' }, { value: 'codex', label: 'Codex', mark: 'codex' }]} />
+      {!codexOnly && <Select compact testId="integrations-agent" label="Agent" value={provider} disabled={!!busy} onChange={(value) => { setProvider(value as ProviderKind); setNotice('') }} options={[{ value: 'claude-code', label: 'Claude Code', mark: 'claude-code' }, { value: 'codex', label: 'Codex', mark: 'codex' }]} />}
       <Select compact testId="integrations-project" label="Project" value={projectId} disabled={!!busy} onChange={setProjectId} options={projects.length ? projects.map((p) => ({ value: p.id, label: p.name })) : [{ value: '', label: 'Select project' }]} />
       <div style={{ flexGrow: 1 }} />
       {canSignIn && <Button testId="integrations-add-connector" variant="ghost" icon={S.externalLink} onClick={openConnectors}>Add connector</Button>}
       <Button testId="integrations-refresh" variant="ghost" icon={S.refresh} disabled={!connected || loading || !!busy} onClick={() => setRefresh((value) => value + 1)}>{loading ? 'Loading…' : 'Refresh'}</Button>
     </div>
-    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+    {!codexOnly && <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
       <Segmented testId="integrations-kind" aria-label="Integration type" value={category} options={[{ value: 'plugin', label: 'Plugins' }, { value: 'connector', label: 'Connectors' }]} onChange={(value) => { setCategory(value as typeof category); setCount(40) }} />
       <div style={{ display: 'flex', flexGrow: 1, minWidth: 0 }}><SearchField testId="integrations-search" label="Find integrations" placeholder={`Find a ${noun}`} value={query} onChange={(value) => { setQuery(value); setCount(40) }} width="100%" /></div>
-    </div>
-    <Label color={t.textSecondary} size={12} lineHeight={19.5}>{provider === 'codex' ? 'Type @ in a conversation to choose an installed plugin or connected app.' : 'Type / in a conversation to choose a plugin skill, such as /plugin:skill.'}</Label>
+    </div>}
+    {!codexOnly && <Label color={t.textSecondary} size={12} lineHeight={19.5}>{provider === 'codex' ? 'Type @ in a conversation to choose an installed plugin or connected app.' : 'Type / in a conversation to choose a plugin skill, such as /plugin:skill.'}</Label>}
     {notice && <Label color={t.textSecondary} size={12} lineHeight={19.5}>{notice}</Label>}
     {error && <ProblemLine error={error.error} action={error.action} projectId={projectId} testId="integrations-problem" />}
     {catalog.warnings.map((message) => <Label key={message} color={t.textSecondary} size={12} lineHeight={19.5}>{message}</Label>)}
     {loading ? <Skeleton />
+      : !matches.length && codexOnly ? <Label color={t.textSecondary} size={13} lineHeight={19.5}>{!projectId ? 'Choose a project to see its Codex connectors.' : !connected ? 'Connect your computer to see Codex connectors.' : 'No connectors yet. Connect an app in Codex, then refresh.'}</Label>
       : !matches.length ? <div testId="integrations-empty" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 10, paddingTop: 30, paddingBottom: 30 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 36, height: 36, borderRadius: 12, backgroundColor: t.buttonSecondary }}><Icon source={category === 'plugin' ? S.plugin : S.mcp} size={18} color={t.textSecondary} /></div>
         <Label color={t.text} size={13} lineHeight={20.8} weight={500}>{emptyTitle}</Label>
