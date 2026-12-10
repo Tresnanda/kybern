@@ -870,6 +870,65 @@ mod session {
         session.close().await.unwrap();
     }
 
+    fn gateway(names: &[&str]) -> crate::McpGatewaySession {
+        crate::McpGatewaySession {
+            routes: names
+                .iter()
+                .map(|name| crate::McpGatewayRoute {
+                    name: name.to_string(),
+                    url: format!("http://127.0.0.1:4199/mcp/up/{name}"),
+                    authorization: "session-token".into(),
+                })
+                .collect(),
+            replaced: names.iter().map(|name| name.to_string()).collect(),
+            flattened_tools: vec![],
+            bridge_command: Some("/usr/local/bin/kybern".into()),
+        }
+    }
+
+    /// T3 Code gives agy its servers in `session/new` as HTTP (agy takes them unadvertised), leaving out
+    /// those the profile loads itself; Kybern's `kybern` entry then serves only Kybern's own tools.
+    #[tokio::test]
+    async fn the_gateways_servers_are_http_session_servers_except_those_the_profile_loads() {
+        let fake = Fake::new();
+        let profile = fake.root.path().join("home/.gemini/config");
+        std::fs::create_dir_all(profile.join("plugins/tracker")).unwrap();
+        std::fs::write(profile.join("mcp_config.json"), r#"{"mcpServers":{"kybern":{"command":"kybern"},"docs":{"serverUrl":"x"}}}"#)
+            .unwrap();
+        std::fs::write(profile.join("plugins/tracker/plugin.json"), "{}").unwrap();
+        std::fs::write(profile.join("plugins/tracker/mcp_config.json"), r#"{"mcpServers":{"issues":{}}}"#).unwrap();
+        let driver = AntigravityDriver::default();
+        let mut config = fake.config(PermissionMode::FullAccess, &[]);
+        config.native_tool_bridge = Some(bridge("GUIDE TEXT"));
+        config.mcp_gateway = Some(gateway(&["docs", "tracker_issues", "kybern", "search"]));
+        let crate::SpawnedSession { session, events: mut rx } = spawn(&driver, config).await.unwrap();
+        send(&*session, &mut rx, "hello").await;
+        let new = &fake.sent("session/new")[0];
+        assert_eq!(
+            new["mcpServers"],
+            json!([{
+                "type": "http", "name": "search", "url": "http://127.0.0.1:4199/mcp/up/search",
+                "headers": [{ "name": "Authorization", "value": "Bearer session-token" }],
+            }]),
+            "the profile's own docs and tracker_issues, and Kybern's own entry, aren't sent again"
+        );
+        let session_call = fake.calls().into_iter().rfind(|call| call["argv"][0] == "acp").unwrap();
+        assert_eq!(session_call["mcp_url"], "http://127.0.0.1:4199/native-tools/mcp?gateway=separate", "no flattened copies");
+        assert!(!session_call["argv"].to_string().contains("session-token"));
+        session.close().await.unwrap();
+
+        // `-p` has no session servers: its `kybern` entry keeps serving the flattened list.
+        let fake = Fake::new();
+        let mut config = fake.config(PermissionMode::FullAccess, &[(crate::antigravity::PRINT_MODE_ENV, "1")]);
+        config.native_tool_bridge = Some(bridge("GUIDE TEXT"));
+        config.mcp_gateway = Some(gateway(&["search"]));
+        let crate::SpawnedSession { session, events: mut rx } = spawn(&driver, config).await.unwrap();
+        send(&*session, &mut rx, "hello").await;
+        let print_call = fake.calls().into_iter().rfind(|call| call["argv"][0] != "acp").unwrap();
+        assert_eq!(print_call["mcp_url"], "http://127.0.0.1:4199/native-tools/mcp");
+        session.close().await.unwrap();
+    }
+
     #[tokio::test]
     async fn the_model_and_effort_go_through_config_options_and_switches_wait_for_the_next_prompt() {
         let fake = Fake::new();

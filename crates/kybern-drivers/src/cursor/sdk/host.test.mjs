@@ -9,6 +9,7 @@ import {
   createAccountHost,
   kybernTools,
   toolResult,
+  blockedInlineMcpServers,
   nativeCatalog,
   modelCatalog,
   modelSelection,
@@ -240,6 +241,65 @@ test("tools stay off the executor key and off every send", async () => {
   await f.host.request({ type: "set_mode", mode: "full-access", model: "other" });
   assert.deepEqual(Object.keys(f.calls.filter((c) => c[0] === "resume").at(-1)[2].local.customTools), ["kybern_ping"]);
   await f.host.close();
+});
+
+const gatewayServers = {
+  docs: { type: "http", url: "http://127.0.0.1:4199/mcp/up/docs", headers: { Authorization: "Bearer route-token" } },
+  tracker: { type: "http", url: "http://127.0.0.1:4199/mcp/up/tracker", headers: { Authorization: "Bearer route-token" } },
+};
+
+test("the MCP gateway's servers ride inline on every run, never on the agent", async () => {
+  const f = fixture({ fetch: daemonTools() });
+  await open(f.host, { nativeTools, mcpServers: gatewayServers });
+  const created = f.calls.find((c) => c[0] === "create")[1];
+  assert.equal(created.mcpServers, undefined, "agent-level servers would key a cold executor per conversation");
+  assert.deepEqual(Object.keys(created.local.customTools), ["kybern_ping"], "Kybern's own tools stay custom tools");
+  await f.host.request({ type: "send", message: { text: "hello" } });
+  assert.deepEqual(f.calls.find((c) => c[0] === "send")[2].mcpServers, gatewayServers);
+  f.terminal.resolve({ id: "r1", status: "error", error: { message: "upstream said Bearer route-token" } });
+  await tick();
+  assert.doesNotMatch(f.events.at(-1).result.error.message, /route-token/);
+  // A permission change reopens the agent with the same servers.
+  await f.host.request({ type: "set_mode", mode: "full-access", model: "other" });
+  await f.host.request({ type: "send", message: { text: "again" } });
+  assert.deepEqual(f.calls.filter((c) => c[0] === "send").at(-1)[2].mcpServers, gatewayServers);
+  await f.host.close();
+});
+
+test("servers a team policy blocks are dropped for the run and later runs, with one notice", async () => {
+  const f = fixture({ fetch: daemonTools() });
+  await open(f.host, { nativeTools, mcpServers: gatewayServers });
+  const send = f.agent.send;
+  let refusals = 0;
+  f.agent.send = async (message, options) => {
+    if (options.mcpServers?.docs) {
+      refusals++;
+      f.calls.push(["refused", options.mcpServers]);
+      const blocked = Object.assign(new Error("blocked"), { name: "InlineMcpServersBlockedError", servers: [{ name: "docs" }] });
+      throw Object.assign(new Error("Unknown agent error"), { name: "UnknownAgentError", cause: blocked });
+    }
+    return send(message, options);
+  };
+  await f.host.request({ type: "send", message: { text: "hello" } });
+  assert.equal(refusals, 1);
+  assert.deepEqual(Object.keys(f.calls.filter((c) => c[0] === "send").at(-1)[2].mcpServers), ["tracker"]);
+  const notice = await f.waitForEvent((event) => event.type === "notice");
+  assert.equal(notice.level, "warning");
+  assert.match(notice.text, /team's MCP policy blocks docs, so Cursor runs without that server/);
+  f.terminal.resolve({ id: "r1", status: "finished" });
+  await tick();
+  await f.host.request({ type: "send", message: { text: "again" } });
+  assert.equal(refusals, 1, "the next run skips the blocked server instead of failing first");
+  assert.equal(f.events.filter((event) => event.type === "notice").length, 1);
+  await f.host.close();
+});
+
+test("blockedInlineMcpServers reads the names through wrapping errors and nothing else", () => {
+  const inner = Object.assign(new Error("x"), { name: "InlineMcpServersBlockedError", servers: [{ name: "a" }, { name: 3 }, { name: "b" }] });
+  assert.deepEqual(blockedInlineMcpServers(Object.assign(new Error("y"), { cause: inner })), ["a", "b"]);
+  assert.deepEqual(blockedInlineMcpServers(new Error("Agent already has active run")), []);
+  const loop = { name: "Loop" }; loop.cause = loop;
+  assert.deepEqual(blockedInlineMcpServers(loop), []);
 });
 
 test("run errors redact the SDK key and scoped MCP capability", async () => {

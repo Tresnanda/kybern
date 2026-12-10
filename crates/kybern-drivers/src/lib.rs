@@ -190,8 +190,8 @@ pub struct McpGatewaySession {
     /// name is left out, so the gateway's copy replaces it (D12).
     pub replaced: Vec<String>,
     /// For harnesses that take a single MCP server or a fixed tool list (Pi and OMP through the extension,
-    /// Antigravity through its one `kybern` entry, Cursor through `customTools`): the gateway's tools as
-    /// `<server>__<tool>`, served on the session's native tool endpoint and forwarded to the relay.
+    /// Antigravity's `-p` through its one `kybern` entry): the gateway's tools as `<server>__<tool>`,
+    /// served on the session's native tool endpoint and forwarded to the relay.
     pub flattened_tools: Vec<NativeToolDefinition>,
     /// The `kybern` CLI, for `kybern mcp-bridge` where a harness can only start a stdio server.
     pub bridge_command: Option<PathBuf>,
@@ -240,7 +240,19 @@ impl McpGatewaySession {
     pub fn bridge_env(route: &McpGatewayRoute) -> Vec<(String, String)> {
         vec![("KYBERN_MCP_URL".into(), route.url.clone()), ("KYBERN_MCP_AUTHORIZATION".into(), route.authorization.clone())]
     }
+
+    /// The session's native tool endpoint without the gateway's flattened tools, for a harness that was
+    /// given the gateway's servers as servers of their own (Antigravity on ACP), while the same session's
+    /// fallback transport still takes them flattened (Antigravity's `-p`).
+    pub fn endpoint_without_flattened_tools(endpoint: &str) -> String {
+        let separator = if endpoint.contains('?') { '&' } else { '?' };
+        format!("{endpoint}{separator}{GATEWAY_SEPARATE_QUERY}")
+    }
 }
+
+/// The query on the native tool endpoint that leaves the gateway's flattened tools out of its catalog
+/// ([`McpGatewaySession::endpoint_without_flattened_tools`]).
+pub const GATEWAY_SEPARATE_QUERY: &str = "gateway=separate";
 
 /// Compaction settings a driver applies at launch, through the harness's own
 /// flag, environment or inline config; never by editing the user's config files.

@@ -13,7 +13,7 @@ use std::time::Duration;
 use anyhow::{Result, ensure};
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router, routing::post};
 use kybern_drivers::{NativeToolBridge, NativeToolDefinition, NativeToolRestrictions};
@@ -333,7 +333,10 @@ fn authorize(gateway: &NativeToolsGateway, headers: &HeaderMap) -> std::result::
     gateway.authenticate(credential).ok_or(StatusCode::UNAUTHORIZED)
 }
 
-async fn handle(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+async fn handle(State(state): State<AppState>, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
+    // A harness that reaches the gateway's servers itself (Antigravity on ACP) asks for its catalog
+    // without their flattened copies.
+    let separate_gateway = uri.query().is_some_and(|query| query.split('&').any(|pair| pair == kybern_drivers::GATEWAY_SEPARATE_QUERY));
     let session = match authorize(&state.native_tools, &headers) {
         Ok(session) => session,
         Err(status) => return no_store((status, "Native tool session is unavailable").into_response()),
@@ -422,7 +425,8 @@ async fn handle(State(state): State<AppState>, headers: HeaderMap, body: Bytes) 
             if params.get("cursor").is_some_and(|value| !value.is_null()) {
                 return rpc_error(id, -32602, "The tool catalog has no additional page", StatusCode::BAD_REQUEST);
             }
-            let gateway_tools = session.gateway_tools.read().unwrap_or_else(|error| error.into_inner()).clone();
+            let gateway_tools =
+                if separate_gateway { Vec::new() } else { session.gateway_tools.read().unwrap_or_else(|error| error.into_inner()).clone() };
             let mut catalog = json!({ "tools": session.tools.iter().chain(gateway_tools.iter()).map(|tool| {
                 let mut definition = json!({"name": tool.name, "description": tool.description, "inputSchema": tool.input_schema});
                 if matches!(tool.name.as_str(), "kybern_html_preview" | "kybern_html_publish") {
@@ -443,7 +447,8 @@ async fn handle(State(state): State<AppState>, headers: HeaderMap, body: Bytes) 
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return rpc_error(id, -32602, "Tool name is required", StatusCode::BAD_REQUEST);
             };
-            let gateway_tool = session.gateway_tools.read().unwrap_or_else(|error| error.into_inner()).iter().any(|tool| tool.name == name);
+            let gateway_tool = !separate_gateway
+                && session.gateway_tools.read().unwrap_or_else(|error| error.into_inner()).iter().any(|tool| tool.name == name);
             if gateway_tool {
                 let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
                 // The server's own result, as it sent it.
@@ -605,6 +610,7 @@ mod tests {
             headers.insert(header::AUTHORIZATION, format!("Bearer {}", bridge.authorization.as_deref().unwrap()).parse().unwrap());
             let response = handle(
                 State(state.clone()),
+                Uri::from_static("/native-tools/mcp"),
                 headers.clone(),
                 Bytes::from(
                     json!({
@@ -626,6 +632,7 @@ mod tests {
             assert!(!instructions.contains(bridge.authorization.as_deref().unwrap()));
             let response = handle(
                 State(state.clone()),
+                Uri::from_static("/native-tools/mcp"),
                 headers,
                 Bytes::from(
                     json!({
@@ -640,6 +647,50 @@ mod tests {
             let names: Vec<_> = body["result"]["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
             assert!(names.contains(&"kybern_thread_read"));
             assert_eq!(names.contains(&"kybern_computer_act"), allow_spawn);
+        }
+        drop(state);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_harness_with_the_gateways_own_servers_gets_no_flattened_copies() {
+        let root = std::env::temp_dir().join(format!("kybern-mcp-separate-test-{}", Uuid::new_v4()));
+        let paths = crate::config::Paths::resolve(Some(root.clone())).unwrap();
+        let state = AppState::initialize(&paths).unwrap();
+        state.native_tools.set_endpoint("127.0.0.1:4199".parse().unwrap());
+        let tool =
+            |name: &str| NativeToolDefinition { name: name.into(), description: name.into(), input_schema: json!({"type":"object"}) };
+        let session = Uuid::new_v4();
+        let bridge = state
+            .native_tools
+            .register(Uuid::new_v4(), session, vec![tool("kybern_thread_read")], NativeToolRestrictions::default())
+            .unwrap();
+        state.native_tools.set_gateway_tools(session, vec![tool("docs__search")]);
+        let mut headers = HeaderMap::new();
+        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        headers.insert(header::AUTHORIZATION, format!("Bearer {}", bridge.authorization.as_deref().unwrap()).parse().unwrap());
+        let endpoint = bridge.endpoint.clone().unwrap();
+        let separate = kybern_drivers::McpGatewaySession::endpoint_without_flattened_tools(&endpoint);
+        for (url, flattened) in [(endpoint.as_str(), true), (separate.as_str(), false)] {
+            let path_and_query = &url[url.find("/native-tools").unwrap()..];
+            let call = |method: &str, params: Value| {
+                handle(
+                    State(state.clone()),
+                    path_and_query.parse().unwrap(),
+                    headers.clone(),
+                    Bytes::from(json!({ "jsonrpc":"2.0", "id":1, "method":method, "params":params }).to_string()),
+                )
+            };
+            let response = call("tools/list", json!({})).await;
+            let body: Value =
+                serde_json::from_slice(&axum::body::to_bytes(response.into_body(), MAX_RESPONSE_BYTES).await.unwrap()).unwrap();
+            let names: Vec<_> = body["result"]["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
+            assert!(names.contains(&"kybern_thread_read"), "{url}: Kybern's own tools stay");
+            assert_eq!(names.contains(&"docs__search"), flattened, "{url}");
+            if !flattened {
+                let refused = call("tools/call", json!({ "name": "docs__search", "arguments": {} })).await;
+                assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "a flattened tool isn't callable there either");
+            }
         }
         drop(state);
         let _ = std::fs::remove_dir_all(root);

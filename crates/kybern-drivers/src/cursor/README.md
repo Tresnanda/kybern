@@ -116,10 +116,19 @@ The host therefore:
   arrive from the SDK's `custom-user-tools` server and are named
   `mcp__kybern__<tool>` as before. Custom tools are not subject to Cursor's
   auto-review; the daemon's own consent rules still apply to every call;
-- never passes `mcpServers` to `send`. A send-level override makes the SDK
-  build a fresh MCP lease for the run, reconnecting every project and user
-  server; the run's tool listing waited for the slowest one (about 6 s per turn
-  with the 20 servers on the test machine). T3 omits it for the same reason.
+- passes `mcpServers` to `send` only for the MCP gateway's servers (Settings →
+  Tools), and only while the gateway gives the session some. A send-level
+  override makes the SDK build a fresh MCP lease for the run, reconnecting every
+  project and user server; the run's tool listing waited for the slowest one
+  (about 6 s per turn with the 20 servers on the test machine). T3 Code sends its
+  servers there all the same (`CursorAdapter`'s `turnMcpServers`): Cursor checks an
+  agent's own servers against team MCP policy on every run. Each gateway route is
+  an inline HTTP server with the session's bearer in `Authorization`, so an
+  inline server replaces the user's `mcp.json` server of the same name (whose
+  copy the SDK still starts, unused). A team policy that blocks inline servers
+  (`InlineMcpServersBlockedError`) gets one retry without them, a warning in the
+  thread, and later runs leave them out, as in T3 Code. With the gateway off,
+  nothing is sent.
 
 Commands, model changes, history, and authentication use the official SDK APIs.
 `/compress` is a native message command. Secrets, including the tool
