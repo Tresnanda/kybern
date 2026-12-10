@@ -209,6 +209,9 @@ function copyFor(problem: Problem, message: string, context: ProblemContext): Co
         return { title: problem.title ?? "Stop the current turn first", body: plainSentence(problem.hint ?? "") ?? "Then try again.", retryable: false }
       if (subject === "busy")
         return { title: `Couldn't ${context.action}`, body: "Kybern is busy with other work. Try again in a moment.", action: retry(), retryable: true }
+      // A send that waited for its agent's update, which failed or ran too long: the daemon names the agent.
+      if (subject === "harness_update")
+        return { title: problem.title ?? "The agent is still updating", body: plainSentence(problem.hint ?? "") ?? "Try sending again in a few minutes.", action: retry(), retryable: true }
       return { title: `Couldn't ${context.action}`, body: plain ?? "Something changed at the same time. Refresh, then try again.", action: retry(), retryable: true }
     case "invalid_input":
       // A send or settings change aimed at the thread that records another machine's tool calls: the daemon names it.

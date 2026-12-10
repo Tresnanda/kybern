@@ -59,6 +59,17 @@ pub enum EventPayload {
         message_id: MessageId,
         message: UserMessage,
     },
+    /// A send is waiting for `harness` to finish updating before it starts its turn. Clients show the
+    /// message as waiting until its `turn_started` or `send_wait_ended`.
+    SendWaitingForHarness {
+        message_id: MessageId,
+        harness: ProviderKind,
+    },
+    /// The wait `send_waiting_for_harness` announced is over: the send went on (its `turn_started`
+    /// follows) or failed (the send's caller has the error).
+    SendWaitEnded {
+        message_id: MessageId,
+    },
     ThreadNotesUpdated {
         notes: crate::methods::ThreadNotes,
     },
@@ -425,6 +436,8 @@ impl EventPayload {
             Self::MessageQueueUpdated { .. } => "message_queue_updated",
             Self::SubagentMessageUpdated { .. } => "subagent_message_updated",
             Self::MessageSteered { .. } => "message_steered",
+            Self::SendWaitingForHarness { .. } => "send_waiting_for_harness",
+            Self::SendWaitEnded { .. } => "send_wait_ended",
             Self::ThreadNotesUpdated { .. } => "thread_notes_updated",
             Self::ThreadMessageHeld { .. } => "thread_message_held",
             Self::ThreadMessageResolved { .. } => "thread_message_resolved",
@@ -585,6 +598,8 @@ mod kind_tests {
                 },
             },
             EventPayload::ThreadMessageResolved { message_id: MessageId::nil(), resolution: HeldResolution::Dismissed },
+            EventPayload::SendWaitingForHarness { message_id: MessageId::nil(), harness: ProviderKind::ClaudeCode },
+            EventPayload::SendWaitEnded { message_id: MessageId::nil() },
             EventPayload::ContextRotationStarted {
                 rotation_id: "r1".into(),
                 reason: RotationReason::HarnessSwitch,

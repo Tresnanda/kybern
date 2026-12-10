@@ -1493,6 +1493,9 @@ export type EventPayload =
   | { kind: "message_queue_updated"; message: QueuedMessage }
   | { kind: "subagent_message_updated"; message: SubagentMessage }
   | { kind: "message_steered"; message_id: MessageId; message: UserMessage }
+  /** A send waits for `harness` to finish updating; it ends with the message's `turn_started` or `send_wait_ended`. */
+  | { kind: "send_waiting_for_harness"; message_id: MessageId; harness: ProviderKind }
+  | { kind: "send_wait_ended"; message_id: MessageId }
   | { kind: "thread_notes_updated"; notes: ThreadNotes }
   | { kind: "thread_message_held"; message: ThreadMessageRecord }
   /** A thread message changed state after it was created. Sent on the sender's thread and the recipient's. */
