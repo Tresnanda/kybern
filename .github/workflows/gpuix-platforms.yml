@@ -231,6 +231,9 @@ jobs:
           # A dispatched run may save: the cache is scoped to the branch that ran it.
           save: 'true'
           lto: ${{ inputs.lto && 'true' || 'off' }}
+          store-host: ${{ secrets.WPE_STORE_HOST }}
+          store-ssh-key: ${{ secrets.WPE_STORE_SSH_KEY }}
+          store-known-hosts: ${{ secrets.WPE_STORE_KNOWN_HOSTS }}
       - name: Harness unit tests
         working-directory: apps/gpuix
         run: bun test native/check-harness.test.ts
