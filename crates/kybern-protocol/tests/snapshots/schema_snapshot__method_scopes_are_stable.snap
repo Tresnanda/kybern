@@ -432,6 +432,8 @@ expression: scopes
   - "orchestration:operate"
 - - mcp.check
   - "orchestration:read"
+- - mcp.icon
+  - "orchestration:read"
 - - peer.mcp.signin.peek
   - "machine:logins"
 - - peer.mcp.signin.callback

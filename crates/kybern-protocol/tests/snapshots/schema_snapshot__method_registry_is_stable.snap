@@ -217,6 +217,7 @@ expression: names
 - mcp.signin.dismiss
 - mcp.signout
 - mcp.check
+- mcp.icon
 - peer.mcp.signin.peek
 - peer.mcp.signin.callback
 - integrations.list

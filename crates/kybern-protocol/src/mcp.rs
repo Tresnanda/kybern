@@ -404,6 +404,36 @@ pub struct McpSignInDismissParams {
     pub request_id: uuid::Uuid,
 }
 
+/// `mcp.icon`: a listed server's own icon, for its tile in Settings → Tools.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct McpIconParams {
+    pub name: String,
+    /// The reader's appearance: a server that advertises a light and a dark icon gets the matching one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<McpIconTheme>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum McpIconTheme {
+    Light,
+    Dark,
+}
+
+/// The icon as a PNG of at most 64 px (a data URL), or none: a stdio server, a server that shows none,
+/// or one that is off (it is never contacted).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct McpIconResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// The relative luminance of its visible pixels, alpha-weighted (0 black, 1 white).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub luminance: Option<f64>,
+    /// `dark`, `light`, `mixed` or `color`: which backgrounds it is hard to see on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ink: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

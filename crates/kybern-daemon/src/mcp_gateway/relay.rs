@@ -212,10 +212,10 @@ async fn http_relay(
         // A call in a running session gets an answer the agent can read: a 401 there reads as a broken
         // header and makes Claude Code drop the server's tools until it reconnects.
         if let Some(id) = mid_session_call(incoming.body.as_deref()) {
-            let message = format!("{} needs a sign-in. Kybern asked the user in this thread; try again after they sign in.", route.server);
+            let message = sign_in_message(&route.server);
             return rpc_error(&id, -32001, &message);
         }
-        refuse(StatusCode::UNAUTHORIZED, "mcp_sign_in_required", &format!("Sign in to {} in Kybern, then try again.", route.server))
+        refuse(StatusCode::UNAUTHORIZED, "mcp_sign_in_required", &sign_in_message(&route.server))
     };
     let revoked = || empty(StatusCode::NOT_FOUND);
     // Runs `work` unless the route ends first.
@@ -321,6 +321,14 @@ fn mid_session_call(body: Option<&[u8]>) -> Option<Value> {
     let message: Value = serde_json::from_slice(body?).ok()?;
     let id = message.get("id").filter(|id| !id.is_null())?.clone();
     (message.get("method").and_then(Value::as_str)? != "initialize").then_some(id)
+}
+
+/// What an agent reads when a server waits for a sign-in: plain enough that it stops guessing at headers or
+/// tokens of its own and tells the user what to do. The thread's Sign in card is posted with it.
+fn sign_in_message(server: &str) -> String {
+    format!(
+        "{server} needs the user to sign in. Your request is fine; don't add headers or tokens. Ask the user to sign in to {server} in Kybern (the Sign in card in this conversation, or Settings → Tools), then try again."
+    )
 }
 
 fn rpc_error(id: &Value, code: i64, message: &str) -> Response {

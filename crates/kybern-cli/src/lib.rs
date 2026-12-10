@@ -110,6 +110,13 @@ enum McpCmd {
     Check {
         name: String,
     },
+    /// A server's own icon, as Settings → Tools shows it (a PNG data URL).
+    Icon {
+        name: String,
+        /// Ask for the dark-appearance icon.
+        #[arg(long)]
+        dark: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -3003,6 +3010,11 @@ pub async fn run() -> Result<()> {
             }
             McpCmd::Check { name } => {
                 let result = client.call::<McpCheck>(kybern_protocol::McpServerNameParams { name }).await?;
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            }
+            McpCmd::Icon { name, dark } => {
+                let theme = Some(if dark { kybern_protocol::McpIconTheme::Dark } else { kybern_protocol::McpIconTheme::Light });
+                let result = client.call::<McpIcon>(kybern_protocol::McpIconParams { name, theme }).await?;
                 println!("{}", serde_json::to_string_pretty(&result)?);
             }
         },

@@ -1240,6 +1240,7 @@ async fn dispatch_part_13(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
             let p: kybern_protocol::McpServerNameParams = parse(params)?;
             ok(crate::mcp_gateway::rpc::check(state, &p.name).await?)
         }
+        McpIcon::NAME => ok(crate::mcp_gateway::icons::icon(state, parse(params)?).await),
         SkillsList::NAME => {
             let p: SkillsListParams = parse(params)?;
             // A machine that has never had a free chat has no free-chat project yet; a new free chat's `/` list still needs one.
