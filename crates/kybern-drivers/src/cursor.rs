@@ -28,7 +28,10 @@ use kybern_protocol::*;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
-use crate::{AgentDriver, AgentSession, DriverError, DriverEvent, NativeToolBridge, ProbeContext, Result, SessionConfig, SpawnedSession};
+use crate::{
+    AgentDriver, AgentSession, DriverError, DriverEvent, McpGatewaySession, NativeToolBridge, ProbeContext, Result, SessionConfig,
+    SpawnedSession,
+};
 
 pub const SDK_SESSION_PREFIX: &str = "cursor-sdk:";
 
@@ -72,6 +75,27 @@ fn native_tools(bridge: Option<&NativeToolBridge>) -> Result<Value> {
     let authorization =
         bridge.authorization.as_ref().ok_or_else(|| DriverError::Unsupported("Cursor SDK tools require a scoped MCP capability".into()))?;
     Ok(json!({"url": endpoint, "authorization": format!("Bearer {authorization}")}))
+}
+
+/// The MCP gateway's routes as the SDK's inline `mcpServers`, shaped as T3 Code's `cursorMcpServers`
+/// shapes its servers: HTTP with the session's token in an `Authorization` header. The host sends them
+/// with every run; an inline server replaces the user's `mcp.json` server of the same name.
+fn gateway_servers(gateway: Option<&McpGatewaySession>) -> Value {
+    let Some(gateway) = gateway.filter(|gateway| !gateway.routes.is_empty()) else { return Value::Null };
+    Value::Object(
+        gateway
+            .routes
+            .iter()
+            .map(|route| {
+                let server = json!({
+                    "type": "http",
+                    "url": route.url,
+                    "headers": { "Authorization": format!("Bearer {}", route.authorization) },
+                });
+                (route.name.clone(), server)
+            })
+            .collect(),
+    )
 }
 
 #[async_trait]
@@ -168,7 +192,7 @@ impl AgentDriver for CursorDriver {
                 "open",
                 json!({
                     "cwd": config.cwd, "model": config.model, "effort": config.effort, "mode": config.permission_mode,
-                    "agentId": agent_id, "nativeTools": tools,
+                    "agentId": agent_id, "nativeTools": tools, "mcpServers": gateway_servers(config.mcp_gateway.as_ref()),
                 }),
             )
             .await?;
@@ -561,6 +585,26 @@ mod tests {
         assert!(validate_mode(PermissionMode::Supervised).is_err());
         assert!(validate_mode(PermissionMode::AcceptEdits).is_err());
     }
+    /// T3 Code's `cursorMcpServers` shape: one inline HTTP server per route, the token in a header.
+    #[test]
+    fn gateway_routes_are_inline_http_servers_with_the_session_token() {
+        let route = |name: &str| crate::McpGatewayRoute {
+            name: name.into(),
+            url: format!("http://127.0.0.1:4199/mcp/up/{name}"),
+            authorization: "session-token".into(),
+        };
+        let gateway = McpGatewaySession { routes: vec![route("docs"), route("tracker")], ..Default::default() };
+        assert_eq!(
+            gateway_servers(Some(&gateway)),
+            json!({
+                "docs": { "type": "http", "url": "http://127.0.0.1:4199/mcp/up/docs", "headers": { "Authorization": "Bearer session-token" } },
+                "tracker": { "type": "http", "url": "http://127.0.0.1:4199/mcp/up/tracker", "headers": { "Authorization": "Bearer session-token" } },
+            })
+        );
+        assert_eq!(gateway_servers(None), Value::Null, "the gateway off sends nothing");
+        assert_eq!(gateway_servers(Some(&McpGatewaySession::default())), Value::Null);
+    }
+
     #[tokio::test]
     async fn starting_a_session_with_only_an_earlier_sdk_says_to_update_without_starting_node() {
         let home = tempfile::tempdir().unwrap();

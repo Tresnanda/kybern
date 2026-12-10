@@ -21,9 +21,11 @@ fn card_key(thread: ThreadId, card: Uuid) -> String {
 }
 
 /// Harnesses that take the gateway's tools as one flattened list rather than separate servers: Pi and OMP
-/// through the extension (D11), Antigravity through its one `kybern` entry, Cursor through `customTools`.
+/// through the extension (D11), and Antigravity's `-p` fallback through its one `kybern` entry. On ACP
+/// Antigravity gets the routes as session servers and marks its `kybern` entry so the list stays out
+/// (`McpGatewaySession::endpoint_without_flattened_tools`); Cursor gets them as inline SDK servers.
 pub(super) fn takes_flattened_tools(kind: ProviderKind) -> bool {
-    matches!(kind, ProviderKind::Pi | ProviderKind::Omp | ProviderKind::Antigravity | ProviderKind::Cursor)
+    matches!(kind, ProviderKind::Pi | ProviderKind::Omp | ProviderKind::Antigravity)
 }
 
 impl Orchestrator {

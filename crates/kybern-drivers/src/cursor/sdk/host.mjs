@@ -305,6 +305,27 @@ export async function kybernTools(spec, { fetch = globalThis.fetch, remember = (
   }]));
 }
 
+/** Names of the inline MCP servers a Cursor team policy rejected (T3 Code's `blockedInlineMcpServers`).
+ * The SDK refuses the whole run with an InlineMcpServersBlockedError, which it may wrap in another error. */
+export function blockedInlineMcpServers(cause) {
+  const seen = new Set();
+  let current = cause;
+  while (typeof current === "object" && current !== null && !seen.has(current)) {
+    seen.add(current);
+    const servers = current.servers;
+    if (current.name === "InlineMcpServersBlockedError" && Array.isArray(servers)) {
+      return servers.flatMap((server) => typeof server?.name === "string" ? [server.name] : []);
+    }
+    current = current.cause;
+  }
+  return [];
+}
+
+/** What the conversation is told when team policy blocks some of the MCP gateway's servers. */
+export function blockedMcpServersNotice(servers) {
+  return `Your Cursor team's MCP policy blocks ${servers.join(", ")}, so Cursor runs without ${servers.length === 1 ? "that server" : "those servers"}. A Cursor team admin can allow ${servers.length === 1 ? "it" : "them"}.`;
+}
+
 export function toolResult(result) {
   const content = (result?.content ?? []).map((block) =>
     block.type === "text" ? { type: "text", text: block.text } :
@@ -406,6 +427,11 @@ export function createHost(sdk, emit, { apiKey, store, secrets = [], shared = {}
   let modelSelector;
   let selectedEffort;
   let tools;
+  // The MCP gateway's servers (Settings → Tools), sent inline with every run as T3 Code does: Cursor
+  // checks an agent's own servers against team MCP policy on every run.
+  let mcpServers;
+  // Servers team policy refused, left out of later runs so they skip the failed start (T3 Code).
+  const blockedMcp = new Set();
   let active;
   let opening = false;
   let opened = Promise.resolve();
@@ -494,6 +520,10 @@ export function createHost(sdk, emit, { apiKey, store, secrets = [], shared = {}
     opened = openingDone.promise;
     let next;
     try {
+      for (const server of Object.values(request.mcpServers ?? {})) {
+        const authorization = server?.headers?.Authorization;
+        if (typeof authorization === "string") remember(authorization, authorization.replace(/^Bearer\s+/i, ""));
+      }
       const local = { cwd: request.cwd, settingSources: SETTING_SOURCES, ...runtimePolicy(request.mode, hostPlatform), enableAgentRetries: true, ...(store ? { store } : {}) };
       const platform = await platformFor(request.cwd);
       if (!local.sandboxOptions.enabled && hostPlatform !== "win32") await primeSandbox(request.cwd);
@@ -521,6 +551,7 @@ export function createHost(sdk, emit, { apiKey, store, secrets = [], shared = {}
       options = nextOptions;
       activePlatform = platform;
       tools = nextTools;
+      mcpServers = request.mcpServers && Object.keys(request.mcpServers).length ? request.mcpServers : undefined;
       modelSelector = request.model;
       selectedEffort = request.effort;
       previous?.close();
@@ -600,10 +631,29 @@ export function createHost(sdk, emit, { apiKey, store, secrets = [], shared = {}
     turn.prewarming = false;
     // MCP servers stay on the agent. A send-level override makes the SDK build
     // a fresh MCP lease for the run: it reconnects every project and user
-    // server, and the run's tool listing waits for the slowest one.
-    const start = () => request.message?.text?.trim() === "/compress" && !request.message?.images?.length
+    // server, and the run's tool listing waits for the slowest one. Only the
+    // MCP gateway's servers go there, as T3 Code sends its own.
+    const runServers = (blocked) => {
+      const servers = Object.entries(mcpServers ?? {}).filter(([name]) => !blocked.has(name));
+      return servers.length ? { mcpServers: Object.fromEntries(servers) } : {};
+    };
+    const sendRun = (blocked) => request.message?.text?.trim() === "/compress" && !request.message?.images?.length
       ? agent.summarize()
-      : agent.send(request.message, { model: options.model, onDelta });
+      : agent.send(request.message, { model: options.model, onDelta, ...runServers(blocked) });
+    let blockedNotice;
+    // The SDK names every blocked server at once, so one retry without them is enough (T3 Code).
+    const start = async () => {
+      try { return await sendRun(blockedMcp); } catch (error) {
+        const servers = blockedInlineMcpServers(error);
+        if (servers.length === 0) throw error;
+        const blocked = new Set([...blockedMcp, ...servers]);
+        const run = await sendRun(blocked);
+        // Kept only once a run starts without them, so a failed retry still warns next time.
+        for (const name of servers) blockedMcp.add(name);
+        blockedNotice = servers;
+        return run;
+      }
+    };
     try {
       // An interrupt received while prewarming has not admitted a prompt.
       // Do not start a billable run merely to cancel it immediately afterwards.
@@ -633,6 +683,7 @@ export function createHost(sdk, emit, { apiKey, store, secrets = [], shared = {}
       recoverAbandonedRun = false;
       trace("run_started", sendStarted);
       await emit({ type: "run_started", runId: turn.run.id });
+      if (blockedNotice) await emit({ type: "notice", level: "warning", text: blockedMcpServersNotice(blockedNotice) });
       // Queue buffered updates before opening the gate for new callbacks.
       for (const update of turn.pending) dispatch(update);
       turn.pending.length = 0;
@@ -832,7 +883,7 @@ export function createHost(sdk, emit, { apiKey, store, secrets = [], shared = {}
         case "set_effort": idle(); if (!agent) throw new Error("Cursor session is not open."); options.model = modelSelection(modelSelector, request.effort); selectedEffort = request.effort; return {};
         case "set_mode":
           if (!agent) throw new Error("Cursor session is not open.");
-          return open({ cwd: options.local.cwd, model: request.model ?? modelSelector, effort: selectedEffort, mode: request.mode, nativeTools: tools?.spec });
+          return open({ cwd: options.local.cwd, model: request.model ?? modelSelector, effort: selectedEffort, mode: request.mode, nativeTools: tools?.spec, mcpServers });
         case "list": return sdk.Agent.list({ ...localReadOptions(request.cwd), limit: 50, ...(request.cursor ? { cursor: request.cursor } : {}) });
         case "read": {
           const readOptions = localReadOptions(request.cwd);

@@ -46,7 +46,7 @@ use super::{BRIDGE_AUTHORIZATION, BRIDGE_URL, EFFORTS, Scratch, tools};
 use crate::acp::{
     self, AcpFlavor, Ask, ConfigSelection, ExtensionAsk, PermissionCard, Startup, ToolIdentity, rejects_arguments, stderr_text,
 };
-use crate::{DriverError, DriverEvent, NativeToolBridge, Result, SessionConfig};
+use crate::{DriverError, DriverEvent, McpGatewaySession, NativeToolBridge, Result, SessionConfig};
 
 /// `agy acp` steers a running turn with the next prompt from this version (T3 Code); Kybern uses ACP
 /// only from here.
@@ -69,6 +69,8 @@ pub(crate) struct AgyAcp {
     home: Option<PathBuf>,
     /// `kybern mcp-bridge`'s endpoint and credential, for this session's process only.
     bridge_env: Vec<(&'static str, String)>,
+    /// Servers agy's profile loads itself ([`super::profile_mcp`]): no session server takes their names.
+    profile_mcp: HashSet<String>,
     /// The log file and nothing else; removed with the session.
     scratch: Scratch,
     /// The start failed before agy answered `initialize`: the `-p` driver may take over.
@@ -118,16 +120,31 @@ impl OpenPrompt {
 const FAILURE_TEXT_BYTES: usize = 16_384;
 
 impl AgyAcp {
-    pub(crate) fn new(home: Option<PathBuf>, bridge: Option<&NativeToolBridge>, cwd: PathBuf) -> Result<Self> {
+    pub(crate) fn new(
+        home: Option<PathBuf>,
+        bridge: Option<&NativeToolBridge>,
+        gateway: Option<&McpGatewaySession>,
+        cwd: PathBuf,
+    ) -> Result<Self> {
+        // The gateway's servers reach agy as session servers here, so the `kybern` entry leaves out the
+        // flattened copies `-p` would serve.
+        let gateway_routes = gateway.is_some_and(|gateway| !gateway.routes.is_empty());
         let bridge_env = match bridge {
             Some(NativeToolBridge { endpoint: Some(endpoint), authorization: Some(authorization), .. }) => {
-                vec![(BRIDGE_URL, endpoint.clone()), (BRIDGE_AUTHORIZATION, authorization.clone())]
+                let endpoint =
+                    if gateway_routes { McpGatewaySession::endpoint_without_flattened_tools(endpoint) } else { endpoint.clone() };
+                vec![(BRIDGE_URL, endpoint), (BRIDGE_AUTHORIZATION, authorization.clone())]
             }
             _ => Vec::new(),
+        };
+        let profile_mcp = match (&home, gateway_routes) {
+            (Some(home), true) => super::profile_mcp::profile_mcp_names(&home.join(".gemini")).into_iter().collect(),
+            _ => HashSet::new(),
         };
         Ok(Self {
             home,
             bridge_env,
+            profile_mcp,
             scratch: Scratch::new()?,
             failed_to_start: Arc::new(AtomicBool::new(false)),
             hidden: std::sync::Mutex::new(HashSet::new()),
@@ -338,15 +355,22 @@ impl AcpFlavor for AgyAcp {
         Ok(Vec::new())
     }
 
-    /// The MCP gateway's tools reach agy flattened through the same `kybern` entry, so no session server
-    /// lists them a second time.
-    fn gateway_mcp_servers(
-        &self,
-        _gateway: Option<&crate::McpGatewaySession>,
-        _init: &InitializeResponse,
-        _own: Option<&str>,
-    ) -> Vec<McpServer> {
-        Vec::new()
+    /// The MCP gateway's servers as session servers, as T3 Code gives agy its servers: always HTTP, which
+    /// agy takes without advertising `mcpCapabilities.http` (T3 Code's `acceptsUnadvertisedHttpMcp`), and
+    /// none named like a server the profile loads itself (T3 Code's `profileMcpNames`).
+    fn gateway_mcp_servers(&self, gateway: Option<&McpGatewaySession>, _init: &InitializeResponse, own: Option<&str>) -> Vec<McpServer> {
+        acp::gateway_mcp_servers(gateway, true, own)
+            .into_iter()
+            .filter(|server| {
+                let name = match server {
+                    McpServer::Http(server) => &server.name,
+                    McpServer::Sse(server) => &server.name,
+                    McpServer::Stdio(server) => &server.name,
+                    _ => return true,
+                };
+                !self.profile_mcp.contains(name)
+            })
+            .collect()
     }
 
     fn system_prompt_meta(&self, init: &InitializeResponse, guide: &str) -> Option<Meta> {
