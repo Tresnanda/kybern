@@ -19,9 +19,11 @@ use futures::StreamExt;
 use http_body_util::BodyExt;
 use kybern_protocol::McpTransport;
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::pool::{StdioPool, StdioSpec};
+use super::mux::is_answer;
+use super::pool::{Answer, InFlight, StdioPool, StdioSpec};
 use super::resolve::ResolvedServer;
 use super::{Binding, McpRuntime};
 use crate::state::AppState;
@@ -138,15 +140,21 @@ async fn serve_route(
 ) -> Response {
     let started = std::time::Instant::now();
     let ended = runtime.route_ended(binding, &route.server);
-    if let Some(stop) = stop {
-        let ended = ended.clone();
-        tokio::spawn(async move {
-            tokio::select! {
-                _ = stop.cancelled() => ended.cancel(),
-                _ = ended.cancelled() => {}
+    // The daemon stopping ends open streams too: its graceful shutdown waits for every connection.
+    let (stopping, watched) = (state.shutdown.clone(), ended.clone());
+    tokio::spawn(async move {
+        let stopped = async {
+            match stop {
+                Some(stop) => stop.cancelled_owned().await,
+                None => std::future::pending().await,
             }
-        });
-    }
+        };
+        tokio::select! {
+            _ = stopped => watched.cancel(),
+            _ = stopping.cancelled() => watched.cancel(),
+            _ = watched.cancelled() => {}
+        }
+    });
     // Dropped with the response body: an answered request, or a stream the agent hung up on, ends its watch.
     let answered = ended.clone().drop_guard();
     let response = match (&route.host, &route.transport) {
@@ -375,16 +383,6 @@ async fn http_relay(
     out.body(Body::from_stream(stream)).unwrap_or_else(|_| empty(StatusCode::BAD_GATEWAY))
 }
 
-fn rpc_reply(id: &Value, answer: Value) -> Value {
-    let mut reply = json!({ "jsonrpc": "2.0", "id": id });
-    if let Some(error) = answer.get("error") {
-        reply["error"] = error.clone();
-    } else {
-        reply["result"] = answer.get("result").cloned().unwrap_or_else(|| json!({}));
-    }
-    reply
-}
-
 /// The id of a JSON-RPC request other than `initialize`, which only a running session sends.
 pub(super) fn mid_session_call(body: Option<&[u8]>) -> Option<Value> {
     let message: Value = serde_json::from_slice(body?).ok()?;
@@ -422,14 +420,20 @@ async fn stdio_relay(
     incoming: Incoming,
     ended: CancellationToken,
 ) -> Response {
+    let Some(spec) = stdio_spec(binding, route) else { return empty(StatusCode::NOT_FOUND) };
+    let key = StdioPool::key(&route.server, route.account.as_deref(), route.process, &binding.root, binding.session);
     match incoming.method {
-        // No server-to-client stream in step 1: notifications reach a session that reconnects.
+        // The session's stream of what isn't tied to one request: list changes, log messages, updates.
         Method::GET => {
-            let mut response = empty(StatusCode::METHOD_NOT_ALLOWED);
-            response.headers_mut().insert(header::ALLOW, HeaderValue::from_static("POST, DELETE"));
-            return response;
+            return match runtime.pool.open_stream(&key, &spec, binding.session).await {
+                Ok(stream) => event_stream(None, stream, false, None, ended),
+                Err(_) => empty(StatusCode::SERVICE_UNAVAILABLE),
+            };
         }
-        Method::DELETE => return empty(StatusCode::OK),
+        Method::DELETE => {
+            runtime.pool.detach(&key, binding.session).await;
+            return empty(StatusCode::OK);
+        }
         _ => {}
     }
     let Some(message) = incoming.body.as_ref().and_then(|body| serde_json::from_slice::<Value>(body).ok()) else {
@@ -441,43 +445,111 @@ async fn stdio_relay(
                 .into_response(),
         );
     };
-    let Some(spec) = stdio_spec(binding, route) else { return empty(StatusCode::NOT_FOUND) };
-    let key = StdioPool::key(&route.server, route.account.as_deref(), binding.session);
-    let method = message.get("method").and_then(Value::as_str).unwrap_or("").to_string();
-    let params = message.get("params").cloned();
-    let Some(id) = message.get("id").cloned() else {
-        // Notifications. The daemon already told the server `initialized`; a cancel names an id the agent
-        // chose, which the daemon maps itself.
-        if method != "notifications/initialized"
-            && method != "notifications/cancelled"
-            && let Ok(process) = runtime.pool.get_or_start(&key, &spec).await
-        {
-            let _ = process.notify(&method, params).await;
+    let id = message.get("id").cloned();
+    let streams = incoming
+        .headers
+        .get(header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|accept| accept.contains("text/event-stream"));
+    match runtime.pool.handle(&key, &spec, binding.session, message, &ended).await {
+        Err(error) => match id {
+            Some(id) if !id.is_null() => server_failed(&id, &error),
+            _ => empty(StatusCode::ACCEPTED),
+        },
+        Ok(Answer::Accepted) => empty(StatusCode::ACCEPTED),
+        Ok(Answer::Message(message)) => no_store(Json(message).into_response()),
+        Ok(Answer::Ended) => empty(StatusCode::NOT_FOUND),
+        Ok(Answer::Replies { first, rest, guard }) => {
+            if is_answer(&first) {
+                return no_store(Json(first).into_response());
+            }
+            if streams {
+                return event_stream(Some(first), rest, true, Some(guard), ended);
+            }
+            // A client that takes JSON alone gets the answer; what came before it has nowhere to go.
+            let mut rest = rest;
+            let answer = tokio::select! {
+                answer = async {
+                    while let Some(next) = rest.recv().await {
+                        if is_answer(&next) {
+                            return Some(next);
+                        }
+                    }
+                    None
+                } => answer,
+                _ = ended.cancelled() => return empty(StatusCode::NOT_FOUND),
+            };
+            drop(guard);
+            match answer {
+                Some(answer) => no_store(Json(answer).into_response()),
+                None => match id {
+                    Some(id) => rpc_error(&id, -32000, &format!("{} stopped. Open Settings → Tools in Kybern for details.", route.server)),
+                    None => empty(StatusCode::ACCEPTED),
+                },
+            }
         }
-        return empty(StatusCode::ACCEPTED);
-    };
-    let process = match runtime.pool.get_or_start(&key, &spec).await {
-        Ok(process) => process,
-        Err(error) => return server_failed(&id, &error),
-    };
-    let answer = if method == "initialize" {
-        // `initialize` ran once against the server; each session gets its capabilities back.
-        process.initialize_result().map(|result| json!({ "result": result }))
-    } else {
-        match process.request(&method, params, &ended).await {
-            Ok(answer) => answer,
-            Err(error) => return server_failed(&id, &error),
-        }
-    };
-    match answer {
-        Some(answer) => no_store(Json(rpc_reply(&id, answer)).into_response()),
-        None => empty(StatusCode::NOT_FOUND),
     }
+}
+
+/// Messages to a session as an event stream: `first`, then the rest. A request's stream (`ends_with_answer`)
+/// ends after its answer; a session's own stream when the route ends or the agent hangs up. `guard` keeps
+/// the request open until then, and cancels it with the server if the stream ends first.
+fn event_stream(
+    first: Option<Value>,
+    rest: mpsc::UnboundedReceiver<Value>,
+    ends_with_answer: bool,
+    guard: Option<InFlight>,
+    ended: CancellationToken,
+) -> Response {
+    let messages = futures::stream::unfold((first, rest, guard, false), move |(first, mut rest, guard, done)| async move {
+        if done {
+            return None;
+        }
+        let next = match first {
+            Some(first) => first,
+            None => rest.recv().await?,
+        };
+        let done = ends_with_answer && is_answer(&next);
+        let mut frame = b"event: message\ndata: ".to_vec();
+        frame.extend_from_slice(next.to_string().as_bytes());
+        frame.extend_from_slice(b"\n\n");
+        Some((Ok::<_, std::convert::Infallible>(Bytes::from(frame)), (None, rest, guard, done)))
+    })
+    .take_until(ended.cancelled_owned());
+    let response = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .header(header::CACHE_CONTROL, "no-store, no-transform")
+        .body(Body::from_stream(messages));
+    response.unwrap_or_else(|_| empty(StatusCode::BAD_GATEWAY))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A request's event stream closes after the answer, or a client would wait on it forever.
+    #[tokio::test]
+    async fn a_request_stream_ends_after_its_answer_and_a_session_stream_does_not() {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        sender.send(json!({ "jsonrpc": "2.0", "id": 3, "result": {} })).unwrap();
+        sender.send(json!({ "jsonrpc": "2.0", "method": "notifications/message" })).unwrap();
+        let first = json!({ "jsonrpc": "2.0", "method": "notifications/progress", "params": { "progress": 1 } });
+        let response = event_stream(Some(first), receiver, true, None, CancellationToken::new());
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "text/event-stream");
+        let body = String::from_utf8(response.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+        assert_eq!(body.matches("event: message\ndata: ").count(), 2, "{body}");
+        assert!(body.contains("notifications/progress") && body.contains("\"id\":3") && !body.contains("notifications/message"));
+        // A session's own stream stays open until the route ends.
+        let (sender, receiver) = mpsc::unbounded_channel();
+        sender.send(json!({ "jsonrpc": "2.0", "id": 3, "result": {} })).unwrap();
+        let ended = CancellationToken::new();
+        let mut body = event_stream(None, receiver, false, None, ended.clone()).into_body().into_data_stream();
+        assert!(body.next().await.is_some());
+        ended.cancel();
+        assert!(body.next().await.is_none());
+        drop(sender);
+    }
 
     /// A server's stderr can hold anything, a token included: the agent's answer never carries it.
     #[tokio::test]

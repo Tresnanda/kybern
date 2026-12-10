@@ -5,7 +5,8 @@
 //!   [`vars`] (`${NAME}` references), [`settings`] (validation, secrets, the Coordinator carry-over);
 //! - import: [`found`] (the harness configs, read only);
 //! - sign-ins: [`oauth`] (T3's `McpClientOAuth`) and [`signin`] (loopback listener, handoff, cards);
-//! - the pool: [`pool`] (stdio processes; one per session in step 1);
+//! - the pool: [`pool`] (stdio processes, shared by a project's sessions or one per session) and [`mux`]
+//!   (many sessions over one process: ids, notifications, requests from the server, subscriptions);
 //! - relay forwarding: [`relay`] (`/mcp/up/<name>`) and [`client`] (the daemon's own MCP client of a route,
 //!   for harnesses that take a flattened tool list);
 //! - [`rpc`]: `mcp.*` methods;
@@ -13,6 +14,7 @@
 //!   other machines' sessions here).
 pub mod client;
 pub mod found;
+pub mod mux;
 pub mod oauth;
 pub mod peers;
 pub mod pool;
