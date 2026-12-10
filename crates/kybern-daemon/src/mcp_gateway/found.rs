@@ -43,6 +43,96 @@ fn variables(record: Option<&Value>, values_to_enter: &mut Vec<String>, label: i
         .collect()
 }
 
+/// Whether an argument, header or query parameter of this name carries a credential (`--api-key`,
+/// `--token`, `access_token`, `X-Api-Key`, `Authorization`).
+fn names_a_secret(name: &str) -> bool {
+    let name: String = name.trim_start_matches('-').chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    ["key", "token", "secret", "password", "passwd", "credential", "credentials", "authorization"].iter().any(|end| name.ends_with(end))
+        || matches!(name.as_str(), "auth" | "pat" | "pass" | "bearer" | "sig" | "signature")
+}
+
+/// A written credential stays behind; a plain reference (`${TOKEN}`, `Bearer ${TOKEN}`) comes along.
+fn written(value: &str) -> bool {
+    !value.trim().is_empty() && !vars::is_plain_reference(value.trim())
+}
+
+/// `address` with the values of its credential query parameters (`?key=…`, `&token=…`) left empty.
+fn blank_query_secrets(address: &str, values_to_enter: &mut Vec<String>) -> String {
+    let Some((base, query)) = address.split_once('?') else { return address.to_string() };
+    let (query, fragment) = match query.split_once('#') {
+        Some((query, fragment)) => (query, Some(fragment)),
+        None => (query, None),
+    };
+    let pairs: Vec<String> = query
+        .split('&')
+        .map(|pair| match pair.split_once('=') {
+            Some((name, value)) if names_a_secret(name) && written(value) => {
+                values_to_enter.push(format!("{name} in the address"));
+                format!("{name}=")
+            }
+            _ => pair.to_string(),
+        })
+        .collect();
+    let mut out = format!("{base}?{}", pairs.join("&"));
+    if let Some(fragment) = fragment {
+        out.push('#');
+        out.push_str(fragment);
+    }
+    out
+}
+
+/// A command's arguments with written credentials left empty, for the user to enter again: `--api-key=…`,
+/// `--token …`, `Authorization: Bearer …` (mcp-remote's `--header`), and credential query parameters of an
+/// address.
+fn blank_arg_secrets(args: Vec<String>, values_to_enter: &mut Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(args.len());
+    let mut value_of: Option<String> = None;
+    for arg in args {
+        if let Some(flag) = value_of.take()
+            && !arg.starts_with('-')
+        {
+            if written(&arg) {
+                values_to_enter.push(format!("{flag} argument"));
+                out.push(String::new());
+            } else {
+                out.push(arg);
+            }
+            continue;
+        }
+        if arg.starts_with('-') {
+            match arg.split_once('=') {
+                Some((flag, value)) if names_a_secret(flag) => {
+                    if written(value) {
+                        values_to_enter.push(format!("{flag} argument"));
+                        out.push(format!("{flag}="));
+                    } else {
+                        out.push(arg);
+                    }
+                }
+                Some(_) => out.push(arg),
+                None => {
+                    if names_a_secret(&arg) {
+                        value_of = Some(arg.clone());
+                    }
+                    out.push(arg);
+                }
+            }
+            continue;
+        }
+        if let Some((name, value)) = arg.split_once(':')
+            && !name.contains(['/', ' '])
+            && names_a_secret(name)
+            && written(value)
+        {
+            values_to_enter.push(format!("{name} header"));
+            out.push(format!("{name}: "));
+            continue;
+        }
+        out.push(if arg.contains("://") { blank_query_secrets(&arg, values_to_enter) } else { arg });
+    }
+    out
+}
+
 fn strings(value: Option<&Value>) -> Vec<String> {
     value
         .and_then(Value::as_array)
@@ -64,7 +154,8 @@ fn json_entry(name: &str, entry: &Value, project: Option<&str>) -> Option<Found>
     };
     if let Some(command) = entry.get("command").and_then(Value::as_str) {
         let env = variables(entry.get("env"), &mut found.values_to_enter, str::to_string);
-        found.transport = Some(McpTransport::Stdio { command: command.into(), args: strings(entry.get("args")), cwd: None, env });
+        let args = blank_arg_secrets(strings(entry.get("args")), &mut found.values_to_enter);
+        found.transport = Some(McpTransport::Stdio { command: command.into(), args, cwd: None, env });
         return Some(found);
     }
     let url = ["url", "serverUrl", "httpUrl"].iter().find_map(|key| entry.get(*key).and_then(Value::as_str))?;
@@ -72,8 +163,9 @@ fn json_entry(name: &str, entry: &Value, project: Option<&str>) -> Option<Found>
         found.unsupported = Some("sse".into());
         return Some(found);
     }
+    let url = blank_query_secrets(url, &mut found.values_to_enter);
     let headers = variables(entry.get("headers"), &mut found.values_to_enter, |header| format!("{header} header"));
-    found.transport = Some(McpTransport::Http { url: url.into(), headers });
+    found.transport = Some(McpTransport::Http { url, headers });
     Some(found)
 }
 
@@ -169,10 +261,11 @@ pub fn parse_codex_toml(text: &str) -> Vec<Found> {
                 let mut env = variables(entry.get("env"), &mut found.values_to_enter, str::to_string);
                 env.extend(passed);
                 let env = first_by_name(env, str::to_string);
-                found.transport = Some(McpTransport::Stdio { command: command.into(), args: strings(entry.get("args")), cwd: None, env });
+                let args = blank_arg_secrets(strings(entry.get("args")), &mut found.values_to_enter);
+                found.transport = Some(McpTransport::Stdio { command: command.into(), args, cwd: None, env });
                 return Some(found);
             }
-            let url = entry.get("url").and_then(Value::as_str)?;
+            let url = blank_query_secrets(entry.get("url").and_then(Value::as_str)?, &mut found.values_to_enter);
             let mut headers = variables(entry.get("http_headers"), &mut found.values_to_enter, |header| format!("{header} header"));
             if let Some(bearer) = entry.get("bearer_token_env_var").and_then(Value::as_str) {
                 headers.push(McpVariable {
@@ -195,7 +288,7 @@ pub fn parse_codex_toml(text: &str) -> Vec<Found> {
                 }
             }
             let headers = first_by_name(headers, |header| header.to_ascii_lowercase());
-            found.transport = Some(McpTransport::Http { url: url.into(), headers });
+            found.transport = Some(McpTransport::Http { url, headers });
             Some(found)
         })
         .collect()
@@ -379,6 +472,37 @@ mod tests {
         assert_eq!(memory.dropped, vec!["alwaysAllow"]);
         assert_eq!(by_name("legacy").unsupported.as_deref(), Some("sse"));
         assert_eq!(by_name("local").project.as_deref(), Some("/work/app"));
+    }
+
+    /// `mcp.found` never hands back a credential written into a command line or an address; the import
+    /// dialog asks for each again. References and ordinary arguments come along unchanged.
+    #[test]
+    fn written_credentials_in_arguments_and_addresses_stay_behind() {
+        let text = r#"{
+          "mcpServers": {
+            "cli": {"command": "srv", "args": ["--api-key=sk-live-1", "--token", "tok-2", "--port", "8080", "--key=${KEY}", "--auth", "${AUTH}", "--verbose"]},
+            "remote": {"command": "npx", "args": ["mcp-remote", "https://mcp.example.com/sse?token=abc&team=core", "--header", "Authorization: Bearer ghp_3"]},
+            "web": {"url": "https://mcp.example.com/mcp?api_key=k-4&region=eu#top"}
+          }
+        }"#;
+        let found = parse_mcp_servers_json(text);
+        let by_name = |name: &str| found.iter().find(|server| server.name == name).unwrap();
+        let printed = format!("{found:?}");
+        for secret in ["sk-live-1", "tok-2", "abc", "ghp_3", "k-4"] {
+            assert!(!printed.contains(secret), "{secret} leaked: {printed}");
+        }
+        let cli = by_name("cli");
+        let Some(McpTransport::Stdio { args, .. }) = &cli.transport else { panic!() };
+        assert_eq!(args, &["--api-key=", "--token", "", "--port", "8080", "--key=${KEY}", "--auth", "${AUTH}", "--verbose"]);
+        assert_eq!(cli.values_to_enter, vec!["--api-key argument", "--token argument"]);
+        let remote = by_name("remote");
+        let Some(McpTransport::Stdio { args, .. }) = &remote.transport else { panic!() };
+        assert_eq!(args, &["mcp-remote", "https://mcp.example.com/sse?token=&team=core", "--header", "Authorization: "]);
+        assert_eq!(remote.values_to_enter, vec!["token in the address", "Authorization header"]);
+        let web = by_name("web");
+        let Some(McpTransport::Http { url, .. }) = &web.transport else { panic!() };
+        assert_eq!(url, "https://mcp.example.com/mcp?api_key=&region=eu#top");
+        assert_eq!(web.values_to_enter, vec!["api_key in the address"]);
     }
 
     #[test]
