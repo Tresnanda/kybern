@@ -32,7 +32,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   { id: 'huggingface', name: 'Hugging Face', description: 'Search models, datasets and Spaces', url: 'https://huggingface.co/mcp', docs: 'https://huggingface.co/docs/hub/agents-mcp', auth: 'oauth', verified: '2026-12-10' },
   { id: 'intercom', name: 'Intercom', description: 'Search conversations and contacts', url: 'https://mcp.intercom.com/mcp', docs: 'https://developers.intercom.com/docs/guides/mcp', auth: 'oauth', verified: '2026-12-10' },
   { id: 'linear', name: 'Linear', description: 'Find, create and update issues', url: 'https://mcp.linear.app/mcp', docs: 'https://linear.app/docs/mcp', auth: 'oauth', verified: '2026-12-10' },
-  { id: 'neon', name: 'Neon', description: 'Branch and manage Postgres databases', url: 'https://mcp.neon.tech/mcp', docs: 'https://neon.com/docs/ai/neon-mcp-server', auth: 'oauth', verified: '2026-12-10' },
+  { id: 'neon', name: 'Neon', description: 'Branch and manage Postgres', url: 'https://mcp.neon.tech/mcp', docs: 'https://neon.com/docs/ai/neon-mcp-server', auth: 'oauth', verified: '2026-12-10' },
   { id: 'netlify', name: 'Netlify', description: 'Create, deploy and manage sites', url: 'https://netlify-mcp.netlify.app/mcp', docs: 'https://docs.netlify.com/build/build-with-ai/netlify-mcp-server/', auth: 'oauth', verified: '2026-12-10' },
   { id: 'notion', name: 'Notion', description: 'Search, read and edit pages', url: 'https://mcp.notion.com/mcp', docs: 'https://developers.notion.com/docs/mcp', auth: 'oauth', verified: '2026-12-10' },
   { id: 'paypal', name: 'PayPal', description: 'Manage invoices and payments', url: 'https://mcp.paypal.com/mcp', docs: 'https://developer.paypal.com/tools/mcp-server/', auth: 'oauth', verified: '2026-12-10' },

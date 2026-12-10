@@ -15,7 +15,8 @@ describe('the catalog', () => {
       expect(entry.verified).toMatch(/^\d{4}-\d{2}-\d{2}$/)
       expect(MCP_SERVER_NAME.test(entry.id)).toBe(true)
       expect(BRANDS[entry.id]).toBeDefined()
-      expect(entry.description.length).toBeLessThanOrEqual(40)
+      // One line in a two-column row at the page's full width.
+      expect(entry.description.length).toBeLessThanOrEqual(34)
       expect(entry.description).not.toMatch(/\.$|successfully/i)
     }
   })
