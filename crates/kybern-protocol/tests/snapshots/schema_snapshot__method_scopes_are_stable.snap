@@ -436,6 +436,18 @@ expression: scopes
   - "machine:logins"
 - - peer.mcp.signin.callback
   - "machine:logins"
+- - peer.mcp.servers
+  - "machine:tools"
+- - peer.mcp.open
+  - "machine:tools"
+- - peer.mcp.data
+  - "machine:peer"
+- - peer.mcp.close
+  - "machine:peer"
+- - peer.mcp.release
+  - "machine:peer"
+- - peer.mcp.changed
+  - "machine:peer"
 - - integrations.list
   - "orchestration:read"
 - - threads.visuals.publish

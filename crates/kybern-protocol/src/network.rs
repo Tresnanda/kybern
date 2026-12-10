@@ -154,6 +154,9 @@ pub mod features {
     /// The MCP gateway (Settings → Tools): `mcp.servers.*`, `mcp.found`, `mcp.signin`, `mcp.signout`, `mcp.check`,
     /// and `peer.mcp.signin.peek` / `peer.mcp.signin.callback` for a sign-in whose browser is on another computer.
     pub const MCP_GATEWAY_V1: &str = "mcp.gateway.v1";
+    /// Servers on other machines (design `mcp-gateway` §9): `peer.mcp.servers`, `peer.mcp.open` and its stream,
+    /// `peer.mcp.release`, `peer.mcp.changed`, and `mcp.servers.list` `peers`. A machine without it shares nothing.
+    pub const MCP_GATEWAY_PEERS_V1: &str = "mcp.gateway.peers.v1";
 
     /// Every feature the network design names, in design order.
     pub const ALL: [&str; 41] = [

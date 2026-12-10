@@ -4,6 +4,9 @@
 //! schemas, so foreign payloads reach the agent as the server sent them. The session's own token stops
 //! here; the server's credentials (OAuth token or configured headers) are added here and go nowhere else.
 //! Stdio servers are served from the pool: the relay is an MCP server to the agent.
+//!
+//! A route whose server is on another machine is forwarded there ([`super::peers::forward`]), and that
+//! machine serves it through [`serve_peer`] with the same checks, as a session of its own.
 use std::sync::Arc;
 
 use axum::body::{Body, Bytes};
@@ -25,31 +28,31 @@ use crate::state::AppState;
 
 /// JSON-RPC requests are small; a body past this is not one an MCP client sends.
 pub const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
-const SESSION_HEADER: &str = "mcp-session-id";
+pub(super) const SESSION_HEADER: &str = "mcp-session-id";
 
 pub fn routes() -> Router<AppState> {
     Router::new().route("/mcp/up/{name}", any(handle))
 }
 
-fn forwarded_request_header(name: &str) -> bool {
+pub(super) fn forwarded_request_header(name: &str) -> bool {
     // mcp-protocol-version and the per-message headers of newer protocols; the session id is checked first.
     name == "accept" || name == "content-type" || name == "last-event-id" || (name.starts_with("mcp-") && name != SESSION_HEADER)
 }
 
-fn forwarded_response_header(name: &str) -> bool {
+pub(super) fn forwarded_response_header(name: &str) -> bool {
     name == "content-type" || name.starts_with("mcp-")
 }
 
-fn no_store(mut response: Response) -> Response {
+pub(super) fn no_store(mut response: Response) -> Response {
     response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
 
-fn refuse(status: StatusCode, error: &str, message: &str) -> Response {
+pub(super) fn refuse(status: StatusCode, error: &str, message: &str) -> Response {
     no_store((status, Json(json!({ "error": error, "message": message }))).into_response())
 }
 
-fn empty(status: StatusCode) -> Response {
+pub(super) fn empty(status: StatusCode) -> Response {
     no_store(status.into_response())
 }
 
@@ -58,10 +61,10 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
 }
 
 /// What the request carries: method, headers and the bounded body.
-struct Incoming {
-    method: Method,
-    headers: HeaderMap,
-    body: Option<Bytes>,
+pub(super) struct Incoming {
+    pub(super) method: Method,
+    pub(super) headers: HeaderMap,
+    pub(super) body: Option<Bytes>,
 }
 
 async fn handle(
@@ -109,11 +112,7 @@ async fn handle(
     } else {
         None
     };
-    let started = std::time::Instant::now();
     let incoming = Incoming { method, headers, body };
-    let ended = runtime.route_ended(&binding, &route.server);
-    // Dropped with the response body: an answered request, or a stream the agent hung up on, ends its watch.
-    let answered = ended.clone().drop_guard();
     let authorized = {
         let (state, token, binding, route) = (state.clone(), token.clone(), binding.clone(), route.clone());
         move || {
@@ -123,11 +122,39 @@ async fn handle(
                 && still_allowed(&state, &binding, &route)
         }
     };
-    let response = match &route.transport {
-        McpTransport::Http { .. } => http_relay(&state, &runtime, &binding, &route, incoming, ended, &authorized).await,
-        McpTransport::Stdio { .. } => stdio_relay(&runtime, &binding, &route, incoming, ended).await,
+    serve_route(&state, &runtime, &binding, &route, incoming, &authorized, None).await
+}
+
+/// Answer one request on a route the caller is allowed: forward it to the machine that hosts the server, or
+/// relay it to the server here. `stop` ends it early too (the other machine's stream closed).
+async fn serve_route(
+    state: &AppState,
+    runtime: &Arc<McpRuntime>,
+    binding: &Arc<Binding>,
+    route: &ResolvedServer,
+    incoming: Incoming,
+    authorized: &(dyn Fn() -> bool + Send + Sync),
+    stop: Option<CancellationToken>,
+) -> Response {
+    let started = std::time::Instant::now();
+    let ended = runtime.route_ended(binding, &route.server);
+    if let Some(stop) = stop {
+        let ended = ended.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = stop.cancelled() => ended.cancel(),
+                _ = ended.cancelled() => {}
+            }
+        });
+    }
+    // Dropped with the response body: an answered request, or a stream the agent hung up on, ends its watch.
+    let answered = ended.clone().drop_guard();
+    let response = match (&route.host, &route.transport) {
+        (Some(_), _) => super::peers::forward(state, binding, route, incoming, ended).await,
+        (None, McpTransport::Http { .. }) => http_relay(state, runtime, binding, route, incoming, ended, authorized).await,
+        (None, McpTransport::Stdio { .. }) => stdio_relay(runtime, binding, route, incoming, ended).await,
     };
-    tracing::debug!(target: "kybern::mcp", server = %route.server, status = response.status().as_u16(), ms = started.elapsed().as_millis() as u64, "gateway request");
+    tracing::debug!(target: "kybern::mcp", server = %route.server, host = ?route.host.as_ref().map(|host| &host.machine_name), peer = ?binding.peer, status = response.status().as_u16(), ms = started.elapsed().as_millis() as u64, "gateway request");
     let (parts, body) = response.into_parts();
     let body = body.map_frame(move |frame| {
         let _answered = &answered;
@@ -136,15 +163,45 @@ async fn handle(
     Response::from_parts(parts, Body::new(body))
 }
 
+/// A request of another machine's session (`peer.mcp.open`), on a server this machine shares: every check a local
+/// session's request gets, with the calling machine in place of a session token. `stop` is the stream's end.
+pub(super) async fn serve_peer(
+    state: &AppState,
+    binding: &Arc<Binding>,
+    route: &ResolvedServer,
+    incoming: Incoming,
+    stop: CancellationToken,
+) -> Response {
+    let runtime = state.native_tools.mcp();
+    if binding.revoked.is_cancelled() || !still_allowed(state, binding, route) {
+        tracing::debug!(target: "kybern::mcp", server = %route.server, peer = ?binding.peer, reason = "not_allowed", "refused a request of another machine");
+        return empty(StatusCode::NOT_FOUND);
+    }
+    let authorized = {
+        let (state, binding, route) = (state.clone(), binding.clone(), route.clone());
+        move || !binding.revoked.is_cancelled() && still_allowed(&state, &binding, &route)
+    };
+    serve_route(state, &runtime, binding, route, incoming, &authorized, Some(stop)).await
+}
+
 fn invalid_credential() -> Response {
     let mut response = refuse(StatusCode::UNAUTHORIZED, "invalid_mcp_credential", "A valid Kybern MCP credential is required.");
     response.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer error=\"invalid_token\""));
     response
 }
 
-/// Whether current settings still give the session's thread this server as it was routed.
+/// Whether current settings still give the session's thread this server as it was routed. For another
+/// machine's session, the server must also still be shared; for a route to another machine's server, that
+/// machine must still be the one this thread gets it from.
 pub fn still_allowed(state: &AppState, binding: &Binding, route: &ResolvedServer) -> bool {
     let settings = state.settings.get();
+    if route.host.is_some() {
+        let peers = super::peers::peer_inputs(&state.native_tools.mcp());
+        return super::resolve::still_routes_remote(&settings.mcp_gateway, &binding.scope(), route, &peers);
+    }
+    if binding.peer.is_some() && !settings.mcp_gateway.servers.get(&route.server).is_some_and(|server| server.share_with_machines) {
+        return false;
+    }
     super::resolve::still_allows(&settings.mcp_gateway, &binding.scope(), route, &super::env_lookup, &super::secret_lookup)
 }
 
@@ -208,6 +265,18 @@ async fn http_relay(
     };
     // Unlike T3, whose adapters turn a failed handshake into a card, every harness gets the thread's card here.
     let sign_in_required = || {
+        // Another machine's session has no thread here: the sign-in is done on this machine.
+        if binding.peer.is_some() {
+            let here = super::peers::this_machine_name(state);
+            let message = format!(
+                "{} needs a sign-in on {here}. Sign in to it in Kybern on {here} (Settings → Tools), then try again.",
+                route.server
+            );
+            if let Some(id) = mid_session_call(incoming.body.as_deref()) {
+                return rpc_error(&id, -32001, &message);
+            }
+            return refuse(StatusCode::UNAUTHORIZED, "mcp_sign_in_required", &message);
+        }
         state.orchestrator.mcp_sign_in_card(binding.thread_id, &route.server);
         // A call in a running session gets an answer the agent can read: a 401 there reads as a broken
         // header and makes Claude Code drop the server's tools until it reconnects.
@@ -317,13 +386,13 @@ fn rpc_reply(id: &Value, answer: Value) -> Value {
 }
 
 /// The id of a JSON-RPC request other than `initialize`, which only a running session sends.
-fn mid_session_call(body: Option<&[u8]>) -> Option<Value> {
+pub(super) fn mid_session_call(body: Option<&[u8]>) -> Option<Value> {
     let message: Value = serde_json::from_slice(body?).ok()?;
     let id = message.get("id").filter(|id| !id.is_null())?.clone();
     (message.get("method").and_then(Value::as_str)? != "initialize").then_some(id)
 }
 
-fn rpc_error(id: &Value, code: i64, message: &str) -> Response {
+pub(super) fn rpc_error(id: &Value, code: i64, message: &str) -> Response {
     no_store(Json(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })).into_response())
 }
 

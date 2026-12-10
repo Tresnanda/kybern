@@ -4751,6 +4751,16 @@ method!(
     crate::mcp::PeerMcpSignInCallbackParams,
     PeerLoginCallbackResult
 );
+// Servers on other machines (design `mcp-gateway` §9). Sharing is part of forwarded agent tools: turning
+// `machine:tools` off for a machine, or pausing it, cuts what this one shares with it.
+method!(PeerMcpServers, "peer.mcp.servers", Some(Scope::MachineTools), Empty, crate::mcp::PeerMcpServersResult);
+method!(PeerMcpOpen, "peer.mcp.open", Some(Scope::MachineTools), crate::mcp::PeerMcpOpenParams, Empty);
+// Stream frames and closes travel both ways, like `peer.ports.data`: the open is what is gated.
+method!(PeerMcpData, "peer.mcp.data", Some(Scope::MachinePeer), PeerRelayDataParams, Empty);
+method!(PeerMcpClose, "peer.mcp.close", Some(Scope::MachinePeer), PeerRelayCloseParams, Empty);
+method!(PeerMcpRelease, "peer.mcp.release", Some(Scope::MachinePeer), crate::mcp::PeerMcpReleaseParams, Empty);
+// A notification: what this machine shares changed, so ask `peer.mcp.servers` again.
+method!(PeerMcpChanged, "peer.mcp.changed", Some(Scope::MachinePeer), Empty, Empty);
 
 // ---- inline HTML visual replies ----
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -6523,6 +6533,12 @@ registry!(
     McpCheck,
     PeerMcpSignInPeek,
     PeerMcpSignInCallback,
+    PeerMcpServers,
+    PeerMcpOpen,
+    PeerMcpData,
+    PeerMcpClose,
+    PeerMcpRelease,
+    PeerMcpChanged,
     IntegrationsList,
     HtmlPublish,
     HtmlPreview,

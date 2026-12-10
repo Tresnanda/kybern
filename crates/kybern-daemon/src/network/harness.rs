@@ -269,6 +269,8 @@ impl Cluster {
         settings.network.enabled = true;
         state.settings.set(settings).unwrap();
         state.network.set_enabled(true);
+        // The MCP gateway follows settings as a daemon's does: open relays end, and other machines hear of sharing.
+        crate::mcp_gateway::rpc::watch_settings(state.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let primary = listener.local_addr().unwrap();
         *state.listen_addr.write().unwrap() = Some(primary);
