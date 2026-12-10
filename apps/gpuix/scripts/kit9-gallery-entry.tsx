@@ -5,12 +5,14 @@ import { render, useGpuixRequired } from '@gpuix/react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { gallery } from '../src/kit/gallery/index.tsx'
 import { installFrameSource } from '../src/native/frame.ts'
+import { setOsHost } from '../src/platform/os.ts'
 import { ThemeProvider, useMaterial, useTheme } from '../src/ui.tsx'
 
 function Ready({ children }: { children: ReactNode }) {
   const renderer = useGpuixRequired()
   const [ready, setReady] = useState(false)
-  useEffect(() => { installFrameSource(renderer); setReady(true) }, [renderer])
+  // The addon's OS bindings as `main.tsx` registers them, so a section's Copy reaches the clipboard the way the app's does.
+  useEffect(() => { setOsHost(renderer); installFrameSource(renderer); setReady(true) }, [renderer])
   return ready ? children : null
 }
 

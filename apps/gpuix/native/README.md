@@ -1698,7 +1698,9 @@ remain hard barriers. `pointer-check.ts` exercises dwell-before-click and overla
 
 The native renderer additionally exposes `readClipboardImage(): {data: Uint8Array,
 mediaType: string, name: string} | null` and `readClipboardPaths(): string[]` through
-GPUI's clipboard. They do not change clipboard contents. The automation
+GPUI's clipboard. They do not change clipboard contents. `writeClipboardText(text)` and
+`readClipboardText(): string | null` (gpuix `clip-text`, #451) are GPUI's text clipboard;
+`platform/os.ts` uses them on Windows only. The automation
 `simulateFileDrop` accepts `{x,y,paths}` and dispatches the same native drop events
 as the platform to existing `onFileDrop` handlers.
 
@@ -2622,5 +2624,6 @@ document draws, splitting it only when a top-level diff fence is present. A stre
   (#324/#325). `occluded-link-check.ts`.
 - **Trackpad pinch.** GPUI already turns macOS magnify, Wayland pointer-gesture and XInput 2.4 pinches into
   `PinchEvent`; the `pinch` event (`onPinch`) carries `scale` (this event's magnification, 0.1 is 10 % larger), `x`/`y`
-  and `touchPhase`. `simulatePinch(x, y, delta, phase)` dispatches one for the checks. Windows precision touchpads send
-  Ctrl+wheel, which the image viewer already zooms with. `pinch-check.ts` (`pinch-lab.tsx`).
+  and `touchPhase`. `simulatePinch(x, y, delta, phase)` dispatches one for the checks. On Windows, GPUI's Direct
+  Manipulation handler (`gpui_windows/src/direct_manipulation.rs`) turns a precision-touchpad pinch into the same
+  `PinchEvent`; Ctrl+wheel zooms the image viewer too. `pinch-check.ts` (`pinch-lab.tsx`).
