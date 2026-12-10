@@ -32,6 +32,12 @@ export const pendingSection = () => target
 /** The Settings page's list, for a landing section to know when GPUIX has built it. */
 export const SettingsList = createContext<RefObject<PublicInstance | null> | null>(null)
 
+/**
+ * An element beside the Settings page's list, for a page's dialogs (`createPortal`). A dialog mounted in the list is a row
+ * of it: a field focused inside asks the list to scroll that row into view, which moved the page behind the dialog.
+ */
+export const SettingsLayer = createContext<PublicInstance | null>(null)
+
 type ListNative = { getListScrollTop?: (id: number) => number[] | null }
 
 /**

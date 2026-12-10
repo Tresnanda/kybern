@@ -4,7 +4,7 @@
 // Each `oauth` entry was checked on its `verified` date: an `initialize` sent without credentials answered 401 with
 // `WWW-Authenticate` resource metadata, and the authorization server's metadata names a `registration_endpoint`, so
 // Kybern registers itself (dynamic client registration) and the person only signs in. `none` entries answered the
-// `initialize` itself (none do today). GitHub's server registers no clients: it takes a token the person pastes (`token`), kept as a
+// `initialize` itself: Hugging Face, whose sign-in stays optional in its sheet. GitHub's server registers no clients: it takes a token the person pastes (`token`), kept as a
 // secret header. Services that need an OAuth app made by hand are left out (checked 2026-12-10: Asana, Box, HubSpot
 // and Render offer no registration; Figma's accepts only clients it approved).
 import type { McpServer, McpServerEntry } from '../../../../packages/kybern-client/src/types.ts'
@@ -29,7 +29,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   { id: 'buildkite', name: 'Buildkite', description: 'Read pipelines, builds and logs', url: 'https://mcp.buildkite.com/mcp', docs: 'https://buildkite.com/docs/apis/mcp-server', auth: 'oauth', verified: '2026-12-10' },
   { id: 'cloudflare', name: 'Cloudflare', description: 'Manage DNS, Workers, R2 and more', url: 'https://mcp.cloudflare.com/mcp', docs: 'https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/', auth: 'oauth', verified: '2026-12-10' },
   { id: 'github', name: 'GitHub', description: 'Work with issues and pull requests', url: 'https://api.githubcopilot.com/mcp/', docs: 'https://github.com/github/github-mcp-server', auth: 'token', verified: '2026-12-10' },
-  { id: 'huggingface', name: 'Hugging Face', description: 'Search models, datasets and Spaces', url: 'https://huggingface.co/mcp', docs: 'https://huggingface.co/docs/hub/agents-mcp', auth: 'oauth', verified: '2026-12-10' },
+  { id: 'huggingface', name: 'Hugging Face', description: 'Search models, datasets and Spaces', url: 'https://huggingface.co/mcp', docs: 'https://huggingface.co/docs/hub/agents-mcp', auth: 'none', verified: '2026-12-10' },
   { id: 'intercom', name: 'Intercom', description: 'Search conversations and contacts', url: 'https://mcp.intercom.com/mcp', docs: 'https://developers.intercom.com/docs/guides/mcp', auth: 'oauth', verified: '2026-12-10' },
   { id: 'linear', name: 'Linear', description: 'Find, create and update issues', url: 'https://mcp.linear.app/mcp', docs: 'https://linear.app/docs/mcp', auth: 'oauth', verified: '2026-12-10' },
   { id: 'neon', name: 'Neon', description: 'Branch and manage Postgres', url: 'https://mcp.neon.tech/mcp', docs: 'https://neon.com/docs/ai/neon-mcp-server', auth: 'oauth', verified: '2026-12-10' },

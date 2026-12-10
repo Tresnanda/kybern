@@ -1,8 +1,10 @@
 // A server's tile in Settings → Tools and its sheet: a 40 pt rounded square a step darker than the page in dark mode and a
 // white one in light mode, with a hairline edge, holding the server's mark at half its size. The mark is the brand's
 // (`brands.ts`, in its colour unless that would vanish on the tile), else the icon the daemon found for a listed HTTP
-// server, else the MCP mark in secondary ink. An icon the daemon finds later replaces the MCP mark in place.
+// server, else, as T3 Code does, a terminal for a command (stdio) server or a globe for an HTTP one in secondary ink (the MCP
+// mark only when the transport isn't known). An icon the daemon finds later replaces the globe in place.
 import type { McpTransport } from '../../../../packages/kybern-client/src/types.ts'
+import { ICONS } from '../icons.tsx'
 import { S } from '../settings/glyphs.ts'
 import { ink, useTheme } from '../ui.tsx'
 import { BRANDS, SLACK } from './brands.ts'
@@ -50,6 +52,7 @@ export function ServerTile({ name, transport, brand, listed = false, signedIn = 
       ? <div style={{ position: 'relative', ...style }}>{SLACK.layers.map((layer, i) => <svg key={i} source={pathSvg(layer.path, SLACK.viewBox)} style={{ position: 'absolute', left: 0, top: 0, ...style, color: layer.color }} />)}</div>
       : mark ? <svg source={pathSvg(mark.path)} style={{ ...style, color: markColor(mark.color, onDark ? 'dark' : 'light', text) }} />
         : icon ? <img src={icon.file} objectFit="contain" style={{ ...style, borderRadius: 3 }} />
-          : <svg source={S.mcp} style={{ ...style, width: glyph - 2, height: glyph - 2, color: t.textSecondary }} />}
+          : transport ? <svg source={transport.type === 'stdio' ? S.terminal : ICONS.globe} style={{ ...style, color: t.textSecondary }} />
+            : <svg source={S.mcp} style={{ ...style, width: glyph - 2, height: glyph - 2, color: t.textSecondary }} />}
   </div>
 }

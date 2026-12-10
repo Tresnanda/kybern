@@ -18,6 +18,19 @@ struct Issuer {
     issued: Mutex<u32>,
     refuse_refresh: Mutex<bool>,
     forms: Mutex<Vec<HashMap<String, String>>>,
+    /// Its MCP endpoint answers without a sign-in too (Hugging Face, Context7).
+    anonymous: Mutex<bool>,
+}
+
+/// An MCP endpoint: Kybern's own tokens are taken; without one it answers only when `anonymous`, else 401.
+async fn mcp_endpoint(State(issuer): State<Arc<Issuer>>, headers: axum::http::HeaderMap) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let bearer = headers.get("authorization").and_then(|value| value.to_str().ok()).unwrap_or_default();
+    if bearer.starts_with("Bearer access-") || *issuer.anonymous.lock().unwrap() {
+        return ([("mcp-session-id", "s1")], Json(json!({"jsonrpc": "2.0", "id": 0, "result": {}}))).into_response();
+    }
+    let challenge = format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"", issuer.base);
+    (axum::http::StatusCode::UNAUTHORIZED, [("www-authenticate", challenge)]).into_response()
 }
 
 async fn fake_issuer() -> Arc<Issuer> {
@@ -44,6 +57,7 @@ async fn fake_issuer() -> Arc<Issuer> {
                 }))
             }),
         )
+        .route("/mcp", post(mcp_endpoint).delete(|| async { axum::http::StatusCode::NO_CONTENT }))
         .route("/register", post(|| async { Json(json!({"client_id": "dyn-client"})) }))
         .route(
             "/token",
@@ -164,6 +178,31 @@ async fn a_client_secret_never_goes_to_an_issuer_the_settings_dont_trust() {
     // A grant belongs to its client: dropping the configured client retires it.
     assert!(client.holds_token(&pinned));
     assert!(!client.holds_token(&server(&issuer)));
+}
+
+#[tokio::test]
+async fn only_a_server_that_refuses_without_a_sign_in_needs_one() {
+    let issuer = fake_issuer().await;
+    let client = OAuthClient::new(Arc::new(MemoryTokens::default()));
+    let server = server(&issuer);
+    // OAuth metadata alone doesn't make the sign-in required: it answers without one, which stays optional.
+    *issuer.anonymous.lock().unwrap() = true;
+    assert_eq!(client.status(&server).await, OAuthStatus::Anonymous);
+    assert!(client.offered_sign_in(&server.url));
+    // The same server refusing the `initialize` needs it.
+    *issuer.anonymous.lock().unwrap() = false;
+    assert_eq!(client.status(&server).await, OAuthStatus::SignedOut);
+
+    // A 401 from a server with no OAuth sign-in wants a key of its own; nothing answering is unreachable.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let app = Router::new().route("/mcp", post(|| async { axum::http::StatusCode::UNAUTHORIZED }));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let keyed = OAuthServer { name: "keyed".into(), url: format!("{base}/mcp"), oauth: None };
+    assert_eq!(client.status(&keyed).await, OAuthStatus::Refused);
+    assert!(!client.offered_sign_in(&keyed.url));
+    let gone = OAuthServer { name: "gone".into(), url: "http://127.0.0.1:9/mcp".into(), oauth: None };
+    assert_eq!(client.status(&gone).await, OAuthStatus::Unreachable);
 }
 
 #[test]
