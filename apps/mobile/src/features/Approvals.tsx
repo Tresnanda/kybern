@@ -21,6 +21,8 @@ import { ApprovalCard, QuestionChoices } from "../components/beui/ApprovalCard";
 import { secretRequestInput } from "../../../../packages/kybern-client/src/secretRequest";
 import { SecretRequestCard } from "./SecretRequest";
 import { scheduleProposalInput } from "../../../../packages/kybern-client/src/scheduleTools.ts";
+import { mcpProposalInput } from "../../../../packages/kybern-client/src/mcpProposals.ts";
+import { McpProposalCard } from "./McpProposal";
 import { ScheduleProposalCard } from "./ScheduleProposal";
 import { briefProposalInput, leadGitCardInput, settingsProposalInput } from "../../../../packages/kybern-client/src/coordinatorCards";
 import { BriefProposalCard, GitApprovalCard, SettingsProposalCard } from "./CoordinatorCards";
@@ -130,6 +132,9 @@ export function ApprovalPanel({ approval }: { approval: ApprovalRequest }) {
   // An agent's schedule proposal: edit the name, prompt and computer, then approve or decline.
   const schedule = scheduleProposalInput(approval);
   if (schedule) return <ScheduleProposalCard approval={approval} input={schedule} />;
+  // An agent's MCP server proposal: approve or dismiss what it would add.
+  const mcp = mcpProposalInput(approval);
+  if (mcp) return <McpProposalCard approval={approval} input={mcp} />;
   // The Coordinator's own cards: the brief and settings proposals, and git approvals.
   const brief = briefProposalInput(approval);
   if (brief) return <BriefProposalCard approval={approval} input={brief} />;

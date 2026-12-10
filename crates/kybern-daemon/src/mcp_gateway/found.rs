@@ -57,7 +57,7 @@ fn written(value: &str) -> bool {
 }
 
 /// `address` with the values of its credential query parameters (`?key=…`, `&token=…`) left empty.
-fn blank_query_secrets(address: &str, values_to_enter: &mut Vec<String>) -> String {
+pub(crate) fn blank_query_secrets(address: &str, values_to_enter: &mut Vec<String>) -> String {
     let Some((base, query)) = address.split_once('?') else { return address.to_string() };
     let (query, fragment) = match query.split_once('#') {
         Some((query, fragment)) => (query, Some(fragment)),
@@ -84,7 +84,7 @@ fn blank_query_secrets(address: &str, values_to_enter: &mut Vec<String>) -> Stri
 /// A command's arguments with written credentials left empty, for the user to enter again: `--api-key=…`,
 /// `--token …`, `Authorization: Bearer …` (mcp-remote's `--header`), and credential query parameters of an
 /// address.
-fn blank_arg_secrets(args: Vec<String>, values_to_enter: &mut Vec<String>) -> Vec<String> {
+pub(crate) fn blank_arg_secrets(args: Vec<String>, values_to_enter: &mut Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(args.len());
     let mut value_of: Option<String> = None;
     for arg in args {

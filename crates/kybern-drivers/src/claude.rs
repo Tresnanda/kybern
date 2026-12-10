@@ -270,13 +270,16 @@ impl AgentDriver for ClaudeDriver {
             // The schedule tools are the same: `kybern_schedule` always shows the
             // daemon's own proposal card (that card is the consent), and the other
             // calls follow the daemon's permission-mode limits, which it enforces
-            // whatever the harness allows (Run now only from Full access).
+            // whatever the harness allows (Run now only from Full access). Proposing an
+            // MCP server likewise always shows the daemon's card, and listing found
+            // servers only reads.
             for tool in bridge.tools().filter(|tool| {
                 tool.name.starts_with("kybern_html_")
                     || tool.name.starts_with("kybern_computer_")
                     || tool.name.starts_with("kybern_note")
                     || tool.name.starts_with("kybern_task")
                     || tool.name.starts_with("kybern_schedule")
+                    || tool.name.starts_with("kybern_mcp_")
             }) {
                 cmd.args(["--allowedTools", &claude_tool_name(bridge, &tool.name)]);
             }
@@ -3391,10 +3394,18 @@ mod tests {
             authorization: Some("fixture-capability".into()),
             coordinator_instructions: None,
             guide: None,
-            tools: ["kybern_schedule", "kybern_schedules_list", "kybern_schedule_delete", "kybern_schedule_run_now", "kybern_thread_read"]
-                .into_iter()
-                .map(|name| NativeToolDefinition { name: name.into(), description: name.into(), input_schema: json!({"type":"object"}) })
-                .collect(),
+            tools: [
+                "kybern_schedule",
+                "kybern_schedules_list",
+                "kybern_schedule_delete",
+                "kybern_schedule_run_now",
+                "kybern_mcp_propose",
+                "kybern_mcp_found",
+                "kybern_thread_read",
+            ]
+            .into_iter()
+            .map(|name| NativeToolDefinition { name: name.into(), description: name.into(), input_schema: json!({"type":"object"}) })
+            .collect(),
             restrictions: Default::default(),
         };
         let spawned = super::ClaudeDriver::default()
@@ -3426,7 +3437,14 @@ mod tests {
         let args: Vec<String> = serde_json::from_slice(&std::fs::read(argv_path).unwrap()).unwrap();
         spawned.session.close().await.unwrap();
         let allowed: Vec<&str> = args.windows(2).filter(|pair| pair[0] == "--allowedTools").map(|pair| pair[1].as_str()).collect();
-        for tool in ["kybern_schedule", "kybern_schedules_list", "kybern_schedule_delete", "kybern_schedule_run_now"] {
+        for tool in [
+            "kybern_schedule",
+            "kybern_schedules_list",
+            "kybern_schedule_delete",
+            "kybern_schedule_run_now",
+            "kybern_mcp_propose",
+            "kybern_mcp_found",
+        ] {
             assert!(allowed.contains(&format!("mcp__kybern__{tool}").as_str()), "{tool} in {allowed:?}");
         }
         assert!(!allowed.iter().any(|name| name.ends_with("kybern_thread_read")), "only the tools Kybern asks for itself: {allowed:?}");
