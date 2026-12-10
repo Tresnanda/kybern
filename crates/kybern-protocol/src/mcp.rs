@@ -536,7 +536,8 @@ pub struct McpProposalInput {
     /// The variables it reads from the environment Kybern runs in.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variables: Vec<String>,
-    /// Kybern expects to ask for a sign-in once it is added (an HTTP server without its own key).
+    /// Kybern expects to ask for a sign-in once it is added: a catalog service that signs in with OAuth. Approving
+    /// still asks only when the server refuses an `initialize` without one.
     #[serde(default, skip_serializing_if = "is_false")]
     pub sign_in: bool,
 }

@@ -4,17 +4,20 @@
 
 /// How a catalog service signs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Auth {
+pub enum SignIn {
     /// Kybern signs in with OAuth and dynamic client registration.
     OAuth,
+    /// It answers without a sign-in.
+    None,
     /// The person pastes a token, kept as a secret header (GitHub).
     Token,
 }
 
-impl Auth {
+impl SignIn {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::OAuth => "oauth",
+            Self::None => "none",
             Self::Token => "token",
         }
     }
@@ -26,34 +29,34 @@ pub struct Entry {
     pub name: &'static str,
     pub description: &'static str,
     pub url: &'static str,
-    pub auth: Auth,
+    pub auth: SignIn,
 }
 
-const fn entry(id: &'static str, name: &'static str, description: &'static str, url: &'static str, auth: Auth) -> Entry {
+const fn entry(id: &'static str, name: &'static str, description: &'static str, url: &'static str, auth: SignIn) -> Entry {
     Entry { id, name, description, url, auth }
 }
 
 pub const CATALOG: &[Entry] = &[
-    entry("atlassian", "Atlassian", "Work with Jira and Confluence", "https://mcp.atlassian.com/v1/mcp", Auth::OAuth),
-    entry("buildkite", "Buildkite", "Read pipelines, builds and logs", "https://mcp.buildkite.com/mcp", Auth::OAuth),
-    entry("cloudflare", "Cloudflare", "Manage DNS, Workers, R2 and more", "https://mcp.cloudflare.com/mcp", Auth::OAuth),
-    entry("github", "GitHub", "Work with issues and pull requests", "https://api.githubcopilot.com/mcp/", Auth::Token),
-    entry("huggingface", "Hugging Face", "Search models, datasets and Spaces", "https://huggingface.co/mcp", Auth::OAuth),
-    entry("intercom", "Intercom", "Search conversations and contacts", "https://mcp.intercom.com/mcp", Auth::OAuth),
-    entry("linear", "Linear", "Find, create and update issues", "https://mcp.linear.app/mcp", Auth::OAuth),
-    entry("neon", "Neon", "Branch and manage Postgres", "https://mcp.neon.tech/mcp", Auth::OAuth),
-    entry("netlify", "Netlify", "Create, deploy and manage sites", "https://netlify-mcp.netlify.app/mcp", Auth::OAuth),
-    entry("notion", "Notion", "Search, read and edit pages", "https://mcp.notion.com/mcp", Auth::OAuth),
-    entry("paypal", "PayPal", "Manage invoices and payments", "https://mcp.paypal.com/mcp", Auth::OAuth),
-    entry("posthog", "PostHog", "Query analytics and feature flags", "https://mcp.posthog.com/mcp", Auth::OAuth),
-    entry("prisma", "Prisma", "Manage Prisma Postgres databases", "https://mcp.prisma.io/mcp", Auth::OAuth),
-    entry("railway", "Railway", "Deploy and manage services", "https://mcp.railway.com/", Auth::OAuth),
-    entry("sentry", "Sentry", "Investigate errors and releases", "https://mcp.sentry.dev/mcp", Auth::OAuth),
-    entry("stripe", "Stripe", "Work with customers and payments", "https://mcp.stripe.com/", Auth::OAuth),
-    entry("supabase", "Supabase", "Query Postgres and manage projects", "https://mcp.supabase.com/mcp", Auth::OAuth),
-    entry("todoist", "Todoist", "Find, add and complete tasks", "https://ai.todoist.net/mcp", Auth::OAuth),
-    entry("vercel", "Vercel", "Manage deployments and read logs", "https://mcp.vercel.com/", Auth::OAuth),
-    entry("webflow", "Webflow", "Edit sites, pages and CMS content", "https://mcp.webflow.com/mcp", Auth::OAuth),
+    entry("atlassian", "Atlassian", "Work with Jira and Confluence", "https://mcp.atlassian.com/v1/mcp", SignIn::OAuth),
+    entry("buildkite", "Buildkite", "Read pipelines, builds and logs", "https://mcp.buildkite.com/mcp", SignIn::OAuth),
+    entry("cloudflare", "Cloudflare", "Manage DNS, Workers, R2 and more", "https://mcp.cloudflare.com/mcp", SignIn::OAuth),
+    entry("github", "GitHub", "Work with issues and pull requests", "https://api.githubcopilot.com/mcp/", SignIn::Token),
+    entry("huggingface", "Hugging Face", "Search models, datasets and Spaces", "https://huggingface.co/mcp", SignIn::None),
+    entry("intercom", "Intercom", "Search conversations and contacts", "https://mcp.intercom.com/mcp", SignIn::OAuth),
+    entry("linear", "Linear", "Find, create and update issues", "https://mcp.linear.app/mcp", SignIn::OAuth),
+    entry("neon", "Neon", "Branch and manage Postgres", "https://mcp.neon.tech/mcp", SignIn::OAuth),
+    entry("netlify", "Netlify", "Create, deploy and manage sites", "https://netlify-mcp.netlify.app/mcp", SignIn::OAuth),
+    entry("notion", "Notion", "Search, read and edit pages", "https://mcp.notion.com/mcp", SignIn::OAuth),
+    entry("paypal", "PayPal", "Manage invoices and payments", "https://mcp.paypal.com/mcp", SignIn::OAuth),
+    entry("posthog", "PostHog", "Query analytics and feature flags", "https://mcp.posthog.com/mcp", SignIn::OAuth),
+    entry("prisma", "Prisma", "Manage Prisma Postgres databases", "https://mcp.prisma.io/mcp", SignIn::OAuth),
+    entry("railway", "Railway", "Deploy and manage services", "https://mcp.railway.com/", SignIn::OAuth),
+    entry("sentry", "Sentry", "Investigate errors and releases", "https://mcp.sentry.dev/mcp", SignIn::OAuth),
+    entry("stripe", "Stripe", "Work with customers and payments", "https://mcp.stripe.com/", SignIn::OAuth),
+    entry("supabase", "Supabase", "Query Postgres and manage projects", "https://mcp.supabase.com/mcp", SignIn::OAuth),
+    entry("todoist", "Todoist", "Find, add and complete tasks", "https://ai.todoist.net/mcp", SignIn::OAuth),
+    entry("vercel", "Vercel", "Manage deployments and read logs", "https://mcp.vercel.com/", SignIn::OAuth),
+    entry("webflow", "Webflow", "Edit sites, pages and CMS content", "https://mcp.webflow.com/mcp", SignIn::OAuth),
 ];
 
 /// The entry with this id, or whose name is this (any case, spaces ignored: "Hugging Face").

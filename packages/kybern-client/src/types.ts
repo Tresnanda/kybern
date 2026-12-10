@@ -3320,7 +3320,7 @@ export interface McpProposalInput {
   found_in?: string | null;
   /** Variables it reads where Kybern runs. */
   variables?: string[];
-  /** Kybern will ask for a sign-in once it is added. */
+  /** A catalog service that signs in with OAuth: Kybern will ask for a sign-in once it is added. */
   sign_in?: boolean;
 }
 export interface McpSignInParams { name: string; callback?: string | null }

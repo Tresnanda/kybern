@@ -243,8 +243,9 @@ impl Orchestrator {
         }))
     }
 
-    /// Whether a server just added wants a sign-in Kybern doesn't hold: a catalog service that signs in with
-    /// OAuth, or an address that offers OAuth when asked. A server with its own key never does.
+    /// Whether a server just added needs a sign-in Kybern doesn't hold, as Settings → Tools decides it: its
+    /// `initialize` is refused and it offers an OAuth sign-in. One that answers anonymously never asks, even when it
+    /// offers a sign-in; a server with its own key never does.
     async fn mcp_wants_sign_in(&self, runtime: &crate::mcp_gateway::McpRuntime, input: &McpProposalInput) -> bool {
         let McpTransport::Http { headers, .. } = &input.server.transport else { return false };
         if headers.iter().any(|header| header.name.eq_ignore_ascii_case("authorization")) {
@@ -253,9 +254,6 @@ impl Orchestrator {
         let Ok(target) = crate::mcp_gateway::signin::oauth_target_in(&self.inner.settings.get(), &input.name) else { return false };
         if runtime.oauth.holds_token(&target) {
             return false;
-        }
-        if input.sign_in {
-            return true;
         }
         matches!(
             tokio::time::timeout(SIGN_IN_CHECK, runtime.oauth.status(&target)).await,

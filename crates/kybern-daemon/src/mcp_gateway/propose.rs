@@ -15,7 +15,7 @@ use kybern_protocol::{
 };
 use serde::Deserialize;
 
-use super::catalog::{self, Auth};
+use super::catalog::{self, SignIn};
 use super::{found, settings, vars};
 
 /// The longest reason a card shows.
@@ -265,7 +265,7 @@ pub fn plan(args: ProposeArgs, gateway: &McpGatewaySettings, found: impl FnOnce(
     );
     let server = settings::with_defaults(server_for(transport), true);
     settings::check_server(&name, &server)?;
-    let sign_in = card_catalog.is_some_and(|entry| entry.auth == Auth::OAuth);
+    let sign_in = card_catalog.is_some_and(|entry| entry.auth == SignIn::OAuth);
     Ok(Plan::Ask(Box::new(McpProposalInput {
         target: target(&server.transport),
         variables: variables(&server.transport),
@@ -294,7 +294,7 @@ pub fn add(gateway: &mut McpGatewaySettings, thread: &str, proposal: &McpProposa
         Some(_) => bail!("A different server named {} was added to the list meanwhile. Nothing was changed.", proposal.name),
         None => {
             // A token service is added only by the client, with the token the person pasted.
-            if proposal.catalog.as_ref().is_some_and(|entry| entry.auth == Auth::Token.as_str()) {
+            if proposal.catalog.as_ref().is_some_and(|entry| entry.auth == SignIn::Token.as_str()) {
                 bail!(
                     "{} signs in with a personal access token, which only the user can paste. Ask them to add it in Settings → Tools.",
                     proposal.catalog.as_ref().map(|entry| entry.name.as_str()).unwrap_or(&proposal.name)
