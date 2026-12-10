@@ -480,7 +480,7 @@ command-based, works once the tool is present, with a sentence naming the tool w
 
 | Service | Files | Windows | Linux |
 | --- | --- | --- | --- |
-| Clipboard text (`pbcopy` / `pbpaste`) | `transcript/store.ts`, `notes/NoteMenu.tsx`, `composer/TokenTextarea.tsx`, `terminal/Terminal.tsx`, `pulls/PrStates.tsx` | fallback: PowerShell `Set-Clipboard` / `Get-Clipboard` (UTF-8 on stdin) | fallback: `wl-copy`/`wl-paste` on Wayland, `xclip` then `xsel` on X11 (and the other family as a last try); "needs wl-clipboard / xclip or xsel" when none |
+| Clipboard text (`pbcopy` / `pbpaste`) | `transcript/store.ts`, `notes/NoteMenu.tsx`, `composer/TokenTextarea.tsx`, `terminal/Terminal.tsx`, `pulls/PrStates.tsx` | works: addon `writeClipboardText`, `readClipboardText` (#451); fallback without them: PowerShell `Set-Clipboard` / `Get-Clipboard` (UTF-8 on stdin) | fallback: `wl-copy`/`wl-paste` on Wayland, `xclip` then `xsel` on X11 (and the other family as a last try); "needs wl-clipboard / xclip or xsel" when none |
 | Clipboard image | `platform/files.ts`, `composer/clipboard.ts` | works: addon `writeClipboardImage`, `readClipboardImage`, `readClipboardPaths` | same |
 | Open URL or file (`open`) | `settings/external.ts`, `preview/browser.ts`, `transcript/markdown.tsx`, `dock/Diff.tsx`, `notes/NoteEditor.tsx`, `pulls/PrStates.tsx`, `dialogs/Repositories.tsx`, `draft/InstructionsOffer.tsx`, `transcript/OutsideChange.tsx`, `environment/Panel.tsx` | fallback: `rundll32 url.dll,FileProtocolHandler` (never cmd.exe, so `&` is safe) | fallback: `xdg-open`, then `gio open` |
 | Reveal (`open -R`): "Reveal in Finder" / "Show in Explorer" / "Show in Files" | `dock/Explorer.tsx`, `dialogs/Repositories.tsx`, `environment/Panel.tsx`, `transcript/ThreadImage.tsx`, `settings/external.ts` | fallback: `explorer.exe /select,<path>` | fallback: D-Bus `org.freedesktop.FileManager1.ShowItems` (`dbus-send`), then `xdg-open` / `gio open` of the parent folder |
@@ -495,10 +495,12 @@ command-based, works once the tool is present, with a sentence naming the tool w
 | Window capture attach, `sips` downscale, reduced motion and appearance (`defaults`), screen-recording check | `requests/attach.ts`, `transcript/imageFiles.ts`, `platform/reducedMotion.ts`, `ui.tsx`, `pick/screenRecording.ts` | the attach item is hidden; images show at full size; appearance from `AppsUseLightTheme` then GPUI live, reduced motion from `SPI_GETCLIENTAREAANIMATION` (WP3); no screen-recording card | GNOME `color-scheme` then the portal live, `enable-animations` (gsettings, monitored) (WP3) |
 | Editors ("Open in…") | `dock/editors.ts` | "Default app" (the system's choice) | `code`, `cursor`, `windsurf`, `zed`, `subl`, `idea`, `webstorm` on PATH, plus "Default app" |
 
-#### Native bindings wanted (not added: `native/` is frozen for the fork move)
+#### Native bindings wanted
 
 `os.ts` takes these from the renderer when present (off macOS only, so macOS keeps its commands). Each is a napi method
-over a GPUI `App` call, run on the UI thread through `run_on_ui_thread`:
+over a GPUI `App` call, run on the UI thread through `run_on_ui_thread`. `writeClipboardText` and `readClipboardText`
+exist since gpuix `clip-text` (#451) and are used on Windows only: Linux keeps `wl-copy`/`xclip`, whose owner process
+keeps the text after Kybern quits.
 
 | napi method | Signature | GPUI API | Replaces |
 | --- | --- | --- | --- |

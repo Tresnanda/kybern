@@ -1,4 +1,5 @@
 import '../src/native/local-build.ts'
+import { fileURLToPath } from 'node:url'
 import { render, useGpuixRequired } from '@gpuix/react'
 import { THEMES } from '../src/theme.ts'
 import { ThemeProvider } from '../src/ui.tsx'
@@ -7,7 +8,8 @@ import { ZoomPane } from '../src/motion/ZoomSurface.tsx'
 // The image tab's zoom pane (the lightbox uses the same ZoomSurface). The buttons send a native trackpad pinch
 // (`simulatePinch`: GPUI's PinchEvent, as macOS magnify and Linux pinch gestures deliver it) at the pane's centre.
 const t = THEMES.dark
-const image = new URL('../../../assets/release-background.png', import.meta.url).pathname
+// A file path, not the URL's pathname: on Windows that is `/D:/…`, which GPUI cannot open (#448).
+const image = fileURLToPath(new URL('../../../assets/release-background.png', import.meta.url))
 
 function Lab() {
   const renderer = useGpuixRequired() as unknown as { simulatePinch?: (x: number, y: number, delta: number, phase: string) => void; getElementBounds?: (id: number) => { x: number; y: number; width: number; height: number } | null }

@@ -529,21 +529,27 @@ function runCommands(cmds: Cmd[], ctx: OsContext, options: { missing: string }) 
 }
 
 const clipboardMissing = (verb: string, ctx: OsContext) => `${verb} needs ${clipboardTools(ctx)}. Install it, then try again.`
+/**
+ * The addon's text clipboard, on Windows only. There it replaces a PowerShell child per copy, whose cold start can outlast
+ * the click by seconds (#451). Linux keeps `wl-copy`/`xclip`: they leave an owner running that keeps the text after Kybern
+ * quits, where GPUI's own selection would go with the app on a desktop without a clipboard manager.
+ */
+const clipboardHost = (ctx: OsContext): OsHost | null => osName(ctx.platform) === 'windows' ? host : null
 /** Put text on the clipboard. */
 export async function writeClipboardText(text: string, ctx: OsContext = osContext()): Promise<void> {
-  const h = native(ctx)
+  const h = clipboardHost(ctx)
   if (h?.writeClipboardText) return void h.writeClipboardText(text)
   await runFirst(clipboardWriteCommands(ctx), { input: text, missing: clipboardMissing('Copying', ctx), timeout: 5000, discardOutput: true })
 }
 /** `writeClipboardText` that finishes before it returns, for macOS's ⌘X (`pbcopy` is instant). Off macOS use the async one: a spawn can take a second. */
 export function writeClipboardTextSync(text: string, ctx: OsContext = osContext()): void {
-  const h = native(ctx)
+  const h = clipboardHost(ctx)
   if (h?.writeClipboardText) return void h.writeClipboardText(text)
   runFirstSync(clipboardWriteCommands(ctx), { input: text, missing: clipboardMissing('Copying', ctx), discardOutput: true })
 }
 /** The clipboard's text for a paste; rejects with a sentence when the clipboard cannot be read. */
 export async function readClipboardText(ctx: OsContext = osContext()): Promise<string> {
-  const h = native(ctx)
+  const h = clipboardHost(ctx)
   if (h?.readClipboardText) return h.readClipboardText() ?? ''
   return (await runFirst(clipboardReadCommands(ctx), { missing: clipboardMissing('Pasting', ctx), timeout: 5000 })).stdout
 }
