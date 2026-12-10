@@ -188,6 +188,8 @@ pub async fn stop_thread(state: &AppState, thread_id: ThreadId, pids: &[u32]) ->
 /// One pass, from the maintenance sweep: clean up after threads archived since the last pass, and after threads that
 /// settled by being idle.
 pub async fn sweep(state: &AppState) {
+    // Shared MCP servers nobody has used for a while (design mcp-gateway §7).
+    state.native_tools.mcp().pool.sweep_idle().await;
     let settings = state.settings.get();
     for thread_id in state.orchestrator.take_settled_archives() {
         let Ok(Some(thread)) = state.store.thread_get(thread_id) else { continue };
