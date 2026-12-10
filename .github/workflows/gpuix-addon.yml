@@ -4,7 +4,10 @@
 # restored for seven days, hence the weekly run.
 #
 # The cache lives in .github/actions/gpuix-addon; desktop.yml's gpuix,
-# gpuix-linux and gpuix-windows jobs use the same action to restore it.
+# gpuix-linux and gpuix-windows jobs use the same action to restore it. Every
+# run but a pull request's also adds the output to the build store
+# (apps/gpuix/native/wpe/store.sh) when the store lacks it, so a release that
+# finds the cache evicted fetches it from there instead of building.
 name: GPUIX addon cache
 
 on:
@@ -26,6 +29,11 @@ on:
   schedule:
     - cron: '17 4 * * 1'
   workflow_dispatch:
+    inputs:
+      store-only:
+        description: Skip the Actions cache, to check that every target restores from the build store
+        type: boolean
+        default: false
 
 concurrency:
   group: gpuix-addon-${{ github.ref }}
@@ -84,3 +92,7 @@ jobs:
         with:
           target: ${{ matrix.target }}
           save: ${{ github.event_name != 'pull_request' }}
+          actions-cache: ${{ inputs.store-only != true }}
+          store-host: ${{ secrets.WPE_STORE_HOST }}
+          store-ssh-key: ${{ secrets.WPE_STORE_SSH_KEY }}
+          store-known-hosts: ${{ secrets.WPE_STORE_KNOWN_HOSTS }}

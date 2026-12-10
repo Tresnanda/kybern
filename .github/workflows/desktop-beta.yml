@@ -112,6 +112,9 @@ jobs:
         with:
           target: x86_64-unknown-linux-gnu
           save: ${{ github.event_name == 'workflow_dispatch' }}
+          store-host: ${{ secrets.WPE_STORE_HOST }}
+          store-ssh-key: ${{ secrets.WPE_STORE_SSH_KEY }}
+          store-known-hosts: ${{ secrets.WPE_STORE_KNOWN_HOSTS }}
       # Everything above runs while the release's archives are restored or built; from here the job needs its archive.
       - name: Wait for dist's archive of this target
         if: steps.release.outputs.binaries-tag == ''
@@ -256,6 +259,9 @@ jobs:
         with:
           target: x86_64-pc-windows-msvc
           save: ${{ github.event_name == 'workflow_dispatch' }}
+          store-host: ${{ secrets.WPE_STORE_HOST }}
+          store-ssh-key: ${{ secrets.WPE_STORE_SSH_KEY }}
+          store-known-hosts: ${{ secrets.WPE_STORE_KNOWN_HOSTS }}
       # Everything above runs while the release's archives are restored or built; from here the job needs its archive.
       - name: Wait for dist's archive of this target
         if: steps.release.outputs.binaries-tag == ''

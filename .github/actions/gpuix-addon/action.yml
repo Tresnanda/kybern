@@ -11,6 +11,14 @@ description: >-
   on Linux the action installs GPUI's system packages itself, since the load
   check needs their runtime libraries even on a cache hit.
 
+  GitHub evicts the least recently used caches once the repository's pass
+  10 GB, so a miss then fetches the same files, under the same key, from the
+  build store gpuix-wpe.yml uses (apps/gpuix/native/wpe/store.sh, the
+  WPE_STORE_* secrets the caller passes as the store-* inputs). A run that
+  saves adds what the store lacks, built or restored; gpuix-addon.yml's push
+  and weekly runs fill it for main. Without the secrets (a fork's pull
+  request) the store is skipped and a miss builds as before.
+
 inputs:
   target:
     description: aarch64-apple-darwin, x86_64-apple-darwin, x86_64-pc-windows-msvc or x86_64-unknown-linux-gnu
@@ -28,6 +36,24 @@ inputs:
       key. Release builds keep the default.
     required: false
     default: 'true'
+  actions-cache:
+    description: >-
+      'false' neither restores nor saves the Actions cache, so the store is
+      tried first (gpuix-addon.yml's `store-only` check of the fallback).
+    required: false
+    default: 'true'
+  store-host:
+    description: secrets.WPE_STORE_HOST; empty skips the build store
+    required: false
+    default: ''
+  store-ssh-key:
+    description: secrets.WPE_STORE_SSH_KEY
+    required: false
+    default: ''
+  store-known-hosts:
+    description: secrets.WPE_STORE_KNOWN_HOSTS
+    required: false
+    default: ''
 
 outputs:
   library:
@@ -94,29 +120,76 @@ runs:
         echo "library=${{ steps.key.outputs.dylib }}${{ steps.key-linux.outputs.library }}" >> "$GITHUB_OUTPUT"
         # A build without LTO is a different library; the default adds nothing, so release keys do not change.
         echo "tools=${{ steps.key.outputs.tools }}${{ steps.key-linux.outputs.tools }}${{ inputs.lto == 'off' && '-nolto' || '' }}" >> "$GITHUB_OUTPUT"
+    # The Actions cache and the build store share this key.
+    - id: cache-key
+      shell: bash
+      run: echo "key=gpuix-addon-${{ inputs.target }}-${{ steps.inputs.outputs.tools }}-${{ hashFiles('apps/gpuix/native/VERSION', 'apps/gpuix/native/update.sh', 'apps/gpuix/native/FORK', 'apps/gpuix/native/markdown-document-test.py') }}" >> "$GITHUB_OUTPUT"
     - id: cache
+      if: inputs.actions-cache != 'false'
       uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
       with:
         path: |
           ${{ steps.inputs.outputs.library }}
           apps/gpuix/native/upstream/zed/crates/gpui/src/arena.rs
-        key: gpuix-addon-${{ inputs.target }}-${{ steps.inputs.outputs.tools }}-${{ hashFiles('apps/gpuix/native/VERSION', 'apps/gpuix/native/update.sh', 'apps/gpuix/native/FORK', 'apps/gpuix/native/markdown-document-test.py') }}
+        key: ${{ steps.cache-key.outputs.key }}
+    # The archive holds the cache's two paths, relative to the repository root.
+    - id: store
+      name: Fetch the cargo output from the build store
+      if: steps.cache.outputs.cache-hit != 'true' && inputs.store-host != ''
+      shell: bash
+      env:
+        KEY: ${{ steps.cache-key.outputs.key }}
+        WPE_STORE_HOST: ${{ inputs.store-host }}
+        WPE_STORE_SSH_KEY: ${{ inputs.store-ssh-key }}
+        WPE_STORE_KNOWN_HOSTS: ${{ inputs.store-known-hosts }}
+      run: |
+        tmp=$RUNNER_TEMP; if command -v cygpath >/dev/null; then tmp=$(cygpath -u "$tmp"); fi
+        archive="$tmp/gpuix-addon.tar.xz"
+        if apps/gpuix/native/wpe/store.sh fetch "$KEY" "$archive" && tar -xJf - < "$archive"; then
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          echo "::notice::Restored the GPUIX addon from the build store ($KEY)."
+        else
+          echo "::notice::The build store has no $KEY; building."
+        fi
+        rm -f "$archive"
     - name: Build the patched GPUIX native addon
       working-directory: apps/gpuix/native
       shell: bash
       env:
         KYBERN_GPUIX_TARGET: ${{ inputs.target }}
         KYBERN_NATIVE_CHECKS: '0'
-        KYBERN_GPUIX_PREBUILT: ${{ steps.cache.outputs.cache-hit == 'true' && '1' || '0' }}
+        KYBERN_GPUIX_PREBUILT: ${{ (steps.cache.outputs.cache-hit == 'true' || steps.store.outputs.found == 'true') && '1' || '0' }}
         LTO: ${{ inputs.lto }}
       run: |
         if [ "$LTO" = off ]; then export CARGO_PROFILE_RELEASE_LTO=off; fi
         ./update.sh
+    # Adds once: the store never replaces a build, so one it has fails here harmlessly.
+    - name: Add the cargo output to the build store
+      if: inputs.save == 'true' && inputs.store-host != '' && steps.store.outputs.found != 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        KEY: ${{ steps.cache-key.outputs.key }}
+        LIBRARY: ${{ steps.inputs.outputs.library }}
+        WPE_STORE_HOST: ${{ inputs.store-host }}
+        WPE_STORE_SSH_KEY: ${{ inputs.store-ssh-key }}
+        WPE_STORE_KNOWN_HOSTS: ${{ inputs.store-known-hosts }}
+      run: |
+        if apps/gpuix/native/wpe/store.sh has "$KEY"; then
+          echo "The build store already has $KEY."
+          exit 0
+        fi
+        tmp=$RUNNER_TEMP; if command -v cygpath >/dev/null; then tmp=$(cygpath -u "$tmp"); fi
+        archive="$tmp/gpuix-addon.tar.xz"
+        tar -cJf - "$LIBRARY" apps/gpuix/native/upstream/zed/crates/gpui/src/arena.rs > "$archive"
+        ls -la "$archive"
+        apps/gpuix/native/wpe/store.sh upload "$KEY" "$archive"
+        rm -f "$archive"
     - name: Save the cargo output
-      if: inputs.save == 'true' && steps.cache.outputs.cache-hit != 'true'
+      if: inputs.save == 'true' && inputs.actions-cache != 'false' && steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
       with:
         path: |
           ${{ steps.inputs.outputs.library }}
           apps/gpuix/native/upstream/zed/crates/gpui/src/arena.rs
-        key: gpuix-addon-${{ inputs.target }}-${{ steps.inputs.outputs.tools }}-${{ hashFiles('apps/gpuix/native/VERSION', 'apps/gpuix/native/update.sh', 'apps/gpuix/native/FORK', 'apps/gpuix/native/markdown-document-test.py') }}
+        key: ${{ steps.cache-key.outputs.key }}
