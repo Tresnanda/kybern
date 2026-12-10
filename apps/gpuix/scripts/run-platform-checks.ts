@@ -156,6 +156,15 @@ const CHECKS: Record<string, Check> = {
       minutes: 20,
     }] : [],
   },
+  'visual-send': {
+    description: '#476 (Linux): the real app with the embedded web view and a stand-in Claude; a prompt sent with Enter while a live visual is on screen, and its document stays placed over its slot through the new message, the running turn and the reply',
+    runs: ({ kybernd, scratch, capture }) => platform === 'linux' && capture !== 'none' ? [{
+      name: 'visual-send',
+      args: [script('visual-send-check.ts'), 'dark'],
+      env: { KYBERND: kybernd, VISUAL_SCRATCH: path.join(scratch, 'visual-send') },
+      minutes: 10,
+    }] : [],
+  },
   'webview-sandbox': {
     description: 'WP10 (Linux): with a Snap environment or WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS the web view falls back to the browser and no web process starts (JS probe, companion), WebKit itself aborts rather than run one unsandboxed and ignores the variable (needs native/build/libkybern-webview.so and native/build/wpe)',
     runs: () => platform === 'linux' ? [{ name: 'webview-sandbox', args: [native('webview-linux-sandbox-check.ts')], minutes: 5 }] : [],
@@ -201,7 +210,7 @@ const CHECKS: Record<string, Check> = {
  */
 const SECONDS: Record<string, number> = {
   'settings-dark': 283, 'settings-light': 280, 'skill-pick': 126, 'smoke-clip-1': 92, nowebview: 65,
-  'markdown-document': 54, 'webview-app': 44, webview: 40, picker: 36, clip: 33, backdrop: 29, 'diff-wrap': 29,
+  'markdown-document': 54, 'webview-app': 44, 'visual-send': 40, webview: 40, picker: 36, clip: 33, backdrop: 29, 'diff-wrap': 29,
   problem: 26, conversation: 24, 'window-chrome': 21, 'smoke-clip-0': 20, editor: 18, 'link-underline': 15,
   'frame-wake': 10, 'frame-wake-full': 10, rounded: 8, text: 7, 'skill-token': 7, zoom: 6, pinch: 6, focus: 5,
   notify: 5, 'webview-sandbox': 4, 'occluded-link': 4, 'focus-reveal': 3,

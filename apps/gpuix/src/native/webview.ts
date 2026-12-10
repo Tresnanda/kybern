@@ -1,5 +1,5 @@
 import { dlopen, FFIType, JSCallback, ptr } from 'bun:ffi'
-import { existsSync } from 'node:fs'
+import { appendFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import type { LayoutRect, RoundedLayoutClip } from './layout.ts'
@@ -65,6 +65,10 @@ type PlaceArgs = Parameters<typeof webHost.place>
 /** Each placed document's last placement, sent again when the zoom changes. */
 const placements = new Map<string, PlaceArgs>()
 let sentZoom = 1
+/** Test seam for the on-screen checks: with `KYBERN_WEBVIEW_PLACE_LOG` set, every placement and hide is appended to that
+ * file as a JSON line (content pixels), so a check can compare where a document was put with its placeholder's bounds. */
+const PLACE_LOG = process.env.KYBERN_WEBVIEW_PLACE_LOG
+const logPlacement = (entry: Record<string, unknown>) => { if (PLACE_LOG) try { appendFileSync(PLACE_LOG, JSON.stringify(entry) + '\n') } catch { /* The check reads what arrived. */ } }
 function load(file: string) {
   return dlopen(file, {
     kybern_web_init: { args: [FFIType.ptr], returns: FFIType.void },
@@ -225,6 +229,7 @@ export const webHost = {
    */
   place(id: string, rect: LayoutRect, clip: LayoutRect, logical: { width: number; height: number; scale: number; left: number; top: number; radius?: number; roundedClips?: RoundedLayoutClip[] | null; slot?: string; slotRect?: LayoutRect }, visible = true, layer = 0) {
     if (!bridge) return
+    logPlacement({ id, rect, visible })
     placed.set(id, rect)
     placements.set(id, [id, rect, clip, logical, visible, layer])
     const slot = logical.slotRect ?? rect
@@ -234,7 +239,7 @@ export const webHost = {
       layer, radius: (logical.radius ?? 0) * z, roundedClips: z === 1 ? logical.roundedClips ?? [] : (logical.roundedClips ?? []).map(shape => shape.map(value => value * z)), layout: `window.kybernLayout?.(${[logical.width, logical.height, logical.scale, logical.left, logical.top].join(',')})`,
       slot: logical.slot ?? '', frameX: rect.x - slot.x, frameY: rect.y - slot.y })
   },
-  hide(id: string) { const last = placements.get(id); if (last) last[4] = false; if (bridge) command({ op: 'hide', id }) },
+  hide(id: string) { const last = placements.get(id); if (last) last[4] = false; if (PLACE_LOG && bridge) logPlacement({ id, visible: false }); if (bridge) command({ op: 'hide', id }) },
   /** Give the keyboard back to GPUI if a document holds it (`native/webview.m` `releaseFocus`); otherwise nothing. */
   releaseFocus() { if (bridge) command({ op: 'release', id: '' }) },
   /** Test seam: the document layer's presented opacity and scale, as a `probe` event. */
