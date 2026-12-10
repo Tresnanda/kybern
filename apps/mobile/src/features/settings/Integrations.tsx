@@ -1,5 +1,5 @@
-// Plugins and connectors of an agent in a project. Claude Code and Codex have a
-// native catalog; other agents say how they manage theirs.
+// Settings → Tools: the computer's MCP gateway servers (status only, `McpServers.tsx`), then the plugins and connectors
+// of an agent in a project. Claude Code and Codex have a native catalog; other agents say how they manage theirs.
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { Linking, View } from "react-native";
@@ -19,6 +19,7 @@ import { Segmented } from "../../ui/Segmented";
 import { showToast } from "../../ui/Toast";
 import { space } from "../../ui/theme";
 import { Section } from "./common";
+import { McpServersSection } from "./McpServers";
 
 const ACTIONS: Record<IntegrationAction, string> = {
   install: "Install",
@@ -135,6 +136,7 @@ export function IntegrationsSettings({
   const native = provider === "claude-code" || provider === "codex";
   return (
     <>
+      <McpServersSection thread={thread} />
       <Section first>
         <ListRow
           title="Agent"

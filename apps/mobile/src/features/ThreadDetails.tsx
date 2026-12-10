@@ -191,7 +191,7 @@ export function ThreadDetails({ thread, rename = false }: { thread: Thread; rena
         <ListRow leading="doc" title="Artifacts" onPress={openTab("Artifacts")} />
         <ListRow leading="square.and.pencil" title="Notes" onPress={openTab("Notes")} />
         <ListRow leading="command" title="Skills, plugins, and commands" onPress={go("/capabilities")} />
-        <ListRow leading="puzzlepiece.extension" title="Connectors and plugins" onPress={go("/integrations")} />
+        <ListRow leading="puzzlepiece.extension" title="Tools" onPress={go("/integrations")} />
         {!group && remote ? (
           <ListRow leading="link" title="Open repository" value={remote.replace(/^https?:\/\/[^/]+\//, "")} onPress={() => void Linking.openURL(remote)} />
         ) : null}

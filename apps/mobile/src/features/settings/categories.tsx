@@ -53,7 +53,7 @@ export const TITLES: Record<CategoryId, string> = {
   schedules: "Schedules",
   accounts: "Accounts",
   usage: "Usage",
-  integrations: "Connectors and plugins",
+  integrations: "Tools",
   computer: "Computer use",
   system: "Background & updates",
   access: "Access",
@@ -101,7 +101,7 @@ export function useCategories(): { phone: Category[]; computer: Category[]; comp
     { id: "delegation", title: TITLES.delegation, icon: "person.2", subtitle: "Coordinator, helper agents and limits" },
     { id: "schedules", title: TITLES.schedules, icon: "calendar.badge.clock", subtitle: "Run an agent at set times" },
     { id: "usage", title: TITLES.usage, icon: "chart.bar", subtitle: "Costs, tokens, and plan limits" },
-    { id: "integrations", title: TITLES.integrations, icon: "puzzlepiece.extension", subtitle: "MCP servers and plugins for each agent" },
+    { id: "integrations", title: TITLES.integrations, icon: "puzzlepiece.extension", subtitle: "MCP servers, plugins and connectors" },
     {
       id: "computer",
       title: TITLES.computer,

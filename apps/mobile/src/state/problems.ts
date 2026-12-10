@@ -58,6 +58,10 @@ export function problemLook(kind: ProblemKind): { tone: ProblemTone; icon: IconN
     case "invalid_input": return { tone: "warning", icon: "exclamationmark.triangle" };
     case "offline": return { tone: "neutral", icon: "wifi.slash" };
     case "not_found": return { tone: "neutral", icon: "questionmark.circle" };
+    case "mcp_sign_in_required": return { tone: "warning", icon: "key" };
+    case "mcp_missing_variable":
+    case "mcp_upstream_redirect": return { tone: "warning", icon: "exclamationmark.triangle" };
+    case "machine_offline": return { tone: "neutral", icon: "wifi.slash" };
     default: return { tone: "danger", icon: "exclamationmark.triangle" };
   }
 }
@@ -83,6 +87,8 @@ export function problemModel(rawError: unknown, context: PhoneContext): ProblemM
   const name = context.machine ? shortMachineName(context.machine) : undefined;
   const where = name || "your computer";
   const view = describeProblem(error, { action: context.action, goal: context.goal, ...(name ? { machine: name } : {}) });
+  // The daemon's own sentence, when it gave one, is said as it is.
+  const hinted = !!problemOf(error)?.hint;
   const retry = [view.action, view.secondary].find((action) => action?.id === "retry");
   const retryButton: ProblemButton[] = retry ? [{ id: "retry", label: retry.label }] : [];
   const make = (title: string, body: string, actions: ProblemButton[], kind: ProblemKind = view.kind): ProblemModel => ({
@@ -114,6 +120,19 @@ export function problemModel(rawError: unknown, context: PhoneContext): ProblemM
       return make(view.title, `Update Kybern on ${where}, then try again.`, [{ id: "retry", label: "Try again" }]);
     case "offline":
       if (!view.subject && !name) return make("Can't reach your computer", "Check your connection and that it is awake. Kybern keeps trying.", [...retryButton, MACHINES]);
+      return make(view.title, view.body, [...retryButton, MACHINES]);
+    // The MCP gateway is set up and signed in to on the computer (Settings → Tools there); the phone only checks again.
+    case "mcp_sign_in_required":
+      return make(view.title, hinted ? view.body : `Sign in on ${where}, then check again.`, retryButton);
+    case "mcp_server_failed":
+      if (!hinted) return make(view.title, `Check its command or address in Settings → Tools on ${where}, then try again.`, retryButton);
+      break;
+    case "mcp_missing_variable":
+      if (!hinted) return make(view.title, `Set it on ${where}, or enter the value in Settings → Tools there. New sessions get the server then.`, retryButton);
+      break;
+    case "mcp_upstream_redirect":
+      return make(view.title, `Kybern never follows a redirect with your sign-in. Check the server's address in Settings → Tools on ${where}.`, retryButton);
+    case "machine_offline":
       return make(view.title, view.body, [...retryButton, MACHINES]);
     case "internal":
       if (view.subject === "clock") return make("Check this phone's clock", `This phone and ${where} disagree about the time. Turn on automatic time on both, then try again.`, retryButton);
