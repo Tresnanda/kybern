@@ -48,6 +48,7 @@ import { useSidebarDragging, useSidebarWidth } from '../shell/layout.ts'
 import { drawerSlide, fadeTo } from '../shell/motion.ts'
 import { SHORTCUT } from '../platform/keys.ts'
 import { useWindowControlsLayout, WindowControls } from './WindowControls.tsx'
+import { ThreadToolsMenu } from '../mcp/Scope.tsx'
 
 export const TITLEBAR = 46
 export const RAIL = 52
@@ -418,6 +419,7 @@ export const ThreadHeader = memo(function ThreadHeader({ leafId: given, size = '
           {thread.coordinator_project_id && !thread.subagent && <><MenuSeparator /><RefreshContextItem thread={thread} /></>}
           {!thread.subagent && forkTargetsOf(thread as StateThread).length > 0 && <MenuItem id="fork-machine" testId="header-fork-machine" icon={N.laptop} label="Fork to another machine…" onSelect={() => showDialog({ kind: 'fork', threadId: thread.id, ...((thread as StateThread).machineId ? { machineId: (thread as StateThread).machineId! } : {}) })} />}
           {!thread.subagent && !thread.moved && forkTargetsOf(thread as StateThread).length > 0 && <MenuItem id="move-machine" testId="header-move-machine" icon={N.laptop} label="Continue on another machine…" onSelect={() => showDialog({ kind: 'move', threadId: thread.id, ...((thread as StateThread).machineId ? { machineId: (thread as StateThread).machineId! } : {}) })} />}
+          {!thread.subagent && <ThreadToolsMenu threadId={thread.id} machineId={(thread as StateThread).machineId} />}
           {/* A subagent thread is read-only: it cannot be renamed, pinned or archived. */}
           {!thread.subagent && (
             <>

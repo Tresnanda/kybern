@@ -1,4 +1,4 @@
-// Settings › Integrations: `views/Integrations.tsx`. Plugins and connectors for Claude Code
+// Settings › Tools with the MCP gateway off (or on a daemon without it), once Settings › Integrations: `views/Integrations.tsx`. Plugins and connectors for Claude Code
 // and Codex in one project: agent and project pickers, Add connector and Refresh, the
 // Plugins/Connectors switch with search, and one card row per integration with its
 // actions, Connect and Sign in chips.

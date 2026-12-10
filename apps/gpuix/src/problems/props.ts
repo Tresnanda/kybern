@@ -17,6 +17,10 @@ export function problemLook(kind: ProblemKind): { tone: ProblemTone; icon: IconN
     case 'permission': return { tone: 'warning', icon: 'lock' }
     case 'conflict':
     case 'invalid_input': return { tone: 'warning', icon: 'alert' }
+    case 'mcp_sign_in_required': return { tone: 'warning', icon: 'lock' }
+    case 'mcp_missing_variable':
+    case 'mcp_upstream_redirect': return { tone: 'warning', icon: 'alert' }
+    case 'machine_offline':
     case 'offline': return { tone: 'neutral', icon: 'offline' }
     case 'not_found': return { tone: 'neutral', icon: 'alert' }
     default: return { tone: 'danger', icon: 'alert' }
