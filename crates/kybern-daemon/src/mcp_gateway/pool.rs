@@ -494,7 +494,7 @@ impl StdioPool {
         let _ = futures::future::join_all(stops).await;
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn is_starting(&self, key: &PoolKey) -> bool {
         self.slots.lock().unwrap().get(key).is_some_and(|slot| slot.starting.try_lock().is_err())
     }
@@ -514,6 +514,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn shell(server: &str, script: &str) -> StdioSpec {
         StdioSpec {
             server: server.into(),
@@ -526,6 +527,7 @@ mod tests {
     }
 
     /// Answers `initialize` (the daemon's first request, id 1), then reads until stdin closes.
+    #[cfg(unix)]
     const QUICK: &str = r#"read line; printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}'; cat >/dev/null"#;
 
     /// One server taking its time to start (an `npx -y` install) holds up only its own key: another
