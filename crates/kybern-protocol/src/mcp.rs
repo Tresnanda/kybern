@@ -1,0 +1,436 @@
+//! The MCP gateway: one list of MCP servers for every harness, with the sign-ins held by Kybern.
+//!
+//! Each machine keeps its own list in its `settings.json` (`Settings::mcp_gateway`). Agents reach every
+//! server through the daemon's relay at `/mcp/up/<name>` with a per-session token; a server's own
+//! credentials (OAuth grants, secret headers and env values) stay in the daemon's secret store.
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::ProviderKind;
+
+/// The longest server name (T3 Code's limit).
+pub const MCP_SERVER_NAME_MAX: usize = 48;
+/// The most servers one machine's list holds.
+pub const MCP_MAX_SERVERS: usize = 30;
+/// The prefix no server name may take: Kybern's own servers use it.
+pub const MCP_RESERVED_PREFIX: &str = "kybern";
+/// Where the relay serves each route: `/mcp/up/<route name>`.
+pub const MCP_GATEWAY_PATH_PREFIX: &str = "/mcp/up/";
+
+/// Whether `name` can name a gateway server: a lowercase letter, then lowercase letters, digits, `-` and
+/// `_`, at most [`MCP_SERVER_NAME_MAX`] characters, not starting with `kybern`.
+pub fn valid_mcp_server_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    matches!(bytes.next(), Some(b'a'..=b'z'))
+        && name.len() <= MCP_SERVER_NAME_MAX
+        && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_'))
+        && !name.starts_with(MCP_RESERVED_PREFIX)
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// The gateway's settings on one machine. Not shared between machines (D5).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct McpGatewaySettings {
+    /// The switch at the top of Settings → Tools. Off by default.
+    pub enabled: bool,
+    /// This machine's servers, by name. Changed only through `mcp.servers.save` and `mcp.servers.remove`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub servers: BTreeMap<String, McpServer>,
+    /// Per-project choices, by project id, then server name.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub projects: BTreeMap<String, BTreeMap<String, McpSelection>>,
+    /// Per-thread choices, by thread id, then server name. They win over the project's.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub threads: BTreeMap<String, BTreeMap<String, McpSelection>>,
+    /// The Coordinator's old allow-list (`coordinator_mcp_servers`) was carried into the selections (D13).
+    #[serde(skip_serializing_if = "is_false")]
+    pub coordinator_folded: bool,
+}
+
+impl McpGatewaySettings {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+/// One server in a machine's list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct McpServer {
+    pub transport: McpTransport,
+    /// Off keeps the server in the list without giving it to any session.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub enabled: bool,
+    /// "Available to my other machines" (D6). On by default.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub share_with_machines: bool,
+    /// Stdio servers only: one process for the project, or one per session (D4).
+    #[serde(default, skip_serializing_if = "McpProcessMode::is_shared")]
+    pub process: McpProcessMode,
+    /// An OAuth client registered with the server by hand. Absent: discovery and dynamic registration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<McpOAuthConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_account: Option<String>,
+    /// The sign-ins this server has, without their secrets (D10).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<McpAccount>,
+}
+
+/// How Kybern reaches a server.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum McpTransport {
+    /// A command Kybern starts. `env` values may name variables as `${NAME}`, `${NAME:-default}` or `${env:NAME}`.
+    Stdio {
+        command: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        args: Vec<String>,
+        /// The folder it starts in. Absent: the project's folder.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        env: Vec<McpVariable>,
+    },
+    /// A Streamable HTTP server.
+    Http {
+        url: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        headers: Vec<McpVariable>,
+    },
+}
+
+impl McpTransport {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Stdio { .. } => "stdio",
+            Self::Http { .. } => "http",
+        }
+    }
+}
+
+/// An env value or header. A secret one is kept in the daemon's secret store: settings keep `value`
+/// empty with `value_redacted`, and a client that sends it back that way keeps the stored value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct McpVariable {
+    pub name: String,
+    #[serde(default)]
+    pub value: String,
+    /// Shown hidden and stored outside settings.json.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub secret: bool,
+    /// The value is in the secret store; `value` is empty.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub value_redacted: bool,
+}
+
+/// A value that may be kept in the secret store, like [`McpVariable`]'s.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct McpSecretValue {
+    #[serde(default)]
+    pub value: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub value_redacted: bool,
+}
+
+/// How Kybern signs in to an HTTP server with OAuth (T3's `McpClientOAuth`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum McpOAuthConfig {
+    /// Discovery and dynamic client registration, the same as no `oauth` at all.
+    Automatic,
+    /// A client the user registered with the server themselves.
+    Manual {
+        client_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client_secret: Option<McpSecretValue>,
+        /// Pins where the sign-in may go; a client secret is only ever sent there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        issuer: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token_endpoint: Option<String>,
+    },
+}
+
+/// Stdio servers: one process shared by the project's sessions, or one per session (D4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum McpProcessMode {
+    #[default]
+    Shared,
+    PerSession,
+}
+
+impl McpProcessMode {
+    pub fn is_shared(&self) -> bool {
+        *self == Self::Shared
+    }
+}
+
+/// One sign-in of a server, without its secrets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct McpAccount {
+    pub id: String,
+    pub label: String,
+    /// What the issuer said about it (an email or a name), when it said anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
+}
+
+/// A project's or thread's choice for one server.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct McpSelection {
+    /// Turn the server on or off here. Absent: as the level above says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// The account to use here (D10).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// Use the server on this machine instead of the local one of the same name (D7).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// Give the agent every account or host under its own name (D7, D10).
+    #[serde(skip_serializing_if = "is_false")]
+    pub use_both: bool,
+}
+
+/// What a server looks like right now, for its card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum McpServerStatus {
+    /// Reachable, signed in where it needs a sign-in, or its process runs.
+    Connected,
+    NeedsSignIn,
+    Failed,
+    /// A stdio server no session uses now.
+    NotRunning,
+    /// Switched off in the list.
+    Off,
+    /// Not checked yet.
+    Unknown,
+}
+
+/// A project's or thread's view of one server, for the per-project and per-thread switches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct McpServerScope {
+    /// What sessions here get.
+    pub enabled: bool,
+    /// What the level above says (the list for a project, the project for a thread).
+    pub inherited: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<McpSelection>,
+}
+
+/// One server in `mcp.servers.list`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct McpServerEntry {
+    pub name: String,
+    /// Its settings, with secret values redacted.
+    pub server: McpServer,
+    pub status: McpServerStatus,
+    /// Kybern holds a usable OAuth sign-in for it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub signed_in: bool,
+    /// What to fix, when it can't be used (a missing variable, a failed start).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<crate::rpc::Problem>,
+    /// Set when the list was asked for a project or thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<McpServerScope>,
+}
+
+/// `mcp.servers.list`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct McpServersListParams {
+    /// Check each HTTP server's address and sign-in (at most every 10 s). Without it, only what is known.
+    #[serde(default)]
+    pub probe: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<crate::ProjectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<crate::ThreadId>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct McpServersListResult {
+    /// The switch.
+    pub enabled: bool,
+    pub servers: Vec<McpServerEntry>,
+    /// This machine's name, for "Sign in on <machine>".
+    #[serde(default)]
+    pub machine_name: String,
+}
+
+/// `mcp.servers.save`: add a server, or replace one (`previous_name` renames it).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct McpServerSaveParams {
+    pub name: String,
+    pub server: McpServer,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_name: Option<String>,
+}
+
+/// `mcp.servers.remove`, `mcp.signout`, `mcp.check`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct McpServerNameParams {
+    pub name: String,
+}
+
+/// `mcp.signin`: start a sign-in, or finish one with the address the browser ended on.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct McpSignInParams {
+    pub name: String,
+    /// The address the browser went to after approving, pasted back (RFC 8252 loopback redirect).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callback: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct McpSignInResult {
+    /// The page to approve on; absent once signed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorization_url: Option<String>,
+    /// For `mcp.signin.handoff` from a computer whose browser is not on this machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_id: Option<String>,
+    /// This daemon waits for the browser on its own loopback port too, so a browser on this machine
+    /// finishes the sign-in without pasting anything.
+    #[serde(default)]
+    pub listening: bool,
+    pub signed_in: bool,
+}
+
+/// `mcp.signin.handoff`, sent to the daemon on the computer with the browser: catch the redirect of
+/// `login_id` (from `mcp.signin` on `machine_id`) and hand it to that machine.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct McpSignInHandoffParams {
+    pub machine_id: crate::MachineId,
+    pub login_id: String,
+}
+
+/// `peer.mcp.signin.peek` and `peer.mcp.signin.callback` name a sign-in by its id.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PeerMcpSignInPeekParams {
+    pub login_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PeerMcpSignInCallbackParams {
+    pub login_id: String,
+    pub path_and_query: String,
+}
+
+/// Where a found server came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct McpFoundSource {
+    /// The agent's name as people know it ("Claude", "Codex", "Kiro").
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<ProviderKind>,
+    /// The file, with the home folder as `~`.
+    pub file: String,
+    /// The one project folder it applies to, when the file scopes it to one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub disabled: bool,
+}
+
+/// A server one of the harness configs names (`mcp.found`). Read only: Kybern never writes those files.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct McpFoundServer {
+    pub name: String,
+    /// What Add would save. Values written straight into the agent's config are left empty, marked secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<McpTransport>,
+    /// Why it can't be added (`sse`: servers that only speak the old SSE transport).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsupported: Option<String>,
+    /// Env values and headers the form asks for again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values_to_enter: Vec<String>,
+    /// Settings of the agent's entry Kybern doesn't carry over.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped: Vec<String>,
+    pub sources: Vec<McpFoundSource>,
+    /// The gateway's list already has a server of this name.
+    #[serde(default)]
+    pub added: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct McpFoundResult {
+    pub servers: Vec<McpFoundServer>,
+}
+
+/// A thread's Sign in card: a server the thread's sessions need Kybern to sign in to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct McpSignInRequest {
+    pub id: uuid::Uuid,
+    pub server: String,
+    /// The machine whose list holds the server, when it is in a machine network.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_id: Option<crate::MachineId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_name: Option<String>,
+}
+
+/// How a Sign in card ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum McpSignInResolution {
+    SignedIn,
+    Dismissed,
+}
+
+/// `mcp.signin.dismiss`: close a thread's Sign in card without signing in.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct McpSignInDismissParams {
+    pub thread_id: crate::ThreadId,
+    pub request_id: uuid::Uuid,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_follow_t3s_rule_and_keep_kybern_reserved() {
+        for good in ["github", "linear-2", "a_b", "x"] {
+            assert!(valid_mcp_server_name(good), "{good}");
+        }
+        for bad in ["", "GitHub", "2fa", "-x", "kybern", "kybern-github", "a.b", "a b", &"a".repeat(49)] {
+            assert!(!valid_mcp_server_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_plain_server_saves_compactly() {
+        let server = McpServer {
+            transport: McpTransport::Http { url: "https://example.test/mcp".into(), headers: vec![] },
+            enabled: true,
+            share_with_machines: true,
+            process: McpProcessMode::Shared,
+            oauth: None,
+            default_account: None,
+            accounts: vec![],
+        };
+        let json = serde_json::to_value(&server).unwrap();
+        assert_eq!(json, serde_json::json!({"transport": {"type": "http", "url": "https://example.test/mcp"}}));
+        assert_eq!(serde_json::from_value::<McpServer>(json).unwrap(), server);
+    }
+}

@@ -326,6 +326,17 @@ fn main() {
     method::<ArtifactPreview>(&mut methods);
     method::<IntegrationChange>(&mut methods);
     method::<IntegrationLogin>(&mut methods);
+    method::<McpServersList>(&mut methods);
+    method::<McpServersSave>(&mut methods);
+    method::<McpServersRemove>(&mut methods);
+    method::<McpFound>(&mut methods);
+    method::<McpSignIn>(&mut methods);
+    method::<McpSignInHandoff>(&mut methods);
+    method::<McpSignInDismiss>(&mut methods);
+    method::<McpSignOut>(&mut methods);
+    method::<McpCheck>(&mut methods);
+    method::<PeerMcpSignInPeek>(&mut methods);
+    method::<PeerMcpSignInCallback>(&mut methods);
     method::<ApprovalsRespond>(&mut methods);
     method::<ApprovalsList>(&mut methods);
     method::<EventsSubscribe>(&mut methods);

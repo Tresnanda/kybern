@@ -2709,6 +2709,15 @@ pub enum TranscriptEntry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resolution: Option<BrowserOpenResolution>,
     },
+    /// A server the MCP gateway needs a sign-in for (`McpSignInRequested`), with how the card ended.
+    McpSignIn {
+        turn_id: TurnId,
+        seq: EventSeq,
+        at: DateTime<Utc>,
+        request: crate::mcp::McpSignInRequest,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resolution: Option<crate::mcp::McpSignInResolution>,
+    },
     Visual {
         turn_id: TurnId,
         seq: EventSeq,
@@ -3029,6 +3038,10 @@ pub struct Settings {
     /// What happens when a thread settles, by project id. A project that is absent keeps everything off.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub thread_cleanup: BTreeMap<String, ThreadCleanupSettings>,
+    /// The MCP gateway (Settings → Tools): this machine's MCP servers for every harness, and the
+    /// per-project and per-thread choices. Per machine.
+    #[serde(default, skip_serializing_if = "crate::mcp::McpGatewaySettings::is_empty")]
+    pub mcp_gateway: crate::mcp::McpGatewaySettings,
 }
 
 /// When an idle thread counts as settled. An archived thread is always settled; a thread whose turn just ended is
@@ -3559,6 +3572,7 @@ impl Default for Settings {
             older_after: OlderAfter::default(),
             accounts_shared: AccountsShared::default(),
             thread_cleanup: BTreeMap::new(),
+            mcp_gateway: Default::default(),
         }
     }
 }

@@ -4715,6 +4715,43 @@ pub struct IntegrationLoginParams {
 }
 method!(IntegrationLogin, "integrations.login", Some(Scope::TerminalOperate), IntegrationLoginParams, TerminalInfo);
 
+// ---- MCP gateway (Settings → Tools) ----
+method!(
+    McpServersList,
+    "mcp.servers.list",
+    Some(Scope::OrchestrationRead),
+    crate::mcp::McpServersListParams,
+    crate::mcp::McpServersListResult
+);
+method!(
+    McpServersSave,
+    "mcp.servers.save",
+    Some(Scope::OrchestrationOperate),
+    crate::mcp::McpServerSaveParams,
+    crate::mcp::McpServersListResult
+);
+method!(
+    McpServersRemove,
+    "mcp.servers.remove",
+    Some(Scope::OrchestrationOperate),
+    crate::mcp::McpServerNameParams,
+    crate::mcp::McpServersListResult
+);
+method!(McpFound, "mcp.found", Some(Scope::OrchestrationRead), Empty, crate::mcp::McpFoundResult);
+method!(McpSignIn, "mcp.signin", Some(Scope::OrchestrationOperate), crate::mcp::McpSignInParams, crate::mcp::McpSignInResult);
+method!(McpSignInHandoff, "mcp.signin.handoff", Some(Scope::AccessWrite), crate::mcp::McpSignInHandoffParams, AccountLoginHandoffResult);
+method!(McpSignInDismiss, "mcp.signin.dismiss", Some(Scope::OrchestrationOperate), crate::mcp::McpSignInDismissParams, Empty);
+method!(McpSignOut, "mcp.signout", Some(Scope::OrchestrationOperate), crate::mcp::McpServerNameParams, crate::mcp::McpServersListResult);
+method!(McpCheck, "mcp.check", Some(Scope::OrchestrationRead), crate::mcp::McpServerNameParams, crate::mcp::McpServerEntry);
+method!(PeerMcpSignInPeek, "peer.mcp.signin.peek", Some(Scope::MachineLogins), crate::mcp::PeerMcpSignInPeekParams, PeerLoginPeek);
+method!(
+    PeerMcpSignInCallback,
+    "peer.mcp.signin.callback",
+    Some(Scope::MachineLogins),
+    crate::mcp::PeerMcpSignInCallbackParams,
+    PeerLoginCallbackResult
+);
+
 // ---- inline HTML visual replies ----
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct HtmlPublishParams {
@@ -6475,6 +6512,17 @@ registry!(
     ThreadFileOutside,
     ThreadVideo,
     SkillsList,
+    McpServersList,
+    McpServersSave,
+    McpServersRemove,
+    McpFound,
+    McpSignIn,
+    McpSignInHandoff,
+    McpSignInDismiss,
+    McpSignOut,
+    McpCheck,
+    PeerMcpSignInPeek,
+    PeerMcpSignInCallback,
     IntegrationsList,
     HtmlPublish,
     HtmlPreview,

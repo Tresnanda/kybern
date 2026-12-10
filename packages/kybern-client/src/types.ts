@@ -94,7 +94,17 @@ export type ProblemKind =
   | "invalid_input"
   | "not_found"
   | "update_needed"
-  | "internal";
+  | "internal"
+  /** An MCP gateway server needs Kybern to sign in to it (subject: the server). */
+  | "mcp_sign_in_required"
+  /** An MCP gateway server failed to start or answer (subject: the server). */
+  | "mcp_server_failed"
+  /** An MCP gateway server names an environment variable that isn't set (subject: the server). */
+  | "mcp_missing_variable"
+  /** An MCP gateway server answered with a redirect, which Kybern never follows (subject: the server). */
+  | "mcp_upstream_redirect"
+  /** The machine that runs an MCP gateway server is offline (subject: the machine). */
+  | "machine_offline";
 /** `id`: what the client does (`install_tool`, `sign_in`, `retry`, ...); `params`: what it needs, e.g. `{ tool: "gh" }`. */
 export interface ProblemAction {
   id: string;
@@ -1200,6 +1210,7 @@ export interface BrowserOpenRequest { id: Uuid; url: string; host: string; machi
 export type BrowserOpenOutcome = "opened" | "dismissed";
 export interface BrowserOpenResolution { outcome: BrowserOpenOutcome; opened_on?: string | null; at: DateTime }
 export type TranscriptEntry =
+  | { role: "mcp_sign_in"; turn_id: TurnId; seq: EventSeq; at: DateTime; request: McpSignInRequest; resolution?: McpSignInResolution | null }
   | { role: "visual"; turn_id: TurnId; seq: EventSeq; at: DateTime; visual: HtmlVisual; answer?: VisualAnswerRecord | null }
   | { role: "browser_open"; turn_id: TurnId; seq: EventSeq; at: DateTime; request: BrowserOpenRequest; resolution?: BrowserOpenResolution | null }
   | { role: "image"; id: string; turn_id: TurnId; seq: number; at: string; origin: EventOrigin; source: string; media?: MediaRef | null }
@@ -1480,6 +1491,8 @@ export type EventPayload =
   | { kind: "html_published"; visual: HtmlVisual }
   | { kind: "browser_open_requested"; request: BrowserOpenRequest }
   | { kind: "browser_open_resolved"; request_id: Uuid; resolution: BrowserOpenResolution }
+  | { kind: "mcp_sign_in_requested"; request: McpSignInRequest }
+  | { kind: "mcp_sign_in_resolved"; request_id: Uuid; resolution: McpSignInResolution }
   | { kind: "visual_answered"; visual_id: Uuid; status: VisualAnswerStatus; answer?: JsonValue | null; label?: string | null; message_id?: MessageId | null; message?: UserMessage | null }
   | { kind: "async_questions_requested"; request: AsyncQuestionRequest }
   | { kind: "async_questions_answered"; request_id: string; answers: string[]; message_id: MessageId; message: UserMessage }
@@ -3203,7 +3216,83 @@ export interface Settings {
   older_after?: OlderAfter;
   /** What happens when a thread settles, by project id. Absent: everything off. */
   thread_cleanup?: Record<string, ThreadCleanupSettings>;
+  /** The MCP gateway (Settings → Tools). Absent: off, no servers. The daemon owns `servers` (`mcp.servers.save`);
+   *  the switch and the per-project and per-thread choices are saved with the rest of the settings. */
+  mcp_gateway?: McpGatewaySettings;
 }
+
+// ---- MCP gateway (Settings → Tools) ----
+
+/** This machine's MCP gateway: one server list for every harness, sign-ins held by Kybern. Per machine. */
+export interface McpGatewaySettings {
+  enabled?: boolean;
+  servers?: Record<string, McpServer>;
+  /** By project id, then server name. */
+  projects?: Record<string, Record<string, McpSelection>>;
+  /** By thread id, then server name; wins over the project's. */
+  threads?: Record<string, Record<string, McpSelection>>;
+  coordinator_folded?: boolean;
+}
+/** A lowercase letter, then lowercase letters, digits, `-` and `_`, up to 48 characters, never starting with `kybern`. */
+export const MCP_SERVER_NAME = /^(?!kybern)[a-z][a-z0-9_-]{0,47}$/;
+export const MCP_MAX_SERVERS = 30;
+export interface McpServer {
+  transport: McpTransport;
+  /** Absent: on. */
+  enabled?: boolean;
+  /** "Available to my other machines". Absent: on. */
+  share_with_machines?: boolean;
+  /** Stdio only. Absent: shared. */
+  process?: McpProcessMode;
+  oauth?: McpOAuthConfig | null;
+  default_account?: string | null;
+  accounts?: McpAccount[];
+}
+export type McpTransport =
+  | { type: "stdio"; command: string; args?: string[]; cwd?: string | null; env?: McpVariable[] }
+  | { type: "http"; url: string; headers?: McpVariable[] };
+/** A secret value is kept in the daemon's secret store: it comes back with `value: ""` and `value_redacted`,
+ *  and sending it back that way keeps it. */
+export interface McpVariable { name: string; value: string; secret?: boolean; value_redacted?: boolean }
+export interface McpSecretValue { value: string; value_redacted?: boolean }
+export type McpOAuthConfig =
+  | { mode: "automatic" }
+  | { mode: "manual"; client_id: string; client_secret?: McpSecretValue | null; issuer?: string | null; token_endpoint?: string | null };
+export type McpProcessMode = "shared" | "per_session";
+export interface McpAccount { id: string; label: string; identity?: string | null }
+export interface McpSelection { enabled?: boolean | null; account?: string | null; host?: string | null; use_both?: boolean }
+export type McpServerStatus = "connected" | "needs_sign_in" | "failed" | "not_running" | "off" | "unknown";
+/** A project's or thread's view of one server. `inherited`: what the level above says. */
+export interface McpServerScope { enabled: boolean; inherited: boolean; selection?: McpSelection | null }
+export interface McpServerEntry {
+  name: string;
+  /** Secret values redacted. */
+  server: McpServer;
+  status: McpServerStatus;
+  signed_in?: boolean;
+  problem?: Problem | null;
+  scope?: McpServerScope | null;
+}
+export interface McpServersListParams { probe?: boolean; project_id?: ProjectId | null; thread_id?: ThreadId | null }
+export interface McpServersListResult { enabled: boolean; servers: McpServerEntry[]; machine_name: string }
+export interface McpServerSaveParams { name: string; server: McpServer; previous_name?: string | null }
+export interface McpSignInParams { name: string; callback?: string | null }
+/** `listening`: the daemon also waits on its own loopback port, so a browser on its machine needs no paste. */
+export interface McpSignInResult { authorization_url?: string | null; login_id?: string | null; listening: boolean; signed_in: boolean }
+export interface McpFoundSource { agent: string; provider?: ProviderKind | null; file: string; project?: string | null; disabled?: boolean }
+/** A server a harness config names. Values written straight into that config come back empty and secret. */
+export interface McpFoundServer {
+  name: string;
+  transport?: McpTransport | null;
+  /** `sse`: only the old SSE transport. */
+  unsupported?: string | null;
+  values_to_enter?: string[];
+  dropped?: string[];
+  sources: McpFoundSource[];
+  added: boolean;
+}
+export interface McpSignInRequest { id: Uuid; server: string; machine_id?: MachineId | null; machine_name?: string | null }
+export type McpSignInResolution = "signed_in" | "dismissed";
 
 /** How long a top-level thread goes without a turn before it moves to its project's Older group. */
 export type OlderAfter = "never" | "three_days" | "seven_days" | "thirty_days";
@@ -5618,6 +5707,16 @@ export interface Methods {
   "threads.artifacts.list": [{ thread_id: ThreadId; before_seq?: number | null; limit?: number }, { artifacts: ArtifactTool[]; next_before_seq: number | null }];
   "threads.artifacts.preview": [{ thread_id: ThreadId; path: string }, { ticket: string }];
   "threads.artifacts.read": [{ thread_id: ThreadId; path: string }, FilesReadResult];
+  "mcp.servers.list": [McpServersListParams, McpServersListResult];
+  "mcp.servers.save": [McpServerSaveParams, McpServersListResult];
+  "mcp.servers.remove": [{ name: string }, McpServersListResult];
+  "mcp.found": [Empty, { servers: McpFoundServer[] }];
+  "mcp.signin": [McpSignInParams, McpSignInResult];
+  /** On the computer with the browser: catch the redirect of a sign-in from `mcp.signin` on `machine_id`. */
+  "mcp.signin.handoff": [{ machine_id: MachineId; login_id: string }, LoginHandoffResult];
+  "mcp.signin.dismiss": [{ thread_id: ThreadId; request_id: Uuid }, Empty];
+  "mcp.signout": [{ name: string }, McpServersListResult];
+  "mcp.check": [{ name: string }, McpServerEntry];
   "integrations.list": [{ project_id: ProjectId; provider: ProviderKind }, IntegrationsCatalog];
   "integrations.change": [{ project_id: ProjectId; provider: ProviderKind; id: string; kind: IntegrationKind; scope?: string | null; action: IntegrationAction }, IntegrationChangeResult];
   "integrations.login": [{ thread_id: ThreadId; name: string }, TerminalInfo];

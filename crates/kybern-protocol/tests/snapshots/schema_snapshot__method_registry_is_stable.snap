@@ -208,6 +208,17 @@ expression: names
 - threads.files.outside
 - threads.videos.get
 - skills.list
+- mcp.servers.list
+- mcp.servers.save
+- mcp.servers.remove
+- mcp.found
+- mcp.signin
+- mcp.signin.handoff
+- mcp.signin.dismiss
+- mcp.signout
+- mcp.check
+- peer.mcp.signin.peek
+- peer.mcp.signin.callback
 - integrations.list
 - threads.visuals.publish
 - threads.visuals.preview

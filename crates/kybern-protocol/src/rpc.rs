@@ -154,6 +154,16 @@ pub enum ProblemKind {
     NotFound,
     UpdateNeeded,
     Internal,
+    /// An MCP gateway server needs Kybern to sign in to it (subject: the server).
+    McpSignInRequired,
+    /// An MCP gateway server failed to start or answer (subject: the server).
+    McpServerFailed,
+    /// An MCP gateway server names an environment variable that isn't set (subject: the server).
+    McpMissingVariable,
+    /// An MCP gateway server answered with a redirect, which Kybern never follows (subject: the server).
+    McpUpstreamRedirect,
+    /// The machine that runs an MCP gateway server is offline (subject: the machine).
+    MachineOffline,
 }
 
 /// A button a client can offer. `id` is what the client does (`install_tool`, `sign_in`,
@@ -211,7 +221,18 @@ impl Problem {
 impl ProblemKind {
     /// Whether the same call can work later without the user changing what they asked for.
     pub fn retryable(self) -> bool {
-        matches!(self, Self::ToolMissing | Self::SignedOut | Self::Permission | Self::Offline | Self::Conflict | Self::Internal)
+        matches!(
+            self,
+            Self::ToolMissing
+                | Self::SignedOut
+                | Self::Permission
+                | Self::Offline
+                | Self::Conflict
+                | Self::Internal
+                | Self::McpSignInRequired
+                | Self::McpServerFailed
+                | Self::MachineOffline
+        )
     }
 
     /// The kind an error with only a JSON-RPC `code` most likely is. Codes that several

@@ -93,6 +93,7 @@ export const SLOW_PREFIXES: readonly string[] = [
   "skills.network",
   "skills.copy",
   "integrations.",
+  "mcp.",
   "harness_updates.",
   "daemon_update.",
   "sessions.",
