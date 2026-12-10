@@ -51,9 +51,11 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 use crate::binary::resolve;
-use crate::{AgentSession, DriverError, DriverEvent, NativeToolBridge, Result, SessionConfig, SpawnedSession};
+use crate::{AgentSession, DriverError, DriverEvent, McpGatewaySession, NativeToolBridge, Result, SessionConfig, SpawnedSession};
 
-pub(crate) use content::{blocks_with_guide, command_update, mcp_servers, merge_text_blocks, option_list, prompt_blocks, tool_name};
+pub(crate) use content::{
+    blocks_with_guide, command_update, gateway_mcp_servers, mcp_servers, merge_text_blocks, option_list, prompt_blocks, tool_name,
+};
 pub(crate) use permission::{Ask, auto_response, cancelled, permission_response, selected};
 pub(crate) use startup::{Startup, fail_startup, rejects_arguments, remember_stderr, stderr_text};
 pub(crate) use turn::{Completion, LOAD_REPLAY_IDLE, LOAD_TIMEOUT, SessionCommand};
@@ -200,6 +202,11 @@ pub(crate) trait AcpFlavor: Send + Sync + Sized + 'static {
     /// Kybern's MCP servers for `session/new` and `session/load`.
     fn mcp_servers(&self, bridge: Option<&NativeToolBridge>) -> Result<Vec<McpServer>> {
         mcp_servers(self.name(), bridge)
+    }
+    /// The MCP gateway's servers for `session/new` and `session/load`, once `initialize` said whether the
+    /// agent takes HTTP servers. `own` is Kybern's own server, which a gateway server never shadows.
+    fn gateway_mcp_servers(&self, gateway: Option<&McpGatewaySession>, init: &InitializeResponse, own: Option<&str>) -> Vec<McpServer> {
+        gateway_mcp_servers(gateway, init.agent_capabilities.mcp_capabilities.http, own)
     }
     /// `_meta` that puts Kybern's guide in the agent's system prompt, when this agent takes one. The guide
     /// then never rides on a prompt.
@@ -1135,6 +1142,9 @@ impl<F: AcpFlavor> Connection<F> {
                     let _ = cx.send_request(AuthenticateRequest::new(method)).block_task().await;
                 }
 
+                let own_server = config.native_tool_bridge.as_ref().map(|bridge| bridge.server_name.as_str());
+                let mcp_servers: Vec<McpServer> =
+                    mcp_servers.iter().cloned().chain(flavor.gateway_mcp_servers(config.mcp_gateway.as_ref(), &init, own_server)).collect();
                 let mut session_meta = flavor.session_meta(&init, &config);
                 // A new conversation's guide goes in the system prompt when this agent takes one there; a
                 // resumed one that lacks it gets it on its next prompt, which reaches it for certain.

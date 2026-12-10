@@ -31,6 +31,7 @@ impl UiHarness {
             _compaction_overlay: None,
             pending_app_tools: Mutex::new(HashMap::new()),
             app_tool_names: extension::APP_TOOL_NAMES.iter().map(|name| (*name).to_string()).collect(),
+            gateway_tool_names: HashSet::new(),
             compaction_ended: tokio::sync::Notify::new(),
             prompt_hold: tokio::sync::watch::channel(HoldState::default()).0,
             hold_owners: std::sync::atomic::AtomicU64::new(0),

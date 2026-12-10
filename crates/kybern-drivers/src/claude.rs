@@ -8,7 +8,7 @@
 //! `control_request{subtype:"can_use_tool"}` and are answered on stdin.
 
 use kybern_protocol::process::NoWindow;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -219,7 +219,17 @@ impl AgentDriver for ClaudeDriver {
 
     async fn spawn(&self, config: SessionConfig) -> Result<SpawnedSession> {
         let bin = resolve(ProviderKind::ClaudeCode, config.binary.as_ref())?;
-        let native_mcp_config = config.native_tool_bridge.as_ref().map(write_claude_mcp_config).transpose()?;
+        // The user's own servers, read as Claude would: needed only when the gateway replaces one of them.
+        let user_servers = match &config.mcp_gateway {
+            Some(gateway) if !gateway.replaced.is_empty() => crate::coordinator_mcp::servers(
+                ProviderKind::ClaudeCode,
+                &ProbeContext { binary: None, cwd: Some(config.cwd.clone()), env: config.env.clone().into_iter().collect() },
+            ),
+            _ => Default::default(),
+        };
+        let gateway_strict = config.mcp_gateway.as_ref().is_some_and(|gateway| user_servers.keys().any(|name| gateway.replaces(name)));
+        let native_mcp_config =
+            write_claude_mcp_config(config.native_tool_bridge.as_ref(), config.mcp_gateway.as_ref(), &user_servers, gateway_strict)?;
         let session_id = match (&config.resume_session_id, config.fork) {
             (Some(id), false) => id.clone(),
             _ => Uuid::new_v4().to_string(),
@@ -247,6 +257,13 @@ impl AgentDriver for ClaudeDriver {
         cmd.args(["--permission-mode", mode_arg(config.permission_mode)]);
         if let Some(native_mcp_config) = &native_mcp_config {
             cmd.args(["--mcp-config", native_mcp_config.path.to_string_lossy().as_ref()]);
+        }
+        // D12: the gateway's copy replaces the user's server of the same name. Claude loads both copies
+        // otherwise, so only the file counts, and it carries the user's other servers. Without a clash the
+        // user's servers, plugins and connectors load as usual.
+        let enforced = config.native_tool_bridge.as_ref().is_some_and(|bridge| bridge.restrictions.require_enforcement);
+        if gateway_strict && !enforced {
+            cmd.arg("--strict-mcp-config");
         }
         if let Some(bridge) = config.native_tool_bridge.as_ref() {
             if let Some(instructions) = bridge.provider_instructions() {
@@ -283,6 +300,10 @@ impl AgentDriver for ClaudeDriver {
                 cmd.args(["--tools", builtins, "--strict-mcp-config"]);
                 for server in bridge.restrictions.allowed_mcp_servers.keys() {
                     cmd.args(["--allowedTools", &format!("mcp__{server}__*")]);
+                }
+                // A Coordinator's gateway servers are the ones its own thread switch turned on.
+                for route in config.mcp_gateway.iter().flat_map(|gateway| &gateway.routes) {
+                    cmd.args(["--allowedTools", &format!("mcp__{}__*", route.name)]);
                 }
             }
         }
@@ -624,34 +645,57 @@ impl Drop for NativeMcpConfig {
 /// How long Kybern's MCP server may stay silent during one call (6 h, as `MCP_TOOL_TIMEOUT`).
 const KYBERN_MCP_SILENT_MS: u64 = 6 * 60 * 60 * 1000;
 
-fn write_claude_mcp_config(bridge: &NativeToolBridge) -> Result<NativeMcpConfig> {
-    bridge.validate()?;
-    let endpoint = bridge
-        .endpoint
-        .as_deref()
-        .ok_or_else(|| DriverError::Unsupported("Claude Code Kybern tools require a daemon MCP endpoint".into()))?;
-    let authorization = bridge
-        .authorization
-        .as_deref()
-        .ok_or_else(|| DriverError::Unsupported("Claude Code Kybern tools require a scoped MCP authorization capability".into()))?;
-    let mut config = json!({
-        "mcpServers": {
-            bridge.server_name.clone(): {
-                "type": "http",
-                "url": endpoint,
-                "headers": { "Authorization": format!("Bearer {authorization}") },
-                // Claude Code aborts a call that sends nothing for 5 min, which ends a waiting visual, sign-in, permission
-                // or question while the user is still deciding. The daemon bounds every call itself (at most a few hours).
-                "timeout": KYBERN_MCP_SILENT_MS,
+/// The `--mcp-config` file of a session: Kybern's own server, the MCP gateway's routes, and (with
+/// `strict`, when a route replaces one of the user's servers) copies of the user's other servers. `None`
+/// when there is nothing to write. Private to the user; removed when the session ends.
+fn write_claude_mcp_config(
+    bridge: Option<&NativeToolBridge>,
+    gateway: Option<&crate::McpGatewaySession>,
+    user_servers: &BTreeMap<String, Value>,
+    strict: bool,
+) -> Result<Option<NativeMcpConfig>> {
+    let mut config = json!({ "mcpServers": {} });
+    if let Some(bridge) = bridge {
+        bridge.validate()?;
+        let endpoint = bridge
+            .endpoint
+            .as_deref()
+            .ok_or_else(|| DriverError::Unsupported("Claude Code Kybern tools require a daemon MCP endpoint".into()))?;
+        let authorization = bridge
+            .authorization
+            .as_deref()
+            .ok_or_else(|| DriverError::Unsupported("Claude Code Kybern tools require a scoped MCP authorization capability".into()))?;
+        config["mcpServers"][bridge.server_name.clone()] = json!({
+            "type": "http",
+            "url": endpoint,
+            "headers": { "Authorization": format!("Bearer {authorization}") },
+            // Claude Code aborts a call that sends nothing for 5 min, which ends a waiting visual, sign-in, permission
+            // or question while the user is still deciding. The daemon bounds every call itself (at most a few hours).
+            "timeout": KYBERN_MCP_SILENT_MS,
+        });
+        if bridge.restrictions.require_enforcement {
+            for (name, server) in &bridge.restrictions.allowed_mcp_servers {
+                if name != &bridge.server_name {
+                    config["mcpServers"][name] = server.clone();
+                }
             }
         }
-    });
-    if bridge.restrictions.require_enforcement {
-        for (name, server) in &bridge.restrictions.allowed_mcp_servers {
-            if name != &bridge.server_name {
-                config["mcpServers"][name] = server.clone();
+    }
+    if let Some(gateway) = gateway {
+        if strict && !bridge.is_some_and(|bridge| bridge.restrictions.require_enforcement) {
+            for (name, server) in user_servers {
+                if !gateway.replaces(name) && name != "kybern" {
+                    config["mcpServers"][name] = server.clone();
+                }
             }
         }
+        for route in &gateway.routes {
+            config["mcpServers"][route.name.clone()] =
+                json!({ "type": "http", "url": route.url, "headers": { "Authorization": format!("Bearer {}", route.authorization) } });
+        }
+    }
+    if config["mcpServers"].as_object().is_none_or(|servers| servers.is_empty()) {
+        return Ok(None);
     }
     let path = std::env::temp_dir().join(format!("kybern-claude-mcp-{}.json", Uuid::new_v4().simple()));
     let mut options = fs::OpenOptions::new();
@@ -667,7 +711,7 @@ fn write_claude_mcp_config(bridge: &NativeToolBridge) -> Result<NativeMcpConfig>
         let _ = fs::remove_file(&path);
         return Err(error.into());
     }
-    Ok(NativeMcpConfig { path })
+    Ok(Some(NativeMcpConfig { path }))
 }
 
 fn claude_tool_name(bridge: &NativeToolBridge, name: &str) -> String {
@@ -2492,6 +2536,10 @@ fn claude_block(part: &ContentPart) -> Option<Value> {
 
 #[async_trait]
 impl AgentSession for SessionHandle {
+    /// The MCP gateway signed in to `server`: Claude connects it again over the control channel.
+    async fn mcp_reconnect(&self, server: &str) -> Result<()> {
+        self.0.send_control("mcp_reconnect", json!({ "serverName": server })).await.map(|_| ())
+    }
     async fn mcp_app_tools(&self, server: &str) -> Result<Vec<Value>> {
         let servers = self.0.mcp_servers().await?;
         let rules = self.0.permission_rules().await.ok();
@@ -3149,6 +3197,35 @@ mod tests {
     }
 
     #[test]
+    fn gateway_routes_replace_the_users_same_name_server_and_carry_the_rest() {
+        let gateway = crate::McpGatewaySession {
+            routes: vec![crate::McpGatewayRoute {
+                name: "github".into(),
+                url: "http://127.0.0.1:9/mcp/up/github".into(),
+                authorization: "tok".into(),
+            }],
+            replaced: vec!["github".into()],
+            flattened_tools: vec![],
+            bridge_command: None,
+        };
+        let user: std::collections::BTreeMap<String, Value> =
+            [("github".to_string(), json!({"command": "gh-mcp"})), ("memory".to_string(), json!({"command": "mem", "env": {"K": "${K}"}}))]
+                .into();
+        let config = write_claude_mcp_config(None, Some(&gateway), &user, true).unwrap().unwrap();
+        let value: Value = serde_json::from_slice(&std::fs::read(&config.path).unwrap()).unwrap();
+        assert_eq!(
+            value["mcpServers"]["github"],
+            json!({"type": "http", "url": "http://127.0.0.1:9/mcp/up/github", "headers": {"Authorization": "Bearer tok"}})
+        );
+        assert_eq!(value["mcpServers"]["memory"], user["memory"]);
+        // Without a clash only the routes are written, and the user's servers load as usual.
+        let config = write_claude_mcp_config(None, Some(&gateway), &user, false).unwrap().unwrap();
+        let value: Value = serde_json::from_slice(&std::fs::read(&config.path).unwrap()).unwrap();
+        assert_eq!(value["mcpServers"].as_object().unwrap().keys().collect::<Vec<_>>(), vec!["github"]);
+        assert!(write_claude_mcp_config(None, None, &user, false).unwrap().is_none());
+    }
+
+    #[test]
     fn writes_scoped_mcp_config_and_removes_it_on_drop() {
         let bridge = NativeToolBridge {
             server_name: "kybern".into(),
@@ -3159,7 +3236,7 @@ mod tests {
             tools: vec![],
             restrictions: Default::default(),
         };
-        let config = write_claude_mcp_config(&bridge).unwrap();
+        let config = write_claude_mcp_config(Some(&bridge), None, &Default::default(), false).unwrap().unwrap();
         let bytes = std::fs::read(&config.path).unwrap();
         let value: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(value["mcpServers"]["kybern"]["url"], "http://127.0.0.1:4199/native-tools/mcp");
@@ -3231,6 +3308,7 @@ mod tests {
                     binary: Some(binary),
                     env: Default::default(),
                     compaction: Default::default(),
+                    mcp_gateway: None,
                 })
                 .await
                 .unwrap();
@@ -3294,6 +3372,7 @@ mod tests {
                 binary: Some(crate::test_process::binary().to_path_buf()),
                 env: Default::default(),
                 compaction: Default::default(),
+                mcp_gateway: None,
             })
             .await
             .unwrap();
@@ -3354,6 +3433,7 @@ mod tests {
                     binary: Some(binary),
                     env: Default::default(),
                     compaction: Default::default(),
+                    mcp_gateway: None,
                 })
                 .await
                 .unwrap();
@@ -3399,6 +3479,7 @@ mod tests {
                     binary: Some(binary.clone()),
                     env: Default::default(),
                     compaction: Default::default(),
+                    mcp_gateway: None,
                 })
                 .await
                 .unwrap();
@@ -3483,6 +3564,7 @@ mod tests {
                 binary: Some(binary),
                 env: env.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect(),
                 compaction: Default::default(),
+                mcp_gateway: None,
             })
             .await
             .unwrap();
@@ -3725,7 +3807,7 @@ mod orchestration_part_tests {
         bridge.restrictions.allowed_mcp_servers.insert("memory".into(), json!({"command":"memory"}));
         for enforced in [false, true] {
             bridge.restrictions.require_enforcement = enforced;
-            let config = write_claude_mcp_config(&bridge).unwrap();
+            let config = write_claude_mcp_config(Some(&bridge), None, &Default::default(), false).unwrap().unwrap();
             let value: Value = serde_json::from_slice(&std::fs::read(&config.path).unwrap()).unwrap();
             assert_eq!(value["mcpServers"].as_object().unwrap().len(), if enforced { 2 } else { 1 });
             assert_eq!(value["mcpServers"].get("memory").is_some(), enforced);
@@ -3891,6 +3973,7 @@ mod compaction_tests {
                     binary: Some(crate::test_process::binary().to_path_buf()),
                     env: account.map(|value| (AUTO_COMPACT_WINDOW_ENV.to_string(), value.to_string())).into_iter().collect(),
                     compaction: CompactionLaunch { auto_compact_tokens: threshold, decline_resume_prompt: false },
+                    mcp_gateway: None,
                 })
                 .await
                 .unwrap();
@@ -4224,6 +4307,7 @@ mod harness_gap_tests {
                     binary: Some(crate::test_process::binary().to_path_buf()),
                     env: account.map(|value| (MCP_NONBLOCKING_ENV.to_string(), value.to_string())).into_iter().collect(),
                     compaction: Default::default(),
+                    mcp_gateway: None,
                 })
                 .await
                 .unwrap();

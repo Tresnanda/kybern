@@ -36,6 +36,7 @@ mod login_handoff;
 mod login_service;
 mod maintenance;
 mod mcp_apps;
+mod mcp_gateway;
 mod native_tools_mcp;
 // Transport (N3) is wired in below; the joining flows and `network.*` handlers (N4) use the rest.
 #[allow(dead_code)]
@@ -283,6 +284,7 @@ async fn serve() -> Result<()> {
     state.port.store(addr.port(), std::sync::atomic::Ordering::Relaxed);
     *state.listen_addr.write().unwrap() = Some(addr);
     state.native_tools.set_endpoint(addr);
+    mcp_gateway::rpc::watch_settings(state.clone());
     if let Some(url) = args.advertise_url {
         *state.advertised_urls.write().unwrap() = vec![kybern_client::address::normalize(&url)?];
     }
@@ -347,6 +349,7 @@ async fn serve() -> Result<()> {
     let app = Router::new()
         .merge(http::routes())
         .merge(native_tools_mcp::routes())
+        .merge(mcp_gateway::relay::routes())
         .merge(network::routes())
         .route("/ws", get(ws::upgrade))
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))

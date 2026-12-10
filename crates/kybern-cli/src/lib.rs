@@ -69,6 +69,49 @@ enum IntegrationsCmd {
     Login { thread: String, name: String },
 }
 
+/// The MCP gateway (Settings → Tools).
+#[derive(Subcommand)]
+enum McpCmd {
+    /// This machine's servers, with their status.
+    List {
+        /// Check each server's address and sign-in.
+        #[arg(long)]
+        probe: bool,
+        #[arg(long)]
+        thread: Option<String>,
+    },
+    /// Turn the gateway on or off.
+    Enable,
+    Disable,
+    /// Add or replace a server from its JSON (`{"transport":{"type":"http","url":…}}`). Values marked
+    /// `"secret": true` go to the secret store.
+    Save {
+        name: String,
+        /// The server as JSON, or `-` to read it from stdin.
+        server: String,
+        #[arg(long)]
+        rename_from: Option<String>,
+    },
+    Remove {
+        name: String,
+    },
+    /// Servers the harnesses' own configs name.
+    Found,
+    /// Start a sign-in (prints the page), or finish one with the address the browser ended on.
+    Signin {
+        name: String,
+        #[arg(long)]
+        callback: Option<String>,
+    },
+    Signout {
+        name: String,
+    },
+    /// Check one server now.
+    Check {
+        name: String,
+    },
+}
+
 #[derive(Subcommand)]
 enum ArtifactsCmd {
     List {
@@ -657,6 +700,11 @@ enum Cmd {
     Ports {
         #[command(subcommand)]
         cmd: utilities::PortsCmd,
+    },
+    /// The MCP gateway: one list of MCP servers for every harness (Settings → Tools).
+    Mcp {
+        #[command(subcommand)]
+        cmd: McpCmd,
     },
     /// Manage provider-owned plugins and connectors.
     Integrations {
@@ -2900,6 +2948,61 @@ pub async fn run() -> Result<()> {
             }
             IntegrationsCmd::Login { thread, name } => {
                 let result = client.call::<IntegrationLogin>(IntegrationLoginParams { thread_id: thread.parse()?, name }).await?;
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            }
+        },
+        Cmd::Mcp { cmd } => match cmd {
+            McpCmd::List { probe, thread } => {
+                let thread_id = thread.map(|thread| thread.parse()).transpose()?;
+                let result =
+                    client.call::<McpServersList>(kybern_protocol::McpServersListParams { probe, project_id: None, thread_id }).await?;
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            }
+            McpCmd::Enable | McpCmd::Disable => {
+                let on = matches!(cmd, McpCmd::Enable);
+                let base = client.call::<SettingsGet>(Empty {}).await?;
+                let mut settings = base.clone();
+                settings.mcp_gateway.enabled = on;
+                client.call::<SettingsUpdate>(SettingsUpdateParams { settings, base: Some(base) }).await?;
+                println!("MCP gateway {}", if on { "on" } else { "off" });
+            }
+            McpCmd::Save { name, server: text, rename_from } => {
+                let text = if text == "-" {
+                    let mut buffer = String::new();
+                    std::io::Read::read_to_string(&mut std::io::stdin(), &mut buffer)?;
+                    buffer
+                } else {
+                    text
+                };
+                let server: kybern_protocol::McpServer = serde_json::from_str(&text)?;
+                let result = client
+                    .call::<McpServersSave>(kybern_protocol::McpServerSaveParams { name, server, previous_name: rename_from })
+                    .await?;
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            }
+            McpCmd::Remove { name } => {
+                let result = client.call::<McpServersRemove>(kybern_protocol::McpServerNameParams { name }).await?;
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            }
+            McpCmd::Found => {
+                let result = client.call::<McpFound>(Empty {}).await?;
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            }
+            McpCmd::Signin { name, callback } => {
+                let result = client.call::<McpSignIn>(kybern_protocol::McpSignInParams { name, callback }).await?;
+                match result.authorization_url {
+                    Some(url) => {
+                        println!("Open this page and approve, then run again with --callback <the address your browser ended on>:\n{url}")
+                    }
+                    None => println!("Signed in."),
+                }
+            }
+            McpCmd::Signout { name } => {
+                let result = client.call::<McpSignOut>(kybern_protocol::McpServerNameParams { name }).await?;
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            }
+            McpCmd::Check { name } => {
+                let result = client.call::<McpCheck>(kybern_protocol::McpServerNameParams { name }).await?;
                 println!("{}", serde_json::to_string_pretty(&result)?);
             }
         },

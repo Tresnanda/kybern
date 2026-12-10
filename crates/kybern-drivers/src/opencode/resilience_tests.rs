@@ -253,6 +253,7 @@ pub(super) fn session_config(binary: PathBuf, dir: &Path) -> SessionConfig {
         binary: Some(binary),
         env: HashMap::new(),
         compaction: crate::CompactionLaunch::default(),
+        mcp_gateway: None,
     }
 }
 

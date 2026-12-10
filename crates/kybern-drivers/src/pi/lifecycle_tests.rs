@@ -41,6 +41,7 @@ impl Harness {
             _compaction_overlay: None,
             pending_app_tools: Mutex::new(HashMap::new()),
             app_tool_names: extension::DEFAULT_APP_TOOL_NAMES.iter().map(|name| (*name).to_string()).collect(),
+            gateway_tool_names: HashSet::new(),
             compaction_ended: tokio::sync::Notify::new(),
             prompt_hold: tokio::sync::watch::channel(HoldState::default()).0,
             hold_owners: std::sync::atomic::AtomicU64::new(0),
@@ -1015,6 +1016,7 @@ async fn rewinding_to_a_turn_of_a_session_the_thread_left_is_refused_before_fork
         binary: None,
         env: HashMap::new(),
         compaction: Default::default(),
+        mcp_gateway: None,
     };
     let session = harness.session.clone();
     let (_ready, ready_rx) = oneshot::channel();
@@ -1042,6 +1044,7 @@ async fn rewinding_to_a_turn_of_this_session_still_forks() {
         binary: None,
         env: HashMap::new(),
         compaction: Default::default(),
+        mcp_gateway: None,
     };
     let session = harness.session.clone();
     let (_ready, ready_rx) = oneshot::channel();

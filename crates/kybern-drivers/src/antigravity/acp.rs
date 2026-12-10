@@ -338,6 +338,17 @@ impl AcpFlavor for AgyAcp {
         Ok(Vec::new())
     }
 
+    /// The MCP gateway's tools reach agy flattened through the same `kybern` entry, so no session server
+    /// lists them a second time.
+    fn gateway_mcp_servers(
+        &self,
+        _gateway: Option<&crate::McpGatewaySession>,
+        _init: &InitializeResponse,
+        _own: Option<&str>,
+    ) -> Vec<McpServer> {
+        Vec::new()
+    }
+
     fn system_prompt_meta(&self, init: &InitializeResponse, guide: &str) -> Option<Meta> {
         appends_system_prompt(init).then(|| {
             let mut meta = Meta::new();

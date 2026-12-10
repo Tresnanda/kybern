@@ -532,6 +532,7 @@ fn config(binary: &Path, cwd: &Path) -> SessionConfig {
         binary: Some(binary.into()),
         env: Default::default(),
         compaction: Default::default(),
+        mcp_gateway: None,
     }
 }
 

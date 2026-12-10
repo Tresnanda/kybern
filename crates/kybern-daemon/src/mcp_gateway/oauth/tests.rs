@@ -1,0 +1,176 @@
+//! The sign-in against a fake issuer on this machine: discovery, dynamic registration, PKCE, the pasted
+//! redirect, refresh and a refused grant.
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use axum::extract::{Form, State};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde_json::json;
+
+use super::*;
+
+#[derive(Default)]
+struct Issuer {
+    base: String,
+    /// The PKCE challenge of the last authorization page, by code.
+    challenge: Mutex<Option<String>>,
+    issued: Mutex<u32>,
+    refuse_refresh: Mutex<bool>,
+    forms: Mutex<Vec<HashMap<String, String>>>,
+}
+
+async fn fake_issuer() -> Arc<Issuer> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let issuer = Arc::new(Issuer { base: base.clone(), ..Default::default() });
+    let app = Router::new()
+        .route(
+            "/.well-known/oauth-protected-resource/mcp",
+            get(|State(issuer): State<Arc<Issuer>>| async move {
+                Json(json!({"resource": format!("{}/mcp", issuer.base), "authorization_servers": [issuer.base], "scopes_supported": ["mcp"]}))
+            }),
+        )
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(|State(issuer): State<Arc<Issuer>>| async move {
+                Json(json!({
+                    "issuer": issuer.base,
+                    "authorization_endpoint": format!("{}/authorize", issuer.base),
+                    "token_endpoint": format!("{}/token", issuer.base),
+                    "registration_endpoint": format!("{}/register", issuer.base),
+                    "scopes_supported": ["mcp", "offline_access"],
+                    "token_endpoint_auth_methods_supported": ["none", "client_secret_post"],
+                }))
+            }),
+        )
+        .route("/register", post(|| async { Json(json!({"client_id": "dyn-client"})) }))
+        .route(
+            "/token",
+            post(|State(issuer): State<Arc<Issuer>>, Form(form): Form<HashMap<String, String>>| async move {
+                issuer.forms.lock().unwrap().push(form.clone());
+                if form.get("grant_type").map(String::as_str) == Some("refresh_token") && *issuer.refuse_refresh.lock().unwrap() {
+                    return (axum::http::StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_grant", "error_description": "echo secret"})));
+                }
+                if form.get("grant_type").map(String::as_str) == Some("authorization_code") {
+                    let verifier = form.get("code_verifier").cloned().unwrap_or_default();
+                    let expected = issuer.challenge.lock().unwrap().clone().unwrap_or_default();
+                    if URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())) != expected {
+                        return (axum::http::StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_grant"})));
+                    }
+                }
+                let mut issued = issuer.issued.lock().unwrap();
+                *issued += 1;
+                (
+                    axum::http::StatusCode::OK,
+                    Json(json!({"access_token": format!("access-{issued}"), "refresh_token": format!("refresh-{issued}"), "expires_in": 3600})),
+                )
+            }),
+        )
+        .with_state(issuer.clone());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    issuer
+}
+
+fn server(issuer: &Issuer) -> OAuthServer {
+    OAuthServer { name: "tracker".into(), url: format!("{}/mcp", issuer.base), oauth: None }
+}
+
+/// Approve on the page as a browser would: the issuer remembers the challenge and redirects with a code.
+fn approve(issuer: &Issuer, page: &str) -> String {
+    let page = Url::parse(page).unwrap();
+    let query: HashMap<String, String> = page.query_pairs().into_owned().collect();
+    assert_eq!(query["code_challenge_method"], "S256");
+    *issuer.challenge.lock().unwrap() = Some(query["code_challenge"].clone());
+    format!("{}?code=abc&state={}", query["redirect_uri"], query["state"])
+}
+
+#[tokio::test]
+async fn signs_in_with_pkce_and_offline_access_then_refreshes() {
+    let issuer = fake_issuer().await;
+    let tokens = Arc::new(MemoryTokens::default());
+    let client = OAuthClient::new(tokens.clone());
+    let server = server(&issuer);
+    assert_eq!(client.status(&server).await, OAuthStatus::SignedOut);
+    let started = client.start(&server, "http://127.0.0.1:45678/callback").await.unwrap();
+    let page = Url::parse(&started.authorization_url).unwrap();
+    let query: HashMap<String, String> = page.query_pairs().into_owned().collect();
+    assert_eq!(query["client_id"], "dyn-client");
+    assert_eq!(query["scope"], "mcp offline_access");
+    assert_eq!(query["resource"], server.url);
+
+    // A redirect from another sign-in is refused; this one's is taken.
+    let wrong = "http://127.0.0.1:45678/callback?code=abc&state=other";
+    assert!(client.complete(&server, wrong).await.unwrap_err().detail.contains("isn't from this sign-in"));
+    let callback = approve(&issuer, &started.authorization_url);
+    client.complete(&server, &callback).await.unwrap();
+    assert!(client.holds_token(&server));
+    assert_eq!(client.access_token(&server, None).await.as_deref(), Some("access-1"));
+    assert_eq!(client.status(&server).await, OAuthStatus::SignedIn);
+
+    // The upstream refused it: refreshed once, with the refresh token.
+    assert_eq!(client.access_token(&server, Some("access-1")).await.as_deref(), Some("access-2"));
+    let forms = issuer.forms.lock().unwrap().clone();
+    assert_eq!(forms.last().unwrap()["refresh_token"], "refresh-1");
+    assert_eq!(forms.last().unwrap()["resource"], server.url);
+
+    // A refused grant is forgotten.
+    *issuer.refuse_refresh.lock().unwrap() = true;
+    assert_eq!(client.access_token(&server, Some("access-2")).await, None);
+    assert!(!client.holds_token(&server));
+    assert!(tokens.0.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_changed_address_or_a_sign_out_needs_a_new_sign_in() {
+    let issuer = fake_issuer().await;
+    let client = OAuthClient::new(Arc::new(MemoryTokens::default()));
+    let server = server(&issuer);
+    let started = client.start(&server, "http://127.0.0.1:45679/callback").await.unwrap();
+    client.complete(&server, &approve(&issuer, &started.authorization_url)).await.unwrap();
+    let moved = OAuthServer { url: format!("{}/mcp?v=2", issuer.base), ..server.clone() };
+    assert!(!client.holds_token(&moved));
+    client.sign_out(&server).await.unwrap();
+    assert!(!client.holds_token(&server));
+    // A sign-in that started before the sign-out can't finish after it.
+    let started = client.start(&server, "http://127.0.0.1:45679/callback").await.unwrap();
+    client.sign_out(&server).await.unwrap();
+    assert!(client.complete(&server, &approve(&issuer, &started.authorization_url)).await.is_err());
+}
+
+#[tokio::test]
+async fn a_client_secret_never_goes_to_an_issuer_the_settings_dont_trust() {
+    let issuer = fake_issuer().await;
+    let client = OAuthClient::new(Arc::new(MemoryTokens::default()));
+    let manual = |pinned: &str| {
+        Some(McpOAuthConfig::Manual {
+            client_id: "mine".into(),
+            client_secret: Some(kybern_protocol::McpSecretValue { value: "s3cret".into(), value_redacted: false }),
+            issuer: Some(pinned.to_string()),
+            token_endpoint: None,
+        })
+    };
+    // The settings pin another issuer than the one discovery names: refused before anything is sent.
+    let untrusted = OAuthServer { oauth: manual("https://issuer.example"), ..server(&issuer) };
+    let error = client.start(&untrusted, "http://127.0.0.1:45680/callback").await.unwrap_err();
+    assert!(error.untrusted);
+    assert!(issuer.forms.lock().unwrap().is_empty(), "nothing was sent to the token endpoint");
+    // Pinning the issuer it really has trusts it, and the configured client is used instead of registering one.
+    let pinned = OAuthServer { oauth: manual(&issuer.base), ..server(&issuer) };
+    let started = client.start(&pinned, "http://127.0.0.1:45680/callback").await.unwrap();
+    assert!(started.authorization_url.contains("client_id=mine"));
+    client.complete(&pinned, &approve(&issuer, &started.authorization_url)).await.unwrap();
+    assert_eq!(issuer.forms.lock().unwrap().last().unwrap()["client_secret"], "s3cret");
+    // A grant belongs to its client: dropping the configured client retires it.
+    assert!(client.holds_token(&pinned));
+    assert!(!client.holds_token(&server(&issuer)));
+}
+
+#[test]
+fn credentials_go_only_over_https_or_to_this_machine() {
+    assert!(parse_credential_destination("https://api.example/mcp").is_some());
+    assert!(parse_credential_destination("http://127.0.0.1:9/mcp").is_some());
+    assert!(parse_credential_destination("http://localhost:9/mcp").is_some());
+    assert!(parse_credential_destination("http://example.com/mcp").is_none());
+    assert!(parse_credential_destination("https://user:pw@example.com/mcp").is_none());
+}

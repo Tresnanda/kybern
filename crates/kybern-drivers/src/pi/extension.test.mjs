@@ -24,6 +24,8 @@ function fakePi(initialMode = "supervised", configuredTools, policy = {}) {
   else delete process.env.KYBERN_PI_DENIED_TOOLS;
   if (policy.allowedMcpServers) process.env.KYBERN_PI_ALLOWED_MCP_SERVERS = JSON.stringify(policy.allowedMcpServers);
   else delete process.env.KYBERN_PI_ALLOWED_MCP_SERVERS;
+  if (policy.gatewayTools) process.env.KYBERN_PI_GATEWAY_TOOLS = JSON.stringify(policy.gatewayTools);
+  else delete process.env.KYBERN_PI_GATEWAY_TOOLS;
   const commands = new Map();
   const tools = new Map();
   const handlers = new Map();
@@ -448,6 +450,75 @@ test("Coordinator permits only MCP tools owned by allowed servers", async () => 
     assert.equal((await call(event(name), context())).block, true, name);
   const regular = fakePi("full_access", [], { allowedMcpServers: ["memory"], toolInfos });
   assert.equal(await regular.handlers.get("tool_call")(event("mcp__other_lookup"), context()), undefined);
+});
+
+const gatewayTools = [
+  { name: "github__create_issue", description: "Create an issue.", parameters: { type: "object", properties: { title: { type: "string" } } } },
+  { name: "github__create_issue", description: "Duplicate", parameters: { type: "object" } },
+  { name: "kybern_read_file", description: "Shadows an app tool", parameters: { type: "object" } },
+  { name: "bad name", description: "Not a plain name", parameters: { type: "object" } },
+  { name: "linear__search", description: "Array schema", parameters: [] },
+];
+
+function answered(data) {
+  return { mode: "rpc", hasUI: true, ui: { input: async () => Buffer.from(JSON.stringify({ version: 1, success: true, data })).toString("base64url") } };
+}
+
+test("gateway tools are registered from the environment and ask like any other tool", async () => {
+  const harness = fakePi("supervised", undefined, { gatewayTools });
+  const tool = harness.tools.get("github__create_issue");
+  assert.equal(tool.description, "Create an issue.");
+  assert.equal(tool.executionMode, "parallel");
+  assert.equal(tool.loadMode, "essential");
+  assert.ok(!harness.tools.has("bad name") && !harness.tools.has("linear__search"));
+  assert.equal(harness.tools.get("kybern_read_file").label, "Kybern read file", "an app tool keeps its own definition");
+
+  let asked = 0;
+  const result = await harness.handlers.get("tool_call")(
+    { toolName: "github__create_issue", toolCallId: "g1", input: { title: "Bug" } },
+    context(async () => {
+      asked += 1;
+      return "Deny";
+    }),
+  );
+  assert.equal(asked, 1, "a gateway tool is not one of Kybern's own tools");
+  assert.equal(result.block, true);
+  const full = fakePi("full_access", undefined, { gatewayTools });
+  assert.equal(await full.handlers.get("tool_call")({ toolName: "github__create_issue", toolCallId: "g2", input: {} }, context()), undefined);
+});
+
+test("a Coordinator may call its gateway tools and nothing else", async () => {
+  const harness = fakePi("full_access", [], { coordinatorOnly: true, gatewayTools });
+  const call = harness.handlers.get("tool_call");
+  assert.equal(await call({ toolName: "github__create_issue", toolCallId: "g1", input: {} }, context()), undefined);
+  assert.equal((await call({ toolName: "linear__search", toolCallId: "g2", input: {} }, context())).block, true);
+});
+
+test("gateway tools render the server's result and fail on its errors", async () => {
+  const harness = fakePi("full_access", undefined, { gatewayTools });
+  const tool = harness.tools.get("github__create_issue");
+  let title;
+  const ctx = answered({ content: [{ type: "text", text: "Created #12" }, { type: "image", data: "AAAA", mimeType: "image/png" }] });
+  const input = ctx.ui.input;
+  ctx.ui.input = async (next, ...rest) => {
+    title = next;
+    return input(next, ...rest);
+  };
+  const result = await tool.execute("g1", { title: "Bug" }, undefined, undefined, ctx);
+  assert.deepEqual(result.content, [
+    { type: "text", text: "Created #12" },
+    { type: "image", data: "AAAA", mimeType: "image/png" },
+  ]);
+  const request = JSON.parse(Buffer.from(title.slice("kybern_app_tool_request:".length), "base64url").toString("utf8"));
+  assert.equal(request.name, "github__create_issue");
+  assert.deepEqual(request.arguments, { title: "Bug" });
+
+  await assert.rejects(
+    tool.execute("g2", {}, undefined, undefined, answered({ content: [{ type: "text", text: "Repository not found" }], isError: true })),
+    /Repository not found/,
+  );
+  const structured = await tool.execute("g3", {}, undefined, undefined, answered({ content: [], structuredContent: { id: 12 } }));
+  assert.deepEqual(JSON.parse(structured.content[0].text), { id: 12 });
 });
 
 async function skillCommands(skills) {

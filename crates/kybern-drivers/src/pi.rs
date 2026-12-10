@@ -292,6 +292,8 @@ impl AgentDriver for PiDriver {
             bridge.validate()?;
         }
         let app_tool_names = configured_app_tool_names(config.native_tool_bridge.as_ref());
+        let gateway_tool_names: HashSet<String> =
+            extension::gateway_tools(config.mcp_gateway.as_ref()).map(|tool| tool.name.clone()).collect();
         let bin = resolve(kind, config.binary.as_ref())?;
         if self.flavor == Flavor::Pi {
             let version = version_of(&bin, &["--version"])
@@ -304,7 +306,7 @@ impl AgentDriver for PiDriver {
         }
         let extension = match self.flavor {
             Flavor::Pi => Some(extension::StagedExtension::new(config.permission_mode)?),
-            Flavor::Omp if config.native_tool_bridge.is_some() => {
+            Flavor::Omp if config.native_tool_bridge.is_some() || !gateway_tool_names.is_empty() => {
                 let mode = if config.permission_mode == PermissionMode::Auto { PermissionMode::FullAccess } else { config.permission_mode };
                 Some(extension::StagedExtension::new(mode)?)
             }
@@ -356,7 +358,7 @@ impl AgentDriver for PiDriver {
             cmd.env("OMP_PROFILE", crate::omp_profile::resolve(&env)?);
         }
         if let Some(extension) = &extension {
-            extension.configure(&mut cmd, config.native_tool_bridge.as_ref());
+            extension.configure(&mut cmd, config.native_tool_bridge.as_ref(), config.mcp_gateway.as_ref());
         }
         // Only OMP has a fixed token trigger (`compaction.thresholdTokens`); Pi's is a reserve.
         let compaction_overlay = match (self.flavor, config.compaction.auto_compact_tokens) {
@@ -386,6 +388,7 @@ impl AgentDriver for PiDriver {
             _compaction_overlay: compaction_overlay,
             pending_app_tools: Mutex::new(HashMap::new()),
             app_tool_names,
+            gateway_tool_names,
             compaction_ended: tokio::sync::Notify::new(),
             prompt_hold: tokio::sync::watch::channel(HoldState::default()).0,
             hold_owners: std::sync::atomic::AtomicU64::new(0),
@@ -532,6 +535,8 @@ struct PiSession {
     _compaction_overlay: Option<extension::CompactionOverlay>,
     pending_app_tools: Mutex<HashMap<String, u64>>,
     app_tool_names: HashSet<String>,
+    /// The MCP gateway's tools the extension registered; their calls take the app-tool channel too.
+    gateway_tool_names: HashSet<String>,
     /// Woken by every `compaction_end` (and by the process exiting) so a prompt held back
     /// during compaction can go out.
     compaction_ended: tokio::sync::Notify,
@@ -1629,7 +1634,7 @@ impl PiSession {
                 if let Ok(request) = request
                     && method == "input"
                     && allowed
-                    && self.app_tool_names.contains(&request.name)
+                    && (self.app_tool_names.contains(&request.name) || self.gateway_tool_names.contains(&request.name))
                 {
                     let mut pending = self.pending_app_tools.lock().await;
                     if pending.len() < 16 && !pending.contains_key(&id) {
@@ -2602,6 +2607,7 @@ mod tests {
             _compaction_overlay: None,
             pending_app_tools: Mutex::new(HashMap::new()),
             app_tool_names: HashSet::new(),
+            gateway_tool_names: HashSet::new(),
             compaction_ended: tokio::sync::Notify::new(),
             prompt_hold: tokio::sync::watch::channel(HoldState::default()).0,
             hold_owners: std::sync::atomic::AtomicU64::new(0),
@@ -2642,6 +2648,7 @@ mod tests {
             _compaction_overlay: None,
             pending_app_tools: Mutex::new(HashMap::new()),
             app_tool_names: HashSet::new(),
+            gateway_tool_names: HashSet::new(),
             compaction_ended: tokio::sync::Notify::new(),
             prompt_hold: tokio::sync::watch::channel(HoldState::default()).0,
             hold_owners: std::sync::atomic::AtomicU64::new(0),
@@ -2676,6 +2683,7 @@ mod tests {
                 _compaction_overlay: None,
                 pending_app_tools: Mutex::new(HashMap::new()),
                 app_tool_names: extension::DEFAULT_APP_TOOL_NAMES.iter().map(|name| (*name).to_string()).collect(),
+                gateway_tool_names: HashSet::new(),
                 compaction_ended: tokio::sync::Notify::new(),
                 prompt_hold: tokio::sync::watch::channel(HoldState::default()).0,
                 hold_owners: std::sync::atomic::AtomicU64::new(0),
@@ -2745,6 +2753,7 @@ mod tests {
                 _compaction_overlay: None,
                 pending_app_tools: Mutex::new(HashMap::new()),
                 app_tool_names: extension::DEFAULT_APP_TOOL_NAMES.iter().map(|name| (*name).to_string()).collect(),
+                gateway_tool_names: HashSet::new(),
                 compaction_ended: tokio::sync::Notify::new(),
                 prompt_hold: tokio::sync::watch::channel(HoldState::default()).0,
                 hold_owners: std::sync::atomic::AtomicU64::new(0),
@@ -2883,6 +2892,7 @@ mod tests {
             _compaction_overlay: None,
             pending_app_tools: Mutex::new(HashMap::new()),
             app_tool_names: extension::DEFAULT_APP_TOOL_NAMES.iter().map(|name| (*name).to_string()).collect(),
+            gateway_tool_names: HashSet::new(),
             compaction_ended: tokio::sync::Notify::new(),
             prompt_hold: tokio::sync::watch::channel(HoldState::default()).0,
             hold_owners: std::sync::atomic::AtomicU64::new(0),
@@ -3095,6 +3105,7 @@ mod tests {
             _compaction_overlay: None,
             pending_app_tools: Mutex::new(HashMap::new()),
             app_tool_names: extension::DEFAULT_APP_TOOL_NAMES.iter().map(|name| (*name).to_string()).collect(),
+            gateway_tool_names: HashSet::new(),
             compaction_ended: tokio::sync::Notify::new(),
             prompt_hold: tokio::sync::watch::channel(HoldState::default()).0,
             hold_owners: std::sync::atomic::AtomicU64::new(0),

@@ -1222,6 +1222,24 @@ async fn dispatch_part_13(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
         IntegrationsList::NAME => ok(crate::integrations::list(state, parse(params)?).await.map_err(bad)?),
         IntegrationChange::NAME => ok(crate::integrations::change(state, parse(params)?).await.map_err(bad)?),
         IntegrationLogin::NAME => ok(crate::integrations::login(state, parse(params)?).await.map_err(bad)?),
+        McpServersList::NAME => ok(crate::mcp_gateway::rpc::list(state, parse(params)?).await?),
+        McpServersSave::NAME => ok(crate::mcp_gateway::rpc::save(state, parse(params)?).await?),
+        McpServersRemove::NAME => {
+            let p: kybern_protocol::McpServerNameParams = parse(params)?;
+            ok(crate::mcp_gateway::rpc::remove(state, &p.name).await?)
+        }
+        McpFound::NAME => ok(crate::mcp_gateway::rpc::found(state)?),
+        McpSignIn::NAME => ok(crate::mcp_gateway::rpc::sign_in(state, parse(params)?).await?),
+        McpSignInHandoff::NAME => ok(crate::mcp_gateway::rpc::handoff(state, parse(params)?).await?),
+        McpSignInDismiss::NAME => ok(crate::mcp_gateway::rpc::dismiss(state, parse(params)?)?),
+        McpSignOut::NAME => {
+            let p: kybern_protocol::McpServerNameParams = parse(params)?;
+            ok(crate::mcp_gateway::rpc::sign_out(state, &p.name).await?)
+        }
+        McpCheck::NAME => {
+            let p: kybern_protocol::McpServerNameParams = parse(params)?;
+            ok(crate::mcp_gateway::rpc::check(state, &p.name).await?)
+        }
         SkillsList::NAME => {
             let p: SkillsListParams = parse(params)?;
             // A machine that has never had a free chat has no free-chat project yet; a new free chat's `/` list still needs one.

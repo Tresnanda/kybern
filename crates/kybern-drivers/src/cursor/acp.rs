@@ -582,6 +582,7 @@ for line in sys.stdin:
             // Grok's quiet rule, shortened below the fake's pause. Cursor has none, so this must not end its wait.
             env: [(TEST_REPLAY_IDLE_MS.to_string(), "200".to_string())].into_iter().collect(),
             compaction: Default::default(),
+            mcp_gateway: None,
         };
         // Another test's forked child can briefly hold the new script open (Linux ETXTBSY).
         let mut attempts = 0;

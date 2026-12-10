@@ -131,6 +131,7 @@ fn an_agent_never_inherits_a_credential_its_account_did_not_set() {
             binary: None,
             env: config_env,
             compaction: Default::default(),
+            mcp_gateway: None,
         },
     );
     let envs: BTreeMap<_, _> =

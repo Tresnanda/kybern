@@ -396,10 +396,15 @@ impl Orchestrator {
             self.environment_fingerprint(thread)?,
         ))?;
         // Apply tool-policy changes on the next turn, without changing ordinary session identities.
-        if thread.coordinator_project_id.is_some() && super::lead::lead_restrictions_enforced(thread.provider.kind) {
+        if thread.coordinator_project_id.is_some()
+            && super::lead::lead_restrictions_enforced(thread.provider.kind)
+            && !self.mcp_gateway_on()
+        {
             let allowed = self.inner.settings.get().coordinator_mcp_servers.get(&thread.provider.kind).cloned().unwrap_or_default();
             input.extend(serde_json::to_vec(&allowed)?);
         }
+        // The MCP gateway's routes: a change reopens the session at the next turn. Empty while it is off.
+        input.extend(self.mcp_gateway_fingerprint(thread)?.into_bytes());
         let bytes = Sha256::digest(input);
         Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
     }

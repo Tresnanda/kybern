@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tokio::process::Command;
 use uuid::Uuid;
 
-use crate::{DriverError, NativeToolBridge, Result};
+use crate::{DriverError, McpGatewaySession, NativeToolBridge, NativeToolDefinition, Result};
 
 const SOURCE: &str = include_str!("extension.ts");
 const PROTOCOL_VERSION: u8 = 1;
@@ -21,6 +21,8 @@ const MAX_APP_ARGUMENT_BYTES: usize = 768 * 1024;
 const MAX_APP_MARKER_BYTES: usize = MAX_APP_ARGUMENT_BYTES + 4096;
 const MAX_ID_LEN: usize = 128;
 const MAX_NAME_LEN: usize = 128;
+/// The longest MCP gateway tool name (`<server>__<tool>`) Pi gets; most providers cap tool names at 64.
+const MAX_GATEWAY_TOOL_NAME_LEN: usize = 64;
 
 pub const COMMAND_SENTINEL: &str = "kybern-extension";
 pub const MODE_COMMAND: &str = "kybern-permission-mode";
@@ -139,10 +141,11 @@ impl StagedExtension {
 
     /// Add the supported Pi extension flag and fail-safe initial permission
     /// mode to a command before spawning it.
-    pub fn configure(&self, command: &mut Command, bridge: Option<&NativeToolBridge>) {
+    pub fn configure(&self, command: &mut Command, bridge: Option<&NativeToolBridge>, gateway: Option<&McpGatewaySession>) {
         command.arg("--extension").arg(&self.path);
         command.env("KYBERN_PI_PERMISSION_MODE", mode_name(self.mode));
         command.env_remove("KYBERN_PI_APP_TOOLS");
+        command.env_remove("KYBERN_PI_GATEWAY_TOOLS");
         command.env_remove("KYBERN_PI_SYSTEM_PROMPT");
         command.env_remove("KYBERN_PI_NO_BOOTSTRAP");
         command.env_remove("KYBERN_PI_COORDINATOR_ONLY");
@@ -185,6 +188,13 @@ impl StagedExtension {
                     serde_json::to_string(&bridge.restrictions.denied_tools).unwrap_or_else(|_| "[]".into()),
                 );
             }
+        }
+        // The MCP gateway's tools (D11). Not Kybern's own: the extension asks for them like any other tool.
+        let tools: Vec<_> = gateway_tools(gateway)
+            .map(|tool| json!({ "name": tool.name, "description": tool.description, "parameters": tool.input_schema }))
+            .collect();
+        if !tools.is_empty() {
+            command.env("KYBERN_PI_GATEWAY_TOOLS", serde_json::to_string(&tools).unwrap_or_else(|_| "[]".into()));
         }
     }
 
@@ -277,6 +287,24 @@ impl Drop for CompactionOverlay {
     }
 }
 
+/// The MCP gateway's flattened tools Pi can take, by the extension's own rules
+/// (`configuredGatewayTools`): a plain name no app tool has, an object schema, first of a name wins.
+pub fn gateway_tools(gateway: Option<&McpGatewaySession>) -> impl Iterator<Item = &NativeToolDefinition> {
+    let mut seen = HashSet::new();
+    gateway
+        .into_iter()
+        .flat_map(|gateway| &gateway.flattened_tools)
+        .filter(move |tool| is_gateway_tool_name(&tool.name) && tool.input_schema.is_object() && seen.insert(tool.name.clone()))
+}
+
+/// A name the extension may register for a gateway tool: `[A-Za-z0-9_-]{1,64}`, never one of Kybern's app tools.
+fn is_gateway_tool_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_GATEWAY_TOOL_NAME_LEN
+        && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+        && !APP_TOOL_NAMES.contains(&name)
+}
+
 pub fn mode_command(mode: PermissionMode) -> Result<String> {
     Ok(format!("/{MODE_COMMAND} {}", mode_name_checked(mode)?))
 }
@@ -308,7 +336,8 @@ pub fn parse_permission_request(title: &str) -> Option<Result<PermissionRequest>
 }
 
 /// Reserved prefixes return `Some` even when malformed so callers can cancel
-/// them without surfacing an internal bridge request to the user.
+/// them without surfacing an internal bridge request to the user. A gateway
+/// tool's name passes on its shape; the caller checks it against the session's.
 pub fn parse_app_tool_request(title: &str) -> Option<Result<AppToolRequest>> {
     parse_marker(title, APP_TOOL_TITLE_PREFIX, MAX_APP_MARKER_BYTES).map(|result| {
         let request: AppToolRequest = result?;
@@ -317,7 +346,7 @@ pub fn parse_app_tool_request(title: &str) -> Option<Result<AppToolRequest>> {
             || !valid_bounded_string(&request.name, MAX_NAME_LEN)
             || !valid_bounded_string(&request.tool_call_id, MAX_ID_LEN)
             || !request.arguments.is_object()
-            || !APP_TOOL_NAMES.contains(&request.name.as_str())
+            || !(APP_TOOL_NAMES.contains(&request.name.as_str()) || is_gateway_tool_name(&request.name))
             || serde_json::to_vec(&request.arguments).map_or(true, |bytes| bytes.len() > MAX_APP_ARGUMENT_BYTES)
         {
             return Err(DriverError::Protocol("invalid Kybern Pi app tool request".into()));
@@ -514,7 +543,7 @@ mod tests {
         let mut bridge = bridge;
         bridge.restrictions.allowed_mcp_servers.insert("memory".into(), json!({}));
         let mut command = Command::new("pi");
-        staged.configure(&mut command, Some(&bridge));
+        staged.configure(&mut command, Some(&bridge), None);
         assert_eq!(command_env(&command, "KYBERN_PI_ALLOWED_MCP_SERVERS").unwrap().unwrap(), r#"["memory"]"#);
 
         let encoded = command_env(&command, "KYBERN_PI_APP_TOOLS").unwrap().unwrap().to_str().unwrap();
@@ -530,6 +559,44 @@ mod tests {
         assert_eq!(command_env(&command, "KYBERN_PI_SYSTEM_PROMPT").unwrap().unwrap(), "COORDINATOR ROLE SENTINEL");
         assert_eq!(command_env(&command, "KYBERN_PI_COORDINATOR_ONLY").unwrap().unwrap(), "1");
         assert_eq!(command_env(&command, "KYBERN_PI_DENIED_TOOLS").unwrap().unwrap(), r#"["bash"]"#);
+    }
+
+    #[test]
+    fn configure_passes_the_gateway_tools_pi_can_take() {
+        let staged = StagedExtension::new(PermissionMode::Supervised).unwrap();
+        let tool =
+            |name: &str, input_schema: Value| NativeToolDefinition { name: name.into(), description: format!("{name} tool"), input_schema };
+        let object = json!({"type": "object", "properties": {"title": {"type": "string"}}});
+        let gateway = McpGatewaySession {
+            flattened_tools: vec![
+                tool("github__create_issue", object.clone()),
+                tool("github__create_issue", json!({"type": "object"})),
+                tool("kybern_read_file", object.clone()),
+                tool("bad name", object.clone()),
+                tool(&format!("{}x", "a".repeat(64)), object.clone()),
+                tool("linear__search", json!(true)),
+            ],
+            ..Default::default()
+        };
+        let mut command = Command::new("pi");
+        command.env("KYBERN_PI_GATEWAY_TOOLS", "stale");
+        staged.configure(&mut command, None, Some(&gateway));
+        let encoded = command_env(&command, "KYBERN_PI_GATEWAY_TOOLS").unwrap().unwrap().to_str().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(encoded).unwrap(),
+            json!([{"name": "github__create_issue", "description": "github__create_issue tool", "parameters": object}])
+        );
+
+        let mut without = Command::new("pi");
+        without.env("KYBERN_PI_GATEWAY_TOOLS", "stale");
+        staged.configure(&mut without, None, Some(&McpGatewaySession::default()));
+        assert_eq!(command_env(&without, "KYBERN_PI_GATEWAY_TOOLS"), Some(None), "a stale list never reaches Pi");
+
+        let request = |name: &str| {
+            marker(APP_TOOL_TITLE_PREFIX, json!({"version": 1, "id": "request-1", "name": name, "arguments": {}, "toolCallId": "call-1"}))
+        };
+        assert_eq!(parse_app_tool_request(&request("github__create_issue")).unwrap().unwrap().name, "github__create_issue");
+        assert!(parse_app_tool_request(&request("bad name")).unwrap().is_err());
     }
 
     #[test]
@@ -553,7 +620,7 @@ mod tests {
             };
             let mut command = Command::new("pi");
             command.env("KYBERN_PI_READ_ONLY_BUILTINS", "stale");
-            staged.configure(&mut command, Some(&bridge));
+            staged.configure(&mut command, Some(&bridge), None);
             let value = command_env(&command, "KYBERN_PI_READ_ONLY_BUILTINS").unwrap().map(|value| value.to_str().unwrap().to_owned());
             assert_eq!(value.as_deref(), expected, "enforced={enforced} read_only={read_only}");
         }
@@ -572,13 +639,13 @@ mod tests {
             restrictions: NativeToolRestrictions::default(),
         };
         let mut ordinary = Command::new("pi");
-        staged.configure(&mut ordinary, Some(&bridge));
+        staged.configure(&mut ordinary, Some(&bridge), None);
         assert_eq!(command_env(&ordinary, "KYBERN_PI_SYSTEM_PROMPT").unwrap().unwrap(), "KYBERN GUIDE SENTINEL");
         assert_eq!(command_env(&ordinary, "KYBERN_PI_NO_BOOTSTRAP").unwrap().unwrap(), "1");
 
         bridge.coordinator_instructions = Some("COORDINATOR ROLE SENTINEL".into());
         let mut coordinator = Command::new("pi");
-        staged.configure(&mut coordinator, Some(&bridge));
+        staged.configure(&mut coordinator, Some(&bridge), None);
         assert_eq!(
             command_env(&coordinator, "KYBERN_PI_SYSTEM_PROMPT").unwrap().unwrap(),
             "KYBERN GUIDE SENTINEL\nCOORDINATOR ROLE SENTINEL"

@@ -119,7 +119,7 @@ pub fn valid_server_name(name: &str) -> bool {
 }
 
 /// JSONC comments and trailing commas, without changing string contents (URLs, commands).
-fn parse_json_config(raw: &str) -> Option<Value> {
+pub fn parse_json_config(raw: &str) -> Option<Value> {
     let mut bytes = raw.as_bytes().to_vec();
     let mut i = 0;
     let mut string = false;

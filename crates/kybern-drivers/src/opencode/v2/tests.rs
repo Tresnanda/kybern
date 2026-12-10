@@ -326,17 +326,17 @@ fn a_coordinator_keeps_only_kybern_tools_after_any_mode() {
             allowed_mcp_servers: Default::default(),
         },
     };
-    let rules = restriction_rules(Some(&bridge));
+    let rules = restriction_rules(Some(&bridge), None);
     assert_eq!(rules, [json!({"action":"*","resource":"*","effect":"deny"}), json!({"action":"kybern_*","resource":"*","effect":"allow"})]);
     bridge.restrictions.allowed_mcp_servers.insert("memory".into(), json!({}));
-    assert!(restriction_rules(Some(&bridge)).contains(&json!({"action":"memory_*","resource":"*","effect":"allow"})));
-    assert!(!restriction_rules(Some(&bridge)).iter().any(|rule| rule["action"] == "other_*"));
+    assert!(restriction_rules(Some(&bridge), None).contains(&json!({"action":"memory_*","resource":"*","effect":"allow"})));
+    assert!(!restriction_rules(Some(&bridge), None).iter().any(|rule| rule["action"] == "other_*"));
     bridge.restrictions.allow_read_only_builtins = true;
-    let rules = restriction_rules(Some(&bridge));
+    let rules = restriction_rules(Some(&bridge), None);
     assert!(rules.contains(&json!({"action":"read","resource":"*","effect":"allow"})));
     assert!(!rules.iter().any(|rule| rule["action"] == "edit" || rule["action"] == "shell"));
     bridge.restrictions.require_enforcement = false;
-    assert!(restriction_rules(Some(&bridge)).is_empty());
+    assert!(restriction_rules(Some(&bridge), None).is_empty());
     assert_eq!(ruleset(PermissionMode::FullAccess), [json!({"action":"*","resource":"*","effect":"allow"})]);
     assert_eq!(ruleset(PermissionMode::Auto).last().unwrap()["action"], "external_directory");
 }

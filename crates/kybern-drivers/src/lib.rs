@@ -177,6 +177,69 @@ pub struct SessionConfig {
     pub env: HashMap<String, String>,
     /// Kybern's compaction settings for this session, mapped to the harness's own.
     pub compaction: CompactionLaunch,
+    /// The MCP gateway's servers for this session (Settings → Tools), when the gateway is on.
+    pub mcp_gateway: Option<McpGatewaySession>,
+}
+
+/// What a session gets from the MCP gateway: one route per server, each a URL on the daemon's relay
+/// (`/mcp/up/<name>`) that takes the session's own token. The server's credentials stay in the daemon.
+#[derive(Clone, Default, PartialEq)]
+pub struct McpGatewaySession {
+    pub routes: Vec<McpGatewayRoute>,
+    /// Every name in the gateway's list: inside a Kybern session the harness's own server of the same
+    /// name is left out, so the gateway's copy replaces it (D12).
+    pub replaced: Vec<String>,
+    /// For harnesses that take a single MCP server or a fixed tool list (Pi and OMP through the extension,
+    /// Antigravity through its one `kybern` entry, Cursor through `customTools`): the gateway's tools as
+    /// `<server>__<tool>`, served on the session's native tool endpoint and forwarded to the relay.
+    pub flattened_tools: Vec<NativeToolDefinition>,
+    /// The `kybern` CLI, for `kybern mcp-bridge` where a harness can only start a stdio server.
+    pub bridge_command: Option<PathBuf>,
+}
+
+/// One server as a session reaches it.
+#[derive(Clone, PartialEq)]
+pub struct McpGatewayRoute {
+    /// The name agents see.
+    pub name: String,
+    pub url: String,
+    /// The session token, sent as `Authorization: Bearer <token>`. Never written to a shared file.
+    pub authorization: String,
+}
+
+impl fmt::Debug for McpGatewayRoute {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("McpGatewayRoute")
+            .field("name", &self.name)
+            .field("url", &self.url)
+            .field("authorization", &"<redacted>")
+            .finish()
+    }
+}
+
+impl fmt::Debug for McpGatewaySession {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("McpGatewaySession")
+            .field("routes", &self.routes)
+            .field("replaced", &self.replaced)
+            .field("flattened_tools", &self.flattened_tools.len())
+            .field("bridge_command", &self.bridge_command)
+            .finish()
+    }
+}
+
+impl McpGatewaySession {
+    /// Whether the gateway replaces the harness's own server called `name`.
+    pub fn replaces(&self, name: &str) -> bool {
+        self.replaced.iter().any(|replaced| replaced == name)
+    }
+
+    /// The environment `kybern mcp-bridge` needs to serve `route` over stdio.
+    pub fn bridge_env(route: &McpGatewayRoute) -> Vec<(String, String)> {
+        vec![("KYBERN_MCP_URL".into(), route.url.clone()), ("KYBERN_MCP_AUTHORIZATION".into(), route.authorization.clone())]
+    }
 }
 
 /// Compaction settings a driver applies at launch, through the harness's own
@@ -592,6 +655,11 @@ pub trait AgentSession: Send + Sync {
     async fn mcp_app_read(&self, _server: &str, _uri: &str) -> Result<Value> {
         Err(DriverError::Unsupported(mcp_apps::NO_MCP_APPS.into()))
     }
+    /// The MCP gateway signed in to `server` (or changed it): reconnect it in the live session. Harnesses
+    /// without a way to do that pick it up when the session next opens.
+    async fn mcp_reconnect(&self, _server: &str) -> Result<()> {
+        Err(DriverError::Unsupported("reconnecting an MCP server in a live session".into()))
+    }
     /// Stop one provider-owned subagent or background process without
     /// interrupting unrelated work in the parent thread.
     async fn stop_runtime_task(&self, _task: &RuntimeTask) -> Result<()> {
@@ -785,6 +853,7 @@ mod lifecycle_tests {
                     std::collections::HashMap::new()
                 },
                 compaction: Default::default(),
+                mcp_gateway: None,
             };
             let driver = registry.get(kind).unwrap();
             let mut startup = Box::pin(driver.spawn(config.clone()));
