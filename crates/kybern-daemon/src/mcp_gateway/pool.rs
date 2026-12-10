@@ -263,7 +263,7 @@ impl StdioProcess {
         !self.exited.is_cancelled()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn pid(&self) -> Option<u32> {
         self.tree.lock().unwrap().as_ref().map(|tree| tree.pid())
     }
@@ -423,7 +423,7 @@ impl StdioPool {
     }
 
     /// The process for `key`, started when none runs.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub async fn get_or_start(&self, key: &PoolKey, spec: &StdioSpec) -> Result<Arc<StdioProcess>, StdioError> {
         self.start(key, spec).await.map(|(_, process)| process)
     }
@@ -699,6 +699,7 @@ async fn stop(trees: Vec<kybern_drivers::process_tree::ProcessTree>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::mcp_gateway::mux::is_answer;
 
     #[test]
