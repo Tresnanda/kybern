@@ -337,6 +337,12 @@ fn main() {
     method::<McpCheck>(&mut methods);
     method::<PeerMcpSignInPeek>(&mut methods);
     method::<PeerMcpSignInCallback>(&mut methods);
+    method::<PeerMcpServers>(&mut methods);
+    method::<PeerMcpOpen>(&mut methods);
+    method::<PeerMcpData>(&mut methods);
+    method::<PeerMcpClose>(&mut methods);
+    method::<PeerMcpRelease>(&mut methods);
+    method::<PeerMcpChanged>(&mut methods);
     method::<ApprovalsRespond>(&mut methods);
     method::<ApprovalsList>(&mut methods);
     method::<EventsSubscribe>(&mut methods);

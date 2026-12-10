@@ -273,6 +273,73 @@ pub struct McpServersListResult {
     /// This machine's name, for "Sign in on <machine>".
     #[serde(default)]
     pub machine_name: String,
+    /// "From your other machines": what each member of the machine network shares, as last heard (D5–D9).
+    /// Machines on a version without the feature share nothing and are not listed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peers: Vec<McpPeerServerEntry>,
+}
+
+/// One server another machine shares with this one (`peer.mcp.servers`, design §9). Only what this machine
+/// shows and routes by: never an address, a header, an env value or a token (D9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct McpSharedServer {
+    pub name: String,
+    /// `stdio` or `http`.
+    pub transport: String,
+    pub status: McpServerStatus,
+    /// The labels of its accounts (D10).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<String>,
+    #[serde(default, skip_serializing_if = "McpProcessMode::is_shared")]
+    pub process: McpProcessMode,
+}
+
+/// A server on another machine, for Settings → Tools' "From your other machines" and the machine picker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct McpPeerServerEntry {
+    pub machine_id: crate::MachineId,
+    pub machine_name: String,
+    /// A session is open with the machine now. Offline machines' servers are left out of new sessions (D8).
+    pub online: bool,
+    pub server: McpSharedServer,
+    /// The name agents get for it in the project or thread the list was asked for (`github`, or
+    /// `github-<machine>` with Use both); absent when they don't get it there, or no scope was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
+    /// This machine's list has a server of the same name: it wins unless a project's or thread's `host`
+    /// picks this machine (D7).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub also_local: bool,
+}
+
+/// `peer.mcp.servers`: what this machine shares with the one asking.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct PeerMcpServersResult {
+    pub servers: Vec<McpSharedServer>,
+}
+
+/// `peer.mcp.open`: one MCP request of another machine's agent session for a server this machine shares.
+/// The request body follows as stream data (`peer.mcp.data`), ended by an empty text frame; the answer comes
+/// back the same way: a text frame with the head (`{"status":200,"headers":[[k,v]]}`), then the body, which
+/// stays open for an event stream.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PeerMcpOpenParams {
+    pub stream_id: u64,
+    /// The server's name in this machine's list.
+    pub server: String,
+    /// `POST`, `GET` or `DELETE`.
+    pub method: String,
+    /// The MCP request headers (`accept`, `content-type`, `last-event-id`, `mcp-*`); anything else is dropped.
+    #[serde(default)]
+    pub headers: Vec<(String, String)>,
+    /// The calling machine's agent session: MCP sessions and processes on this machine belong to it alone.
+    pub session: String,
+}
+
+/// `peer.mcp.release`: the calling machine's agent session ended; what it held here stops.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PeerMcpReleaseParams {
+    pub session: String,
 }
 
 /// `mcp.servers.save`: add a server, or replace one (`previous_name` renames it).

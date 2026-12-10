@@ -67,6 +67,8 @@ mod gap_tests;
 pub(crate) mod harness;
 #[cfg(test)]
 mod join_tests;
+#[cfg(all(test, unix))]
+mod mcp_peers_tests;
 #[cfg(test)]
 mod plugin_sync_tests;
 #[cfg(test)]
@@ -484,6 +486,7 @@ impl Network {
             features::SCHEDULES_GROUP_V1.to_string(),
             features::SCHEDULES_AGENT_V1.to_string(),
             features::MCP_GATEWAY_V1.to_string(),
+            features::MCP_GATEWAY_PEERS_V1.to_string(),
         ];
         list.extend(self.lock(&self.dynamic_features).iter().map(|feature| feature.to_string()));
         #[cfg(test)]

@@ -37,9 +37,12 @@ impl Orchestrator {
         let project = thread.project_id.to_string();
         let key = thread.id.to_string();
         let scope = Scope { project_id: Some(&project), thread_id: Some(&key), coordinator: thread.coordinator_project_id.is_some() };
-        Ok(crate::mcp_gateway::resolve::resolve(
+        let peers =
+            self.inner.native_tools.as_ref().map(|native| crate::mcp_gateway::peers::peer_inputs(&native.mcp())).unwrap_or_default();
+        Ok(crate::mcp_gateway::resolve::resolve_with_peers(
             &settings.mcp_gateway,
             &scope,
+            &peers,
             &crate::mcp_gateway::env_lookup,
             &crate::mcp_gateway::secret_lookup,
         ))
@@ -92,6 +95,7 @@ impl Orchestrator {
             upstream_sessions: Mutex::default(),
             flattened: Mutex::default(),
             token: token.to_string(),
+            peer: None,
         });
         let routes: Vec<kybern_drivers::McpGatewayRoute> = resolution
             .servers

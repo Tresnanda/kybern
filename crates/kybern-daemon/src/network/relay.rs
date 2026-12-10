@@ -32,7 +32,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use futures::{SinkExt, StreamExt};
-use kybern_protocol::methods::{Method, PeerRelayClose, PeerRelayData, PeerRelayOpen};
+use kybern_protocol::methods::{Method, PeerMcpClose, PeerMcpData, PeerMcpOpen, PeerRelayClose, PeerRelayData, PeerRelayOpen};
 use kybern_protocol::*;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
@@ -121,6 +121,27 @@ impl Credit {
 pub enum StreamKind {
     Relay,
     Ports,
+    /// An agent session's MCP request for a server another machine shares (`peer.mcp.open`).
+    Mcp,
+}
+
+impl StreamKind {
+    /// The notification a stream of this kind carries its data and credit in.
+    fn data_method(self) -> &'static str {
+        match self {
+            Self::Relay => PeerRelayData::NAME,
+            Self::Ports => kybern_protocol::methods::PeerPortsData::NAME,
+            Self::Mcp => PeerMcpData::NAME,
+        }
+    }
+
+    fn close_method(self) -> &'static str {
+        match self {
+            Self::Relay => PeerRelayClose::NAME,
+            Self::Ports => kybern_protocol::methods::PeerPortsClose::NAME,
+            Self::Mcp => PeerMcpClose::NAME,
+        }
+    }
 }
 
 /// One relayed stream, as the side that owns its local end sees it.
@@ -356,11 +377,7 @@ pub(super) async fn send_frame(link: &PeerLink, stream: &Stream, bytes: &[u8], t
             return link.send_binary(encode_frame(stream.kind, stream.id, text, bytes)).await;
         }
         let params = PeerRelayDataParams { stream_id: stream.id, data: B64.encode(bytes), credit: None, text };
-        let method = match stream.kind {
-            StreamKind::Relay => PeerRelayData::NAME,
-            StreamKind::Ports => kybern_protocol::methods::PeerPortsData::NAME,
-        };
-        link.notify_bulk(method, serde_json::to_value(params).unwrap_or(Value::Null)).await
+        link.notify_bulk(stream.kind.data_method(), serde_json::to_value(params).unwrap_or(Value::Null)).await
     };
     tokio::select! {
         sent = send => sent,
@@ -370,16 +387,18 @@ pub(super) async fn send_frame(link: &PeerLink, stream: &Stream, bytes: &[u8], t
 
 const FRAME_RELAY: u8 = 0;
 const FRAME_PORTS: u8 = 1;
+const FRAME_MCP: u8 = 2;
 const FRAME_TEXT: u8 = 1;
 const FRAME_HEADER: usize = 10;
 
-/// A binary data frame: the stream kind (0 relay, 1 ports), flags (bit 0: a text frame), the stream id (u64, big
+/// A binary data frame: the stream kind (0 relay, 1 ports, 2 MCP), flags (bit 0: a text frame), the stream id (u64, big
 /// endian), then the bytes.
 pub(super) fn encode_frame(kind: StreamKind, stream_id: u64, text: bool, bytes: &[u8]) -> Vec<u8> {
     let mut frame = Vec::with_capacity(FRAME_HEADER + bytes.len());
     frame.push(match kind {
         StreamKind::Relay => FRAME_RELAY,
         StreamKind::Ports => FRAME_PORTS,
+        StreamKind::Mcp => FRAME_MCP,
     });
     frame.push(if text { FRAME_TEXT } else { 0 });
     frame.extend_from_slice(&stream_id.to_be_bytes());
@@ -395,6 +414,7 @@ pub(super) fn decode_frame(frame: &[u8]) -> Option<(StreamKind, u64, bool, &[u8]
     let kind = match frame[0] {
         FRAME_RELAY => StreamKind::Relay,
         FRAME_PORTS => StreamKind::Ports,
+        FRAME_MCP => StreamKind::Mcp,
         _ => return None,
     };
     let stream_id = u64::from_be_bytes(frame[2..FRAME_HEADER].try_into().ok()?);
@@ -416,13 +436,17 @@ async fn grant(link: &PeerLink, stream: &Stream, bytes: usize) {
     let bytes = frame_cost(bytes);
     let params =
         PeerRelayDataParams { stream_id: stream.id, data: String::new(), credit: Some(bytes.min(u32::MAX as usize) as u32), text: false };
-    let _ = link.notify(PeerRelayData::NAME, serde_json::to_value(params).unwrap_or(Value::Null)).await;
+    let _ = link.notify(stream.kind.data_method(), serde_json::to_value(params).unwrap_or(Value::Null)).await;
 }
 
 /// After the stream's data, on the same lane: a close must not overtake bytes still queued.
 async fn send_close(link: &PeerLink, stream_id: u64, reason: Option<&str>) {
+    send_close_of(link, StreamKind::Relay, stream_id, reason).await;
+}
+
+async fn send_close_of(link: &PeerLink, kind: StreamKind, stream_id: u64, reason: Option<&str>) {
     let params = PeerRelayCloseParams { stream_id, reason: reason.map(str::to_string) };
-    let _ = link.notify_bulk(PeerRelayClose::NAME, serde_json::to_value(params).unwrap_or(Value::Null)).await;
+    let _ = link.notify_bulk(kind.close_method(), serde_json::to_value(params).unwrap_or(Value::Null)).await;
 }
 
 /// `peer.relay.data` and `peer.ports.data`: a frame for a stream of that kind, or credit, or both.
@@ -1309,6 +1333,211 @@ async fn open_local_http(
             }
         }
         send_close(&link, stream.id, None).await;
+        link.relays.remove(stream.id);
+        drop(slot);
+    });
+    Ok(())
+}
+
+// ---- MCP streams (design `mcp-gateway` §9) ----
+
+/// How an MCP request carried to the machine hosting its server went.
+pub enum McpForward {
+    /// The head arrived; the body streams on as the host sends it (an event stream stays open).
+    Answered { status: u16, headers: Vec<(String, String)>, body: Body },
+    /// The host refused the request (`peer.mcp.open` answered an error, or it ended the stream before answering).
+    Refused(RpcError),
+    /// The session with the host ended, or the host never answered: as far as this request goes, it is offline.
+    Lost,
+    /// `ended` fired first: the route was withdrawn here, or the agent hung up.
+    Ended,
+}
+
+/// Carry one MCP request of an agent session to the machine that hosts the server, as a stream on the session with
+/// it, and stream the answer back. `open.stream_id` is filled in here. `ended` stops it at any point.
+pub async fn forward_mcp(
+    state: &AppState,
+    link: Arc<PeerLink>,
+    mut open: kybern_protocol::PeerMcpOpenParams,
+    body: Option<Vec<u8>>,
+    ended: CancellationToken,
+) -> McpForward {
+    let client = format!("mcp:{}", link.machine_id);
+    let Some(slot) = state.network.relays.acquire_wait(&client, MAX_STREAMS_PER_CLIENT, QUEUE_WAIT, &ended).await else {
+        if ended.is_cancelled() {
+            return McpForward::Ended;
+        }
+        return McpForward::Refused(RpcError::new(codes::CONFLICT, "too many MCP requests to that machine at once"));
+    };
+    let Some((stream, mut incoming)) = link.relays.create(None, StreamKind::Mcp, None) else {
+        return McpForward::Refused(RpcError::internal("stream id clash"));
+    };
+    open.stream_id = stream.id;
+    let gone = |link: &Arc<PeerLink>, stream: &Arc<Stream>| link.relays.remove(stream.id);
+    let opened = tokio::select! {
+        opened = tokio::time::timeout(OPEN_TIMEOUT, link.call::<PeerMcpOpen>(open)) => opened,
+        _ = ended.cancelled() => {
+            gone(&link, &stream);
+            return McpForward::Ended;
+        }
+    };
+    match opened {
+        Ok(Ok(_)) => {}
+        Ok(Err(_)) if link.is_closed() => {
+            gone(&link, &stream);
+            return McpForward::Lost;
+        }
+        Ok(Err(error)) => {
+            gone(&link, &stream);
+            return McpForward::Refused(error);
+        }
+        Err(_) => {
+            gone(&link, &stream);
+            return McpForward::Lost;
+        }
+    }
+    // The request body flows while the head is awaited; an empty text frame ends it.
+    let (body_link, body_stream) = (link.clone(), stream.clone());
+    tokio::spawn(async move {
+        if let Some(body) = body
+            && !send_chunks(&body_link, &body_stream, &body, false).await
+        {
+            return;
+        }
+        let _ = send_data(&body_link, &body_stream, &[], true).await;
+    });
+    // No idle limit: a tool call may run for minutes before its server answers.
+    let head = loop {
+        let chunk = tokio::select! {
+            chunk = incoming.recv() => chunk,
+            _ = ended.cancelled() => {
+                send_close_of(&link, StreamKind::Mcp, stream.id, None).await;
+                gone(&link, &stream);
+                return McpForward::Ended;
+            }
+        };
+        match chunk {
+            Some(Chunk::Text(bytes)) => {
+                grant(&link, &stream, bytes.len()).await;
+                break serde_json::from_slice::<Value>(&bytes).ok();
+            }
+            Some(Chunk::Binary(_)) => continue,
+            Some(Chunk::End) | None => break None,
+        }
+    };
+    let Some(head) = head else {
+        send_close_of(&link, StreamKind::Mcp, stream.id, None).await;
+        gone(&link, &stream);
+        if link.is_closed() {
+            return McpForward::Lost;
+        }
+        return McpForward::Refused(RpcError::forbidden("the machine ended the request"));
+    };
+    let status = head["status"].as_u64().and_then(|status| u16::try_from(status).ok()).unwrap_or(502);
+    let headers = head["headers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|pair| Some((pair[0].as_str()?.to_string(), pair[1].as_str()?.to_string())))
+        .collect();
+    let (tx, rx) = mpsc::channel::<Result<Vec<u8>, std::io::Error>>(32);
+    tokio::spawn(async move {
+        loop {
+            // Body already received is delivered before a cancellation is honoured.
+            let chunk = tokio::select! {
+                biased;
+                chunk = incoming.recv() => chunk,
+                _ = stream.cancel.cancelled() => break,
+                _ = ended.cancelled() => break,
+                _ = tx.closed() => break,
+            };
+            match chunk {
+                Some(Chunk::Binary(bytes)) => {
+                    let size = bytes.len();
+                    if tx.send(Ok(bytes)).await.is_err() {
+                        break;
+                    }
+                    grant(&link, &stream, size).await;
+                }
+                Some(Chunk::Text(_)) => {}
+                Some(Chunk::End) | None => break,
+            }
+        }
+        send_close_of(&link, StreamKind::Mcp, stream.id, None).await;
+        link.relays.remove(stream.id);
+        drop(slot);
+    });
+    McpForward::Answered { status, headers, body: Body::from_stream(tokio_stream_from(rx)) }
+}
+
+/// `peer.mcp.open` on the machine that hosts the server: take the request body the other machine streams (at most
+/// `max_body` bytes), let `answer` serve it, and stream the response back. The stream is served for `machine:tools`:
+/// pausing the other machine or turning that off for it ends it, as the end of the session does.
+pub async fn serve_mcp<F, Fut>(state: &AppState, link: &Arc<PeerLink>, stream_id: u64, max_body: usize, answer: F) -> Result<(), RpcError>
+where
+    F: FnOnce(Vec<u8>, CancellationToken) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Response> + Send + 'static,
+{
+    let slot = state
+        .network
+        .relays
+        .acquire_within(&format!("inbound:{}", link.machine_id), MAX_INBOUND_PER_MEMBER)
+        .ok_or_else(|| RpcError::new(codes::CONFLICT, "too many relayed connections on this machine"))?;
+    let (stream, mut incoming) = link
+        .relays
+        .create(Some(stream_id), StreamKind::Mcp, Some(Scope::MachineTools))
+        .ok_or_else(|| RpcError::invalid_params("that stream id is in use"))?;
+    let link = link.clone();
+    tokio::spawn(async move {
+        let mut body = Vec::new();
+        let mut too_large = false;
+        let complete = loop {
+            let chunk = tokio::select! {
+                biased;
+                chunk = incoming.recv() => chunk,
+                _ = stream.cancel.cancelled() => None,
+            };
+            match chunk {
+                Some(Chunk::Binary(bytes)) => {
+                    let size = bytes.len();
+                    if body.len() + size > max_body {
+                        too_large = true;
+                    } else {
+                        body.extend_from_slice(&bytes);
+                    }
+                    grant(&link, &stream, size).await;
+                }
+                Some(Chunk::Text(_)) => break true,
+                Some(Chunk::End) | None => break false,
+            }
+        };
+        if complete {
+            let response =
+                if too_large { StatusCode::PAYLOAD_TOO_LARGE.into_response() } else { answer(body, stream.cancel.clone()).await };
+            let (parts, body) = response.into_parts();
+            let headers: Vec<Value> = parts
+                .headers
+                .iter()
+                .filter(|(name, _)| !hop_by_hop(name.as_str()))
+                .filter_map(|(name, value)| Some(json!([name.as_str(), value.to_str().ok()?])))
+                .collect();
+            let head = json!({ "status": parts.status.as_u16(), "headers": headers });
+            if send_data(&link, &stream, head.to_string().as_bytes(), true).await {
+                let mut data = body.into_data_stream();
+                loop {
+                    let piece = tokio::select! {
+                        biased;
+                        _ = stream.cancel.cancelled() => break,
+                        piece = data.next() => piece,
+                    };
+                    match piece {
+                        Some(Ok(piece)) if send_chunks(&link, &stream, &piece, false).await => {}
+                        _ => break,
+                    }
+                }
+            }
+        }
+        send_close_of(&link, StreamKind::Mcp, stream.id, None).await;
         link.relays.remove(stream.id);
         drop(slot);
     });

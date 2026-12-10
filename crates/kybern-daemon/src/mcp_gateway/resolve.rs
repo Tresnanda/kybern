@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use kybern_protocol::rpc::{Problem, ProblemAction, ProblemKind};
 use kybern_protocol::{
-    McpGatewaySettings, McpOAuthConfig, McpProcessMode, McpSecretValue, McpSelection, McpServer, McpTransport, McpVariable,
+    McpGatewaySettings, McpOAuthConfig, McpProcessMode, McpSecretValue, McpSelection, McpServer, McpSharedServer, McpTransport, McpVariable,
 };
 use sha2::{Digest, Sha256};
 
@@ -56,13 +56,24 @@ pub struct ResolvedServer {
     pub process: McpProcessMode,
     pub oauth: Option<McpOAuthConfig>,
     pub account: Option<String>,
+    /// The machine whose list holds the server, when it is not this one (design §9). Its traffic goes to that
+    /// machine over the network; `transport` then carries only its kind, since the host keeps the rest.
+    pub host: Option<RemoteHost>,
+}
+
+/// Another machine that hosts a route's server.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct RemoteHost {
+    pub machine_id: String,
+    pub machine_name: String,
 }
 
 impl ResolvedServer {
     /// Changes whenever anything the route sends does, secrets included; compared, never sent.
     pub fn fingerprint(&self) -> String {
-        let bytes = serde_json::to_vec(&(&self.route, &self.server, &self.transport, &self.process, &self.oauth, &self.account))
-            .unwrap_or_default();
+        let bytes =
+            serde_json::to_vec(&(&self.route, &self.server, &self.transport, &self.process, &self.oauth, &self.account, &self.host))
+                .unwrap_or_default();
         Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
     }
 }
@@ -164,9 +175,178 @@ pub fn resolve(
             process: server.process,
             oauth,
             account: effective.account,
+            host: None,
         });
     }
     resolution
+}
+
+/// What another machine shares, as this one last heard it (design §9).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PeerServers {
+    pub machine_id: String,
+    pub machine_name: String,
+    /// A session is open with it now.
+    pub online: bool,
+    pub servers: Vec<McpSharedServer>,
+}
+
+/// [`resolve`], plus the servers other machines share (design §5 step 2, D7, D8):
+/// - a name only another machine has is routed to it; with several, one that is online, by machine name;
+/// - a name this machine has too stays local, unless the project's or thread's `host` picks that machine;
+/// - Use both (either level) keeps that one under the name and gives each other machine's `<name>-<machine>`;
+/// - a project's or thread's switch turns the name off wherever it is hosted; a server switched off in this
+///   machine's own list doesn't hide another machine's of the same name;
+/// - a server whose machine is offline is left out with a `machine_offline` notice.
+pub fn resolve_with_peers(
+    gateway: &McpGatewaySettings,
+    scope: &Scope,
+    peers: &[PeerServers],
+    env: &dyn Fn(&str) -> Option<String>,
+    secret: &dyn Fn(&SecretKey) -> Option<String>,
+) -> Resolution {
+    let mut resolution = resolve(gateway, scope, env, secret);
+    if !gateway.enabled || peers.is_empty() {
+        return resolution;
+    }
+    let local = |name: &str| gateway.servers.get(name).is_some_and(|server| effective(gateway, scope, name, server).enabled);
+    let remote = peer_routes(gateway, scope, peers, &local);
+    resolution.servers.retain(|server| !remote.displaced.contains(&server.route));
+    resolution.left_out.retain(|left| !remote.displaced.contains(&left.server));
+    resolution.servers.extend(remote.routes);
+    resolution.servers.sort_by(|left, right| left.route.cmp(&right.route));
+    resolution.left_out.extend(remote.left_out);
+    let mut replaced: std::collections::BTreeSet<String> = resolution.replaced.drain(..).collect();
+    replaced.extend(peers.iter().flat_map(|peer| peer.servers.iter().map(|server| server.name.clone())));
+    replaced.extend(resolution.servers.iter().map(|server| server.route.clone()));
+    resolution.replaced = replaced.into_iter().collect();
+    resolution
+}
+
+/// Whether `routed`, a route to another machine's server, is still what `scope` gets there: the same name to the
+/// same machine. The host being offline doesn't end it; the call then fails with `machine_offline` (D8).
+pub fn still_routes_remote(gateway: &McpGatewaySettings, scope: &Scope, routed: &ResolvedServer, peers: &[PeerServers]) -> bool {
+    let Some(host) = &routed.host else { return false };
+    if !gateway.enabled {
+        return false;
+    }
+    let peers: Vec<PeerServers> =
+        peers.iter().map(|peer| PeerServers { online: peer.online || peer.machine_id == host.machine_id, ..peer.clone() }).collect();
+    let local = |name: &str| gateway.servers.get(name).is_some_and(|server| effective(gateway, scope, name, server).enabled);
+    peer_routes(gateway, scope, &peers, &local).routes.iter().any(|route| {
+        route.route == routed.route && route.server == routed.server && route.host.as_ref().map(|h| &h.machine_id) == Some(&host.machine_id)
+    })
+}
+
+/// A route name for `name` on `machine`, for Use both: `github-mac-mini`.
+pub fn remote_route_name(name: &str, machine: &str) -> String {
+    let mut slug = String::new();
+    for character in machine.chars().flat_map(char::to_lowercase) {
+        if character.is_ascii_lowercase() || character.is_ascii_digit() {
+            slug.push(character);
+        } else if !slug.ends_with('-') && !slug.is_empty() {
+            slug.push('-');
+        }
+    }
+    let slug: String = slug.trim_end_matches('-').chars().take(16).collect();
+    let slug = slug.trim_end_matches('-');
+    if slug.is_empty() { format!("{name}-machine") } else { format!("{name}-{slug}") }
+}
+
+#[derive(Default)]
+struct PeerRoutes {
+    routes: Vec<ResolvedServer>,
+    left_out: Vec<LeftOut>,
+    /// Local routes a project's or thread's `host` replaced with another machine's.
+    displaced: Vec<String>,
+}
+
+/// What a project and thread say about the name `name` beyond the switch: the machine picked, and Use both.
+fn name_choice<'a>(gateway: &'a McpGatewaySettings, scope: &Scope, name: &str) -> (bool, Option<&'a str>, bool) {
+    let project = selection(&gateway.projects, scope.project_id, name);
+    let thread = selection(&gateway.threads, scope.thread_id, name);
+    let enabled = if scope.coordinator {
+        thread.and_then(|choice| choice.enabled) == Some(true)
+    } else {
+        thread.and_then(|choice| choice.enabled).or_else(|| project.and_then(|choice| choice.enabled)).unwrap_or(true)
+    };
+    let host = thread.and_then(|choice| choice.host.as_deref()).or_else(|| project.and_then(|choice| choice.host.as_deref()));
+    let both = thread.is_some_and(|choice| choice.use_both) || project.is_some_and(|choice| choice.use_both);
+    (enabled, host, both)
+}
+
+fn offline_problem(server: &str, host: &str, local: bool) -> Problem {
+    let hint = if local {
+        format!("Wake {host}, or use this machine's {server} in this thread.")
+    } else {
+        format!("Wake {host}, or carry on without {server}.")
+    };
+    Problem::new(ProblemKind::MachineOffline, format!("{host} is offline, so its {server} server was left out of this session."))
+        .with_subject(host)
+        .with_copy(format!("{host} is offline"), hint)
+}
+
+fn peer_routes(gateway: &McpGatewaySettings, scope: &Scope, peers: &[PeerServers], local: &dyn Fn(&str) -> bool) -> PeerRoutes {
+    let mut out = PeerRoutes::default();
+    let mut names: BTreeMap<&str, Vec<(&PeerServers, &McpSharedServer)>> = BTreeMap::new();
+    for peer in peers {
+        for server in &peer.servers {
+            names.entry(server.name.as_str()).or_default().push((peer, server));
+        }
+    }
+    let taken = |route: &str, out: &PeerRoutes| gateway.servers.contains_key(route) || out.routes.iter().any(|r| r.route == route);
+    for (name, mut offers) in names {
+        let (enabled, host, both) = name_choice(gateway, scope, name);
+        if !enabled {
+            continue;
+        }
+        // Online machines first, then by name, so the choice is the same every time.
+        offers.sort_by(|(left, _), (right, _)| {
+            (!left.online, &left.machine_name, &left.machine_id).cmp(&(!right.online, &right.machine_name, &right.machine_id))
+        });
+        let picked = host.and_then(|host| offers.iter().position(|(peer, _)| peer.machine_id == host));
+        let has_local = local(name);
+        // Which offer takes the plain name, if any.
+        let primary = match picked {
+            Some(index) => Some(index),
+            None if has_local => None,
+            None => Some(0),
+        };
+        if primary.is_some() && has_local {
+            out.displaced.push(name.to_string());
+        }
+        for (index, (peer, server)) in offers.iter().enumerate() {
+            let route = if Some(index) == primary {
+                name.to_string()
+            } else if both {
+                let route = remote_route_name(name, &peer.machine_name);
+                if taken(&route, &out) {
+                    continue;
+                }
+                route
+            } else {
+                continue;
+            };
+            if !peer.online {
+                out.left_out.push(LeftOut { server: route, problem: offline_problem(name, &peer.machine_name, has_local) });
+                continue;
+            }
+            let transport = match server.transport.as_str() {
+                "stdio" => McpTransport::Stdio { command: String::new(), args: vec![], cwd: None, env: vec![] },
+                _ => McpTransport::Http { url: String::new(), headers: vec![] },
+            };
+            out.routes.push(ResolvedServer {
+                route,
+                server: name.to_string(),
+                transport,
+                process: server.process,
+                oauth: None,
+                account: None,
+                host: Some(RemoteHost { machine_id: peer.machine_id.clone(), machine_name: peer.machine_name.clone() }),
+            });
+        }
+    }
+    out
 }
 
 /// Whether current settings still give `scope` the route a session was given, configured exactly as it
@@ -551,6 +731,127 @@ mod tests {
         let mut elsewhere = settings.clone();
         elsewhere.threads.insert("u".into(), [("linear".to_string(), McpSelection { enabled: Some(false), ..Default::default() })].into());
         assert!(still_allows(&elsewhere, &scope, &routed, &env, &secrets));
+    }
+
+    fn shared(name: &str, transport: &str) -> McpSharedServer {
+        McpSharedServer {
+            name: name.into(),
+            transport: transport.into(),
+            status: kybern_protocol::McpServerStatus::Connected,
+            accounts: vec![],
+            process: McpProcessMode::Shared,
+        }
+    }
+
+    fn peer(id: &str, name: &str, online: bool, servers: Vec<McpSharedServer>) -> PeerServers {
+        PeerServers { machine_id: id.into(), machine_name: name.into(), online, servers }
+    }
+
+    /// `(route, host machine id)` of each route.
+    fn routes(resolution: &Resolution) -> Vec<(&str, Option<&str>)> {
+        resolution.servers.iter().map(|server| (server.route.as_str(), server.host.as_ref().map(|host| host.machine_id.as_str()))).collect()
+    }
+
+    fn choose(settings: &mut McpGatewaySettings, thread: &str, name: &str, choice: McpSelection) {
+        settings.threads.entry(thread.into()).or_default().insert(name.into(), choice);
+    }
+
+    #[test]
+    fn a_server_only_another_machine_has_is_routed_there_and_a_local_one_wins_a_shared_name() {
+        let settings = gateway(vec![("github", http("https://gh", vec![]))]);
+        let scope = Scope { project_id: Some("p"), thread_id: Some("t"), coordinator: false };
+        let mac = peer("m1", "Mac", true, vec![shared("github", "http"), shared("memory", "stdio")]);
+        let resolution = resolve_with_peers(&settings, &scope, &[mac], &env, &secrets);
+        assert_eq!(routes(&resolution), vec![("github", None), ("memory", Some("m1"))]);
+        assert_eq!(resolution.replaced, vec!["github", "memory"], "the harness's own copies of both names are left out");
+        let memory = &resolution.servers[1];
+        assert!(matches!(memory.transport, McpTransport::Stdio { ref command, .. } if command.is_empty()), "only the kind crosses");
+        // Two other machines with it and none here: the one online first, then by name, every time.
+        let both =
+            [peer("m2", "b-box", false, vec![shared("memory", "stdio")]), peer("m1", "z-box", true, vec![shared("memory", "stdio")])];
+        assert_eq!(routes(&resolve_with_peers(&settings, &scope, &both, &env, &secrets))[1], ("memory", Some("m1")));
+    }
+
+    #[test]
+    fn a_threads_host_picks_another_machine_and_use_both_names_each() {
+        let mut settings = gateway(vec![("github", http("https://gh", vec![]))]);
+        let scope = Scope { project_id: Some("p"), thread_id: Some("t"), coordinator: false };
+        let peers = [peer("m1", "Mac mini", true, vec![shared("github", "http")]), peer("m2", "VPS", true, vec![shared("github", "http")])];
+        choose(&mut settings, "t", "github", McpSelection { host: Some("m2".into()), ..Default::default() });
+        assert_eq!(routes(&resolve_with_peers(&settings, &scope, &peers, &env, &secrets)), vec![("github", Some("m2"))]);
+        // Another thread of the project still gets this machine's.
+        let other = Scope { thread_id: Some("u"), ..scope };
+        assert_eq!(routes(&resolve_with_peers(&settings, &other, &peers, &env, &secrets)), vec![("github", None)]);
+        // Use both: this machine's keeps the name, each other machine's gets its own.
+        choose(&mut settings, "t", "github", McpSelection { use_both: true, ..Default::default() });
+        assert_eq!(
+            routes(&resolve_with_peers(&settings, &scope, &peers, &env, &secrets)),
+            vec![("github", None), ("github-mac-mini", Some("m1")), ("github-vps", Some("m2"))]
+        );
+        // Use both with a host picked: the picked one takes the name.
+        choose(&mut settings, "t", "github", McpSelection { host: Some("m1".into()), use_both: true, ..Default::default() });
+        assert_eq!(
+            routes(&resolve_with_peers(&settings, &scope, &peers, &env, &secrets)),
+            vec![("github", Some("m1")), ("github-vps", Some("m2"))]
+        );
+        assert_eq!(remote_route_name("github", "  Treshnanda's MacBook Pro (2) "), "github-treshnanda-s-mac");
+    }
+
+    #[test]
+    fn an_offline_machines_servers_are_left_out_with_a_notice_that_says_what_to_do() {
+        let mut settings = gateway(vec![("github", http("https://gh", vec![]))]);
+        let scope = Scope { project_id: Some("p"), thread_id: Some("t"), coordinator: false };
+        let mac = [peer("m1", "Mac", false, vec![shared("linear", "http"), shared("github", "http")])];
+        let resolution = resolve_with_peers(&settings, &scope, &mac, &env, &secrets);
+        assert_eq!(routes(&resolution), vec![("github", None)]);
+        let left: Vec<_> = resolution.left_out.iter().map(|left| (left.server.as_str(), left.problem.kind)).collect();
+        assert_eq!(left, vec![("linear", ProblemKind::MachineOffline)]);
+        assert_eq!(resolution.left_out[0].problem.subject.as_deref(), Some("Mac"));
+        assert_eq!(resolution.left_out[0].problem.hint.as_deref(), Some("Wake Mac, or carry on without linear."));
+        // Picked on purpose: this machine's github is not used instead, and the notice names it.
+        choose(&mut settings, "t", "github", McpSelection { host: Some("m1".into()), ..Default::default() });
+        let resolution = resolve_with_peers(&settings, &scope, &mac, &env, &secrets);
+        assert!(resolution.servers.is_empty());
+        assert_eq!(resolution.left_out[0].problem.hint.as_deref(), Some("Wake Mac, or use this machine's github in this thread."));
+    }
+
+    #[test]
+    fn a_switch_turns_the_name_off_wherever_it_is_and_coordinators_still_opt_in() {
+        let mut settings = gateway(vec![("github", McpServer { enabled: false, ..http("https://gh", vec![]) })]);
+        let scope = Scope { project_id: Some("p"), thread_id: Some("t"), coordinator: false };
+        let mac = [peer("m1", "Mac", true, vec![shared("github", "http"), shared("memory", "stdio")])];
+        // Switched off in this machine's list only: the other machine's of the same name fills in.
+        assert_eq!(
+            routes(&resolve_with_peers(&settings, &scope, &mac, &env, &secrets)),
+            vec![("github", Some("m1")), ("memory", Some("m1"))]
+        );
+        choose(&mut settings, "t", "github", McpSelection { enabled: Some(false), ..Default::default() });
+        assert_eq!(routes(&resolve_with_peers(&settings, &scope, &mac, &env, &secrets)), vec![("memory", Some("m1"))]);
+        let lead = Scope { project_id: Some("p"), thread_id: Some("lead"), coordinator: true };
+        assert!(resolve_with_peers(&settings, &lead, &mac, &env, &secrets).servers.is_empty());
+        choose(&mut settings, "lead", "memory", McpSelection { enabled: Some(true), ..Default::default() });
+        assert_eq!(routes(&resolve_with_peers(&settings, &lead, &mac, &env, &secrets)), vec![("memory", Some("m1"))]);
+        settings.enabled = false;
+        assert_eq!(resolve_with_peers(&settings, &scope, &mac, &env, &secrets), Resolution::default());
+    }
+
+    #[test]
+    fn a_remote_route_lasts_while_the_same_machine_gives_it_even_offline() {
+        let mut settings = gateway(vec![]);
+        let scope = Scope { project_id: Some("p"), thread_id: Some("t"), coordinator: false };
+        let mut mac = [peer("m1", "Mac", true, vec![shared("linear", "http")])];
+        let routed = resolve_with_peers(&settings, &scope, &mac, &env, &secrets).servers.remove(0);
+        assert!(still_routes_remote(&settings, &scope, &routed, &mac));
+        mac[0].online = false;
+        assert!(still_routes_remote(&settings, &scope, &routed, &mac), "a call then answers machine_offline");
+        mac[0].online = true;
+        // This machine gets a linear of its own: it wins, so the route to the Mac ends.
+        settings.servers.insert("linear".into(), http("https://linear", vec![]));
+        assert!(!still_routes_remote(&settings, &scope, &routed, &mac));
+        settings.servers.clear();
+        // The Mac stops sharing it.
+        mac[0].servers.clear();
+        assert!(!still_routes_remote(&settings, &scope, &routed, &mac));
     }
 
     #[test]
