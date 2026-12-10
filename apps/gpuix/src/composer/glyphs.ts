@@ -12,7 +12,6 @@ import {
   GitBranchIcon,
   GitForkIcon,
   File01Icon,
-  Edit02Icon,
   CursorPointer01Icon,
   FolderLibraryIcon,
   Image01Icon,
@@ -33,6 +32,7 @@ import {
   Tick02Icon,
 } from '@hugeicons/core-free-icons'
 import { filled, glyph, ICONS } from '../icons.tsx'
+import { N } from '../nav/glyphs.ts'
 
 export const G = {
   folder: ICONS.folder,
@@ -59,8 +59,8 @@ export const G = {
   file: glyph(File01Icon),
   /** `WorkflowIcon` = WorkflowSquare01 (compact, reconnect, activity). */
   workflow: glyph(WorkflowSquare01Icon),
-  /** `ChangesIcon` = Edit02. */
-  changes: glyph(Edit02Icon),
+  /** Changes is the plain pencil (`N.pencil`, Edit03), as in the Environment panel: Edit02's underline sat ~2 px below the label's baseline (#438). */
+  changes: N.pencil,
   /** `FoldersIcon` = FolderLibrary at the folder stroke. */
   folders: glyph(FolderLibraryIcon, 2),
   star: glyph(StarIcon),
