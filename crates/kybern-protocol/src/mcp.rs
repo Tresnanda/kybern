@@ -245,6 +245,9 @@ pub struct McpServerEntry {
     /// Kybern holds a usable OAuth sign-in for it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub signed_in: bool,
+    /// It offers an OAuth sign-in. Optional while it answers without one: only `needs_sign_in` requires it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub can_sign_in: bool,
     /// What to fix, when it can't be used (a missing variable, a failed start).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<crate::rpc::Problem>,

@@ -44,6 +44,16 @@ fn failed_problem(name: &str, detail: &str) -> Problem {
         .with_action(ProblemAction::new("open_tools_settings", "Open Settings").with_params(serde_json::json!({ "server": name })))
 }
 
+/// A probe's finding as Settings shows it: a server that answers without a sign-in is connected, even when it
+/// offers one.
+fn probe_status(found: OAuthStatus) -> McpServerStatus {
+    match found {
+        OAuthStatus::SignedIn | OAuthStatus::Anonymous => McpServerStatus::Connected,
+        OAuthStatus::SignedOut => McpServerStatus::NeedsSignIn,
+        OAuthStatus::Refused | OAuthStatus::Unreachable => McpServerStatus::Failed,
+    }
+}
+
 /// One server's card: its status, sign-in and problem. `probe` checks an HTTP server's address and sign-in
 /// (at most every 10 s); without it only what is known is reported. Servers that are off are never contacted.
 pub(super) async fn entry(state: &AppState, name: &str, probe: bool, fresh: bool) -> Option<McpServerEntry> {
@@ -56,6 +66,7 @@ pub(super) async fn entry(state: &AppState, name: &str, probe: bool, fresh: bool
         server: server.clone(),
         status: McpServerStatus::Unknown,
         signed_in: false,
+        can_sign_in: false,
         problem: None,
         scope: None,
     };
@@ -78,6 +89,7 @@ pub(super) async fn entry(state: &AppState, name: &str, probe: bool, fresh: bool
         McpTransport::Http { .. } => {
             let target = super::signin::oauth_target(state, name).ok();
             entry.signed_in = target.as_ref().is_some_and(|target| runtime.oauth.holds_token(target));
+            let static_key = matches!(&server.transport, McpTransport::Http { headers, .. } if headers.iter().any(|header| header.name.eq_ignore_ascii_case("authorization")));
             let contact = probe && gateway.enabled && server.enabled;
             entry.status = match (contact, runtime.cached_probe(name).filter(|_| !fresh)) {
                 (_, Some(status)) => status,
@@ -87,7 +99,6 @@ pub(super) async fn entry(state: &AppState, name: &str, probe: bool, fresh: bool
                     let status = match &target {
                         None => McpServerStatus::Failed,
                         Some(target) => {
-                            let static_key = matches!(&server.transport, McpTransport::Http { headers, .. } if headers.iter().any(|header| header.name.eq_ignore_ascii_case("authorization")));
                             if static_key {
                                 if runtime.oauth.reachable(&target.url).await {
                                     McpServerStatus::Connected
@@ -95,11 +106,7 @@ pub(super) async fn entry(state: &AppState, name: &str, probe: bool, fresh: bool
                                     McpServerStatus::Failed
                                 }
                             } else {
-                                match runtime.oauth.status(target).await {
-                                    OAuthStatus::SignedIn | OAuthStatus::NoSignIn => McpServerStatus::Connected,
-                                    OAuthStatus::SignedOut => McpServerStatus::NeedsSignIn,
-                                    OAuthStatus::Unreachable => McpServerStatus::Failed,
-                                }
+                                probe_status(runtime.oauth.status(target).await)
                             }
                         }
                     };
@@ -108,6 +115,7 @@ pub(super) async fn entry(state: &AppState, name: &str, probe: bool, fresh: bool
                 }
             };
             entry.signed_in = target.as_ref().is_some_and(|target| runtime.oauth.holds_token(target));
+            entry.can_sign_in = !static_key && target.as_ref().is_some_and(|target| runtime.oauth.offered_sign_in(&target.url));
             match entry.status {
                 McpServerStatus::Failed => entry.problem = Some(failed_problem(name, &format!("{name} couldn't be reached."))),
                 McpServerStatus::NeedsSignIn => {

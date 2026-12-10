@@ -316,10 +316,12 @@ impl TokenStore for MemoryTokens {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OAuthStatus {
     SignedIn,
-    /// It offers an OAuth sign-in Kybern doesn't hold.
+    /// It refused an `initialize` without a sign-in, and offers an OAuth sign-in Kybern doesn't hold.
     SignedOut,
-    /// It answers but offers no OAuth sign-in.
-    NoSignIn,
+    /// It answered without a sign-in. One it offers anyway is optional ([`OAuthClient::offered_sign_in`]).
+    Anonymous,
+    /// It refused an `initialize` and offers no OAuth sign-in: it wants a key of its own.
+    Refused,
     Unreachable,
 }
 
@@ -813,19 +815,64 @@ impl OAuthClient {
         self.http.head(url).send().await.is_ok()
     }
 
+    /// Sends the server an `initialize`, with Kybern's sign-in when it holds one. As T3 Code's relay decides, only
+    /// a server that refuses it (401) needs a sign-in; offering OAuth metadata alone doesn't make one required.
     pub async fn status(&self, server: &OAuthServer) -> OAuthStatus {
-        if self.access_token(server, None).await.is_some() {
-            return OAuthStatus::SignedIn;
+        let mut token = self.access_token(server, None).await;
+        let mut answer = self.initialize(&server.url, token.as_deref()).await;
+        if answer == Some(401)
+            && let Some(used) = token.take()
+        {
+            // The upstream may have revoked it early: refreshed once, as the relay does.
+            token = self.access_token(server, Some(&used)).await.filter(|next| *next != used);
+            if token.is_some() {
+                answer = self.initialize(&server.url, token.as_deref()).await;
+            }
         }
-        if self.discover(&server.url).await.is_some() {
-            return OAuthStatus::SignedOut;
+        let offered = self.discover(&server.url).await.is_some();
+        match answer {
+            None => {
+                // Asked again next time, rather than reporting a server that's back as having no sign-in.
+                self.discovered.lock().unwrap().remove(&server.url);
+                OAuthStatus::Unreachable
+            }
+            Some(401) if offered => OAuthStatus::SignedOut,
+            Some(401) => OAuthStatus::Refused,
+            Some(_) if token.is_some() => OAuthStatus::SignedIn,
+            Some(_) => OAuthStatus::Anonymous,
         }
-        if self.reachable(&server.url).await {
-            return OAuthStatus::NoSignIn;
+    }
+
+    /// The HTTP status of an `initialize`; the upstream session it opens is closed again.
+    async fn initialize(&self, url: &str, token: Option<&str>) -> Option<u16> {
+        let body = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 0,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": { "name": "kybern", "version": env!("CARGO_PKG_VERSION") },
+            },
+        });
+        let with_token = |request: reqwest::RequestBuilder| match token {
+            Some(token) => request.bearer_auth(token),
+            None => request,
+        };
+        let request = self.http.post(url).header(reqwest::header::ACCEPT, "application/json, text/event-stream").json(&body);
+        let response = with_token(request).send().await.ok()?;
+        if let Some(session) = response.headers().get("mcp-session-id").cloned() {
+            let close = with_token(self.http.delete(url).header("mcp-session-id", session));
+            tokio::spawn(async move {
+                let _ = close.send().await;
+            });
         }
-        // Asked again next time, rather than reporting a server that's back as having no sign-in.
-        self.discovered.lock().unwrap().remove(&server.url);
-        OAuthStatus::Unreachable
+        Some(response.status().as_u16())
+    }
+
+    /// Whether the last discovery found an OAuth sign-in at this address; reads only what is cached.
+    pub fn offered_sign_in(&self, url: &str) -> bool {
+        self.discovered.lock().unwrap().get(url).is_some_and(|(at, value)| at.elapsed() < DISCOVERY_TTL && value.is_some())
     }
 
     /// Whether the server's address offers an OAuth sign-in (cached for ten minutes).

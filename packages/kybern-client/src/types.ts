@@ -3270,6 +3270,8 @@ export interface McpServerEntry {
   server: McpServer;
   status: McpServerStatus;
   signed_in?: boolean;
+  /** It offers an OAuth sign-in; optional unless `status` is `needs_sign_in`. */
+  can_sign_in?: boolean;
   problem?: Problem | null;
   scope?: McpServerScope | null;
 }

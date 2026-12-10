@@ -17,7 +17,7 @@ use axum::routing::any;
 use axum::{Json, Router};
 use futures::StreamExt;
 use http_body_util::BodyExt;
-use kybern_protocol::McpTransport;
+use kybern_protocol::{McpServerStatus, McpTransport};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -273,6 +273,8 @@ async fn http_relay(
     };
     // Unlike T3, whose adapters turn a failed handshake into a card, every harness gets the thread's card here.
     let sign_in_required = || {
+        // Settings shows what the relay last found, as T3 Code's gateway does.
+        runtime.remember_probe(&route.server, McpServerStatus::NeedsSignIn);
         // Another machine's session has no thread here: the sign-in is done on this machine.
         if binding.peer.is_some() {
             let here = super::peers::this_machine_name(state);
@@ -357,6 +359,9 @@ async fn http_relay(
     if status.is_redirection() {
         tracing::warn!(target: "kybern::mcp", server = %route.server, "refused an upstream redirect");
         return refuse(StatusCode::BAD_GATEWAY, "mcp_upstream_redirect", &format!("{} answered with a redirect.", route.server));
+    }
+    if status.is_success() && runtime.cached_probe(&route.server) == Some(McpServerStatus::NeedsSignIn) {
+        runtime.remember_probe(&route.server, McpServerStatus::Connected);
     }
     if let Some(issued) = response.headers().get(SESSION_HEADER).and_then(|value| value.to_str().ok())
         && status.is_success()

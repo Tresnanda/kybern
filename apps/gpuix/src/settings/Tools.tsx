@@ -3,7 +3,8 @@
 // two-column grids under their headings: your servers (tile, name, one line, Sign in when needed, the switch; the row opens the
 // server's sheet), servers found in your agents' configs and the catalog of services (each row adds it). One column when the
 // pane is narrow; the search filters all three. With the switch on, Codex's own connectors stay at the bottom (D19).
-import { useEffect, useState, type ReactNode } from 'react'
+import { createPortal, type PublicInstance } from '@gpuix/react'
+import { useContext, useEffect, useState, type ReactNode } from 'react'
 import { asError } from '../../../../packages/kybern-client/src/problem.ts'
 import type { McpFoundServer, McpServer, McpServerEntry, McpServersListResult } from '../../../../packages/kybern-client/src/types.ts'
 import { Button } from '../kit/Button.tsx'
@@ -27,6 +28,7 @@ import { toastProblem } from '../problems/toast.ts'
 import { getClient, requireClient, useApp } from '../state.ts'
 import { useBoxWidth } from '../usage/useBoxWidth.ts'
 import { Label, useTheme } from '../ui.tsx'
+import { SettingsLayer } from './anchor.ts'
 import { PageBlock, Row, SectionHeading } from './controls.tsx'
 import { Integrations } from './Integrations.tsx'
 import { useResource } from './resource.ts'
@@ -103,6 +105,7 @@ function Gateway() {
   const t = useTheme()
   const servers = useServerList()
   const found = useResource('mcp.found', {})
+  const layer = useContext(SettingsLayer)
   const [editing, setEditing] = useState<Editing | null>(null)
   const [token, setToken] = useState<CatalogEntry | null>(null)
   const [adding, setAdding] = useState<string | null>(null)
@@ -187,7 +190,7 @@ function Gateway() {
       <Button testId="mcp-search-clear" variant="secondary" size="sm" onClick={() => setQuery('')}>Clear search</Button>
     </div></PageBlock>}
     {!query.trim() && <CodexConnectors />}
-    {editing && <ServerDialog
+    {sheets(layer, <>{editing && <ServerDialog
       initial={editing.draft}
       entry={sheetEntry}
       dropped={editing.dropped}
@@ -198,9 +201,12 @@ function Gateway() {
       onRemove={(name) => actions.remove(name)}
       onCheck={(name) => actions.check(name)}
     />}
-    {token && <TokenDialog entry={token} onClose={() => setToken(null)} onSave={(value) => addService(token, value)} />}
+    {token && <TokenDialog entry={token} onClose={() => setToken(null)} onSave={(value) => addService(token, value)} />}</>)}
   </>
 }
+
+/** The sheets open beside the page's list, not in it: a field focused in a row of the list scrolls the page to that row. */
+const sheets = (layer: PublicInstance | null, content: ReactNode) => (layer ? createPortal(content, layer) : content)
 
 interface ServerActions {
   save: (entry: McpServerEntry, patch: Partial<McpServer>) => Promise<void>

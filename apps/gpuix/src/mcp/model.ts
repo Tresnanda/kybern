@@ -16,6 +16,11 @@ export function needsSignIn(entry: Pick<McpServerEntry, 'signed_in' | 'status'>)
   return entry.status === 'needs_sign_in' && !entry.signed_in
 }
 
+/** The sheet's Sign in: required, or optional for a server that answers without one but offers it. */
+export function offersSignIn(entry: Pick<McpServerEntry, 'signed_in' | 'status' | 'can_sign_in'>): boolean {
+  return needsSignIn(entry) || (!entry.signed_in && !!entry.can_sign_in && entry.status !== 'off')
+}
+
 export function sortServers<T extends Pick<McpServerEntry, 'signed_in' | 'status'>>(entries: readonly T[]): T[] {
   return [...entries.filter(needsSignIn), ...entries.filter((entry) => !needsSignIn(entry))]
 }

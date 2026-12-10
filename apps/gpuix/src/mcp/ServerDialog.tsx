@@ -25,7 +25,7 @@ import { useSettingsModal } from '../settings/controls.tsx'
 import { requireClient } from '../state.ts'
 import { FONT_MONO } from '../theme.ts'
 import { Label, useTheme } from '../ui.tsx'
-import { draftErrors, firstToEnter, hasErrors, needsSignIn, serverFromDraft, statusLabel, statusTone, variableDraft, type ServerDraft, type VariableDraft } from './model.ts'
+import { draftErrors, firstToEnter, hasErrors, offersSignIn, serverFromDraft, statusLabel, statusTone, variableDraft, type ServerDraft, type VariableDraft } from './model.ts'
 import { ServerTile } from './ServerTile.tsx'
 import { SignInPanel } from './SignInPanel.tsx'
 import { signInTo, usePendingSignIn } from './signIn.ts'
@@ -80,7 +80,7 @@ export function ServerDialog({ initial, entry, taken, dropped = [], onClose, onS
     <DialogBody footer scroll>
       {entry && <StatusWell entry={entry} onSignOut={onSignOut} onCheck={onCheck} />}
       <Field label="Name">
-        <TextField testId="mcp-server-name" label="Name" mono placeholder="github" value={draft.name} invalid={!!nameError} autoFocus={!focusRow} {...{ spellcheck: false, autocomplete: 'off' }} onChange={(value) => change({ name: value.toLowerCase() })} onSubmit={() => void save()} width="100%" />
+        <TextField testId="mcp-server-name" label="Name" placeholder="github" value={draft.name} invalid={!!nameError} autoFocus={!focusRow} {...{ spellcheck: false, autocomplete: 'off' }} onChange={(value) => change({ name: value.toLowerCase() })} onSubmit={() => void save()} width="100%" />
         {nameError && <FieldError>{nameError}</FieldError>}
       </Field>
       <Segmented testId="mcp-server-kind" aria-label="How Kybern reaches it" value={draft.kind} onChange={(kind) => change({ kind: kind as ServerDraft['kind'] })} options={[{ value: 'stdio', label: 'Command' }, { value: 'http', label: 'URL' }]} />
@@ -192,7 +192,7 @@ function StatusWell({ entry, onSignOut, onCheck }: { entry: McpServerEntry; onSi
     <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
       <ServerTile name={entry.name} transport={entry.server.transport} listed signedIn={!!entry.signed_in} />
       <Label color={color} size={14} lineHeight={20} weight={500} truncate style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{status}</Label>
-      {needsSignIn(entry) && !sign && <Button testId="mcp-server-status-sign-in" size="sm" onClick={() => void signInTo(entry.name)}>Sign in</Button>}
+      {offersSignIn(entry) && !sign && <Button testId="mcp-server-status-sign-in" size="sm" onClick={() => void signInTo(entry.name)}>Sign in</Button>}
       {entry.signed_in && onSignOut && <Button testId="mcp-server-sign-out" size="sm" busy={busy} disabled={busy} onClick={() => void signOut()}>Sign out</Button>}
     </div>
     {/* Lined up with the status text (the tile's 40 and the 12 after it); a ghost button's label, inside its 8 of padding. */}
