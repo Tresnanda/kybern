@@ -38,6 +38,8 @@ pub mod features {
     pub const FORK_V1: &str = "fork.v1";
     pub const MOVE_V1: &str = "move.v1";
     pub const FILES_PUSH_V1: &str = "files.push.v1";
+    /// `peer.asset.put`: a send queued for this machine while it was away brings its attachments (#446).
+    pub const ASSETS_PUSH_V1: &str = "assets.push.v1";
     pub const CLIPBOARD_V1: &str = "clipboard.v1";
     pub const PORTS_DIRECT_V1: &str = "ports.direct.v1";
     pub const PORTS_V1: &str = "ports.v1";
@@ -150,7 +152,7 @@ pub mod features {
     pub const SCHEDULES_AGENT_V1: &str = "schedules.agent.v1";
 
     /// Every feature the network design names, in design order.
-    pub const ALL: [&str; 40] = [
+    pub const ALL: [&str; 41] = [
         NETWORK_V1,
         SPACES_SYNC_V1,
         RELAY_V1,
@@ -159,6 +161,7 @@ pub mod features {
         FORK_V1,
         MOVE_V1,
         FILES_PUSH_V1,
+        ASSETS_PUSH_V1,
         CLIPBOARD_V1,
         PORTS_V1,
         PORTS_DIRECT_V1,

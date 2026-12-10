@@ -44,6 +44,11 @@ function applyItem(item: OutboxItem) {
   else if (phase.phase === 'failed') { sends.delete(item.id); updatePending(follow.threadId, follow.sendId, { state: 'failed', error: asSendFailure(phase.error) }) }
 }
 
+/** A chat the app held for its attachments (`holdCreate` in `store.ts`) was made, or could not be: told the way an outbox item is. */
+export function reportHeld(id: string, state: 'delivered' | 'failed', error?: string) {
+  applyItem({ id, kind: 'thread_create', state, attempts: 1, last_error: error ?? null } as OutboxItem)
+}
+
 /** Chats still waiting from before this window started: shown again, with their first message. */
 function restoreChat(item: OutboxItem) {
   const params = item.payload as ThreadsCreateParams | null

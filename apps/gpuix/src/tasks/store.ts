@@ -111,7 +111,16 @@ export function pick(id: string, sequence: string[], range = false) {
 export function upsert(task: TaskItem) {
   const old = state.tasks[task.id]
   if (old && (old.revision > task.revision || (old.revision === task.revision && old.updated_at > task.updated_at))) return
+  const kept = shown.get(task.id)
+  if (kept) kept.task = task
   setTasks({ tasks: { ...state.tasks, [task.id]: task } })
+}
+/** Tasks of another machine opened from an agent's card (#445): the list keeps them across reloads that don't include them. */
+const shown = new Map<string, { task: TaskItem; environment: ReturnType<typeof activeEnvironment> }>()
+/** Show a task another machine holds (its owner is pinned by the caller, so edits go there). */
+export function showTaskOf(task: TaskItem) {
+  shown.set(task.id, { task, environment: activeEnvironment() })
+  upsert(task)
 }
 function change(map: Record<string, TaskItem>, event: TaskItemsChangedNotification) {
   const next = { ...map }
@@ -140,6 +149,7 @@ export async function refreshTasks() {
     if (token !== generation) return
     recordFederation('tasks', all ? result.federation : null)
     let map = Object.fromEntries(result.tasks.map((task) => [task.id, task]))
+    for (const [id, kept] of shown) if (!map[id] && kept.environment === activeEnvironment()) map[id] = kept.task
     for (const event of queue) map = change(map, event)
     setTasks({ tasks: map, loaded: true, error: null, federation: all ? (result.federation ?? null) : null })
   } catch (error) {

@@ -14,6 +14,7 @@
 //! [`Network::publish_ops`], [`peers::Peers`] and [`Network::found`].
 
 pub mod accounts_sync;
+pub mod asset_push;
 pub mod broker;
 pub mod client_grant;
 pub mod clipboard;
@@ -463,6 +464,7 @@ impl Network {
             features::APP_UPDATE_V1.to_string(),
             features::HARNESS_UPDATE_V1.to_string(),
             features::FILES_PUSH_V1.to_string(),
+            features::ASSETS_PUSH_V1.to_string(),
             features::PORTS_V1.to_string(),
             features::PORTS_DIRECT_V1.to_string(),
             features::PORTS_DIRECT_V2.to_string(),

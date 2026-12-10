@@ -590,6 +590,7 @@ Daemon-to-daemon methods (`peer.*`) are refused unless the principal is
 | `peer.relay.open/data/close` | `machine:relay` | §3.4. |
 | `peer.delegate` / `peer.delegation.get` / `peer.delegation.cancel` | `machine:delegate` | §6.2. |
 | `peer.thread.create` / `peer.thread.send` | `machine:delegate` | Outbox delivery and composer sends routed by a daemon. |
+| `peer.asset.put` | `machine:delegate` | The attachments a queued composer send names, in chunks under the same asset id, before the send (#446). |
 | `peer.tool.call` | `machine:tools` | §6.3. |
 | `peer.git.bundle` / `peer.git.import` | `machine:delegate` | §6.2 and §7. Streamed. |
 | `peer.files.push` | `machine:files` | §8.1. |
@@ -656,7 +657,7 @@ the target.
   to `environment_id`), `network_protocol: u32` (starting at 1), and
   `features: Vec<String>`.
 - The features: `network.v1`, `relay.v1`, `delegate.remote.v1`,
-  `tools.forward.v1`, `fork.v1`, `move.v1`, `files.push.v1`, `clipboard.v1`,
+  `tools.forward.v1`, `fork.v1`, `move.v1`, `files.push.v1`, `assets.push.v1`, `clipboard.v1`,
   `ports.v1`, `settings.fanout.v1`, `notes.federated.v1`, `secrets.store.v1`,
   `login.broker.v1`.
 - Peers and clients check features before they offer an action. A missing

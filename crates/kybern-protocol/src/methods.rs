@@ -3231,6 +3231,35 @@ pub struct AssetInfo {
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
+/// The largest upload `POST /assets` takes, and the most attachment bytes one queued send keeps for a machine
+/// that is away (`outbox.enqueue`, #446). Clients mirror it as `ATTACHMENT_LIMIT_BYTES`.
+pub const MAX_ASSET_BYTES: u64 = 50 * 1024 * 1024;
+
+/// Bytes of an asset per `peer.asset.put` call.
+pub const ASSET_PUT_CHUNK_BYTES: usize = 4 * 1024 * 1024;
+
+/// `peer.asset.put`: one chunk of an attachment a queued send names, stored on the target under the same id
+/// (#446). The target keeps a partial upload beside its assets until the last byte, then checks the hash.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PeerAssetPutParams {
+    pub asset_id: AssetId,
+    pub name: String,
+    pub media_type: String,
+    pub size: u64,
+    /// Lowercase hex SHA-256 of the whole asset.
+    pub sha256: String,
+    /// Where this chunk starts. At most the bytes the target holds; it keeps what came before and drops the rest.
+    pub offset: u64,
+    /// Standard base64 of at most [`ASSET_PUT_CHUNK_BYTES`] bytes.
+    pub data: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PeerAssetPutResult {
+    /// The bytes the target holds; `size` once the asset is stored.
+    pub have: u64,
+}
+
 // ---- git and GitHub ----
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -6110,6 +6139,8 @@ method!(PeerAccountsList, "peer.accounts.list", Some(Scope::MachineDelegate), Em
 // `threads.send`, which already take a client-chosen `thread_id` and `message_id`, so a repeat is the first.
 method!(PeerThreadCreate, "peer.thread.create", Some(Scope::MachineDelegate), ThreadsCreateParams, Thread);
 method!(PeerThreadSend, "peer.thread.send", Some(Scope::MachineDelegate), ThreadsSendParams, ThreadsSendResult);
+// The attachments a queued composer send names travel ahead of it (#446).
+method!(PeerAssetPut, "peer.asset.put", Some(Scope::MachineDelegate), PeerAssetPutParams, PeerAssetPutResult);
 // Shared state (M5; payloads in shared_state.rs). `peer.settings.*` need `machine:settings` on the target.
 method!(SettingsNetworkViewMethod, "settings.network_view", Some(Scope::OrchestrationRead), Empty, SettingsNetworkView);
 method!(SettingsShare, "settings.share", Some(Scope::OrchestrationOperate), SettingsShareParams, SettingsShareResult);
@@ -6519,6 +6550,7 @@ registry!(
     PeerAccountsList,
     PeerThreadCreate,
     PeerThreadSend,
+    PeerAssetPut,
     SchedulesList,
     SchedulesGet,
     SchedulesCreate,
