@@ -51,7 +51,11 @@ impl SignIns {
 /// The server `name` as a sign-in needs it: its address and OAuth client, secrets read. Only HTTP servers
 /// sign in.
 pub fn oauth_target(state: &AppState, name: &str) -> Result<OAuthServer, RpcError> {
-    let settings = state.settings.get();
+    oauth_target_in(&state.settings.get(), name)
+}
+
+/// [`oauth_target`] from these settings.
+pub fn oauth_target_in(settings: &kybern_protocol::Settings, name: &str) -> Result<OAuthServer, RpcError> {
     let gateway = &settings.mcp_gateway;
     let server = gateway.servers.get(name).ok_or_else(|| not_found(name))?;
     let mut forced = gateway.clone();

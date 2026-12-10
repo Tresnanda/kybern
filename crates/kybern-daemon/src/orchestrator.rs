@@ -50,6 +50,7 @@ mod login_borrow;
 mod login_request;
 mod mcp_apps;
 mod mcp_gateway;
+mod mcp_proposals;
 mod messaging;
 pub(crate) mod move_thread;
 mod note_claims;
@@ -468,6 +469,9 @@ impl Orchestrator {
             }
             if schedule_tools::is_tool(name) {
                 return self.execute_schedule_tool(thread, turn_id, &live, name, arguments).await;
+            }
+            if mcp_proposals::is_tool(name) {
+                return self.execute_mcp_proposal_tool(thread, turn_id, &live, name, arguments).await;
             }
             if agent_items::is_tool(name) {
                 return self.execute_notes_tasks_tool(thread, turn_id, &live, name, arguments).await;
@@ -4790,6 +4794,9 @@ impl Orchestrator {
                     tools.retain(|tool| cfg!(target_os = "macos") || tool.name != PERMISSION_REQUEST_TOOL);
                     // Provider subagents' and inbound threads have no schedules.
                     tools.retain(|tool| schedule_tools::offered_to(thread) || !schedule_tools::is_tool(&tool.name));
+                    // Proposing MCP servers needs the gateway on.
+                    let gateway_tools = mcp_proposals::offered_to(thread) && self.mcp_gateway_on();
+                    tools.retain(|tool| gateway_tools || !mcp_proposals::is_tool(&tool.name));
                     if thread.coordinator_project_id.is_some() {
                         // Only the project Coordinator is offered the git tool.
                         tools.push(crate::lead_git::tool_definition());
@@ -6561,12 +6568,18 @@ pub(crate) fn request_call_budget(name: &str, arguments: &serde_json::Value) -> 
     login_request::call_budget(name)
         .or_else(|| request_tools::call_budget(name, arguments))
         .or_else(|| schedule_tools::call_budget(name))
+        .or_else(|| mcp_proposals::call_budget(name))
         .or_else(|| provision::call_budget(name, arguments))
 }
 
 /// The schedule tools (`kybern_schedule`, `kybern_schedules_list`, `kybern_schedule_delete`, `kybern_schedule_run_now`).
 pub(crate) fn schedule_tool_definitions() -> Vec<kybern_drivers::NativeToolDefinition> {
     schedule_tools::tool_definitions()
+}
+
+/// The MCP gateway tools (`kybern_mcp_propose`, `kybern_mcp_found`), offered while the gateway is on.
+pub(crate) fn mcp_proposal_tool_definitions() -> Vec<kybern_drivers::NativeToolDefinition> {
+    mcp_proposals::tool_definitions()
 }
 
 /// The summoned-card tools offered to agent sessions.
@@ -11824,4 +11837,5 @@ for line in sys.stdin:
     include!("orchestrator/claude_session_tests.rs");
     include!("orchestrator/session_clear_tests.rs");
     include!("orchestrator/schedule_tools_tests.rs");
+    include!("orchestrator/mcp_proposals_tests.rs");
 }

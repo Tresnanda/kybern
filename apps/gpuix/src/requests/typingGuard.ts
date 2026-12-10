@@ -8,6 +8,7 @@
 // (`RequestStack` pauses it for as long as the card is held). Keyed by approval id. A decision is made once, when the card is
 // first seen: a card that was not held never becomes held later, and one that was released stays released.
 import { scheduleProposalInput } from '../../../../packages/kybern-client/src/scheduleTools.ts'
+import { mcpProposalInput } from '../../../../packages/kybern-client/src/mcpProposals.ts'
 import { useSyncExternalStore } from 'react'
 import type { ApprovalRequest } from '../../../../packages/kybern-client/src/types.ts'
 import { isUserInput } from '../../../../packages/kybern-client/src/userInput.ts'
@@ -137,6 +138,7 @@ export function holdTitle(approval: ApprovalRequest, provider: string | undefine
   if (pick && !isElementPick(pick.kind)) return `${cap} needs you to choose something`
   if (briefProposalInput(approval) || settingsProposalInput(approval) || noteChangesProposalInput(approval)) return `${cap} has a proposal`
   if (scheduleProposalInput(approval)) return `${cap} proposes a schedule`
+  if (mcpProposalInput(approval)) return `${cap} proposes an MCP server`
   if (isUserInput(approval)) return `${cap} has a question`
   return `${cap} needs your input`
 }

@@ -14,6 +14,7 @@ import { Details } from "../ui/Problem";
 import { coordinatorCardLine } from "../../../../packages/kybern-client/src/coordinatorCards";
 import { secretRequestInput } from "../../../../packages/kybern-client/src/secretRequest";
 import { scheduleProposalInput, scheduleProposalRecord, scheduleProposalSaved } from "../../../../packages/kybern-client/src/scheduleTools.ts";
+import { mcpProposalInput, mcpProposalRecord } from "../../../../packages/kybern-client/src/mcpProposals.ts";
 import { plainTiming, timingPhrase } from "../../../../packages/kybern-client/src/scheduleFormat.ts";
 import { agentResultItems, threadMessagePart } from "../../../../packages/kybern-client/src/delegations";
 import {
@@ -326,6 +327,8 @@ function SettledApproval({
     const saved = scheduleProposalSaved(schedule, decision);
     return <RequestRecordLine record={record.tone === "done" ? { ...record, detail: timingPhrase(plainTiming((saved ?? schedule.draft).timing)) } : record} />;
   }
+  const mcp = mcpProposalInput(approval);
+  if (mcp) return <RequestRecordLine record={mcpProposalRecord(mcp, decision, false)!} />;
   const card = decision ? coordinatorCardLine(approval, decision) : null;
   if (card) return <CoordinatorCardLine parts={card} decision={decision} />;
   const record = requestRecord(approval, decision, live, undefined, answeredBy);
@@ -543,7 +546,7 @@ export const TranscriptBlock = memo(function TranscriptBlock({
       );
     case "approval": {
       // A summoned card whose turn ended unanswered reads as its record ("ended with the turn").
-      const ended = !block.decision && !threadLive(threadId) && (!!requestRecord(block.approval, null, false) || !!scheduleProposalInput(block.approval));
+      const ended = !block.decision && !threadLive(threadId) && (!!requestRecord(block.approval, null, false) || !!scheduleProposalInput(block.approval) || !!mcpProposalInput(block.approval));
       if (block.decision || ended)
         return (
           <View style={{ paddingVertical: 8 }}>

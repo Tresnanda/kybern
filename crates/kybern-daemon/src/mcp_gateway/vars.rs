@@ -80,6 +80,17 @@ pub fn expand(value: &str, lookup: &dyn Fn(&str) -> Option<String>, missing: &mu
     out
 }
 
+/// The variables `value` names, in order, each once.
+pub fn reference_names(value: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for reference in references(value) {
+        if !names.iter().any(|name| name == reference.name) {
+            names.push(reference.name.to_string());
+        }
+    }
+    names
+}
+
 /// Whether `value` is only a reference, alone or after an auth scheme (`Bearer ${TOKEN}`). An import keeps
 /// such a value; anything else (a written key, or a default that could hold one) is asked for again.
 pub fn is_plain_reference(value: &str) -> bool {

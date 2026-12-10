@@ -9,9 +9,12 @@
 //!   (many sessions over one process: ids, notifications, requests from the server, subscriptions);
 //! - relay forwarding: [`relay`] (`/mcp/up/<name>`) and [`client`] (the daemon's own MCP client of a route,
 //!   for harnesses that take a flattened tool list);
+//! - agents' proposals: [`propose`] (what `kybern_mcp_propose` turns into a card, and what Approve adds) and
+//!   [`catalog`] (the catalog's verified addresses, the same list as Settings → Tools');
 //! - [`rpc`]: `mcp.*` methods; [`icons`]: `mcp.icon` (a server's own icon for Settings → Tools);
 //! - across machines: [`peers`] (other machines' shared lists, forwarding a route to its host, and serving
 //!   other machines' sessions here).
+pub mod catalog;
 pub mod client;
 pub mod found;
 pub mod icons;
@@ -19,6 +22,7 @@ pub mod mux;
 pub mod oauth;
 pub mod peers;
 pub mod pool;
+pub mod propose;
 pub mod relay;
 pub mod resolve;
 pub mod rpc;

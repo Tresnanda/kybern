@@ -44,6 +44,9 @@ Hand a self-contained task to another agent with `kybern_agent_delegate`; it run
 ## Schedules
 Propose later or recurring work with `kybern_schedule`; the user approves a card. Asked only to schedule it, don't do the work now.
 
+## MCP servers
+To add an MCP server to the user's gateway, propose it with `kybern_mcp_propose`; the user approves a card. Use `catalog_id` for a known service rather than a URL, or import one from `kybern_mcp_found`. Pass keys only as `${NAME}` references.
+
 ## Machines
 Your user's machines form a network. Check `kybern_machines` before naming one, then pass `machine` to a Kybern tool to run it there; `project` picks that machine's project when its checkout of this repository is not the one you mean. Paths are that machine's own.
 - A tool fails at once when the machine is offline. `kybern_agent_delegate` with `machine` queues work for it instead.

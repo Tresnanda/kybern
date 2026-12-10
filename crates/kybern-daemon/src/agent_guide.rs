@@ -10,11 +10,11 @@
 use std::collections::BTreeSet;
 
 /// Bumped with every wording change so a changed guide is a deliberate act.
-pub(crate) const GUIDE_VERSION: u32 = 25;
+pub(crate) const GUIDE_VERSION: u32 = 26;
 
 /// Hard ceiling for the rendered guide (about 1.5k tokens at 4 bytes a token).
 #[cfg(test)]
-pub(crate) const MAX_GUIDE_BYTES: usize = 8600;
+pub(crate) const MAX_GUIDE_BYTES: usize = 8900;
 
 /// Which groups of Kybern tools a session has.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -152,6 +152,16 @@ pub(crate) fn render(tools: &GuideTools) -> String {
              Propose later or recurring work with `kybern_schedule`; the user approves a card. Asked only to schedule it, don't do the work now.\n",
         );
     }
+    if tools.has("kybern_mcp_propose") {
+        out.push_str(
+            "\n## MCP servers\n\
+             To add an MCP server to the user's gateway, propose it with `kybern_mcp_propose`; the user approves a card. Use `catalog_id` for a known service rather than a URL",
+        );
+        if tools.has("kybern_mcp_found") {
+            out.push_str(", or import one from `kybern_mcp_found`");
+        }
+        out.push_str(". Pass keys only as `${NAME}` references.\n");
+    }
     if tools.has("kybern_machines") {
         out.push_str(
             "\n## Machines\n\
@@ -246,7 +256,7 @@ mod tests {
             include_str!("agent_guide_full.golden.txt").replace("\r\n", "\n"),
             "guide wording changed: bump GUIDE_VERSION and update the golden file (KYBERN_UPDATE_GOLDEN=1)"
         );
-        assert_eq!(GUIDE_VERSION, 25);
+        assert_eq!(GUIDE_VERSION, 26);
     }
 
     #[test]
@@ -317,6 +327,13 @@ mod tests {
 
         assert!(guide_for(&["kybern_schedule"]).contains("don't do the work now"));
         assert!(!none.contains("## Schedules"));
+
+        let mcp = guide_for(&["kybern_mcp_propose", "kybern_mcp_found"]);
+        assert!(
+            mcp.contains("## MCP servers") && mcp.contains("`catalog_id`") && mcp.contains("`kybern_mcp_found`") && mcp.contains("${NAME}")
+        );
+        assert!(!guide_for(&["kybern_mcp_propose"]).contains("kybern_mcp_found"), "no tool the session lacks");
+        assert!(!none.contains("## MCP servers"), "only while the gateway is on");
 
         let computer = guide_for(&["kybern_computer_act"]);
         assert!(computer.contains("kybern_computer_apps") && !computer.contains("## Notes and tasks"));

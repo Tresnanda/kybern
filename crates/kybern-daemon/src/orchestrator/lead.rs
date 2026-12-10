@@ -94,6 +94,9 @@ const LEAD_TOOLS: &[&str] = &[
     "kybern_schedules_list",
     "kybern_schedule_delete",
     "kybern_schedule_run_now",
+    // MCP gateway: proposing a server always asks the user; the list is read only.
+    "kybern_mcp_propose",
+    "kybern_mcp_found",
     // Delegation and other threads.
     "kybern_agent_capabilities",
     "kybern_agent_delegate",

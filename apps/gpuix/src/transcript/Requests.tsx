@@ -10,6 +10,8 @@ import { isUserInput, connectorApproval } from '../../../../packages/kybern-clie
 import { isElementPick, pickRequestInput } from '../../../../packages/kybern-client/src/pickRequest.ts'
 import { secretRequestInput } from '../../../../packages/kybern-client/src/secretRequest.ts'
 import { scheduleProposalInput } from '../../../../packages/kybern-client/src/scheduleTools.ts'
+import { mcpProposalInput } from '../../../../packages/kybern-client/src/mcpProposals.ts'
+import { McpProposalPanel } from '../requests/McpProposal.tsx'
 import { ScheduleProposalPanel } from '../requests/ScheduleProposal.tsx'
 import { briefProposalInput, leadGitCardInput, noteChangesProposalInput, settingsProposalInput } from '../../../../packages/kybern-client/src/coordinatorCards.ts'
 import type { ApprovalRequest, ThreadId } from '../../../../packages/kybern-client/src/types.ts'
@@ -60,7 +62,7 @@ const takesComposer = (a: ApprovalRequest, phase?: string) => (isUserInput(a) &&
  *  a choice card and keeps the composer), the Coordinator's proposals, and the sign-in card while it takes a pasted code. */
 const closedPick = (a: ApprovalRequest) => { const pick = pickRequestInput(a); return !!pick && !isElementPick(pick.kind) }
 const ownForm = (a: ApprovalRequest, phase?: string) =>
-  !!secretRequestInput(a) || !!scheduleProposalInput(a) || !!provisionCardInput(a) || !!promptRequestInput(a) || closedPick(a) || !!briefProposalInput(a) || !!settingsProposalInput(a) || !!noteChangesProposalInput(a) || (phase === 'paste_code' && !!loginRequestInput(a))
+  !!secretRequestInput(a) || !!scheduleProposalInput(a) || !!mcpProposalInput(a) || !!provisionCardInput(a) || !!promptRequestInput(a) || closedPick(a) || !!briefProposalInput(a) || !!settingsProposalInput(a) || !!noteChangesProposalInput(a) || (phase === 'paste_code' && !!loginRequestInput(a))
 
 /** The open thread's pending approval or question, or nothing. */
 export function ThreadRequests() {
@@ -189,6 +191,8 @@ function ApprovalRequestCard({ threadId, approval, count }: { threadId: ThreadId
   if (secret) return <SecretRequestPanel approval={approval} input={secret} count={count} />
   const schedule = scheduleProposalInput(approval)
   if (schedule) return <ScheduleProposalPanel approval={approval} input={schedule} count={count} />
+  const mcp = mcpProposalInput(approval)
+  if (mcp) return <McpProposalPanel approval={approval} input={mcp} count={count} />
   const provision = provisionCardInput(approval)
   if (provision) return <ProvisionRequestPanel approval={approval} input={provision} count={count} threadId={threadId} />
   if (briefProposalInput(approval) || settingsProposalInput(approval) || noteChangesProposalInput(approval) || leadGitCardInput(approval)) return <CoordinatorCard approval={approval} count={count} />

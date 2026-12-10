@@ -3298,6 +3298,31 @@ export interface McpPeerServerEntry {
   also_local?: boolean;
 }
 export interface McpServerSaveParams { name: string; server: McpServer; previous_name?: string | null }
+/**
+ * `tool_name` of the daemon-raised card behind `kybern_mcp_propose`: an agent proposes a server for this machine's gateway
+ * list. Only the user answers it, in every permission mode: `allow_once` adds it as proposed and turns it on for the thread,
+ * `deny` dismisses it. A `token` catalog service (GitHub) is saved by the client with the pasted token first
+ * (`mcp.servers.save`), then allowed; the token never rides on the answer.
+ */
+export const MCP_PROPOSAL_TOOL = "kybern_mcp_proposal";
+/** A catalog entry as the proposal card shows it. `auth`: `oauth`, `none` or `token`. */
+export interface McpProposalCatalog { id: string; name: string; description: string; auth: string }
+/** The `input` of an `MCP_PROPOSAL_TOOL` card: exactly what Approve adds. */
+export interface McpProposalInput {
+  name: string;
+  /** Header and env values are `${NAME}` references only. */
+  server: McpServer;
+  /** The full address, or the command line. */
+  target: string;
+  reason: string;
+  catalog?: McpProposalCatalog | null;
+  /** The agent whose config it was found in ("Claude"). */
+  found_in?: string | null;
+  /** Variables it reads where Kybern runs. */
+  variables?: string[];
+  /** A catalog service that signs in with OAuth: Kybern will ask for a sign-in once it is added. */
+  sign_in?: boolean;
+}
 export interface McpSignInParams { name: string; callback?: string | null }
 /** `mcp.icon`: a listed HTTP server's own icon (a PNG data URL of at most 64 px), or none. `ink` says which backgrounds it is hard to see on. */
 export interface McpIconParams { name: string; theme?: "light" | "dark" | null }

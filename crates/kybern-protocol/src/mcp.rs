@@ -504,9 +504,84 @@ pub struct McpIconResult {
     pub ink: Option<String>,
 }
 
+// ---- agents proposing a server (`kybern_mcp_propose`, design `mcp-gateway` section 11, D14) ----
+
+/// `tool_name` of the daemon-raised approval behind `kybern_mcp_propose`: an agent proposes a server for this
+/// machine's gateway list. Only the user answers it, from the card, in every permission mode (Full access
+/// included); no agent tool can (it is never [`crate::ApprovalRequest::agent_answerable`]).
+///
+/// `input` is an [`McpProposalInput`]. The answer is `AllowOnce` or `AllowAlways` (add it as proposed: the
+/// server joins this machine's list and is turned on for the thread) or `Deny` (dismissed). A server whose
+/// catalog entry signs in with a token (GitHub) is saved by the client with the token first, through
+/// `mcp.servers.save`, so the token never travels in the answer; the Allow then finds it in the list.
+pub const MCP_PROPOSAL_TOOL: &str = "kybern_mcp_proposal";
+
+/// The `input` of an [`MCP_PROPOSAL_TOOL`] approval: exactly what Approve adds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct McpProposalInput {
+    /// The name the server gets in the list and that agents see.
+    pub name: String,
+    /// The server as it will be saved. Header and env values are `${NAME}` references only.
+    pub server: McpServer,
+    /// The full address, or the command line with its arguments.
+    pub target: String,
+    /// The agent's one line on why.
+    pub reason: String,
+    /// The catalog entry it comes from (Settings → Tools), with the catalog's own address and words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog: Option<McpProposalCatalog>,
+    /// The agent whose config it was found in ("Claude"), for an import of a found server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found_in: Option<String>,
+    /// The variables it reads from the environment Kybern runs in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variables: Vec<String>,
+    /// Kybern expects to ask for a sign-in once it is added: a catalog service that signs in with OAuth. Approving
+    /// still asks only when the server refuses an `initialize` without one.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sign_in: bool,
+}
+
+/// A catalog entry as the proposal card shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct McpProposalCatalog {
+    /// The catalog and brand id (`linear`, `sentry`, `github`).
+    pub id: String,
+    /// The service's name ("Linear").
+    pub name: String,
+    /// What agents can do with it, one line.
+    pub description: String,
+    /// `oauth` (Kybern signs in), `none`, or `token` (the person pastes one; GitHub).
+    pub auth: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D14: an agent proposes, only the user approves. No agent can answer the card for the user, and the
+    /// answer carries nothing but Allow or Deny (a token is saved through `mcp.servers.save`, never here).
+    #[test]
+    fn a_proposal_card_takes_only_the_users_allow_or_dismiss() {
+        let card = crate::ApprovalRequest {
+            id: uuid::Uuid::nil(),
+            thread_id: uuid::Uuid::nil(),
+            turn_id: uuid::Uuid::nil(),
+            tool_call_id: None,
+            tool_name: MCP_PROPOSAL_TOOL.into(),
+            input: serde_json::json!({"name": "sentry"}),
+            summary: "Add sentry".into(),
+            suggestions: vec![],
+            created_at: chrono::Utc::now(),
+            questions: vec![],
+        }
+        .with_questions();
+        assert!(!card.agent_answerable(), "a delegating agent can't answer it for the user");
+        assert!(card.validate_decision(&crate::ApprovalDecision::AllowOnce).is_ok());
+        assert!(card.validate_decision(&crate::ApprovalDecision::Deny { reason: None }).is_ok());
+        let token = crate::ApprovalDecision::Submit { response: serde_json::json!({"token": "ghp_x"}) };
+        assert!(card.validate_decision(&token).is_err(), "nothing but a decision rides on the answer");
+    }
 
     #[test]
     fn names_follow_t3s_rule_and_keep_kybern_reserved() {

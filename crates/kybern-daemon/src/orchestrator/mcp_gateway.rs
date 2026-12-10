@@ -48,9 +48,11 @@ impl Orchestrator {
         ))
     }
 
-    /// Part of the session's identity: a change to the thread's routes reopens its session at the next turn.
+    /// Part of the session's identity: a change to the thread's routes reopens its session at the next turn, and
+    /// so does turning the gateway on, which brings `kybern_mcp_propose` and `kybern_mcp_found`. Empty while it is off.
     pub(super) fn mcp_gateway_fingerprint(&self, thread: &Thread) -> Result<String> {
-        Ok(self.gateway_resolution(thread)?.fingerprint())
+        let routes = self.gateway_resolution(thread)?.fingerprint();
+        Ok(if self.mcp_gateway_on() && super::mcp_proposals::offered_to(thread) { format!("tools:{routes}") } else { routes })
     }
 
     /// Whether the gateway is on: then it, not `coordinator_mcp_servers`, decides the Coordinator's servers (D13).
