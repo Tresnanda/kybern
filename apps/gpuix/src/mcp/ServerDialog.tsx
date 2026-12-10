@@ -6,10 +6,10 @@
 import { useState } from 'react'
 import type { McpServerEntry, McpServersListResult } from '../../../../packages/kybern-client/src/types.ts'
 import { Disclosure, DialogBody, DialogFooter, Field, Hint } from '../environments/kit.tsx'
-import { AgentTile } from '../kit/AgentTile.tsx'
 import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../kit/AlertDialog.tsx'
 import { Button } from '../kit/Button.tsx'
 import { Checkbox } from '../kit/Checkbox.tsx'
+import { ProblemRow } from '../kit/Problem.tsx'
 import { TextField } from '../kit/Field.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
 import { Segmented } from '../kit/Segmented.tsx'
@@ -18,12 +18,16 @@ import { useControls } from '../kit/controls.ts'
 import { TextArea } from '../kit/TextArea.tsx'
 import { N } from '../nav/glyphs.ts'
 import { Dialog, DialogHeader } from '../nav/overlay.tsx'
+import { describe } from '../problems/describe.ts'
 import { failure, ProblemLine, type Failure } from '../problems/Line.tsx'
+import { problemProps } from '../problems/props.ts'
 import { useSettingsModal } from '../settings/controls.tsx'
 import { requireClient } from '../state.ts'
 import { FONT_MONO } from '../theme.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { draftErrors, firstToEnter, hasErrors, needsSignIn, serverFromDraft, statusLabel, statusTone, variableDraft, type ServerDraft, type VariableDraft } from './model.ts'
+import { ServerTile } from './ServerTile.tsx'
+import { SignInPanel } from './SignInPanel.tsx'
 import { signInTo, usePendingSignIn } from './signIn.ts'
 
 export interface ServerDialogProps {
@@ -38,9 +42,11 @@ export interface ServerDialogProps {
   onSaved: (list: McpServersListResult) => void
   onSignOut?: (name: string) => Promise<void>
   onRemove?: (name: string) => Promise<void>
+  /** Check the saved server again (its problem's Try again). */
+  onCheck?: (name: string) => Promise<void>
 }
 
-export function ServerDialog({ initial, entry, taken, dropped = [], onClose, onSaved, onSignOut, onRemove }: ServerDialogProps) {
+export function ServerDialog({ initial, entry, taken, dropped = [], onClose, onSaved, onSignOut, onRemove, onCheck }: ServerDialogProps) {
   const t = useTheme()
   useSettingsModal(true)
   const [draft, setDraft] = useState(initial)
@@ -72,7 +78,7 @@ export function ServerDialog({ initial, entry, taken, dropped = [], onClose, onS
   return <Dialog onClose={onClose} width={560} testId="mcp-server-dialog">
     <DialogHeader title={editing ? initial.previousName! : initial.name ? `Add ${initial.name}` : 'Add server'} onClose={onClose} />
     <DialogBody footer scroll>
-      {entry && <StatusWell entry={entry} onSignOut={onSignOut} />}
+      {entry && <StatusWell entry={entry} onSignOut={onSignOut} onCheck={onCheck} />}
       <Field label="Name">
         <TextField testId="mcp-server-name" label="Name" mono placeholder="github" value={draft.name} invalid={!!nameError} autoFocus={!focusRow} {...{ spellcheck: false, autocomplete: 'off' }} onChange={(value) => change({ name: value.toLowerCase() })} onSubmit={() => void save()} width="100%" />
         {nameError && <FieldError>{nameError}</FieldError>}
@@ -171,20 +177,28 @@ function FieldError({ children }: { children: string }) {
   return <div role="alert"><Label color={t.red} size={12} lineHeight={17}>{children}</Label></div>
 }
 
-/** A saved server's tile and status, with Sign in or Sign out. */
-function StatusWell({ entry, onSignOut }: { entry: McpServerEntry; onSignOut?: (name: string) => Promise<void> }) {
+/** A saved server's tile and status, with Sign in or Sign out; under it, what went wrong, or the sign-in that waits for the browser. */
+function StatusWell({ entry, onSignOut, onCheck }: { entry: McpServerEntry; onSignOut?: (name: string) => Promise<void>; onCheck?: (name: string) => Promise<void> }) {
   const t = useTheme()
   const c = useControls()
   const sign = usePendingSignIn(entry.name)
   const [busy, setBusy] = useState(false)
   const tone = statusTone(entry.status)
-  const status = sign ? 'Waiting for your browser…' : entry.signed_in && entry.status === 'connected' ? 'Connected and signed in' : statusLabel(entry)
+  const status = sign ? (sign.phase === 'starting' ? 'Opening the sign-in page…' : 'Waiting for your browser…') : entry.signed_in && entry.status === 'connected' ? 'Connected and signed in' : statusLabel(entry)
   const color = sign ? t.text : tone === 'danger' ? t.red : tone === 'warning' ? t.warning : t.text
   const signOut = async () => { setBusy(true); try { await onSignOut?.(entry.name) } finally { setBusy(false) } }
-  return <div testId="mcp-server-status" style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 52, paddingLeft: 12, paddingRight: 12, borderRadius: 12, backgroundColor: c.chip.bg }}>
-    <AgentTile name={entry.name} size={28} />
-    <Label color={color} size={14} lineHeight={20} weight={500} truncate style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{status}</Label>
-    {needsSignIn(entry) && !sign && <Button testId="mcp-server-status-sign-in" size="sm" onClick={() => void signInTo(entry.name)}>Sign in</Button>}
-    {entry.signed_in && onSignOut && <Button testId="mcp-server-sign-out" size="sm" busy={busy} disabled={busy} onClick={() => void signOut()}>Sign out</Button>}
+  const problem = entry.problem && entry.problem.kind !== 'mcp_sign_in_required' ? entry.problem : null
+  return <div testId="mcp-server-status" style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 10, paddingBottom: 10, paddingLeft: 10, paddingRight: 12, borderRadius: 14, backgroundColor: c.chip.bg }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+      <ServerTile name={entry.name} transport={entry.server.transport} listed signedIn={!!entry.signed_in} />
+      <Label color={color} size={14} lineHeight={20} weight={500} truncate style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{status}</Label>
+      {needsSignIn(entry) && !sign && <Button testId="mcp-server-status-sign-in" size="sm" onClick={() => void signInTo(entry.name)}>Sign in</Button>}
+      {entry.signed_in && onSignOut && <Button testId="mcp-server-sign-out" size="sm" busy={busy} disabled={busy} onClick={() => void signOut()}>Sign out</Button>}
+    </div>
+    {/* Lined up with the status text (the tile's 40 and the 12 after it); a ghost button's label, inside its 8 of padding. */}
+    {(problem && !sign) || sign ? <div style={{ display: 'flex', flexDirection: 'column', paddingLeft: sign ? 44 : 52, minWidth: 0 }}>
+      {problem && !sign && <ProblemRow flush {...problemProps(describe({ data: { problem } }, { action: `start ${entry.name}` }), { retry: () => void onCheck?.(entry.name) }, `mcp-server-problem-${entry.name}`)} />}
+      {sign && <SignInPanel sign={sign} testId={`mcp-server-sign-in-panel-${entry.name}`} />}
+    </div> : null}
   </div>
 }

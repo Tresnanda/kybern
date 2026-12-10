@@ -1,32 +1,33 @@
-// Settings → Tools (the tab id stays `integrations`). On a daemon with the MCP gateway: one row with its switch on top; off, the page is the
-// Integrations page it always was; on, "Servers" and "Found in your agents" (servers the harness configs name, each with Add), laid out
-// like System Settings' inset lists. A server row is its tile, its name and one line of status; Sign in when it needs one, and its
-// switch. The row itself opens the server's sheet (`mcp/ServerDialog.tsx`), which holds everything else: the form, sign-out, how its
-// process runs, sharing and Remove. Servers waiting for a sign-in lead the list.
+// Settings → Tools (the tab id stays `integrations`), design `mcp-gateway` D21–D23. On a daemon with the MCP gateway: the gateway's
+// switch on top; off, the page is the Integrations page it always was. On: a search field and Add custom, then borderless
+// two-column grids under their headings: your servers (tile, name, one line, Sign in when needed, the switch; the row opens the
+// server's sheet), servers found in your agents' configs and the catalog of services (each row adds it). One column when the
+// pane is narrow; the search filters all three. With the switch on, Codex's own connectors stay at the bottom (D19).
 import { useEffect, useState, type ReactNode } from 'react'
 import { asError } from '../../../../packages/kybern-client/src/problem.ts'
 import type { McpFoundServer, McpServer, McpServerEntry, McpServersListResult } from '../../../../packages/kybern-client/src/types.ts'
-import { AgentTile } from '../kit/AgentTile.tsx'
 import { Button } from '../kit/Button.tsx'
 import { GlassEdge } from '../kit/GlassEdge.tsx'
-import { ProblemRow } from '../kit/Problem.tsx'
+import { SearchField } from '../kit/SearchField.tsx'
 import { Switch } from '../kit/Switch.tsx'
+import { useControls } from '../kit/controls.ts'
+import { Icon } from '../icons.tsx'
+import { CATALOG, catalogEntryOf, catalogLeft, catalogName, catalogServer, matchesSearch, type CatalogEntry } from '../mcp/catalog.ts'
 import { clearFocusedServer, useFocusedServer } from '../mcp/focus.ts'
-import { draftFromFound, draftFromServer, emptyDraft, foundAction, foundAgents, foundFiles, FOUND_SHOWN, isFull, keepStatuses, MCP_GATEWAY_FEATURE, needsSignIn, sortFound, sortServers, statusLabel, statusTone, unsupportedWhy, type ServerDraft } from '../mcp/model.ts'
+import { draftFromFound, draftFromServer, emptyDraft, foundAction, foundAgents, foundFiles, isFull, keepStatuses, MCP_GATEWAY_FEATURE, needsSignIn, sortFound, sortServers, statusLabel, statusTone, unsupportedWhy, type ServerDraft } from '../mcp/model.ts'
 import { ServerDialog } from '../mcp/ServerDialog.tsx'
-import { SignInPanel } from '../mcp/SignInPanel.tsx'
+import { ServerTile } from '../mcp/ServerTile.tsx'
 import { forgetSignIn, onSignedIn, signInTo, usePendingSignIn } from '../mcp/signIn.ts'
+import { TokenDialog } from '../mcp/TokenDialog.tsx'
 import { N } from '../nav/glyphs.ts'
 import { Tip } from '../nav/overlay.tsx'
-import { useControls } from '../kit/controls.ts'
 import { settingsCardStyle, useGlass } from '../platform/glass.ts'
-import { describe } from '../problems/describe.ts'
 import { ProblemLine } from '../problems/Line.tsx'
-import { problemProps } from '../problems/props.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { getClient, requireClient, useApp } from '../state.ts'
-import { Label, ProviderMark, useTheme } from '../ui.tsx'
-import { PageBlock, Row, Section } from './controls.tsx'
+import { useBoxWidth } from '../usage/useBoxWidth.ts'
+import { Label, useTheme } from '../ui.tsx'
+import { PageBlock, Row, SectionHeading } from './controls.tsx'
 import { Integrations } from './Integrations.tsx'
 import { useResource } from './resource.ts'
 import { latestSettings, updateSettings, useSettings } from './store.ts'
@@ -38,6 +39,8 @@ export function useGatewaySupported(): boolean {
 }
 
 export function Tools() {
+  const t = useTheme()
+  const g = useGlass()
   const { settings } = useSettings()
   const supported = useGatewaySupported()
   if (!settings) return null
@@ -45,23 +48,15 @@ export function Tools() {
   const on = !!settings.mcp_gateway?.enabled
   const toggle = (enabled: boolean) => void updateSettings({ mcp_gateway: { ...latestSettings()!.mcp_gateway, enabled } })
   return <>
-    <SwitchGroup footnote="One list of servers for every agent. Agents never see the sign-ins.">
-      <Row title="MCP gateway" testId="mcp-gateway-row">
-        <Switch aria-label="MCP gateway" testId="mcp-gateway-switch" checked={on} onCheckedChange={toggle} />
-      </Row>
-    </SwitchGroup>
+    <PageBlock>
+      <div style={{ display: 'flex', flexDirection: 'column', marginBottom: 28, ...settingsCardStyle(t, g) }}><GlassEdge radius={12} color={g.highlight} />
+        <Row title="MCP gateway" description="One list of servers for every agent. Agents never see your sign-ins." testId="mcp-gateway-row">
+          <Switch aria-label="MCP gateway" testId="mcp-gateway-switch" checked={on} onCheckedChange={toggle} />
+        </Row>
+      </div>
+    </PageBlock>
     {on ? <Gateway /> : <Integrations />}
   </>
-}
-
-/** One settings card with no title above it, and a footnote under it lined up with the row's text. */
-function SwitchGroup({ footnote, children }: { footnote: string; children: ReactNode }) {
-  const t = useTheme()
-  const g = useGlass()
-  return <PageBlock>
-    <div style={{ display: 'flex', flexDirection: 'column', ...settingsCardStyle(t, g) }}><GlassEdge radius={12} color={g.highlight} />{children}</div>
-    <div style={{ display: 'flex', paddingLeft: 18, paddingRight: 18, paddingTop: 8, marginBottom: 30 }}><Label color={t.textSecondary} size={12} lineHeight={17}>{footnote}</Label></div>
-  </PageBlock>
 }
 
 /** The connected daemon's list, checked when the page opens and every 10 s while it stays open. */
@@ -93,12 +88,27 @@ function useServerList() {
 /** The sheet: a new server, a found one to add, or a saved one (`entry`). */
 interface Editing { draft: ServerDraft; dropped?: readonly string[]; name?: string }
 
+/** Two columns from this content width (a row with Sign in and its switch keeps room for its line); one below it. */
+const TWO_COLUMNS = 600
+/** `PageBlock`'s side padding, which the measured block includes. */
+const BLOCK_PADDING = 80
+
+/** The name a row shows: a catalog service keeps its proper name while its list name is the catalog's. */
+function shownName(entry: Pick<McpServerEntry, 'name' | 'server'>): string {
+  const service = catalogEntryOf(entry)
+  return service && entry.name === service.id ? service.name : entry.name
+}
+
 function Gateway() {
   const t = useTheme()
   const servers = useServerList()
   const found = useResource('mcp.found', {})
   const [editing, setEditing] = useState<Editing | null>(null)
-  const [allFound, setAllFound] = useState(false)
+  const [token, setToken] = useState<CatalogEntry | null>(null)
+  const [adding, setAdding] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const [toolbar, width] = useBoxWidth()
+  const columns = width && width - BLOCK_PADDING < TWO_COLUMNS ? 1 : 2
   const entries = servers.list?.servers ?? []
   const names = entries.map((entry) => entry.name)
   const full = isFull(names.length)
@@ -127,23 +137,56 @@ function Gateway() {
     },
     open: (entry) => setEditing({ draft: draftFromServer(entry.name, entry.server), name: entry.name }),
   }
-  const add = <Button testId="mcp-add-server" variant="ghost" size="sm" icon={N.plus} disabled={!servers.list || full} onClick={() => setEditing({ draft: emptyDraft() })}>Add server</Button>
-  const foundServers = sortFound(found.data?.servers ?? [])
-  const shownFound = allFound ? foundServers : foundServers.slice(0, FOUND_SHOWN)
+  /** A catalog service: saved under its id, then signed in to when it uses OAuth. GitHub asks for a token first. */
+  const addService = async (entry: CatalogEntry, pasted?: string) => {
+    if (entry.auth === 'token' && !pasted) { setToken(entry); return }
+    if (adding || full) return
+    const name = catalogName(entry, names)
+    setAdding(entry.id)
+    try {
+      changed(await requireClient().call('mcp.servers.save', { name, server: catalogServer(entry, pasted) }))
+      setToken(null)
+      if (entry.auth === 'oauth') void signInTo(name)
+    } catch (error) {
+      if (pasted) throw error
+      toastProblem(error, { action: `add ${entry.name}` })
+    } finally { setAdding(null) }
+  }
+  const yours = sortServers(entries).filter((entry) => {
+    const service = catalogEntryOf(entry)
+    const transport = entry.server.transport
+    return matchesSearch(query, entry.name, service?.name, service?.description, transport.type === 'http' ? transport.url : [transport.command, ...(transport.args ?? [])].join(' '))
+  })
+  const foundServers = sortFound((found.data?.servers ?? []).filter((server) => !server.added))
+    .filter((server) => matchesSearch(query, server.name, foundAgents(server), server.transport?.type === 'http' ? server.transport.url : server.transport?.command))
+  const services = (servers.list ? catalogLeft(entries) : [...CATALOG]).filter((entry) => matchesSearch(query, entry.name, entry.description, entry.url))
   const sheetEntry = editing?.name ? entries.find((entry) => entry.name === editing.name) ?? null : null
+  const nothing = !!query && !yours.length && !foundServers.length && !services.length
   return <>
-    <Section id="mcp-servers" title="Servers" accessory={add}>
-      {servers.error && !servers.list ? <div key="error" style={{ display: 'flex', flexDirection: 'column', padding: 12 }}><ProblemLine error={servers.error} action="read your MCP servers" retry={servers.refresh} testId="mcp-servers-problem" /></div>
-        : !servers.list ? <Row key="loading" title="" description={<Label color={t.textSecondary} size={13} lineHeight={18}>Reading servers…</Label>} />
-        : !entries.length ? <Row key="empty" title="No servers yet" description={<Label color={t.textSecondary} size={13} lineHeight={18}>{foundServers.some((server) => !server.added) ? 'Add one, or add one your agents already use.' : 'Add a server your agents can use.'}</Label>} />
-        : sortServers(entries).map((entry) => <ServerRow key={entry.name} entry={entry} actions={actions} />)}
-    </Section>
-    {foundServers.length > 0 && <Section title="Found in your agents">
-      {[
-        ...shownFound.map((server) => <FoundRow key={`found:${server.name}`} server={server} full={full} onAdd={() => setEditing({ draft: draftFromFound(server), dropped: server.dropped ?? [] })} />),
-        ...(foundServers.length > FOUND_SHOWN ? [<ShowAll key="found:all" open={allFound} hidden={foundServers.length - FOUND_SHOWN} onToggle={() => setAllFound(!allFound)} />] : []),
-      ]}
-    </Section>}
+    <PageBlock blockRef={toolbar}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 32 }}>
+        <div style={{ display: 'flex', flexGrow: 1, flexShrink: 1, minWidth: 0 }}><SearchField testId="mcp-search" label="Search tools" placeholder="Search tools" value={query} onChange={setQuery} width="100%" /></div>
+        <Button testId="mcp-add-server" icon={N.plus} disabled={!servers.list || full} onClick={() => setEditing({ draft: emptyDraft() })}>Add custom</Button>
+      </div>
+    </PageBlock>
+    {servers.error && !servers.list && <PageBlock><div style={{ display: 'flex', flexDirection: 'column', marginBottom: 32 }}><ProblemLine error={servers.error} action="read your MCP servers" retry={servers.refresh} testId="mcp-servers-problem" /></div></PageBlock>}
+    {yours.length > 0 && <>
+      <SectionHeading id="mcp-servers" title="Your servers" />
+      <Grid id="yours" columns={columns}>{yours.map((entry) => <ServerRow key={entry.name} entry={entry} actions={actions} />)}</Grid>
+    </>}
+    {foundServers.length > 0 && <>
+      <SectionHeading title="Found in your agents" />
+      <Grid id="found" columns={columns}>{foundServers.map((server) => <FoundRow key={server.name} server={server} full={full} onAdd={() => setEditing({ draft: draftFromFound(server), dropped: server.dropped ?? [] })} />)}</Grid>
+    </>}
+    {services.length > 0 && <>
+      <SectionHeading title="Services" />
+      <Grid id="services" columns={columns}>{services.map((entry) => <ServiceRow key={entry.id} entry={entry} busy={adding === entry.id} disabled={full || !servers.list || (!!adding && adding !== entry.id)} onAdd={() => void addService(entry)} />)}</Grid>
+    </>}
+    {nothing && <PageBlock><div testId="mcp-search-empty" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 10, paddingTop: 8, paddingBottom: 32 }}>
+      <Label color={t.textSecondary} size={14} lineHeight={21}>{`No tools match “${query.trim()}”.`}</Label>
+      <Button testId="mcp-search-clear" variant="secondary" size="sm" onClick={() => setQuery('')}>Clear search</Button>
+    </div></PageBlock>}
+    {!query.trim() && <CodexConnectors />}
     {editing && <ServerDialog
       initial={editing.draft}
       entry={sheetEntry}
@@ -153,7 +196,9 @@ function Gateway() {
       onSaved={(next) => { setEditing(null); changed(next) }}
       onSignOut={(name) => actions.signOut(name)}
       onRemove={(name) => actions.remove(name)}
+      onCheck={(name) => actions.check(name)}
     />}
+    {token && <TokenDialog entry={token} onClose={() => setToken(null)} onSave={(value) => addService(token, value)} />}
   </>
 }
 
@@ -166,38 +211,72 @@ interface ServerActions {
 }
 
 /**
- * A list row that opens something: the pressable part (tile and text) fills the row up to its trailing controls, which stay siblings so
- * their clicks never open it. The hover fill is inset 4 from the card, radius 8 (the card's 12 less the inset).
+ * A borderless grid of rows, `columns` wide, one settings block per line of the grid so the page's virtual list keeps small
+ * items. A short last line keeps its cells the width of the others. Rows bleed 10 into the margin, so their tiles line up
+ * with the headings while their hover fill has room.
  */
-function ListRow({ lead, title, subtitle, trailing, onOpen, openLabel, testId, lit = false, below }: { lead: ReactNode; title: string; subtitle: ReactNode; trailing?: ReactNode; onOpen?: () => void; openLabel?: string; testId?: string; lit?: boolean; below?: ReactNode }) {
+function Grid({ id, columns, children }: { id: string; columns: number; children: ReactNode[] }) {
+  const lines: ReactNode[][] = []
+  for (let i = 0; i < children.length; i += columns) lines.push(children.slice(i, i + columns))
+  return <>{lines.map((cells, line) => {
+    const last = line === lines.length - 1
+    return <PageBlock key={`${id}:${line}`}><div style={{ display: 'flex', gap: 16, marginLeft: -8, marginRight: -8, paddingBottom: last ? 36 : 4 }}>
+      {cells.map((cell, i) => <div key={i} style={{ display: 'flex', flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>{cell}</div>)}
+      {Array.from({ length: columns - cells.length }, (_, i) => <div key={`gap${i}`} style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }} />)}
+    </div></PageBlock>
+  })}</>
+}
+
+/**
+ * One grid cell: the tile, the name and one line, then trailing controls. The pressable part fills the cell up to the trailing
+ * controls, which stay siblings so their clicks never open it; without trailing controls the whole cell is the button and `mark`
+ * (the "+") sits at its end.
+ */
+function Cell({ tile, title, line, trailing, mark, onPress, pressLabel, testId, lit = false, tip, disabled = false }: {
+  tile: ReactNode
+  title: string
+  line: ReactNode
+  trailing?: ReactNode
+  mark?: ReactNode
+  onPress?: () => void
+  pressLabel?: string
+  testId?: string
+  lit?: boolean
+  /** A tooltip over the line (where a found server's config is). */
+  tip?: string
+  disabled?: boolean
+}) {
   const t = useTheme()
   const c = useControls()
-  const text = <>
-    {lead}
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+  const lineNode = tip ? <Tip label={tip} side="bottom" size={18}><div style={{ display: 'flex', minWidth: 0 }}>{line}</div></Tip> : line
+  const body = <>
+    {tile}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 1, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
       <Label color={t.text} size={14} lineHeight={20} weight={500} truncate>{title}</Label>
-      {subtitle}
+      {lineNode}
     </div>
+    {mark}
   </>
-  return <div testId={testId} style={{ display: 'flex', flexDirection: 'column', padding: 4, minWidth: 0 }}>
-    <div style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 52, paddingLeft: 14, paddingRight: 14, borderRadius: 8, ...(lit ? { backgroundColor: c.optionSelected } : {}), ...(onOpen ? { hover: { backgroundColor: t.hover } } : {}) }}>
-      {onOpen
-        ? <div testId={testId ? `${testId}-open` : undefined} role="button" tabIndex={0} aria-label={openLabel} onClick={onOpen} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') onOpen() }} style={{ display: 'flex', alignItems: 'center', gap: 12, flexGrow: 1, flexShrink: 1, minWidth: 0, alignSelf: 'stretch', cursor: 'pointer', borderRadius: 8, focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 0 } }}>{text}</div>
-        : <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{text}</div>}
-      {trailing && <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>{trailing}</div>}
-    </div>
-    {below}
+  const pressable = !!onPress && !disabled
+  return <div testId={testId} style={{ display: 'flex', alignItems: 'center', gap: 12, flexGrow: 1, minWidth: 0, minHeight: 60, paddingLeft: 8, paddingRight: 8, borderRadius: 12, ...(lit ? { backgroundColor: c.optionSelected } : {}), ...(pressable ? { hover: { backgroundColor: t.hover } } : {}) }}>
+    {onPress
+      ? <div testId={testId ? `${testId}-open` : undefined} role="button" tabIndex={disabled ? -1 : 0} aria-label={pressLabel} aria-disabled={disabled || undefined} onClick={() => { if (pressable) onPress() }} onKeyDown={(e) => { if (pressable && (e.key === 'enter' || e.key === 'space')) onPress() }} style={{ display: 'flex', alignItems: 'center', gap: 12, flexGrow: 1, flexShrink: 1, minWidth: 0, alignSelf: 'stretch', cursor: pressable ? 'pointer' : 'default', opacity: disabled ? 0.55 : 1, borderRadius: 12, focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 0 } }}>{body}</div>
+      : <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{body}</div>}
+    {trailing && <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>{trailing}</div>}
   </div>
 }
 
-function Subtitle({ children, color }: { children: string; color?: string }) {
+function Line({ children, color }: { children: string; color?: string }) {
   const t = useTheme()
   return <Label color={color ?? t.textSecondary} size={13} lineHeight={18} truncate>{children}</Label>
 }
 
-/** A panel under a row, lined up with the row's text (inset 4 + 14 + the 28 tile + 12). */
-function Inset({ children }: { children: ReactNode }) {
-  return <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 54, paddingRight: 14, paddingTop: 2, paddingBottom: 10, minWidth: 0 }}>{children}</div>
+/** The "+" at the end of a row that adds. */
+function Plus({ busy = false }: { busy?: boolean }) {
+  const t = useTheme()
+  return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, flexShrink: 0 }}>
+    <Icon source={N.plus} size={16} color={busy ? t.textTertiary : t.textSecondary} />
+  </div>
 }
 
 function ServerRow({ entry, actions }: { entry: McpServerEntry; actions: ServerActions }) {
@@ -207,7 +286,7 @@ function ServerRow({ entry, actions }: { entry: McpServerEntry; actions: ServerA
   const [lit, setLit] = useState(false)
   const { name, server } = entry
   const waiting = sign?.phase === 'waiting'
-  // While the browser is open, look again every 3 s so the row turns Connected without waiting for the page's next check.
+  // While the browser is open, look again every 3 s so the row turns signed in without waiting for the page's next check.
   useEffect(() => {
     if (!waiting) return
     const timer = setInterval(() => void actions.check(name, true), 3000)
@@ -221,47 +300,66 @@ function ServerRow({ entry, actions }: { entry: McpServerEntry; actions: ServerA
     const timer = setTimeout(() => setLit(false), 1200)
     return () => clearTimeout(timer)
   }, [focused, name])
-  const problem = entry.problem && entry.problem.kind !== 'mcp_sign_in_required' ? entry.problem : null
+  const service = catalogEntryOf(entry)
   const tone = statusTone(entry.status)
-  const status = sign ? (sign.phase === 'starting' ? 'Opening the sign-in page…' : 'Waiting for your browser…') : statusLabel(entry)
+  // One line: what is happening while a sign-in runs, what needs the reader, else what the server does.
+  const line = sign ? (sign.phase === 'starting' ? 'Opening the sign-in page…' : 'Waiting for your browser…')
+    : needsSignIn(entry) || entry.status === 'failed' ? statusLabel(entry)
+    : service?.description ?? statusLabel(entry)
   const color = sign ? t.textSecondary : tone === 'danger' ? t.red : tone === 'warning' ? t.warning : t.textSecondary
-  return <ListRow
+  const title = shownName(entry)
+  return <Cell
     testId={`mcp-server-${name}`}
     lit={lit}
-    lead={<AgentTile name={name} size={28} />}
-    title={name}
-    subtitle={<Subtitle color={color}>{status}</Subtitle>}
-    onOpen={() => actions.open(entry)}
-    openLabel={`Show ${name}`}
+    tile={<ServerTile name={name} transport={server.transport} listed signedIn={!!entry.signed_in} />}
+    title={title}
+    line={<Line color={color}>{line}</Line>}
+    onPress={() => actions.open(entry)}
+    pressLabel={`Show ${title}`}
     trailing={<>
       {needsSignIn(entry) && !sign && <Button testId={`mcp-server-sign-in-${name}`} size="sm" onClick={() => void signInTo(name)}>Sign in</Button>}
-      <Switch aria-label={`Use ${name}`} testId={`mcp-server-enabled-${name}`} checked={server.enabled !== false} onCheckedChange={(enabled) => void actions.save(entry, { enabled })} />
+      <Switch aria-label={`Use ${title}`} testId={`mcp-server-enabled-${name}`} checked={server.enabled !== false} onCheckedChange={(enabled) => void actions.save(entry, { enabled })} />
     </>}
-    below={problem || sign ? <Inset>
-      {problem && <ProblemRow flush {...problemProps(describe({ data: { problem } }, { action: `start ${name}` }), { retry: () => void actions.check(name) }, `mcp-server-problem-${name}`)} />}
-      {sign && <SignInPanel sign={sign} testId={`mcp-server-sign-in-panel-${name}`} />}
-    </Inset> : undefined}
   />
 }
 
-/** A server an agent's own config names: the agent's mark, which agents, and Add (Added once it is in the list). */
+/** A server an agent's own config names: its mark, which agents (the files in a tooltip), and "+" to open it prefilled. */
 function FoundRow({ server, full, onAdd }: { server: McpFoundServer; full: boolean; onAdd: () => void }) {
   const t = useTheme()
-  const first = server.sources[0]
   const action = foundAction(server, full)
   const unsupported = action.label === 'Unsupported'
   const agents = foundAgents(server)
-  return <ListRow
+  return <Cell
     testId={`mcp-found-${server.name}`}
-    lead={<div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, flexShrink: 0 }}>{first?.provider ? <ProviderMark kind={first.provider} size={18} /> : <AgentTile name={first?.agent ?? server.name} size={20} />}</div>}
+    tile={<ServerTile name={server.name} transport={server.transport} />}
     title={server.name}
-    subtitle={<Tip label={foundFiles(server)} side="bottom" size={18}><div style={{ display: 'flex', minWidth: 0 }}><Subtitle>{unsupported ? `${agents} · ${unsupportedWhy(server.unsupported)}` : agents}</Subtitle></div></Tip>}
-    trailing={unsupported ? undefined : <Button testId={`mcp-found-add-${server.name}`} size="sm" disabled={action.disabled} onClick={onAdd}>{action.label}</Button>}
+    line={<Line color={unsupported ? t.textTertiary : undefined}>{unsupported ? unsupportedWhy(server.unsupported) : agents}</Line>}
+    tip={foundFiles(server)}
+    onPress={unsupported ? undefined : onAdd}
+    disabled={action.disabled}
+    pressLabel={`Add ${server.name}`}
+    mark={unsupported ? undefined : <Plus />}
   />
 }
 
-function ShowAll({ open, hidden, onToggle }: { open: boolean; hidden: number; onToggle: () => void }) {
-  return <div style={{ display: 'flex', paddingLeft: 50, paddingTop: 6, paddingBottom: 6 }}>
-    <Button testId="mcp-found-show-all" variant="ghost" size="sm" onClick={onToggle}>{open ? 'Show less' : `Show ${hidden} more`}</Button>
-  </div>
+/** A catalog service: its brand, what agents can do with it, and "+". */
+function ServiceRow({ entry, busy, disabled, onAdd }: { entry: CatalogEntry; busy: boolean; disabled: boolean; onAdd: () => void }) {
+  return <Cell
+    testId={`mcp-service-${entry.id}`}
+    tile={<ServerTile name={entry.id} brand={entry.id} />}
+    title={entry.name}
+    line={<Line>{entry.description}</Line>}
+    onPress={onAdd}
+    disabled={disabled || busy}
+    pressLabel={`Add ${entry.name}`}
+    mark={<Plus busy={busy} />}
+  />
+}
+
+/** D19: Codex's own connectors, which the gateway doesn't manage, kept quietly at the bottom. */
+function CodexConnectors() {
+  return <>
+    <SectionHeading title="Codex connectors" />
+    <Integrations only="codex-connectors" />
+  </>
 }

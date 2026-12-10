@@ -335,6 +335,7 @@ fn main() {
     method::<McpSignInDismiss>(&mut methods);
     method::<McpSignOut>(&mut methods);
     method::<McpCheck>(&mut methods);
+    method::<McpIcon>(&mut methods);
     method::<PeerMcpSignInPeek>(&mut methods);
     method::<PeerMcpSignInCallback>(&mut methods);
     method::<PeerMcpServers>(&mut methods);

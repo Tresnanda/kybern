@@ -7,7 +7,7 @@ import { toast } from '../shell/toasts.tsx'
 import { canCheckForUpdates, checkForAppUpdate, installAppUpdate, manualUpdateText, updateTrackChanged, useAppUpdate, type UpdateTrack } from '../platform/update.ts'
 import { CopyUpdateCommand } from '../platform/UpdateSurface.tsx'
 import { cliStatus, installCli, managedCliCopy, removeOtherCli, uninstallCli, type CliStatus } from '../platform/cli.ts'
-import { Row, Section } from './controls.tsx'
+import { PageBlock, Row, Section } from './controls.tsx'
 import { errorMessage } from '../../../../packages/kybern-client/src/problem.ts'
 import { writeClipboardText } from '../platform/os.ts'
 import { toastProblem } from '../problems/toast.ts'
@@ -92,7 +92,14 @@ export function About() {
       </>}
     </Section>
     <Section title="Command line"><CommandLineRow /></Section>
+    <PageBlock><Notice /></PageBlock>
   </>
+}
+
+/** Under the last section: the brand marks Settings → Tools draws (`mcp/brands.ts`). */
+function Notice() {
+  const t = useTheme()
+  return <div testId="about-trademarks" style={{ display: 'flex', paddingLeft: 2 }}><Label color={t.textTertiary} size={12} lineHeight={17}>Logos are trademarks of their owners.</Label></div>
 }
 
 /** The `kybern` command shipped inside the app: a link made here (macOS, a Linux AppImage), or the installer's or package's own (Windows, deb, rpm). */

@@ -6,17 +6,19 @@ import type { McpServerEntry, McpServerStatus, McpSignInRequest, McpSignInResolu
 /** `daemon.info.features` of a daemon with the gateway (`mcp.servers.*`). */
 export const MCP_GATEWAY_FEATURE = "mcp.gateway.v1";
 
+/** The desktop's words (GPUIX `mcp/model.ts` `statusLabel`). */
 const STATUS: Record<McpServerStatus, string> = {
   connected: "Connected",
-  needs_sign_in: "Needs sign-in",
-  failed: "Failed",
-  not_running: "Not running",
+  needs_sign_in: "Sign in required",
+  failed: "Couldn’t connect",
+  not_running: "Starts when needed",
   off: "Off",
-  unknown: "Not checked",
+  unknown: "Not checked yet",
 };
 
-/** "Connected", "Needs sign-in", …; a status a newer daemon adds reads as not checked. */
-export function mcpStatusLabel(status: McpServerStatus | string): string {
+/** "Connected", "Sign in required", …; a status a newer daemon adds reads as not checked. A command that failed couldn't start. */
+export function mcpStatusLabel(status: McpServerStatus | string, transport?: "stdio" | "http"): string {
+  if (status === "failed" && transport === "stdio") return "Couldn’t start";
   return STATUS[status as McpServerStatus] ?? STATUS.unknown;
 }
 
@@ -54,7 +56,7 @@ export function mcpServerRow(entry: McpServerEntry, machine: string): McpServerR
     key: entry.name,
     title: entry.name,
     subtitle: mcpServerSummary(entry),
-    value: signIn ? `Sign in on ${machine}` : mcpStatusLabel(entry.status),
+    value: signIn ? `Sign in on ${machine}` : mcpStatusLabel(entry.status, entry.server.transport.type),
     quiet: entry.status === "off",
     showsProblem: !!entry.problem && !signIn && entry.problem.kind !== "mcp_sign_in_required",
   };

@@ -9,11 +9,12 @@
 //!   (many sessions over one process: ids, notifications, requests from the server, subscriptions);
 //! - relay forwarding: [`relay`] (`/mcp/up/<name>`) and [`client`] (the daemon's own MCP client of a route,
 //!   for harnesses that take a flattened tool list);
-//! - [`rpc`]: `mcp.*` methods;
+//! - [`rpc`]: `mcp.*` methods; [`icons`]: `mcp.icon` (a server's own icon for Settings → Tools);
 //! - across machines: [`peers`] (other machines' shared lists, forwarding a route to its host, and serving
 //!   other machines' sessions here).
 pub mod client;
 pub mod found;
+pub mod icons;
 pub mod mux;
 pub mod oauth;
 pub mod peers;

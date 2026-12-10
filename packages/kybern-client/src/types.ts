@@ -3297,6 +3297,9 @@ export interface McpPeerServerEntry {
 }
 export interface McpServerSaveParams { name: string; server: McpServer; previous_name?: string | null }
 export interface McpSignInParams { name: string; callback?: string | null }
+/** `mcp.icon`: a listed HTTP server's own icon (a PNG data URL of at most 64 px), or none. `ink` says which backgrounds it is hard to see on. */
+export interface McpIconParams { name: string; theme?: "light" | "dark" | null }
+export interface McpIconResult { icon?: string | null; luminance?: number | null; ink?: "dark" | "light" | "mixed" | "color" | null }
 /** `listening`: the daemon also waits on its own loopback port, so a browser on its machine needs no paste. */
 export interface McpSignInResult { authorization_url?: string | null; login_id?: string | null; listening: boolean; signed_in: boolean }
 export interface McpFoundSource { agent: string; provider?: ProviderKind | null; file: string; project?: string | null; disabled?: boolean }
@@ -5739,6 +5742,7 @@ export interface Methods {
   "mcp.signin.dismiss": [{ thread_id: ThreadId; request_id: Uuid }, Empty];
   "mcp.signout": [{ name: string }, McpServersListResult];
   "mcp.check": [{ name: string }, McpServerEntry];
+  "mcp.icon": [McpIconParams, McpIconResult];
   "integrations.list": [{ project_id: ProjectId; provider: ProviderKind }, IntegrationsCatalog];
   "integrations.change": [{ project_id: ProjectId; provider: ProviderKind; id: string; kind: IntegrationKind; scope?: string | null; action: IntegrationAction }, IntegrationChangeResult];
   "integrations.login": [{ thread_id: ThreadId; name: string }, TerminalInfo];

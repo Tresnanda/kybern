@@ -15,11 +15,12 @@ test("a server reads as its command's name or its address's host", () => {
   assert.equal(mcpServerSummary(http("http://user:pw@localhost:3000/mcp")), "localhost:3000");
 });
 
-test("each status has a word, and one a newer daemon adds reads as not checked", () => {
+test("each status has the desktop's word, and one a newer daemon adds reads as not checked", () => {
   assert.deepEqual(
-    ["connected", "needs_sign_in", "failed", "not_running", "off", "unknown", "paused"].map(mcpStatusLabel),
-    ["Connected", "Needs sign-in", "Failed", "Not running", "Off", "Not checked", "Not checked"],
+    ["connected", "needs_sign_in", "failed", "not_running", "off", "unknown", "paused"].map((status) => mcpStatusLabel(status)),
+    ["Connected", "Sign in required", "Couldn’t connect", "Starts when needed", "Off", "Not checked yet", "Not checked yet"],
   );
+  assert.equal(mcpStatusLabel("failed", "stdio"), "Couldn’t start");
 });
 
 test("a server that needs a sign-in says where, and its sign-in problem is not repeated under it", () => {
@@ -29,7 +30,7 @@ test("a server that needs a sign-in says where, and its sign-in problem is not r
   assert.equal(row.subtitle, "mcp.linear.app");
   assert.equal(row.showsProblem, false);
   const failed = mcpServerRow({ name: "github", ...stdio("npx"), status: "failed", problem: { kind: "mcp_server_failed", subject: "github" } }, "fedora");
-  assert.equal(failed.value, "Failed");
+  assert.equal(failed.value, "Couldn’t start");
   assert.equal(failed.showsProblem, true);
   assert.equal(mcpServerRow({ name: "fs", ...stdio("npx"), status: "off" }, "fedora").quiet, true);
   assert.equal(mcpSectionTitle("fedora"), "MCP servers on fedora");

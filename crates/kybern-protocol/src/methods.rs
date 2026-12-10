@@ -4743,6 +4743,7 @@ method!(McpSignInHandoff, "mcp.signin.handoff", Some(Scope::AccessWrite), crate:
 method!(McpSignInDismiss, "mcp.signin.dismiss", Some(Scope::OrchestrationOperate), crate::mcp::McpSignInDismissParams, Empty);
 method!(McpSignOut, "mcp.signout", Some(Scope::OrchestrationOperate), crate::mcp::McpServerNameParams, crate::mcp::McpServersListResult);
 method!(McpCheck, "mcp.check", Some(Scope::OrchestrationRead), crate::mcp::McpServerNameParams, crate::mcp::McpServerEntry);
+method!(McpIcon, "mcp.icon", Some(Scope::OrchestrationRead), crate::mcp::McpIconParams, crate::mcp::McpIconResult);
 method!(PeerMcpSignInPeek, "peer.mcp.signin.peek", Some(Scope::MachineLogins), crate::mcp::PeerMcpSignInPeekParams, PeerLoginPeek);
 method!(
     PeerMcpSignInCallback,
@@ -6531,6 +6532,7 @@ registry!(
     McpSignInDismiss,
     McpSignOut,
     McpCheck,
+    McpIcon,
     PeerMcpSignInPeek,
     PeerMcpSignInCallback,
     PeerMcpServers,
