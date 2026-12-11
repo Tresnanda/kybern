@@ -26,7 +26,12 @@ async function run(theme: string, env: Record<string, string>, steps: (a: App, s
     await f.app.getByTestId('app-ready').waitFor({ timeoutMs: 60_000 })
     await f.app.getByTestId('rail-settings').click()
     await f.app.getByTestId('settings-tab-integrations').waitFor({ timeoutMs: 20_000 })
-    await f.app.getByTestId('settings-tab-integrations').click()
+    // Settings may still be rising in when the first click lands: click until the Tools page shows.
+    for (let i = 0; !(await f.app.getByTestId('mcp-gateway-row').count()); i++) {
+      assert.ok(i < 20, 'Settings → Tools opens')
+      await f.app.getByTestId('settings-tab-integrations').click()
+      await Bun.sleep(500)
+    }
     await steps(f.app, shot)
   } catch (error) {
     await f.app.screenshot({ path: path.join(out, `failed-${theme}.png`) }).catch(() => {})

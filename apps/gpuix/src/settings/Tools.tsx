@@ -150,7 +150,11 @@ function UpdateNeeded({ machineId, name }: { machineId: MachineId; name: string 
   const run = runs[machineId]
   const updating = !!run && isUpdating(run)
   const version = machineHub().set.connection(machineId)?.info?.version
-  const view = describe({ data: { problem: { kind: 'update_needed', detail: `${name} runs Kybern ${version ?? 'without'} ${MCP_GATEWAY_FEATURE}.` } } }, { action: `manage ${name}’s tools`, machine: name })
+  // The daemon answers, but lists no gateway in `daemon.info.features`: worded as the daemon's own `update_needed` problem.
+  const missing = Object.assign(new Error(`${name} runs ${version ? `Kybern ${version}` : 'an older Kybern'}, which has no MCP gateway.`), {
+    data: { problem: { kind: 'update_needed', detail: `daemon.info.features of ${name} (${version ?? 'unknown version'}) lacks ${MCP_GATEWAY_FEATURE}` } },
+  })
+  const view = describe(missing, { action: `manage ${name}’s tools`, machine: name })
   const props = problemProps(view, {}, 'mcp-machine-update')
   const update = () => void retryMachineUpdate(machineId).catch((e) => toastProblem(e, { action: `update ${name}`, machine: name }))
   return <MachineProblem><ProblemRow {...props} primary={{ label: 'Update', onClick: update, busy: updating, testId: 'mcp-machine-update-run' }} /></MachineProblem>

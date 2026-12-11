@@ -22,6 +22,8 @@ const NAMES: Record<Id, string> = { mac: 'MacBook Pro', fedora: 'fedora', studio
 const FEATURES = ['network.v1', 'accounts.shared.v1', 'accounts.login.handoff.v1', MCP_GATEWAY_FEATURE]
 const featuresOf = (id: Id) => (id === 'old' ? ['network.v1'] : FEATURES)
 const at = new Date().toISOString()
+/** A project on the Mac, so the app opens as for someone who has used it. */
+const project = { id: 'fixture-project', name: 'acme-web', path: '/fixture/acme-web', is_git: true, brief_in_all_threads: false, created_at: at, updated_at: at }
 
 const keys = ids.map(() => generateKeyPairSync('ed25519'))
 const cards = ids.map((machine_id, i): MachineCard => ({
@@ -89,7 +91,7 @@ const server = Bun.serve<{ id: Id }>({ port: 0, hostname: '127.0.0.1', fetch(req
     const changed = () => { for (const socket of sockets) if (socket.data.id === id) socket.send(JSON.stringify({ jsonrpc: '2.0', method: 'settings.changed', params: { settings: settingsOf[id] } })) }
     const handlers: Record<string, () => unknown> = {
       'daemon.info': () => ({ protocol_version: PROTOCOL_VERSION, environment_id: id, machine_id: id, hostname: NAMES[id], version: id === 'old' ? '0.24.0' : '0.31.0', os: cards.find((c) => c.machine_id === id)!.os, arch: 'arm64', data_dir: '/fixture', scopes: [], started_at: at, features: featuresOf(id) }),
-      'projects.list': () => ({ projects: [] }),
+      'projects.list': () => ({ projects: id === 'mac' ? [project] : [] }),
       'threads.list': () => ({ threads: [] }),
       'events.subscribe': () => ({ subscription_id: `fixture-${id}`, head_seq: 0, replay_ready: true }),
       'tasks.list': () => ({ tasks: [] }),
