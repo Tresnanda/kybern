@@ -347,14 +347,15 @@ fn config_files(
     // Each account Kybern signs a harness into keeps its own config, beside the machine's login: Claude's
     // `CLAUDE_CONFIG_DIR`, Codex's `CODEX_HOME`, Antigravity's home.
     for (kind, dir) in accounts {
-        let (agent, path, parse): (&'static str, PathBuf, fn(&str) -> Vec<Found>) = match kind {
-            ProviderKind::ClaudeCode => ("Claude", dir.join(".claude.json"), parse_claude_json),
-            ProviderKind::Codex => ("Codex", dir.join("config.toml"), parse_codex_toml),
-            ProviderKind::Antigravity => ("Antigravity", dir.join(".gemini/antigravity/mcp_config.json"), parse_mcp_servers_json),
+        let file = |agent, path: PathBuf, parse| ConfigFile { agent, provider: Some(*kind), path, parse };
+        let file = match kind {
+            ProviderKind::ClaudeCode => file("Claude", dir.join(".claude.json"), parse_claude_json as fn(&str) -> Vec<Found>),
+            ProviderKind::Codex => file("Codex", dir.join("config.toml"), parse_codex_toml),
+            ProviderKind::Antigravity => file("Antigravity", dir.join(".gemini/antigravity/mcp_config.json"), parse_mcp_servers_json),
             _ => continue,
         };
-        if files.iter().all(|file| file.path != path) {
-            files.push(ConfigFile { agent, provider: Some(*kind), path, parse });
+        if files.iter().all(|known| known.path != file.path) {
+            files.push(file);
         }
     }
     for (_, root) in projects {
