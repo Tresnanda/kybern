@@ -119,9 +119,9 @@ impl Orchestrator {
         match name {
             FOUND_TOOL => {
                 let _: serde_json::Map<String, Value> = parse(arguments)?;
-                let gateway = self.inner.settings.get().mcp_gateway;
+                let settings = self.inner.settings.get();
                 let store = self.inner.store.clone();
-                let servers = tokio::task::spawn_blocking(move || propose::found_here(&store, &gateway)).await?;
+                let servers = tokio::task::spawn_blocking(move || propose::found_here(&store, &settings)).await?;
                 Ok(json!({ "servers": servers.iter().map(propose::found_row).collect::<Vec<_>>() }))
             }
             PROPOSE_TOOL => self.propose_mcp_server(thread, turn_id, live, parse(arguments)?).await,
@@ -136,12 +136,11 @@ impl Orchestrator {
         live: &std::sync::Arc<LiveSession>,
         args: ProposeArgs,
     ) -> Result<Value> {
-        let gateway = self.inner.settings.get().mcp_gateway;
+        let settings = self.inner.settings.get();
         let reads_configs = args.found.is_some();
         let store = self.inner.store.clone();
-        let listed = gateway.clone();
         let plan = tokio::task::spawn_blocking(move || {
-            propose::plan(args, &listed, || if reads_configs { propose::found_here(&store, &listed) } else { Vec::new() })
+            propose::plan(args, &settings.mcp_gateway, || if reads_configs { propose::found_here(&store, &settings) } else { Vec::new() })
         })
         .await??;
         let input = match plan {

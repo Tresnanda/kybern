@@ -291,7 +291,8 @@ pub fn found(state: &AppState) -> Result<McpFoundResult, RpcError> {
         .collect();
     let home = directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf()).unwrap_or_default();
     let listed = |name: &str| settings.mcp_gateway.servers.contains_key(name);
-    Ok(McpFoundResult { servers: super::found::list(&super::env_lookup, &home, &projects, &listed) })
+    let accounts = super::found::account_dirs(&settings);
+    Ok(McpFoundResult { servers: super::found::list(&super::env_lookup, &home, &projects, &accounts, &listed) })
 }
 
 /// `mcp.signin`.
