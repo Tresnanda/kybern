@@ -22,13 +22,13 @@ import { describe } from '../problems/describe.ts'
 import { failure, ProblemLine, type Failure } from '../problems/Line.tsx'
 import { problemProps } from '../problems/props.ts'
 import { useSettingsModal } from '../settings/controls.tsx'
-import { requireClient } from '../state.ts'
 import { FONT_MONO } from '../theme.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { draftErrors, firstToEnter, hasErrors, offersSignIn, serverFromDraft, statusLabel, statusTone, variableDraft, type ServerDraft, type VariableDraft } from './model.ts'
 import { AccountsField, showsAccounts } from './Accounts.tsx'
 import { ServerTile } from './ServerTile.tsx'
 import { SignInPanel } from './SignInPanel.tsx'
+import { toolsClient, useToolsMachine } from './machine.ts'
 import { signInTo, usePendingSignIn } from './signIn.ts'
 
 export interface ServerDialogProps {
@@ -51,6 +51,7 @@ export interface ServerDialogProps {
 
 export function ServerDialog({ initial, entry, taken, dropped = [], onClose, onSaved, onSignOut, onRemove, onCheck, onAccountsChanged }: ServerDialogProps) {
   const t = useTheme()
+  const machine = useToolsMachine()
   useSettingsModal(true)
   const [draft, setDraft] = useState(initial)
   const [tried, setTried] = useState(false)
@@ -68,7 +69,7 @@ export function ServerDialog({ initial, entry, taken, dropped = [], onClose, onS
     setBusy(true); setError(null)
     try {
       const renamed = editing && initial.previousName !== name
-      onSaved(await requireClient().call('mcp.servers.save', { name, server: serverFromDraft(draft), ...(renamed ? { previous_name: initial.previousName } : {}) }))
+      onSaved(await toolsClient(machine).call('mcp.servers.save', { name, server: serverFromDraft(draft), ...(renamed ? { previous_name: initial.previousName } : {}) }))
     } catch (e) {
       setError(failure(`save ${name}`, e))
     } finally { setBusy(false) }
@@ -185,7 +186,8 @@ function FieldError({ children }: { children: string }) {
 function StatusWell({ entry, onSignOut, onCheck }: { entry: McpServerEntry; onSignOut?: (name: string) => Promise<void>; onCheck?: (name: string) => Promise<void> }) {
   const t = useTheme()
   const c = useControls()
-  const sign = usePendingSignIn(entry.name)
+  const machine = useToolsMachine()
+  const sign = usePendingSignIn(entry.name, machine)
   const [busy, setBusy] = useState(false)
   const tone = statusTone(entry.status)
   const status = sign ? (sign.phase === 'starting' ? 'Opening the sign-in page…' : 'Waiting for your browser…') : entry.signed_in && entry.status === 'connected' ? 'Connected and signed in' : statusLabel(entry)
@@ -196,13 +198,13 @@ function StatusWell({ entry, onSignOut, onCheck }: { entry: McpServerEntry; onSi
     <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
       <ServerTile name={entry.name} transport={entry.server.transport} listed signedIn={!!entry.signed_in} />
       <Label color={color} size={14} lineHeight={20} weight={500} truncate style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{status}</Label>
-      {offersSignIn(entry) && !sign && <Button testId="mcp-server-status-sign-in" size="sm" onClick={() => void signInTo(entry.name)}>Sign in</Button>}
+      {offersSignIn(entry) && !sign && <Button testId="mcp-server-status-sign-in" size="sm" onClick={() => void signInTo(entry.name, machine)}>Sign in</Button>}
       {entry.signed_in && onSignOut && <Button testId="mcp-server-sign-out" size="sm" busy={busy} disabled={busy} onClick={() => void signOut()}>Sign out</Button>}
     </div>
     {/* Lined up with the status text (the tile's 40 and the 12 after it); a ghost button's label, inside its 8 of padding. */}
     {(problem && !sign) || sign ? <div style={{ display: 'flex', flexDirection: 'column', paddingLeft: sign ? 44 : 52, minWidth: 0 }}>
       {problem && !sign && <ProblemRow flush {...problemProps(describe({ data: { problem } }, { action: `start ${entry.name}` }), { retry: () => void onCheck?.(entry.name) }, `mcp-server-problem-${entry.name}`)} />}
-      {sign && <SignInPanel sign={sign} testId={`mcp-server-sign-in-panel-${entry.name}`} />}
+      {sign && <SignInPanel sign={sign} machineId={machine} testId={`mcp-server-sign-in-panel-${entry.name}`} />}
     </div> : null}
   </div>
 }

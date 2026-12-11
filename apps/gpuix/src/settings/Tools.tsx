@@ -2,13 +2,18 @@
 // switch on top; off, the page is the Integrations page it always was. On: a search field and Add custom, then borderless
 // two-column grids under their headings: your servers (tile, name, one line, Sign in when needed, the switch; the row opens the
 // server's sheet), servers found in your agents' configs and the catalog of services (each row adds it). One column when the
-// pane is narrow; the search filters all three. With the switch on, Codex's own connectors stay at the bottom (D19).
+// pane is narrow; the search filters all three. With the switch on, Codex's own connectors stay at the bottom (D19). With more
+// than one machine, a chip in the heading picks whose tools the page manages (`mcp/machine.ts`): every call, sheet, sign-in and
+// the Codex connectors then go to that machine's daemon; one without the gateway asks for an update.
 import { createPortal, type PublicInstance } from '@gpuix/react'
 import { useContext, useEffect, useState, type ReactNode } from 'react'
 import { asError } from '../../../../packages/kybern-client/src/problem.ts'
-import type { McpFoundServer, McpPeerServerEntry, McpServer, McpServerEntry, McpServersListResult } from '../../../../packages/kybern-client/src/types.ts'
+import type { KybernClient } from '../../../../packages/kybern-client/src/client.ts'
+import { OfflineError } from '../../../../packages/kybern-client/src/machines.ts'
+import type { MachineId, McpFoundServer, McpPeerServerEntry, McpServer, McpServerEntry, McpServersListResult, Settings } from '../../../../packages/kybern-client/src/types.ts'
 import { Button } from '../kit/Button.tsx'
 import { GlassEdge } from '../kit/GlassEdge.tsx'
+import { ProblemRow } from '../kit/Problem.tsx'
 import { SearchField } from '../kit/SearchField.tsx'
 import { Switch } from '../kit/Switch.tsx'
 import { useControls } from '../kit/controls.ts'
@@ -17,6 +22,7 @@ import { CATALOG, catalogEntryOf, catalogLeft, catalogName, catalogServer, match
 import { clearFocusedServer, useFocusedServer } from '../mcp/focus.ts'
 import { draftFromFound, draftFromServer, emptyDraft, foundAction, foundAgents, foundFiles, isFull, keepStatuses, MCP_GATEWAY_FEATURE, needsSignIn, sortFound, sortServers, statusLabel, statusTone, unsupportedWhy, type ServerDraft } from '../mcp/model.ts'
 import { peerLine, peerTransport } from '../mcp/choices.ts'
+import { featuresOfMachine, pickToolsMachine, toolsClient, toolsMachineOf, toolsMachineOptions, toolsSupport, ToolsMachine, usePickedToolsMachine, useToolsMachine } from '../mcp/machine.ts'
 import { PeerServerSheet } from '../mcp/PeerServerSheet.tsx'
 import { ServerDialog } from '../mcp/ServerDialog.tsx'
 import { ServerTile } from '../mcp/ServerTile.tsx'
@@ -25,13 +31,19 @@ import { TokenDialog } from '../mcp/TokenDialog.tsx'
 import { N } from '../nav/glyphs.ts'
 import { Tip } from '../nav/overlay.tsx'
 import { settingsCardStyle, useGlass } from '../platform/glass.ts'
+import { machineHub, useMachines } from '../machines/index.ts'
+import { useMachineLive } from '../machines/away.ts'
+import { isUpdating } from '../../../../packages/kybern-client/src/updateRun.ts'
+import { retryMachineUpdate, useUpdateRun } from '../machines/network.ts'
+import { describe, machineNameOf } from '../problems/describe.ts'
 import { ProblemLine } from '../problems/Line.tsx'
+import { problemProps } from '../problems/props.ts'
 import { toastProblem } from '../problems/toast.ts'
-import { getClient, requireClient, useApp } from '../state.ts'
+import { getClient, useApp } from '../state.ts'
 import { useBoxWidth } from '../usage/useBoxWidth.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { SettingsLayer } from './anchor.ts'
-import { PageBlock, Row, SectionHeading } from './controls.tsx'
+import { PageBlock, Row, SectionHeading, Select } from './controls.tsx'
 import { Integrations } from './Integrations.tsx'
 import { useResource } from './resource.ts'
 import { latestSettings, updateSettings, useSettings } from './store.ts'
@@ -42,15 +54,80 @@ export function useGatewaySupported(): boolean {
   return status === 'open' && !!getClient()?.info?.features?.includes(MCP_GATEWAY_FEATURE)
 }
 
+/** The heading's machine chip: which machine's tools the page manages. Only with more than one machine. */
+export function ToolsHeaderAction() {
+  const rows = useMachines()
+  const options = toolsMachineOptions(rows)
+  const machine = toolsMachineOf(usePickedToolsMachine(), rows)
+  if (!options) return null
+  const value = machine ?? options[0]!.value
+  return <Select compact testId="mcp-machine" label="Machine" value={value} options={options} onChange={(id) => pickToolsMachine(id)} />
+}
+
 export function Tools() {
-  const t = useTheme()
-  const g = useGlass()
+  const rows = useMachines()
+  const machine = toolsMachineOf(usePickedToolsMachine(), rows)
+  const row = machine ? rows.find((item) => item.machineId === machine) : undefined
+  return <ToolsMachine.Provider value={machine}>
+    {machine && row ? <ElsewhereTools key={machine} machineId={machine} name={row.name} offline={row.offline} /> : <HereTools />}
+  </ToolsMachine.Provider>
+}
+
+/** This window's daemon: its settings come from the page's own store. */
+function HereTools() {
   const { settings } = useSettings()
   const supported = useGatewaySupported()
   if (!settings) return null
   if (!supported) return <Integrations />
-  const on = !!settings.mcp_gateway?.enabled
   const toggle = (enabled: boolean) => void updateSettings({ mcp_gateway: { ...latestSettings()!.mcp_gateway, enabled } })
+  return <Page on={!!settings.mcp_gateway?.enabled} toggle={toggle} />
+}
+
+/**
+ * Another machine's daemon, through the machine set: its own settings document, followed through `settings.changed` and
+ * written back with the document it was read as (the gateway's switch is per machine, never shared).
+ */
+function ElsewhereTools({ machineId, name, offline }: { machineId: MachineId; name: string; offline: boolean }) {
+  const support = offline ? 'unknown' : toolsSupport(featuresOfMachine(machineId))
+  const [settings, setShown] = useState<Settings | null>(null)
+  const [error, setError] = useState<Error | null>(null)
+  const [generation, setGeneration] = useState(0)
+  useEffect(() => {
+    if (offline || support === 'update') return
+    let live = true
+    let handle: KybernClient
+    try { handle = machineHub().set.handleFor(machineId) } catch (e) { setError(asError(e)); return }
+    const off = handle.onNotification('settings.changed', (params) => {
+      const next = (params as { settings?: Settings })?.settings
+      if (live && next) setShown(next)
+    })
+    try {
+      void toolsClient(machineId).call('settings.get', {}).then((next) => { if (live) { setShown(next); setError(null) } }, (e) => { if (live) setError(asError(e)) })
+    } catch (e) { setError(asError(e)) }
+    return () => { live = false; off() }
+  }, [machineId, offline, support, generation])
+  if (offline) return <MachineProblem><ProblemLine error={new OfflineError(machineId, false, `${name} is offline. Try again when it reconnects.`)} action={`manage the tools on ${name}`} machine={name} testId="mcp-machine-offline" /></MachineProblem>
+  if (support === 'update') return <UpdateNeeded machineId={machineId} name={name} />
+  if (error && !settings) return <MachineProblem><ProblemLine error={error} action={`read the tools on ${name}`} machine={name} retry={() => setGeneration((value) => value + 1)} testId="mcp-machine-problem" /></MachineProblem>
+  if (!settings) return null
+  const toggle = async (enabled: boolean) => {
+    setShown((shown) => shown && { ...shown, mcp_gateway: { ...shown.mcp_gateway, enabled } })
+    try {
+      const client = toolsClient(machineId)
+      const base = await client.call('settings.get', {})
+      setShown(await client.call('settings.update', { settings: { ...base, mcp_gateway: { ...base.mcp_gateway, enabled } }, base }))
+    } catch (e) {
+      toastProblem(e, { action: `turn ${enabled ? 'on' : 'off'} the MCP gateway on ${name}`, machine: name })
+      setGeneration((value) => value + 1)
+    }
+  }
+  return <Page on={!!settings.mcp_gateway?.enabled} toggle={(enabled) => void toggle(enabled)} machineId={machineId} />
+}
+
+/** The switch card, then the gateway's page when it is on or the Integrations page it always was. */
+function Page({ on, toggle, machineId }: { on: boolean; toggle: (enabled: boolean) => void; machineId?: MachineId }) {
+  const t = useTheme()
+  const g = useGlass()
   return <>
     <PageBlock>
       <div style={{ display: 'flex', flexDirection: 'column', marginBottom: 28, ...settingsCardStyle(t, g) }}><GlassEdge radius={12} color={g.highlight} />
@@ -59,26 +136,46 @@ export function Tools() {
         </Row>
       </div>
     </PageBlock>
-    {on ? <Gateway /> : <Integrations />}
+    {on ? <Gateway /> : <Integrations machineId={machineId} />}
   </>
 }
 
-/** The connected daemon's list, checked when the page opens and every 10 s while it stays open. */
-function useServerList() {
+function MachineProblem({ children }: { children: ReactNode }) {
+  return <PageBlock><div style={{ display: 'flex', flexDirection: 'column', marginBottom: 32 }}>{children}</div></PageBlock>
+}
+
+/** A machine whose Kybern has no gateway: the shared words for it, with Update running on that machine. */
+function UpdateNeeded({ machineId, name }: { machineId: MachineId; name: string }) {
+  const runs = useUpdateRun()
+  const run = runs[machineId]
+  const updating = !!run && isUpdating(run)
+  const version = machineHub().set.connection(machineId)?.info?.version
+  const view = describe({ data: { problem: { kind: 'update_needed', detail: `${name} runs Kybern ${version ?? 'without'} ${MCP_GATEWAY_FEATURE}.` } } }, { action: `manage ${name}’s tools`, machine: name })
+  const props = problemProps(view, {}, 'mcp-machine-update')
+  const update = () => void retryMachineUpdate(machineId).catch((e) => toastProblem(e, { action: `update ${name}`, machine: name }))
+  return <MachineProblem><ProblemRow {...props} primary={{ label: 'Update', onClick: update, busy: updating, testId: 'mcp-machine-update-run' }} /></MachineProblem>
+}
+
+/** The picked machine's list, checked when the page opens, whenever its settings change and every 10 s while it stays open. */
+function useServerList(machine: MachineId | undefined) {
   const status = useApp((s) => s.status)
+  const live = useMachineLive(machine)
   const [list, setList] = useState<McpServersListResult | null>(null)
   const [error, setError] = useState<Error | null>(null)
   const [generation, setGeneration] = useState(0)
   useEffect(() => {
-    const client = getClient()
-    if (!client || status !== 'open') return
-    let live = true
-    const read = () => client.call('mcp.servers.list', { probe: true }).then((next) => { if (live) { setList(next); setError(null) } }, (e) => { if (live) setError(asError(e)) })
+    if (status !== 'open' || !live) return
+    let client: KybernClient
+    try { client = toolsClient(machine) } catch (e) { setError(asError(e)); return }
+    let alive = true
+    const read = () => client.call('mcp.servers.list', { probe: true }).then((next) => { if (alive) { setList(next); setError(null) } }, (e) => { if (alive) setError(asError(e)) })
     void read()
     const timer = setInterval(() => void read(), 10_000)
-    const off = onSignedIn((_server, machineId) => { if (!machineId) void read() })
-    return () => { live = false; clearInterval(timer); off() }
-  }, [status, generation])
+    const off = onSignedIn((_server, machineId) => { if (machineId === machine) void read() })
+    // The servers live in the settings document: another surface or machine that changes them says so.
+    const offChanged = (machine ? machineHub().set.handleFor(machine) : client).onNotification('settings.changed', () => { if (alive) void read() })
+    return () => { alive = false; clearInterval(timer); off(); offChanged() }
+  }, [status, live, machine, generation])
   return {
     list,
     error,
@@ -99,8 +196,11 @@ const BLOCK_PADDING = 80
 
 function Gateway() {
   const t = useTheme()
-  const servers = useServerList()
-  const found = useResource('mcp.found', {})
+  const machine = useToolsMachine()
+  const where = machine ? { machine: machineNameOf(machine) ?? '' } : {}
+  const client = () => toolsClient(machine)
+  const servers = useServerList(machine)
+  const found = useResource('mcp.found', {}, true, machine)
   const layer = useContext(SettingsLayer)
   const [editing, setEditing] = useState<Editing | null>(null)
   const [token, setToken] = useState<CatalogEntry | null>(null)
@@ -117,24 +217,24 @@ function Gateway() {
     save: async (entry, patch) => {
       const server: McpServer = { ...entry.server, ...patch }
       servers.patch(entry.name, { server })
-      try { changed(await requireClient().call('mcp.servers.save', { name: entry.name, server })) }
-      catch (error) { toastProblem(error, { action: `save ${entry.name}` }); servers.refresh() }
+      try { changed(await client().call('mcp.servers.save', { name: entry.name, server })) }
+      catch (error) { toastProblem(error, { action: `save ${entry.name}`, ...where }); servers.refresh() }
     },
     remove: async (name) => {
-      try { changed(await requireClient().call('mcp.servers.remove', { name })); setEditing(null) }
-      catch (error) { toastProblem(error, { action: `remove ${name}` }) }
+      try { changed(await client().call('mcp.servers.remove', { name })); setEditing(null) }
+      catch (error) { toastProblem(error, { action: `remove ${name}`, ...where }) }
     },
     signOut: async (name) => {
-      try { changed(await requireClient().call('mcp.signout', { name })) }
-      catch (error) { toastProblem(error, { action: `sign out of ${name}` }) }
+      try { changed(await client().call('mcp.signout', { name })) }
+      catch (error) { toastProblem(error, { action: `sign out of ${name}`, ...where }) }
     },
     check: async (name, quiet = false) => {
       try {
-        const entry = await requireClient().call('mcp.check', { name })
+        const entry = await client().call('mcp.check', { name })
         servers.patch(name, entry)
-        const sign = pendingSignIn(name)
-        if (sign && signInFinished(sign, entry)) forgetSignIn(name)
-      } catch (error) { if (!quiet) toastProblem(error, { action: `check ${name}` }) }
+        const sign = pendingSignIn(name, machine)
+        if (sign && signInFinished(sign, entry)) forgetSignIn(name, machine)
+      } catch (error) { if (!quiet) toastProblem(error, { action: `check ${name}`, ...where }) }
     },
     open: (entry) => setEditing({ draft: draftFromServer(entry.name, entry.server), name: entry.name }),
   }
@@ -145,12 +245,12 @@ function Gateway() {
     const name = catalogName(entry, names)
     setAdding(entry.id)
     try {
-      changed(await requireClient().call('mcp.servers.save', { name, server: catalogServer(entry, pasted) }))
+      changed(await client().call('mcp.servers.save', { name, server: catalogServer(entry, pasted) }))
       setToken(null)
-      if (entry.auth === 'oauth') void signInTo(name)
+      if (entry.auth === 'oauth') void signInTo(name, machine)
     } catch (error) {
       if (pasted) throw error
-      toastProblem(error, { action: `add ${entry.name}` })
+      toastProblem(error, { action: `add ${entry.name}`, ...where })
     } finally { setAdding(null) }
   }
   const yours = sortServers(entries).filter((entry) => {
@@ -175,7 +275,7 @@ function Gateway() {
         <Button testId="mcp-add-server" icon={N.plus} disabled={!servers.list || full} onClick={() => setEditing({ draft: emptyDraft() })}>Add custom</Button>
       </div>
     </PageBlock>
-    {servers.error && !servers.list && <PageBlock><div style={{ display: 'flex', flexDirection: 'column', marginBottom: 32 }}><ProblemLine error={servers.error} action="read your MCP servers" retry={servers.refresh} testId="mcp-servers-problem" /></div></PageBlock>}
+    {servers.error && !servers.list && <PageBlock><div style={{ display: 'flex', flexDirection: 'column', marginBottom: 32 }}><ProblemLine error={servers.error} action="read your MCP servers" retry={servers.refresh} {...where} testId="mcp-servers-problem" /></div></PageBlock>}
     {yours.length > 0 && <>
       <SectionHeading id="mcp-servers" title="Your servers" />
       <Grid id="yours" columns={columns}>{yours.map((entry) => <ServerRow key={entry.name} entry={entry} actions={actions} />)}</Grid>
@@ -196,7 +296,7 @@ function Gateway() {
       <Label color={t.textSecondary} size={14} lineHeight={21}>{`No tools match “${query.trim()}”.`}</Label>
       <Button testId="mcp-search-clear" variant="secondary" size="sm" onClick={() => setQuery('')}>Clear search</Button>
     </div></PageBlock>}
-    {!query.trim() && <CodexConnectors />}
+    {!query.trim() && <CodexConnectors machineId={machine} />}
     {sheets(layer, <>{editing && <ServerDialog
       initial={editing.draft}
       entry={sheetEntry}
@@ -296,7 +396,8 @@ function Plus({ busy = false }: { busy?: boolean }) {
 
 function ServerRow({ entry, actions }: { entry: McpServerEntry; actions: ServerActions }) {
   const t = useTheme()
-  const sign = usePendingSignIn(entry.name)
+  const machine = useToolsMachine()
+  const sign = usePendingSignIn(entry.name, machine)
   const focused = useFocusedServer()
   const [lit, setLit] = useState(false)
   const { name, server } = entry
@@ -308,7 +409,7 @@ function ServerRow({ entry, actions }: { entry: McpServerEntry; actions: ServerA
     return () => clearInterval(timer)
   }, [waiting, name])
   const accounts = entry.server.accounts?.length ?? 0
-  useEffect(() => { if (sign && signInFinished(sign, entry)) forgetSignIn(name) }, [entry.signed_in, accounts, name, !!sign])
+  useEffect(() => { if (sign && signInFinished(sign, entry)) forgetSignIn(name, machine) }, [entry.signed_in, accounts, name, !!sign])
   // "Open Settings" on this server's problem: light the row once.
   useEffect(() => {
     if (focused !== name) return
@@ -333,7 +434,7 @@ function ServerRow({ entry, actions }: { entry: McpServerEntry; actions: ServerA
     onPress={() => actions.open(entry)}
     pressLabel={`Show ${title}`}
     trailing={<>
-      {needsSignIn(entry) && !sign && <Button testId={`mcp-server-sign-in-${name}`} size="sm" onClick={() => void signInTo(name)}>Sign in</Button>}
+      {needsSignIn(entry) && !sign && <Button testId={`mcp-server-sign-in-${name}`} size="sm" onClick={() => void signInTo(name, machine)}>Sign in</Button>}
       <Switch aria-label={`Use ${title}`} testId={`mcp-server-enabled-${name}`} checked={server.enabled !== false} onCheckedChange={(enabled) => void actions.save(entry, { enabled })} />
     </>}
   />
@@ -389,9 +490,9 @@ function ServiceRow({ entry, busy, disabled, onAdd }: { entry: CatalogEntry; bus
 }
 
 /** D19: Codex's own connectors, which the gateway doesn't manage, kept quietly at the bottom. */
-function CodexConnectors() {
+function CodexConnectors({ machineId }: { machineId?: MachineId }) {
   return <>
     <SectionHeading title="Codex connectors" />
-    <Integrations only="codex-connectors" />
+    <Integrations only="codex-connectors" machineId={machineId} />
   </>
 }

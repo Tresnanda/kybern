@@ -4,7 +4,10 @@
 import { useEffect, useState } from 'react'
 import type { McpIconResult } from '../../../../packages/kybern-client/src/types.ts'
 import { useImageFiles } from '../transcript/imageFiles.ts'
+import { useMachineLive } from '../machines/away.ts'
+import { machineHub } from '../machines/index.ts'
 import { getClient, useApp } from '../state.ts'
+import { useToolsMachine } from './machine.ts'
 
 /** `undefined`: the call failed (asked again on the next mount); null: the server shows none. */
 const asked = new Map<string, Promise<McpIconResult | null | undefined>>()
@@ -18,7 +21,11 @@ export interface ServerIcon {
 
 /** `ask`: whether the daemon should be asked (an HTTP server in the list). */
 export function useServerIcon(name: string, address: string | null, signedIn: boolean, appearance: 'light' | 'dark', ask: boolean): ServerIcon | null {
-  const machine = useApp((s) => (s.status === 'open' ? getClient()?.info?.machine_id ?? 'here' : null))
+  // Settings → Tools may be showing another machine's list: its daemon finds the icon.
+  const elsewhere = useToolsMachine()
+  const live = useMachineLive(elsewhere)
+  const here = useApp((s) => (s.status === 'open' ? getClient()?.info?.machine_id ?? 'here' : null))
+  const machine = elsewhere ? (live ? elsewhere : null) : here
   const key = machine && ask && address ? `${machine}\u0000${name}\u0000${address}\u0000${signedIn}\u0000${appearance}` : ''
   const [result, setResult] = useState<McpIconResult | null>(() => known.get(key) ?? null)
   useEffect(() => {
@@ -26,7 +33,8 @@ export function useServerIcon(name: string, address: string | null, signedIn: bo
     if (known.has(key)) { setResult(known.get(key) ?? null); return }
     let pending = asked.get(key)
     if (!pending) {
-      const client = getClient()
+      let client
+      try { client = elsewhere ? machineHub().clientFor(elsewhere) : getClient() } catch { client = null }
       pending = client ? client.call('mcp.icon', { name, theme: appearance }).then((value) => value, () => undefined) : Promise.resolve(undefined)
       asked.set(key, pending)
       void pending.then((value) => { if (value === undefined) asked.delete(key); else known.set(key, value) })
