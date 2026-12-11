@@ -259,7 +259,7 @@ async fn file_discovery_searches_beyond_first_page_and_respects_profile_root() {
             format!(
                 "{}\n{}\n",
                 json!({"type":"session","id":format!("session-{i}"),"cwd":project}),
-                json!({"type":"message","id":"u","parentId":null,"message":{"role":"user","content":format!("Task {i}")}})
+                json!({"type":"message","id":"u","parentId":null,"message":{"role":"user","content":format!("Task #{i}")}})
             ),
         )
         .unwrap();
@@ -275,10 +275,11 @@ async fn file_discovery_searches_beyond_first_page_and_respects_profile_root() {
         assert_eq!(page.sessions.len(), PAGE_SIZE);
         let next = list(kind, &context, page.next_cursor.as_deref(), "").await.unwrap();
         assert_eq!(next.sessions.len(), 5);
-        let found = list(kind, &context, None, "Task 54").await.unwrap();
+        // The search also matches the folder path, so the term carries a `#` no temp folder name has.
+        let found = list(kind, &context, None, "#54").await.unwrap();
         assert_eq!(found.sessions.len(), 1);
         let imported = read(kind, &context, &found.sessions[0].id).await.unwrap();
-        assert_eq!(users(&imported), ["Task 54"]);
+        assert_eq!(users(&imported), ["Task #54"]);
         assert!(read(kind, &context, "/etc/passwd").await.is_err());
     }
 }
