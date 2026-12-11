@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.31.1
+
+<!-- kybern-release-title: The MCP gateway: one set of tools for every agent -->
+<!-- kybern-release-summary: Add an MCP server once in Settings → Tools and every agent can use it, signed in by Kybern, from any of your computers. Messages wait for a harness update instead of failing, and offline sends keep their attachments. -->
+
+- **The MCP gateway.** Add an MCP server once in **Settings → Tools** and every agent (Claude, Codex, OpenCode, Cursor, Antigravity, Pi and the rest) can use it. Kybern holds the sign-ins, so agents never see your tokens. It's off until you turn it on in Settings → Tools.
+- **A catalog of services.** Pick Linear, GitHub, Notion and others from a catalog with their own logos, or bring in the servers your agents already have set up.
+- **Agents can suggest servers.** Ask an agent to "add Linear to my gateway" and it proposes the server in a card. Nothing is added until you approve it.
+- **Several accounts per server.** Sign in to the same service with more than one account, and pick which one a project or thread uses.
+- **Tools from your other computers.** A server set up on one of your computers can be used by threads on the others, through the Kybern network.
+- **Manage any computer's tools from one place.** A picker next to the Tools heading switches the page to another of your computers, so you can turn on its gateway, add servers and sign in from this one, even on a computer that only runs the Kybern daemon. Sign-ins finish in this computer's browser and stay on the other computer.
+- **Less memory for local servers.** Threads in the same project share one copy of each local server instead of starting their own (about 200 MB instead of almost 1 GB with five threads).
+- **Messages wait for a harness update.** A message sent while its agent updates now goes out once the update finishes, instead of failing with "This agent is updating".
+- **Offline sends keep their attachments.** A new chat sent to a computer that's away keeps its images and files and delivers them when it's back. Notes and tasks an agent made on another computer open there.
+- **Copy works every time on Windows.** Copying text no longer starts PowerShell, which sometimes failed.
+- **One pencil for Changes.** Every Changes icon is the same pencil, and Commit and push no longer shows a chevron for a menu it doesn't have.
+- **No more Windows-only follow-up releases.** The Windows installer no longer breaks when Microsoft replaces its WebView2 installer.
+
 ## 0.31.0
 
 <!-- kybern-release-title: The MCP gateway: one set of tools for every agent -->
