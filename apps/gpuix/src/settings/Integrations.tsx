@@ -4,8 +4,10 @@
 // actions, Connect and Sign in chips. `only="codex-connectors"`: Codex's connectors alone, the quiet section at the bottom of
 // Tools with the gateway on (design `mcp-gateway` D19): the project picker, Refresh and the list.
 import { openTab } from '../tabs/open.ts'
-import { useEffect, useState } from 'react'
-import type { Integration, IntegrationAction, IntegrationsCatalog, ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
+import { useEffect, useMemo, useState } from 'react'
+import type { LogicalProject } from '../../../../packages/kybern-client/src/machineMerge.ts'
+import type { Integration, IntegrationAction, IntegrationsCatalog, MachineId, Project, ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
+import { useMachineView } from '../machines/index.ts'
 import { Icon } from '../icons.tsx'
 import { N } from '../nav/glyphs.ts'
 import { failure, ProblemLine, type Failure } from '../problems/Line.tsx'
@@ -25,15 +27,22 @@ import { S } from './glyphs.ts'
 const LABELS: Record<IntegrationAction, string> = { install: 'Install', uninstall: 'Uninstall', enable: 'Enable', disable: 'Disable', update: 'Update' }
 const CONNECTORS_URL = 'https://claude.ai/settings/connectors'
 
-export function Integrations({ only }: { only?: 'codex-connectors' } = {}) {
+export function Integrations({ only, machineId }: { only?: 'codex-connectors'; machineId?: MachineId } = {}) {
   const codexOnly = only === 'codex-connectors'
   const t = useTheme()
   const g = useGlass()
-  const projects = useApp((s) => s.projects)
+  const everywhere = useApp((s) => s.projects)
+  const view = useMachineView()
+  // Settings → Tools on another machine: that machine's own checkouts, asked of its daemon.
+  const projects = useMemo(() => (machineId ? projectsOn(view.projects, machineId) : everywhere), [machineId, machineId ? view.projects : everywhere])
   const connected = useApp((s) => s.status === 'open')
   const thread = useApp((s) => s.threads.find((th) => th.id === s.selectedId))
   const draftProject = useApp((s) => (s.selectedId ? undefined : s.draft.projectId))
-  const [projectId, setProjectId] = useState(thread?.project_id ?? draftProject ?? projects[0]?.id ?? '')
+  const [projectId, setProjectId] = useState(() => machineId
+    ? [thread?.project_id, draftProject].find((id) => !!id && projects.some((project) => project.id === id)) ?? projects[0]?.id ?? ''
+    : thread?.project_id ?? draftProject ?? projects[0]?.id ?? '')
+  // Another machine's checkouts can arrive after the page: take the first one then.
+  useEffect(() => { if (machineId && !projects.some((project) => project.id === projectId) && projects[0]) setProjectId(projects[0].id) }, [machineId, projects, projectId])
   const [provider, setProvider] = useState<ProviderKind>(codexOnly || thread?.provider.kind === 'codex' ? 'codex' : 'claude-code')
   const [category, setCategory] = useState<'plugin' | 'connector'>(codexOnly ? 'connector' : 'plugin')
   const [query, setQuery] = useState('')
@@ -50,7 +59,7 @@ export function Integrations({ only }: { only?: 'codex-connectors' } = {}) {
     if (!projectId || !connected) return
     let alive = true
     let client
-    try { client = projectClient(projectId) } catch (e) { setError(failure(`load ${provider === 'codex' ? 'Codex' : 'Claude'} integrations`, e)); setLoadedKey(requestKey); return }
+    try { client = projectClient(projectId, machineId) } catch (e) { setError(failure(`load ${provider === 'codex' ? 'Codex' : 'Claude'} integrations`, e)); setLoadedKey(requestKey); return }
     if (!client) return
     void client.call('integrations.list', { project_id: projectId, provider })
       .then((value) => { if (alive) { setCatalog(value); setError(null) } })
@@ -62,7 +71,7 @@ export function Integrations({ only }: { only?: 'codex-connectors' } = {}) {
   const change = async (item: Integration, action: IntegrationAction) => {
     setBusy(item.id); setError(null); setNotice('')
     try {
-      const result = await requireProjectClient(projectId).call('integrations.change', { project_id: projectId, provider, id: item.id, kind: item.kind, scope: item.scope, action })
+      const result = await requireProjectClient(projectId, machineId).call('integrations.change', { project_id: projectId, provider, id: item.id, kind: item.kind, scope: item.scope, action })
       setNotice(result.message)
       if (result.connections.length) {
         setCategory('connector')
@@ -75,7 +84,7 @@ export function Integrations({ only }: { only?: 'codex-connectors' } = {}) {
       setBusy('')
     }
   }
-  const onThisProject = !!thread && thread.provider.kind === provider && thread.project_id === projectId
+  const onThisProject = !!thread && thread.provider.kind === provider && thread.project_id === projectId && (!machineId || thread.machineId === machineId)
   const login = async (item: Integration) => {
     if (!thread || !onThisProject) return
     setBusy(item.id); setError(null)
@@ -159,4 +168,9 @@ function Skeleton() {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 2, flexGrow: 1 }}><div style={{ width: 160, height: 14, borderRadius: 4, backgroundColor: tint }} /><div style={{ width: 352, maxWidth: '100%', height: 12, borderRadius: 4, backgroundColor: tint }} /></div>
     </div>)}
   </div>
+}
+
+/** The projects one machine has a checkout of, as its own daemon names them. */
+function projectsOn(projects: readonly LogicalProject[], machineId: MachineId): Project[] {
+  return projects.flatMap((project) => project.instances.filter((instance) => instance.machineId === machineId).map((instance) => instance.project))
 }

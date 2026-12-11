@@ -21,7 +21,7 @@ import { aimAt, SettingsLayer, SettingsList, type SettingsSectionId } from './an
 import { toastProblem } from '../problems/toast.ts'
 import { General, Agents } from './primary.tsx'
 import { Accounts, Computer, Background } from './secondary.tsx'
-import { Tools } from './Tools.tsx'
+import { Tools, ToolsHeaderAction } from './Tools.tsx'
 import { Appearance } from './Appearance.tsx'
 import { Notifications } from './Notifications.tsx'
 import { About } from './About.tsx'
@@ -125,7 +125,7 @@ export function SettingsScreen() {
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0, minHeight: 0 }}>
       {error && !saveError && <div style={{ padding: 16 }}><ProblemLine error={error.error} action={error.action} retry={() => void refreshSettings()} testId="settings-problem" /></div>}
       <SettingsLayer.Provider value={layer}><SettingsList.Provider value={listNode}><SectionEnter.Provider value={sectionEnter}><virtual-list key={tab} ref={listNode} testId="settings-content" style={{ flexGrow: 1, minHeight: 0 }}>
-        <div key="heading" paintTransform={pointerSwitch ? enterTransform('section') : undefined} style={{ display: 'flex', justifyContent: 'center', width: '100%', paddingTop: 26, paddingBottom: 34, paddingLeft: 40, paddingRight: 40 }}><div style={{ display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 680, gap: 9, position: 'relative' }}><div style={{display:'flex',alignItems:'flex-start',justifyContent:'space-between',gap:16}}><Label color={t.text} size={28} lineHeight={33.6} weight={600}>{current[1]}</Label>{tab === 'accounts' && <AccountsHeaderAction/>}</div>{current[2] && <Label color={t.textSecondary} size={14} lineHeight={22.4}>{current[2]}</Label>}</div></div>
+        <div key="heading" paintTransform={pointerSwitch ? enterTransform('section') : undefined} style={{ display: 'flex', justifyContent: 'center', width: '100%', paddingTop: 26, paddingBottom: 34, paddingLeft: 40, paddingRight: 40 }}><div style={{ display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 680, gap: 9, position: 'relative' }}><div style={{display:'flex',alignItems:'flex-start',justifyContent:'space-between',gap:16}}><Label color={t.text} size={28} lineHeight={33.6} weight={600}>{current[1]}</Label>{tab === 'accounts' && <AccountsHeaderAction/>}{tab === 'integrations' && <ToolsHeaderAction/>}</div>{current[2] && <Label color={t.textSecondary} size={14} lineHeight={22.4}>{current[2]}</Label>}</div></div>
         {!settings && <div key="loading" style={{ padding: 40 }}><Label color={t.textSecondary}>Reading settings…</Label></div>}
         {settings && content}
         <div key="bottom" style={{ height: 64 }} />

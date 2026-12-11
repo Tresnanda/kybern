@@ -15,8 +15,9 @@ import { N } from '../nav/glyphs.ts'
 import { Menu, MenuItem, MenuSeparator } from '../nav/overlay.tsx'
 import { failure, ProblemLine, type Failure } from '../problems/Line.tsx'
 import { toastProblem } from '../problems/toast.ts'
-import { requireClient } from '../state.ts'
 import { Label, useTheme } from '../ui.tsx'
+import { machineNameOf } from '../problems/describe.ts'
+import { toolsClient, useToolsMachine } from './machine.ts'
 import { signInTo, usePendingSignIn } from './signIn.ts'
 
 /** A server whose accounts are sets of header values: it sends secret headers. */
@@ -32,7 +33,8 @@ function defaultOf(entry: McpServerEntry): string | undefined {
 
 export function AccountsField({ entry, onChanged }: { entry: McpServerEntry; onChanged: (list: McpServersListResult) => void }) {
   const c = useControls()
-  const sign = usePendingSignIn(entry.name)
+  const machine = useToolsMachine()
+  const sign = usePendingSignIn(entry.name, machine)
   const [adding, setAdding] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [removing, setRemoving] = useState<McpAccount | null>(null)
@@ -40,18 +42,18 @@ export function AccountsField({ entry, onChanged }: { entry: McpServerEntry; onC
   const values = takesValues(entry)
   const fallback = defaultOf(entry)
   const call = async (action: string, run: () => Promise<McpServersListResult>) => {
-    try { onChanged(await run()) } catch (error) { toastProblem(error, { action }) }
+    try { onChanged(await run()) } catch (error) { toastProblem(error, { action, ...(machine ? { machine: machineNameOf(machine) ?? '' } : {}) }) }
   }
-  const add = () => values ? setAdding(true) : void signInTo(entry.name, undefined, { addAccount: true, known: accounts.length })
+  const add = () => values ? setAdding(true) : void signInTo(entry.name, machine, { addAccount: true, known: accounts.length })
   return <Field label="Accounts">
     {accounts.length > 0 && <div testId="mcp-accounts" style={{ display: 'flex', flexDirection: 'column', paddingTop: 4, paddingBottom: 4, borderRadius: 14, backgroundColor: c.chip.bg }}>
       {accounts.map((account, index) => <AccountRow key={account.id} entry={entry} account={account} first={index === 0} isDefault={account.id === fallback} signedOut={!!entry.signed_out_accounts?.includes(account.id)}
         renaming={renaming === account.id}
         onRenamed={(label) => {
           setRenaming(null)
-          if (label && label !== account.label) void call(`rename ${account.label}`, () => requireClient().call('mcp.accounts.update', { name: entry.name, account: account.id, label }))
+          if (label && label !== account.label) void call(`rename ${account.label}`, () => toolsClient(machine).call('mcp.accounts.update', { name: entry.name, account: account.id, label }))
         }}
-        onDefault={() => void call(`make ${account.label} the default`, () => requireClient().call('mcp.accounts.update', { name: entry.name, account: account.id, make_default: true }))}
+        onDefault={() => void call(`make ${account.label} the default`, () => toolsClient(machine).call('mcp.accounts.update', { name: entry.name, account: account.id, make_default: true }))}
         onRename={() => setRenaming(account.id)}
         onRemove={() => setRemoving(account)} />)}
     </div>}
@@ -66,7 +68,7 @@ export function AccountsField({ entry, onChanged }: { entry: McpServerEntry; onC
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogClose variant="outline" testId="mcp-account-remove-cancel">Cancel</AlertDialogClose>
-          <AlertDialogClose variant="destructive" testId="mcp-account-remove-confirm" onClick={() => void call(`remove ${removing.label}`, () => requireClient().call('mcp.accounts.remove', { name: entry.name, account: removing.id }))}>Remove account</AlertDialogClose>
+          <AlertDialogClose variant="destructive" testId="mcp-account-remove-confirm" onClick={() => void call(`remove ${removing.label}`, () => toolsClient(machine).call('mcp.accounts.remove', { name: entry.name, account: removing.id }))}>Remove account</AlertDialogClose>
         </AlertDialogFooter>
       </>}
     </AlertDialog>
@@ -78,6 +80,7 @@ type KeyEvent = { key?: string; stopPropagation?: () => void }
 /** One account: its letter, its name (and who the issuer says it is, when that differs), Default, and its menu. Rename edits the name in place. */
 function AccountRow({ entry, account, first, isDefault, signedOut, renaming, onRenamed, onDefault, onRename, onRemove }: { entry: McpServerEntry; account: McpAccount; first: boolean; isDefault: boolean; signedOut: boolean; renaming: boolean; onRenamed: (label: string | null) => void; onDefault: () => void; onRename: () => void; onRemove: () => void }) {
   const t = useTheme()
+  const machine = useToolsMachine()
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState(account.label)
   const done = useRef(false)
@@ -103,7 +106,7 @@ function AccountRow({ entry, account, first, isDefault, signedOut, renaming, onR
     {!renaming && <Menu testId={`mcp-account-menu-${account.id}`} align="end" minWidth={200} priority={7} onOpenChange={setOpen} trigger={() => <IconButton testId={`mcp-account-more-${account.id}`} size="sm" icon={N.ellipsis} label={`More for ${account.label}`} active={open} />}>
       {!isDefault && <MenuItem id="default" testId={`mcp-account-default-${account.id}`} label="Make default" onSelect={onDefault} />}
       <MenuItem id="rename" testId={`mcp-account-rename-${account.id}`} label="Rename" onSelect={() => { done.current = false; setDraft(account.label); onRename() }} />
-      {!account.values && <MenuItem id="signin" testId={`mcp-account-signin-${account.id}`} label="Sign in again" onSelect={() => void signInTo(entry.name, undefined, { account: account.id })} />}
+      {!account.values && <MenuItem id="signin" testId={`mcp-account-signin-${account.id}`} label="Sign in again" onSelect={() => void signInTo(entry.name, machine, { account: account.id })} />}
       {removable && <><MenuSeparator /><MenuItem id="remove" testId={`mcp-account-remove-${account.id}`} label="Remove account…" destructive onSelect={onRemove} /></>}
     </Menu>}
   </div>
@@ -112,6 +115,7 @@ function AccountRow({ entry, account, first, isDefault, signedOut, renaming, onR
 /** Another set of the server's secret header values, in the sheet: a name for it, then each value. */
 function AddValuesForm({ entry, onCancel, onAdded }: { entry: McpServerEntry; onCancel: () => void; onAdded: (list: McpServersListResult) => void }) {
   const c = useControls()
+  const machine = useToolsMachine()
   const names = entry.server.transport.type === 'http' ? (entry.server.transport.headers ?? []).filter((header) => header.secret).map((header) => header.name) : []
   const [label, setLabel] = useState('')
   const [values, setValues] = useState<Record<string, string>>({})
@@ -122,7 +126,7 @@ function AddValuesForm({ entry, onCancel, onAdded }: { entry: McpServerEntry; on
     if (busy || !ready) return
     setBusy(true); setError(null)
     try {
-      onAdded(await requireClient().call('mcp.accounts.add', { name: entry.name, label: label.trim(), values: names.map((name) => ({ name, value: values[name]!.trim(), secret: true })) }))
+      onAdded(await toolsClient(machine).call('mcp.accounts.add', { name: entry.name, label: label.trim(), values: names.map((name) => ({ name, value: values[name]!.trim(), secret: true })) }))
     } catch (e) { setError(failure(`add an account to ${entry.name}`, e)) } finally { setBusy(false) }
   }
   const cancel = (e: KeyEvent) => { if (e.key === 'escape') { e.stopPropagation?.(); onCancel() } }
