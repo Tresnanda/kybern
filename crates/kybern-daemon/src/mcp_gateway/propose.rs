@@ -312,7 +312,8 @@ pub fn add(gateway: &mut McpGatewaySettings, thread: &str, proposal: &McpProposa
 }
 
 /// The servers the harness configs name, as Settings → Tools lists them under Found in your agents.
-pub fn found_here(store: &kybern_store::Store, gateway: &McpGatewaySettings) -> Vec<McpFoundServer> {
+pub fn found_here(store: &kybern_store::Store, settings: &kybern_protocol::Settings) -> Vec<McpFoundServer> {
+    let gateway = &settings.mcp_gateway;
     let projects: Vec<(String, std::path::PathBuf)> = store
         .projects_list()
         .unwrap_or_default()
@@ -321,7 +322,7 @@ pub fn found_here(store: &kybern_store::Store, gateway: &McpGatewaySettings) -> 
         .collect();
     let home = directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf()).unwrap_or_default();
     let listed = |name: &str| gateway.servers.contains_key(name);
-    found::list(&super::env_lookup, &home, &projects, &listed)
+    found::list(&super::env_lookup, &home, &projects, &found::account_dirs(settings), &listed)
 }
 
 /// A found server for an agent: where it is configured, what it reaches, and the names (never the values) of

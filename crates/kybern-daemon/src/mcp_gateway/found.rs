@@ -304,7 +304,12 @@ struct ConfigFile {
 
 /// Every file a harness keeps its MCP servers in, from the environment Kybern runs in, plus each project's
 /// `.mcp.json` (Claude's project servers).
-fn config_files(env: &dyn Fn(&str) -> Option<String>, home: &Path, projects: &[(String, PathBuf)]) -> Vec<ConfigFile> {
+fn config_files(
+    env: &dyn Fn(&str) -> Option<String>,
+    home: &Path,
+    projects: &[(String, PathBuf)],
+    accounts: &[(ProviderKind, PathBuf)],
+) -> Vec<ConfigFile> {
     let dir = |variable: &str, fallback: &str| {
         env(variable)
             .map(|value| value.trim().to_string())
@@ -339,6 +344,20 @@ fn config_files(env: &dyn Fn(&str) -> Option<String>, home: &Path, projects: &[(
             parse: parse_mcp_servers_json,
         },
     ];
+    // Each account Kybern signs a harness into keeps its own config, beside the machine's login: Claude's
+    // `CLAUDE_CONFIG_DIR`, Codex's `CODEX_HOME`, Antigravity's home.
+    for (kind, dir) in accounts {
+        let file = |agent, path: PathBuf, parse| ConfigFile { agent, provider: Some(*kind), path, parse };
+        let file = match kind {
+            ProviderKind::ClaudeCode => file("Claude", dir.join(".claude.json"), parse_claude_json as fn(&str) -> Vec<Found>),
+            ProviderKind::Codex => file("Codex", dir.join("config.toml"), parse_codex_toml),
+            ProviderKind::Antigravity => file("Antigravity", dir.join(".gemini/antigravity/mcp_config.json"), parse_mcp_servers_json),
+            _ => continue,
+        };
+        if files.iter().all(|known| known.path != file.path) {
+            files.push(file);
+        }
+    }
     for (_, root) in projects {
         files.push(ConfigFile {
             agent: "Claude",
@@ -383,17 +402,34 @@ fn tilde(home: &Path, path: &Path) -> String {
     }
 }
 
+/// The folders of the accounts Kybern signs harnesses into, whose configs can name servers too.
+pub fn account_dirs(settings: &kybern_protocol::Settings) -> Vec<(ProviderKind, PathBuf)> {
+    [ProviderKind::ClaudeCode, ProviderKind::Codex, ProviderKind::Antigravity]
+        .into_iter()
+        .flat_map(|kind| {
+            settings
+                .providers
+                .get(&kind)
+                .into_iter()
+                .flat_map(|provider| provider.accounts.values())
+                .filter(|account| !account.directory.trim().is_empty())
+                .map(move |account| (kind, PathBuf::from(&account.directory)))
+        })
+        .collect()
+}
+
 /// Every server the harness configs name. The same server in several files is listed once, with each
 /// file it came from; a missing or unreadable file names none. `listed` are the gateway's names.
 pub fn list(
     env: &dyn Fn(&str) -> Option<String>,
     home: &Path,
     projects: &[(String, PathBuf)],
+    accounts: &[(ProviderKind, PathBuf)],
     listed: &dyn Fn(&str) -> bool,
 ) -> Vec<McpFoundServer> {
     let mut merged: Vec<(String, McpFoundServer)> = Vec::new();
     let mut index: BTreeMap<String, usize> = BTreeMap::new();
-    for file in config_files(env, home, projects) {
+    for file in config_files(env, home, projects, accounts) {
         let Ok(metadata) = std::fs::metadata(&file.path) else { continue };
         // Configs are small; refuse a large file rather than read it.
         if metadata.len() > 2 * 1024 * 1024 {
@@ -537,6 +573,25 @@ enabled = false
     }
 
     #[test]
+    fn accounts_kybern_signs_in_are_read_beside_the_machine_login() {
+        let home = crate::network::testutil::TempDir::new("mcp-found-accounts");
+        let claude = home.path().join("accounts/claude-code/a");
+        let codex = home.path().join("accounts/codex/b");
+        std::fs::create_dir_all(&claude).unwrap();
+        std::fs::create_dir_all(&codex).unwrap();
+        std::fs::write(home.path().join(".claude.json"), r#"{"mcpServers":{"aws":{"command":"aws"}}}"#).unwrap();
+        std::fs::write(claude.join(".claude.json"), r#"{"mcpServers":{"gsc":{"command":"gsc"}}}"#).unwrap();
+        std::fs::write(codex.join("config.toml"), "[mcp_servers.docs]\nurl = \"https://docs\"\n").unwrap();
+        let accounts = [(ProviderKind::ClaudeCode, claude), (ProviderKind::Codex, codex)];
+        let found = list(&|_| None, home.path(), &[], &accounts, &|_| false);
+        let names: Vec<_> = found.iter().map(|server| server.name.as_str()).collect();
+        assert!(names.contains(&"aws") && names.contains(&"gsc") && names.contains(&"docs"), "{names:?}");
+        let gsc = found.iter().find(|server| server.name == "gsc").unwrap();
+        assert_eq!(gsc.sources[0].file, "~/accounts/claude-code/a/.claude.json");
+        assert_eq!(gsc.sources[0].provider, Some(ProviderKind::ClaudeCode));
+    }
+
+    #[test]
     fn listing_merges_the_same_server_from_several_files() {
         let home = crate::network::testutil::TempDir::new("mcp-found");
         let codex = home.path().join("codex-home");
@@ -548,7 +603,7 @@ enabled = false
         std::fs::write(codex.join("config.toml"), "[mcp_servers.memory]\ncommand = \"mem\"\n").unwrap();
         let codex_home = codex.to_string_lossy().into_owned();
         let env = move |name: &str| (name == "CODEX_HOME").then(|| codex_home.clone());
-        let found = list(&env, home.path(), &[], &|name| name == "other");
+        let found = list(&env, home.path(), &[], &[], &|name| name == "other");
         assert_eq!(found.len(), 2);
         let memory = &found[0];
         assert_eq!(memory.sources.iter().map(|source| source.agent.as_str()).collect::<Vec<_>>(), vec!["Claude", "Codex", "Cursor"]);
