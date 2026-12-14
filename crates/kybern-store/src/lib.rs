@@ -2720,7 +2720,8 @@ mod tests {
     fn checkout_notice_and_delivery_can_span_scan_batches() {
         let (store, thread) = thread_fixture();
         let notice = |data| {
-            let payload = EventPayload::ProviderNotice { level: NoticeLevel::Info, text: "checkout".into(), data: Some(data) };
+            let payload =
+                EventPayload::ProviderNotice { level: NoticeLevel::Info, text: "checkout".into(), data: Some(data), problem: None };
             store.event_append(thread.id, None, payload).unwrap().seq
         };
         let checkout = notice(serde_json::json!({"workspace_transition":{"number":7}}));

@@ -277,7 +277,7 @@ async fn checkout_transition_after_an_ordinary_send_survives_a_stale_delivery() 
     let checked = fixture.store.meta_get(&format!("workspace_checked:{}", thread.id)).unwrap();
     assert_eq!(checked, Some(thread.last_seq.to_string()));
     let notice = |data| {
-        let payload = EventPayload::ProviderNotice { level: NoticeLevel::Info, text: "checkout".into(), data: Some(data) };
+        let payload = EventPayload::ProviderNotice { level: NoticeLevel::Info, text: "checkout".into(), data: Some(data), problem: None };
         fixture.store.event_append(thread.id, None, payload).unwrap().seq
     };
     let earlier = notice(json!({"workspace_transition":{"number":1}}));
