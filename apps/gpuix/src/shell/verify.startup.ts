@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import { KybernClient, type ConnectionStatus } from '../../../../packages/kybern-client/src/client.ts'
 import type { ThreadsGetResult, ThreadsListResult, ProjectsListResult } from '../../../../packages/kybern-client/src/types.ts'
 const calls: string[] = []
+const scenario = process.argv[2] ?? 'empty'
+const cursors: (number | undefined)[] = []
 const params: unknown[] = []
+let notifyPage!: () => void
+const pageRequested = new Promise<void>(resolve => { notifyPage = resolve })
 let status!: (status: ConnectionStatus) => void
 let resolveList!: (value: ThreadsListResult) => void
 let resolveThread!: (value: ThreadsGetResult) => void
@@ -10,16 +14,51 @@ let resolveProjects!: (value: ProjectsListResult) => void
 KybernClient.prototype.connect = () => {}
 KybernClient.prototype.onStatus = callback => { status = callback; return () => {} }
 KybernClient.prototype.call = ((method: string, input: unknown) => {
+  if (method === 'threads.get') notifyPage()
   calls.push(method)
   params.push(input)
   return new Promise(resolve => { if (method === 'threads.get') resolveThread = resolve; if (method === 'threads.list') resolveList = resolve; if(method === 'projects.list')resolveProjects=resolve })
 }) as typeof KybernClient.prototype.call
 // Like the real client: a subscription is acknowledged with its head right after it is sent.
-KybernClient.prototype.subscribeEvents = ((_params: unknown, _handler: unknown, onSubscribed?: (head: number, replay: { resumed: boolean; supported: boolean }) => void) => {
-  queueMicrotask(() => onSubscribed?.(20, { resumed: false, supported: false }))
+KybernClient.prototype.subscribeEvents = ((request: { after_seq?: number }, _handler: unknown, onSubscribed?: (head: number, replay: { resumed: boolean; supported: boolean }) => void) => {
+  cursors.push(request.after_seq)
+  queueMicrotask(() => onSubscribed?.(20, { resumed: request.after_seq !== undefined, supported: false }))
   return { unsubscribe() {}, lastSeq: 20 }
 }) as typeof KybernClient.prototype.subscribeEvents
 const { connect, getState, onThreadActivity, resetClient, setPane } = await import('../state.ts')
+if (scenario !== 'empty') {
+  const { transcriptCache } = await import('../transcript/diskCache.ts')
+  const { emptyThreadState } = await import('../../../../packages/kybern-client/src/transcript.ts')
+  const cache = transcriptCache(() => process.env.KYBERN_CLIENT_CONFIG_DIR!)
+  const thread = { id: 'last-open-thread', status: 'idle', last_seq: 18, updated_at: '2026-11-01T00:00:00Z' } as const
+  const data = { ...emptyThreadState(), loaded: true, lastSeq: 18, thread: thread as unknown as ThreadsGetResult['thread'] }
+  cache.schedule('env:' + process.env.KYBERN_URL, thread.id, () => ({ lastSeq: 18, data }))
+  await cache.flush()
+  await connect()
+  setPane('main', { selectedId: thread.id })
+  status('open')
+  await Bun.sleep(0)
+  assert.equal(getState().open.lastSeq, 18, 'show the cache before the index answers')
+  assert.ok(!calls.includes('threads.get'))
+  if (scenario === 'cancel') resetClient()
+  if (scenario === 'delayed') {
+    await pageRequested
+  } else resolveList({
+    threads: scenario === 'omitted' ? [] : [{
+      ...thread, last_seq: scenario === 'changed' ? 19 : 18,
+      updated_at: scenario === 'renamed' ? '2026-11-02T00:00:00Z' : thread.updated_at,
+    }],
+    ...(scenario === 'legacy' ? {} : { head_seq: 20 }),
+  } as unknown as ThreadsListResult)
+  await Bun.sleep(0)
+  assert.equal(calls.filter(m => m === 'threads.list').length, 1)
+  const needsPage = scenario !== 'resume' && scenario !== 'cancel'
+  assert.equal(calls.includes('threads.get'), needsPage)
+  if (scenario === 'resume') assert.deepEqual(cursors, [18])
+  else assert.deepEqual(cursors, needsPage && scenario !== 'legacy' ? [undefined] : [])
+  resetClient()
+  process.exit(0)
+}
 await connect()
 setPane('main', { selectedId: 'last-open-thread' })
 status('open')

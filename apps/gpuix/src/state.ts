@@ -454,6 +454,7 @@ export function resetClient() {
   connectionAttempt++
   dropAllSessions()
   listState = undefined
+  startupIndex = undefined
   for (const [id, pane] of panes) panes.set(id, { ...pane, open: emptyThreadState(), generation: pane.generation + 1 })
   mirrorFocus(); emit()
   const previous = client
@@ -710,6 +711,15 @@ const takeGitRefresh = () => { const wanted = gitRefreshWanted; gitRefreshWanted
 /** The thread list as the daemon's cursor sees it (`threadListCursor.ts`); unset until the first read of a connection. */
 let listState: ThreadListState | undefined
 let listOwner: KybernClient | undefined
+let startupIndex: { owner: KybernClient; read: Promise<ResultOf<'threads.list'>> } | undefined
+
+// Bound the extra wait on a slow connection. The full page path can race a late or failed list.
+async function startupThreadList(read: Promise<ResultOf<'threads.list'>>) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 400) })
+  try { return await Promise.race([read, timeout]) } catch { return undefined }
+  finally { clearTimeout(timer) }
+}
 
 async function loadLists() {
   if (!client) return
@@ -720,11 +730,13 @@ async function loadLists() {
   // later reads ask only for rows changed since the cursor. Daemons without cursors answer the full list either way.
   const request = previous ? refreshParams(previous) : { settled_limit: FIRST_LIST_SETTLED_LIMIT }
   startupMark('lists-start', { since: request.since_seq ?? null })
+  // Git probes run after launch and when projects change.
+  const projects = owner.call('projects.list', initial || !(takeGitRefresh() || !hasListCursor(previous)) ? { refresh_git: false } : {})
+  const read = owner.call('threads.list', request)
+  if (initial) startupIndex = { owner, read }
   const [p, t] = await Promise.all([
-    // Git probes (one subprocess per project, ~0.6 s for 20 projects on Windows) run when projects changed and once
-    // after launch, not on every thread change: with a list cursor the thread side of a refresh costs milliseconds.
-    owner.call('projects.list', initial || !(takeGitRefresh() || !hasListCursor(previous)) ? { refresh_git: false } : {}),
-    owner.call('threads.list', request).then(result => {
+    projects,
+    read.finally(() => { if (startupIndex?.read === read) startupIndex = undefined }).then(result => {
       if (owner !== client) return result
       learnCapable(owner, result.head_seq !== undefined)
       listState = applyThreadList(listOwner === owner ? listState : undefined, request, result)
@@ -858,15 +870,31 @@ export async function selectPaneThread(paneId: string, id: ThreadId | null, keep
   session.ready = (async () => {
     startupMark('thread-start', { id })
     // A first page fetched ahead of the click, else the disk copy: either is drawn before any round trip.
-    const warm = refresh ? undefined : takePrefetched(key) ?? await cache().load(cacheMachine(machine), id)
+    const index = startupIndex?.owner === owner && keepOpen ? startupIndex.read : undefined
+    let warm = refresh ? undefined : takePrefetched(key) ?? await cache().load(cacheMachine(machine), id)
     if (!valid()) return
     if (warm) noteCachedSeq(key, warm.lastSeq)
     else startSyncing(key)
-    const stream = openThreadStream(owner, { threadId: id, ...(warm ? { cached: warm } : {}), capable: isCapable(owner) }, {
+    // A restored pane can draw its cache while the sidebar confirms the cursor. A miss, a manual
+    // selection or a different machine still opens immediately, independently of the sidebar.
+    let shown = false
+    let capable = isCapable(owner)
+    if (index && warm && warm.data.thread?.status === 'idle') {
+      shown = true
+      setThreadOpen(id, warm.data, false, machine)
+      traceThreadContent(id, warm.data, 'cache', afterFrame)
+      const list = await startupThreadList(index)
+      if (!valid()) return
+      capable = list ? list.head_seq !== undefined : undefined
+      const row = list?.threads.find(t => t.id === id)
+      if (!capable || !row || row.status !== 'idle' || row.last_seq !== warm.lastSeq ||
+          row.updated_at !== warm.data.thread.updated_at || row.id !== warm.data.thread.id) warm = undefined
+    }
+    const stream = openThreadStream(owner, { threadId: id, ...(warm ? { cached: warm } : {}), capable }, {
       get: () => session.open,
       learned: value => learnCapable(owner, value),
       set: (next, source, event) => {
-        if (!valid()) return
+        if (!valid() || (shown && source === 'cache')) return
         if (source === 'event') {
           // A snapshot from before this event cannot repair newly exposed older
           // rows. Demand loading keeps its existing in-flight event replay.
@@ -886,6 +914,9 @@ export async function selectPaneThread(paneId: string, id: ThreadId | null, keep
       },
     })
     session.stream = stream
+    if (shown && warm && process.env.KYBERN_STARTUP_TRACE === '1') void stream.live.then(() => {
+      if (valid()) startupMark('thread-resumed', { id, blocks: session.open.blocks.length })
+    }, () => {})
     session.stop = () => { discardHistory(); stream.stop() }
     if (!valid()) { stream.stop(); return }
     try { await stream.ready } finally { stopSyncing(key) }
