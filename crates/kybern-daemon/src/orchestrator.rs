@@ -2526,10 +2526,7 @@ impl Orchestrator {
             if thread.provider_session_id.is_none() {
                 return Err(anyhow!("Send a message before compacting this conversation."));
             }
-            if kybern_store::project_runtime_tasks(&self.inner.store.events_for_thread(thread_id)?)
-                .iter()
-                .any(|task| task.status.is_active())
-            {
+            if self.inner.store.runtime_tasks_for_thread(thread_id)?.iter().any(|task| task.status.is_active()) {
                 return Err(anyhow!("Wait for agents and background tasks to finish before compacting."));
             }
         }
@@ -10803,6 +10800,20 @@ mod tests {
             fixture.orchestrator.send(thread.id, UserMessage::text("/compact")).await.unwrap_err().to_string().contains("Send a message")
         );
         assert!(fixture.store.events_for_thread(thread.id).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn compaction_checks_persisted_tasks_even_without_a_live_session() {
+        let fixture = Fixture::new();
+        let thread = fixture.thread(ThreadStatus::Idle);
+        let (live, _) = fixture.park(&thread, Instant::now()).await;
+        let o = &fixture.orchestrator;
+        o.persist_runtime_task_start(thread.id, &live, Some(Uuid::now_v7()), agent_task("worker", None, None)).await.unwrap();
+        o.inner.sessions.lock().await.remove(&thread.id);
+        let before = fixture.store.events_head_seq().unwrap();
+        let error = o.send(thread.id, UserMessage::text("/compact")).await.unwrap_err();
+        assert!(error.to_string().contains("Wait for agents and background tasks"), "{error}");
+        assert_eq!(fixture.store.events_head_seq().unwrap(), before);
     }
 
     #[tokio::test]
