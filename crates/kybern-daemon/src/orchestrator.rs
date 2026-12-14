@@ -3470,9 +3470,16 @@ impl Orchestrator {
             return Err(e.into());
         }
         if !is_compact_message(&message) {
-            self.inner.store.meta_set(&format!("handoff:{}", thread.id), "")?;
+            let handoff = format!("handoff:{}", thread.id);
             if let Some(sequence) = workspace_transition {
+                self.inner.store.meta_set(&handoff, "")?;
                 self.workspace_transition_delivered(thread.id, sequence)?;
+            } else {
+                // No outstanding checkout. Skip this prefix on future sends, but
+                // never skip a notice appended while the provider was starting.
+                self.inner
+                    .store
+                    .meta_set_many(&[(&handoff, ""), (&format!("workspace_checked:{}", thread.id), &thread.last_seq.to_string())])?;
             }
         }
         tracing::info!(

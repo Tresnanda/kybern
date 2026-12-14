@@ -92,6 +92,13 @@ pub(crate) fn parse_scopes(text: &str) -> Result<Vec<kybern_protocol::Scope>> {
         .collect())
 }
 
+/// The latest checkout notice, kept for PR repair even after delivery.
+pub struct WorkspaceTransition {
+    pub seq: EventSeq,
+    pub change: serde_json::Value,
+    pub delivered: bool,
+}
+
 fn snake(value: impl serde::Serialize) -> Result<String> {
     Ok(serde_json::to_value(value)?.as_str().ok_or_else(|| anyhow::anyhow!("enum did not serialize as a string"))?.to_owned())
 }
@@ -1489,6 +1496,53 @@ impl Store {
         self.events_for_thread_through(thread_id, i64::MAX)
     }
 
+    /// Every ordinary send checks for checkout context. Walk only provider notices,
+    /// newest first, and stop at the first checkout even if it was already delivered.
+    pub fn latest_workspace_transition_after(&self, thread_id: ThreadId, after: EventSeq) -> Result<Option<WorkspaceTransition>> {
+        let thread = thread_id.to_string();
+        let mut through = EventSeq::MAX;
+        let mut delivered = None;
+        while through > after {
+            // Bound the first scan on old threads too. LIMIT on notices alone
+            // could hold the connection for the entire history when none exist.
+            let (lower, found) = self.with(|c| {
+                let lower = c
+                    .prepare_cached(
+                        "SELECT seq FROM events WHERE thread_id = ?1 AND seq > ?2 AND seq <= ?3
+                         ORDER BY seq DESC LIMIT 1 OFFSET 1024",
+                    )?
+                    .query_row(params![thread, after, through], |row| row.get(0))
+                    .optional()?
+                    .unwrap_or(after);
+                let mut statement = c.prepare_cached(
+                    "SELECT seq, payload FROM events
+                     WHERE thread_id = ?1 AND seq > ?2 AND seq <= ?3 AND kind = 'provider_notice'
+                     ORDER BY seq DESC",
+                )?;
+                let mut rows = statement.query(params![thread, lower, through])?;
+                while let Some(row) = rows.next()? {
+                    let payload = serde_json::from_slice::<EventPayload>(row.get_ref(1)?.as_bytes()?)?;
+                    let EventPayload::ProviderNotice { data: Some(mut data), .. } = payload else { continue };
+                    if let Some(sequence) = data.get("workspace_transition_delivered").and_then(serde_json::Value::as_i64) {
+                        delivered = Some(sequence);
+                    }
+                    if let Some(change) = data.get_mut("workspace_transition") {
+                        let seq = row.get(0)?;
+                        let delivered = delivered.is_some_and(|sequence| sequence >= seq);
+                        return Ok((lower, Some(WorkspaceTransition { seq, change: change.take(), delivered })));
+                    }
+                }
+                Ok((lower, None))
+            })?;
+            if found.is_some() || lower == after {
+                return Ok(found);
+            }
+            through = lower;
+            std::thread::yield_now();
+        }
+        Ok(None)
+    }
+
     /// Only evidence consumed by quota recovery, starting at the latest turn.
     /// Keep the range and kinds in SQL so target hydration never decodes message
     /// text or tool results from the rest of the conversation.
@@ -2661,6 +2715,26 @@ fn write_thread(c: &Connection, t: &Thread) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checkout_notice_and_delivery_can_span_scan_batches() {
+        let (store, thread) = thread_fixture();
+        let notice = |data| {
+            let payload = EventPayload::ProviderNotice { level: NoticeLevel::Info, text: "checkout".into(), data: Some(data) };
+            store.event_append(thread.id, None, payload).unwrap().seq
+        };
+        let checkout = notice(serde_json::json!({"workspace_transition":{"number":7}}));
+        for _ in 0..1023 {
+            store.event_append(thread.id, None, EventPayload::TurnResumed).unwrap();
+        }
+        notice(serde_json::json!({"workspace_transition_delivered": checkout}));
+        let saved = store.latest_workspace_transition_after(thread.id, 0).unwrap().unwrap();
+        assert_eq!(saved.seq, checkout);
+        assert_eq!(saved.change["number"], 7);
+        assert!(saved.delivered);
+        assert!(store.latest_workspace_transition_after(thread.id, checkout).unwrap().is_none());
+        assert!(store.latest_workspace_transition_after(Uuid::now_v7(), 0).unwrap().is_none());
+    }
 
     #[test]
     fn events_for_thread_reads_every_event_in_order_across_bounded_batches() {

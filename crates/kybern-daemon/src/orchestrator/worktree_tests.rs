@@ -144,6 +144,98 @@ async fn ordinary_cleanup_protects_live_terminals_and_os_processes() {
     process.wait().await.unwrap();
 }
 
+/// Time an ordinary follow-up through delivery to a parked test provider.
+/// Run with an optimized test profile and a scratch TMPDIR outside a git checkout.
+#[tokio::test]
+#[ignore = "local send benchmark"]
+async fn checkout_transition_send_benchmark() {
+    for turns in [1, 100, 500] {
+        let fixture = Fixture::on_disk();
+        assert!(!Repo::is_repo(&fixture.root).await);
+        let thread = fixture.thread(ThreadStatus::Idle);
+        for _ in 0..turns {
+            let turn = Uuid::now_v7();
+            let message_id = Uuid::now_v7();
+            let append = |payload| fixture.store.event_append(thread.id, Some(turn), payload).unwrap();
+            append(EventPayload::TurnStarted { message_id: Uuid::now_v7(), message: UserMessage::text("Inspect the build") });
+            append(EventPayload::ToolCallStarted {
+                call: ToolCall { id: turn.to_string(), name: "shell".into(), input: json!({"command":"cargo test"}), parent_id: None },
+                origin: EventOrigin::Root,
+            });
+            append(EventPayload::ToolCallCompleted {
+                tool_call_id: turn.to_string(),
+                output: json!("test passed\n".repeat(2048)),
+                is_error: false,
+                output_omitted: false,
+                stream_recoverable: false,
+            });
+            for _ in 0..95 {
+                append(EventPayload::AssistantTextDelta { message_id, origin: EventOrigin::Root, delta: "test passed ".into() });
+            }
+            append(EventPayload::AssistantMessageCompleted {
+                message_id,
+                origin: EventOrigin::Root,
+                text: "test passed ".repeat(95),
+                thinking: None,
+            });
+            append(EventPayload::TurnCompleted {
+                stop_reason: StopReason::Completed,
+                usage: Usage::default(),
+                cost_usd: None,
+                duration_ms: 1000,
+                terminal_message_id: Some(message_id),
+            });
+        }
+        let (live, _, messages) = fixture.park_recording(&thread, Instant::now()).await;
+        let mut samples = Vec::new();
+        for i in 0..22 {
+            let prompt = UserMessage::text("Continue");
+            let start = Instant::now();
+            fixture.orchestrator.send(thread.id, prompt.clone()).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while messages.lock().await.is_empty() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let elapsed = start.elapsed();
+            assert_eq!(messages.lock().await.pop().unwrap(), prompt);
+            if i == 0 {
+                eprintln!("{} initial events, first send to provider {:?}", turns * 100, elapsed);
+            } else {
+                samples.push(elapsed);
+            }
+            fixture.orchestrator.handle_driver_event(thread.id, &live, completed_response(StopReason::Completed)).await.unwrap();
+        }
+        samples.sort();
+        eprintln!("{} initial events, send to provider, n=21, median {:?}, p95 {:?}", turns * 100, samples[10], samples[19]);
+
+        // Same no-checkout case, isolating the old replay and the new lookup
+        // from git checkpoint probes, task scheduling and the rest of send.
+        let mut replay = Vec::new();
+        let mut lookup = Vec::new();
+        let prompt = UserMessage::text("Continue");
+        for _ in 0..21 {
+            let start = Instant::now();
+            let events = fixture.store.events_for_thread(thread.id).unwrap();
+            assert!(!events.iter().rev().any(|event| matches!(
+                &event.payload, EventPayload::ProviderNotice { data: Some(data), .. } if data.get("workspace_transition").is_some()
+            )));
+            drop(events);
+            replay.push(start.elapsed());
+            let start = Instant::now();
+            let (message, pending) = fixture.orchestrator.workspace_transition_message(&thread, &prompt).unwrap();
+            lookup.push(start.elapsed());
+            assert_eq!(message, prompt);
+            assert!(pending.is_none());
+        }
+        replay.sort();
+        lookup.sort();
+        eprintln!("checkout check only, n=21, median replay {:?}, lookup {:?}", replay[10], lookup[10]);
+    }
+}
+
 #[test]
 fn checkout_transition_is_bounded_provider_only_context_and_retries_until_delivery() {
     let fixture = Fixture::new();
@@ -172,6 +264,29 @@ fn checkout_transition_is_bounded_provider_only_context_and_retries_until_delive
     let (next, cleared) = fixture.orchestrator.workspace_transition_message(&thread, &human).unwrap();
     assert_eq!(next, human);
     assert!(cleared.is_none());
+}
+
+#[tokio::test]
+async fn checkout_transition_after_an_ordinary_send_survives_a_stale_delivery() {
+    let fixture = Fixture::new();
+    let mut thread = fixture.thread(ThreadStatus::Idle);
+    fixture.park(&thread, Instant::now()).await;
+    let human = UserMessage::text("Continue");
+    thread.last_seq = fixture.store.event_append(thread.id, None, EventPayload::TurnResumed).unwrap().seq;
+    fixture.orchestrator.start_turn(thread.clone(), Uuid::now_v7(), Uuid::now_v7(), human.clone(), Instant::now()).await.unwrap();
+    let checked = fixture.store.meta_get(&format!("workspace_checked:{}", thread.id)).unwrap();
+    assert_eq!(checked, Some(thread.last_seq.to_string()));
+    let notice = |data| {
+        let payload = EventPayload::ProviderNotice { level: NoticeLevel::Info, text: "checkout".into(), data: Some(data) };
+        fixture.store.event_append(thread.id, None, payload).unwrap().seq
+    };
+    let earlier = notice(json!({"workspace_transition":{"number":1}}));
+    let latest = notice(json!({"workspace_transition":{"number":2}}));
+    fixture.orchestrator.workspace_transition_delivered(thread.id, earlier).unwrap();
+    notice(json!({"other":true}));
+    let (message, pending) = fixture.orchestrator.workspace_transition_message(&thread, &human).unwrap();
+    assert_eq!(pending, Some(latest));
+    assert!(message.plain_text().contains("pull request #2"));
 }
 
 // Successful cleanup requires the lsof or /proc process-ownership backend.
