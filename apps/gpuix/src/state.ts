@@ -733,7 +733,8 @@ async function loadLists() {
   // Git probes run after launch and when projects change.
   const projects = owner.call('projects.list', initial || !(takeGitRefresh() || !hasListCursor(previous)) ? { refresh_git: false } : {})
   const read = owner.call('threads.list', request)
-  if (initial) startupIndex = { owner, read }
+  // With a running daemon its page cache can answer faster than the index. Keep both reads parallel there.
+  if (initial && activeEnvironment().coldStart) startupIndex = { owner, read }
   const [p, t] = await Promise.all([
     projects,
     read.finally(() => { if (startupIndex?.read === read) startupIndex = undefined }).then(result => {

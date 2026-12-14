@@ -117,13 +117,13 @@ test('only a cold local start prepares PATH before window creation', () => fixtu
   const prepare = async () => { calls.push(1); return 'fixture' }
   await writeFile(path.join(root, 'desktop.port'), '4321')
   await writeFile(path.join(root, '.gpuix-startup-lock'), 'another window')
-  prepareLocalDaemonPath(root, prepare)
+  expect(prepareLocalDaemonPath(root, prepare)).toBe(false)
   await rm(path.join(root, '.gpuix-startup-lock'))
   await writeFile(path.join(root, 'daemon.port'), '4321')
-  prepareLocalDaemonPath(root, prepare)
+  expect(prepareLocalDaemonPath(root, prepare)).toBe(false)
   expect(calls).toHaveLength(0)
   await rm(path.join(root, 'daemon.port'))
-  prepareLocalDaemonPath(root, prepare)
+  expect(prepareLocalDaemonPath(root, prepare)).toBe(true)
   expect(calls).toHaveLength(process.platform === 'win32' ? 0 : 1)
 }))
 

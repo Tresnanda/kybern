@@ -179,10 +179,12 @@ function daemonPath() {
 
 /** A stopped daemon removes daemon.port but keeps desktop.port. Start the login shell before the
  * first await so it can run during synchronous window creation. The normal launch awaits the same
- * promise. Only the resolver, under its startup lock, decides whether to start a process. */
+ * promise. Return a cold-start hint for chat restoration. Only the resolver, under its startup lock,
+ * decides whether to start a process. */
 export function prepareLocalDaemonPath(root: string, prepare = daemonPath) {
-  if (process.platform === 'win32' || existsSync(path.join(root, 'daemon.port')) || existsSync(path.join(root, '.gpuix-startup-lock'))) return
-  void prepare().catch(() => {})
+  if (existsSync(path.join(root, 'daemon.port')) || existsSync(path.join(root, '.gpuix-startup-lock'))) return false
+  if (process.platform !== 'win32') void prepare().catch(() => {})
+  return true
 }
 
 const defaults: DaemonDependencies = {

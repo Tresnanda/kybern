@@ -9,7 +9,7 @@ import { createLocalDaemonResolver, prepareLocalDaemonPath } from './daemon.ts'
 
 const resolveLocalDaemon = createLocalDaemonResolver({ root: localDataDir, port: process.env.KYBERN_PORT })
 
-export interface Environment { id: string; name: string; local: boolean; endpoint: Endpoint | null; dataDir: string; revision: number }
+export interface Environment { id: string; name: string; local: boolean; endpoint: Endpoint | null; dataDir: string; revision: number; coldStart?: boolean }
 function initial(): Environment {
   let profile = localProfile
   try { profile = profileById(process.env.KYBERN_GPUIX_ENVIRONMENT ?? 'local') } catch { /* The connection surface reports missing credentials or addresses. */ }
@@ -21,7 +21,7 @@ export const environmentKey = () => active.id === 'local' ? process.env.KYBERN_U
 export const environmentEndpoint = () => {
   const profile = profileById(active.id)
   if (profile.id === 'local' && !process.env.KYBERN_URL) {
-    prepareLocalDaemonPath(localDataDir)
+    active.coldStart = prepareLocalDaemonPath(localDataDir)
     return resolveLocalDaemon()
   }
   if (profile.ssh) return ensureSshTunnel(profile.id, profile.ssh).then(port => {

@@ -5,6 +5,7 @@ import path from 'node:path'
 const cases = {
   empty: 'starts alongside list loading',
   resume: 'resumes an unchanged chat without a page',
+  warm: 'keeps the page and index parallel on a running daemon',
   changed: 'reloads a changed cursor',
   renamed: 'reloads changed metadata at the same cursor',
   omitted: 'reloads a thread outside the first list',

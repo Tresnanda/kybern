@@ -34,12 +34,14 @@ if (scenario !== 'empty') {
   const data = { ...emptyThreadState(), loaded: true, lastSeq: 18, thread: thread as unknown as ThreadsGetResult['thread'] }
   cache.schedule('env:' + process.env.KYBERN_URL, thread.id, () => ({ lastSeq: 18, data }))
   await cache.flush()
+  const { activeEnvironment } = await import('./environment.ts')
+  activeEnvironment().coldStart = scenario !== 'warm'
   await connect()
   setPane('main', { selectedId: thread.id })
   status('open')
   await Bun.sleep(0)
   assert.equal(getState().open.lastSeq, 18, 'show the cache before the index answers')
-  assert.ok(!calls.includes('threads.get'))
+  assert.equal(calls.includes('threads.get'), scenario === 'warm')
   if (scenario === 'cancel') resetClient()
   if (scenario === 'delayed') {
     await pageRequested
