@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.31.3
+
+<!-- kybern-release-title: Agents ask for MCP keys in a private card -->
+<!-- kybern-release-summary: When an agent adds an MCP server that needs a key, you paste it right in the card and Kybern keeps it. Antigravity gets Kybern's tools again, and follow-ups and startup are faster. -->
+
+- **Keys for the servers agents add.** When an agent proposes an MCP server that needs a key or token, the card has a field for it. Kybern keeps it in its secret store, and agents never see it. An agent can also ask for a missing key later, in a private card you can answer from your phone too.
+- **Kybern's tools in Antigravity again.** Antigravity threads lost Kybern's tools (delegation, notes, cards) when a session started. They stay now.
+- **Faster follow-up messages.** Sending in a long conversation no longer reads its whole history first, and compacting or checking a worktree reads only what it needs.
+- **Faster startup.** The desktop app starts its daemon while the window opens, and chats that haven't changed open from where you left them.
+
 ## 0.31.2
 
 <!-- kybern-release-title: The MCP gateway: one set of tools for every agent -->
