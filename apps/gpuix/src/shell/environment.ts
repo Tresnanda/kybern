@@ -5,11 +5,11 @@ import { useSyncExternalStore } from 'react'
 import type { Endpoint } from '../../../../packages/kybern-client/src/client.ts'
 import { ensureSshTunnel } from '../environments/ssh.ts'
 import { localDataDir, localProfile, profileById, profileEndpoint } from '../environments/registry.ts'
-import { createLocalDaemonResolver } from './daemon.ts'
+import { createLocalDaemonResolver, prepareLocalDaemonPath } from './daemon.ts'
 
 const resolveLocalDaemon = createLocalDaemonResolver({ root: localDataDir, port: process.env.KYBERN_PORT })
 
-export interface Environment { id: string; name: string; local: boolean; endpoint: Endpoint | null; dataDir: string; revision: number }
+export interface Environment { id: string; name: string; local: boolean; endpoint: Endpoint | null; dataDir: string; revision: number; coldStart?: boolean }
 function initial(): Environment {
   let profile = localProfile
   try { profile = profileById(process.env.KYBERN_GPUIX_ENVIRONMENT ?? 'local') } catch { /* The connection surface reports missing credentials or addresses. */ }
@@ -20,7 +20,10 @@ export const activeEnvironment = () => active
 export const environmentKey = () => active.id === 'local' ? process.env.KYBERN_URL || active.dataDir : active.id
 export const environmentEndpoint = () => {
   const profile = profileById(active.id)
-  if (profile.id === 'local' && !process.env.KYBERN_URL) return resolveLocalDaemon()
+  if (profile.id === 'local' && !process.env.KYBERN_URL) {
+    active.coldStart = prepareLocalDaemonPath(localDataDir)
+    return resolveLocalDaemon()
+  }
   if (profile.ssh) return ensureSshTunnel(profile.id, profile.ssh).then(port => {
     profile.url = `ws://127.0.0.1:${port}/ws`
     return profileEndpoint(profile)

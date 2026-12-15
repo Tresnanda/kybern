@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { ChildProcess } from 'node:child_process'
 import type { DaemonInfo } from '../../../../packages/kybern-client/src/types.ts'
-import { bundledCommand, createLocalDaemonResolver, daemonLaunchEnv, daemonNeedsRestart, daemonPlan, daemonRpc, mayRestartDaemon, preferredDaemonPort, type DaemonDependencies } from './daemon.ts'
+import { bundledCommand, createLocalDaemonResolver, daemonLaunchEnv, daemonNeedsRestart, daemonPlan, daemonRpc, mayRestartDaemon, preferredDaemonPort, prepareLocalDaemonPath, type DaemonDependencies } from './daemon.ts'
 
 const info = { version: '0.9.1', protocol_version: 1, started_at: '2099-01-01T00:00:00Z' } as DaemonInfo
 const fakeChild = () => ({ exitCode: null, signalCode: null }) as ChildProcess
@@ -112,6 +112,21 @@ test('durable desktop port survives daemon discovery removal; malformed ports fa
     await expect(preferredDaemonPort(root)).rejects.toThrow('Invalid port')
   }
 }))
+test('only a cold local start prepares PATH before window creation', () => fixture(async root => {
+  const calls: number[] = []
+  const prepare = async () => { calls.push(1); return 'fixture' }
+  await writeFile(path.join(root, 'desktop.port'), '4321')
+  await writeFile(path.join(root, '.gpuix-startup-lock'), 'another window')
+  expect(prepareLocalDaemonPath(root, prepare)).toBe(false)
+  await rm(path.join(root, '.gpuix-startup-lock'))
+  await writeFile(path.join(root, 'daemon.port'), '4321')
+  expect(prepareLocalDaemonPath(root, prepare)).toBe(false)
+  expect(calls).toHaveLength(0)
+  await rm(path.join(root, 'daemon.port'))
+  expect(prepareLocalDaemonPath(root, prepare)).toBe(true)
+  expect(calls).toHaveLength(process.platform === 'win32' ? 0 : 1)
+}))
+
 test('concurrent startup returns one announcement endpoint before recovery publishes daemon.port', () => fixture(async (root, binary) => {
   let launches = 0
   await writeFile(path.join(root, 'desktop.port'), '4321')
