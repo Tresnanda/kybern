@@ -272,36 +272,29 @@ impl Orchestrator {
     /// Provider-only context. Keep the human’s original message and the native
     /// conversation identity; clear this durable marker only after delivery.
     pub(super) fn workspace_transition_message(&self, thread: &Thread, message: &UserMessage) -> Result<(UserMessage, Option<EventSeq>)> {
-        let events = self.inner.store.events_for_thread(thread.id)?;
-        let mut delivered = None;
-        for event in events.iter().rev() {
-            if let EventPayload::ProviderNotice { data: Some(data), .. } = &event.payload {
-                if let Some(sequence) = data.get("workspace_transition_delivered").and_then(serde_json::Value::as_i64) {
-                    delivered = Some(sequence);
-                }
-                if let Some(change) = data.get("workspace_transition") {
-                    if delivered.is_some_and(|sequence| sequence >= event.seq) {
-                        break;
-                    }
-                    let checkout = if change["verified"].as_bool() == Some(false) {
-                        "attempted checkout (PR identity was not verified) for"
-                    } else {
-                        "checked out"
-                    };
-                    let mut text = format!(
-                        "Kybern workspace update requested by the human: {checkout} pull request #{} on branch {} at {}. This is the same conversation and working directory. Earlier discussion may describe the previous checkout; inspect the current branch and files before editing.\n\n",
-                        change["number"],
-                        change["branch"].as_str().unwrap_or("unknown"),
-                        change["head"].as_str().unwrap_or("unknown")
-                    );
-                    truncate_utf8(&mut text, 4096);
-                    let mut message = message.clone();
-                    message.parts.insert(0, ContentPart::Text { text });
-                    return Ok((message, Some(event.seq)));
-                }
-            }
-        }
-        Ok((message.clone(), None))
+        // A successful send covers the append-only log up to its pre-send snapshot.
+        // Older databases have no cursor, so their first send checks all notices.
+        let after = self.inner.store.meta_get(&format!("workspace_checked:{}", thread.id))?.and_then(|s| s.parse().ok()).unwrap_or(0);
+        let Some(transition) = self.inner.store.latest_workspace_transition_after(thread.id, after)?.filter(|notice| !notice.delivered)
+        else {
+            return Ok((message.clone(), None));
+        };
+        let change = transition.change;
+        let checkout = if change["verified"].as_bool() == Some(false) {
+            "attempted checkout (PR identity was not verified) for"
+        } else {
+            "checked out"
+        };
+        let mut text = format!(
+            "Kybern workspace update requested by the human: {checkout} pull request #{} on branch {} at {}. This is the same conversation and working directory. Earlier discussion may describe the previous checkout; inspect the current branch and files before editing.\n\n",
+            change["number"],
+            change["branch"].as_str().unwrap_or("unknown"),
+            change["head"].as_str().unwrap_or("unknown")
+        );
+        truncate_utf8(&mut text, 4096);
+        let mut message = message.clone();
+        message.parts.insert(0, ContentPart::Text { text });
+        Ok((message, Some(transition.seq)))
     }
 
     pub(super) fn workspace_transition_delivered(&self, id: ThreadId, sequence: EventSeq) -> Result<()> {
@@ -419,12 +412,8 @@ impl Orchestrator {
     }
 
     pub(super) async fn pr_repair_receipt_matches(&self, thread: &Thread, p: &PrActionParams) -> Result<bool> {
-        let events = self.inner.store.events_for_thread(thread.id)?;
-        let receipt = events.iter().rev().find_map(|event| match &event.payload {
-            EventPayload::ProviderNotice { data: Some(data), .. } => data.get("workspace_transition"),
-            _ => None,
-        });
-        let Some(receipt) = receipt else { return Ok(false) };
+        let Some(transition) = self.inner.store.latest_workspace_transition_after(thread.id, 0)? else { return Ok(false) };
+        let receipt = transition.change;
         let repo = Repo::new(&thread.cwd);
         let branch = repo.current_branch().await;
         Ok(receipt["number"].as_u64() == Some(p.number)
