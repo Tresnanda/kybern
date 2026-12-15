@@ -82,4 +82,62 @@ mod mcp_proposal_tests {
         let off = start_tool_call(&fixture, &thread, &live, "d3", "kybern_mcp_found", json!({}));
         assert!(off.await.unwrap().unwrap_err().to_string().contains("Settings → Tools"));
     }
+
+    /// A server added with a `${NAME}` nobody set yet: the result says to ask for it, and `kybern_request_secret` with
+    /// `mcp_server` asks on a card of its own, checked before the user is asked.
+    #[tokio::test]
+    async fn a_reference_left_unset_is_asked_for_with_request_secret() {
+        const TOKEN: &str = "KYBERN_TEST_PROPOSAL_TOKEN_NEVER_SET";
+        let fixture = Fixture::new();
+        std::fs::create_dir_all(&fixture.root).unwrap();
+        gateway_on(&fixture, true);
+        let (thread, live) = proposal_thread(&fixture, PermissionMode::Supervised).await;
+        let call = start_tool_call(
+            &fixture,
+            &thread,
+            &live,
+            "k1",
+            "kybern_mcp_propose",
+            json!({"name": "kdi", "url": "https://kdi.example.test/mcp", "headers": {"Authorization": format!("Bearer ${{{TOKEN}}}")}, "reason": "Query kdi"}),
+        );
+        let card = secret_card(&live).await;
+        fixture.orchestrator.respond_approval(card, ApprovalDecision::AllowOnce).await.unwrap();
+        let result = call.await.unwrap().unwrap();
+        assert_eq!((result["status"].as_str(), &result["needs_secret"]), (Some("added"), &json!([TOKEN])), "{result}");
+        assert!(result["message"].as_str().unwrap().contains("kybern_request_secret"), "{result}");
+
+        let ask = |call: &'static str, extra: serde_json::Value| {
+            let mut args = json!({"label": "kdi token", "reason": "Reach kdi", "env_key": TOKEN});
+            args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            start_tool_call(&fixture, &thread, &live, call, "kybern_request_secret", args)
+        };
+        // Refused before any card: a server the list doesn't have, or a name it doesn't read.
+        let missing = ask("s1", json!({"mcp_server": "nope"})).await.unwrap().unwrap_err().to_string();
+        assert!(missing.contains("no server named nope"), "{missing}");
+        let wrong = ask("s2", json!({"mcp_server": "kdi", "env_key": "OTHER"})).await.unwrap().unwrap_err().to_string();
+        assert!(wrong.contains("no header or env value that reads ${OTHER}") && wrong.contains(TOKEN), "{wrong}");
+
+        let call = ask("s3", json!({"mcp_server": "kdi"}));
+        let card = secret_card(&live).await;
+        let (request, _) = fixture.store.approval_get(card).unwrap().unwrap();
+        let input: SecretRequestInput = serde_json::from_value(request.input).unwrap();
+        assert_eq!((input.mcp_server.as_deref(), input.file.as_str()), (Some("kdi"), "MCP gateway · kdi"));
+        fixture.orchestrator.respond_approval(card, ApprovalDecision::Submit { response: json!({ "secret": "kdi_live_1" }) }).await.unwrap();
+        let outcome = call.await.unwrap();
+        let listed = fixture.orchestrator.inner.settings.get().mcp_gateway.servers["kdi"].clone();
+        match crate::secret_store::current() {
+            // Without a secret store nothing is kept, and the settings still hold the reference.
+            None => {
+                assert!(outcome.unwrap_err().to_string().contains("could not save the value for kdi"));
+                let McpTransport::Http { headers, .. } = &listed.transport else { panic!("an address") };
+                assert_eq!(headers[0].value, format!("Bearer ${{{TOKEN}}}"));
+            }
+            Some(_) => {
+                assert_eq!(outcome.unwrap(), json!({"status": "saved", "env_key": TOKEN, "mcp_server": "kdi", "replaced": false}));
+                let McpTransport::Http { headers, .. } = &listed.transport else { panic!("an address") };
+                assert!(headers[0].secret && headers[0].value_redacted && headers[0].value.is_empty());
+            }
+        }
+        assert!(files_containing(&fixture.root, "kdi_live_1").is_empty(), "the value is in no file Kybern wrote");
+    }
 }

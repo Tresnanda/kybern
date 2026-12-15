@@ -1714,6 +1714,10 @@ pub struct SecretRequestInput {
     /// Hint for the empty field, if the agent gave one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placeholder: Option<String>,
+    /// The MCP gateway server the value is for: it takes the place of `${env_key}` in that server's headers or
+    /// env and stays in the secret store. `file` then only names it for older clients.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_server: Option<String>,
 }
 
 /// `tool_name` of the daemon-raised card behind `kybern_html_publish` with

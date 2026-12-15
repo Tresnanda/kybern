@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ApprovalRequest, SecretRequestInput } from '../../../../packages/kybern-client/src/types.ts'
-import { SECRET_REQUEST_COPY as COPY, secretDestination } from '../../../../packages/kybern-client/src/secretRequest.ts'
+import { SECRET_REQUEST_COPY as COPY, secretDestination, secretFootnote } from '../../../../packages/kybern-client/src/secretRequest.ts'
 import { FONT_MONO, FONT_UI } from '../theme.ts'
 import { Button } from '../kit/Button.tsx'
 import { FieldShell } from '../kit/Field.tsx'
@@ -30,7 +30,7 @@ export function SecretRequestPanel({ approval, input, count }: { approval: Appro
   }
   return (
     <CardShell testId="secret-request-panel" stealFocus={false}>
-      <RequestHeader glyph={T.key} title={input.label} chip={{ label: input.file, mono: true }} badge={count > 1 ? `1 of ${count}` : undefined} meta={input.reason || undefined} />
+      <RequestHeader glyph={T.key} title={input.label} chip={{ label: input.mcp_server ?? input.file, mono: true }} badge={count > 1 ? `1 of ${count}` : undefined} meta={input.reason || undefined} />
       <RequestBody>
       <FieldShell size="lg" focused={focused} style={{ marginTop: 12, paddingRight: 4 }} trailing={
         <Button variant="ghost" size="sm" testId="secret-reveal" label={revealed ? 'Hide value' : 'Show value'} onClick={() => setRevealed(v => !v)}>{revealed ? 'Hide' : 'Show'}</Button>
@@ -41,12 +41,12 @@ export function SecretRequestPanel({ approval, input, count }: { approval: Appro
         {secretDestination(input).map((part, i) => (
           <Label key={i} color={k.t.textTertiary} size={11.5} lineHeight={18} font={part.code ? FONT_MONO : undefined} style={part.code ? { backgroundColor: k.chipBg, paddingLeft: 4, paddingRight: 4, borderRadius: 5, color: k.t.text } : undefined}>{part.text}</Label>
         ))}
-        <Label color={k.t.textTertiary} size={11.5} lineHeight={18}>{' Git ignores this file.'}</Label>
+        {!input.mcp_server && <Label color={k.t.textTertiary} size={11.5} lineHeight={18}>{' Git ignores this file.'}</Label>}
       </div>
       </RequestBody>
       <Hints
         error={error}
-        left={<HintText>{COPY.footnote}</HintText>}
+        left={<HintText>{secretFootnote(input)}</HintText>}
         right={
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
             <Button variant="ghost" size="sm" onKeyboard={keyboardAnswer} testId="secret-decline" disabled={busy} onClick={() => void respond(false)}>{COPY.decline}</Button>

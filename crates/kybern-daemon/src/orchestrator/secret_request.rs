@@ -1,5 +1,7 @@
 //! The `kybern_request_secret` tool: ask the user for one secret through a
-//! daemon-owned approval card and write it to an env file in the workspace.
+//! daemon-owned approval card and write it to an env file in the workspace, or,
+//! with `mcp_server`, put it in place of a `${NAME}` reference in an MCP gateway
+//! server's headers or env, kept in the secret store.
 //!
 //! The secret exists only in the answer's live delivery to this tool and in the
 //! file. The store redacts it from the stored and broadcast copies of the
@@ -17,13 +19,28 @@ use uuid::Uuid;
 use super::{DaemonAnswer, LiveSession, Orchestrator};
 use crate::secrets::{self, SecretRequest, SecretTarget};
 
+/// Where an answer goes.
+pub(crate) enum SecretDestination {
+    /// An env file in the workspace.
+    File(SecretTarget),
+    /// A server in this machine's MCP gateway list.
+    McpServer(String),
+}
+
 /// Why a card was denied because its turn ended (see `resolve_finished_requests`).
 const TURN_ENDED: &str = "turn ended";
 /// Why a card was denied because nobody answered in time.
 const TIMED_OUT: &str = "timed out";
 
-fn outcome(status: &str, request: &SecretRequest, target: &SecretTarget, replaced: bool) -> Value {
-    json!({ "status": status, "env_key": request.env_key, "file": target.display, "replaced": replaced })
+fn outcome(status: &str, request: &SecretRequest, destination: &SecretDestination, replaced: bool) -> Value {
+    match destination {
+        SecretDestination::File(target) => {
+            json!({ "status": status, "env_key": request.env_key, "file": target.display, "replaced": replaced })
+        }
+        SecretDestination::McpServer(server) => {
+            json!({ "status": status, "env_key": request.env_key, "mcp_server": server, "replaced": replaced })
+        }
+    }
 }
 
 impl Orchestrator {
@@ -35,11 +52,18 @@ impl Orchestrator {
         arguments: Value,
     ) -> Result<Value> {
         let request = SecretRequest::parse(arguments)?;
-        let target = secrets::resolve_target(Path::new(&thread.cwd), &request.file, &request.env_key).await?;
+        let destination = match &request.mcp_server {
+            Some(server) => {
+                // Checked before the user is asked, as a file is.
+                self.mcp_secret_server(server, &request.env_key, "x")?;
+                SecretDestination::McpServer(server.clone())
+            }
+            None => SecretDestination::File(secrets::resolve_target(Path::new(&thread.cwd), &request.file, &request.env_key).await?),
+        };
         let (this, live, thread_id) = (self.clone(), live.clone(), thread.id);
         // The wait and the write run in their own task: if the harness gives up on
         // the call first, an answer the user already gave is still saved.
-        tokio::spawn(async move { this.run_secret_request(thread_id, turn_id, live, request, target).await })
+        tokio::spawn(async move { this.run_secret_request(thread_id, turn_id, live, request, destination).await })
             .await
             .map_err(|_| anyhow!("The secret request failed. Call kybern_request_secret again."))?
     }
@@ -50,17 +74,29 @@ impl Orchestrator {
         turn_id: TurnId,
         live: Arc<LiveSession>,
         request: SecretRequest,
-        target: SecretTarget,
+        target: SecretDestination,
     ) -> Result<Value> {
+        let (file, replaces, mcp_server, summary) = match &target {
+            SecretDestination::File(file) => {
+                (file.display.clone(), file.replaces, None, format!("Provide {} (saved to {})", request.label, file.display))
+            }
+            // `file` reads sensibly on a client that predates `mcp_server`.
+            SecretDestination::McpServer(server) => (
+                format!("MCP gateway · {server}"),
+                false,
+                Some(server.clone()),
+                format!("Provide {} (kept for the {server} MCP server)", request.label),
+            ),
+        };
         let input = serde_json::to_value(SecretRequestInput {
             label: request.label.clone(),
             reason: request.reason.clone(),
             env_key: request.env_key.clone(),
-            file: target.display.clone(),
-            replaces: target.replaces,
+            file,
+            replaces,
             placeholder: request.placeholder.clone(),
+            mcp_server,
         })?;
-        let summary = format!("Provide {} (saved to {})", request.label, target.display);
         // Each call is its own card: a secret is never reused from an earlier answer.
         let key = format!("secret:{}", Uuid::now_v7());
         let (card, answer) = self
@@ -80,12 +116,23 @@ impl Orchestrator {
                 drop(response);
                 self.scrub_secret_answer(&live, card).await;
                 let secret = secret.ok_or_else(|| anyhow!("The answer held no value. Call kybern_request_secret again."))?;
+                let target = match target {
+                    SecretDestination::File(file) => file,
+                    SecretDestination::McpServer(server) => {
+                        return match self.save_mcp_secret(&server, &request.env_key, &secret).await {
+                            Ok(()) => Ok(outcome("saved", &request, &SecretDestination::McpServer(server), false)),
+                            Err(error) => Err(anyhow!(
+                                "Kybern could not save the value for {server}: {error:#} The value was discarded; fix the problem, then call kybern_request_secret again."
+                            )),
+                        };
+                    }
+                };
                 let (path, key) = (target.path.clone(), request.env_key.clone());
                 let written = tokio::task::spawn_blocking(move || secrets::write_env_value(&path, &key, &secret))
                     .await
                     .map_err(|_| anyhow!("Kybern could not save the secret. Nothing was written; call kybern_request_secret again."))?;
                 match written {
-                    Ok(replaced) => Ok(outcome("saved", &request, &target, replaced)),
+                    Ok(replaced) => Ok(outcome("saved", &request, &SecretDestination::File(target), replaced)),
                     Err(error) => Err(anyhow!(
                         "Kybern could not save the secret to {}: {error:#}. The value was discarded; fix the problem, then call kybern_request_secret again.",
                         target.display

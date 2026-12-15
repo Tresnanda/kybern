@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { projectSpaceNotes, notePreviewLine } from "../src/projectSpace.ts";
-import { isSecretRequest, secretDestination, secretOutcome, secretOutcomeLine, secretPartsText, secretRequestInput } from "../src/secretRequest.ts";
+import { isSecretRequest, secretDestination, secretFootnote, secretOutcome, secretOutcomeLine, secretPartsText, secretRequestInput } from "../src/secretRequest.ts";
 
 const note = (id, extra = {}) => ({
   id, scope: "project", project_id: "p1", title: id, preview: "", checklist: { done: 0, total: 0 }, pinned: false,
@@ -39,13 +39,18 @@ test("secret request input is read only from the secret tool", () => {
   assert.equal(secretRequestInput(approval({ label: "No key" })), null);
   assert.equal(isSecretRequest(approval({})), true);
   const input = secretRequestInput(approval({ label: "Stripe key", reason: "Tests", env_key: "STRIPE_KEY", file: ".env", replaces: false }));
-  assert.deepEqual(input, { label: "Stripe key", reason: "Tests", env_key: "STRIPE_KEY", file: ".env", replaces: false, placeholder: null });
+  assert.deepEqual(input, { label: "Stripe key", reason: "Tests", env_key: "STRIPE_KEY", file: ".env", replaces: false, placeholder: null, mcp_server: null });
 });
 
 test("destination says where the value goes", () => {
   assert.equal(secretPartsText(secretDestination({ env_key: "K", file: ".env", replaces: false })), "Saves to .env as K");
   assert.equal(secretPartsText(secretDestination({ env_key: "K", file: "api/.env.local", replaces: true })), "Replaces the current value of K in api/.env.local");
   assert.deepEqual(secretDestination({ env_key: "K", file: ".env", replaces: false }).filter((part) => part.code).map((part) => part.text), [".env", "K"]);
+  const gateway = { env_key: "KDI_TOKEN", file: "MCP gateway · kdi", replaces: false, mcp_server: "kdi" };
+  assert.equal(secretPartsText(secretDestination(gateway)), "Saves KDI_TOKEN for the MCP server kdi");
+  assert.equal(secretPartsText(secretOutcomeLine(gateway, { decision: "submit", response: { secret: "[redacted]" } })), "Saved KDI_TOKEN for the MCP server kdi");
+  assert.equal(secretFootnote(gateway), "Kybern keeps it in its secret store. The agent never sees it.");
+  assert.equal(secretFootnote({}), "Kybern writes it to the file. The agent never sees it.");
 });
 
 test("settled line follows the recorded decision and never the value", () => {

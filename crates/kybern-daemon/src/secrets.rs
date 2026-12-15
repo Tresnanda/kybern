@@ -61,7 +61,8 @@ pub(crate) fn tool_definition() -> kybern_drivers::NativeToolDefinition {
             "(add it to .gitignore first or the call fails). An existing value for env_key is replaced. ",
             "The call waits for the user, up to timeout_seconds (default 600, 10 to 3600). ",
             "status is \"saved\", \"declined\" (the user said no: do not ask again unless they ask you to), \"cancelled\" (the run ended) or \"timed_out\" ",
-            "(call again only if you still need it). Result: {status, env_key, file, replaced}."
+            "(call again only if you still need it). Result: {status, env_key, file, replaced}. ",
+            "For an MCP server in the user's gateway, pass mcp_server instead of file: the value takes the place of ${env_key} in that server's headers or env and stays in Kybern's secret store (result {status, env_key, mcp_server, replaced})."
         )
         .into(),
         input_schema: json!({
@@ -72,7 +73,8 @@ pub(crate) fn tool_definition() -> kybern_drivers::NativeToolDefinition {
                 "env_key": {"type":"string","pattern":"^[A-Za-z_][A-Za-z0-9_]*$","maxLength":MAX_KEY_BYTES,"description":"The variable to set, e.g. STRIPE_KEY."},
                 "file": {"type":["string","null"],"maxLength":MAX_FILE_ARG_BYTES,"description":"Env file relative to the workspace. Default \".env\". Must be git-ignored."},
                 "placeholder": {"type":["string","null"],"maxLength":MAX_PLACEHOLDER_CHARS,"description":"Hint for the empty field, e.g. \"sk_live_...\"."},
-                "timeout_seconds": {"type":["integer","null"],"minimum":MIN_TIMEOUT_SECONDS,"maximum":MAX_TIMEOUT_SECONDS,"description":"How long to wait for the user. Default 600."}
+                "timeout_seconds": {"type":["integer","null"],"minimum":MIN_TIMEOUT_SECONDS,"maximum":MAX_TIMEOUT_SECONDS,"description":"How long to wait for the user. Default 600."},
+                "mcp_server": {"type":["string","null"],"maxLength":48,"description":"A server in the MCP gateway whose headers or env read ${env_key}. Instead of file."}
             },
             "required": ["label", "reason", "env_key"]
         }),
@@ -91,6 +93,8 @@ struct RawArguments {
     placeholder: Option<String>,
     #[serde(default)]
     timeout_seconds: Option<u64>,
+    #[serde(default)]
+    mcp_server: Option<String>,
 }
 
 /// Validated arguments.
@@ -102,13 +106,15 @@ pub(crate) struct SecretRequest {
     pub file: String,
     pub placeholder: Option<String>,
     pub timeout: Duration,
+    /// Save to this MCP gateway server's secret values instead of `file`.
+    pub mcp_server: Option<String>,
 }
 
 impl SecretRequest {
     pub(crate) fn parse(arguments: Value) -> Result<Self> {
         let raw: RawArguments = serde_json::from_value(arguments).map_err(|error| {
             anyhow!(
-                "Invalid arguments for kybern_request_secret: {error}. Pass label, reason and env_key (and optionally file, placeholder, timeout_seconds)."
+                "Invalid arguments for kybern_request_secret: {error}. Pass label, reason and env_key (and optionally file or mcp_server, placeholder, timeout_seconds)."
             )
         })?;
         let label = raw.label.trim().to_owned();
@@ -130,11 +136,20 @@ impl SecretRequest {
         if placeholder.as_ref().is_some_and(|text| text.chars().count() > MAX_PLACEHOLDER_CHARS) {
             bail!("placeholder must be at most {MAX_PLACEHOLDER_CHARS} characters.");
         }
+        let mcp_server = raw.mcp_server.map(|name| name.trim().to_owned()).filter(|name| !name.is_empty());
+        if let Some(name) = &mcp_server {
+            if raw.file.as_deref().is_some_and(|file| !file.trim().is_empty()) {
+                bail!("Pass file or mcp_server, not both: a value for an MCP server stays in Kybern's secret store.");
+            }
+            if !kybern_protocol::valid_mcp_server_name(name) {
+                bail!("mcp_server must name a server in the MCP gateway, as kybern_mcp_propose added it.");
+            }
+        }
         let seconds = raw.timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS);
         if !(MIN_TIMEOUT_SECONDS..=MAX_TIMEOUT_SECONDS).contains(&seconds) {
             bail!("timeout_seconds must be between {MIN_TIMEOUT_SECONDS} and {MAX_TIMEOUT_SECONDS}.");
         }
-        Ok(Self { label, reason, env_key: raw.env_key, file, placeholder, timeout: Duration::from_secs(seconds) })
+        Ok(Self { label, reason, env_key: raw.env_key, file, placeholder, timeout: Duration::from_secs(seconds), mcp_server })
     }
 }
 
@@ -658,9 +673,14 @@ mod tests {
             json!({"label":"a","reason":"b","env_key":"K","timeout_seconds":3601}),
             json!({"label":"a","reason":"b","env_key":"K","value":"sneaky"}),
             json!({"label":"a","reason":"b"}),
+            json!({"label":"a","reason":"b","env_key":"K","mcp_server":"kdi","file":".env"}),
+            json!({"label":"a","reason":"b","env_key":"K","mcp_server":"Bad Name"}),
         ] {
             assert!(SecretRequest::parse(bad.clone()).is_err(), "{bad}");
         }
+        let gateway = SecretRequest::parse(json!({"label":"a","reason":"b","env_key":"KDI_TOKEN","mcp_server":" kdi "})).unwrap();
+        assert_eq!(gateway.mcp_server.as_deref(), Some("kdi"));
+        assert_eq!(ok.mcp_server, None);
         assert_eq!(call_budget(TOOL, &json!({"timeout_seconds": 100})), Some(Duration::from_secs(130)));
         assert_eq!(call_budget(TOOL, &json!({})), Some(Duration::from_secs(630)));
         assert_eq!(call_budget("kybern_read_file", &json!({})), None);

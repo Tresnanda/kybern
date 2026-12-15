@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 
 /// Bumped with every wording change so a changed guide is a deliberate act.
-pub(crate) const GUIDE_VERSION: u32 = 26;
+pub(crate) const GUIDE_VERSION: u32 = 27;
 
 /// Hard ceiling for the rendered guide (about 1.5k tokens at 4 bytes a token).
 #[cfg(test)]
@@ -160,7 +160,7 @@ pub(crate) fn render(tools: &GuideTools) -> String {
         if tools.has("kybern_mcp_found") {
             out.push_str(", or import one from `kybern_mcp_found`");
         }
-        out.push_str(". Pass keys only as `${NAME}` references.\n");
+        out.push_str(". Pass keys only as `${NAME}` references; the card asks the user for them.\n");
     }
     if tools.has("kybern_machines") {
         out.push_str(
@@ -256,7 +256,7 @@ mod tests {
             include_str!("agent_guide_full.golden.txt").replace("\r\n", "\n"),
             "guide wording changed: bump GUIDE_VERSION and update the golden file (KYBERN_UPDATE_GOLDEN=1)"
         );
-        assert_eq!(GUIDE_VERSION, 26);
+        assert_eq!(GUIDE_VERSION, 27);
     }
 
     #[test]
@@ -333,6 +333,7 @@ mod tests {
             mcp.contains("## MCP servers") && mcp.contains("`catalog_id`") && mcp.contains("`kybern_mcp_found`") && mcp.contains("${NAME}")
         );
         assert!(!guide_for(&["kybern_mcp_propose"]).contains("kybern_mcp_found"), "no tool the session lacks");
+        assert!(mcp.contains("the card asks the user for them"), "keys are typed on the card, not set by hand");
         assert!(!none.contains("## MCP servers"), "only while the gateway is on");
 
         let computer = guide_for(&["kybern_computer_act"]);

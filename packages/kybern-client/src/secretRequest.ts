@@ -9,6 +9,8 @@ const TIMED_OUT = "timed out";
 
 export const SECRET_REQUEST_COPY = {
   footnote: "Kybern writes it to the file. The agent never sees it.",
+  /** For a value kept for an MCP gateway server (`mcp_server`). */
+  storeFootnote: "Kybern keeps it in its secret store. The agent never sees it.",
   save: "Save securely",
   decline: "Decline",
   saving: "Saving…",
@@ -31,7 +33,13 @@ export function secretRequestInput(approval: Pick<ApprovalRequest, "tool_name" |
     file: text(record.file) || ".env",
     replaces: record.replaces === true,
     placeholder: text(record.placeholder) || null,
+    mcp_server: text(record.mcp_server) || null,
   };
+}
+
+/** The line under the buttons: where Kybern keeps the value. */
+export function secretFootnote(input: Pick<SecretRequestInput, "mcp_server">): string {
+  return input.mcp_server ? SECRET_REQUEST_COPY.storeFootnote : SECRET_REQUEST_COPY.footnote;
 }
 
 export function isSecretRequest(approval: Pick<ApprovalRequest, "tool_name">): boolean {
@@ -41,8 +49,9 @@ export function isSecretRequest(approval: Pick<ApprovalRequest, "tool_name">): b
 /** A text run with code spans marked, so each client can style the file and key as code. */
 export type SecretTextPart = { text: string; code?: boolean };
 
-/** "Saves to `.env` as `KEY`", or "Replaces the current value of `KEY` in `file`". */
-export function secretDestination(input: Pick<SecretRequestInput, "env_key" | "file" | "replaces">): SecretTextPart[] {
+/** "Saves to `.env` as `KEY`", "Replaces the current value of `KEY` in `file`", or "Saves `KEY` for the MCP server `kdi`". */
+export function secretDestination(input: Pick<SecretRequestInput, "env_key" | "file" | "replaces" | "mcp_server">): SecretTextPart[] {
+  if (input.mcp_server) return [{ text: "Saves " }, { text: input.env_key, code: true }, { text: " for the MCP server " }, { text: input.mcp_server, code: true }];
   return input.replaces
     ? [{ text: "Replaces the current value of " }, { text: input.env_key, code: true }, { text: " in " }, { text: input.file, code: true }]
     : [{ text: "Saves to " }, { text: input.file, code: true }, { text: " as " }, { text: input.env_key, code: true }];
@@ -62,12 +71,13 @@ export function secretOutcome(decision: ApprovalDecision | null): SecretOutcome 
  * The one line a request leaves in the transcript. `live` is false once the turn is
  * over: a card still unanswered then (a restarted daemon) reads as ended.
  */
-export function secretOutcomeLine(input: Pick<SecretRequestInput, "env_key" | "file">, decision: ApprovalDecision | null, live = true): SecretTextPart[] {
+export function secretOutcomeLine(input: Pick<SecretRequestInput, "env_key" | "file" | "mcp_server">, decision: ApprovalDecision | null, live = true): SecretTextPart[] {
   const outcome = secretOutcome(decision);
   switch (outcome === "pending" && !live ? "ended" : outcome) {
     case "pending":
       return [{ text: "Waiting for you to provide " }, { text: input.env_key, code: true }];
     case "saved":
+      if (input.mcp_server) return [{ text: "Saved " }, { text: input.env_key, code: true }, { text: " for the MCP server " }, { text: input.mcp_server, code: true }];
       return [{ text: "Saved to " }, { text: input.file, code: true }, { text: " as " }, { text: input.env_key, code: true }];
     case "declined":
       return [{ text: "Declined " }, { text: input.env_key, code: true }];

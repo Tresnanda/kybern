@@ -80,7 +80,7 @@ fn references_only(values: &BTreeMap<String, String>, what: &str) -> Result<Vec<
             let value = value.trim();
             ensure!(
                 vars::is_plain_reference(value),
-                "The {what} {name} has a written value. Kybern never takes a key from an agent: pass a reference such as ${{{}}} (or Bearer ${{{}}} for a header), and tell the user to set that variable where Kybern runs.",
+                "The {what} {name} has a written value. Kybern never takes a key from an agent: pass a reference such as ${{{}}} (or Bearer ${{{}}} for a header). The card asks the user for its value and keeps it in Kybern's secret store.",
                 suggested_variable(name),
                 suggested_variable(name)
             );
@@ -97,7 +97,7 @@ fn suggested_variable(name: &str) -> String {
 fn refuse_written(values_to_enter: &[String]) -> Result<()> {
     ensure!(
         values_to_enter.is_empty(),
-        "The {} holds a written key. Kybern never takes a key from an agent: put a ${{NAME}} reference there, and tell the user to set that variable where Kybern runs.",
+        "The {} holds a written key. Kybern never takes a key from an agent: pass it as a ${{NAME}} reference in env (or in headers, for an address). The card asks the user for its value and keeps it in Kybern's secret store.",
         values_to_enter.join(", ")
     );
     Ok(())
@@ -142,6 +142,59 @@ fn variables(transport: &McpTransport) -> Vec<String> {
         }
     }
     names
+}
+
+/// The variables the user can type a value for: references in a header or env value. The value takes the
+/// reference's place, kept in the secret store. A reference in the address, command or arguments is read from
+/// the environment Kybern runs in only (an argument is never secret).
+pub fn fillable(transport: &McpTransport) -> Vec<String> {
+    let values = match transport {
+        McpTransport::Http { headers, .. } => headers,
+        McpTransport::Stdio { env, .. } => env,
+    };
+    let mut names: Vec<String> = Vec::new();
+    for name in values.iter().filter(|variable| !variable.value_redacted).flat_map(|variable| vars::reference_names(&variable.value)) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// The variables a listed server reads that the environment doesn't set: `fillable` ones the user can still
+/// give with `kybern_request_secret`, and the rest, which only the environment Kybern runs in can set.
+pub fn unset(transport: &McpTransport, lookup: &dyn Fn(&str) -> Option<String>) -> (Vec<String>, Vec<String>) {
+    let fillable = fillable(transport);
+    variables(transport).into_iter().filter(|name| lookup(name).is_none()).partition(|name| fillable.contains(name))
+}
+
+/// Put `value` in place of every `${name}` in `server`'s header or env values and keep those values secret. The
+/// caller saves the server, which moves them to the secret store. Fails when no header or env value names it.
+pub fn fill_secret(server_name: &str, server: &mut McpServer, name: &str, value: &str) -> Result<()> {
+    let value = value.trim();
+    ensure!(!value.is_empty(), "The value is empty. Nothing was saved.");
+    // Saved values are expanded like any other, so a `${` in one would be read as a variable.
+    ensure!(!value.contains("${"), "The value holds ${{, which Kybern would read as a variable. Nothing was saved.");
+    let values = match &mut server.transport {
+        McpTransport::Http { headers, .. } => headers,
+        McpTransport::Stdio { env, .. } => env,
+    };
+    let mut filled = false;
+    for variable in values.iter_mut().filter(|variable| !variable.value_redacted) {
+        if let Some(next) = vars::fill(&variable.value, name, value) {
+            variable.value = next;
+            variable.secret = true;
+            filled = true;
+        }
+    }
+    if !filled {
+        let names = fillable(&server.transport);
+        if names.is_empty() {
+            bail!("{server_name} has no header or env value that reads ${{{name}}}. Ask the user to change it in Settings → Tools.");
+        }
+        bail!("{server_name} has no header or env value that reads ${{{name}}}. It reads {}.", names.join(", "));
+    }
+    Ok(())
 }
 
 fn catalog_card(entry: &catalog::Entry) -> McpProposalCatalog {
@@ -439,6 +492,44 @@ mod tests {
                 .unwrap(),
         );
         assert_eq!(http.variables, vec!["ACME_TOKEN".to_string()]);
+    }
+
+    #[test]
+    fn a_typed_value_takes_the_references_place_and_is_kept_secret() {
+        let gateway = McpGatewaySettings::default();
+        let mut card = ask(
+            plan(
+                args(json!({"name": "kdi", "url": "https://kdi.test/mcp", "headers": {"Authorization": "Bearer ${KDI_TOKEN}", "X-Team": "${TEAM}"}, "reason": "r"})),
+                &gateway,
+                nothing_found,
+            )
+            .unwrap(),
+        );
+        assert_eq!(fillable(&card.server.transport), vec!["KDI_TOKEN".to_string(), "TEAM".to_string()]);
+        fill_secret("kdi", &mut card.server, "KDI_TOKEN", " kdi_abc ").unwrap();
+        let McpTransport::Http { headers, .. } = &card.server.transport else { panic!("an address") };
+        assert_eq!(
+            headers[0],
+            McpVariable { name: "Authorization".into(), value: "Bearer kdi_abc".into(), secret: true, value_redacted: false }
+        );
+        assert_eq!((headers[1].value.as_str(), headers[1].secret), ("${TEAM}", false), "another reference stays as it was");
+        let error = fill_secret("kdi", &mut card.server, "NOPE", "x").unwrap_err().to_string();
+        assert!(error.contains("no header or env value that reads ${NOPE}") && error.contains("It reads TEAM"), "{error}");
+        assert!(fill_secret("kdi", &mut card.server, "TEAM", "a${B}").unwrap_err().to_string().contains("read as a variable"));
+        assert!(fill_secret("kdi", &mut card.server, "TEAM", "  ").is_err());
+
+        // An argument is never secret: its reference is read from the environment only.
+        let stdio = ask(
+            plan(
+                args(json!({"name": "acme", "command": "npx", "args": ["acme-mcp", "--token", "${ARG_TOKEN}"], "env": {"ACME_KEY": "${ACME_KEY}", "REGION": "${SET}"}, "reason": "r"})),
+                &gateway,
+                nothing_found,
+            )
+            .unwrap(),
+        );
+        assert_eq!(fillable(&stdio.server.transport), vec!["ACME_KEY".to_string(), "SET".to_string()]);
+        let lookup = |name: &str| (name == "SET").then(String::new);
+        assert_eq!(unset(&stdio.server.transport, &lookup), (vec!["ACME_KEY".to_string()], vec!["ARG_TOKEN".to_string()]));
     }
 
     #[test]

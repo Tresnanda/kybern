@@ -164,11 +164,14 @@ async fn declining_cancelling_and_timing_out_write_nothing() {
         file: ".env".into(),
         placeholder: None,
         timeout: Duration::from_millis(200),
+        mcp_server: None,
     };
     let target = crate::secrets::resolve_target(std::path::Path::new(&thread.cwd), ".env", "STRIPE_KEY").await.unwrap();
     let timed_out = {
         let (orchestrator, live, thread_id) = (fixture.orchestrator.clone(), live.clone(), thread.id);
-        tokio::spawn(async move { orchestrator.run_secret_request(thread_id, turn_id, live, request, target).await })
+        tokio::spawn(async move {
+            orchestrator.run_secret_request(thread_id, turn_id, live, request, super::secret_request::SecretDestination::File(target)).await
+        })
     };
     let card = secret_card(&live).await;
     assert_eq!(timed_out.await.unwrap().unwrap(), json!({ "status": "timed_out", "env_key": "STRIPE_KEY", "file": ".env", "replaced": false }));

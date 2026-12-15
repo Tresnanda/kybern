@@ -91,6 +91,24 @@ pub fn reference_names(value: &str) -> Vec<String> {
     names
 }
 
+/// `value` with every reference to `name` replaced by `with`, or `None` when it names no such variable. A value
+/// the user typed for a proposed server's `${NAME}` takes the reference's place; other references stay.
+pub fn fill(value: &str, name: &str, with: &str) -> Option<String> {
+    let found: Vec<Reference> = references(value).into_iter().filter(|reference| reference.name == name).collect();
+    if found.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(value.len() + with.len());
+    let mut last = 0;
+    for reference in found {
+        out.push_str(&value[last..reference.start]);
+        out.push_str(with);
+        last = reference.end;
+    }
+    out.push_str(&value[last..]);
+    Some(out)
+}
+
 /// Whether `value` is only a reference, alone or after an auth scheme (`Bearer ${TOKEN}`). An import keeps
 /// such a value; anything else (a written key, or a default that could hold one) is asked for again.
 pub fn is_plain_reference(value: &str) -> bool {
@@ -170,6 +188,14 @@ mod tests {
         assert!(!is_plain_reference("${TOKEN:-sk-live-123}"));
         assert!(!is_plain_reference("sk-live-123"));
         assert!(!is_plain_reference("Bearer ${A}${B}"));
+    }
+
+    #[test]
+    fn fill_replaces_only_the_named_variable() {
+        assert_eq!(fill("Bearer ${TOKEN}", "TOKEN", "abc").as_deref(), Some("Bearer abc"));
+        assert_eq!(fill("${env:TOKEN}:${OTHER}:${TOKEN}", "TOKEN", "abc").as_deref(), Some("abc:${OTHER}:abc"));
+        assert_eq!(fill("Bearer ${OTHER}", "TOKEN", "abc"), None);
+        assert_eq!(fill("plain", "TOKEN", "abc"), None);
     }
 
     #[test]

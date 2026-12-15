@@ -912,6 +912,9 @@ export interface SecretRequestInput {
   replaces: boolean;
   /** Hint for the empty field, if the agent gave one. */
   placeholder?: string | null;
+  /** The MCP gateway server the value is for: it takes the place of `${env_key}` in that server's headers or env and
+   *  stays in the daemon's secret store. `file` then only names it for older clients. */
+  mcp_server?: string | null;
 }
 
 /** `tool_name` of the daemon's card asking the user to point at something (`kybern_request_pick`). `input` is a `PickRequestInput`. The answer is `{ decision: "submit", response }` with the picked target (shape per `PickKind`) or a deny. */
