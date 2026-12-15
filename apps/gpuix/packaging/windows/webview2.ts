@@ -21,7 +21,7 @@ export const WEBVIEW2_BOOTSTRAPPER_URL = 'https://go.microsoft.com/fwlink/p/?Lin
  * replacing theirs never breaks a release. The weekly `webview2-watch.yml` uploads a new one there and proposes the new
  * pin; an older bootstrapper is fine to ship, since it downloads the current runtime when it runs.
  */
-export const WEBVIEW2_BOOTSTRAPPER = { sha256: '73a3c800e8f46029116bebd78e617a8036510fadb4d09f0285535b6b009ebcac', size: 1_994_464 }
+export const WEBVIEW2_BOOTSTRAPPER = { sha256: 'aa0d34bc63ae42c4f6164c2ee6ecfdf573004a2d073234ef23394a8d8ada2577', size: 1_993_952 }
 
 /** The prerelease that holds build inputs (not an app release: no version tag, never `latest`). */
 export const BUILD_DEPS_RELEASE = { repo: 'Tresnanda/kybern', tag: 'build-deps' }
