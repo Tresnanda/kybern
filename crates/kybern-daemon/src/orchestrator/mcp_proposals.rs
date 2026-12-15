@@ -62,8 +62,8 @@ pub(crate) fn tool_definitions() -> Vec<kybern_drivers::NativeToolDefinition> {
             description: concat!(
                 "Propose an MCP server for the user's MCP gateway, so agents in Kybern can use its tools. The user sees exactly what would be added in a card and approves or dismisses it; the call waits for them. ",
                 "For a known service pass catalog_id: Kybern uses the catalog's verified address, so never guess a URL. found adds a server from kybern_mcp_found. Otherwise pass name with url (Streamable HTTP) or command, args and env. ",
-                "Never put a key or token in a value: headers and env take ${NAME} references the user sets, and services that sign in do so after approval. ",
-                "Result: {status: added, dismissed or already_listed, name}. Its tools reach agents from the next turn. If the call says it is still waiting, call again with exactly the same arguments."
+                "Never put a key or token in a value: headers and env take ${NAME} references (Authorization: Bearer ${ACME_TOKEN}), the card asks the user for each value and Kybern keeps it in its secret store; services that sign in do so after approval. A reference in args or the url is read from Kybern's environment only, so pass keys through env or headers. ",
+                "Result: {status: added, dismissed or already_listed, name, needs_secret?}. needs_secret lists values the user hasn't given yet: ask for each with kybern_request_secret and mcp_server. Its tools reach agents from the next turn. If the call says it is still waiting, call again with exactly the same arguments."
             )
             .into(),
             input_schema: json!({
@@ -230,16 +230,70 @@ impl Orchestrator {
             None => false,
         };
         let already = if added == Added::AlreadyListed { " (it was already in the list)" } else { "" };
+        // The listed server, with any value the user typed on the card already in place of its reference.
+        let listed = self.inner.settings.get().mcp_gateway.servers.get(&input.name).map(|server| server.transport.clone());
+        let (ask_for, environment) =
+            listed.map(|transport| propose::unset(&transport, &crate::mcp_gateway::env_lookup)).unwrap_or_default();
         let next = if signing_in {
-            "It needs a sign-in first: the user signs in from the card in this thread. Its tools reach agents from the next turn after that."
+            "It needs a sign-in first: the user signs in from the card in this thread. Its tools reach agents from the next turn after that.".to_string()
+        } else if !ask_for.is_empty() {
+            format!(
+                "It can't start until it has {}: ask the user with kybern_request_secret, passing mcp_server \"{}\" and each name as env_key. Its tools reach agents from the next turn after that.",
+                ask_for.join(", "),
+                input.name
+            )
         } else {
-            "Its tools reach agents from the next turn."
+            "Its tools reach agents from the next turn.".to_string()
         };
-        Ok(json!({
+        let mut result = json!({
             "status": "added",
             "name": input.name,
             "message": format!("Added {} to the MCP gateway and turned it on for this thread{already}. {next}", input.name),
-        }))
+        });
+        if !ask_for.is_empty() {
+            result["needs_secret"] = json!(ask_for);
+        }
+        if !environment.is_empty() {
+            result["unset_environment"] = json!(environment);
+            result["environment_note"] = json!(format!(
+                "Its command or address reads {}, which only the environment Kybern runs in can set. Tell the user; an agent can't set it.",
+                environment.join(", ")
+            ));
+        }
+        Ok(result)
+    }
+
+    /// `server` as this machine lists it, and as it would be with `value` in place of `${name}` in its headers or
+    /// env. `kybern_request_secret` checks with it before the user is asked, then saves what it builds.
+    pub(super) fn mcp_secret_server(&self, server: &str, name: &str, value: &str) -> Result<(McpServer, McpServer)> {
+        ensure!(self.mcp_gateway_on(), "The MCP gateway is off. Ask the user to turn it on in Settings → Tools.");
+        let settings = self.inner.settings.get();
+        let Some(listed) = settings.mcp_gateway.servers.get(server) else {
+            bail!("The MCP gateway has no server named {server}. Propose it with kybern_mcp_propose first.");
+        };
+        let mut filled = listed.clone();
+        propose::fill_secret(server, &mut filled, name, value)?;
+        Ok((listed.clone(), filled))
+    }
+
+    /// The answer to `kybern_request_secret` with `mcp_server`: the value takes the place of `${name}` and goes to
+    /// the secret store, as Settings → Tools saves a secret header; the server restarts with it.
+    pub(super) async fn save_mcp_secret(&self, server: &str, name: &str, value: &str) -> Result<()> {
+        let (previous, mut filled) = self.mcp_secret_server(server, name, value)?;
+        let changes = crate::mcp_gateway::settings::externalize(server, &mut filled, server, Some(&previous))?;
+        changes.apply()?;
+        self.inner.settings.update_with(|settings, _| {
+            let mut next = settings.clone();
+            ensure!(next.mcp_gateway.servers.get(server) == Some(&previous), "{server} was changed in Settings → Tools meanwhile.");
+            next.mcp_gateway.servers.insert(server.to_string(), filled.clone());
+            Ok(Some((next, ())))
+        })?;
+        if let Some(native) = self.inner.native_tools.as_ref() {
+            let runtime = native.mcp();
+            runtime.server_changed(server);
+            runtime.pool.stop_server(server).await;
+        }
+        Ok(())
     }
 
     /// Whether a server just added needs a sign-in Kybern doesn't hold, as Settings → Tools decides it: its

@@ -1,7 +1,7 @@
 // Agents proposing MCP servers (`kybern_mcp_propose`, `kybern_mcp_found`) and the card the proposal opens, as both clients
 // read them. Contract: `MCP_PROPOSAL_TOOL` and `McpProposalInput` in `types.ts`; the daemon side is
 // `orchestrator/mcp_proposals.rs` and `mcp_gateway/propose.rs`.
-import { MCP_PROPOSAL_TOOL, type ApprovalDecision, type ApprovalRequest, type JsonValue, type McpProposalInput } from "./types.ts"
+import { MCP_PROPOSAL_TOOL, type ApprovalDecision, type ApprovalRequest, type JsonValue, type McpProposalInput, type McpServer, type McpVariable } from "./types.ts"
 import type { RequestRecord } from "./requestCards.ts"
 
 export type McpProposalToolName = "propose" | "found"
@@ -63,6 +63,54 @@ export function mcpProposalNeedsToken(input: Pick<McpProposalInput, "catalog">):
   return input.catalog?.auth === "token"
 }
 
+// `${NAME}`, `${env:NAME}` and `${NAME:-default}`, as the daemon reads them (`mcp_gateway/vars.rs`).
+const REFERENCE = /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}/g
+
+function referenceNames(value: string): string[] {
+  return [...value.matchAll(REFERENCE)].map((match) => match[1]!)
+}
+
+function secretValues(server: Pick<McpServer, "transport">): McpVariable[] {
+  return (server.transport.type === "http" ? server.transport.headers : server.transport.env) ?? []
+}
+
+/** The values the card asks for: each `${NAME}` in a header or env value. What the person types takes the reference's
+ *  place and the daemon keeps it in its secret store. A reference in the address, command or arguments is still read
+ *  from the environment Kybern runs in (an argument is never secret). */
+export function mcpProposalSecretNames(input: Pick<McpProposalInput, "server" | "catalog">): string[] {
+  if (mcpProposalNeedsToken(input)) return []
+  const names: string[] = []
+  for (const variable of secretValues(input.server)) {
+    if (variable.value_redacted) continue
+    for (const name of referenceNames(variable.value)) if (!names.includes(name)) names.push(name)
+  }
+  return names
+}
+
+/** Why a typed value can't be kept, or null. The daemon expands saved values too, so `${` would read as a variable. */
+export function mcpProposalValueProblem(value: string): string | null {
+  return value.includes("${") ? "A value can't contain ${. Paste the key itself." : null
+}
+
+/** The proposed server with each typed value in place of its reference, marked secret so the daemon keeps it in its
+ *  secret store (as Settings → Tools saves a secret header). A blank value leaves its reference as it was. */
+export function mcpProposalFilled(server: McpServer, values: Readonly<Record<string, string>>): McpServer {
+  const typed = Object.entries(values).map(([name, value]) => [name, value.trim()] as const).filter(([, value]) => value)
+  if (!typed.length) return server
+  const fill = (variable: McpVariable): McpVariable => {
+    if (variable.value_redacted) return variable
+    let value = variable.value
+    for (const [name, typedValue] of typed) {
+      value = value.replace(REFERENCE, (whole, reference: string) => (reference === name ? typedValue : whole))
+    }
+    return value === variable.value ? variable : { ...variable, value, secret: true }
+  }
+  const transport = server.transport.type === "http"
+    ? { ...server.transport, headers: (server.transport.headers ?? []).map(fill) }
+    : { ...server.transport, env: (server.transport.env ?? []).map(fill) }
+  return { ...server, transport }
+}
+
 /** The card's one line under the name: the catalog's description, else what it runs. */
 export function mcpProposalSubtitle(input: McpProposalInput): string {
   if (input.catalog?.description) return input.catalog.description
@@ -70,11 +118,14 @@ export function mcpProposalSubtitle(input: McpProposalInput): string {
   return input.server.transport.type === "http" ? "Remote server" : "Runs on this computer"
 }
 
-/** The quiet notes under the address: the variables it reads, and the sign-in after approval. */
-export function mcpProposalNotes(input: McpProposalInput): string[] {
+/** The quiet notes under the address: the variables it reads, and the sign-in after approval. `fields`: the card has a
+ *  field for each `mcpProposalSecretNames` value (the desktop); without them (the phone) the agent asks after adding. */
+export function mcpProposalNotes(input: McpProposalInput, { fields = false }: { fields?: boolean } = {}): string[] {
   const notes: string[] = []
-  const vars = input.variables ?? []
+  const asked = mcpProposalSecretNames(input)
+  const vars = (input.variables ?? []).filter((name) => !asked.includes(name))
   if (vars.length) notes.push(`Reads ${vars.join(", ")} from the environment`)
+  if (asked.length && !fields) notes.push(`Asks for ${asked.join(", ")} after adding`)
   if (mcpProposalNeedsToken(input)) notes.push("Asks for a personal access token")
   else if (input.sign_in) notes.push(`Asks you to sign in to ${mcpProposalTitle(input)} after adding`)
   return notes

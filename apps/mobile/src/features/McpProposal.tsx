@@ -1,7 +1,9 @@
 // An agent's `kybern_mcp_propose` proposal on the phone, built like the schedule card: a tile, "Add Sentry" with the catalog's
 // one line, the agent's reason, then exactly what would be added (the address or the command line) and Dismiss / Approve. The
 // same answer as the desktop (`packages/kybern-client/src/mcpProposals.ts`). A service that takes a pasted token (GitHub) is
-// approved on the computer, where the token is typed (D15: the phone never edits the gateway).
+// approved on the computer, where the token is typed (D15: the phone never edits the gateway). A server that reads a
+// `${NAME}` in a header or env value has no field here: approved on the phone, it is added with the reference and the agent
+// asks for the value with `kybern_request_secret`, a card the phone answers.
 //
 //   [▤] Add Sentry
 //       Investigate errors and releases

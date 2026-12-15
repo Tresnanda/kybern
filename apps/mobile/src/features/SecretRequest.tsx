@@ -9,6 +9,7 @@ import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import {
   SECRET_REQUEST_COPY,
   secretDestination,
+  secretFootnote,
   secretOutcome,
   secretOutcomeLine,
   secretPartsText,
@@ -129,7 +130,7 @@ export function SecretRequestCard({ approval, input }: { approval: ApprovalReque
       </View>
       <View style={[styles.line, { gap: 6, justifyContent: "center" }]}>
         <Icon name="lock" size={12} color={colors.muted} />
-        <T variant="caption" tone="muted" style={{ flexShrink: 1 }}>{SECRET_REQUEST_COPY.footnote}</T>
+        <T variant="caption" tone="muted" style={{ flexShrink: 1 }}>{secretFootnote(input)}</T>
       </View>
     </Animated.View>
   );
