@@ -371,7 +371,7 @@ async fn handle(State(state): State<AppState>, uri: Uri, headers: HeaderMap, bod
     // Notifications never execute tools. Cancellation of a request does not
     // cancel an already accepted durable assignment; that has its own tool.
     if id.is_none() {
-        return if matches!(method, "notifications/initialized" | "notifications/cancelled") {
+        return if method.starts_with("notifications/") {
             no_store(StatusCode::ACCEPTED.into_response())
         } else {
             rpc_error(None, -32600, "This method requires a request ID", StatusCode::BAD_REQUEST)
@@ -774,6 +774,43 @@ mod tests {
         headers.remove(header::ORIGIN);
         headers.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer normal-daemon-token"));
         assert!(matches!(authorize(&gateway, &headers), Err(StatusCode::UNAUTHORIZED)));
+    }
+
+    #[tokio::test]
+    async fn client_notifications_are_accepted_without_reply_while_idless_requests_are_refused() {
+        let root = std::env::temp_dir().join(format!("kybern-mcp-notifications-test-{}", Uuid::new_v4()));
+        let paths = crate::config::Paths::resolve(Some(root.clone())).unwrap();
+        let state = AppState::initialize(&paths).unwrap();
+        state.native_tools.set_endpoint("127.0.0.1:4199".parse().unwrap());
+        let bridge = state.native_tools.register(Uuid::new_v4(), Uuid::new_v4(), vec![], NativeToolRestrictions::default()).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        headers.insert(header::AUTHORIZATION, format!("Bearer {}", bridge.authorization.as_deref().unwrap()).parse().unwrap());
+
+        for method in ["notifications/initialized", "notifications/cancelled", "notifications/roots/list_changed", "notifications/progress"]
+        {
+            let response = handle(
+                State(state.clone()),
+                Uri::from_static("/native-tools/mcp"),
+                headers.clone(),
+                Bytes::from(json!({ "jsonrpc": "2.0", "method": method, "params": {} }).to_string()),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::ACCEPTED, "{method}");
+            let bytes = axum::body::to_bytes(response.into_body(), MAX_RESPONSE_BYTES).await.unwrap();
+            assert!(bytes.is_empty(), "{method} must not return a JSON-RPC body");
+        }
+
+        let refused = handle(
+            State(state.clone()),
+            Uri::from_static("/native-tools/mcp"),
+            headers,
+            Bytes::from(json!({ "jsonrpc": "2.0", "method": "tools/call", "params": { "name": "kybern_agent_delegate" } }).to_string()),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+        drop(state);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

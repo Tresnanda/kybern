@@ -72,7 +72,7 @@ pub async fn run() -> Result<()> {
                     let _ = out.send(reply);
                 }
             }
-            Some(upstream) if message.get("method").and_then(Value::as_str) == Some("initialize") => {
+            Some(upstream) if matches!(message.get("method").and_then(Value::as_str), Some("initialize" | "server/discover")) => {
                 // The handshake finishes before anything that follows it is read.
                 forward(upstream, message, &out).await;
             }
@@ -147,6 +147,7 @@ fn failure(message: &Value, text: &str) -> Option<Value> {
 }
 
 async fn forward(upstream: &Upstream, message: Value, out: &mpsc::UnboundedSender<Value>) {
+    let expects_reply = message.get("id").is_some();
     let session = upstream.session.lock().unwrap_or_else(|error| error.into_inner()).clone();
     let request = upstream
         .client
@@ -170,7 +171,7 @@ async fn forward(upstream: &Upstream, message: Value, out: &mpsc::UnboundedSende
         *upstream.session.lock().unwrap_or_else(|error| error.into_inner()) = Some(issued.to_string());
     }
     let status = response.status();
-    if status == reqwest::StatusCode::ACCEPTED || status == reqwest::StatusCode::NO_CONTENT {
+    if !expects_reply || status == reqwest::StatusCode::ACCEPTED || status == reqwest::StatusCode::NO_CONTENT {
         return;
     }
     let is_stream = response
@@ -263,5 +264,35 @@ mod tests {
         assert!(emit_event("event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n\n", &tx));
         assert!(!emit_event(": keepalive\n\n", &tx));
         assert_eq!(rx.try_recv().unwrap()["id"], 1);
+    }
+
+    #[tokio::test]
+    async fn notifications_never_emit_upstream_error_replies_to_stdout() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = socket.read(&mut buf).await;
+            let body = r#"{"jsonrpc":"2.0","error":{"code":-32600,"message":"This method requires a request ID"}}"#;
+            let response = format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = socket.write_all(response.as_bytes()).await;
+        });
+        let upstream = Upstream {
+            client: reqwest::Client::builder().no_proxy().build().unwrap(),
+            url: format!("http://{addr}/native-tools/mcp"),
+            authorization: "token".into(),
+            session: std::sync::Mutex::new(None),
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let notification = json!({ "jsonrpc": "2.0", "method": "notifications/roots/list_changed", "params": {} });
+        forward(&upstream, notification, &tx).await;
+        server.await.unwrap();
+        assert!(rx.try_recv().is_err(), "a notification must never produce a JSON-RPC reply on stdout");
     }
 }
