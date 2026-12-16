@@ -133,12 +133,12 @@ pub fn widened(current: &[PathBuf], candidates: &[PathBuf], is_dir: impl Fn(&Pat
     (!added.is_empty()).then(|| current.iter().cloned().chain(added).collect())
 }
 
-/// The key two Path entries share when they name the same folder: Windows paths ignore case and a
-/// trailing separator.
+/// The key two Path entries share when they name the same folder: Windows paths ignore case, a
+/// trailing separator, and which separator is used (startup joins `.local/bin` onto the home folder).
 pub fn dedupe_key(dir: &Path) -> String {
     let text = dir.to_string_lossy();
     let text = text.trim_end_matches(['\\', '/']);
-    if cfg!(windows) { text.to_lowercase() } else { text.to_string() }
+    if cfg!(windows) { text.replace('/', "\\").to_lowercase() } else { text.to_string() }
 }
 
 /// After `program` was not found on PATH: on Windows, read the registry Path, the usual tool
