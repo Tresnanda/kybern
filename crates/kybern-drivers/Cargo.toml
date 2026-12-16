@@ -30,7 +30,7 @@ which.workspace = true
 
 # A job object per provider tree, so a stop reaches a launcher's descendants.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_Threading"] }
 # Antigravity's login in the Credential Manager, read-only (`antigravity/login.rs`). The version `kybern-cli` pins.
 keyring = { version = "=3.6.3", features = ["windows-native"] }
 

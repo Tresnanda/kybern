@@ -12,6 +12,28 @@ pub fn resolve(kind: ProviderKind, override_path: Option<&PathBuf>) -> Result<Pa
 }
 
 fn resolve_with_home(kind: ProviderKind, override_path: Option<&PathBuf>, home: Option<&Path>) -> Result<PathBuf> {
+    let name = kind.default_binary();
+    resolve_with(
+        kind,
+        override_path,
+        home,
+        || which::which(name).ok(),
+        || {
+            // An agent installed after the daemon started is on the registry Path but not on the daemon's (Windows).
+            crate::windows_path::look_again(name, &[], |entries| which::which_in(name, std::env::join_paths(entries).ok(), ".").ok())
+        },
+    )
+}
+
+/// [`resolve_with_home`] with the PATH look-up and the Windows second look passed in. An override
+/// is used as given or fails: it never falls back to PATH.
+fn resolve_with(
+    kind: ProviderKind,
+    override_path: Option<&PathBuf>,
+    home: Option<&Path>,
+    on_path: impl FnOnce() -> Option<PathBuf>,
+    look_again: impl FnOnce() -> Option<PathBuf>,
+) -> Result<PathBuf> {
     if let Some(p) = override_path {
         let expanded = expand_tilde(p, home);
         if expanded.is_file() {
@@ -19,9 +41,9 @@ fn resolve_with_home(kind: ProviderKind, override_path: Option<&PathBuf>, home: 
         }
         return Err(DriverError::BinaryNotFound(expanded.display().to_string()));
     }
-    which::which(kind.default_binary())
-        .ok()
+    on_path()
         .or_else(|| installed_location(kind))
+        .or_else(look_again)
         .ok_or_else(|| DriverError::BinaryNotFound(kind.default_binary().to_string()))
 }
 
@@ -341,6 +363,26 @@ mod tests {
         assert_eq!(shim_target(NPM_NODE, dir.path(), Some(Path::new("node"))), None, "missing target");
         assert_eq!(shim_target("@echo off\r\npython C:\\tools\\x.py %*\r\n", dir.path(), Some(Path::new("node"))), None);
         assert_eq!(shim_target("", dir.path(), None), None);
+    }
+
+    #[test]
+    fn a_miss_looks_again_but_an_override_never_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let codex = file(dir.path(), &["bin", "codex"]);
+        let looked = std::cell::Cell::new(0);
+        let look_again = || {
+            looked.set(looked.get() + 1);
+            Some(codex.clone())
+        };
+        assert_eq!(resolve_with(ProviderKind::Codex, None, None, || None, look_again).unwrap(), codex, "found on the second look");
+        let on_path = dir.path().join("on-path");
+        assert_eq!(resolve_with(ProviderKind::Codex, None, None, || Some(on_path.clone()), look_again).unwrap(), on_path);
+        assert_eq!(looked.get(), 1, "a hit on PATH needs no second look");
+
+        let missing = dir.path().join("missing").join("codex");
+        let error = resolve_with(ProviderKind::Codex, Some(&missing), None, || Some(codex.clone()), look_again).unwrap_err();
+        assert!(matches!(error, DriverError::BinaryNotFound(ref path) if path == &missing.display().to_string()));
+        assert_eq!(looked.get(), 1, "a missing override stays an error");
     }
 
     #[test]

@@ -82,7 +82,6 @@ mod thread_video;
 mod thumbnail;
 mod usage;
 mod visuals;
-mod windows_path;
 mod ws;
 mod ws_deflate;
 mod ws_lanes;
@@ -491,7 +490,7 @@ fn widen_path() {
     let current = std::env::var_os("PATH").unwrap_or_default();
     let entries: Vec<std::path::PathBuf> = std::env::split_paths(&current).collect();
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from);
-    let mut candidates: Vec<std::path::PathBuf> = windows_path::registry_path();
+    let mut candidates: Vec<std::path::PathBuf> = kybern_drivers::windows_path::registry_path();
     if let Some(home) = &home {
         candidates.extend([".local/bin", ".cargo/bin", ".bun/bin"].map(|relative| home.join(relative)));
         let nvm = std::env::var_os("NVM_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| home.join(".nvm"));
@@ -501,12 +500,12 @@ fn widen_path() {
         candidates.extend(nvm_default_bin(&nvm));
     }
     if cfg!(windows) {
-        candidates.extend(windows_path::tool_dirs(|name| std::env::var_os(name)));
+        candidates.extend(kybern_drivers::windows_path::tool_dirs(|name| std::env::var_os(name)));
         candidates.extend(gh_locate::install_dirs(|name| std::env::var_os(name)));
     } else {
         candidates.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(std::path::PathBuf::from));
     }
-    if let Some(entries) = windows_path::widened(&entries, &candidates, std::path::Path::is_dir)
+    if let Some(entries) = kybern_drivers::windows_path::widened(&entries, &candidates, std::path::Path::is_dir)
         && let Ok(joined) = std::env::join_paths(entries)
     {
         // SAFETY: called once at startup before any thread is spawned.

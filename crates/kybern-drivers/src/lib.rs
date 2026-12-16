@@ -71,6 +71,7 @@ pub mod process_tree;
 pub mod registry;
 pub mod sessions;
 pub mod update;
+pub mod windows_path;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
