@@ -188,9 +188,11 @@ export function fakeWorld(clock) {
     },
     transport: {
       nonce: () => `nonce-${world.nonceCount++}`,
-      async probe(url) {
+      async probe(url, options = {}) {
         world.probes.push(url);
         const parsed = new URL(url);
+        // A relay member answers 401 to a caller without its own token, the identity check included.
+        if (parsed.pathname.includes("/relay/") && !options.headers?.["X-Kybern-Relay-Auth"]) throw new Error("The machine answered 401");
         // A relay's identity document is served under /relay/<id>/http/.
         const path = parsed.pathname.replace(/\/http\/\.well-known\/kybern\/machine$/, "").replace(/\/\.well-known\/kybern\/machine$/, "");
         const host = world.hosts.get(`${parsed.protocol}//${parsed.host}${path}`);

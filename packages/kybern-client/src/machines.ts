@@ -120,8 +120,11 @@ const systemClock: Clock = {
 
 /** The effects a machine set needs. Every one has a default except the proof check. */
 export interface MachineTransport {
-  /** `GET` the identity document at `url`, with no credential. Throws when nothing answers in time. */
-  probe(url: string, options: { timeoutMs: number }): Promise<unknown>;
+  /**
+   * `GET` the identity document at `url`. Throws when nothing answers in time. `headers` carries only a relay
+   * route's `X-Kybern-Relay-Auth`: the member the route goes through checks it before anything is relayed.
+   */
+  probe(url: string, options: { timeoutMs: number; headers?: Record<string, string> }): Promise<unknown>;
   /**
    * A client that, once `connect()`ed, talks to `route` with `token`. Called only after the route verified.
    * For a relay route `relayToken` is this device's token for the member the route goes through.
@@ -132,11 +135,11 @@ export interface MachineTransport {
 }
 
 /** `fetch` for the identity document: no redirects, a hard timeout. */
-export async function fetchProbe(url: string, options: { timeoutMs: number }): Promise<unknown> {
+export async function fetchProbe(url: string, options: { timeoutMs: number; headers?: Record<string, string> }): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs);
   try {
-    const response = await fetch(url, { redirect: "error", signal: controller.signal, headers: { accept: "application/json" } });
+    const response = await fetch(url, { redirect: "error", signal: controller.signal, headers: { accept: "application/json", ...options.headers } });
     if (!response.ok) throw new Error(`The machine answered ${response.status}`);
     return await response.json();
   } finally {
@@ -1568,11 +1571,19 @@ export class MachineSet {
     const { record } = slot;
     if (!record.member) return { ok: true };
     if (this.options.pinPolicy === "require" && !record.signingKey) return { ok: false, code: "unpinned" };
+    // A relay member refuses any caller without its own token, the identity check too. That member's route was
+    // verified when it connected, so its token goes only to the machine it was minted by.
+    let headers: Record<string, string> | undefined;
+    if (route.kind === "relay") {
+      const relayToken = route.via ? await this.options.credentials.get(route.via) : undefined;
+      if (!relayToken) return { ok: false, code: "unreachable" };
+      headers = relayHeadersFor(relayToken);
+    }
     const nonce = this.transport.nonce();
     const started = this.clock.now();
     let answer: unknown;
     try {
-      answer = await this.transport.probe(wellKnownUrl(route, nonce), { timeoutMs: probeTimeoutMs(route) });
+      answer = await this.transport.probe(wellKnownUrl(route, nonce), { timeoutMs: probeTimeoutMs(route), ...(headers ? { headers } : {}) });
     } catch {
       return { ok: false, code: "unreachable" };
     }
