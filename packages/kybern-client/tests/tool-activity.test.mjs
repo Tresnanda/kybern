@@ -349,6 +349,8 @@ test("image reads say so, live and settled, for Claude and Codex alike", () => {
   assert.equal(toolVisualKind(claude), "image")
   assert.deepEqual(toolTarget(claude), { kind: "files", paths: ["/workspace/shots/Settings.PNG"] })
   assert.equal(toolLine(call("Read", { file_path: "/workspace/src/png.ts" })).verb, "Read", "a source file stays a file")
+  assert.equal(toolLine(call("Read", { file_path: "/workspace/icons/logo.svg" })).verb, "Read", "Read opens an svg as text")
+  assert.equal(toolLine(call("Read", { file_path: "/workspace/shots/Screenshot #1.png" })).verb, "Read image", "a local path keeps its # and ?")
 
   for (const name of ["imageView", "image_view", "view_image"]) {
     assert.deepEqual(toolLine(call(name, { type: "imageView", path: "/workspace/out/chart.webp" }), false), { verb: "Reading image", detail: "…/out/chart.webp", mono: true, kind: "read" }, name)

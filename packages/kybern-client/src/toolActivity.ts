@@ -96,10 +96,8 @@ const IMAGE_TOOLS = new Set([
   ...IMAGE_VIEW_TOOLS,
   ...IMAGE_GENERATION_TOOLS,
 ])
-/** Extensions a file read opens as an image, judged by the path alone. */
-const IMAGE_EXTENSIONS = new Set([
-  "png", "jpg", "jpeg", "jpe", "jfif", "gif", "webp", "avif", "bmp", "svg", "ico", "tif", "tiff", "heic", "heif", "jxl",
-])
+/** Extensions Claude's Read and Codex's viewer open as images; anything else (an `.svg` especially) reads as text. */
+const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp"])
 const READ_COMMANDS = new Set([
   "cat",
   "nl",
@@ -307,7 +305,7 @@ export function isImageGenerationTool(call: ToolCall): boolean {
 }
 
 function isImagePath(path: string | undefined): boolean {
-  const name = path?.replace(/[?#].*$/, "").split(/[\\/]/).at(-1) ?? ""
+  const name = path?.split(/[\\/]/).at(-1) ?? ""
   const dot = name.lastIndexOf(".")
   return dot > 0 && IMAGE_EXTENSIONS.has(name.slice(dot + 1).toLowerCase())
 }
