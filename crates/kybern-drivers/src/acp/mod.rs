@@ -39,6 +39,7 @@ use agent_client_protocol::schema::v1::{
     LoadSessionRequest, McpServer, Meta, NewSessionRequest, PermissionOption, PromptRequest, RequestPermissionRequest,
     RequestPermissionResponse, SessionConfigOption, SessionConfigValueId, SessionId, SessionModeState, SessionNotification, SessionUpdate,
     SetSessionConfigOptionRequest, SetSessionModeRequest, ToolCall as AcpToolCall, ToolCallStatus, ToolCallUpdateFields, ToolKind,
+    UsageUpdate,
 };
 use agent_client_protocol::{
     Agent, ByteStreams, Client, ConnectionTo, Handled, Responder, UntypedMessage, on_receive_notification, on_receive_request,
@@ -661,6 +662,26 @@ struct SessionCost {
     since: Option<f64>,
     /// A session this connection created: it began at zero.
     fresh: bool,
+    /// The context window the last `usage_update` with a `size` gave.
+    window: Option<u64>,
+}
+
+/// The session's running cost from a `usage_update`, in USD only: a turn's spend is what it adds. Another
+/// currency, or an amount that is negative or not finite, says nothing.
+fn usage_update_cost(update: &UsageUpdate) -> Option<f64> {
+    let cost = update.cost.as_ref().filter(|cost| cost.currency.trim().eq_ignore_ascii_case("usd"))?;
+    Some(cost.amount).filter(|amount| amount.is_finite() && *amount >= 0.0)
+}
+
+/// The context fill a `usage_update` reports: `used` always, as T3 Code passes it (#27927). A `size` of 0
+/// means the agent did not say, so the window stays the last one it gave; it is never replaced by 0. The
+/// cost the update may carry is the turn's spend and never touches the fill.
+fn usage_update_context(update: &UsageUpdate, window: &mut Option<u64>) -> ContextUsage {
+    if update.size > 0 {
+        *window = Some(update.size);
+    }
+    // No window was ever given: 0 is "unknown" to every reader of the meter.
+    ContextUsage { used_tokens: update.used, window_tokens: window.unwrap_or(0), unknown: false, auto_compact_tokens: None }
 }
 
 impl SessionCost {
@@ -1086,22 +1107,12 @@ impl<F: AcpFlavor> Connection<F> {
                     }
                     SessionUpdate::AvailableCommandsUpdate(update) => Some(command_update(update)),
                     SessionUpdate::UsageUpdate(u) => {
-                        // The session's running cost, in USD only: a turn's spend is what it adds.
-                        let usd = u.cost.as_ref().filter(|cost| cost.currency.trim().eq_ignore_ascii_case("usd")).map(|cost| cost.amount);
-                        if let Some(amount) = usd.filter(|amount| amount.is_finite() && *amount >= 0.0) {
-                            shared.lock_cost().last = Some(amount);
+                        let mut cost = shared.lock_cost();
+                        if let Some(amount) = usage_update_cost(&u) {
+                            cost.last = Some(amount);
                         }
-                        // The context fill is only what the agent says it is. An update without a window, or
-                        // one that only carries a cost, never replaces it (T3 Code #27927).
-                        let context = (u.size > 0).then_some(ContextUsage {
-                            used_tokens: u.used,
-                            window_tokens: u.size,
-                            unknown: false,
-                            auto_compact_tokens: None,
-                        });
-                        context.map(|context| {
-                            DriverEvent::UsageUpdated(ProviderUsage { context: Some(context), limits: None, prompt_cache: None })
-                        })
+                        let context = usage_update_context(&u, &mut cost.window);
+                        Some(DriverEvent::UsageUpdated(ProviderUsage { context: Some(context), limits: None, prompt_cache: None }))
                     }
                     other => flavor.other_update(other),
                 };
@@ -1664,6 +1675,29 @@ mod message_ids_tests {
 #[cfg(test)]
 mod session_cost_tests {
     use super::*;
+    use agent_client_protocol::schema::v1::Cost;
+
+    #[test]
+    fn a_usage_update_without_a_size_keeps_the_window_and_still_reports_what_is_used() {
+        let mut window = None;
+        let first = usage_update_context(&UsageUpdate::new(40_000, 200_000), &mut window);
+        assert_eq!((first.used_tokens, first.window_tokens), (40_000, 200_000));
+        let sizeless = usage_update_context(&UsageUpdate::new(52_000, 0), &mut window);
+        assert_eq!((sizeless.used_tokens, sizeless.window_tokens), (52_000, 200_000), "the window is never replaced by 0");
+        // An agent that never gave a window: the fill is still passed, the window unknown.
+        let unknown = usage_update_context(&UsageUpdate::new(7, 0), &mut None);
+        assert_eq!((unknown.used_tokens, unknown.window_tokens), (7, 0));
+    }
+
+    #[test]
+    fn only_a_usd_amount_that_is_not_negative_counts_as_the_sessions_cost() {
+        let priced = |amount: f64, currency: &str| UsageUpdate::new(1, 10).cost(Cost::new(amount, currency));
+        assert_eq!(usage_update_cost(&priced(0.75, " USD ")), Some(0.75));
+        assert_eq!(usage_update_cost(&priced(0.75, "EUR")), None);
+        assert_eq!(usage_update_cost(&priced(-1.0, "usd")), None);
+        assert_eq!(usage_update_cost(&priced(f64::NAN, "usd")), None);
+        assert_eq!(usage_update_cost(&UsageUpdate::new(1, 10)), None);
+    }
 
     fn completed() -> DriverEvent {
         DriverEvent::TurnCompleted {

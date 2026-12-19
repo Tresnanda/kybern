@@ -89,6 +89,19 @@ fn a_recorded_turn_counts_the_cache_reads_agy_leaves_out_of_its_input() {
     assert_eq!(*usage, Usage { input_tokens: 2_911, output_tokens: 340, cache_read_tokens: 19_520, cache_write_tokens: 0 });
 }
 
+#[test]
+fn a_turn_that_crashed_after_a_step_keeps_that_steps_usage_as_partial() {
+    let mut mapper = TurnMapper::new(None);
+    let steps: String = CACHED_TURN.lines().filter(|line| !line.contains(r#""event":"result""#)).map(|line| format!("{line}\n")).collect();
+    let mut events = feed(&mut mapper, &steps);
+    events.extend(mapper.finish(Some(1), Some("agy: connection reset"), false));
+    let Some(DriverEvent::TurnFailed { turn_usage: Some(turn_usage), .. }) = events.last() else { panic!("{events:?}") };
+    assert_eq!(
+        (turn_usage.status, turn_usage.input_tokens, turn_usage.output_tokens, turn_usage.model_calls),
+        (TurnUsageStatus::Partial, Some(22_431), Some(340), Some(1))
+    );
+}
+
 /// A resumed turn: step indices continue (7, 8, ...) and `result.usage` is
 /// cumulative over the conversation, so only the steps of this turn are summed.
 const TOOL_TURN: &str = r#"

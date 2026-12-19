@@ -108,6 +108,11 @@ impl TurnTally {
         self.calls == 0
     }
 
+    /// The requests counted.
+    pub fn calls(&self) -> u64 {
+        self.calls
+    }
+
     /// The harness's own cost summed over the requests that had one; `None` when none did.
     pub fn cost_usd(&self) -> Option<f64> {
         self.cost_usd

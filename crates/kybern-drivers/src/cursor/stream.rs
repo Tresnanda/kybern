@@ -1244,4 +1244,23 @@ mod tests {
         // The SDK reports no cost, so the run is priced from its tokens.
         assert_eq!((*cost_usd, turn_usage.reported_cost), (None, None));
     }
+
+    #[test]
+    fn a_failed_run_keeps_what_its_model_calls_used_as_partial() {
+        let mut stream = started();
+        update(
+            &mut stream,
+            json!({"type": "model-call-completed", "usage": {"inputTokens": 400, "outputTokens": 30, "cacheReadTokens": 300}}),
+        );
+        let events = stream.handle(&json!({"type": "run_completed", "result": {"status": "error"}}));
+        let Some(DriverEvent::TurnFailed { turn_usage: Some(turn_usage), .. }) =
+            events.iter().find(|event| matches!(event, DriverEvent::TurnFailed { .. }))
+        else {
+            panic!("{events:?}")
+        };
+        assert_eq!(
+            (turn_usage.status, turn_usage.input_tokens, turn_usage.cached_input_tokens, turn_usage.output_tokens, turn_usage.model_calls),
+            (TurnUsageStatus::Partial, Some(400), Some(300), Some(30), Some(1))
+        );
+    }
 }
