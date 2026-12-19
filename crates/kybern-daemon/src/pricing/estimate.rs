@@ -3,7 +3,14 @@
 use super::table::{ModelRate, RateTable, TokenRates};
 use serde::Serialize;
 
-/// Tokens of one request or turn. Totals include their parts, as Claude Code and Codex count them.
+/// Tokens of one request or turn, in T3 Code's `TurnTokenUsage` convention: each total includes its parts, as
+/// Claude Code's turn totals and Codex count them.
+///
+/// **`input` is the whole prompt, cache included.** Anthropic's raw API `usage.input_tokens` counts only the
+/// uncached part (cache reads and writes are reported beside it in `cache_read_input_tokens` and
+/// `cache_creation_input_tokens`), so it must not be passed as `input`: add the three. OpenAI's and Codex's
+/// `input_tokens` already include `cached_tokens` and pass as is. A record whose parts exceed their total is
+/// clamped and logged when priced, never charged as negative input.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tokens {
     /// Every prompt token: uncached input plus `cached_input` plus `cache_creation`.
@@ -28,6 +35,26 @@ impl Tokens {
 
     fn prompt(&self) -> u64 {
         self.uncached_input() + self.cached_input + self.cache_creation
+    }
+
+    /// These tokens with every part inside its total. A part larger than its total is a caller bug (most often
+    /// Anthropic's cache-exclusive `input_tokens` passed as `input`): the total is raised to the parts and the
+    /// first such record is logged.
+    fn clamped(self) -> Self {
+        let prompt_parts = self.cached_input.saturating_add(self.cache_creation);
+        if prompt_parts <= self.input && self.cache_creation_1h <= self.cache_creation && self.reasoning <= self.output {
+            return self;
+        }
+        static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            tracing::warn!(tokens = ?self, "token parts exceed their totals; is `input` missing the cache tokens?");
+        }
+        Self {
+            input: self.input.max(prompt_parts),
+            cache_creation_1h: self.cache_creation_1h.min(self.cache_creation),
+            reasoning: self.reasoning.min(self.output),
+            ..self
+        }
     }
 }
 
@@ -172,7 +199,7 @@ impl RateTable {
     /// Prices `usage`. A valid reported cost (finite, not negative) wins and the list-price split is scaled to
     /// it; otherwise the model's list price; otherwise unpriced.
     pub fn estimate(&self, usage: &Usage) -> Estimate {
-        let tokens = &usage.tokens;
+        let tokens = &usage.tokens.clamped();
         let reported = usage.reported_cost_usd.filter(|cost| cost.is_finite() && *cost >= 0.0);
         let Some(rate) = self.lookup(usage.model) else {
             return match reported {

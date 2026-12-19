@@ -12,12 +12,20 @@
 //!   does not list), with a minute between failed attempts. The request carries no user data.
 //!
 //! The shipped copy is `litellm-prices.json.gz`: LiteLLM's document cut down by [`trim_document`] to what the
-//! parser reads, which parses to the same table. Regenerate it with
+//! parser reads, which parses to the same table. `shipped.rs` records when it was fetched: a cached copy older than
+//! that is passed over for it. Regenerate both with
 //! `cargo test -p kybern-daemon pricing::tests::regenerate_shipped_table -- --ignored`
 //! (it downloads the document, or reads the file `KYBERN_LITELLM_JSON` names).
 //!
 //! A scratch daemon started with `KYBERN_PRICE_FEED_FAKE=<litellm-shaped.json>` refreshes from that file instead.
+//!
+//! **Warming.** Reading the table costs a gunzip and a parse of about 1 MB of JSON. The book never does that on the
+//! caller's thread: the first `table`, `estimate`, `status` or `refresh` awaits it on the blocking pool. The wiring
+//! PR should call [`PriceBook::warm`] when the daemon has started serving (or when a Usage page is first opened), so
+//! the first `usage.summary` finds the table ready instead of waiting for it. Warming reads files only; it never
+//! builds the HTTP client or fetches.
 mod estimate;
+mod shipped;
 mod table;
 
 pub use estimate::{CategoryCost, CostSource, Estimate, Speed, Tokens, Usage};
@@ -29,7 +37,7 @@ use serde_json::Value;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, RwLock},
+    sync::{Arc, Mutex, OnceLock, RwLock},
     time::Duration,
 };
 
@@ -45,6 +53,7 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_BODY: usize = 64 << 20;
 const CACHE_FILE: &str = "litellm-prices.json";
 static SHIPPED: &[u8] = include_bytes!("litellm-prices.json.gz");
+use shipped::SHIPPED_FETCHED_AT_MS;
 
 /// Where LiteLLM's price document comes from.
 pub trait PriceFeed: Send + Sync {
@@ -66,6 +75,22 @@ impl HttpPriceFeed {
             .build()?;
         Ok(Self { client })
     }
+
+    async fn fetch_from(&self, url: &str, accept: &str) -> anyhow::Result<Value> {
+        let mut response = self.client.get(url).header(reqwest::header::ACCEPT, accept).send().await?.error_for_status()?;
+        anyhow::ensure!(
+            response.content_length().is_none_or(|length| length <= MAX_BODY as u64),
+            "the answer is larger than a price document"
+        );
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            anyhow::ensure!(body.len() + chunk.len() <= MAX_BODY, "the answer is larger than a price document");
+            body.extend_from_slice(&chunk);
+        }
+        let document: Value = tokio::task::spawn_blocking(move || serde_json::from_slice(&body)).await??;
+        anyhow::ensure!(document.as_object().is_some_and(|models| !models.is_empty()), "the answer lists no models");
+        Ok(document)
+    }
 }
 
 impl PriceFeed for HttpPriceFeed {
@@ -73,15 +98,7 @@ impl PriceFeed for HttpPriceFeed {
         Box::pin(async move {
             let mut last = None;
             for (url, accept) in [(LITELLM_RATES_URL, "application/json"), (LITELLM_RATES_API_URL, "application/vnd.github.raw+json")] {
-                let attempt = async {
-                    let response = self.client.get(url).header(reqwest::header::ACCEPT, accept).send().await?.error_for_status()?;
-                    let bytes = response.bytes().await?;
-                    anyhow::ensure!(bytes.len() <= MAX_BODY, "the answer is larger than a price document");
-                    let document: Value = serde_json::from_slice(&bytes)?;
-                    anyhow::ensure!(document.as_object().is_some_and(|models| !models.is_empty()), "the answer lists no models");
-                    Ok::<_, anyhow::Error>(document)
-                };
-                match attempt.await {
+                match self.fetch_from(url, accept).await {
                     Ok(document) => return Ok(document),
                     Err(error) => last = Some(error.context(url)),
                 }
@@ -91,17 +108,37 @@ impl PriceFeed for HttpPriceFeed {
     }
 }
 
-/// A feed that answers with a fixed document, or fails without one: tests, and a scratch daemon started with
-/// `KYBERN_PRICE_FEED_FAKE=<fixture.json>`.
+/// A feed that answers with a set document, or fails without one: tests, and a scratch daemon started with
+/// `KYBERN_PRICE_FEED_FAKE=<fixture.json>`. A gated feed waits for a permit before it answers.
 #[derive(Default)]
 pub struct FakePriceFeed {
-    document: Option<Value>,
+    document: Mutex<Option<Value>>,
+    gate: Option<tokio::sync::Semaphore>,
     pub asked: std::sync::atomic::AtomicUsize,
 }
 
 impl FakePriceFeed {
     pub fn new(document: Option<Value>) -> Self {
-        Self { document, asked: Default::default() }
+        Self { document: Mutex::new(document), ..Self::default() }
+    }
+
+    /// Answers only after [`FakePriceFeed::open`].
+    pub fn gated(document: Option<Value>) -> Self {
+        Self { gate: Some(tokio::sync::Semaphore::new(0)), ..Self::new(document) }
+    }
+
+    pub fn open(&self) {
+        if let Some(gate) = &self.gate {
+            gate.add_permits(1);
+        }
+    }
+
+    pub fn set_document(&self, document: Option<Value>) {
+        *self.document.lock().unwrap() = document;
+    }
+
+    pub fn asked(&self) -> usize {
+        self.asked.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn from_fixture(path: &Path) -> anyhow::Result<Self> {
@@ -112,10 +149,16 @@ impl FakePriceFeed {
 impl PriceFeed for FakePriceFeed {
     fn fetch(&self) -> BoxFuture<'_, anyhow::Result<Value>> {
         self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Box::pin(async move { self.document.clone().ok_or_else(|| anyhow::anyhow!("the fake price feed has no document")) })
+        Box::pin(async move {
+            if let Some(gate) = &self.gate {
+                gate.acquire().await?.forget();
+            }
+            self.document.lock().unwrap().clone().ok_or_else(|| anyhow::anyhow!("the fake price feed has no document"))
+        })
     }
 }
 
+/// Built on the first fetch, never before: a daemon that prices nothing builds no HTTP client.
 fn default_feed() -> Arc<dyn PriceFeed> {
     if cfg!(test) {
         return Arc::new(FakePriceFeed::default());
@@ -175,6 +218,7 @@ struct Loaded {
 #[derive(Default)]
 struct RefreshState {
     failed_at_ms: Option<i64>,
+    /// A fetch is running; claimed only by [`PriceBook::claim_refresh`].
     refreshing: bool,
     /// Unlisted models a forced refresh was started for, and those a fresh table was already checked for.
     pending_unlisted: HashSet<String>,
@@ -192,7 +236,8 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-/// The daemon-owned price table. Cheap to clone; inert until first used.
+/// The daemon-owned price table. Cheap to clone; inert until first used: it reads no file, builds no HTTP client
+/// and fetches nothing before then.
 #[derive(Clone)]
 pub struct PriceBook {
     inner: Arc<BookInner>,
@@ -200,9 +245,20 @@ pub struct PriceBook {
 
 struct BookInner {
     cache_file: PathBuf,
+    /// Filled once by [`PriceBook::ensure_loaded_at`], then replaced by each successful refresh.
     loaded: RwLock<Option<Loaded>>,
+    first_load: tokio::sync::OnceCell<()>,
     state: Mutex<RefreshState>,
-    feed: RwLock<Arc<dyn PriceFeed>>,
+    feed: OnceLock<Arc<dyn PriceFeed>>,
+}
+
+/// Holds [`RefreshState::refreshing`]; clears it when dropped, also when a fetch panics or its task is cancelled.
+struct RefreshClaim<'a>(&'a BookInner);
+
+impl Drop for RefreshClaim<'_> {
+    fn drop(&mut self) {
+        self.0.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).refreshing = false;
+    }
 }
 
 impl PriceBook {
@@ -212,119 +268,153 @@ impl PriceBook {
             inner: Arc::new(BookInner {
                 cache_file: cache_dir.join(CACHE_FILE),
                 loaded: RwLock::new(None),
+                first_load: tokio::sync::OnceCell::new(),
                 state: Mutex::new(RefreshState::default()),
-                feed: RwLock::new(default_feed()),
+                feed: OnceLock::new(),
             }),
         }
     }
 
-    pub fn set_feed(&self, feed: Arc<dyn PriceFeed>) {
-        *self.inner.feed.write().unwrap() = feed;
+    /// A book that fetches from `feed` instead of the default feed.
+    pub fn with_feed(cache_dir: &Path, feed: Arc<dyn PriceFeed>) -> Self {
+        let book = Self::new(cache_dir);
+        let _ = book.inner.feed.set(feed);
+        book
+    }
+
+    fn feed(&self) -> Arc<dyn PriceFeed> {
+        self.inner.feed.get_or_init(default_feed).clone()
+    }
+
+    /// Loads the table on the blocking pool in the background, so the first request that prices finds it ready.
+    /// Reads files only. Does nothing outside a Tokio runtime.
+    pub fn warm(&self) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        let book = self.clone();
+        runtime.spawn(async move { book.ensure_loaded_at(now_ms()).await });
     }
 
     /// Prices `usage` with the current table, and starts a background refresh when the table is a day old or
     /// does not list a priceable model.
-    pub fn estimate(&self, usage: &Usage) -> Estimate {
-        let table = self.table();
-        if table.is_unlisted(usage.model) {
-            self.refresh_for_unlisted(usage.model);
+    pub async fn estimate(&self, usage: &Usage<'_>) -> Estimate {
+        let table = self.table().await;
+        if table.is_unlisted(usage.model) && self.note_unlisted(usage.model, now_ms()) {
+            let book = self.clone();
+            tokio::spawn(async move { book.refresh_at(now_ms(), true).await });
         }
         table.estimate(usage)
     }
 
     /// The current table, refreshed in the background when it is a day old. Hold it to price many records alike.
-    pub fn table(&self) -> Arc<RateTable> {
-        let table = self.snapshot();
-        self.spawn_refresh(false);
+    pub async fn table(&self) -> Arc<RateTable> {
+        let now = now_ms();
+        self.ensure_loaded_at(now).await;
+        let (table, fetched_at_ms) = self.read_loaded(|loaded| (loaded.table.clone(), loaded.fetched_at_ms));
+        let due = {
+            let state = self.inner.state.lock().unwrap();
+            !state.refreshing && refresh_due(fetched_at_ms, state.failed_at_ms, now, false)
+        };
+        if due {
+            let book = self.clone();
+            tokio::spawn(async move { book.refresh_at(now_ms(), false).await });
+        }
         table
     }
 
-    pub fn status(&self) -> PricingStatus {
-        self.snapshot();
-        let loaded = self.inner.loaded.read().unwrap();
-        let loaded = loaded.as_ref().expect("loaded by snapshot");
-        PricingStatus { source: loaded.source, fetched_at_ms: loaded.fetched_at_ms, known_models: loaded.table.len() }
+    pub async fn status(&self) -> PricingStatus {
+        self.ensure_loaded_at(now_ms()).await;
+        self.read_loaded(|loaded| PricingStatus {
+            source: loaded.source,
+            fetched_at_ms: loaded.fetched_at_ms,
+            known_models: loaded.table.len(),
+        })
     }
 
     /// Fetches the document now when it is due: a day old, or with `force` a minute old. Returns whether the
-    /// table was replaced. A failure keeps the current table.
+    /// table was replaced. A failure keeps the current table. Only one fetch runs at a time; a call made while
+    /// one runs returns `false` without fetching.
     pub async fn refresh(&self, force: bool) -> bool {
         self.refresh_at(now_ms(), force).await
     }
 
-    /// The table without refreshing: loaded on first use from the cache folder, else the shipped copy.
-    fn snapshot(&self) -> Arc<RateTable> {
-        if let Some(loaded) = self.inner.loaded.read().unwrap().as_ref() {
-            return loaded.table.clone();
-        }
-        let mut slot = self.inner.loaded.write().unwrap();
-        slot.get_or_insert_with(|| load_saved(&self.inner.cache_file).unwrap_or_else(load_shipped)).table.clone()
+    /// Reads the table from disk once, on the blocking pool: the cache folder's copy or the shipped one. A
+    /// refresh that finished first is kept.
+    async fn ensure_loaded_at(&self, now_ms: i64) {
+        self.inner
+            .first_load
+            .get_or_init(|| async {
+                let cache_file = self.inner.cache_file.clone();
+                let loaded = tokio::task::spawn_blocking(move || load_table(&cache_file, now_ms)).await.unwrap_or_else(|error| {
+                    tracing::error!(%error, "loading the price table failed");
+                    Loaded { table: Arc::default(), source: TableSource::Shipped, fetched_at_ms: 0 }
+                });
+                self.inner.loaded.write().unwrap().get_or_insert(loaded);
+            })
+            .await;
     }
 
-    fn fetched_at_ms(&self) -> i64 {
-        self.snapshot();
-        self.inner.loaded.read().unwrap().as_ref().map_or(0, |loaded| loaded.fetched_at_ms)
+    /// Reads the loaded table. Call [`PriceBook::ensure_loaded_at`] first.
+    fn read_loaded<T>(&self, read: impl FnOnce(&Loaded) -> T) -> T {
+        read(self.inner.loaded.read().unwrap().as_ref().expect("the price table is loaded first"))
     }
 
-    fn spawn_refresh(&self, force: bool) {
-        let fetched_at_ms = self.fetched_at_ms();
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
-        {
-            let mut state = self.inner.state.lock().unwrap();
-            if state.refreshing || !refresh_due(fetched_at_ms, state.failed_at_ms, now_ms(), force) {
-                return;
-            }
-            state.refreshing = true;
+    /// A model released after the table was fetched would stay unpriced for a day: refetch once per such model.
+    /// Returns whether to start a forced refresh for it now.
+    fn note_unlisted(&self, model: &str, now_ms: i64) -> bool {
+        let fetched_at_ms = self.read_loaded(|loaded| loaded.fetched_at_ms);
+        let mut state = self.inner.state.lock().unwrap();
+        if state.checked_unlisted.contains(model) {
+            return false;
         }
-        let book = self.clone();
-        runtime.spawn(async move {
-            book.refresh(force).await;
-            book.inner.state.lock().unwrap().refreshing = false;
-        });
+        // A table fetched within the last minute is as new as a refetch would be.
+        if now_ms - fetched_at_ms < RATES_REFRESH_FLOOR_MS {
+            state.checked_unlisted.insert(model.to_string());
+            return false;
+        }
+        // A running refresh checks it when it succeeds; after a failure, a later call retries.
+        state.pending_unlisted.insert(model.to_string());
+        !state.refreshing && refresh_due(fetched_at_ms, state.failed_at_ms, now_ms, true)
     }
 
-    /// A model released after the table was fetched would stay unpriced for a day; refetch once per such model.
-    fn refresh_for_unlisted(&self, model: &str) {
-        let fetched_at_ms = self.fetched_at_ms();
-        {
-            let mut state = self.inner.state.lock().unwrap();
-            if state.checked_unlisted.contains(model) {
-                return;
-            }
-            // A table fetched within the last minute is as new as a refetch would be.
-            if now_ms() - fetched_at_ms < RATES_REFRESH_FLOOR_MS {
-                state.checked_unlisted.insert(model.to_string());
-                return;
-            }
-            state.pending_unlisted.insert(model.to_string());
+    /// Claims the one running refresh, when one is due and none runs.
+    fn claim_refresh(&self, now_ms: i64, force: bool) -> Option<RefreshClaim<'_>> {
+        let fetched_at_ms = self.read_loaded(|loaded| loaded.fetched_at_ms);
+        let mut state = self.inner.state.lock().unwrap();
+        if state.refreshing || !refresh_due(fetched_at_ms, state.failed_at_ms, now_ms, force) {
+            return None;
         }
-        self.spawn_refresh(true);
+        state.refreshing = true;
+        Some(RefreshClaim(&self.inner))
     }
 
     async fn refresh_at(&self, now_ms: i64, force: bool) -> bool {
-        let fetched_at_ms = self.fetched_at_ms();
-        if !refresh_due(fetched_at_ms, self.inner.state.lock().unwrap().failed_at_ms, now_ms, force) {
-            return false;
-        }
-        let feed = self.inner.feed.read().unwrap().clone();
-        let fetched = feed.fetch().await.and_then(|document| {
-            let document = trim_document(&document);
-            let table = RateTable::parse(&document);
-            anyhow::ensure!(!table.is_empty(), "the price document lists no priced model");
-            Ok((document, table))
-        });
-        let mut state = self.inner.state.lock().unwrap();
-        match fetched {
-            Ok((document, table)) => {
+        self.ensure_loaded_at(now_ms).await;
+        let Some(_claim) = self.claim_refresh(now_ms, force) else { return false };
+        let cache_file = self.inner.cache_file.clone();
+        let fetched = match self.feed().fetch().await {
+            Ok(document) => tokio::task::spawn_blocking(move || {
+                let document = trim_document(&document);
+                let table = RateTable::parse(&document);
+                anyhow::ensure!(!table.is_empty(), "the price document lists no priced model");
                 let saved = SavedTable { fetched_at_ms: now_ms, document };
                 if let Err(error) = serde_json::to_vec(&saved).map_err(anyhow::Error::from).and_then(|bytes| {
-                    write_atomic(&self.inner.cache_file, &bytes)?;
+                    write_atomic(&cache_file, &bytes)?;
                     Ok(())
                 }) {
                     tracing::warn!(%error, "could not save the refreshed price table");
                 }
+                Ok(table)
+            })
+            .await
+            .map_err(anyhow::Error::from)
+            .and_then(|parsed| parsed),
+            Err(error) => Err(error),
+        };
+        match fetched {
+            Ok(table) => {
                 *self.inner.loaded.write().unwrap() =
                     Some(Loaded { table: Arc::new(table), source: TableSource::Fresh, fetched_at_ms: now_ms });
+                let mut state = self.inner.state.lock().unwrap();
                 state.failed_at_ms = None;
                 let pending = std::mem::take(&mut state.pending_unlisted);
                 state.checked_unlisted.extend(pending);
@@ -332,25 +422,38 @@ impl PriceBook {
             }
             Err(error) => {
                 tracing::debug!(%error, "could not refresh the price table; keeping the current one");
-                state.failed_at_ms = Some(now_ms);
+                self.inner.state.lock().unwrap().failed_at_ms = Some(now_ms);
                 false
             }
         }
     }
 }
 
-fn parse_saved(bytes: &[u8], source: TableSource) -> anyhow::Result<Loaded> {
-    let saved: SavedTable = serde_json::from_slice(bytes)?;
-    let table = RateTable::parse(&saved.document);
-    anyhow::ensure!(!table.is_empty(), "the saved price document lists no priced model");
-    Ok(Loaded { table: Arc::new(table), source, fetched_at_ms: saved.fetched_at_ms })
+fn read_saved(bytes: &[u8]) -> anyhow::Result<SavedTable> {
+    Ok(serde_json::from_slice(bytes)?)
 }
 
-fn load_saved(file: &Path) -> Option<Loaded> {
-    let bytes = std::fs::read(file).ok()?;
-    parse_saved(&bytes, TableSource::Cached)
-        .inspect_err(|error| tracing::warn!(%error, "the cached price table is unreadable; using the shipped one"))
-        .ok()
+fn loaded_from(saved: &SavedTable, source: TableSource, now_ms: i64) -> anyhow::Result<Loaded> {
+    let table = RateTable::parse(&saved.document);
+    anyhow::ensure!(!table.is_empty(), "the saved price document lists no priced model");
+    // A clock that ran ahead when the copy was saved must not hold off refreshes.
+    Ok(Loaded { table: Arc::new(table), source, fetched_at_ms: saved.fetched_at_ms.min(now_ms) })
+}
+
+/// The cache folder's copy when it was fetched no earlier than the shipped one, else the shipped copy. Also removes
+/// temporary files an interrupted save left behind.
+fn load_table(cache_file: &Path, now_ms: i64) -> Loaded {
+    remove_stale_temporaries(cache_file);
+    let cached = std::fs::read(cache_file).ok().and_then(|bytes| {
+        read_saved(&bytes).inspect_err(|error| tracing::warn!(%error, "the cached price table is unreadable; using the shipped one")).ok()
+    });
+    if let Some(saved) = cached.filter(|saved| saved.fetched_at_ms.min(now_ms) >= SHIPPED_FETCHED_AT_MS)
+        && let Ok(loaded) = loaded_from(&saved, TableSource::Cached, now_ms)
+            .inspect_err(|error| tracing::warn!(%error, "the cached price table is unusable; using the shipped one"))
+    {
+        return loaded;
+    }
+    load_shipped(now_ms)
 }
 
 fn shipped_bytes() -> anyhow::Result<Vec<u8>> {
@@ -359,11 +462,17 @@ fn shipped_bytes() -> anyhow::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn load_shipped() -> Loaded {
-    shipped_bytes().and_then(|bytes| parse_saved(&bytes, TableSource::Shipped)).unwrap_or_else(|error| {
-        tracing::error!(%error, "the shipped price table is unreadable");
-        Loaded { table: Arc::new(RateTable::default()), source: TableSource::Shipped, fetched_at_ms: 0 }
-    })
+fn load_shipped(now_ms: i64) -> Loaded {
+    shipped_bytes().and_then(|bytes| read_saved(&bytes)).and_then(|saved| loaded_from(&saved, TableSource::Shipped, now_ms)).unwrap_or_else(
+        |error| {
+            tracing::error!(%error, "the shipped price table is unreadable");
+            Loaded { table: Arc::default(), source: TableSource::Shipped, fetched_at_ms: 0 }
+        },
+    )
+}
+
+fn temporary_prefix(file: &Path) -> Option<String> {
+    Some(format!("{}.tmp-", file.file_name()?.to_str()?))
 }
 
 /// Write through a temporary file in the same directory, so a crash never leaves half a file.
@@ -371,11 +480,23 @@ fn write_atomic(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let temporary = file.with_extension(format!("json.tmp-{}", uuid::Uuid::now_v7().simple()));
+    let prefix = temporary_prefix(file).ok_or_else(|| std::io::Error::other("the cache file has no name"))?;
+    let temporary = file.with_file_name(format!("{prefix}{}", uuid::Uuid::now_v7().simple()));
     std::fs::write(&temporary, bytes)?;
     std::fs::rename(&temporary, file).inspect_err(|_| {
         let _ = std::fs::remove_file(&temporary);
     })
+}
+
+/// Saves run only after the first load, so any temporary file present at load is left from an interrupted one.
+fn remove_stale_temporaries(file: &Path) {
+    let (Some(dir), Some(prefix)) = (file.parent(), temporary_prefix(file)) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        if entry.file_name().to_str().is_some_and(|name| name.starts_with(&prefix)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 #[cfg(test)]
