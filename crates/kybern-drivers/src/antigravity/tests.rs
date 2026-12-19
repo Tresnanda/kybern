@@ -78,7 +78,10 @@ fn a_recorded_turn_counts_the_cache_reads_agy_leaves_out_of_its_input() {
         panic!("{events:?}")
     };
     assert_eq!(turn_usage.status, TurnUsageStatus::Complete);
-    assert_eq!((turn_usage.input_tokens, turn_usage.cached_input_tokens, turn_usage.cache_creation_tokens), (Some(22_431), Some(19_520), None));
+    assert_eq!(
+        (turn_usage.input_tokens, turn_usage.cached_input_tokens, turn_usage.cache_creation_tokens),
+        (Some(22_431), Some(19_520), None)
+    );
     assert_eq!((turn_usage.output_tokens, turn_usage.reasoning_tokens, turn_usage.model_calls), (Some(340), Some(338), Some(1)));
     assert_eq!(turn_usage.reported_cost, None);
     assert_eq!(*cost_usd, None);
