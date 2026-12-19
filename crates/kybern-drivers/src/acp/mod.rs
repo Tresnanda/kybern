@@ -1654,3 +1654,71 @@ mod message_ids_tests {
         assert_eq!(ids.chunk(Part::Text, None, " Done."), first, "T3 Code keeps the reasoning open; the run holds both");
     }
 }
+
+#[cfg(test)]
+mod session_cost_tests {
+    use super::*;
+
+    fn completed() -> DriverEvent {
+        DriverEvent::TurnCompleted {
+            stop_reason: StopReason::Completed,
+            usage: Usage::default(),
+            cost_usd: None,
+            duration_ms: 1,
+            anchors: Default::default(),
+            turn_usage: Some(TurnUsage::counted(TurnUsageStatus::Complete, 100, Some(40), Some(0), 10, None)),
+        }
+    }
+
+    #[test]
+    fn a_turns_cost_is_what_the_sessions_running_total_grew_by() {
+        // The protocol's `usage_update.cost` is the session's total so far, in USD.
+        let mut cost = SessionCost { fresh: true, ..SessionCost::default() };
+        cost.begin_turn();
+        cost.last = Some(0.25);
+        assert_eq!(cost.end_turn(), Some(0.25));
+        cost.begin_turn();
+        cost.last = Some(0.75);
+        assert_eq!(cost.end_turn(), Some(0.5));
+        // A turn that spent nothing the agent counted has no cost to report, not a 0.
+        cost.begin_turn();
+        assert_eq!(cost.end_turn(), None);
+    }
+
+    #[test]
+    fn a_loaded_session_has_no_cost_until_the_agent_has_told_where_it_stood() {
+        let mut cost = SessionCost::default();
+        cost.begin_turn();
+        cost.last = Some(12.0);
+        assert_eq!(cost.end_turn(), None, "the 12.0 includes every earlier turn");
+        cost.begin_turn();
+        cost.last = Some(12.5);
+        assert_eq!(cost.end_turn(), Some(0.5));
+        // An agent that replays its total while loading gives the first turn a start.
+        let mut replayed = SessionCost { last: Some(3.0), ..SessionCost::default() };
+        replayed.begin_turn();
+        replayed.last = Some(3.5);
+        assert_eq!(replayed.end_turn(), Some(0.5));
+    }
+
+    #[test]
+    fn the_session_cost_fills_in_a_cost_the_prompt_answer_did_not_carry() {
+        let DriverEvent::TurnCompleted { cost_usd, turn_usage: Some(turn_usage), .. } = with_session_cost(completed(), Some(0.5)) else {
+            panic!("a completed turn stays one")
+        };
+        assert_eq!(cost_usd, Some(0.5));
+        let reported = turn_usage.reported_cost.expect("the turn reports the cost");
+        assert_eq!((reported.usd, reported.source), (0.5, CostSource::Harness));
+        // The tokens are untouched.
+        assert_eq!((turn_usage.input_tokens, turn_usage.cached_input_tokens), (Some(100), Some(40)));
+
+        // The agent's own per-prompt figure is not added to.
+        let mut priced = completed();
+        if let DriverEvent::TurnCompleted { cost_usd, .. } = &mut priced {
+            *cost_usd = Some(0.125);
+        }
+        let DriverEvent::TurnCompleted { cost_usd, .. } = with_session_cost(priced, Some(0.5)) else { panic!() };
+        assert_eq!(cost_usd, Some(0.125));
+        assert!(matches!(with_session_cost(completed(), None), DriverEvent::TurnCompleted { cost_usd: None, .. }));
+    }
+}

@@ -102,10 +102,15 @@ fn tool_steps_become_cards_and_cumulative_result_usage_is_ignored() {
     // The planning step (index 8) carried no text and made no message.
     let completions = events.iter().filter(|event| matches!(event, DriverEvent::MessageCompleted { .. })).count();
     assert_eq!(completions, 1);
-    let Some(DriverEvent::TurnCompleted { usage, .. }) = events.last() else { panic!() };
+    let Some(DriverEvent::TurnCompleted { usage, turn_usage: Some(turn_usage), .. }) = events.last() else { panic!() };
     assert_eq!(usage.input_tokens, 300);
     assert_eq!(usage.output_tokens, 20 + 3, "output_tokens already includes thinking_tokens");
     assert_eq!(usage.cache_read_tokens, 60);
+    // Kybern's input is agy's plus the cache reads agy leaves out; writes are never reported, so stay unknown.
+    assert_eq!(turn_usage.status, TurnUsageStatus::Complete);
+    assert_eq!((turn_usage.input_tokens, turn_usage.cached_input_tokens, turn_usage.cache_creation_tokens), (Some(360), Some(60), None));
+    assert_eq!((turn_usage.output_tokens, turn_usage.reasoning_tokens, turn_usage.model_calls), (Some(23), Some(5), Some(2)));
+    assert_eq!(turn_usage.reported_cost, None);
 }
 
 #[test]
