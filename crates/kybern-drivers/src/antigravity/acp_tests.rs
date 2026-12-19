@@ -85,7 +85,13 @@ fn agys_tool_names_and_prompt_usage_survive_acps_types() {
     rewrite(&mut answer, &hidden, &refused);
     let usage = prompt_usage(answer.pointer("/result/_meta").and_then(|meta| meta.get(USAGE)));
     // Recorded from agy 1.5.14: input leaves out cache reads, output already counts thinking (as on `-p`).
-    assert_eq!(usage, Usage { input_tokens: 2397, output_tokens: 56, cache_read_tokens: 6735, cache_write_tokens: 0 });
+    // Kybern's input counts the cache reads agy left out of its own (2,397 + 6,735), thinking stays in the output,
+    // and the legacy shape is agy's own split.
+    assert_eq!(
+        (usage.status, usage.input_tokens, usage.cached_input_tokens, usage.output_tokens, usage.reasoning_tokens),
+        (TurnUsageStatus::Complete, Some(9132), Some(6735), Some(56), Some(52))
+    );
+    assert_eq!(usage.legacy(), Usage { input_tokens: 2397, output_tokens: 56, cache_read_tokens: 6735, cache_write_tokens: 0 });
     assert!(!refused.load(Ordering::SeqCst));
     let mut quota = json!({"id": 6, "result": {"stopReason": "refusal"}});
     rewrite(&mut quota, &hidden, &refused);
@@ -97,9 +103,14 @@ fn agys_tool_names_and_prompt_usage_survive_acps_types() {
 fn cache_writes_are_capped_at_the_input_they_are_part_of() {
     // T3 Code's Gemini mapping: input is agy's count plus cache reads, and writes fit in what reads leave of it.
     let usage = json!({ "inputTokens": 100, "cachedReadTokens": 50, "cachedWriteTokens": 300, "outputTokens": 5 });
-    assert_eq!(prompt_usage(Some(&usage)), Usage { input_tokens: 0, output_tokens: 5, cache_read_tokens: 50, cache_write_tokens: 100 });
+    let capped = prompt_usage(Some(&usage));
+    assert_eq!((capped.input_tokens, capped.cached_input_tokens, capped.cache_creation_tokens), (Some(150), Some(50), Some(100)));
+    assert_eq!(capped.legacy(), Usage { input_tokens: 0, output_tokens: 5, cache_read_tokens: 50, cache_write_tokens: 100 });
     let usage = json!({ "inputTokens": 100, "cachedReadTokens": 50, "cachedWriteTokens": 40, "outputTokens": 5 });
-    assert_eq!(prompt_usage(Some(&usage)), Usage { input_tokens: 60, output_tokens: 5, cache_read_tokens: 50, cache_write_tokens: 40 });
+    assert_eq!(
+        prompt_usage(Some(&usage)).legacy(),
+        Usage { input_tokens: 60, output_tokens: 5, cache_read_tokens: 50, cache_write_tokens: 40 }
+    );
 }
 
 #[test]

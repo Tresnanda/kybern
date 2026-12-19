@@ -425,8 +425,8 @@ impl AcpFlavor for AgyAcp {
         (!held.is_empty()).then_some(held)
     }
 
-    fn turn_usage(&self, meta: Option<&Meta>) -> (Usage, Option<f64>) {
-        (prompt_usage(meta.and_then(|meta| meta.get(USAGE))), None)
+    fn turn_usage(&self, meta: Option<&Meta>) -> TurnUsage {
+        prompt_usage(meta.and_then(|meta| meta.get(USAGE)))
     }
 
     fn prompt_failure(&self, error: &agent_client_protocol::Error) -> DriverEvent {
@@ -692,21 +692,14 @@ fn keep_tool_name(call: &mut Value) -> bool {
     tools::reads_own_mcp_schema(&kybern_name, &input)
 }
 
-/// A prompt answer's usage, mapped as `-p`'s per-step usage is: input as reported (it leaves out cache
-/// reads, which are their own count) and output as reported (it already counts thinking). Cache writes
-/// are part of the input: they are capped at it and counted apart from it (T3 Code's Gemini mapping in
-/// `acpPerTurnPromptUsage`, which caps them at what the cache reads leave of the input).
-pub(crate) fn prompt_usage(usage: Option<&Value>) -> Usage {
-    let Some(usage) = usage else { return Usage::default() };
-    let number = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-    let input = number("inputTokens");
-    let write = number("cachedWriteTokens").min(input);
-    Usage {
-        input_tokens: input - write,
-        output_tokens: number("outputTokens"),
-        cache_read_tokens: number("cachedReadTokens"),
-        cache_write_tokens: write,
-    }
+/// A prompt answer's usage in `TurnUsage`'s convention, the same as `-p`'s per-step usage. `agy`'s
+/// `inputTokens` leave out the cache reads (`cachedReadTokens`, recorded from agy 1.5.14: 2,397 in, 6,735
+/// read, 56 out, 9,188 total), so the input total adds them back, as T3 Code's Gemini mapping does
+/// (`acpPerTurnPromptUsage`, `geminiUsage`). Cache writes are part of the input `agy` counted, capped at
+/// it. `outputTokens` already counts `thoughtTokens`.
+pub(crate) fn prompt_usage(usage: Option<&Value>) -> TurnUsage {
+    let reads = usage.and_then(|usage| usage.get("cachedReadTokens")).and_then(Value::as_u64).unwrap_or(0);
+    crate::acp::counted_prompt_usage(usage, reads)
 }
 
 /// A finished tool call as `-p` reports it: its output as text, failed when its state, its exit code or

@@ -274,7 +274,7 @@ impl AcpFlavor for Grok {
         prompt_complete(method, params)
     }
 
-    fn turn_usage(&self, meta: Option<&Meta>) -> (Usage, Option<f64>) {
+    fn turn_usage(&self, meta: Option<&Meta>) -> TurnUsage {
         turn_usage(meta)
     }
 
@@ -720,25 +720,32 @@ fn prompt_blocks(message: &UserMessage) -> Vec<ContentBlock> {
 /// One tick of `costUsdTicks` is 1e-10 USD.
 const USD_PER_TICK: f64 = 1e-10;
 
-/// A turn's tokens and cost from the prompt response's `_meta`. Grok's input already counts the
-/// cached reads (as Codex's does), so `input_tokens` is taken as reported.
-fn turn_usage(meta: Option<&Meta>) -> (Usage, Option<f64>) {
-    let Some(meta) = meta else { return (Usage::default(), None) };
+/// A turn's tokens and cost from the prompt response's `_meta`. Grok's `inputTokens` already count the
+/// cached reads (as Codex's do), so they are `TurnUsage`'s input as reported; `costUsdTicks` is Grok's own
+/// cost for the turn.
+fn turn_usage(meta: Option<&Meta>) -> TurnUsage {
+    let Some(meta) = meta else { return TurnUsage::unavailable() };
     let usage = meta.get("usage").and_then(Value::as_object);
-    let tokens = |keys: &[&str]| usage.and_then(|usage| keys.iter().find_map(|key| usage.get(*key)).and_then(Value::as_u64)).unwrap_or(0);
+    let tokens = |keys: &[&str]| usage.and_then(|usage| keys.iter().find_map(|key| usage.get(*key)).and_then(Value::as_u64));
     let ticks = usage
         .and_then(|usage| usage.get("costUsdTicks"))
         .or_else(|| meta.get("costUsdTicks"))
         .and_then(|ticks| ticks.as_f64().or_else(|| ticks.as_str().and_then(|ticks| ticks.parse().ok())));
-    (
-        Usage {
-            input_tokens: tokens(&["inputTokens", "input_tokens", "promptTokens", "prompt_tokens"]),
-            output_tokens: tokens(&["outputTokens", "output_tokens", "completionTokens", "completion_tokens"]),
-            cache_read_tokens: tokens(&["cachedReadTokens", "cachedInputTokens", "cache_read_tokens", "cachedTokens", "cached_tokens"]),
-            cache_write_tokens: tokens(&["cachedWriteTokens", "cacheWriteTokens", "cache_write_tokens"]),
-        },
-        ticks.map(|ticks| ticks * USD_PER_TICK),
-    )
+    let input = tokens(&["inputTokens", "input_tokens", "promptTokens", "prompt_tokens"]);
+    let output = tokens(&["outputTokens", "output_tokens", "completionTokens", "completion_tokens"]);
+    let mut turn_usage = match (input, output) {
+        (None, None) => TurnUsage::unavailable(),
+        (input, output) => TurnUsage::counted(
+            TurnUsageStatus::Complete,
+            input.unwrap_or(0),
+            tokens(&["cachedReadTokens", "cachedInputTokens", "cache_read_tokens", "cachedTokens", "cached_tokens"]),
+            tokens(&["cachedWriteTokens", "cacheWriteTokens", "cache_write_tokens"]),
+            output.unwrap_or(0),
+            tokens(&["reasoningTokens", "reasoning_tokens", "thoughtTokens"]),
+        ),
+    };
+    turn_usage.reported_cost = ticks.map(|ticks| ReportedCost { usd: ticks * USD_PER_TICK, source: CostSource::Harness });
+    turn_usage
 }
 
 #[cfg(test)]
@@ -770,23 +777,28 @@ mod grok_meta_tests {
         let reported = meta(json!({
             "usage": { "inputTokens": 36893, "outputTokens": 267, "cachedReadTokens": 30000, "costUsdTicks": 155000000 }
         }));
-        let (usage, cost) = turn_usage(Some(&reported));
+        let usage = turn_usage(Some(&reported));
         assert_eq!(
-            usage,
-            Usage { input_tokens: 36893, output_tokens: 267, cache_read_tokens: 30000, cache_write_tokens: 0 },
+            (usage.status, usage.input_tokens, usage.cached_input_tokens, usage.output_tokens),
+            (TurnUsageStatus::Complete, Some(36893), Some(30000), Some(267)),
             "input is kept as reported: it already includes the cached reads"
         );
-        assert!((cost.unwrap() - 0.0155).abs() < 1e-12, "{cost:?}");
+        let cost = usage.reported_cost.expect("Grok reported a cost");
+        assert!((cost.usd - 0.0155).abs() < 1e-12, "{cost:?}");
+        assert_eq!(cost.source, CostSource::Harness);
+        // The older clients' shape takes the cached reads back out of the input.
+        let legacy = usage.legacy();
+        assert_eq!((legacy.input_tokens, legacy.cache_read_tokens, legacy.output_tokens), (6893, 30000, 267));
 
         // The cost may sit beside the usage block.
         let beside = meta(json!({ "usage": { "inputTokens": 5, "outputTokens": 2 }, "costUsdTicks": 10_000_000_000u64 }));
-        let (usage, cost) = turn_usage(Some(&beside));
-        assert_eq!((usage.input_tokens, usage.output_tokens), (5, 2));
-        assert!((cost.unwrap() - 1.0).abs() < 1e-9);
+        let usage = turn_usage(Some(&beside));
+        assert_eq!((usage.input_tokens, usage.output_tokens), (Some(5), Some(2)));
+        assert!((usage.reported_cost.unwrap().usd - 1.0).abs() < 1e-9);
 
-        // Nothing reported: zero tokens and no cost, not a made-up one.
-        assert_eq!(turn_usage(None), (Usage::default(), None));
-        assert_eq!(turn_usage(Some(&meta(json!({})))), (Usage::default(), None));
+        // Nothing reported: nothing counted and no cost, not a made-up one.
+        assert_eq!(turn_usage(None), TurnUsage::unavailable());
+        assert_eq!(turn_usage(Some(&meta(json!({})))), TurnUsage::unavailable());
     }
 
     #[test]
