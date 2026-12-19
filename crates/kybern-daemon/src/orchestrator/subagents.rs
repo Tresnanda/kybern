@@ -373,14 +373,14 @@ impl Orchestrator {
         if settled && router.children.get(&child_thread.id).is_some_and(|child| child.turn_open) {
             self.subagent_ensure_started(&mut router, child_thread.id)?;
             if let Some(child) = router.children.get_mut(&child_thread.id) {
-                self.subagent_finish_turn(child_thread.id, child, task)?;
+                self.subagent_finish_turn(child_thread.id, child, task, provider)?;
             }
         } else if settled
             && task.turn_usage.is_some()
             && let Some(child) = router.children.get_mut(&child_thread.id)
             && child.recorded_usage.is_some()
         {
-            let usage = Self::subagent_turn_usage(task, task.status == RuntimeTaskStatus::Failed);
+            let usage = Self::subagent_turn_usage(task, provider, task.status == RuntimeTaskStatus::Failed);
             let duration_ms = task.stats.duration_ms.unwrap_or_else(|| child.started.elapsed().as_millis() as u64);
             self.subagent_record_usage(child_thread.id, child, &usage, duration_ms)?;
         }
@@ -454,9 +454,9 @@ impl Orchestrator {
     }
 
     /// A subagent turn's tokens: the harness's record, else one derived from the legacy shape.
-    fn subagent_turn_usage(task: &RuntimeTask, failed: bool) -> TurnUsage {
+    fn subagent_turn_usage(task: &RuntimeTask, provider: ProviderKind, failed: bool) -> TurnUsage {
         let mut usage = task.turn_usage.clone().unwrap_or_else(|| match &task.usage {
-            Some(usage) => super::derived_turn_usage(usage),
+            Some(usage) => super::derived_turn_usage(provider, usage),
             None => TurnUsage::unavailable(),
         });
         if failed && usage.status == TurnUsageStatus::Complete {
@@ -476,12 +476,12 @@ impl Orchestrator {
         Ok(())
     }
 
-    fn subagent_finish_turn(&self, child_id: ThreadId, child: &mut Child, task: &RuntimeTask) -> Result<()> {
+    fn subagent_finish_turn(&self, child_id: ThreadId, child: &mut Child, task: &RuntimeTask, provider: ProviderKind) -> Result<()> {
         child.turn_open = false;
         child.active_message = None;
         let duration_ms = task.stats.duration_ms.unwrap_or_else(|| child.started.elapsed().as_millis() as u64);
         let failed = task.status == RuntimeTaskStatus::Failed;
-        let turn_usage = Self::subagent_turn_usage(task, failed);
+        let turn_usage = Self::subagent_turn_usage(task, provider, failed);
         child.recorded_usage = None;
         self.subagent_record_usage(child_id, child, &turn_usage, duration_ms)?;
         if failed {

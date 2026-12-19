@@ -1091,10 +1091,16 @@ struct PendingTurnCompletion {
 }
 
 /// The turn record for a driver that sends only the legacy `Usage` (input without the cache): partial, with
-/// the cache parts folded into the input total. Every shipped driver sends a `TurnUsage` of its own; this
-/// is for one that does not (a remote machine on an older Kybern, a test double).
-fn derived_turn_usage(usage: &Usage) -> TurnUsage {
-    TurnUsage::from_legacy(usage, TurnUsageStatus::Partial)
+/// the cache parts folded into the input total. Every shipped driver sends a `TurnUsage` of its own; this is
+/// for one that does not: a remote machine on an older Kybern, or a test double. An older Kybern's Grok Build
+/// driver left the cache inside its legacy `input_tokens` (as migration v37 found in old rows), so that one
+/// harness's input is taken as already holding it.
+fn derived_turn_usage(provider: ProviderKind, usage: &Usage) -> TurnUsage {
+    let mut usage = usage.clone();
+    if provider == ProviderKind::GrokBuild {
+        usage.input_tokens = usage.input_tokens.saturating_sub(usage.cache_read_tokens + usage.cache_write_tokens);
+    }
+    TurnUsage::from_legacy(&usage, TurnUsageStatus::Partial)
 }
 
 /// Some of a turn's tokens, with the cost the harness reported for them.
@@ -6178,7 +6184,8 @@ impl Orchestrator {
             // Captured outside the pump (`handle_driver_event`); a retained session's app is not kept.
             DriverEvent::McpAppFound { .. } => {}
             DriverEvent::TurnCompleted { stop_reason, usage, cost_usd, duration_ms, anchors, turn_usage } => {
-                let usage = turn_usage.unwrap_or_else(|| derived_turn_usage(&usage));
+                let provider = turn_guard.as_ref().map(|turn| turn.provider);
+                let usage = turn_usage.unwrap_or_else(|| derived_turn_usage(provider.unwrap_or(ProviderKind::ClaudeCode), &usage));
                 let Some(turn) = turn_guard.as_mut() else {
                     drop(turn_guard);
                     return self.record_late_usage(thread_id, live, (usage, cost_usd)).await;
@@ -6829,6 +6836,15 @@ pub(crate) fn worktree_label(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A Grok Build turn from a remote machine on an older Kybern arrives as legacy `Usage` with the cache
+    /// inside `input_tokens`; it must not be counted again.
+    #[test]
+    fn legacy_grok_usage_already_holds_its_cache() {
+        let usage = Usage { input_tokens: 36_893, output_tokens: 267, cache_read_tokens: 30_000, cache_write_tokens: 0 };
+        assert_eq!(super::derived_turn_usage(ProviderKind::GrokBuild, &usage).input_tokens, Some(36_893));
+        assert_eq!(super::derived_turn_usage(ProviderKind::Opencode, &usage).input_tokens, Some(66_893));
+    }
+
     #[tokio::test]
     async fn effort_selection_validates_against_the_model_s_own_list() {
         let fixture = Fixture::new();
