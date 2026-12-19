@@ -1093,9 +1093,15 @@ impl<F: AcpFlavor> Connection<F> {
                         }
                         // The context fill is only what the agent says it is. An update without a window, or
                         // one that only carries a cost, never replaces it (T3 Code #27927).
-                        let context = (u.size > 0)
-                            .then(|| ContextUsage { used_tokens: u.used, window_tokens: u.size, unknown: false, auto_compact_tokens: None });
-                        context.map(|context| DriverEvent::UsageUpdated(ProviderUsage { context: Some(context), limits: None, prompt_cache: None }))
+                        let context = (u.size > 0).then_some(ContextUsage {
+                            used_tokens: u.used,
+                            window_tokens: u.size,
+                            unknown: false,
+                            auto_compact_tokens: None,
+                        });
+                        context.map(|context| {
+                            DriverEvent::UsageUpdated(ProviderUsage { context: Some(context), limits: None, prompt_cache: None })
+                        })
                     }
                     other => flavor.other_update(other),
                 };

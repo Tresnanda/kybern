@@ -105,6 +105,11 @@ test("token counts are omitted rather than shown as zero", () => {
   assert.equal(formatTokenCount(146_000), "146k tokens");
   assert.equal(subagentTokenCount(child("a", "running", { stats: { token_count: 900 } })), 900);
   assert.equal(subagentTokenCount(child("a", "running", { usage: { input_tokens: 10, output_tokens: 5 } })), 15);
+  // Input leaves out the cache, which the subagent still used.
+  assert.equal(
+    subagentTokenCount(child("a", "running", { usage: { input_tokens: 10, output_tokens: 5, cache_read_tokens: 900, cache_write_tokens: 85 } })),
+    1000,
+  );
   assert.equal(subagentTokenCount(child("a", "running")), null);
 });
 

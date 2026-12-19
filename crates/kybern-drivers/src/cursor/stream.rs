@@ -709,8 +709,7 @@ impl CursorTokens {
         if self.is_empty() {
             return TurnUsage::unavailable();
         }
-        let mut usage =
-            TurnUsage::counted(status, self.input, Some(self.cache_read), Some(self.cache_write), self.output, self.reasoning);
+        let mut usage = TurnUsage::counted(status, self.input, Some(self.cache_read), Some(self.cache_write), self.output, self.reasoning);
         usage.model_calls = (model_calls > 0).then_some(model_calls);
         usage.has_subagents = has_subagents;
         usage
@@ -1237,7 +1236,10 @@ mod tests {
         else {
             panic!("{events:?}")
         };
-        assert_eq!((turn_usage.status, turn_usage.input_tokens, turn_usage.reasoning_tokens), (TurnUsageStatus::Complete, Some(900), Some(30)));
+        assert_eq!(
+            (turn_usage.status, turn_usage.input_tokens, turn_usage.reasoning_tokens),
+            (TurnUsageStatus::Complete, Some(900), Some(30))
+        );
         assert_eq!(usage.input_tokens, 200);
         // The SDK reports no cost, so the run is priced from its tokens.
         assert_eq!((*cost_usd, turn_usage.reported_cost), (None, None));

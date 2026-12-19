@@ -56,7 +56,16 @@ pub(crate) struct TurnTally {
 
 impl Default for TurnTally {
     fn default() -> Self {
-        Self { calls: 0, input: 0, output: 0, cache_read: Some(0), cache_write: Some(0), reasoning: Some(0), cost_usd: None, models: Vec::new() }
+        Self {
+            calls: 0,
+            input: 0,
+            output: 0,
+            cache_read: Some(0),
+            cache_write: Some(0),
+            reasoning: Some(0),
+            cost_usd: None,
+            models: Vec::new(),
+        }
     }
 }
 

@@ -59,6 +59,33 @@ fn a_text_turn_streams_binds_and_completes_with_step_usage() {
     assert_eq!(mapper.conversation(), Some(CID));
 }
 
+/// Recorded from agy 1.6.1 (`agy -p "Reply with just: ok" --output-format stream-json --mode plan`), the
+/// conversation id and tool list scrubbed. The cache reads (19,520) are more than the input (2,911), so they
+/// are not part of it; `total_tokens` is input + output.
+const CACHED_TURN: &str = r#"
+{"event":"init","conversation_id":"4324f2c8-c69e-4505-a32a-b3849aeef895","init":{"cwd":"/work","permission_mode":"request-review"}}
+{"event":"step_update","step_update":{"conversation_id":"4324f2c8-c69e-4505-a32a-b3849aeef895","step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"conversation_id":"4324f2c8-c69e-4505-a32a-b3849aeef895","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"ok\n","duration_seconds":23.401024085,"usage":{"input_tokens":2911,"output_tokens":340,"thinking_tokens":338,"cache_read_tokens":19520,"total_tokens":3251}}}
+{"event":"result","result":{"conversation_id":"4324f2c8-c69e-4505-a32a-b3849aeef895","status":"SUCCESS","response":"ok\n","duration_seconds":23.435064586,"num_turns":1,"usage":{"input_tokens":2911,"output_tokens":340,"thinking_tokens":338,"cache_read_tokens":19520,"total_tokens":3251}}}
+"#;
+
+#[test]
+fn a_recorded_turn_counts_the_cache_reads_agy_leaves_out_of_its_input() {
+    let mut mapper = TurnMapper::new(None);
+    let mut events = feed(&mut mapper, CACHED_TURN);
+    events.extend(mapper.finish(Some(0), None, false));
+    let Some(DriverEvent::TurnCompleted { usage, cost_usd, turn_usage: Some(turn_usage), .. }) = events.last() else {
+        panic!("{events:?}")
+    };
+    assert_eq!(turn_usage.status, TurnUsageStatus::Complete);
+    assert_eq!((turn_usage.input_tokens, turn_usage.cached_input_tokens, turn_usage.cache_creation_tokens), (Some(22_431), Some(19_520), None));
+    assert_eq!((turn_usage.output_tokens, turn_usage.reasoning_tokens, turn_usage.model_calls), (Some(340), Some(338), Some(1)));
+    assert_eq!(turn_usage.reported_cost, None);
+    assert_eq!(*cost_usd, None);
+    // The older clients' shape is agy's own split.
+    assert_eq!(*usage, Usage { input_tokens: 2_911, output_tokens: 340, cache_read_tokens: 19_520, cache_write_tokens: 0 });
+}
+
 /// A resumed turn: step indices continue (7, 8, ...) and `result.usage` is
 /// cumulative over the conversation, so only the steps of this turn are summed.
 const TOOL_TURN: &str = r#"
