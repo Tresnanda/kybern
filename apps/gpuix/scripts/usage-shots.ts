@@ -1,10 +1,11 @@
 // Captures the Usage report and the context popover on fixture data (`src/kit/gallery/usage.tsx`) to PNGs.
 //   bun scripts/usage-shots.ts <out-dir> [fixture,…|all] [dark|light|both] [contrast|transparency|none]
 // Each fixture is a window of its own; `context` is the popover's states. Every window gets a scratch data dir
-// (<out-dir>/data-<plan>) holding the monthly plan cost it shows, so nothing reads or writes `~/.kybern`.
+// (<out-dir>/data-<fixture>) holding the plan prices set for it (`SET_PLANS`), so nothing reads or writes `~/.kybern`.
 import path from 'node:path'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { launchFixture } from '../native/frame-harness.ts'
+import { SET_PLANS } from '../src/usage/fixtures.ts'
 
 const out = process.argv[2] ?? 'usage-shots'
 const REPORTS = ['normal', 'large-month', 'mixed', 'partial', 'subagents', 'all-time', 'empty']
@@ -12,8 +13,6 @@ const wanted = (process.argv[3] ?? 'all') === 'all' ? [...REPORTS, 'context'] : 
 const themes = (process.argv[4] ?? 'both') === 'both' ? ['light', 'dark'] : [process.argv[4]!]
 const display = process.argv[5] ?? 'none'
 mkdirSync(out, { recursive: true })
-/** The monthly plan cost each fixture shows; the others show the prompt to set one. */
-const PLAN: Record<string, number> = { normal: 200, 'large-month': 200, mixed: 100, 'all-time': 200 }
 const HEIGHT: Record<string, number> = { normal: 1080, 'large-month': 1240, mixed: 1360, partial: 1300, subagents: 1280, 'all-time': 1240, empty: 560, context: 560 }
 
 for (const name of wanted) for (const theme of themes) {
@@ -25,7 +24,7 @@ for (const name of wanted) for (const theme of themes) {
     KYBERN_APPEARANCE: theme,
     KYBERN_OPAQUE: '1',
     KYBERN_REDUCED_MOTION: '1',
-    KYBERN_DATA_DIR: dataDir(PLAN[name] ?? null),
+    KYBERN_DATA_DIR: dataDir(name),
     KYBERN_CLIENT_CONFIG_DIR: path.join(out, 'client'),
     ...(display === 'contrast' ? { KYBERN_INCREASED_CONTRAST: '1' } : display === 'transparency' ? { KYBERN_REDUCED_TRANSPARENCY: '1' } : {}),
   }
@@ -40,9 +39,9 @@ for (const name of wanted) for (const theme of themes) {
 }
 process.exit(0)
 
-function dataDir(plan: number | null): string {
-  const dir = path.resolve(out, `data-${plan ?? 'none'}`)
+function dataDir(fixture: string): string {
+  const dir = path.resolve(out, `data-${fixture}`)
   mkdirSync(dir, { recursive: true })
-  writeFileSync(path.join(dir, 'gpuix-ui.json'), JSON.stringify(plan ? { 'usage.plan-cost': plan } : {}))
+  writeFileSync(path.join(dir, 'gpuix-ui.json'), JSON.stringify(SET_PLANS[fixture] ? { 'usage.plan-costs': SET_PLANS[fixture] } : {}))
   return dir
 }

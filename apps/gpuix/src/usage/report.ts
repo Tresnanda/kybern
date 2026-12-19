@@ -77,6 +77,14 @@ export interface UsageReportView {
   /** Processed tokens per day between `start` and `end`; days without turns may be left out. */
   days: UsageDay[]
   rows: UsageRowView[]
+  /** Every agent with a turn in the period and its usage, whatever the grouping: the subscription value prices each agent against its own plan. */
+  agents: UsageAgentView[]
+}
+
+/** One agent's usage over the period. */
+export interface UsageAgentView {
+  provider: ProviderKind
+  figures: UsageFigures
 }
 
 // ---- numbers ----
@@ -129,13 +137,12 @@ export function partialText(f: UsageFigures): string | null {
   return `${f.partialTurns.toLocaleString('en-US')} partial ${f.partialTurns === 1 ? 'turn' : 'turns'}: counts may be low`
 }
 
-/** Where the estimate came from when an agent reported its own cost, for the note under the breakdown; null when it is all priced from the table. */
-export function sourceText(c: CostEstimate, names: Record<string, string>): string | null {
-  const reporters = c.reportedBy.map(kind => names[kind] ?? kind)
-  const who = reporters.length > 1 ? `${reporters.slice(0, -1).join(', ')} and ${reporters.at(-1)}` : reporters[0] ?? 'the agents'
-  if (c.modelPriced > 0 && c.providerReported > 0) return `${dollars(c.modelPriced)} is priced from API list prices and ${dollars(c.providerReported)} is the cost ${who} reported.`
-  if (c.providerReported > 0) return `This is the cost ${who} reported.`
-  return null
+/** The note under the breakdown, one sentence: who reported their own cost, and what input counts. */
+export function noteText(c: CostEstimate, names: Record<string, string>): string {
+  const reporters = c.providerReported > 0 ? c.reportedBy.map(kind => names[kind] ?? kind) : []
+  if (!reporters.length) return 'Input includes cache reads and writes.'
+  const who = reporters.length > 1 ? `${reporters.slice(0, -1).join(', ')} and ${reporters.at(-1)}` : reporters[0]!
+  return `${who} reported ${reporters.length > 1 ? 'their' : 'its'} own cost; input includes cache reads and writes.`
 }
 
 // ---- subscription value ----
@@ -147,16 +154,66 @@ export function periodDays(view: Pick<UsageReportView, 'period' | 'start' | 'end
   return Number.isFinite(span) ? Math.max(1, Math.round(span) + 1) : 1
 }
 
+/** A plan Kybern read from one of an agent's accounts ("Max (20x)", "Plus"). */
+export interface KnownPlan {
+  name: string
+  /** Its monthly list price in US dollars, or null when Kybern doesn't know it (team and enterprise plans). */
+  monthly: number | null
+}
+
+/** One agent's plan, as the subscription value counts it. */
+export interface AgentPlan {
+  provider: ProviderKind
+  /** What the agent's plans cost a month, in US dollars; null when the agent has no plan to count. */
+  monthly: number | null
+  /** `account`: priced from the plans Kybern read from its accounts. `set`: the price the person entered. */
+  source: 'account' | 'set' | null
+  /** The plans Kybern read from its accounts, "Max (20x)" or "Max (20x) and Pro"; null when none. */
+  name: string | null
+}
+
+/** Monthly list prices of the individual plans Kybern reads by name, in US dollars. */
+const PLAN_PRICES: Partial<Record<ProviderKind, Record<string, number>>> = {
+  'claude-code': { pro: 20, 'max (5x)': 100, 'max (20x)': 200 },
+  codex: { plus: 20, pro: 200 },
+  cursor: { pro: 20, 'pro+': 60, ultra: 200 },
+}
+
+/** The monthly list price of a plan Kybern read, by agent and plan name; null for a plan without a known price. */
+export function knownPlan(provider: ProviderKind, name: string): KnownPlan {
+  return { name, monthly: PLAN_PRICES[provider]?.[name.trim().toLowerCase()] ?? null }
+}
+
 /**
- * The subscription value: the estimate against what the plan cost over the same days (`monthly` × days / 30).
- * Null without a plan cost or a priced turn. `atLeast` when some turns have no price, so the true value is higher.
+ * Each agent's plan: a price the person set wins, else the sum of the known prices of the plans read from its
+ * accounts. Lists every agent in `agents` and every agent with a plan, in that order.
  */
-export function planValue(view: UsageReportView, monthly: number | null) {
-  if (!monthly || monthly <= 0 || pricedTurns(view.total) === 0) return null
+export function agentPlans(agents: readonly ProviderKind[], known: Partial<Record<ProviderKind, readonly KnownPlan[]>>, set: Partial<Record<string, number>>): AgentPlan[] {
+  const kinds = [...new Set([...agents, ...Object.keys(known) as ProviderKind[], ...Object.keys(set) as ProviderKind[]])]
+  return kinds.map(provider => {
+    const plans = known[provider] ?? []
+    const name = plans.length ? [...new Set(plans.map(p => p.name))].join(' and ') : null
+    const own = set[provider]
+    if (own !== undefined && own > 0) return { provider, monthly: own, source: 'set', name }
+    const priced = plans.filter(p => p.monthly !== null)
+    return priced.length ? { provider, monthly: priced.reduce((n, p) => n + p.monthly!, 0), source: 'account', name } : { provider, monthly: null, source: null, name }
+  })
+}
+
+/**
+ * The subscription value: the estimate of the agents that have a plan against what their plans cost over the same
+ * days (monthly × days / 30). Agents without a plan are left out (`leftOut`, those with turns). Null without a plan
+ * or a priced turn of a planned agent. `atLeast` when some of those turns have no price, so the true value is higher.
+ */
+export function planValue(view: UsageReportView, plans: readonly AgentPlan[]) {
+  const planned = plans.filter(p => p.monthly !== null && p.monthly > 0)
+  const covered = view.agents.filter(a => planned.some(p => p.provider === a.provider))
+  if (!planned.length || !covered.some(a => pricedTurns(a.figures) > 0)) return null
   const days = periodDays(view)
-  const planCost = monthly * days / 30
-  const spent = estimate(view.total.cost)
-  return { multiple: spent / planCost, planCost, spent, days, atLeast: view.total.cost.unpricedTurns > 0 }
+  const planCost = planned.reduce((n, p) => n + p.monthly!, 0) * days / 30
+  const spent = covered.reduce((n, a) => n + estimate(a.figures.cost), 0)
+  const leftOut = view.agents.filter(a => a.figures.turns > 0 && !covered.includes(a)).map(a => a.provider)
+  return { multiple: spent / planCost, planCost, spent, days, atLeast: covered.some(a => a.figures.cost.unpricedTurns > 0), leftOut }
 }
 
 /** "4.2×", "31×". */
