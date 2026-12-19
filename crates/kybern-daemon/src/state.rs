@@ -39,6 +39,9 @@ pub struct Inner {
     pub provider_catalogs: Arc<ProviderCatalogCache>,
     pub thread_projections: crate::thread_projection::ThreadProjectionCache,
     pub harness_updates: crate::harness_updates::HarnessUpdates,
+    /// List prices for usage estimates: inert until first used.
+    #[allow(dead_code)]
+    pub pricing: crate::pricing::PriceBook,
     pub daemon_updates: crate::self_update::DaemonUpdates,
     /// Updates of the desktop app that manages this daemon (ADE-125): its attached windows and a pending request.
     pub app_updates: crate::app_update::AppUpdates,
@@ -215,6 +218,7 @@ impl AppState {
                 provider_catalogs,
                 thread_projections: crate::thread_projection::ThreadProjectionCache::default(),
                 harness_updates,
+                pricing: crate::pricing::PriceBook::new(&paths.root.join("cache")),
                 daemon_updates,
                 app_updates: Default::default(),
                 cursor_setup: Default::default(),

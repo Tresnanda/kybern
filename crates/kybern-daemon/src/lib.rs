@@ -46,6 +46,9 @@ mod pi_sessions;
 mod pick;
 mod power;
 mod previews;
+// The price engine for usage estimates; `usage.summary` starts using it in a later change.
+#[allow(dead_code, unused_imports)]
+mod pricing;
 mod problem;
 mod project_map;
 mod provider_accounts;

@@ -58,6 +58,9 @@ tokio-rustls = { version = "=0.26.5", default-features = false, features = ["aws
 rcgen = { version = "=0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
 time = { version = "=0.3.55", default-features = false, features = ["std"] }
 flate2 = "=1.1.10"
+# The price table keeps LiteLLM's key order, as T3 Code's `Map` does (`pricing/table.rs`). Already in the tree
+# through serde_json's `preserve_order`.
+indexmap = "=2.14.1"
 # Buffers for permessage-deflate on the client socket (`ws_deflate.rs`); already in the tree through tokio and hyper.
 bytes = "=1.12.1"
 # Schedules (#297): IANA time zones and DST-aware wall-clock math, reading the system tz database (bundled on
