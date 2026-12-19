@@ -341,3 +341,36 @@ test("line counts of an edit skip the lines both sides share", () => {
   assert.deepEqual(toolLineCounts(call("apply_patch", { changes: [{ path: "a", diff: "--- a\n+++ a\n@@\n-old\n+new\n+more\n ctx" }] })), { additions: 2, deletions: 1 })
   assert.equal(toolLineCounts(call("Read", { file_path: "a" })), null)
 })
+
+test("image reads say so, live and settled, for Claude and Codex alike", () => {
+  const claude = call("Read", { file_path: "/workspace/shots/Settings.PNG" })
+  assert.deepEqual(toolLine(claude, false), { verb: "Reading image", detail: "…/shots/Settings.PNG", mono: true, kind: "read" })
+  assert.deepEqual(toolLine(claude, true), { verb: "Read image", detail: "…/shots/Settings.PNG", mono: true, kind: "read" })
+  assert.equal(toolVisualKind(claude), "image")
+  assert.deepEqual(toolTarget(claude), { kind: "files", paths: ["/workspace/shots/Settings.PNG"] })
+  assert.equal(toolLine(call("Read", { file_path: "/workspace/src/png.ts" })).verb, "Read", "a source file stays a file")
+  assert.equal(toolLine(call("Read", { file_path: "/workspace/icons/logo.svg" })).verb, "Read", "Read opens an svg as text")
+  assert.equal(toolLine(call("Read", { file_path: "/workspace/shots/Screenshot #1.png" })).verb, "Read image", "a local path keeps its # and ?")
+
+  for (const name of ["imageView", "image_view", "view_image"]) {
+    assert.deepEqual(toolLine(call(name, { type: "imageView", path: "/workspace/out/chart.webp" }), false), { verb: "Reading image", detail: "…/out/chart.webp", mono: true, kind: "read" }, name)
+  }
+  assert.deepEqual(toolLine(call("view_image", {})), { verb: "Read", detail: "an image", mono: false, kind: "read" })
+
+  const settled = (c) => ({ call: c, complete: true, isError: false })
+  assert.deepEqual(
+    summarizeToolCalls([
+      settled(claude),
+      settled(call("imageView", { path: "/workspace/out/chart.webp" })),
+      settled(call("Read", { file_path: "/workspace/shots/Settings.PNG" })),
+      settled(call("Read", { file_path: "/workspace/README.md" })),
+    ]),
+    { label: "Read 1 file · read 2 images", visual: "image", entryCount: 4 }
+  )
+})
+
+test("image generation keeps its own label", () => {
+  const before = { verb: "Viewed", detail: "an image", mono: false, kind: "image" }
+  assert.deepEqual(toolLine(call("imageGeneration", {})), before)
+  assert.deepEqual(toolSummaryPhrases([{ call: call("imageGeneration", {}), complete: true, isError: false }]), ["used 1 tool"])
+})
