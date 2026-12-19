@@ -215,12 +215,16 @@ pub(super) struct Stream {
     completed_tasks: HashSet<String>,
     root_completed: String,
     last_root: String,
-    usage: Usage,
+    usage: CursorTokens,
     /// Usage from completed model calls in the current (not yet ended) turn.
     /// Mirrors `@cursor/sdk` 1.4.2's `RunInteractionAccumulator`: folded into `usage`
     /// if `turn-ended` has no usage, replaced when `turn-ended` carries the turn total,
     /// and included on early cancel/failure when `result.usage` is absent.
-    open_turn_usage: Usage,
+    open_turn_usage: CursorTokens,
+    /// Root model calls that completed this run.
+    model_calls: u64,
+    /// A root `turn-ended` update carried the SDK's own total for a turn, so `usage` is not a sum of calls.
+    turn_totals_seen: bool,
     /// The latest root turn ended and no new work has started since.
     turn_ended: bool,
     /// Classifier for the latest root assistant message.
@@ -352,17 +356,19 @@ impl Stream {
             }
             "model-call-completed" => {
                 if scope == "root" && update["usage"].is_object() {
-                    self.open_turn_usage.add(&usage(&update["usage"]));
+                    self.open_turn_usage.add(&CursorTokens::read(&update["usage"]));
+                    self.model_calls += 1;
                 }
             }
             "turn-ended" => {
                 if scope == "root" {
                     if update["usage"].is_object() {
-                        self.usage.add(&usage(&update["usage"]));
+                        self.usage.add(&CursorTokens::read(&update["usage"]));
+                        self.turn_totals_seen = true;
                     } else {
                         self.usage.add(&self.open_turn_usage);
                     }
-                    self.open_turn_usage = Usage::default();
+                    self.open_turn_usage = CursorTokens::default();
                 }
                 // Keep the final message ID alive until RunResult arrives, so
                 // its authoritative text can catch up a missing tail in place.
@@ -532,13 +538,25 @@ impl Stream {
         if let Some(context) = context_usage(&result["contextUsage"]) {
             out.push(DriverEvent::UsageUpdated(ProviderUsage { context: Some(context), limits: None, prompt_cache: None }));
         }
-        let fallback_usage = || {
+        // The SDK's run total wins. Without it, the turns that ended plus the model calls of the one that
+        // did not: exact only when every turn ended.
+        let (tokens, exact) = if result["usage"].is_object() {
+            (CursorTokens::read(&result["usage"]), true)
+        } else {
             let mut total = self.usage.clone();
             total.add(&self.open_turn_usage);
-            total
+            (total, self.open_turn_usage.is_empty() && self.turn_totals_seen)
+        };
+        let turn_usage = |complete: bool| {
+            let status = if complete && exact { TurnUsageStatus::Complete } else { TurnUsageStatus::Partial };
+            tokens.turn_usage(status, self.model_calls, !self.tasks.is_empty())
         };
         let outcome = if let Some(failure) = transport_failure {
-            out.push(DriverEvent::turn_failed(ProviderKind::Cursor, failure));
+            let mut failed = DriverEvent::turn_failed(ProviderKind::Cursor, failure);
+            if let DriverEvent::TurnFailed { turn_usage: failed_usage, .. } = &mut failed {
+                *failed_usage = Some(turn_usage(false));
+            }
+            out.push(failed);
             TurnOutcome::Failed { checkpointed }
         } else if status == "finished" || resume_no_progress {
             if resume_no_progress {
@@ -546,28 +564,34 @@ impl Stream {
             }
             out.push(DriverEvent::TurnCompleted {
                 stop_reason: StopReason::Completed,
-                usage: if result["usage"].is_object() { usage(&result["usage"]) } else { fallback_usage() },
-                cost_usd: None, // Local billed usage IDs differ from SDK run IDs.
+                usage: tokens.legacy(),
+                // No cost: the SDK reports none (its local billed usage IDs differ from run IDs), so the run is
+                // priced from its tokens.
+                cost_usd: None,
                 duration_ms: result["durationMs"].as_u64().unwrap_or(0),
                 anchors: TurnAnchors { turn_id: self.run.clone(), previous_end: None },
-                turn_usage: None,
+                turn_usage: Some(turn_usage(true)),
             });
             TurnOutcome::Completed
         } else if status == "cancelled" {
             out.push(DriverEvent::TurnCompleted {
                 stop_reason: StopReason::Interrupted,
-                usage: if result["usage"].is_object() { usage(&result["usage"]) } else { fallback_usage() },
+                usage: tokens.legacy(),
                 cost_usd: None,
                 duration_ms: result["durationMs"].as_u64().unwrap_or(0),
                 anchors: TurnAnchors { turn_id: self.run.clone(), previous_end: None },
-                turn_usage: None,
+                turn_usage: Some(turn_usage(false)),
             });
             TurnOutcome::Cancelled { checkpointed }
         } else {
-            out.push(DriverEvent::turn_failed(
+            let mut failed = DriverEvent::turn_failed(
                 ProviderKind::Cursor,
                 error_message.unwrap_or("Cursor SDK run failed. Send again to resume the conversation."),
-            ));
+            );
+            if let DriverEvent::TurnFailed { turn_usage: failed_usage, .. } = &mut failed {
+                *failed_usage = Some(turn_usage(false));
+            }
+            out.push(failed);
             TurnOutcome::Failed { checkpointed }
         };
         *self = Self { last_outcome: Some(outcome), ..Self::default() };
@@ -643,12 +667,58 @@ fn context_usage(value: &Value) -> Option<ContextUsage> {
     Some(ContextUsage { used_tokens, window_tokens, unknown: false, auto_compact_tokens: None })
 }
 
-fn usage(value: &Value) -> Usage {
-    Usage {
-        input_tokens: value["inputTokens"].as_u64().unwrap_or(0),
-        output_tokens: value["outputTokens"].as_u64().unwrap_or(0),
-        cache_read_tokens: value["cacheReadTokens"].as_u64().unwrap_or(0),
-        cache_write_tokens: value["cacheWriteTokens"].as_u64().unwrap_or(0),
+/// What the Cursor SDK reports for a model call, a turn or a run. Its `inputTokens` already include the
+/// cache reads and writes (T3 Code's Cursor adapter relies on the same), so they map onto `TurnUsage`
+/// unchanged. `reasoningTokens` is part of `outputTokens` when present.
+#[derive(Clone, Default)]
+struct CursorTokens {
+    input: u64,
+    output: u64,
+    cache_read: u64,
+    cache_write: u64,
+    reasoning: Option<u64>,
+}
+
+impl CursorTokens {
+    fn read(value: &Value) -> Self {
+        Self {
+            input: value["inputTokens"].as_u64().unwrap_or(0),
+            output: value["outputTokens"].as_u64().unwrap_or(0),
+            cache_read: value["cacheReadTokens"].as_u64().unwrap_or(0),
+            cache_write: value["cacheWriteTokens"].as_u64().unwrap_or(0),
+            reasoning: value["reasoningTokens"].as_u64(),
+        }
+    }
+
+    fn add(&mut self, other: &Self) {
+        self.input += other.input;
+        self.output += other.output;
+        self.cache_read += other.cache_read;
+        self.cache_write += other.cache_write;
+        self.reasoning = match (self.reasoning, other.reasoning) {
+            (None, None) => None,
+            (left, right) => Some(left.unwrap_or(0) + right.unwrap_or(0)),
+        };
+    }
+
+    fn is_empty(&self) -> bool {
+        self.input == 0 && self.output == 0 && self.cache_read == 0 && self.cache_write == 0
+    }
+
+    fn turn_usage(&self, status: TurnUsageStatus, model_calls: u64, has_subagents: bool) -> TurnUsage {
+        if self.is_empty() {
+            return TurnUsage::unavailable();
+        }
+        let mut usage =
+            TurnUsage::counted(status, self.input, Some(self.cache_read), Some(self.cache_write), self.output, self.reasoning);
+        usage.model_calls = (model_calls > 0).then_some(model_calls);
+        usage.has_subagents = has_subagents;
+        usage
+    }
+
+    /// The legacy shape: input without the cache.
+    fn legacy(&self) -> Usage {
+        self.turn_usage(TurnUsageStatus::Complete, 0, false).legacy()
     }
 }
 
@@ -1141,13 +1211,35 @@ mod tests {
             json!({"type": "model-call-completed", "modelCallId": "mc2", "usage": {"inputTokens": 250, "outputTokens": 40, "cacheReadTokens": 50, "cacheWriteTokens": 10}}),
         );
         let events = stream.handle(&json!({"type": "run_completed", "result": {"status": "cancelled", "checkpointed": true}}));
-        assert!(events.iter().any(|event| matches!(
-            event,
-            DriverEvent::TurnCompleted {
-                stop_reason: StopReason::Interrupted,
-                usage: Usage { input_tokens: 350, output_tokens: 60, cache_read_tokens: 50, cache_write_tokens: 10 },
-                ..
-            }
-        )));
+        // The SDK's input already holds the cache, so Kybern's total stays 350 and the legacy input drops the 60.
+        let Some(DriverEvent::TurnCompleted { stop_reason: StopReason::Interrupted, usage, turn_usage: Some(turn_usage), .. }) =
+            events.iter().find(|event| matches!(event, DriverEvent::TurnCompleted { .. }))
+        else {
+            panic!("{events:?}")
+        };
+        assert_eq!(*usage, Usage { input_tokens: 290, output_tokens: 60, cache_read_tokens: 50, cache_write_tokens: 10 });
+        assert_eq!(
+            (turn_usage.status, turn_usage.input_tokens, turn_usage.cached_input_tokens, turn_usage.cache_creation_tokens),
+            (TurnUsageStatus::Partial, Some(350), Some(50), Some(10))
+        );
+        assert_eq!((turn_usage.output_tokens, turn_usage.model_calls, turn_usage.reported_cost), (Some(60), Some(2), None));
+    }
+
+    #[test]
+    fn the_run_total_wins_and_a_finished_run_is_complete() {
+        let mut stream = started();
+        update(&mut stream, json!({"type": "model-call-completed", "usage": {"inputTokens": 100, "outputTokens": 20}}));
+        update(&mut stream, json!({"type": "turn-ended", "usage": {"inputTokens": 100, "outputTokens": 20}}));
+        let usage = json!({"inputTokens": 900, "outputTokens": 70, "cacheReadTokens": 600, "cacheWriteTokens": 100, "reasoningTokens": 30});
+        let events = stream.handle(&json!({"type": "run_completed", "result": {"status": "finished", "result": "Done.", "usage": usage}}));
+        let Some(DriverEvent::TurnCompleted { usage, cost_usd, turn_usage: Some(turn_usage), .. }) =
+            events.iter().find(|event| matches!(event, DriverEvent::TurnCompleted { .. }))
+        else {
+            panic!("{events:?}")
+        };
+        assert_eq!((turn_usage.status, turn_usage.input_tokens, turn_usage.reasoning_tokens), (TurnUsageStatus::Complete, Some(900), Some(30)));
+        assert_eq!(usage.input_tokens, 200);
+        // The SDK reports no cost, so the run is priced from its tokens.
+        assert_eq!((*cost_usd, turn_usage.reported_cost), (None, None));
     }
 }
