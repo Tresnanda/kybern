@@ -4210,7 +4210,7 @@ done
         assert_eq!((usage.input_tokens, usage.output_tokens), (6_000, 600));
         // Late usage for the finished turn is not billed to the next one.
         session.handle_notification("thread/tokenUsage/updated", &usage_late()).await;
-        assert!(!session.state.lock().await.tokens.counting());
+        assert_eq!(session.state.lock().await.tokens.usage(false, None, None).status, kybern_protocol::TurnUsageStatus::Unavailable);
         session.child.kill().await;
 
         fn usage_late() -> Value {
@@ -4434,7 +4434,7 @@ printf 'A short title\n' > "$last"
         session.handle_notification("error", &old_retry).await;
         assert!(drain(&mut rx).is_empty(), "nothing of the old turn reaches the new one");
         assert_eq!(session.state.lock().await.retrying.as_ref().and_then(|retry| retry.turn_id.clone()).as_deref(), Some("turn-new"));
-        assert!(!session.state.lock().await.tokens.counting());
+        assert_eq!(session.state.lock().await.tokens.usage(false, None, None).status, kybern_protocol::TurnUsageStatus::Unavailable);
         session.handle_notification("turn/completed", &completed("turn-new")).await;
         assert!(matches!(rx.recv().await, Some(DriverEvent::TurnCompleted { .. })));
 

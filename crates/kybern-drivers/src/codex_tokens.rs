@@ -155,10 +155,4 @@ impl TokenLedger {
         self.start_turn();
         usage
     }
-
-    /// Whether the current turn has counted anything.
-    #[cfg(test)]
-    pub fn counting(&self) -> bool {
-        self.turn.observed
-    }
 }
