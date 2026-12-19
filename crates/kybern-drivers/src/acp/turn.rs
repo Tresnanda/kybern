@@ -346,7 +346,7 @@ pub(crate) async fn settle_watched<'a, C: Completion>(
                     cost_usd: None,
                     duration_ms,
                     anchors: Default::default(),
-                };
+                 turn_usage: None };
                 return Settled { event, close, next: None };
             }
             command = commands.recv(), if !close => {
@@ -458,6 +458,7 @@ mod tests {
             cost_usd: None,
             duration_ms,
             anchors: Default::default(),
+            turn_usage: None,
         }
     }
 
@@ -538,6 +539,7 @@ mod tests {
             cost_usd: None,
             duration_ms: 0,
             anchors: Default::default(),
+            turn_usage: None,
         }
     }
 

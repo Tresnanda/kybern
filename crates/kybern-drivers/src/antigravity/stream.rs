@@ -276,6 +276,7 @@ impl TurnMapper {
             cost_usd: None,
             duration_ms,
             anchors: Default::default(),
+            turn_usage: None,
         };
         let outcome = self.outcome.take();
         match outcome {
@@ -422,7 +423,7 @@ pub(crate) fn failed(raw: &str, reached_model: bool) -> DriverEvent {
         }
         None
     });
-    DriverEvent::TurnFailed { error: friendly_error(raw), problem }
+    DriverEvent::TurnFailed { error: friendly_error(raw), problem, turn_usage: None }
 }
 
 /// A sentence that says what to do next, whatever `agy` printed.

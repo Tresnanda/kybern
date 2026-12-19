@@ -20,7 +20,7 @@ fn finished_turn(fixture: &Fixture, thread: &Thread, text: &str, used: u64, expi
     emit(EventPayload::TurnStarted { message_id: Uuid::now_v7(), message: UserMessage::text(text) });
     emit(EventPayload::ProviderUsageUpdated {
         usage: ProviderUsage {
-            context: Some(ContextUsage { used_tokens: used, window_tokens: 1_000_000 }),
+            context: Some(ContextUsage { used_tokens: used, window_tokens: 1_000_000, unknown: false, auto_compact_tokens: None }),
             limits: None,
             prompt_cache: expires.map(|expires_at| PromptCache { ttl_seconds: Some(3600), expires_at: Some(expires_at), estimated: false }),
         },
@@ -31,7 +31,7 @@ fn finished_turn(fixture: &Fixture, thread: &Thread, text: &str, used: u64, expi
         cost_usd: None,
         duration_ms: 1,
         terminal_message_id: None,
-    });
+     turn_usage: None });
     turn_id
 }
 

@@ -50,9 +50,11 @@ mod claude_config;
 pub mod claude_context;
 pub mod claude_integrations;
 mod claude_plugin;
+mod claude_tokens;
 mod claude_usage;
 pub mod codex;
 pub mod codex_integrations;
+mod codex_tokens;
 pub mod cursor;
 pub mod edit_paths;
 pub mod failure;
@@ -132,7 +134,7 @@ impl DriverEvent {
     pub fn turn_failed(kind: ProviderKind, error: impl Into<String>) -> Self {
         let error = error.into();
         let problem = failure::classify(kind, &error);
-        Self::TurnFailed { error, problem }
+        Self::TurnFailed { error, problem, turn_usage: None }
     }
 }
 
@@ -434,6 +436,8 @@ pub struct DriverRuntimeTask {
     pub backgrounded: bool,
     pub last_tool_name: Option<String>,
     pub usage: Option<Usage>,
+    /// The task's tokens for its current unit of work, when the harness reported them.
+    pub turn_usage: Option<kybern_protocol::TurnUsage>,
     pub stats: RuntimeTaskStats,
     pub capabilities: RuntimeTaskCapabilities,
 }
@@ -446,6 +450,9 @@ pub struct DriverRuntimeTaskUpdate {
     pub backgrounded: Option<bool>,
     pub last_tool_name: Option<String>,
     pub usage: Option<Usage>,
+    /// The task's tokens for its current unit of work (a subagent's latest turn). Replaces the earlier
+    /// figure for the same unit; a resumed task starts a new one.
+    pub turn_usage: Option<kybern_protocol::TurnUsage>,
     pub stats: Option<RuntimeTaskStats>,
     pub capabilities: Option<RuntimeTaskCapabilities>,
 }
@@ -461,6 +468,7 @@ impl DriverRuntimeTaskUpdate {
             usage: None,
             stats: None,
             capabilities: None,
+            turn_usage: None,
         }
     }
 }
@@ -605,11 +613,16 @@ pub enum DriverEvent {
         cost_usd: Option<f64>,
         duration_ms: u64,
         anchors: TurnAnchors,
+        /// The turn's tokens counted as `kybern_protocol::TurnUsage` documents. `None` from drivers that
+        /// still report only `usage`; the daemon derives a partial record from it.
+        turn_usage: Option<kybern_protocol::TurnUsage>,
     },
     TurnFailed {
         error: String,
         /// What the failure means (signed out, rate limited, offline, ...), when the driver could tell.
         problem: Option<kybern_protocol::rpc::Problem>,
+        /// What the turn used before it failed, when the harness said.
+        turn_usage: Option<kybern_protocol::TurnUsage>,
     },
     SessionMetadata {
         title: Option<String>,

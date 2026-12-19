@@ -676,6 +676,7 @@ fn send_prompt<'a, F: AcpFlavor>(
                     cost_usd,
                     duration_ms,
                     anchors: Default::default(),
+                    turn_usage: None,
                 }
             }
             Err(e) => flavor.prompt_failure(&e),
@@ -1013,7 +1014,8 @@ impl<F: AcpFlavor> Connection<F> {
                     }
                     SessionUpdate::AvailableCommandsUpdate(update) => Some(command_update(update)),
                     SessionUpdate::UsageUpdate(u) => {
-                        let context = Some(ContextUsage { used_tokens: u.used, window_tokens: u.size });
+                        let context =
+                            Some(ContextUsage { used_tokens: u.used, window_tokens: u.size, unknown: false, auto_compact_tokens: None });
                         Some(DriverEvent::UsageUpdated(ProviderUsage { context, limits: None, prompt_cache: None }))
                     }
                     other => flavor.other_update(other),
@@ -1293,7 +1295,7 @@ impl<F: AcpFlavor> Connection<F> {
                                     cost_usd: None,
                                     duration_ms: 0,
                                     anchors: Default::default(),
-                                };
+                                 turn_usage: None };
                                 let control = Control { cx: &cx, session_id: &session_id, flavor: &*flavor, started };
                                 let settled = turn::settle_watched(
                                     std::future::pending(),

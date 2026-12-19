@@ -102,10 +102,10 @@ impl AgentSession for ScriptedClaudeSession {
                         cost_usd: None,
                         duration_ms: 1,
                         anchors: TurnAnchors::default(),
-                    },
+                     turn_usage: None },
                 ],
                 ScriptedAnswer::MissingConversationResult => {
-                    vec![DriverEvent::TurnFailed { error: GONE.into(), problem: None }, exit(GONE)]
+                    vec![DriverEvent::TurnFailed { error: GONE.into(), problem: None, turn_usage: None }, exit(GONE)]
                 }
                 ScriptedAnswer::MissingConversationExit => vec![exit(GONE)],
                 ScriptedAnswer::MissingOtherConversationExit => {
@@ -115,7 +115,7 @@ impl AgentSession for ScriptedClaudeSession {
                     let gone = "No conversation found with session ID: fresh-session";
                     vec![
                         DriverEvent::SessionBound { session_id: "fresh-session".into(), model: None },
-                        DriverEvent::TurnFailed { error: gone.into(), problem: None },
+                        DriverEvent::TurnFailed { error: gone.into(), problem: None, turn_usage: None },
                         exit(gone),
                     ]
                 }
@@ -138,7 +138,7 @@ impl AgentSession for ScriptedClaudeSession {
                     cost_usd: None,
                     duration_ms: 1,
                     anchors: TurnAnchors::default(),
-                })
+                 turn_usage: None })
                 .await;
         }
         self.inner.interrupt().await
@@ -270,7 +270,7 @@ fn background_agent(thread: &Thread) -> RuntimeTask {
         started_at: chrono::Utc::now(),
         updated_at: chrono::Utc::now(),
         completed_at: None,
-    }
+     turn_usage: None }
 }
 
 fn notices(fixture: &Fixture, thread: &Thread) -> Vec<String> {
@@ -602,7 +602,7 @@ async fn a_retained_agents_result_is_shown_in_the_thread() {
         usage: None,
         stats: None,
         capabilities: None,
-    });
+     turn_usage: None });
     fixture.orchestrator.handle_driver_event(thread.id, &live, completed).await.unwrap();
 
     let shown = notices(&fixture, &thread);
@@ -1032,7 +1032,7 @@ async fn retained_agents_survive_sleep_and_progress_resets_their_quiet_time() {
         usage: None,
         stats: None,
         capabilities: None,
-    });
+     turn_usage: None });
     fixture.orchestrator.handle_driver_event(thread.id, &live, progress).await.unwrap();
     fixture.orchestrator.close_quiet_retained_sessions(past_limit).await;
     assert!(!fixture.orchestrator.inner.retained_sessions.lock().await.is_empty(), "progress is a word from the agent");

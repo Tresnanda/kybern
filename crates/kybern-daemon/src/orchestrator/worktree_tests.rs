@@ -184,7 +184,7 @@ async fn checkout_transition_send_benchmark() {
                 cost_usd: None,
                 duration_ms: 1000,
                 terminal_message_id: Some(message_id),
-            });
+             turn_usage: None });
         }
         let (live, _, messages) = fixture.park_recording(&thread, Instant::now()).await;
         let mut samples = Vec::new();
