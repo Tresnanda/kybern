@@ -1,6 +1,6 @@
 // `ComposerStatusGlyph.tsx`: one 16px glyph in the composer tray. The ring is the context window, the centre dot is
 // the prompt cache, and the arc takes a warning tone when context is high or the account is nearly out of limit.
-// Hovering it (250 ms in, 100 ms out) or pressing it opens the popover: prompt cache, context window, the account's
+// Hovering it (250 ms in, 100 ms out) or pressing it opens the popover, at once and without an entrance: prompt cache, context window, the account's
 // limits and a note, in the desktop's `provider-usage-*` layout (`kybern.css:720-795`) at its 14px base type.
 import { useEffect, useState } from 'react'
 import { contextUsage, bindingLimit, limitLabel, limitLeftLabel, limitPace, limitTone, limitUsed, resetIn } from '@/lib/providerUsage'
@@ -25,6 +25,7 @@ import { ringValue } from '../motion/success.ts'
 import { refreshContext, useRefreshPoint, useRotationPending } from '../coordinator/rotation.ts'
 import { formatTokens, ROTATION_COPY } from '../../../../packages/kybern-client/src/rotation.ts'
 import { Button } from '../kit/Button.tsx'
+import { contextFigures, type ContextView } from '../usage/context.ts'
 
 type Limits = NonNullable<ProviderUsage['limits']>
 
@@ -42,8 +43,6 @@ const VALUE_TRACKING = VALUE * 0.035
 /** One tabular digit and the percent sign in `provider-usage-value`, tracking included (measured in the desktop's WebKit). */
 const VALUE_CELL: Record<string, number> = { '%': 23.5625 }
 const VALUE_DIGIT = 17.125
-/** The trigger is 28px with the popup's right edge on its right edge: its centre is 14px in. */
-const ORIGIN: [number, number] = [(WIDTH - 14) / WIDTH, 1]
 
 /** The ring is context usage; the centre dot is the provider's cache window. */
 export function StatusGlyph({ provider, running }: { provider: ProviderInstance; running?: boolean }) {
@@ -97,19 +96,21 @@ export function StatusGlyph({ provider, running }: { provider: ProviderInstance;
   const compactable = useApp(s => { const thread = s.open.thread; return !thread?.coordinator_project_id && !thread?.subagent && !thread?.inbound && !thread?.moved })
   const compactAtMs = window && !running && compactable ? idleCompactionAt(window, idleCompactionFor(settings, { kind, instance }), kind, usage?.context?.used_tokens ?? null, now) : null
   const compactAt = compactAtMs === null ? null : clockTime(new Date(compactAtMs).toISOString())
-  const context = contextUsage(usage?.context)
+  // The context window the ring and the popover show. Its size is unknown right after a compaction: then the ring has no arc.
+  const meter = contextView(usage)
+  const percent = meter ? contextFigures(meter).percent : null
   // A project Coordinator refreshes its context at a budget: a tick on the ring and a row in the popover (spec §10.1).
   const thread = useApp(s => s.open.thread)
-  const refreshAt = useRefreshPoint(thread, context?.window)
+  const refreshAt = useRefreshPoint(thread, meter?.window)
   const rotating = useRotationPending(!!thread?.coordinator_project_id)
-  const tick = context && refreshAt && refreshAt < context.window ? refreshAt / context.window : null
+  const tick = meter && refreshAt && refreshAt < meter.window ? refreshAt / meter.window : null
   const binding = limits ? bindingLimit(limits, now) : null
   const leftPercent = binding ? 100 - binding.used : null
-  const tone = glyphTone(context?.percent ?? null, leftPercent)
+  const tone = glyphTone(percent, leftPercent)
   const [hovered, setHovered] = useState(false)
-  if (!context && !cache && !limits?.length) return null
+  if (!meter && !cache && !limits?.length) return null
   const label = glyphAriaLabel({
-    contextPercent: context?.percent ?? null,
+    contextPercent: percent,
     cache,
     account: binding && leftPercent !== null ? { name: multi ? accountName : 'Account', leftPercent, windowLabel: limitLabel(binding.limit, kind) } : null,
   })
@@ -121,7 +122,7 @@ export function StatusGlyph({ provider, running }: { provider: ProviderInstance;
   const budgetTick = tick ? `<path d="M12 .8v3.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" transform="rotate(${Math.round(tick * 3600) / 10} 12 12)"/>` : ''
   const backdrop = `${head}<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.5" opacity=".2"/>${cache && cache.state !== 'cold' ? `<circle cx="12" cy="12" r="2.5" fill="currentColor" opacity="${cacheDotOpacity(cache)}"/>` : ''}${budgetTick}</svg>`
   // Context used: eases from the old share to the new one after each turn (native ring, N2); it mounts at its value.
-  const ring = context ? ringValue({ size: 24, radius: 9, strokeWidth: 2.5, fraction: context.percent / 100 }) : null
+  const ring = percent !== null ? ringValue({ size: 24, radius: 9, strokeWidth: 2.5, fraction: percent / 100 }) : null
   const trigger = (
     <div
       testId="composer-status"
@@ -152,19 +153,28 @@ export function StatusGlyph({ provider, running }: { provider: ProviderInstance;
           side="top"
           align="end"
           sideOffset={10}
-          still={state.instant}
-          materialize={state.instant ? undefined : { origin: ORIGIN }}
+          // Opened many times a day: it appears at once, with no entrance.
+          still
           onMouseEnter={() => ctl.popupEnter()}
           onMouseLeave={() => ctl.popupLeave()}
           style={{ ...popoverStyle(t), borderRadius: RADIUS, boxShadow: shadowXl(t), width: WIDTH, maxWidth: Math.max(WIDTH / 2, windowWidth - 32), padding: PAD, display: 'flex', flexDirection: 'column' }}
         >
           <HoverScopeProvider ctl={ctl as never}>
-            <UsagePopover usage={usage} kind={kind} window={window} compactAt={compactAt} cache={cache} remaining={remaining} limits={limits} accountName={multi ? accountName : null} accountColor={account?.color ?? null} refresh={thread && refreshAt !== null ? { point: refreshAt, tick, disabled: !!running || rotating, onRefresh: () => void refreshContext(thread.id, (thread as StateThread).machineId) } : undefined} />
+            <UsagePopover context={meter} kind={kind} window={window} compactAt={compactAt} cache={cache} remaining={remaining} limits={limits} accountName={multi ? accountName : null} accountColor={account?.color ?? null} refresh={thread && refreshAt !== null ? { point: refreshAt, tick, disabled: !!running || rotating, onRefresh: () => void refreshContext(thread.id, (thread as StateThread).machineId) } : undefined} />
           </HoverScopeProvider>
         </PopupLayer>
       )}
     </div>
   )
+}
+
+/**
+ * The context meter's view from today's `ProviderUsage`: size and window only. The auto-compact point, the compacted
+ * state and the last turn's tokens arrive with per-turn token records.
+ */
+export function contextView(usage: ProviderUsage | undefined): ContextView | null {
+  const context = contextUsage(usage?.context)
+  return context ? { window: context.window, used: context.used, compacted: false, autoCompactAt: null, lastTurn: null } : null
 }
 
 /** Tailwind `shadow-xl` (its larger layer), `popover.tsx`'s `rounded-2xl shadow-xl`. */
@@ -182,8 +192,8 @@ function useOpenClock(): number {
   return now
 }
 
-function UsagePopover({
-  usage,
+export function UsagePopover({
+  context,
   kind,
   window,
   compactAt,
@@ -194,7 +204,8 @@ function UsagePopover({
   accountColor,
   refresh,
 }: {
-  usage?: ProviderUsage
+  /** The context window, or null before any report. */
+  context: ContextView | null
   kind: ProviderInstance['kind']
   window: PromptCacheWindow | null
   /** When Kybern compacts this thread if it stays idle (a local time), or `null`. */
@@ -209,8 +220,7 @@ function UsagePopover({
 }) {
   const t = useTheme()
   const now = useOpenClock()
-  const context = usage ? contextUsage(usage.context) : null
-  const ctxTone = context && context.percent >= 95 ? 'critical' : context && context.percent >= 80 ? 'warning' : 'normal'
+  const figures = context ? contextFigures(context) : null
   const detail = !window || !cache ? null : promptCacheCaption(window, cache.state, remaining, cache.state === 'warm' ? compactAt : null)
   const muted = ink(t, t.variant === 'dark' ? 0.58 : 0.598)
   return (
@@ -226,15 +236,21 @@ function UsagePopover({
       )}
       <div style={{ display: 'flex', flexDirection: 'column' }}>
         <Heading label="Context window" muted={muted} style={{ marginBottom: 12 }}>
-          <BigValue color={t.text}>{context ? `${Math.round(context.percent)}%` : '—'}</BigValue>
+          <BigValue color={figures?.percent != null ? t.text : muted}>{figures?.percent != null ? `${Math.round(figures.percent)}%` : '—'}</BigValue>
         </Heading>
         {/* The heading's `mb-3` and the caption's `mt-2` are adjacent block margins on the desktop: they collapse to 12px, not 20. */}
-        {context ? <>
-          <UsageMeter percent={context.percent} tone={ctxTone} label="Context used" tick={refresh?.tick ?? undefined} />
-          <div style={{ display: 'flex', flexWrap: 'wrap', marginTop: 8 }}>
-            <Label color={t.text} size={SM} lineHeight={SM * 1.5}>{context.used.toLocaleString()}</Label>
-            <Label color={muted} size={SM} lineHeight={SM * 1.5}>{` of ${context.window.toLocaleString()} tokens`}</Label>
+        {context && figures ? <>
+          <UsageMeter percent={figures.percent ?? 0} tone={figures.tone} label="Context used" ticks={[...(figures.tick !== null ? [{ at: figures.tick, testId: 'composer-status-compact-tick' }] : []), ...(refresh?.tick != null ? [{ at: refresh.tick, testId: 'composer-status-tick' }] : [])]} />
+          <div testId="composer-status-context" style={{ display: 'flex', flexWrap: 'wrap', marginTop: 8 }}>
+            {context.used !== null
+              ? <><Label color={t.text} size={SM} lineHeight={SM * 1.5}>{context.used.toLocaleString()}</Label><Label color={muted} size={SM} lineHeight={SM * 1.5}>{` of ${context.window.toLocaleString()} tokens`}</Label></>
+              : <Caption color={muted}>{figures.caption}</Caption>}
           </div>
+          {(figures.compactAt || figures.lastTurn) && <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 12 }}>
+            {/* The small mark before the value is the tick on the meter it names. */}
+            {figures.compactAt && <Fact testId="composer-status-compact" label="Compacts at" value={figures.compactAt} muted={muted} mark={<div style={{ width: 2, height: 10, borderRadius: 1, backgroundColor: t.text, flexShrink: 0 }} />} />}
+            {figures.lastTurn && <Fact testId="composer-status-last-turn" label="Last turn" value={figures.lastTurn} muted={muted} />}
+          </div>}
         </> : <Caption color={muted}>Context usage hasn’t been reported yet.</Caption>}
         {refresh && (
           <div testId="composer-status-refresh" style={{ display: 'flex', flexDirection: 'column', marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderColor: ink(t, 0.06) }}>
@@ -320,8 +336,19 @@ function Caption({ children, color, style }: { children: string; color: string; 
   return <text style={{ color, fontSize: SM, lineHeight: SM * 1.5, minWidth: 0, userSelect: 'none', ...style }}>{children}</text>
 }
 
+/** A muted name and its value on one line; `mark` sits before the value (the tick it names). */
+function Fact({ label, value, muted, mark, testId }: { label: string; value: string; muted: string; mark?: React.ReactNode; testId: string }) {
+  const t = useTheme()
+  return (
+    <div testId={testId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, minWidth: 0 }}>
+      <Label color={muted} size={SM} lineHeight={SM * 1.5} style={{ flexShrink: 0 }}>{label}</Label>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>{mark}<Label color={t.text} size={SM} lineHeight={SM * 1.5} truncate>{value}</Label></div>
+    </div>
+  )
+}
+
 /** `provider-usage-meter`: a 4px pill, ink 10% track, ink 65% fill (warning or destructive near the limit). */
-function UsageMeter({ percent, tone, label, tick }: { percent: number; tone: 'normal' | 'warning' | 'critical'; label: string; /** Where a Coordinator refreshes, as a share of the window (0-1): a 2 × 12 px mark across the track. */ tick?: number }) {
+function UsageMeter({ percent, tone, label, ticks }: { percent: number; tone: 'normal' | 'warning' | 'critical'; label: string; /** Marks across the track, each a share of the window (0-1): where the agent compacts, where a Coordinator refreshes. 2 × 12 px. */ ticks: { at: number; testId: string }[] }) {
   const t = useTheme()
   const fill = tone === 'critical' ? t.v('--destructive') : tone === 'warning' ? t.warning : ink(t, 0.65)
   const meter = (
@@ -329,14 +356,16 @@ function UsageMeter({ percent, tone, label, tick }: { percent: number; tone: 'no
       <div style={{ width: `${Math.max(0, Math.min(100, percent))}%`, height: 4, borderRadius: 2, backgroundColor: fill }} />
     </div>
   )
-  if (tick === undefined) return meter
+  if (!ticks.length) return meter
   return (
     <div style={{ position: 'relative', display: 'flex', flexDirection: 'column' }}>
       {meter}
-      <div style={{ position: 'absolute', top: -4, left: 0, right: 0, display: 'flex', pointerEvents: 'none' }}>
-        <div style={{ width: `${Math.max(0, Math.min(100, tick * 100))}%`, flexShrink: 0 }} />
-        <div testId="composer-status-tick" style={{ marginLeft: -1, width: 2, height: 12, borderRadius: 1, backgroundColor: t.text, flexShrink: 0 }} />
-      </div>
+      {ticks.map(tick => (
+        <div key={tick.testId} style={{ position: 'absolute', top: -4, left: 0, right: 0, display: 'flex', pointerEvents: 'none' }}>
+          <div style={{ width: `${Math.max(0, Math.min(100, tick.at * 100))}%`, flexShrink: 0 }} />
+          <div testId={tick.testId} style={{ marginLeft: -1, width: 2, height: 12, borderRadius: 1, backgroundColor: t.text, flexShrink: 0 }} />
+        </div>
+      ))}
     </div>
   )
 }
