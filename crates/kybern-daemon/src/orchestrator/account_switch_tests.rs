@@ -33,7 +33,7 @@ fn codex_accounts(fixture: &Fixture) -> Thread {
         .unwrap();
     fixture
         .orchestrator
-        .emit(thread.id, Some(turn), EventPayload::TurnFailed { error: "You've hit your usage limit for the 5-hour window.".into(), problem: None })
+        .emit(thread.id, Some(turn), EventPayload::TurnFailed { error: "You've hit your usage limit for the 5-hour window.".into(), problem: None, turn_usage: None })
         .unwrap();
     fixture.store.thread_get(thread.id).unwrap().unwrap()
 }

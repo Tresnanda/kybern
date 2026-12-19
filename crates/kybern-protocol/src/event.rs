@@ -263,6 +263,10 @@ pub enum EventPayload {
         /// Durable identity of the terminal non-empty root assistant message.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         terminal_message_id: Option<MessageId>,
+        /// The turn's tokens as the harness reported them (`usage` is the same in the legacy shape).
+        /// Absent on events from before it existed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn_usage: Option<TurnUsage>,
     },
     TurnFailed {
         error: String,
@@ -270,6 +274,9 @@ pub enum EventPayload {
         /// on. Absent on events from before it existed and when Kybern can't tell; `error` is then all there is.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<crate::rpc::Problem>,
+        /// What the failed turn used before it ended, when the harness said.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn_usage: Option<TurnUsage>,
     },
     ProviderCommandsUpdated {
         commands: Vec<crate::ProviderCommand>,
@@ -582,6 +589,7 @@ mod kind_tests {
             EventPayload::TurnFailed {
                 error: "Invalid API key".into(),
                 problem: Some(crate::rpc::Problem::new(crate::rpc::ProblemKind::SignedOut, "Invalid API key")),
+                turn_usage: None,
             },
             EventPayload::ProviderUsageUpdated { usage: Default::default() },
             EventPayload::IdleCompactionStarted {

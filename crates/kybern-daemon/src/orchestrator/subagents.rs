@@ -75,6 +75,9 @@ struct Child {
     terminal_text: Option<String>,
     keys: Vec<String>,
     calls: HashSet<String>,
+    /// The usage last written to `turn_usage` for `turn_id`, so a report that comes after the turn settled
+    /// (Claude Code's last subagent request arrives with the launch call's result) can update its row.
+    recorded_usage: Option<TurnUsage>,
 }
 
 fn thread_status(status: RuntimeTaskStatus) -> ThreadStatus {
@@ -313,6 +316,7 @@ impl Orchestrator {
                     terminal_text: None,
                     keys: keys.clone(),
                     calls: HashSet::new(),
+                    recorded_usage: None,
                 });
                 true
             }
@@ -369,8 +373,16 @@ impl Orchestrator {
         if settled && router.children.get(&child_thread.id).is_some_and(|child| child.turn_open) {
             self.subagent_ensure_started(&mut router, child_thread.id)?;
             if let Some(child) = router.children.get_mut(&child_thread.id) {
-                self.subagent_finish_turn(child_thread.id, child, task)?;
+                self.subagent_finish_turn(child_thread.id, child, task, provider)?;
             }
+        } else if settled
+            && task.turn_usage.is_some()
+            && let Some(child) = router.children.get_mut(&child_thread.id)
+            && child.recorded_usage.is_some()
+        {
+            let usage = Self::subagent_turn_usage(task, provider, task.status == RuntimeTaskStatus::Failed);
+            let duration_ms = task.stats.duration_ms.unwrap_or_else(|| child.started.elapsed().as_millis() as u64);
+            self.subagent_record_usage(child_thread.id, child, &usage, duration_ms)?;
         }
         if settled {
             // Late ids can no longer route anywhere; free them.
@@ -441,13 +453,40 @@ impl Orchestrator {
         by_parent_task.or(by_launch_call).copied().unwrap_or(root)
     }
 
-    fn subagent_finish_turn(&self, child_id: ThreadId, child: &mut Child, task: &RuntimeTask) -> Result<()> {
+    /// A subagent turn's tokens: the harness's record, else one derived from the legacy shape.
+    fn subagent_turn_usage(task: &RuntimeTask, provider: ProviderKind, failed: bool) -> TurnUsage {
+        let mut usage = task.turn_usage.clone().unwrap_or_else(|| match &task.usage {
+            Some(usage) => super::derived_turn_usage(provider, usage),
+            None => TurnUsage::unavailable(),
+        });
+        if failed && usage.status == TurnUsageStatus::Complete {
+            usage.status = TurnUsageStatus::Partial;
+        }
+        usage
+    }
+
+    /// Write the subagent turn's `turn_usage` row (again, when its usage changed after it settled).
+    fn subagent_record_usage(&self, child_id: ThreadId, child: &mut Child, usage: &TurnUsage, duration_ms: u64) -> Result<()> {
+        if child.recorded_usage.as_ref() == Some(usage) {
+            return Ok(());
+        }
+        let Some(thread) = self.inner.store.thread_get(child_id)? else { return Ok(()) };
+        self.inner.store.usage_insert(&super::turn_usage_row(&thread, child.turn_id, usage, None, duration_ms))?;
+        child.recorded_usage = Some(usage.clone());
+        Ok(())
+    }
+
+    fn subagent_finish_turn(&self, child_id: ThreadId, child: &mut Child, task: &RuntimeTask, provider: ProviderKind) -> Result<()> {
         child.turn_open = false;
         child.active_message = None;
         let duration_ms = task.stats.duration_ms.unwrap_or_else(|| child.started.elapsed().as_millis() as u64);
-        if task.status == RuntimeTaskStatus::Failed {
+        let failed = task.status == RuntimeTaskStatus::Failed;
+        let turn_usage = Self::subagent_turn_usage(task, provider, failed);
+        child.recorded_usage = None;
+        self.subagent_record_usage(child_id, child, &turn_usage, duration_ms)?;
+        if failed {
             let error = task.detail.clone().filter(|detail| !detail.trim().is_empty()).unwrap_or_else(|| "The subagent failed.".into());
-            self.emit(child_id, Some(child.turn_id), EventPayload::TurnFailed { error, problem: None })?;
+            self.emit(child_id, Some(child.turn_id), EventPayload::TurnFailed { error, problem: None, turn_usage: Some(turn_usage) })?;
         } else {
             self.emit(
                 child_id,
@@ -457,10 +496,11 @@ impl Orchestrator {
                         RuntimeTaskStatus::Stopped | RuntimeTaskStatus::Interrupted => StopReason::Interrupted,
                         _ => StopReason::Completed,
                     },
-                    usage: task.usage.clone().unwrap_or_default(),
+                    usage: turn_usage.legacy(),
                     cost_usd: None,
                     duration_ms,
                     terminal_message_id: child.terminal_message,
+                    turn_usage: Some(turn_usage),
                 },
             )?;
         }
@@ -637,6 +677,7 @@ impl Orchestrator {
                             cost_usd: None,
                             duration_ms: state.started.elapsed().as_millis() as u64,
                             terminal_message_id: state.terminal_message,
+                            turn_usage: None,
                         },
                     )?;
                 }

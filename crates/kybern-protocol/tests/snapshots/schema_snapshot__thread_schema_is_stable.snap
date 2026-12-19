@@ -402,6 +402,7 @@ expression: schema_for!(Thread)
       ]
     },
     "Usage": {
+      "description": "A turn's tokens in the shape clients before [`TurnUsage`] read. One meaning for every harness:\n`input_tokens` excludes cache reads and cache writes, which are `cache_read_tokens` and\n`cache_write_tokens`; `output_tokens` includes reasoning.",
       "type": "object",
       "properties": {
         "input_tokens": {

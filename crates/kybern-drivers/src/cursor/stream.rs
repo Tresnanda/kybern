@@ -417,6 +417,7 @@ impl Stream {
                     usage: None,
                     stats: RuntimeTaskStats::default(),
                     capabilities: RuntimeTaskCapabilities::default(),
+                    turn_usage: None,
                 }));
             }
             let name = if kind == "mcp" {
@@ -549,6 +550,7 @@ impl Stream {
                 cost_usd: None, // Local billed usage IDs differ from SDK run IDs.
                 duration_ms: result["durationMs"].as_u64().unwrap_or(0),
                 anchors: TurnAnchors { turn_id: self.run.clone(), previous_end: None },
+                turn_usage: None,
             });
             TurnOutcome::Completed
         } else if status == "cancelled" {
@@ -558,6 +560,7 @@ impl Stream {
                 cost_usd: None,
                 duration_ms: result["durationMs"].as_u64().unwrap_or(0),
                 anchors: TurnAnchors { turn_id: self.run.clone(), previous_end: None },
+                turn_usage: None,
             });
             TurnOutcome::Cancelled { checkpointed }
         } else {
@@ -637,7 +640,7 @@ fn checkpoint_state(value: &Value) -> CheckpointState {
 fn context_usage(value: &Value) -> Option<ContextUsage> {
     let used_tokens = value.get("usedTokens")?.as_u64()?;
     let window_tokens = value.get("maxTokens")?.as_u64().filter(|&max| max > 0)?;
-    Some(ContextUsage { used_tokens, window_tokens })
+    Some(ContextUsage { used_tokens, window_tokens, unknown: false, auto_compact_tokens: None })
 }
 
 fn usage(value: &Value) -> Usage {
@@ -758,7 +761,7 @@ mod tests {
     fn a_run_that_needs_a_sign_in_fails_with_a_signed_out_problem() {
         let mut stream = started();
         let events = stream.handle(&json!({"type":"run_failed","runId":"r1","error":"Authentication required"}));
-        let Some(DriverEvent::TurnFailed { error, problem }) = events.last() else { panic!("{events:?}") };
+        let Some(DriverEvent::TurnFailed { error, problem, turn_usage: _ }) = events.last() else { panic!("{events:?}") };
         assert_eq!(error, "Authentication required");
         let problem = problem.as_ref().expect("a signed-out problem");
         assert_eq!((problem.kind, problem.subject.as_deref()), (kybern_protocol::rpc::ProblemKind::SignedOut, Some("cursor")));
@@ -897,7 +900,7 @@ mod tests {
                 matches!(
                     event,
                     DriverEvent::UsageUpdated(ProviderUsage {
-                        context: Some(ContextUsage { used_tokens: 42_000, window_tokens: 200_000 }),
+                        context: Some(ContextUsage { used_tokens: 42_000, window_tokens: 200_000, unknown: _, auto_compact_tokens: _ }),
                         ..
                     })
                 )

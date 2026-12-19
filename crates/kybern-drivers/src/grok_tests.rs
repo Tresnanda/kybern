@@ -206,6 +206,7 @@ fn turn_end(duration_ms: u64) -> DriverEvent {
         cost_usd: None,
         duration_ms,
         anchors: Default::default(),
+        turn_usage: None,
     }
 }
 
@@ -356,7 +357,9 @@ fn completion_notices_and_failed_prompts_name_usage_limits_and_xai_errors() {
     };
     assert!(matches!(done("end_turn", None), DriverEvent::TurnCompleted { stop_reason: StopReason::Completed, duration_ms: 5, .. }));
     assert!(matches!(done("cancelled", None), DriverEvent::TurnCompleted { stop_reason: StopReason::Interrupted, .. }));
-    let DriverEvent::TurnFailed { error, problem } = done("error", Some(json!("Model overloaded, try again later"))) else { panic!() };
+    let DriverEvent::TurnFailed { error, problem, turn_usage: _ } = done("error", Some(json!("Model overloaded, try again later"))) else {
+        panic!()
+    };
     assert_eq!(error, "Model overloaded, try again later");
     assert_eq!(problem.and_then(|problem| problem.subject).as_deref(), Some("network"));
     let DriverEvent::TurnFailed { problem, .. } = done("rate_limit", None) else { panic!() };

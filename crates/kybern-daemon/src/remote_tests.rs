@@ -1133,6 +1133,7 @@ async fn a_follow_up_over_rpc_reopens_the_run_and_every_broadcast_keeps_task_and
         cost_usd: None,
         duration_ms: 1,
         terminal_message_id: None,
+        turn_usage: None,
     };
     let started = || EventPayload::TurnStarted { message_id: Uuid::now_v7(), message: UserMessage::text("go") };
     let in_step = |task: &TaskItem| match task.status {
@@ -1486,6 +1487,7 @@ async fn harness_updates_wait_for_turns_and_block_new_sends_during_installation(
         started_at: now,
         updated_at: now,
         completed_at: None,
+        turn_usage: None,
     };
     host.state.store.event_append(thread.id, Some(turn_id), EventPayload::RuntimeTaskStarted { task: task.clone() }).unwrap();
     assert!(host.state.orchestrator.idle_harness_for_update(thread.provider.kind).await.unwrap().is_none());

@@ -390,6 +390,17 @@ impl AgentDriver for ClaudeDriver {
             decline_resume_prompt: config.compaction.decline_resume_prompt,
             _native_mcp_config: native_mcp_config,
         });
+        {
+            let mut state = session.state.lock().await;
+            if config.resume_session_id.is_some() {
+                state.ledger_baseline = crate::claude_tokens::LedgerBaseline::unknown();
+            }
+            state.auto_compact_window = config
+                .env
+                .get(AUTO_COMPACT_WINDOW_ENV)
+                .and_then(|value| value.trim().parse().ok())
+                .or(config.compaction.auto_compact_tokens);
+        }
 
         if lent.is_some() {
             let mut state = session.state.lock().await;
@@ -1003,7 +1014,21 @@ struct TurnState {
     /// PreToolUse hooks that failed without refusing a call, oldest first, until the
     /// `hook_no_verdict` warning that stands for each of them arrives.
     hook_failures: VecDeque<HookFailure>,
-    last_total_cost: f64,
+    /// Claude Code's running token and cost totals at the previous result.
+    ledger_baseline: crate::claude_tokens::LedgerBaseline,
+    /// What this turn's root frames showed: the models it ran, whether it started subagents.
+    turn_observed: crate::claude_tokens::TurnObservations,
+    /// The root request now streaming: its message id and usage, merged from `message_start` and each
+    /// `message_delta` (T3's `streamUsage`). It is what the context meter measures.
+    stream_usage: Option<crate::claude_tokens::StreamUsage>,
+    /// Context windows the results reported, by model.
+    context_windows: std::collections::BTreeMap<String, u64>,
+    /// Claude's auto-compact window (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`), when the account or Kybern set it.
+    auto_compact_window: Option<u64>,
+    /// Each subagent's requests, by the tool call that launched it.
+    child_requests: HashMap<String, crate::claude_tokens::ChildRequests>,
+    /// Runtime task id of each subagent launch call.
+    child_tasks: HashMap<String, String>,
     last_bound: Option<(String, Option<String>)>,
     /// `system/init` listed every capability MCP Apps need (`mcp_apps::CLAUDE_MCP_APP_CAPABILITIES`).
     mcp_apps: bool,
@@ -1015,8 +1040,7 @@ struct TurnState {
     current_user_uuid: Option<String>,
     /// An automatic notification can finish before a newly sent user message
     /// is consumed. Carry its accounting until that explicit request finishes.
-    queued_usage: Usage,
-    queued_cost: f64,
+    queued_usage: Option<kybern_protocol::TurnUsage>,
     queued_duration_ms: u64,
     /// Claude Code never answered `initialize` and Kybern stopped it; its exit is no fault of its own.
     startup_stalled: bool,
@@ -1221,6 +1245,17 @@ fn limit_reached_text(kind: Option<&str>, resets_at: Option<i64>, now: i64) -> S
         _ => String::new(),
     };
     format!("Claude Code reached its {window}usage limit.{reset}")
+}
+
+impl TurnState {
+    fn context_usage(&self, used_tokens: u64, window_tokens: u64) -> kybern_protocol::ContextUsage {
+        kybern_protocol::ContextUsage {
+            used_tokens,
+            window_tokens,
+            unknown: false,
+            auto_compact_tokens: crate::claude_tokens::auto_compact_tokens(self.auto_compact_window, window_tokens),
+        }
+    }
 }
 
 impl TurnState {
@@ -1493,6 +1528,7 @@ impl ClaudeSession {
         self.emit(DriverEvent::TurnFailed {
             problem: Some(crate::failure::stalled_start_problem(ProviderKind::ClaudeCode, &detail)),
             error: detail,
+            turn_usage: None,
         })
         .await;
         self.child.kill().await;
@@ -1637,16 +1673,21 @@ impl ClaudeSession {
             "result" => self.handle_result(&v).await,
             // `/clear` (and plan-mode and onboarding resets) discards the conversation: the context is empty again.
             "conversation_reset" => {
-                let window = {
+                let context = {
                     let mut st = self.state.lock().await;
                     if let Some((_, used)) = st.last_context.as_mut() {
                         *used = 0;
                     }
-                    st.context_window
+                    st.stream_usage = None;
+                    // Claude Code sets its running token and cost totals back to zero too.
+                    st.ledger_baseline = crate::claude_tokens::LedgerBaseline::zero();
+                    st.child_requests.clear();
+                    st.child_tasks.clear();
+                    st.context_window.map(|window| st.context_usage(0, window))
                 };
-                if let Some(window_tokens) = window {
+                if let Some(context) = context {
                     self.emit(DriverEvent::UsageUpdated(kybern_protocol::ProviderUsage {
-                        context: Some(kybern_protocol::ContextUsage { used_tokens: 0, window_tokens }),
+                        context: Some(context),
                         limits: None,
                         prompt_cache: None,
                     }))
@@ -1828,6 +1869,18 @@ impl ClaudeSession {
         task.provider_type = st.agent_roles.iter().rev().find(|(id, _)| id == call).map(|(_, role)| role.clone());
     }
 
+    /// A subagent's tokens so far, from the requests its frames showed (`frame` names the launch call, or the
+    /// task id leads to it).
+    async fn child_turn_usage(&self, frame: &Value, task_id: &str) -> Option<kybern_protocol::TurnUsage> {
+        let st = self.state.lock().await;
+        let launch = frame
+            .get("tool_use_id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| st.child_tasks.iter().find(|(_, task)| *task == task_id).map(|(launch, _)| launch.clone()))?;
+        st.child_requests.get(&launch)?.turn_usage()
+    }
+
     async fn handle_system(&self, v: &Value) {
         match v.get("subtype").and_then(|s| s.as_str()).unwrap_or("") {
             "init" => {
@@ -1860,10 +1913,12 @@ impl ClaudeSession {
             "compact_boundary" => {
                 let meta = &v["compact_metadata"];
                 // The conversation now starts from the summary: report that size, not the history's.
-                if let Some(after) = meta.get("post_tokens").and_then(Value::as_u64)
-                    && let Some((_, used)) = self.state.lock().await.last_context.as_mut()
-                {
-                    *used = after;
+                if let Some(after) = meta.get("post_tokens").and_then(Value::as_u64) {
+                    let mut st = self.state.lock().await;
+                    st.stream_usage = None;
+                    if let Some((_, used)) = st.last_context.as_mut() {
+                        *used = after;
+                    }
                 }
                 self.emit(DriverEvent::Notice {
                     level: NoticeLevel::Info,
@@ -1914,6 +1969,13 @@ impl ClaudeSession {
             }
             "task_started" => {
                 if let Some(mut task) = claude_task_started(v) {
+                    if task.kind == RuntimeTaskKind::Agent {
+                        let mut st = self.state.lock().await;
+                        st.turn_observed.has_subagents = true;
+                        if let Some(launch) = v.get("tool_use_id").and_then(Value::as_str) {
+                            st.child_tasks.insert(launch.to_string(), task.id.clone());
+                        }
+                    }
                     self.fill_agent_role(&mut task).await;
                     if task.kind == RuntimeTaskKind::Agent && task.status.is_active() {
                         self.child_inbox.lock().await.active.insert(task.id.clone());
@@ -1928,7 +1990,8 @@ impl ClaudeSession {
                 }
             }
             "task_progress" | "task_updated" => {
-                if let Some(update) = claude_task_update(v) {
+                if let Some(mut update) = claude_task_update(v) {
+                    update.turn_usage = self.child_turn_usage(v, &update.id).await;
                     let terminal = update.status.is_some_and(|status| !status.is_active());
                     if terminal {
                         self.child_inbox.lock().await.finish(&update.id);
@@ -1945,6 +2008,7 @@ impl ClaudeSession {
                     if update.status.is_none() {
                         update.status = Some(RuntimeTaskStatus::Completed);
                     }
+                    update.turn_usage = self.child_turn_usage(v, &update.id).await;
                     self.child_inbox.lock().await.finish(&update.id);
                     self.emit(DriverEvent::RuntimeTaskCompleted(update)).await;
                 }
@@ -1991,6 +2055,26 @@ impl ClaudeSession {
                     *message = Some(id.to_string());
                     *thinking_block = None;
                 }
+                if parent.is_none()
+                    && let (Some(id), Some(model)) =
+                        (ev.pointer("/message/id").and_then(Value::as_str), ev.pointer("/message/model").and_then(Value::as_str))
+                    && model != "<synthetic>"
+                {
+                    let usage = ev.pointer("/message/usage").cloned().unwrap_or_else(|| json!({}));
+                    self.state.lock().await.stream_usage =
+                        Some(crate::claude_tokens::StreamUsage { message_id: id.into(), model: model.into(), usage });
+                    self.measure_context(true).await;
+                }
+            }
+            // `usage` here is the message's so far: it updates the request without a report of its own; the
+            // next request or the result reports it.
+            "message_delta" if parent.is_none() => {
+                if let Some(delta) = ev.get("usage").filter(|usage| usage.is_object())
+                    && let Some(stream) = self.state.lock().await.stream_usage.as_mut()
+                {
+                    crate::claude_tokens::merge_stream_usage(&mut stream.usage, delta);
+                }
+                self.measure_context(false).await;
             }
             "content_block_start" => {
                 if ev.pointer("/content_block/type").and_then(Value::as_str) == Some("thinking") {
@@ -2037,6 +2121,32 @@ impl ClaudeSession {
         }
     }
 
+    /// Measure the root request now streaming for the context meter (T3: input, cache reads and writes, and
+    /// output; usage without input is a placeholder). `report` also tells the daemon, once the window is known.
+    async fn measure_context(&self, report: bool) {
+        let context = {
+            let mut st = self.state.lock().await;
+            let Some(stream) = &st.stream_usage else { return };
+            let tokens = crate::claude_tokens::RequestTokens::sample(&stream.usage);
+            if tokens.input() == 0 {
+                return;
+            }
+            let model = stream.model.clone();
+            let used = tokens.input() + tokens.output;
+            let window = crate::claude_tokens::context_window(&st.context_windows, &model).or(st.context_window);
+            st.last_context = Some((model, used));
+            window.map(|window| st.context_usage(used, window))
+        };
+        if report && let Some(context) = context {
+            self.emit(DriverEvent::UsageUpdated(kybern_protocol::ProviderUsage {
+                context: Some(context),
+                limits: None,
+                prompt_cache: None,
+            }))
+            .await;
+        }
+    }
+
     async fn handle_assistant(&self, v: &Value) {
         let parent = v.get("parent_tool_use_id").and_then(|p| p.as_str()).map(str::to_string);
         if parent.is_none()
@@ -2045,17 +2155,60 @@ impl ClaudeSession {
             self.state.lock().await.last_assistant_uuid = Some(u.to_string());
         }
         let msg = &v["message"];
+        // Claude Code's own notices and API errors come from "<synthetic>", with zero usage that measures nothing.
+        let model = msg.get("model").and_then(Value::as_str).filter(|model| *model != "<synthetic>");
         if parent.is_none()
-            && let (Some(model), Some(usage)) = (msg.get("model").and_then(Value::as_str), msg.get("usage"))
+            && let (Some(model), Some(usage)) = (model, msg.get("usage"))
         {
-            let used = ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
-                .iter()
-                .map(|key| usage.get(*key).and_then(Value::as_u64).unwrap_or(0))
-                .sum();
+            let id = msg.get("id").and_then(Value::as_str);
+            let report = {
+                let mut st = self.state.lock().await;
+                if let Some(id) = id {
+                    st.note_request(id, chrono::Utc::now(), cache_ttl_seconds(usage));
+                }
+                if !st.turn_observed.root_models.iter().any(|seen| seen == model) {
+                    st.turn_observed.root_models.push(model.to_string());
+                }
+                if let Some(id) = id {
+                    st.turn_observed.request(id, model, true);
+                }
+                // T3: a snapshot stands for the request when no stream reported it, or the stream only had a placeholder.
+                let snapshot = crate::claude_tokens::RequestTokens::sample(usage);
+                match st.stream_usage.as_mut() {
+                    Some(stream) if id.is_none_or(|id| id == stream.message_id) => {
+                        let streamed = crate::claude_tokens::RequestTokens::sample(&stream.usage);
+                        let replace = streamed.input() == 0 && snapshot.input() > 0;
+                        if replace {
+                            let output = streamed.output.max(snapshot.output);
+                            stream.usage = usage.clone();
+                            stream.usage["output_tokens"] = json!(output);
+                        }
+                        replace
+                    }
+                    _ => {
+                        st.stream_usage = id.map(|id| crate::claude_tokens::StreamUsage {
+                            message_id: id.into(),
+                            model: model.into(),
+                            usage: usage.clone(),
+                        });
+                        st.stream_usage.is_some()
+                    }
+                }
+            };
+            if report {
+                self.measure_context(true).await;
+            }
+        }
+        if let (Some(launch), Some(usage)) = (parent.as_deref(), msg.get("usage")) {
+            let id = msg.get("id").and_then(Value::as_str);
             let mut st = self.state.lock().await;
-            st.last_context = Some((model.into(), used));
-            if let Some(id) = msg.get("id").and_then(Value::as_str) {
-                st.note_request(id, chrono::Utc::now(), cache_ttl_seconds(usage));
+            // A backgrounded subagent's launch result reports no usage, so its entry is never taken: keep the map small.
+            if !st.child_requests.contains_key(launch) && st.child_requests.len() >= 64 {
+                st.child_requests.clear();
+            }
+            st.child_requests.entry(launch.to_string()).or_default().observe(id, model, usage);
+            if let (Some(id), Some(model)) = (id, model) {
+                st.turn_observed.request(id, model, false);
             }
         }
 
@@ -2110,6 +2263,9 @@ impl ClaudeSession {
                 }
                 "tool_use" => {
                     let name = block.get("name").and_then(|n| n.as_str()).unwrap_or("tool");
+                    if parent.is_none() && matches!(name, "Agent" | "Task") {
+                        self.state.lock().await.turn_observed.has_subagents = true;
+                    }
                     if matches!(name, "Agent" | "Task")
                         && let (Some(id), Some(role)) =
                             (block.get("id").and_then(Value::as_str), block.pointer("/input/subagent_type").and_then(Value::as_str))
@@ -2151,6 +2307,25 @@ impl ClaudeSession {
                 continue;
             }
             let id = block.get("tool_use_id").and_then(|i| i.as_str()).unwrap_or("").to_string();
+            // A subagent's result reports its last request, which none of its frames showed.
+            if v.get("parent_tool_use_id").is_none_or(Value::is_null)
+                && let Some(usage) = structured.as_ref().and_then(|result| result.get("usage"))
+            {
+                let update = {
+                    let mut st = self.state.lock().await;
+                    let task = st.child_tasks.remove(&id);
+                    st.child_requests.remove(&id).and_then(|mut requests| {
+                        requests.observe_final(usage);
+                        Some((task?, requests.turn_usage()?))
+                    })
+                };
+                if let Some((task, turn_usage)) = update {
+                    let mut update = DriverRuntimeTaskUpdate::status(task, RuntimeTaskStatus::Completed);
+                    update.status = None;
+                    update.turn_usage = Some(turn_usage);
+                    self.emit(DriverEvent::RuntimeTaskUpdated(update)).await;
+                }
+            }
             let is_error = block.get("is_error").and_then(|e| e.as_bool()).unwrap_or(false);
             let content = block.get("content").cloned().unwrap_or(Value::Null);
             let output = match &structured {
@@ -2163,32 +2338,30 @@ impl ClaudeSession {
 
     async fn handle_result(&self, v: &Value) {
         let (context, prompt_cache) = {
-            let st = self.state.lock().await;
-            (st.last_context.clone(), st.prompt_cache())
+            let mut st = self.state.lock().await;
+            st.context_windows.extend(crate::claude_tokens::context_windows(v.get("modelUsage")));
+            // The window Claude Code measured the model against; a lookup that misses keeps the last one known.
+            let context = st.last_context.clone().and_then(|(model, used_tokens)| {
+                let window = crate::claude_tokens::context_window(&st.context_windows, &model).or(st.context_window)?;
+                st.context_window = Some(window);
+                Some(st.context_usage(used_tokens, window))
+            });
+            (context, st.prompt_cache())
         };
-        let context = context.and_then(|(model, used_tokens)| {
-            let window_tokens = v
-                .get("modelUsage")
-                .and_then(|models| models.get(&model))
-                .and_then(|model| model.get("contextWindow"))
-                .and_then(Value::as_u64)?;
-            Some(kybern_protocol::ContextUsage { used_tokens, window_tokens })
-        });
-        if let Some(context) = &context {
-            self.state.lock().await.context_window = Some(context.window_tokens);
-        }
         if context.is_some() || prompt_cache.is_some() {
             self.emit(DriverEvent::UsageUpdated(kybern_protocol::ProviderUsage { context, limits: None, prompt_cache })).await;
         }
 
         let subtype = v.get("subtype").and_then(|s| s.as_str()).unwrap_or("");
-        let mut usage = v.get("usage").map(parse_usage).unwrap_or_default();
+        let terminal = v.get("terminal_reason").and_then(|t| t.as_str()).unwrap_or("");
+        let is_error = v.get("is_error").and_then(Value::as_bool) == Some(true);
+        let completed = subtype == "success" && !is_error && !matches!(terminal, "aborted_streaming" | "aborted");
         let mut duration_ms = v.get("duration_ms").and_then(|d| d.as_u64()).unwrap_or(0);
-        let total_cost = v.get("total_cost_usd").and_then(|c| c.as_f64()).unwrap_or(0.0);
-        let (cost_usd, anchors) = {
+        let (turn_usage, anchors) = {
             let mut st = self.state.lock().await;
-            let delta = (total_cost - st.last_total_cost).max(0.0);
-            st.last_total_cost = total_cost;
+            let ledger = st.ledger_baseline.observe(v);
+            let observed = std::mem::take(&mut st.turn_observed);
+            let mut turn_usage = crate::claude_tokens::turn_usage(v, completed, &ledger, &observed);
             st.announced_limits.clear();
             st.text.clear();
             st.thinking.clear();
@@ -2198,48 +2371,63 @@ impl ClaudeSession {
                 && v.pointer("/origin/kind").and_then(Value::as_str) == Some("task-notification")
                 && st.current_user_uuid.is_some()
             {
-                st.queued_usage.add(&usage);
-                st.queued_cost += delta;
+                match st.queued_usage.as_mut() {
+                    Some(queued) => queued.merge(&turn_usage),
+                    None => st.queued_usage = Some(turn_usage),
+                }
                 st.queued_duration_ms = st.queued_duration_ms.saturating_add(duration_ms);
                 drop(st);
                 self.emit(DriverEvent::ResponseBoundary).await;
                 return;
             }
-            usage.add(&std::mem::take(&mut st.queued_usage));
+            if let Some(mut queued) = st.queued_usage.take() {
+                queued.merge(&turn_usage);
+                turn_usage = queued;
+            }
             duration_ms = duration_ms.saturating_add(std::mem::take(&mut st.queued_duration_ms));
-            let cost = delta + std::mem::take(&mut st.queued_cost);
             let anchors = crate::TurnAnchors { turn_id: st.current_user_uuid.take(), previous_end: st.last_assistant_uuid.take() };
-            (Some(cost), anchors)
+            (turn_usage, anchors)
         };
-        let terminal = v.get("terminal_reason").and_then(|t| t.as_str()).unwrap_or("");
+        // Claude Code's cost is only a reference (`turn_usage.reported_cost`): Kybern prices Claude from tokens.
+        let usage = turn_usage.legacy();
+        let cost_usd = None;
         let errors = v
             .get("errors")
             .and_then(|e| e.as_array())
             .map(|a| a.iter().filter_map(|e| e.as_str()).collect::<Vec<_>>().join("; "))
             .unwrap_or_default();
         // Claude reports a rejected token as a result with `is_error` (subtype "success") whose text says why.
-        let rejected_login = v.get("is_error").and_then(Value::as_bool) == Some(true)
+        let rejected_login = is_error
             && self.state.lock().await.lent_login
             && v.get("result")
                 .and_then(Value::as_str)
                 .is_some_and(|text| crate::login_lend::is_login_failure(ProviderKind::ClaudeCode, text));
         // Claude also reports a key it refused, a usage limit and a lost connection as an error result
         // (subtype "success"): the turn failed, and the text says why.
-        let named_failure = v.get("is_error").and_then(Value::as_bool) == Some(true)
+        let named_failure = is_error
             && v.get("result")
                 .and_then(Value::as_str)
                 .is_some_and(|text| crate::failure::classify(ProviderKind::ClaudeCode, text).is_some());
-        let ev = match subtype {
+        let completion = |stop_reason| DriverEvent::TurnCompleted {
+            stop_reason,
+            usage: usage.clone(),
+            cost_usd,
+            duration_ms,
+            anchors: anchors.clone(),
+            turn_usage: Some(turn_usage.clone()),
+        };
+        let mut ev = match subtype {
             _ if (named_failure || rejected_login) && !matches!(terminal, "aborted_streaming" | "aborted") => {
                 DriverEvent::turn_failed(ProviderKind::ClaudeCode, v.get("result").and_then(Value::as_str).unwrap_or_default())
             }
-            "success" => DriverEvent::TurnCompleted { stop_reason: StopReason::Completed, usage, cost_usd, duration_ms, anchors },
-            "error_max_turns" => DriverEvent::TurnCompleted { stop_reason: StopReason::MaxTurns, usage, cost_usd, duration_ms, anchors },
-            _ if terminal == "aborted_streaming" || terminal == "aborted" => {
-                DriverEvent::TurnCompleted { stop_reason: StopReason::Interrupted, usage, cost_usd, duration_ms, anchors }
-            }
+            "success" => completion(StopReason::Completed),
+            "error_max_turns" => completion(StopReason::MaxTurns),
+            _ if terminal == "aborted_streaming" || terminal == "aborted" => completion(StopReason::Interrupted),
             _ => DriverEvent::turn_failed(ProviderKind::ClaudeCode, if errors.is_empty() { format!("claude: {subtype}") } else { errors }),
         };
+        if let DriverEvent::TurnFailed { turn_usage: failed, .. } = &mut ev {
+            *failed = Some(turn_usage.clone());
+        }
         self.emit(ev).await;
     }
 }
@@ -2361,6 +2549,7 @@ fn claude_task_started(value: &Value) -> Option<DriverRuntimeTask> {
             stop: status.is_active(),
             background: status.is_active() && !backgrounded && tool_call_id.is_some() && kind != RuntimeTaskKind::Monitor,
         },
+        turn_usage: None,
     })
 }
 
@@ -2412,6 +2601,7 @@ fn claude_task_update(value: &Value) -> Option<DriverRuntimeTaskUpdate> {
         stats: usage_value.map(|usage| claude_task_stats(Some(usage))),
         capabilities: (backgrounded == Some(true))
             .then_some(RuntimeTaskCapabilities { stop: status.is_none_or(RuntimeTaskStatus::is_active), background: false }),
+        turn_usage: None,
     })
 }
 
@@ -2816,7 +3006,9 @@ mod tests {
             .handle_frame(json!({"type":"result", "subtype":"success", "is_error":true, "result":"Invalid API key · Please run /login",
             "total_cost_usd":0, "duration_ms":1, "usage":{}}))
             .await;
-        let Some(DriverEvent::TurnFailed { error, problem }) = rx.recv().await else { panic!("the turn must fail, not complete") };
+        let Some(DriverEvent::TurnFailed { error, problem, turn_usage: _ }) = rx.recv().await else {
+            panic!("the turn must fail, not complete")
+        };
         assert_eq!(error, "Invalid API key · Please run /login");
         let problem = problem.expect("a signed-out problem");
         assert_eq!((problem.kind, problem.subject.as_deref()), (kybern_protocol::rpc::ProblemKind::SignedOut, Some("claude")));
@@ -2867,12 +3059,15 @@ mod tests {
             .handle_frame(json!({"type":"result", "subtype":"success", "total_cost_usd":0.3,
             "duration_ms":30, "usage":{"input_tokens":3}}))
             .await;
-        let Some(DriverEvent::TurnCompleted { anchors, usage, cost_usd, duration_ms, .. }) = rx.recv().await else {
+        let Some(DriverEvent::TurnCompleted { anchors, usage, cost_usd, duration_ms, turn_usage, .. }) = rx.recv().await else {
             panic!("missing final result")
         };
         assert_eq!(anchors.turn_id.as_deref(), Some("second-user"));
         assert_eq!(usage.input_tokens, 5);
-        assert!((cost_usd.unwrap() - 0.2).abs() < 1e-10);
+        // The notification's share joins the request's: Claude Code's own cost stays a reference.
+        assert_eq!(cost_usd, None);
+        let reported = turn_usage.and_then(|usage| usage.reported_cost).expect("the reported cost");
+        assert!((reported.usd - 0.2).abs() < 1e-10);
         assert_eq!(duration_ms, 50);
 
         handle.send_message("interrupted-user", &UserMessage::text("queued during background work")).await.unwrap();
@@ -4104,7 +4299,7 @@ mod harness_gap_tests {
         let reader = session.clone();
         tokio::spawn(async move { reader.read_loop().await });
         tokio::spawn(watch_startup(session.clone(), initialized, std::time::Duration::from_millis(50)));
-        let DriverEvent::TurnFailed { error, problem } = next_event(&mut rx).await else { panic!("the turn must fail") };
+        let DriverEvent::TurnFailed { error, problem, turn_usage: _ } = next_event(&mut rx).await else { panic!("the turn must fail") };
         assert!(error.contains("didn't answer its startup request"), "{error}");
         let problem = problem.expect("a problem clients can word");
         assert_eq!((problem.kind, problem.subject.as_deref()), (kybern_protocol::rpc::ProblemKind::Internal, Some("claude")));
@@ -4458,3 +4653,7 @@ mod live_target_tests {
         assert!(!model_applied("claude-opus-5", "claude-opus-5-5"));
     }
 }
+
+#[cfg(test)]
+#[path = "claude_usage_replay_tests.rs"]
+mod usage_replay_tests;

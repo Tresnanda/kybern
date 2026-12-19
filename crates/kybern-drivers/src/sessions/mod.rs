@@ -558,6 +558,7 @@ impl History {
                 cost_usd: None,
                 duration_ms: 0,
                 terminal_message_id,
+                turn_usage: None,
             },
         );
         self.turn = None;

@@ -1035,6 +1035,17 @@ expression: schema_for!(ThreadEvent)
           ],
           "format": "uuid"
         },
+        "turn_usage": {
+          "description": "The turn's tokens as the harness reported them (`usage` is the same in the legacy shape).\nAbsent on events from before it existed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "kind": {
           "type": "string",
           "const": "turn_completed"
@@ -1058,6 +1069,17 @@ expression: schema_for!(ThreadEvent)
           "anyOf": [
             {
               "$ref": "#/$defs/Problem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "turn_usage": {
+          "description": "What the failed turn used before it ended, when the harness said.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnUsage"
             },
             {
               "type": "null"
@@ -1987,6 +2009,7 @@ expression: schema_for!(ThreadEvent)
       ]
     },
     "Usage": {
+      "description": "A turn's tokens in the shape clients before [`TurnUsage`] read. One meaning for every harness:\n`input_tokens` excludes cache reads and cache writes, which are `cache_read_tokens` and\n`cache_write_tokens`; `output_tokens` includes reasoning.",
       "type": "object",
       "properties": {
         "input_tokens": {
@@ -3922,6 +3945,17 @@ expression: schema_for!(ThreadEvent)
             }
           ]
         },
+        "turn_usage": {
+          "description": "The task's tokens for its current unit of work (a subagent's latest turn), when the harness\nreported them. `usage` is the same in the legacy shape.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "stats": {
           "$ref": "#/$defs/RuntimeTaskStats",
           "default": {}
@@ -3967,6 +4001,264 @@ expression: schema_for!(ThreadEvent)
         "agent",
         "process",
         "monitor"
+      ]
+    },
+    "TurnUsage": {
+      "description": "A turn's tokens as the harness reported them, counted the way T3 Code counts them.\n\n`input_tokens` includes cache reads and cache writes; `cached_input_tokens` and\n`cache_creation_tokens` are parts of it. `output_tokens` includes reasoning; `reasoning_tokens` is\npart of it. Parts never exceed their totals. An absent count is unknown, not zero.\n\nThe counts are the main agent's own requests. Work its ledger saw beyond them is `other_usage`.\n\nSumming without counting anything twice: a turn's \"with subagents\" total is its own counts plus\n`other_usage`. A subagent thread's turn whose `counted_in_parent` is set is already inside its\nparent turn's `other_usage` (Claude Code runs subagents in the parent's process and ledger), so a sum\nover turns skips it; one without the flag (a Codex child thread, which has a ledger of its own) adds\nto it.",
+      "type": "object",
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/TurnUsageStatus"
+        },
+        "input_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "cached_input_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "cache_creation_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "cache_creation_1h_tokens": {
+          "description": "The part of `cache_creation_tokens` written for one hour (the rest for five minutes), when known.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "output_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reasoning_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "model_calls": {
+          "description": "How many model requests the main agent's counts sum.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "speed": {
+          "description": "The speed or service tier the requests ran at, as the harness named it (Claude Code's `usage.speed`,\nCodex's `serviceTier`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "models": {
+          "description": "Native model ids the harness reported for the main agent's work, in the order it used them.\nEmpty when unknown.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "model_usage": {
+          "description": "The harness ledger's split of the whole turn by model, when it gives one.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelTokenUsage"
+          }
+        },
+        "other_usage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OtherTokenUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "has_subagents": {
+          "description": "The turn started native subagents.",
+          "type": "boolean"
+        },
+        "counted_in_parent": {
+          "description": "A subagent's turn already counted in its parent turn's `other_usage`.",
+          "type": "boolean"
+        },
+        "reported_cost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportedCost"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ]
+    },
+    "TurnUsageStatus": {
+      "description": "How completely the harness reported a turn's tokens (T3 Code's `usageStatus`).",
+      "oneOf": [
+        {
+          "description": "The main agent's totals are the harness's own, exactly.",
+          "type": "string",
+          "const": "complete"
+        },
+        {
+          "description": "Some counts are known but not all: an interrupted or failed turn, a turn recorded before Kybern\ncounted tokens this way, a subagent whose last requests the harness never reported.",
+          "type": "string",
+          "const": "partial"
+        },
+        {
+          "description": "The harness reported nothing Kybern can count.",
+          "type": "string",
+          "const": "unavailable"
+        }
+      ]
+    },
+    "ModelTokenUsage": {
+      "description": "One model's share of everything the harness ran for the turn (main agent, subagents and side\nrequests together), as its own ledger split it. `model` is the id exactly as the harness reported it\n(`[1m]` included). `input_tokens` includes `cached_input_tokens` and `cache_creation_tokens`.",
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "input_tokens": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "cached_input_tokens": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "default": 0
+        },
+        "cache_creation_tokens": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "default": 0
+        },
+        "cache_creation_1h_tokens": {
+          "description": "The part of `cache_creation_tokens` written for one hour (the rest for five minutes), when known.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "output_tokens": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "calls": {
+          "description": "Requests Kybern saw on this model (the main agent's and its subagents'); a harness's own side\nrequests are in the tokens but not counted here.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reported_cost_usd": {
+          "description": "The harness's own figure for this model's share, at its list prices.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "required": [
+        "model",
+        "input_tokens",
+        "output_tokens"
+      ]
+    },
+    "OtherTokenUsage": {
+      "description": "Tokens the harness's process-wide ledger counted beyond the main agent's own requests: native\nsubagents, compaction and side requests such as Claude Code's title and suggestion calls.\n`input_tokens` includes cache reads and writes.",
+      "type": "object",
+      "properties": {
+        "input_tokens": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "output_tokens": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "input_tokens",
+        "output_tokens"
+      ]
+    },
+    "ReportedCost": {
+      "description": "A cost the harness reported for the turn, kept as a reference next to the cost Kybern shows.",
+      "type": "object",
+      "properties": {
+        "usd": {
+          "type": "number",
+          "format": "double"
+        },
+        "source": {
+          "$ref": "#/$defs/CostSource"
+        }
+      },
+      "required": [
+        "usd",
+        "source"
+      ]
+    },
+    "CostSource": {
+      "description": "Where a cost figure came from.",
+      "oneOf": [
+        {
+          "description": "The harness's own per-turn cost (OpenCode, Pi, Grok Build).",
+          "type": "string",
+          "const": "harness"
+        },
+        {
+          "description": "Claude Code's per-result model ledger (`model_usage_since_last_result[*].costUSD`), at list prices.",
+          "type": "string",
+          "const": "claude_result_ledger"
+        },
+        {
+          "description": "The growth of Claude Code's process-wide `total_cost_usd` since the previous result, for versions\nwithout the per-result ledger. Unknown for the first result of a resumed session.",
+          "type": "string",
+          "const": "claude_total_cost"
+        }
       ]
     },
     "AsyncQuestionRequest": {
@@ -4472,12 +4764,26 @@ expression: schema_for!(ThreadEvent)
       "type": "object",
       "properties": {
         "used_tokens": {
+          "description": "The last request's input (cache reads and writes included) plus its output.",
           "type": "integer",
           "format": "uint64",
           "minimum": 0
         },
         "window_tokens": {
           "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "unknown": {
+          "description": "The harness replaced the context (a compaction) and has not measured it since: `used_tokens`\nis 0 and means nothing until the next report.",
+          "type": "boolean"
+        },
+        "auto_compact_tokens": {
+          "description": "The context size at which the harness compacts on its own, when Kybern knows it.",
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint64",
           "minimum": 0
         }

@@ -31,6 +31,7 @@ import type {
   ToolCall,
   TranscriptEntry,
   TurnId,
+  TurnUsage,
   Usage,
   UserMessage,
 } from "./types.ts"
@@ -94,6 +95,8 @@ export type Block =
       error: string | null
       /** What `error` means (signed out, rate limited, ...), when the daemon could tell. */
       problem?: Problem
+      /** The turn's tokens counted the T3 way; `usage` is the same in the legacy shape. */
+      turnUsage?: TurnUsage
     }
   | { kind: "reverted"; id: string; turnId: TurnId; at: string; seq: number; commit: string }
   | {
@@ -355,6 +358,7 @@ function entryToBlock(e: TranscriptEntry): Block | null {
         terminalMessageId: e.terminal_message_id ?? null,
         error: e.error ?? null,
         ...(e.problem ? { problem: e.problem } : {}),
+        ...(e.turn_usage ? { turnUsage: e.turn_usage } : {}),
       }
     default:
       return null
@@ -642,6 +646,7 @@ export function applyEvent(state: ThreadState, ev: ThreadEvent): ThreadState {
           durationMs: ev.duration_ms,
           terminalMessageId: ev.terminal_message_id ?? null,
           error: null,
+          ...(ev.turn_usage ? { turnUsage: ev.turn_usage } : {}),
         },
       ]
       blocks = finishIdleCompaction(blocks, turnId, at, ev.stop_reason !== "completed")
@@ -656,12 +661,13 @@ export function applyEvent(state: ThreadState, ev: ThreadEvent): ThreadState {
           at,
           seq: ev.seq,
           stopReason: "error",
-          usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 },
+          usage: legacyUsage(ev.turn_usage),
           costUsd: null,
           durationMs: 0,
           terminalMessageId: null,
           error: ev.error,
           ...(ev.problem ? { problem: ev.problem } : {}),
+          ...(ev.turn_usage ? { turnUsage: ev.turn_usage } : {}),
         },
       ]
       blocks = finishIdleCompaction(blocks, turnId, at, true)
@@ -679,7 +685,7 @@ export function applyEvent(state: ThreadState, ev: ThreadEvent): ThreadState {
       if (!ev.text) return { ...state, providerUsage: undefined, providerCommands: [], lastSeq: ev.seq }
       return { ...state, providerUsage: undefined, providerCommands: [], blocks: [...blocks, { kind: "notice", id: `notice:${ev.seq}`, turnId: ev.turn_id ?? latestConversationTurnId(blocks), at, seq: ev.seq, level: "info", text: ev.text }], lastSeq: ev.seq }
     case "provider_usage_updated": {
-      const after = ev.usage.context?.used_tokens
+      const after = ev.usage.context?.unknown ? undefined : ev.usage.context?.used_tokens
       const idle = after === undefined ? -1 : findIdleCompaction(blocks, turnId)
       const next = idle < 0 ? blocks : replaceAt(blocks, idle, { ...(blocks[idle] as IdleCompactionBlock), contextAfter: after ?? null })
       return { ...state, blocks: next, providerUsage: mergeProviderUsage(state.providerUsage, ev.usage), lastSeq: ev.seq }
@@ -1645,6 +1651,18 @@ function mergeProviderUsage(previous: ProviderUsage | undefined, next: ProviderU
     else limits.push(merged)
   }
   return { ...previous, ...next, limits }
+}
+
+/** A turn record in the legacy shape (input without cache), as the daemon's `TurnUsage::legacy` gives it. */
+export function legacyUsage(usage: TurnUsage | null | undefined): Usage {
+  const cacheRead = usage?.cached_input_tokens ?? 0
+  const cacheWrite = usage?.cache_creation_tokens ?? 0
+  return {
+    input_tokens: Math.max((usage?.input_tokens ?? 0) - cacheRead - cacheWrite, 0),
+    output_tokens: usage?.output_tokens ?? 0,
+    cache_read_tokens: cacheRead,
+    cache_write_tokens: cacheWrite,
+  }
 }
 
 /** The usage without its context part, as `project_provider_usage` folds a context refresh. */

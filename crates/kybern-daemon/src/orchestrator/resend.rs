@@ -288,12 +288,13 @@ impl Orchestrator {
                     cost_usd: None,
                     duration_ms: 0,
                     terminal_message_id: None,
+                    turn_usage: None,
                 },
                 ThreadStatus::Idle,
                 delegation::TurnOutcome::Completed { stop_reason: StopReason::Interrupted, terminal_message_id: None },
             ),
             ResentTurnEnd::Failed { error, problem } => (
-                EventPayload::TurnFailed { error: error.clone(), problem: problem.map(|problem| *problem) },
+                EventPayload::TurnFailed { error: error.clone(), problem: problem.map(|problem| *problem), turn_usage: None },
                 ThreadStatus::Failed,
                 delegation::TurnOutcome::Failed(error),
             ),
@@ -320,6 +321,7 @@ impl Orchestrator {
             cost_usd: None,
             duration_ms: 0,
             terminal_message_id: None,
+            turn_usage: None,
         };
         if let Err(error) = self.emit(thread_id, Some(turn_id), ended) {
             tracing::warn!(%thread_id, %turn_id, %error, "could not end a superseded resend's turn");

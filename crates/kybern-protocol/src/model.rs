@@ -1488,6 +1488,9 @@ fn default_true() -> bool {
     true
 }
 
+/// A turn's tokens in the shape clients before [`TurnUsage`] read. One meaning for every harness:
+/// `input_tokens` excludes cache reads and cache writes, which are `cache_read_tokens` and
+/// `cache_write_tokens`; `output_tokens` includes reasoning.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Usage {
     pub input_tokens: u64,
@@ -1504,6 +1507,305 @@ impl Usage {
         self.output_tokens += other.output_tokens;
         self.cache_read_tokens += other.cache_read_tokens;
         self.cache_write_tokens += other.cache_write_tokens;
+    }
+}
+
+/// How completely the harness reported a turn's tokens (T3 Code's `usageStatus`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnUsageStatus {
+    /// The main agent's totals are the harness's own, exactly.
+    Complete,
+    /// Some counts are known but not all: an interrupted or failed turn, a turn recorded before Kybern
+    /// counted tokens this way, a subagent whose last requests the harness never reported.
+    #[default]
+    Partial,
+    /// The harness reported nothing Kybern can count.
+    Unavailable,
+}
+
+impl TurnUsageStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Partial => "partial",
+            Self::Unavailable => "unavailable",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "complete" => Some(Self::Complete),
+            "partial" => Some(Self::Partial),
+            "unavailable" => Some(Self::Unavailable),
+            _ => None,
+        }
+    }
+}
+
+/// Tokens the harness's process-wide ledger counted beyond the main agent's own requests: native
+/// subagents, compaction and side requests such as Claude Code's title and suggestion calls.
+/// `input_tokens` includes cache reads and writes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OtherTokenUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+}
+
+/// One model's share of everything the harness ran for the turn (main agent, subagents and side
+/// requests together), as its own ledger split it. `model` is the id exactly as the harness reported it
+/// (`[1m]` included). `input_tokens` includes `cached_input_tokens` and `cache_creation_tokens`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ModelTokenUsage {
+    pub model: String,
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub cached_input_tokens: u64,
+    #[serde(default)]
+    pub cache_creation_tokens: u64,
+    /// The part of `cache_creation_tokens` written for one hour (the rest for five minutes), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_creation_1h_tokens: Option<u64>,
+    pub output_tokens: u64,
+    /// Requests Kybern saw on this model (the main agent's and its subagents'); a harness's own side
+    /// requests are in the tokens but not counted here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calls: Option<u64>,
+    /// The harness's own figure for this model's share, at its list prices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_cost_usd: Option<f64>,
+}
+
+/// Where a cost figure came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CostSource {
+    /// The harness's own per-turn cost (OpenCode, Pi, Grok Build).
+    Harness,
+    /// Claude Code's per-result model ledger (`model_usage_since_last_result[*].costUSD`), at list prices.
+    ClaudeResultLedger,
+    /// The growth of Claude Code's process-wide `total_cost_usd` since the previous result, for versions
+    /// without the per-result ledger. Unknown for the first result of a resumed session.
+    ClaudeTotalCost,
+}
+
+impl CostSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Harness => "harness",
+            Self::ClaudeResultLedger => "claude_result_ledger",
+            Self::ClaudeTotalCost => "claude_total_cost",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "harness" => Some(Self::Harness),
+            "claude_result_ledger" => Some(Self::ClaudeResultLedger),
+            "claude_total_cost" => Some(Self::ClaudeTotalCost),
+            _ => None,
+        }
+    }
+}
+
+/// A cost the harness reported for the turn, kept as a reference next to the cost Kybern shows.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ReportedCost {
+    pub usd: f64,
+    pub source: CostSource,
+}
+
+/// A turn's tokens as the harness reported them, counted the way T3 Code counts them.
+///
+/// `input_tokens` includes cache reads and cache writes; `cached_input_tokens` and
+/// `cache_creation_tokens` are parts of it. `output_tokens` includes reasoning; `reasoning_tokens` is
+/// part of it. Parts never exceed their totals. An absent count is unknown, not zero.
+///
+/// The counts are the main agent's own requests. Work its ledger saw beyond them is `other_usage`.
+///
+/// Summing without counting anything twice: a turn's "with subagents" total is its own counts plus
+/// `other_usage`. A subagent thread's turn whose `counted_in_parent` is set is already inside its
+/// parent turn's `other_usage` (Claude Code runs subagents in the parent's process and ledger), so a sum
+/// over turns skips it; one without the flag (a Codex child thread, which has a ledger of its own) adds
+/// to it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TurnUsage {
+    pub status: TurnUsageStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_creation_tokens: Option<u64>,
+    /// The part of `cache_creation_tokens` written for one hour (the rest for five minutes), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_creation_1h_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_tokens: Option<u64>,
+    /// How many model requests the main agent's counts sum.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_calls: Option<u64>,
+    /// The speed or service tier the requests ran at, as the harness named it (Claude Code's `usage.speed`,
+    /// Codex's `serviceTier`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<String>,
+    /// Native model ids the harness reported for the main agent's work, in the order it used them.
+    /// Empty when unknown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
+    /// The harness ledger's split of the whole turn by model, when it gives one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_usage: Vec<ModelTokenUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_usage: Option<OtherTokenUsage>,
+    /// The turn started native subagents.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_subagents: bool,
+    /// A subagent's turn already counted in its parent turn's `other_usage`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub counted_in_parent: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_cost: Option<ReportedCost>,
+}
+
+impl TurnUsage {
+    /// Nothing to count.
+    pub fn unavailable() -> Self {
+        Self { status: TurnUsageStatus::Unavailable, ..Self::default() }
+    }
+
+    /// Main-agent counts with the parts clamped to their totals.
+    pub fn counted(
+        status: TurnUsageStatus,
+        input: u64,
+        cached: Option<u64>,
+        creation: Option<u64>,
+        output: u64,
+        reasoning: Option<u64>,
+    ) -> Self {
+        let cached = cached.map(|tokens| tokens.min(input));
+        let creation = creation.map(|tokens| tokens.min(input - cached.unwrap_or(0)));
+        Self {
+            status,
+            input_tokens: Some(input),
+            cached_input_tokens: cached,
+            cache_creation_tokens: creation,
+            output_tokens: Some(output),
+            reasoning_tokens: reasoning.map(|tokens| tokens.min(output)),
+            ..Self::default()
+        }
+    }
+
+    /// The same counts in the shape older clients read: input without cache reads and writes.
+    pub fn legacy(&self) -> Usage {
+        let input = self.input_tokens.unwrap_or(0);
+        let cache_read = self.cached_input_tokens.unwrap_or(0);
+        let cache_write = self.cache_creation_tokens.unwrap_or(0);
+        Usage {
+            input_tokens: input.saturating_sub(cache_read).saturating_sub(cache_write),
+            output_tokens: self.output_tokens.unwrap_or(0),
+            cache_read_tokens: cache_read,
+            cache_write_tokens: cache_write,
+        }
+    }
+
+    /// Counts in the legacy shape (input without cache), for a harness that reports nothing better.
+    pub fn from_legacy(usage: &Usage, status: TurnUsageStatus) -> Self {
+        if *usage == Usage::default() {
+            return Self { status: TurnUsageStatus::Unavailable, ..Self::default() };
+        }
+        let input = usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens;
+        Self::counted(status, input, Some(usage.cache_read_tokens), Some(usage.cache_write_tokens), usage.output_tokens, None)
+    }
+
+    /// Fold a later part of the same turn into this one: the provisional result Claude Code sends before
+    /// background tasks finish, a result queued from an automatic notification. Counts add, a known count
+    /// stays known only when both are, and the status is the weaker of the two.
+    pub fn merge(&mut self, later: &TurnUsage) {
+        fn add(left: Option<u64>, right: Option<u64>) -> Option<u64> {
+            Some(left? + right?)
+        }
+        let unknown = |usage: &TurnUsage| usage.status == TurnUsageStatus::Unavailable;
+        if unknown(later) && later.input_tokens.is_none() {
+            self.merge_annotations(later);
+            if self.status == TurnUsageStatus::Complete {
+                self.status = TurnUsageStatus::Partial;
+            }
+            return;
+        }
+        if unknown(self) && self.input_tokens.is_none() {
+            let mut merged = later.clone();
+            merged.merge_annotations(self);
+            if merged.status == TurnUsageStatus::Complete {
+                merged.status = TurnUsageStatus::Partial;
+            }
+            *self = merged;
+            return;
+        }
+        self.status = match (self.status, later.status) {
+            (TurnUsageStatus::Complete, TurnUsageStatus::Complete) => TurnUsageStatus::Complete,
+            _ => TurnUsageStatus::Partial,
+        };
+        self.input_tokens = add(self.input_tokens, later.input_tokens);
+        self.cached_input_tokens = add(self.cached_input_tokens, later.cached_input_tokens);
+        self.cache_creation_tokens = add(self.cache_creation_tokens, later.cache_creation_tokens);
+        self.cache_creation_1h_tokens = add(self.cache_creation_1h_tokens, later.cache_creation_1h_tokens);
+        self.output_tokens = add(self.output_tokens, later.output_tokens);
+        self.model_calls = add(self.model_calls, later.model_calls);
+        self.reasoning_tokens = match (self.reasoning_tokens, later.reasoning_tokens) {
+            (None, None) => None,
+            (left, right) => Some(left.unwrap_or(0) + right.unwrap_or(0)),
+        };
+        self.merge_annotations(later);
+    }
+
+    fn merge_annotations(&mut self, other: &TurnUsage) {
+        for model in &other.models {
+            if !self.models.contains(model) {
+                self.models.push(model.clone());
+            }
+        }
+        for part in &other.model_usage {
+            match self.model_usage.iter_mut().find(|mine| mine.model == part.model) {
+                Some(mine) => {
+                    mine.input_tokens += part.input_tokens;
+                    mine.cached_input_tokens += part.cached_input_tokens;
+                    mine.cache_creation_tokens += part.cache_creation_tokens;
+                    mine.cache_creation_1h_tokens = mine.cache_creation_1h_tokens.zip(part.cache_creation_1h_tokens).map(|(a, b)| a + b);
+                    mine.output_tokens += part.output_tokens;
+                    mine.calls = match (mine.calls, part.calls) {
+                        (None, None) => None,
+                        (left, right) => Some(left.unwrap_or(0) + right.unwrap_or(0)),
+                    };
+                    mine.reported_cost_usd = match (mine.reported_cost_usd, part.reported_cost_usd) {
+                        (None, None) => None,
+                        (left, right) => Some(left.unwrap_or(0.0) + right.unwrap_or(0.0)),
+                    };
+                }
+                None => self.model_usage.push(part.clone()),
+            }
+        }
+        self.other_usage = match (self.other_usage, other.other_usage) {
+            (Some(left), Some(right)) => Some(OtherTokenUsage {
+                input_tokens: left.input_tokens + right.input_tokens,
+                output_tokens: left.output_tokens + right.output_tokens,
+            }),
+            (left, right) => left.or(right),
+        };
+        self.has_subagents |= other.has_subagents;
+        self.counted_in_parent |= other.counted_in_parent;
+        if self.speed.is_none() {
+            self.speed = other.speed.clone();
+        }
+        self.reported_cost = match (self.reported_cost, other.reported_cost) {
+            (Some(left), Some(right)) => Some(ReportedCost {
+                usd: left.usd + right.usd,
+                source: if left.source == right.source { left.source } else { CostSource::ClaudeTotalCost },
+            }),
+            (left, right) => left.or(right),
+        };
     }
 }
 
@@ -1622,6 +1924,10 @@ pub struct RuntimeTask {
     pub last_tool_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
+    /// The task's tokens for its current unit of work (a subagent's latest turn), when the harness
+    /// reported them. `usage` is the same in the legacy shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_usage: Option<TurnUsage>,
     #[serde(default)]
     pub stats: RuntimeTaskStats,
     #[serde(default)]
@@ -2828,6 +3134,9 @@ pub enum TranscriptEntry {
         /// The classified cause of `error`, when Kybern could tell (from `TurnFailed::problem`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<crate::rpc::Problem>,
+        /// The turn's tokens counted the T3 way, from `TurnCompleted`/`TurnFailed::turn_usage`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn_usage: Option<TurnUsage>,
     },
     /// Stable launch row for a provider-owned task. Later snapshots update the
     /// task in place; `seq` remains the first event that made it visible.
@@ -3955,10 +4264,24 @@ impl PromptCache {
         Self { ttl_seconds: None, expires_at: None, estimated: false }
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ContextUsage {
+    /// The last request's input (cache reads and writes included) plus its output.
     pub used_tokens: u64,
     pub window_tokens: u64,
+    /// The harness replaced the context (a compaction) and has not measured it since: `used_tokens`
+    /// is 0 and means nothing until the next report.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unknown: bool,
+    /// The context size at which the harness compacts on its own, when Kybern knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_compact_tokens: Option<u64>,
+}
+
+impl ContextUsage {
+    pub fn new(used_tokens: u64, window_tokens: u64) -> Self {
+        Self { used_tokens, window_tokens, unknown: false, auto_compact_tokens: None }
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct UsageLimit {

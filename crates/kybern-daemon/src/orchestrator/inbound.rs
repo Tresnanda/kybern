@@ -791,6 +791,7 @@ impl Orchestrator {
             context_usage: std::sync::Mutex::new(None),
             instructions_unconfirmed: std::sync::atomic::AtomicBool::new(false),
             steers: super::SteerTracker::default(),
+            unclaimed_usage: tokio::sync::Mutex::new(None),
         });
         // The thread's own title already reads "From <machine> · …": the bubble names the calling thread once.
         let origin_title = thread.inbound.as_ref().map(|info| info.title.as_str()).unwrap_or(thread.title.as_str());
@@ -904,6 +905,7 @@ impl Orchestrator {
                 cost_usd: None,
                 duration_ms: session.started.elapsed().as_millis() as u64,
                 terminal_message_id: None,
+                turn_usage: None,
             },
         );
         if let Ok(Some(mut thread)) = self.inner.store.thread_get(thread_id)
@@ -941,6 +943,7 @@ impl Orchestrator {
                         cost_usd: None,
                         duration_ms: 0,
                         terminal_message_id: None,
+                        turn_usage: None,
                     },
                 )?;
             }

@@ -631,6 +631,7 @@ impl AgentDriver for CodexDriver {
         let mut lifetime = crate::ndjson::SessionLifetime::new(child.clone());
         let (tx, rx) = mpsc::channel(1024);
         let mut state = State::new(config.permission_mode);
+        state.auto_compact_tokens = config.compaction.auto_compact_tokens;
         state.model = config.model.clone();
         state.effort = config.effort.clone();
         let session = CodexSession::new(child, tx, state, config.native_tool_bridge.clone());
@@ -742,6 +743,7 @@ impl AgentDriver for CodexDriver {
             .ok_or_else(|| DriverError::Protocol(format!("{method}: no thread id in response")))?
             .to_string();
         let model = resp.get("model").and_then(|m| m.as_str()).map(str::to_string);
+        session.state.lock().await.service_tier = resp.get("serviceTier").and_then(Value::as_str).map(str::to_string);
         if let Err(error) = ensure_requested_codex_model(config.model.as_deref(), model.as_deref()) {
             session.child.close().await;
             return Err(error);
@@ -972,10 +974,16 @@ struct State {
     /// Bumped whenever the allowances end, so an answer to a card shown
     /// before then never grants into the new mode.
     allowance_epoch: u64,
-    /// The thread total at the previous `thread/tokenUsage/updated`, to turn
-    /// totals into per-turn usage. `None` until the first update after a
-    /// spawn, resume or fork.
-    last_total_tokens: Option<Usage>,
+    /// The root thread's running token total and the turn it counts for.
+    tokens: crate::codex_tokens::TokenLedger,
+    /// The same for each subagent thread, by Codex thread id.
+    child_tokens: HashMap<String, crate::codex_tokens::TokenLedger>,
+    /// The context window Codex last reported, for the meter after a compaction.
+    context_window: Option<u64>,
+    /// `model_auto_compact_token_limit`, when Kybern set it: Codex compacts once the context reaches it.
+    auto_compact_tokens: Option<u64>,
+    /// The thread's service tier as Codex last reported it (`serviceTier`).
+    service_tier: Option<String>,
     /// Codex said it will retry and nothing has happened since.
     retrying: Option<RetryStall>,
     /// The newest turns that ended (completed, or failed by Kybern after a
@@ -1023,7 +1031,11 @@ impl State {
             configured_sandbox: None,
             allowances: HashMap::new(),
             allowance_epoch: 0,
-            last_total_tokens: None,
+            tokens: Default::default(),
+            child_tokens: HashMap::new(),
+            context_window: None,
+            auto_compact_tokens: None,
+            service_tier: None,
             retrying: None,
             ended_turns: std::collections::VecDeque::new(),
             abandoned_unnamed_turn: false,
@@ -1089,8 +1101,6 @@ struct CodexSession {
     /// for the daemon event. Keep the original JSON value for the response.
     pending_app_tools: Mutex<HashMap<String, PendingAppTool>>,
     state: Mutex<State>,
-    /// Per-turn usage derived from thread totals, consumed at turn/completed.
-    turn_usage: Mutex<Option<Usage>>,
     bridge: Option<NativeToolBridge>,
     closed: AtomicBool,
 }
@@ -1114,7 +1124,6 @@ impl CodexSession {
             pending_app_tools: Mutex::new(HashMap::new()),
             notification_gate: Mutex::new(()),
             state: Mutex::new(state),
-            turn_usage: Mutex::new(None),
             bridge,
             closed: AtomicBool::new(false),
         })
@@ -1309,6 +1318,7 @@ impl CodexSession {
                             usage: None,
                             stats: Some(stats),
                             capabilities: None,
+                            turn_usage: None,
                         }))
                         .await;
                     }
@@ -1363,11 +1373,16 @@ impl CodexSession {
             (st.thread_id.clone(), turn_id, retry.message, retry.info)
         };
         self.pending_approvals.lock().await.clear();
-        *self.turn_usage.lock().await = None;
+        let turn_usage = {
+            let mut st = self.state.lock().await;
+            let (model, tier) = (st.model.clone(), st.service_tier.clone());
+            st.tokens.finish(false, model.as_deref(), tier.as_deref())
+        };
         let problem = crate::failure::codex_stalled_retry(info.as_ref(), &message);
         self.emit(DriverEvent::TurnFailed {
             error: format!("Codex stopped responding while it retried: {message}"),
             problem: Some(problem),
+            turn_usage: Some(turn_usage),
         })
         .await;
         if let (Some(thread_id), Some(turn_id)) = (thread_id, turn_id) {
@@ -1673,6 +1688,7 @@ impl CodexSession {
                 usage: None,
                 stats: RuntimeTaskStats::default(),
                 capabilities: RuntimeTaskCapabilities::default(),
+                turn_usage: None,
             }))
             .await;
         }
@@ -1709,6 +1725,7 @@ impl CodexSession {
                 usage: None,
                 stats: RuntimeTaskStats::default(),
                 capabilities: RuntimeTaskCapabilities::default(),
+                turn_usage: None,
             }))
             .await;
         }
@@ -1722,7 +1739,10 @@ impl CodexSession {
         match method {
             "turn/started" => {
                 let turn_id = p.pointer("/turn/id").and_then(Value::as_str).map(str::to_string);
-                self.state.lock().await.subagents.insert(thread_id.to_string(), turn_id);
+                let mut st = self.state.lock().await;
+                st.subagents.insert(thread_id.to_string(), turn_id);
+                st.child_tokens.entry(thread_id.to_string()).or_default().start_turn();
+                drop(st);
                 self.emit(DriverEvent::RuntimeTaskResumed(DriverRuntimeTaskUpdate {
                     id: thread_id.to_string(),
                     status: Some(RuntimeTaskStatus::Running),
@@ -1732,6 +1752,7 @@ impl CodexSession {
                     usage: None,
                     stats: None,
                     capabilities: Some(RuntimeTaskCapabilities { stop: true, background: false }),
+                    turn_usage: None,
                 }))
                 .await;
             }
@@ -1748,27 +1769,49 @@ impl CodexSession {
                     usage: None,
                     stats: None,
                     capabilities: Some(RuntimeTaskCapabilities { stop: true, background: false }),
+                    turn_usage: None,
                 }))
                 .await;
                 // The subagent's own messages and tool calls go to its thread.
                 self.handle_item_for(Some(thread_id), item, method == "item/completed").await;
             }
             "thread/tokenUsage/updated" => {
-                let usage = p.pointer("/tokenUsage/total").map(parse_usage);
+                // A subagent thread keeps a running total of its own: report its current turn's growth, not the total.
+                let (total, last) = token_breakdowns(p);
+                let turn_usage = {
+                    let mut st = self.state.lock().await;
+                    let active = st.subagents.get(thread_id).cloned().flatten();
+                    let named = p.get("turnId").and_then(Value::as_str);
+                    let ledger = st.child_tokens.entry(thread_id.to_string()).or_default();
+                    if named.is_some_and(|named| active.as_deref().is_some_and(|active| active != named)) {
+                        ledger.observe_other_turn(total, last);
+                        None
+                    } else {
+                        ledger.observe(total, last);
+                        Some(ledger.usage(false, None, None))
+                    }
+                };
+                let Some(turn_usage) = turn_usage else { return };
                 self.emit(DriverEvent::RuntimeTaskUpdated(DriverRuntimeTaskUpdate {
                     id: thread_id.to_string(),
                     status: None,
                     detail: None,
                     backgrounded: None,
                     last_tool_name: None,
-                    usage,
+                    usage: Some(turn_usage.legacy()),
                     stats: None,
                     capabilities: None,
+                    turn_usage: Some(turn_usage),
                 }))
                 .await;
             }
             "turn/completed" => {
-                self.state.lock().await.subagents.insert(thread_id.to_string(), None);
+                let turn_usage = {
+                    let mut st = self.state.lock().await;
+                    st.subagents.insert(thread_id.to_string(), None);
+                    let completed = p.pointer("/turn/status").and_then(Value::as_str) == Some("completed");
+                    st.child_tokens.get_mut(thread_id).map(|ledger| ledger.finish(completed, None, None))
+                };
                 let status = codex_subagent_turn_status(p.pointer("/turn/status").and_then(Value::as_str));
                 self.emit(DriverEvent::RuntimeTaskCompleted(DriverRuntimeTaskUpdate {
                     id: thread_id.to_string(),
@@ -1776,9 +1819,10 @@ impl CodexSession {
                     detail: p.pointer("/turn/error/message").and_then(Value::as_str).map(str::to_string),
                     backgrounded: None,
                     last_tool_name: None,
-                    usage: None,
+                    usage: turn_usage.as_ref().map(kybern_protocol::TurnUsage::legacy),
                     stats: None,
                     capabilities: Some(RuntimeTaskCapabilities::default()),
+                    turn_usage,
                 }))
                 .await;
             }
@@ -1799,6 +1843,7 @@ impl CodexSession {
                     usage: None,
                     stats: None,
                     capabilities: Some(RuntimeTaskCapabilities { stop: mapped == RuntimeTaskStatus::Running, background: false }),
+                    turn_usage: None,
                 };
                 self.emit(if terminal { DriverEvent::RuntimeTaskCompleted(update) } else { DriverEvent::RuntimeTaskUpdated(update) }).await;
             }
@@ -1818,6 +1863,7 @@ impl CodexSession {
                     usage: None,
                     stats: None,
                     capabilities: Some(RuntimeTaskCapabilities::default()),
+                    turn_usage: None,
                 }))
                 .await;
             }
@@ -1833,6 +1879,7 @@ impl CodexSession {
                     usage: None,
                     stats: None,
                     capabilities: Some(RuntimeTaskCapabilities { stop: retrying, background: false }),
+                    turn_usage: None,
                 };
                 self.emit(if retrying { DriverEvent::RuntimeTaskUpdated(update) } else { DriverEvent::RuntimeTaskCompleted(update) }).await;
             }
@@ -1914,8 +1961,8 @@ impl CodexSession {
         };
         if let Some(turn) = named_turn.filter(|_| stale) {
             if method == "thread/tokenUsage/updated" {
-                let mut st = self.state.lock().await;
-                st.last_total_tokens = Some(p.pointer("/tokenUsage/total").map(parse_usage).unwrap_or_default());
+                let (total, last) = token_breakdowns(p);
+                self.state.lock().await.tokens.observe_other_turn(total, last);
             }
             tracing::debug!(method, turn, "dropped a notification from a Codex turn that already ended");
             return;
@@ -1973,28 +2020,36 @@ impl CodexSession {
                 self.emit(DriverEvent::ToolCompleted { tool_call_id: id, output: json!({ "plan": plan }), is_error: false }).await;
             }
             "thread/tokenUsage/updated" => {
-                if let (Some(used_tokens), Some(window_tokens)) = (
-                    p.pointer("/tokenUsage/last/totalTokens").and_then(Value::as_u64),
-                    p.pointer("/tokenUsage/modelContextWindow").and_then(Value::as_u64),
-                ) {
+                let context = {
+                    let mut st = self.state.lock().await;
+                    let window = p.pointer("/tokenUsage/modelContextWindow").and_then(Value::as_u64);
+                    if window.is_some() {
+                        st.context_window = window;
+                    }
+                    // `last.totalTokens` is the newest request's input and output: the context now. After a
+                    // compaction Codex reports the summary's size there, with the other fields zero.
+                    p.pointer("/tokenUsage/last/totalTokens").and_then(Value::as_u64).zip(window).map(|(used_tokens, window_tokens)| {
+                        kybern_protocol::ContextUsage {
+                            used_tokens,
+                            window_tokens,
+                            unknown: false,
+                            auto_compact_tokens: st.auto_compact_tokens,
+                        }
+                    })
+                };
+                if let Some(context) = context {
                     self.emit(DriverEvent::UsageUpdated(kybern_protocol::ProviderUsage {
-                        context: Some(kybern_protocol::ContextUsage { used_tokens, window_tokens }),
+                        context: Some(context),
                         limits: None,
                         prompt_cache: None,
                     }))
                     .await;
                 }
-
-                let total = p.pointer("/tokenUsage/total").map(parse_usage).unwrap_or_default();
-                let last = p.pointer("/tokenUsage/last").map(parse_usage).unwrap_or_default();
-                let mut st = self.state.lock().await;
-                let delta = usage_delta(st.last_total_tokens.as_ref(), &total, &last);
-                st.last_total_tokens = Some(total);
-                drop(st);
                 // An update for a turn that ended, or for another turn than the
                 // current one, was dropped above and moved the baseline only. One
                 // that comes before `turn/start` answers is this turn's.
-                self.turn_usage.lock().await.get_or_insert_with(Usage::default).add(&delta);
+                let (total, last) = token_breakdowns(p);
+                self.state.lock().await.tokens.observe(total, last);
             }
             "turn/completed" => {
                 let turn = &p["turn"];
@@ -2014,7 +2069,12 @@ impl CodexSession {
                 }
                 let status = turn.get("status").and_then(|s| s.as_str()).unwrap_or("completed");
                 let duration_ms = turn.get("durationMs").and_then(|d| d.as_u64()).unwrap_or(0);
-                let usage = self.turn_usage.lock().await.take().unwrap_or_default();
+                let turn_usage = {
+                    let mut st = self.state.lock().await;
+                    let (model, tier) = (st.model.clone(), st.service_tier.clone());
+                    st.tokens.finish(status == "completed", model.as_deref(), tier.as_deref())
+                };
+                let usage = turn_usage.legacy();
                 let anchors =
                     crate::TurnAnchors { turn_id: turn.get("id").and_then(|i| i.as_str()).map(str::to_string), previous_end: None };
                 {
@@ -2025,16 +2085,26 @@ impl CodexSession {
                 }
                 self.pending_approvals.lock().await.clear();
                 let ev = match status {
-                    "completed" => {
-                        DriverEvent::TurnCompleted { stop_reason: StopReason::Completed, usage, cost_usd: None, duration_ms, anchors }
-                    }
-                    "interrupted" => {
-                        DriverEvent::TurnCompleted { stop_reason: StopReason::Interrupted, usage, cost_usd: None, duration_ms, anchors }
-                    }
+                    "completed" => DriverEvent::TurnCompleted {
+                        stop_reason: StopReason::Completed,
+                        usage,
+                        cost_usd: None,
+                        duration_ms,
+                        anchors,
+                        turn_usage: Some(turn_usage),
+                    },
+                    "interrupted" => DriverEvent::TurnCompleted {
+                        stop_reason: StopReason::Interrupted,
+                        usage,
+                        cost_usd: None,
+                        duration_ms,
+                        anchors,
+                        turn_usage: Some(turn_usage),
+                    },
                     _ => {
                         let error = turn.pointer("/error/message").and_then(|m| m.as_str()).unwrap_or("turn failed").to_string();
                         let problem = crate::failure::classify_codex(turn.pointer("/error/codexErrorInfo"), &error);
-                        DriverEvent::TurnFailed { error, problem }
+                        DriverEvent::TurnFailed { error, problem, turn_usage: Some(turn_usage) }
                     }
                 };
                 self.emit(ev).await;
@@ -2076,6 +2146,9 @@ impl CodexSession {
                 }
             }
             "thread/settings/updated" => {
+                if let Some(settings) = p.get("threadSettings").filter(|settings| settings.get("serviceTier").is_some()) {
+                    self.state.lock().await.service_tier = settings.get("serviceTier").and_then(Value::as_str).map(str::to_string);
+                }
                 if let Some(model) = p.pointer("/threadSettings/model").and_then(|m| m.as_str()) {
                     let mut st = self.state.lock().await;
                     if st.model.as_deref() != Some(model) {
@@ -2359,6 +2432,9 @@ impl CodexSession {
                     .filter_map(Value::as_str)
                     .map(str::to_string)
                     .collect::<Vec<_>>();
+                if owner.is_none() && item.get("tool").and_then(Value::as_str) == Some("spawnAgent") {
+                    self.state.lock().await.tokens.has_subagents = true;
+                }
                 // The spawn call carries the prompt each new subagent starts with.
                 if item.get("tool").and_then(Value::as_str) == Some("spawnAgent")
                     && let Some(prompt) = item.get("prompt").and_then(Value::as_str).filter(|prompt| !prompt.trim().is_empty())
@@ -2385,6 +2461,7 @@ impl CodexSession {
                             usage: None,
                             stats: None,
                             capabilities: Some(RuntimeTaskCapabilities { stop: status == RuntimeTaskStatus::Running, background: false }),
+                            turn_usage: None,
                         };
                         self.emit(if status.is_active() {
                             DriverEvent::RuntimeTaskUpdated(update)
@@ -2414,6 +2491,7 @@ impl CodexSession {
                     usage: None,
                     stats: None,
                     capabilities: Some(RuntimeTaskCapabilities { stop: status == RuntimeTaskStatus::Running, background: false }),
+                    turn_usage: None,
                 };
                 self.emit(if status.is_active() {
                     DriverEvent::RuntimeTaskUpdated(update)
@@ -2423,6 +2501,25 @@ impl CodexSession {
                 .await;
             }
             "contextCompaction" => {
+                // T3: the context is unknown from a finished compaction until Codex measures it again.
+                let unknown = if completed && owner.is_none() {
+                    self.state.lock().await.context_window.map(|window_tokens| kybern_protocol::ContextUsage {
+                        used_tokens: 0,
+                        window_tokens,
+                        unknown: true,
+                        auto_compact_tokens: None,
+                    })
+                } else {
+                    None
+                };
+                if let Some(context) = unknown {
+                    self.emit(DriverEvent::UsageUpdated(kybern_protocol::ProviderUsage {
+                        context: Some(context),
+                        limits: None,
+                        prompt_cache: None,
+                    }))
+                    .await;
+                }
                 self.emit(DriverEvent::Notice {
                     level: NoticeLevel::Info,
                     text: if completed { crate::mcp_apps::CONTEXT_COMPACTED } else { "Compacting context…" }.into(),
@@ -2463,6 +2560,7 @@ fn codex_background_process(process_id: &str, value: &Value, stats: RuntimeTaskS
         usage: None,
         stats,
         capabilities: RuntimeTaskCapabilities { stop: true, background: false },
+        turn_usage: None,
     }
 }
 
@@ -2520,37 +2618,10 @@ fn tempfile_dir() -> Result<PathBuf> {
     Ok(dir)
 }
 
-/// The tokens one `thread/tokenUsage/updated` adds. `total` is thread-wide and
-/// `last` covers the newest model response. The first update after a spawn,
-/// resume or fork has no baseline, and its total includes every earlier turn;
-/// a total that went backwards (a rollback) can't be subtracted. Both count
-/// `last`.
-fn usage_delta(previous: Option<&Usage>, total: &Usage, last: &Usage) -> Usage {
-    match previous {
-        Some(prev)
-            if total.input_tokens >= prev.input_tokens
-                && total.output_tokens >= prev.output_tokens
-                && total.cache_read_tokens >= prev.cache_read_tokens =>
-        {
-            Usage {
-                input_tokens: total.input_tokens - prev.input_tokens,
-                output_tokens: total.output_tokens - prev.output_tokens,
-                cache_read_tokens: total.cache_read_tokens - prev.cache_read_tokens,
-                cache_write_tokens: total.cache_write_tokens.saturating_sub(prev.cache_write_tokens),
-            }
-        }
-        _ => last.clone(),
-    }
-}
-
-fn parse_usage(u: &Value) -> Usage {
-    let g = |k: &str| u.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
-    Usage {
-        input_tokens: g("inputTokens"),
-        output_tokens: g("outputTokens"),
-        cache_read_tokens: g("cachedInputTokens"),
-        cache_write_tokens: g("cacheWriteInputTokens"),
-    }
+/// `total` and `last` of a `thread/tokenUsage/updated`.
+fn token_breakdowns(p: &Value) -> (crate::codex_tokens::CodexTokens, crate::codex_tokens::CodexTokens) {
+    let breakdown = |key: &str| p.pointer(key).map(crate::codex_tokens::CodexTokens::parse).unwrap_or_default();
+    (breakdown("/tokenUsage/total"), breakdown("/tokenUsage/last"))
 }
 
 fn input_items(message: &UserMessage) -> Vec<Value> {
@@ -2634,7 +2705,7 @@ impl AgentSession for Handle {
     }
     async fn compact(&self) -> Result<()> {
         let thread_id = self.0.state.lock().await.thread_id.clone().ok_or_else(|| DriverError::Protocol("no Codex thread".into()))?;
-        *self.0.turn_usage.lock().await = None;
+        self.0.state.lock().await.tokens.start_turn();
         self.0.start_turn("thread/compact/start", json!({ "threadId": thread_id })).await.map(|_| ())
     }
 
@@ -2701,6 +2772,7 @@ impl AgentSession for Handle {
                 cost_usd: None,
                 duration_ms: 0,
                 anchors: crate::TurnAnchors::default(),
+                turn_usage: None,
             })
             .await;
             return Ok(());
@@ -4138,7 +4210,7 @@ done
         assert_eq!((usage.input_tokens, usage.output_tokens), (6_000, 600));
         // Late usage for the finished turn is not billed to the next one.
         session.handle_notification("thread/tokenUsage/updated", &usage_late()).await;
-        assert!(session.turn_usage.lock().await.is_none());
+        assert!(!session.state.lock().await.tokens.counting());
         session.child.kill().await;
 
         fn usage_late() -> Value {
@@ -4161,7 +4233,7 @@ done
         {
             let mut st = session.state.lock().await;
             st.turn_id = None;
-            st.last_total_tokens = Some(Usage { input_tokens: 1_000, ..Usage::default() });
+            st.tokens.observe_other_turn(crate::codex_tokens::CodexTokens { input: 1_000, ..Default::default() }, Default::default());
         }
         let handle = handle(&session);
         let sending = tokio::spawn(async move {
@@ -4362,7 +4434,7 @@ printf 'A short title\n' > "$last"
         session.handle_notification("error", &old_retry).await;
         assert!(drain(&mut rx).is_empty(), "nothing of the old turn reaches the new one");
         assert_eq!(session.state.lock().await.retrying.as_ref().and_then(|retry| retry.turn_id.clone()).as_deref(), Some("turn-new"));
-        assert!(session.turn_usage.lock().await.is_none());
+        assert!(!session.state.lock().await.tokens.counting());
         session.handle_notification("turn/completed", &completed("turn-new")).await;
         assert!(matches!(rx.recv().await, Some(DriverEvent::TurnCompleted { .. })));
 
@@ -4539,3 +4611,7 @@ printf '{{"id":2,"result":{{"data":[]}}}}\n'
         assert_eq!(&line, b"fetched\n");
     }
 }
+
+#[cfg(test)]
+#[path = "codex_usage_tests.rs"]
+mod usage_tests;

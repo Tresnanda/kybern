@@ -733,6 +733,9 @@ struct LiveSession {
     task_aliases: Mutex<HashMap<String, String>>,
     /// Parent turns whose after-checkpoint waits for launched work to settle.
     deferred_checkpoints: Mutex<HashSet<TurnId>>,
+    /// Usage the harness reported while no turn was open (Claude Code answering a background task's
+    /// notification after the turn settled): counted with the next turn that settles instead of lost.
+    unclaimed_usage: Mutex<Option<(TurnUsage, Option<f64>)>>,
     /// Approval id -> provider request id, for pending permission requests.
     pending: Mutex<HashMap<ApprovalId, String>>,
     /// Approvals the daemon asks for itself (computer use). They resolve here
@@ -1080,20 +1083,51 @@ struct ActiveTurn {
 #[derive(Clone)]
 struct PendingTurnCompletion {
     stop_reason: StopReason,
-    usage: Usage,
+    /// The whole turn so far: a reopened turn settles with every part, and `turn_usage` keeps one row per turn.
+    usage: TurnUsage,
     cost_usd: Option<f64>,
     duration_ms: u64,
     anchors: TurnAnchors,
 }
 
+/// The turn record for a driver that reports only the legacy `Usage` (the drivers PR B moves to `TurnUsage`):
+/// partial, with the cache parts folded into the input total. Grok Build counts cache reads inside
+/// `input_tokens`; every other harness does not.
+fn derived_turn_usage(provider: ProviderKind, usage: &Usage) -> TurnUsage {
+    let mut usage = usage.clone();
+    if provider == ProviderKind::GrokBuild {
+        usage.input_tokens = usage.input_tokens.saturating_sub(usage.cache_read_tokens);
+    }
+    TurnUsage::from_legacy(&usage, TurnUsageStatus::Partial)
+}
+
+fn add_costs(left: Option<f64>, right: Option<f64>) -> Option<f64> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left + right),
+        (left, right) => left.or(right),
+    }
+}
+
+/// A turn's `turn_usage` row. The model is the one the harness reported using, else the thread's.
+fn turn_usage_row(thread: &Thread, turn_id: TurnId, usage: &TurnUsage, cost_usd: Option<f64>, duration_ms: u64) -> TurnUsageRow {
+    TurnUsageRow {
+        turn_id,
+        thread_id: thread.id,
+        provider: thread.provider.kind,
+        model: usage.models.first().cloned().or_else(|| thread.model.clone()),
+        turn_usage: usage.clone(),
+        cost_source: cost_usd.map(|_| CostSource::Harness),
+        cost_usd,
+        duration_ms,
+        at: Utc::now(),
+    }
+}
+
 impl PendingTurnCompletion {
-    fn merge(&mut self, stop_reason: StopReason, usage: Usage, cost_usd: Option<f64>, duration_ms: u64, anchors: TurnAnchors) {
+    fn merge(&mut self, stop_reason: StopReason, usage: TurnUsage, cost_usd: Option<f64>, duration_ms: u64, anchors: TurnAnchors) {
         self.stop_reason = stop_reason;
-        self.usage.add(&usage);
-        self.cost_usd = match (self.cost_usd, cost_usd) {
-            (Some(left), Some(right)) => Some(left + right),
-            (left, right) => left.or(right),
-        };
+        self.usage.merge(&usage);
+        self.cost_usd = add_costs(self.cost_usd, cost_usd);
         self.duration_ms = self.duration_ms.saturating_add(duration_ms);
         if anchors.turn_id.is_some() {
             self.anchors.turn_id = anchors.turn_id;
@@ -1546,6 +1580,7 @@ impl Orchestrator {
                     cost_usd: None,
                     duration_ms: 0,
                     terminal_message_id: None,
+                    turn_usage: None,
                 },
             )?;
             self.emit(
@@ -3262,7 +3297,7 @@ impl Orchestrator {
                 }
                 // The whole chain: "start claude: program not found", not just the outermost context.
                 let (text, problem) = (crate::problem::detail(&error), crate::problem::turn_problem(thread.provider.kind, &error));
-                self.emit(thread.id, Some(turn_id), EventPayload::TurnFailed { error: text.clone(), problem })?;
+                self.emit(thread.id, Some(turn_id), EventPayload::TurnFailed { error: text.clone(), problem, turn_usage: None })?;
                 let thread_id = thread.id;
                 let mut failed = thread;
                 failed.status = ThreadStatus::Failed;
@@ -3457,7 +3492,7 @@ impl Orchestrator {
                 return Ok(());
             }
             let (text, problem) = crate::problem::driver_failure(thread.provider.kind, &e);
-            self.emit(thread.id, Some(turn_id), EventPayload::TurnFailed { error: text.clone(), problem })?;
+            self.emit(thread.id, Some(turn_id), EventPayload::TurnFailed { error: text.clone(), problem, turn_usage: None })?;
             let thread_id = thread.id;
             let mut t = thread;
             t.status = ThreadStatus::Failed;
@@ -3626,6 +3661,7 @@ impl Orchestrator {
                     cost_usd: None,
                     duration_ms: 0,
                     anchors: TurnAnchors::default(),
+                    turn_usage: None,
                 },
                 true,
             )
@@ -3710,6 +3746,7 @@ impl Orchestrator {
                 usage: None,
                 stats: None,
                 capabilities: Some(RuntimeTaskCapabilities { stop: task.capabilities.stop, background: false }),
+                turn_usage: None,
             },
             RuntimeTaskUpdateKind::Progress,
         )
@@ -4958,6 +4995,7 @@ impl Orchestrator {
             context_usage: std::sync::Mutex::new(None),
             instructions_unconfirmed: AtomicBool::new(instructions_unconfirmed),
             steers: SteerTracker::default(),
+            unclaimed_usage: Mutex::new(None),
         });
         self.inner.store.meta_set_many(&[
             (&format!("live_fingerprint:{}", thread.id), &self.environment_fingerprint(thread)?),
@@ -5142,7 +5180,8 @@ impl Orchestrator {
                 task.effort = incoming.effort.or(task.effort);
                 task.backgrounded |= incoming.backgrounded;
                 task.last_tool_name = incoming.last_tool_name.or(task.last_tool_name);
-                task.usage = incoming.usage.or(task.usage);
+                task.usage = incoming.turn_usage.as_ref().map(TurnUsage::legacy).or(incoming.usage).or(task.usage);
+                task.turn_usage = incoming.turn_usage.or(task.turn_usage);
                 merge_task_stats(&mut task.stats, incoming.stats);
                 task.capabilities = if task.status.is_active() { incoming.capabilities } else { RuntimeTaskCapabilities::default() };
                 task.updated_at = now;
@@ -5170,12 +5209,13 @@ impl Orchestrator {
                     effort: incoming.effort,
                     backgrounded: incoming.backgrounded,
                     last_tool_name: incoming.last_tool_name,
-                    usage: incoming.usage,
+                    usage: incoming.turn_usage.as_ref().map(TurnUsage::legacy).or(incoming.usage),
                     stats: incoming.stats,
                     capabilities: incoming.capabilities,
                     started_at: now,
                     updated_at: now,
                     completed_at: (!incoming.status.is_active()).then_some(now),
+                    turn_usage: incoming.turn_usage,
                 },
                 true,
             ),
@@ -5241,8 +5281,17 @@ impl Orchestrator {
         if let Some(last_tool_name) = update.last_tool_name {
             task.last_tool_name = Some(last_tool_name);
         }
+        if resumed {
+            // A new unit of work: the previous one's tokens are not its own.
+            task.usage = None;
+            task.turn_usage = None;
+        }
         if let Some(usage) = update.usage {
             task.usage = Some(usage);
+        }
+        if let Some(turn_usage) = update.turn_usage {
+            task.usage = Some(turn_usage.legacy());
+            task.turn_usage = Some(turn_usage);
         }
         if let Some(stats) = update.stats {
             merge_task_stats(&mut task.stats, stats);
@@ -5310,6 +5359,7 @@ impl Orchestrator {
                         usage: None,
                         stats: None,
                         capabilities: None,
+                        turn_usage: None,
                     },
                     RuntimeTaskUpdateKind::Complete,
                 )
@@ -5446,7 +5496,7 @@ impl Orchestrator {
         // Always a problem: without one, clients would show `text`, the
         // harness's raw stderr, as the failure itself.
         let problem = Some(self.exited_problem(thread_id, Some(&text), true));
-        let _ = self.emit(thread_id, Some(turn_id), EventPayload::TurnFailed { error: text.clone(), problem });
+        let _ = self.emit(thread_id, Some(turn_id), EventPayload::TurnFailed { error: text.clone(), problem, turn_usage: None });
         if let Ok(Some(mut t)) = self.inner.store.thread_get(thread_id) {
             t.status = ThreadStatus::Failed;
             let _ = self.update_thread(t);
@@ -5822,6 +5872,7 @@ impl Orchestrator {
                                 usage: None,
                                 stats: None,
                                 capabilities: None,
+                                turn_usage: None,
                             },
                             RuntimeTaskUpdateKind::Progress,
                         )
@@ -5899,6 +5950,7 @@ impl Orchestrator {
                                     usage: None,
                                     stats: None,
                                     capabilities: None,
+                                    turn_usage: None,
                                 },
                                 RuntimeTaskUpdateKind::Complete,
                             )
@@ -6014,8 +6066,21 @@ impl Orchestrator {
             }
             // Captured outside the pump (`handle_driver_event`); a retained session's app is not kept.
             DriverEvent::McpAppFound { .. } => {}
-            DriverEvent::TurnCompleted { stop_reason, usage, cost_usd, duration_ms, anchors } => {
-                let Some(turn) = turn_guard.as_mut() else { return Ok(()) };
+            DriverEvent::TurnCompleted { stop_reason, usage, cost_usd, duration_ms, anchors, turn_usage } => {
+                let provider = turn_guard.as_ref().map(|turn| turn.provider);
+                let usage = turn_usage.unwrap_or_else(|| derived_turn_usage(provider.unwrap_or(ProviderKind::ClaudeCode), &usage));
+                let Some(turn) = turn_guard.as_mut() else {
+                    // Nothing is open to settle. Keep what it used for the next turn.
+                    let mut unclaimed = live.unclaimed_usage.lock().await;
+                    match unclaimed.as_mut() {
+                        Some((kept, kept_cost)) => {
+                            kept.merge(&usage);
+                            *kept_cost = add_costs(*kept_cost, cost_usd);
+                        }
+                        None => *unclaimed = Some((usage, cost_usd)),
+                    }
+                    return Ok(());
+                };
                 let has_pending_tasks = if turn.provider == ProviderKind::ClaudeCode && stop_reason == StopReason::Completed {
                     live.tasks.lock().await.values().any(|task| {
                         task.origin_turn_id == turn.id
@@ -6046,14 +6111,17 @@ impl Orchestrator {
                 }
 
                 let had_pending_completion = turn.pending_completion.is_some();
-                let mut completion = turn.pending_completion.take().unwrap_or(PendingTurnCompletion {
-                    stop_reason,
-                    usage: Usage::default(),
-                    cost_usd: None,
-                    duration_ms: 0,
-                    anchors: TurnAnchors::default(),
-                });
-                completion.merge(stop_reason, usage, cost_usd, duration_ms, anchors);
+                let mut completion = match turn.pending_completion.take() {
+                    Some(mut pending) => {
+                        pending.merge(stop_reason, usage, cost_usd, duration_ms, anchors);
+                        pending
+                    }
+                    None => PendingTurnCompletion { stop_reason, usage, cost_usd, duration_ms, anchors },
+                };
+                if let Some((unclaimed, unclaimed_cost)) = live.unclaimed_usage.lock().await.take() {
+                    completion.usage.merge(&unclaimed);
+                    completion.cost_usd = add_costs(completion.cost_usd, unclaimed_cost);
+                }
                 if !had_pending_completion {
                     // `completion` began empty above; merge supplied this event.
                     completion.duration_ms =
@@ -6066,7 +6134,8 @@ impl Orchestrator {
                 // Retain cumulative accounting when this settled turn is
                 // reopened by a process/monitor notification later.
                 turn.pending_completion = Some(completion.clone());
-                let PendingTurnCompletion { stop_reason, usage, cost_usd, duration_ms, anchors } = completion;
+                let PendingTurnCompletion { stop_reason, usage: turn_usage, cost_usd, duration_ms, anchors } = completion;
+                let usage = turn_usage.legacy();
                 if (anchors.turn_id.is_some() || anchors.previous_end.is_some())
                     && let Ok(Some(mut c)) = self.inner.store.checkpoint_get(turn.id)
                 {
@@ -6092,16 +6161,7 @@ impl Orchestrator {
                 drop(turn_guard);
                 self.resolve_finished_requests(thread_id, turn_id, live).await?;
                 let mut t = self.inner.store.thread_get(thread_id)?.ok_or_else(|| anyhow!("thread vanished"))?;
-                self.inner.store.usage_insert(&TurnUsageRow {
-                    turn_id,
-                    thread_id,
-                    provider: t.provider.kind,
-                    model: t.model.clone(),
-                    usage: usage.clone(),
-                    cost_usd,
-                    duration_ms,
-                    at: Utc::now(),
-                })?;
+                self.inner.store.usage_insert(&turn_usage_row(&t, turn_id, &turn_usage, cost_usd, duration_ms))?;
                 let has_active_tasks =
                     live.tasks.lock().await.values().any(|task| task.origin_turn_id == turn_id && task.status.is_active());
                 if has_active_tasks {
@@ -6117,7 +6177,14 @@ impl Orchestrator {
                 self.emit(
                     thread_id,
                     Some(turn_id),
-                    EventPayload::TurnCompleted { stop_reason, usage, cost_usd, duration_ms, terminal_message_id },
+                    EventPayload::TurnCompleted {
+                        stop_reason,
+                        usage,
+                        cost_usd,
+                        duration_ms,
+                        terminal_message_id,
+                        turn_usage: Some(turn_usage),
+                    },
                 )?;
                 self.inner.usage.turn_finished(t.provider.kind);
                 t.status = ThreadStatus::Idle;
@@ -6144,8 +6211,29 @@ impl Orchestrator {
                 self.schedule_idle_compaction(thread_id);
                 self.after_settled_turn(thread_id);
             }
-            DriverEvent::TurnFailed { error, problem } => {
-                let Some(turn) = turn_guard.as_mut() else { return Ok(()) };
+            DriverEvent::TurnFailed { error, problem, turn_usage } => {
+                let Some(turn) = turn_guard.as_mut() else {
+                    if let Some(usage) = turn_usage {
+                        let mut unclaimed = live.unclaimed_usage.lock().await;
+                        match unclaimed.as_mut() {
+                            Some((kept, _)) => kept.merge(&usage),
+                            None => *unclaimed = Some((usage, None)),
+                        }
+                    }
+                    return Ok(());
+                };
+                // What the turn used before it failed: results held while its tasks ran, the failure's own report, and
+                // anything reported while no turn was open. Each part is partial at best.
+                let mut failed_usage = turn.pending_completion.take().map(|pending| (pending.usage, pending.cost_usd));
+                for (part, cost) in turn_usage.map(|usage| (usage, None)).into_iter().chain(live.unclaimed_usage.lock().await.take()) {
+                    match failed_usage.as_mut() {
+                        Some((kept, kept_cost)) => {
+                            kept.merge(&part);
+                            *kept_cost = add_costs(*kept_cost, cost);
+                        }
+                        None => failed_usage = Some((part, cost)),
+                    }
+                }
                 // A login another machine lent was rejected (the broker rotated it): borrow again, resume and
                 // send the message once more instead of failing the turn. Or Claude Code no longer has the
                 // conversation this session resumed: continue on a fresh one. The resend is registered while
@@ -6167,15 +6255,23 @@ impl Orchestrator {
                 if let Some(plan) = resend {
                     *turn_guard = None;
                     drop(turn_guard);
+                    // The attempt that failed still used tokens; the resent turn counts them.
+                    *live.unclaimed_usage.lock().await = failed_usage;
                     self.run_resend(thread_id, live, plan).await;
                     return Ok(());
                 }
                 turn.completed = true;
                 let turn_id = turn.id;
+                let duration_ms = turn.started.elapsed().as_millis() as u64;
                 *turn_guard = None;
                 drop(turn_guard);
                 self.resolve_finished_requests(thread_id, turn_id, live).await?;
                 let mut t = self.inner.store.thread_get(thread_id)?.ok_or_else(|| anyhow!("thread vanished"))?;
+                let (mut turn_usage, cost_usd) = failed_usage.unwrap_or_else(|| (TurnUsage::unavailable(), None));
+                if turn_usage.status == TurnUsageStatus::Complete {
+                    turn_usage.status = TurnUsageStatus::Partial;
+                }
+                self.inner.store.usage_insert(&turn_usage_row(&t, turn_id, &turn_usage, cost_usd, duration_ms))?;
                 let has_active_tasks =
                     live.tasks.lock().await.values().any(|task| task.origin_turn_id == turn_id && task.status.is_active());
                 if has_active_tasks {
@@ -6191,10 +6287,11 @@ impl Orchestrator {
                         Some(turn_id),
                         EventPayload::TurnCompleted {
                             stop_reason: StopReason::Interrupted,
-                            usage: Usage::default(),
-                            cost_usd: None,
+                            usage: turn_usage.legacy(),
+                            cost_usd,
                             duration_ms: 0,
                             terminal_message_id: None,
+                            turn_usage: Some(turn_usage),
                         },
                     )?;
                     self.emit(
@@ -6223,7 +6320,11 @@ impl Orchestrator {
                 // by the thread's own harness.
                 let problem = problem.or_else(|| kybern_drivers::failure::classify(t.provider.kind, &error));
                 self.mcp_context_turn_ended(&t, live, false);
-                self.emit(thread_id, Some(turn_id), EventPayload::TurnFailed { error: error.clone(), problem })?;
+                self.emit(
+                    thread_id,
+                    Some(turn_id),
+                    EventPayload::TurnFailed { error: error.clone(), problem, turn_usage: Some(turn_usage) },
+                )?;
                 // A failed turn may have hit a plan limit.
                 self.inner.usage.turn_finished(t.provider.kind);
                 t.status = ThreadStatus::Failed;
@@ -6460,6 +6561,7 @@ fn generic_runtime_task(call: &ToolCall) -> Option<DriverRuntimeTask> {
         usage: None,
         stats: RuntimeTaskStats::default(),
         capabilities: RuntimeTaskCapabilities::default(),
+        turn_usage: None,
     })
 }
 
@@ -6936,7 +7038,11 @@ mod tests {
         fixture.store.thread_upsert(&thread).unwrap();
         fixture
             .orchestrator
-            .emit(thread.id, None, EventPayload::TurnFailed { error: "original old model cursor-grok-4.5-high".into(), problem: None })
+            .emit(
+                thread.id,
+                None,
+                EventPayload::TurnFailed { error: "original old model cursor-grok-4.5-high".into(), problem: None, turn_usage: None },
+            )
             .unwrap();
         let before = fixture.store.events_for_thread(thread.id).unwrap();
         // No discovery or mutation if this daemon has no cached catalog.
@@ -7364,6 +7470,7 @@ mod tests {
             started_at: now,
             updated_at: now,
             completed_at: None,
+            turn_usage: None,
         };
         let live = Arc::new(LiveSession {
             session_instance_id: Uuid::now_v7(),
@@ -7405,6 +7512,7 @@ mod tests {
             context_usage: std::sync::Mutex::new(None),
             instructions_unconfirmed: AtomicBool::new(false),
             steers: SteerTracker::default(),
+            unclaimed_usage: Mutex::new(None),
         });
         orchestrator
             .handle_driver_event(
@@ -7438,6 +7546,7 @@ mod tests {
                     cost_usd: Some(0.1),
                     duration_ms: 5,
                     anchors: TurnAnchors::default(),
+                    turn_usage: None,
                 },
             )
             .await
@@ -7486,6 +7595,7 @@ mod tests {
                     usage: None,
                     stats: RuntimeTaskStats::default(),
                     capabilities: RuntimeTaskCapabilities::default(),
+                    turn_usage: None,
                 };
                 orchestrator.handle_driver_event(thread.id, &live, DriverEvent::RuntimeTaskStarted(task)).await.unwrap();
                 orchestrator
@@ -7498,6 +7608,7 @@ mod tests {
                             cost_usd: None,
                             duration_ms: 1,
                             anchors: TurnAnchors::default(),
+                            turn_usage: None,
                         },
                     )
                     .await
@@ -7578,6 +7689,7 @@ mod tests {
                     cost_usd: Some(0.2),
                     duration_ms: 7,
                     anchors: TurnAnchors::default(),
+                    turn_usage: None,
                 },
             )
             .await
@@ -7794,6 +7906,7 @@ mod tests {
                 context_usage: std::sync::Mutex::new(None),
                 instructions_unconfirmed: AtomicBool::new(false),
                 steers: SteerTracker::default(),
+                unclaimed_usage: Mutex::new(None),
             });
             self.orchestrator.inner.sessions.lock().await.insert(thread.id, live.clone());
             (live, closes, messages)
@@ -7832,6 +7945,7 @@ mod tests {
                 context_usage: std::sync::Mutex::new(None),
                 instructions_unconfirmed: AtomicBool::new(false),
                 steers: SteerTracker::default(),
+                unclaimed_usage: Mutex::new(None),
             });
             self.orchestrator.inner.sessions.lock().await.insert(thread.id, live.clone());
             self.orchestrator.send(thread.id, UserMessage::text("inspect workspace")).await.unwrap();
@@ -7869,6 +7983,7 @@ mod tests {
             cost_usd: Some(0.0),
             duration_ms: 1,
             anchors: TurnAnchors::default(),
+            turn_usage: None,
         }
     }
 
@@ -8348,6 +8463,7 @@ mod tests {
                     cost_usd: None,
                     duration_ms: 1,
                     terminal_message_id: None,
+                    turn_usage: None,
                 },
             )
             .unwrap();
@@ -9014,6 +9130,7 @@ mod tests {
                     cost_usd: Some(0.2),
                     duration_ms: 20,
                     anchors: TurnAnchors::default(),
+                    turn_usage: None,
                 },
             )
             .await
@@ -9068,6 +9185,7 @@ mod tests {
             usage: None,
             stats: RuntimeTaskStats::default(),
             capabilities: RuntimeTaskCapabilities { stop: true, background: false },
+            turn_usage: None,
         };
         fixture.orchestrator.handle_driver_event(thread.id, &live, DriverEvent::RuntimeTaskStarted(task)).await.unwrap();
         fixture
@@ -9095,6 +9213,7 @@ mod tests {
                     usage: None,
                     stats: None,
                     capabilities: Some(RuntimeTaskCapabilities { stop: true, background: false }),
+                    turn_usage: None,
                 }),
             )
             .await
@@ -9132,6 +9251,7 @@ mod tests {
             usage: None,
             stats: RuntimeTaskStats::default(),
             capabilities: RuntimeTaskCapabilities::default(),
+            turn_usage: None,
         };
         fixture.orchestrator.handle_driver_event(thread.id, &live, DriverEvent::RuntimeTaskStarted(task)).await.unwrap();
         // Background work outlives the turn that started it.
@@ -9283,6 +9403,7 @@ mod tests {
             context_usage: std::sync::Mutex::new(None),
             instructions_unconfirmed: AtomicBool::new(false),
             steers: SteerTracker::default(),
+            unclaimed_usage: Mutex::new(None),
         });
         fixture.orchestrator.inner.sessions.lock().await.insert(thread.id, live.clone());
 
@@ -9370,6 +9491,7 @@ mod tests {
             context_usage: std::sync::Mutex::new(None),
             instructions_unconfirmed: AtomicBool::new(false),
             steers: SteerTracker::default(),
+            unclaimed_usage: Mutex::new(None),
         });
         fixture.orchestrator.inner.sessions.lock().await.insert(thread.id, live.clone());
 
@@ -11033,12 +11155,12 @@ mod tests {
         let raw = "Invalid API key · Please run /login".to_string();
         fixture
             .orchestrator
-            .handle_driver_event(thread.id, &live, DriverEvent::TurnFailed { error: raw.clone(), problem: None })
+            .handle_driver_event(thread.id, &live, DriverEvent::TurnFailed { error: raw.clone(), problem: None, turn_usage: None })
             .await
             .unwrap();
         let events = fixture.store.events_for_thread(thread.id).unwrap();
         let failed = events.iter().find_map(|event| match &event.payload {
-            EventPayload::TurnFailed { error, problem } => Some((error.clone(), problem.clone())),
+            EventPayload::TurnFailed { error, problem, turn_usage: _ } => Some((error.clone(), problem.clone())),
             _ => None,
         });
         let (error, problem) = failed.expect("the turn failed");
@@ -11086,7 +11208,11 @@ mod tests {
         live.turn_ready.notified().await;
         fixture.orchestrator.begin_shutdown();
         let raw = "[ede_diagnostic] result_type=user stop_reason=tool_use".to_string();
-        fixture.orchestrator.handle_driver_event(thread.id, &live, DriverEvent::TurnFailed { error: raw, problem: None }).await.unwrap();
+        fixture
+            .orchestrator
+            .handle_driver_event(thread.id, &live, DriverEvent::TurnFailed { error: raw, problem: None, turn_usage: None })
+            .await
+            .unwrap();
         let events = fixture.store.events_for_thread(thread.id).unwrap();
         assert!(!events.iter().any(|event| matches!(event.payload, EventPayload::TurnFailed { .. })), "no raw failure");
         assert!(
@@ -11156,6 +11282,7 @@ mod tests {
                 started_at: now,
                 updated_at: now,
                 completed_at: None,
+                turn_usage: None,
             },
         );
 
@@ -11441,6 +11568,7 @@ for line in sys.stdin:
             usage: None,
             stats: RuntimeTaskStats::default(),
             capabilities: RuntimeTaskCapabilities { stop: true, background: true },
+            turn_usage: None,
         }
     }
 
@@ -11764,6 +11892,7 @@ for line in sys.stdin:
             context_usage: std::sync::Mutex::new(None),
             instructions_unconfirmed: AtomicBool::new(false),
             steers: SteerTracker::default(),
+            unclaimed_usage: Mutex::new(None),
         });
         fixture.orchestrator.inner.sessions.lock().await.insert(thread.id, live.clone());
         fixture.orchestrator.send(thread.id, UserMessage::text("delegate")).await.unwrap();

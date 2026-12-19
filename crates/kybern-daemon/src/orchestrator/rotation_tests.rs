@@ -68,7 +68,7 @@ impl Lead {
     async fn turn(&self, text: &str, used: u64, window: u64) -> ScriptedChild {
         self.fixture.orchestrator.send(self.thread.id, UserMessage::text(text)).await.unwrap();
         let child = self.session_with(text).await;
-        let usage = ProviderUsage { context: Some(ContextUsage { used_tokens: used, window_tokens: window }), limits: None, prompt_cache: None };
+        let usage = ProviderUsage { context: Some(ContextUsage { used_tokens: used, window_tokens: window, unknown: false, auto_compact_tokens: None }), limits: None, prompt_cache: None };
         child.tx.send(DriverEvent::UsageUpdated(usage)).await.unwrap();
         child.finish(&format!("Answer to {text}")).await;
         eventually(|| async { (self.current().status == ThreadStatus::Idle).then_some(()) }).await;
@@ -608,7 +608,7 @@ async fn a_seed_whose_turn_failed_is_sent_again_with_the_next_message() {
 
     lead.fixture.orchestrator.send(lead.thread.id, UserMessage::text("first try")).await.unwrap();
     let fresh = lead.session_with("first try").await;
-    fresh.tx.send(DriverEvent::TurnFailed { error: "provider crashed".into(), problem: None }).await.unwrap();
+    fresh.tx.send(DriverEvent::TurnFailed { error: "provider crashed".into(), problem: None, turn_usage: None }).await.unwrap();
     eventually(|| async { (lead.current().status == ThreadStatus::Failed).then_some(()) }).await;
     assert!(lead.seed().is_some(), "the provider never finished reading it");
 

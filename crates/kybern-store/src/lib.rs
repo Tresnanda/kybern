@@ -248,14 +248,18 @@ pub struct TokenRecord {
     pub revoked: bool,
 }
 
-#[derive(Debug, Clone)]
+/// One turn's row in `turn_usage` (migration v37 documents the columns).
+#[derive(Debug, Clone, PartialEq)]
 pub struct TurnUsageRow {
     pub turn_id: TurnId,
     pub thread_id: ThreadId,
     pub provider: ProviderKind,
+    /// The model the harness reported using, else the thread's model.
     pub model: Option<String>,
-    pub usage: Usage,
+    pub turn_usage: kybern_protocol::TurnUsage,
+    /// The cost Kybern shows and sums for the turn, and where it came from.
     pub cost_usd: Option<f64>,
+    pub cost_source: Option<kybern_protocol::CostSource>,
     pub duration_ms: u64,
     pub at: DateTime<Utc>,
 }
@@ -2006,7 +2010,8 @@ impl Store {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT seq, thread_id, turn_id, at, payload FROM events
-                 WHERE thread_id = ?1 AND seq <= ?2 AND kind IN ('provider_usage_updated', 'session_transitioned', 'context_rotated')
+                 WHERE thread_id = ?1 AND seq <= ?2
+                   AND kind IN ('provider_usage_updated', 'session_transitioned', 'context_rotated', 'session_cleared')
                  ORDER BY seq",
             )?;
             let events = st.query_map(params![thread_id.to_string(), through_seq], row_to_event)?.collect::<Result<Vec<_>, _>>()?;
@@ -2179,27 +2184,71 @@ impl Store {
 
     // ---- usage ----
 
+    /// Record a turn's usage. A turn recorded again (a reopened turn settling with its whole total) replaces its row.
     pub fn usage_insert(&self, u: &TurnUsageRow) -> Result<()> {
+        let usage = &u.turn_usage;
+        let legacy = usage.legacy();
+        let models = (!usage.models.is_empty()).then(|| serde_json::to_string(&usage.models)).transpose()?;
+        let model_usage = (!usage.model_usage.is_empty()).then(|| serde_json::to_string(&usage.model_usage)).transpose()?;
+        let count = |tokens: Option<u64>| tokens.map(|tokens| tokens as i64);
         self.with(|c| {
             c.execute(
                 "INSERT OR REPLACE INTO turn_usage(turn_id, thread_id, provider_kind, model, input_tokens, output_tokens,
-                    cache_read_tokens, cache_write_tokens, cost_usd, duration_ms, at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                    cache_read_tokens, cache_write_tokens, cost_usd, duration_ms, at, usage_status, total_input_tokens,
+                    cached_input_tokens, cache_creation_tokens, total_output_tokens, reasoning_tokens, models, model_usage,
+                    other_input_tokens, other_output_tokens, has_subagents, counted_in_parent, cost_source,
+                    reported_cost_usd, reported_cost_source, cache_creation_1h_tokens, model_calls, speed)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
+                    ?23, ?24, ?25, ?26, ?27, ?28, ?29)",
                 params![
                     u.turn_id.to_string(),
                     u.thread_id.to_string(),
                     u.provider.as_str(),
                     u.model,
-                    u.usage.input_tokens as i64,
-                    u.usage.output_tokens as i64,
-                    u.usage.cache_read_tokens as i64,
-                    u.usage.cache_write_tokens as i64,
+                    legacy.input_tokens as i64,
+                    legacy.output_tokens as i64,
+                    legacy.cache_read_tokens as i64,
+                    legacy.cache_write_tokens as i64,
                     u.cost_usd,
                     u.duration_ms as i64,
                     u.at.to_rfc3339(),
+                    usage.status.as_str(),
+                    count(usage.input_tokens),
+                    count(usage.cached_input_tokens),
+                    count(usage.cache_creation_tokens),
+                    count(usage.output_tokens),
+                    count(usage.reasoning_tokens),
+                    models,
+                    model_usage,
+                    count(usage.other_usage.map(|other| other.input_tokens)),
+                    count(usage.other_usage.map(|other| other.output_tokens)),
+                    usage.has_subagents,
+                    usage.counted_in_parent,
+                    u.cost_source.map(|source| source.as_str()),
+                    usage.reported_cost.map(|cost| cost.usd),
+                    usage.reported_cost.map(|cost| cost.source.as_str()),
+                    count(usage.cache_creation_1h_tokens),
+                    count(usage.model_calls),
+                    usage.speed.as_deref(),
                 ],
             )?;
             Ok(())
+        })
+    }
+
+    /// The usage row recorded for a turn.
+    pub fn usage_get(&self, turn_id: TurnId) -> Result<Option<TurnUsageRow>> {
+        self.with(|c| {
+            Ok(c.query_row(
+                "SELECT turn_id, thread_id, provider_kind, model, cost_usd, duration_ms, at, usage_status, total_input_tokens,
+                    cached_input_tokens, cache_creation_tokens, total_output_tokens, reasoning_tokens, models, model_usage,
+                    other_input_tokens, other_output_tokens, has_subagents, counted_in_parent, cost_source,
+                    reported_cost_usd, reported_cost_source, cache_creation_1h_tokens, model_calls, speed
+                 FROM turn_usage WHERE turn_id = ?1",
+                [turn_id.to_string()],
+                row_to_turn_usage,
+            )
+            .optional()?)
         })
     }
 
@@ -2471,6 +2520,49 @@ fn row_to_thread(r: &rusqlite::Row<'_>) -> rusqlite::Result<Thread> {
         older_at: r.get::<_, Option<String>>(25)?.map(parse_time).transpose()?,
         keep_out_of_older: r.get(26)?,
         latest_reply_preview: None,
+    })
+}
+
+fn row_to_turn_usage(r: &rusqlite::Row<'_>) -> rusqlite::Result<TurnUsageRow> {
+    use kybern_protocol::{CostSource, OtherTokenUsage, ReportedCost, TurnUsage, TurnUsageStatus};
+    let id = |text: String| text.parse().map_err(|_| rusqlite::Error::InvalidQuery);
+    let count = |index: usize| r.get::<_, Option<i64>>(index).map(|tokens| tokens.map(|tokens| tokens.max(0) as u64));
+    let json = |index: usize| r.get::<_, Option<String>>(index);
+    let other = match (count(15)?, count(16)?) {
+        (Some(input_tokens), Some(output_tokens)) => Some(OtherTokenUsage { input_tokens, output_tokens }),
+        _ => None,
+    };
+    let reported_cost = match (r.get::<_, Option<f64>>(20)?, r.get::<_, Option<String>>(21)?.as_deref().and_then(CostSource::parse)) {
+        (Some(usd), Some(source)) => Some(ReportedCost { usd, source }),
+        _ => None,
+    };
+    let at: String = r.get(6)?;
+    Ok(TurnUsageRow {
+        turn_id: id(r.get(0)?)?,
+        thread_id: id(r.get(1)?)?,
+        provider: r.get::<_, String>(2)?.parse().map_err(|_| rusqlite::Error::InvalidQuery)?,
+        model: r.get(3)?,
+        turn_usage: TurnUsage {
+            status: TurnUsageStatus::parse(&r.get::<_, String>(7)?).unwrap_or_default(),
+            input_tokens: count(8)?,
+            cached_input_tokens: count(9)?,
+            cache_creation_tokens: count(10)?,
+            cache_creation_1h_tokens: count(22)?,
+            output_tokens: count(11)?,
+            reasoning_tokens: count(12)?,
+            model_calls: count(23)?,
+            speed: r.get(24)?,
+            models: json(13)?.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default(),
+            model_usage: json(14)?.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default(),
+            other_usage: other,
+            has_subagents: r.get(17)?,
+            counted_in_parent: r.get(18)?,
+            reported_cost,
+        },
+        cost_usd: r.get(4)?,
+        cost_source: r.get::<_, Option<String>>(19)?.as_deref().and_then(CostSource::parse),
+        duration_ms: r.get::<_, i64>(5)?.max(0) as u64,
+        at: DateTime::parse_from_rfc3339(&at).map(|at| at.with_timezone(&Utc)).map_err(|_| rusqlite::Error::InvalidQuery)?,
     })
 }
 
@@ -2946,6 +3038,17 @@ mod tests {
         assert_eq!(listed, [thread.id]);
     }
 
+    /// `/clear` empties the context: a reload must not bring back the meter from before it.
+    #[test]
+    fn the_context_meter_reloads_empty_after_a_clear() {
+        let (store, thread) = thread_fixture();
+        let context = ProviderUsage { context: Some(kybern_protocol::ContextUsage::new(180_000, 1_000_000)), ..Default::default() };
+        store.event_append(thread.id, None, EventPayload::ProviderUsageUpdated { usage: context }).unwrap();
+        let provider = thread.provider.clone();
+        let cleared = store.event_append(thread.id, None, EventPayload::SessionCleared { previous_session_id: None, provider }).unwrap();
+        assert!(store.provider_usage_through(thread.id, cleared.seq).unwrap().context.is_none());
+    }
+
     fn thread_fixture() -> (Store, Thread) {
         let store = Store::open_in_memory().unwrap();
         let now = Utc::now();
@@ -3234,6 +3337,7 @@ mod tests {
             started_at: now,
             updated_at: now,
             completed_at: None,
+            turn_usage: None,
         };
         s.event_append(t.id, Some(turn), EventPayload::RuntimeTaskStarted { task }).unwrap();
         assert_eq!(s.runtime_tasks_for_thread(t.id).unwrap().len(), 1);
@@ -3503,6 +3607,7 @@ mod older_page_stream_tests {
                     cost_usd: None,
                     duration_ms: 1,
                     terminal_message_id: None,
+                    turn_usage: None,
                 },
             ),
             (6, EventPayload::TurnStarted { message_id: MessageId::new_v4(), message: UserMessage::text("two") }),
@@ -3641,7 +3746,7 @@ mod tool_output_allocation_tests {
             },
         );
         append(3, EventPayload::ToolCallOutputDelta { tool_call_id: "interrupted".into(), delta: "partial output".into() });
-        append(4, EventPayload::TurnFailed { error: "interrupted".into(), problem: None });
+        append(4, EventPayload::TurnFailed { error: "interrupted".into(), problem: None, turn_usage: None });
 
         let events = store.events_for_thread_through(thread, 4).unwrap();
         let stream: String = events
@@ -3785,7 +3890,8 @@ mod transcript_scan_allocation_tests {
         let start =
             serde_json::to_string(&EventPayload::TurnStarted { message_id: MessageId::new_v4(), message: UserMessage::text("latest") })
                 .unwrap();
-        let failed = serde_json::to_string(&EventPayload::TurnFailed { error: "weekly quota".into(), problem: None }).unwrap();
+        let failed =
+            serde_json::to_string(&EventPayload::TurnFailed { error: "weekly quota".into(), problem: None, turn_usage: None }).unwrap();
         let switched = serde_json::to_string(&EventPayload::SessionTransitioned {
             from: ProviderInstance::default_for(ProviderKind::Codex),
             to: ProviderInstance::default_for(ProviderKind::ClaudeCode),
@@ -3881,6 +3987,7 @@ mod transcript_scan_allocation_tests {
                     cost_usd: None,
                     duration_ms: 1000,
                     terminal_message_id: Some(message),
+                    turn_usage: None,
                 },
             );
             push(turn, EventPayload::ToolCallOutputDelta { tool_call_id: "reused".into(), delta: "not a transcript row".into() });
@@ -4638,5 +4745,104 @@ mod coordinator_upgrade_tests {
         };
         store.thread_upsert(&thread).unwrap();
         (store, thread)
+    }
+}
+
+#[cfg(test)]
+mod turn_usage_tests {
+    use super::*;
+    use kybern_protocol::{CostSource, OtherTokenUsage, ReportedCost, TurnUsage, TurnUsageStatus};
+
+    /// Rows from before v37 keep one meaning afterwards: Codex and Grok Build already counted cache reads in
+    /// `input_tokens`, the others did not; Claude Code's and Codex's costs are dropped, the rest kept.
+    #[test]
+    fn old_turn_usage_rows_are_rewritten_in_place() {
+        let conn = Connection::open_in_memory().unwrap();
+        schema::migrate_to(&conn, schema::migration_count() - 1).unwrap();
+        // provider, input, output, cache read, cache write, cost
+        type OldRow = (&'static str, i64, i64, i64, i64, Option<f64>);
+        let rows: [OldRow; 4] = [
+            ("claude-code", 2, 4, 31_997, 13_737, Some(0.0091)),
+            ("codex", 139_672, 324, 85_801, 0, Some(0.5)),
+            ("opencode", 100, 10, 50, 5, Some(0.01)),
+            ("grok-build", 36_893, 267, 30_000, 0, Some(0.02)),
+        ];
+        for (index, (provider, input, output, read, write, cost)) in rows.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO turn_usage(turn_id, thread_id, provider_kind, model, input_tokens, output_tokens, cache_read_tokens,
+                    cache_write_tokens, cost_usd, duration_ms, at) VALUES (?1, ?2, ?3, NULL, ?4, ?5, ?6, ?7, ?8, 1, '2026-12-01T00:00:00+00:00')",
+                params![Uuid::now_v7().to_string(), format!("thread-{index}"), provider, input, output, read, write, cost],
+            )
+            .unwrap();
+        }
+        schema::migrate(&conn).unwrap();
+        let mut statement = conn
+            .prepare(
+                "SELECT provider_kind, usage_status, total_input_tokens, cached_input_tokens, cache_creation_tokens, total_output_tokens,
+                    input_tokens, cost_usd, cost_source FROM turn_usage ORDER BY thread_id",
+            )
+            .unwrap();
+        let migrated = statement
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, i64>(6)?,
+                    r.get::<_, Option<f64>>(7)?,
+                    r.get::<_, Option<String>>(8)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let expected = [
+            ("claude-code", 2 + 31_997 + 13_737, 31_997, 13_737, 4, 2, None, None),
+            ("codex", 139_672, 85_801, 0, 324, 139_672 - 85_801, None, None),
+            ("opencode", 155, 50, 5, 10, 100, Some(0.01), Some("harness")),
+            ("grok-build", 36_893, 30_000, 0, 267, 36_893, Some(0.02), Some("harness")),
+        ];
+        for (row, (provider, total, cached, creation, output, legacy, cost, source)) in migrated.iter().zip(expected) {
+            assert_eq!(row.0, provider);
+            assert_eq!(row.1, "partial", "{provider}: Kybern never counted these the T3 way");
+            assert_eq!((row.2, row.3, row.4, row.5, row.6), (total, cached, creation, output, legacy), "{provider}");
+            assert_eq!((row.7, row.8.as_deref()), (cost, source), "{provider}");
+        }
+    }
+
+    #[test]
+    fn a_turn_recorded_again_keeps_one_row_with_the_whole_record() {
+        let store = Store::open_in_memory().unwrap();
+        let (turn_id, thread_id) = (Uuid::now_v7(), Uuid::now_v7());
+        let mut usage = TurnUsage::counted(TurnUsageStatus::Complete, 104_728, Some(75_103), Some(29_621), 406, Some(0));
+        usage.cache_creation_1h_tokens = Some(29_621);
+        usage.models = vec!["claude-haiku-5-5".into()];
+        usage.other_usage = Some(OtherTokenUsage { input_tokens: 144_343, output_tokens: 544 });
+        usage.has_subagents = true;
+        usage.model_calls = Some(2);
+        usage.speed = Some("standard".into());
+        usage.reported_cost = Some(ReportedCost { usd: 0.0129, source: CostSource::ClaudeResultLedger });
+        let mut row = TurnUsageRow {
+            turn_id,
+            thread_id,
+            provider: ProviderKind::ClaudeCode,
+            model: Some("claude-haiku-5-5".into()),
+            turn_usage: usage.clone(),
+            cost_usd: None,
+            cost_source: None,
+            duration_ms: 10,
+            at: DateTime::parse_from_rfc3339("2026-12-19T00:00:00Z").unwrap().with_timezone(&Utc),
+        };
+        store.usage_insert(&row).unwrap();
+        assert_eq!(store.usage_get(turn_id).unwrap().as_ref(), Some(&row));
+        // The turn reopened and settled again with its whole total.
+        row.turn_usage.merge(&usage);
+        store.usage_insert(&row).unwrap();
+        assert_eq!(store.usage_get(turn_id).unwrap().unwrap().turn_usage.input_tokens, Some(2 * 104_728));
+        let summary = store.usage_summary(None, methods::UsageGroup::Thread).unwrap();
+        assert_eq!((summary.len(), summary[0].turns, summary[0].usage.input_tokens), (1, 1, 2 * 4));
     }
 }

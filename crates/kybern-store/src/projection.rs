@@ -685,7 +685,7 @@ fn apply_transcript_event(
                     *complete = true;
                 }
             }
-            EventPayload::TurnCompleted { stop_reason, usage, cost_usd, duration_ms, terminal_message_id } => {
+            EventPayload::TurnCompleted { stop_reason, usage, cost_usd, duration_ms, terminal_message_id, turn_usage } => {
                 let Some(turn_id) = turn_id else { continue };
                 last_turn_id_value = Some(turn_id);
                 mark_turn_complete(out, turn_id, lookup);
@@ -700,9 +700,10 @@ fn apply_transcript_event(
                     at: ev.at,
                     error: None,
                     problem: None,
+                    turn_usage: turn_usage.clone(),
                 });
             }
-            EventPayload::TurnFailed { error, problem } => {
+            EventPayload::TurnFailed { error, problem, turn_usage } => {
                 let Some(turn_id) = turn_id else { continue };
                 last_turn_id_value = Some(turn_id);
                 mark_turn_complete(out, turn_id, lookup);
@@ -711,13 +712,14 @@ fn apply_transcript_event(
                     turn_id,
                     seq: ev.seq,
                     stop_reason: StopReason::Error,
-                    usage: Usage::default(),
+                    usage: turn_usage.as_ref().map(TurnUsage::legacy).unwrap_or_default(),
                     cost_usd: None,
                     duration_ms,
                     terminal_message_id: None,
                     at: ev.at,
                     error: Some(error.clone()),
                     problem: problem.clone(),
+                    turn_usage: turn_usage.clone(),
                 });
             }
             EventPayload::ApprovalRequested { approval } | EventPayload::UserInputRequested { approval } => {
@@ -1334,6 +1336,7 @@ mod tests {
             started_at: at,
             updated_at: at,
             completed_at: (!status.is_active()).then_some(at),
+            turn_usage: None,
         }
     }
 
@@ -2093,6 +2096,7 @@ mod rotation_tests {
                     cost_usd: None,
                     duration_ms: 1,
                     terminal_message_id: None,
+                    turn_usage: None,
                 },
             ),
             started(3, "r1"),
@@ -2175,6 +2179,7 @@ mod rotation_tests {
                     cost_usd: None,
                     duration_ms: 1,
                     terminal_message_id: None,
+                    turn_usage: None,
                 },
             ),
             event(
@@ -2232,7 +2237,11 @@ mod rotation_tests {
                         problem: Some(problem.clone()),
                     },
                 ),
-                event(3, Some(turn), EventPayload::TurnFailed { error: format!("{kind:?} detail"), problem: Some(problem.clone()) }),
+                event(
+                    3,
+                    Some(turn),
+                    EventPayload::TurnFailed { error: format!("{kind:?} detail"), problem: Some(problem.clone()), turn_usage: None },
+                ),
             ];
             let rows = project_transcript(&events);
             let failed = rows.iter().find_map(|row| match row {
@@ -2257,7 +2266,7 @@ mod rotation_tests {
         let rows = project_transcript(&[event(1, Some(turn), old)]);
         assert!(matches!(&rows[..], [TranscriptEntry::TurnSummary { error: Some(error), problem: None, .. }] if error == "weekly quota"));
         // Absent on the wire when there is none, so old clients see the same JSON as before.
-        let json = serde_json::to_string(&EventPayload::TurnFailed { error: "x".into(), problem: None }).unwrap();
+        let json = serde_json::to_string(&EventPayload::TurnFailed { error: "x".into(), problem: None, turn_usage: None }).unwrap();
         assert!(!json.contains("problem"), "{json}");
     }
 
@@ -2274,6 +2283,7 @@ mod rotation_tests {
                     cost_usd: None,
                     duration_ms: 1,
                     terminal_message_id: None,
+                    turn_usage: None,
                 },
             )
         };
@@ -2306,7 +2316,7 @@ mod rotation_tests {
     #[test]
     fn a_rotation_resets_the_context_meter_but_keeps_plan_limits() {
         let usage = |used| ProviderUsage {
-            context: Some(ContextUsage { used_tokens: used, window_tokens: 1_000 }),
+            context: Some(ContextUsage { used_tokens: used, window_tokens: 1_000, unknown: false, auto_compact_tokens: None }),
             limits: Some(vec![UsageLimit { name: "5h".into(), used_percent: 10.0, window_minutes: Some(300), resets_at: None }]),
             prompt_cache: None,
         };
@@ -2409,7 +2419,7 @@ mod account_switch_tests {
         let until = chrono::Utc::now() + chrono::Duration::hours(2);
         let events = vec![
             event(1, Some(turn), EventPayload::TurnStarted { message_id: uuid::Uuid::nil(), message: UserMessage::text("task") }),
-            event(2, Some(turn), EventPayload::TurnFailed { error: "You've hit your usage limit".into(), problem: None }),
+            event(2, Some(turn), EventPayload::TurnFailed { error: "You've hit your usage limit".into(), problem: None, turn_usage: None }),
             event(
                 3,
                 None,
@@ -2464,6 +2474,7 @@ mod session_marker_tests {
             cost_usd: None,
             duration_ms: 1,
             terminal_message_id: None,
+            turn_usage: None,
         }
     }
 

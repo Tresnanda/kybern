@@ -27,14 +27,14 @@ fn quota_recovery_requires_the_latest_interrupted_turn_and_its_own_report() {
             prompt_cache: None,
         },
     };
-    let failed = EventPayload::TurnFailed { error: "Request could not complete".into(), problem: None };
+    let failed = EventPayload::TurnFailed { error: "Request could not complete".into(), problem: None, turn_usage: None };
     let completed = |stop_reason| EventPayload::TurnCompleted {
         stop_reason,
         usage: Usage::default(),
         cost_usd: None,
         duration_ms: 0,
         terminal_message_id: None,
-    };
+     turn_usage: None };
     let events = |payloads: Vec<EventPayload>| {
         payloads
             .into_iter()
@@ -66,12 +66,12 @@ fn quota_recovery_requires_the_latest_interrupted_turn_and_its_own_report() {
     assert!(!accounts::quota_limited_turn(ThreadStatus::Failed, &events(vec![start.clone(), failed.clone()]), now));
     assert!(accounts::quota_limited_turn(
         ThreadStatus::Failed,
-        &events(vec![start.clone(), EventPayload::TurnFailed { error: "5-hour usage limit reached".into(), problem: None }]),
+        &events(vec![start.clone(), EventPayload::TurnFailed { error: "5-hour usage limit reached".into(), problem: None, turn_usage: None }]),
         now
     ));
     assert!(!accounts::quota_limited_turn(
         ThreadStatus::Failed,
-        &events(vec![start.clone(), EventPayload::TurnFailed { error: "Connection rate limit exceeded".into(), problem: None }]),
+        &events(vec![start.clone(), EventPayload::TurnFailed { error: "Connection rate limit exceeded".into(), problem: None, turn_usage: None }]),
         now
     ));
 
@@ -103,13 +103,13 @@ fn target_quota_evidence_matches_full_history_after_each_transition() {
     let start = || EventPayload::TurnStarted { message_id: Uuid::now_v7(), message: UserMessage::text("task") };
     for (owner, payload) in [
         (turn, start()),
-        (turn, EventPayload::TurnFailed { error: "5-hour usage limit reached".into(), problem: None }),
+        (turn, EventPayload::TurnFailed { error: "5-hour usage limit reached".into(), problem: None, turn_usage: None }),
         (other_turn, EventPayload::ProviderNotice { level: NoticeLevel::Info, text: "unrelated".repeat(10_000), data: None, problem: None }),
         (turn, EventPayload::TurnResumed),
-        (turn, EventPayload::TurnFailed { error: "weekly quota".into(), problem: None }),
+        (turn, EventPayload::TurnFailed { error: "weekly quota".into(), problem: None, turn_usage: None }),
         (other_turn, start()),
-        (turn, EventPayload::TurnFailed { error: "weekly quota".into(), problem: None }),
-        (other_turn, EventPayload::TurnFailed { error: "weekly quota".into(), problem: None }),
+        (turn, EventPayload::TurnFailed { error: "weekly quota".into(), problem: None, turn_usage: None }),
+        (other_turn, EventPayload::TurnFailed { error: "weekly quota".into(), problem: None, turn_usage: None }),
         (turn, EventPayload::SessionTransitioned {
             from: thread.provider.clone(), to: thread.provider.clone(), native_resume: false, text: "transition".into(),
         }),
@@ -142,7 +142,7 @@ async fn successful_quota_report_does_not_authorize_switch_continue() {
             cost_usd: None,
             duration_ms: 0,
             terminal_message_id: None,
-        },
+         turn_usage: None },
     ] {
         fixture.orchestrator.emit(thread.id, Some(turn), payload).unwrap();
     }
@@ -418,7 +418,7 @@ async fn outgoing_background_service_keeps_original_native_owner_and_suppresses_
         started_at: chrono::Utc::now(),
         updated_at: chrono::Utc::now(),
         completed_at: None,
-    };
+     turn_usage: None };
     live.tasks.lock().await.insert(task.id.clone(), task.clone());
     fixture.orchestrator.retire_or_close_session(thread.id, live.clone(), "first-account-identity".into()).await.unwrap();
     assert_eq!(closes.load(Ordering::SeqCst), 0);
@@ -534,7 +534,7 @@ async fn stale_quota_failure_cannot_switch_a_newer_turn() {
         .unwrap();
     fixture
         .orchestrator
-        .emit(thread.id, Some(failed_turn), EventPayload::TurnFailed { error: "weekly usage limit exceeded".into(), problem: None })
+        .emit(thread.id, Some(failed_turn), EventPayload::TurnFailed { error: "weekly usage limit exceeded".into(), problem: None, turn_usage: None })
         .unwrap();
     fixture
         .orchestrator
