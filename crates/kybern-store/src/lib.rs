@@ -4769,7 +4769,7 @@ mod turn_usage_tests {
     use super::*;
     use kybern_protocol::{CostSource, OtherTokenUsage, ReportedCost, TurnUsage, TurnUsageStatus};
 
-    /// Rows from before v37 keep one meaning afterwards: Codex and Grok Build already counted cache reads in
+    /// Rows from before v37 keep one meaning afterwards: Codex, Grok Build and Cursor already counted cache reads in
     /// `input_tokens`, the others did not; Claude Code's and Codex's costs are dropped, the rest kept.
     #[test]
     fn old_turn_usage_rows_are_rewritten_in_place() {
@@ -4777,11 +4777,12 @@ mod turn_usage_tests {
         schema::migrate_to(&conn, schema::migration_count() - 1).unwrap();
         // provider, input, output, cache read, cache write, cost
         type OldRow = (&'static str, i64, i64, i64, i64, Option<f64>);
-        let rows: [OldRow; 4] = [
+        let rows: [OldRow; 5] = [
             ("claude-code", 2, 4, 31_997, 13_737, Some(0.0091)),
             ("codex", 139_672, 324, 85_801, 0, None),
             ("opencode", 100, 10, 50, 5, Some(0.01)),
             ("grok-build", 36_893, 267, 30_000, 0, Some(0.02)),
+            ("cursor", 412_000, 1_900, 389_500, 12_000, None),
         ];
         for (index, (provider, input, output, read, write, cost)) in rows.iter().enumerate() {
             conn.execute(
@@ -4823,6 +4824,7 @@ mod turn_usage_tests {
             ("codex", 139_672, 85_801, 0, 324, 139_672 - 85_801, None, None, None, None),
             ("opencode", 155, 50, 5, 10, 100, Some(0.01), Some("harness"), None, None),
             ("grok-build", 36_893, 30_000, 0, 267, 36_893 - 30_000, Some(0.02), Some("harness"), None, None),
+            ("cursor", 412_000, 389_500, 12_000, 1_900, 412_000 - 389_500 - 12_000, None, None, None, None),
         ];
         for (row, (provider, total, cached, creation, output, legacy, cost, source, reported, reported_source)) in
             migrated.iter().zip(expected)
