@@ -18,23 +18,25 @@ function Ready({ children }: { children: ReactNode }) {
 
 /** `KIT_GLASS=1` (with `KYBERN_WINDOW_MATERIAL=window`): the window is glass, so the frame is the material's coat over a two-tone wallpaper, as the desktop would show through. */
 const GLASS = process.env.KIT_GLASS === '1'
+/** `KIT_SIZE=<width>x<height>` for a section taller than the default 1280 x 820 (the Usage report). */
+const [WIDTH, HEIGHT] = (process.env.KIT_SIZE ?? '1280x820').split('x').map(Number) as [number, number]
 
 function Frame() {
   const t = useTheme()
   const m = useMaterial()
   const Section = gallery[process.env.KIT_SECTION ?? 'hello']
   return (
-    <div testId="app-ready" style={{ width: 1280, height: 820, position: 'relative', overflow: 'hidden', backgroundColor: GLASS ? (t.variant === 'dark' ? '#1b2a3a' : '#c9d9ee') : t.v('--background') }}>
-      {GLASS && <div style={{ position: 'absolute', left: 640, top: 0, width: 640, height: 820, backgroundColor: t.variant === 'dark' ? '#3a2a1b' : '#eed9c4' }} />}
-      <div style={{ position: 'absolute', left: 0, top: 0, width: 1280, height: 820, backgroundColor: GLASS ? m.content : undefined }}>{Section ? <Section /> : null}</div>
+    <div testId="app-ready" style={{ width: WIDTH, height: HEIGHT, position: 'relative', overflow: 'hidden', backgroundColor: GLASS ? (t.variant === 'dark' ? '#1b2a3a' : '#c9d9ee') : t.v('--background') }}>
+      {GLASS && <div style={{ position: 'absolute', left: WIDTH / 2, top: 0, width: WIDTH / 2, height: HEIGHT, backgroundColor: t.variant === 'dark' ? '#3a2a1b' : '#eed9c4' }} />}
+      <div style={{ position: 'absolute', left: 0, top: 0, width: WIDTH, height: HEIGHT, backgroundColor: GLASS ? m.content : undefined }}>{Section ? <Section /> : null}</div>
     </div>
   )
 }
 
 render(<ThemeProvider><Ready><Frame /></Ready></ThemeProvider>, {
   title: 'kit gallery',
-  width: 1280,
-  height: 820,
+  width: WIDTH,
+  height: HEIGHT,
   windowBackground: GLASS ? 'blurred' : 'opaque',
   focus: process.env.GPUIX_BACKGROUND !== '1',
 })
