@@ -90,10 +90,15 @@ const DELEGATE_TOOLS = new Set([
 ])
 const PLAN_TOOLS = new Set(["todowrite", "todo", "plan", "updateplan"])
 const IMAGE_GENERATION_TOOLS = new Set(["imagegeneration", "generateimage", "imagegen"])
+/** Codex's image viewer (`imageView` live, `image_view` or `view_image` in saved sessions). */
+const IMAGE_VIEW_TOOLS = new Set(["imageview", "viewimage"])
 const IMAGE_TOOLS = new Set([
-  "imageview",
-  "viewimage",
+  ...IMAGE_VIEW_TOOLS,
   ...IMAGE_GENERATION_TOOLS,
+])
+/** Extensions a file read opens as an image, judged by the path alone. */
+const IMAGE_EXTENSIONS = new Set([
+  "png", "jpg", "jpeg", "jpe", "jfif", "gif", "webp", "avif", "bmp", "svg", "ico", "tif", "tiff", "heic", "heif", "jxl",
 ])
 const READ_COMMANDS = new Set([
   "cat",
@@ -299,6 +304,33 @@ function matchesTool(set: ReadonlySet<string>, tool: string, leaf: string): bool
 /** Generated images are deliverables; image viewers and screenshots are work. */
 export function isImageGenerationTool(call: ToolCall): boolean {
   return matchesTool(IMAGE_GENERATION_TOOLS, normalized(call.name), leafToolName(call.name))
+}
+
+function isImagePath(path: string | undefined): boolean {
+  const name = path?.replace(/[?#].*$/, "").split(/[\\/]/).at(-1) ?? ""
+  const dot = name.lastIndexOf(".")
+  return dot > 0 && IMAGE_EXTENSIONS.has(name.slice(dot + 1).toLowerCase())
+}
+
+/**
+ * The image a call reads, or null: Codex's image viewer, or a file read (Claude's `Read` and the like) whose path
+ * ends in an image extension. `path` is "" when the viewer names none.
+ */
+function imageReadPath(call: ToolCall): { path: string } | null {
+  const tool = normalized(call.name)
+  const leaf = leafToolName(call.name)
+  const path = inputString(call.input, ["file_path", "filePath", "path"])
+  if (matchesTool(IMAGE_VIEW_TOOLS, tool, leaf)) return { path: path ?? "" }
+  if (matchesTool(READ_TOOLS, tool, leaf) || /^(?:read|getfile|viewfile)/.test(leaf))
+    return isImagePath(path) ? { path: path! } : null
+  return null
+}
+
+/** "Read image …/shots/a.png", or "Read an image" when the call names no path. Kind stays `read` for file chips. */
+function imageReadLine(path: string, complete: boolean): ToolActivityLine {
+  const detail = compactPath(path)
+  const verb = complete ? "Read" : "Reading"
+  return detail ? line("read", detail, complete, true, `${verb} image`) : line("read", "an image", complete, false, verb)
 }
 
 /** True only for a call that creates agent work, not follow-up or wait calls. */
@@ -707,6 +739,8 @@ export function toolLine(call: ToolCall, complete = true): ToolActivityLine {
   const orchestration = orchestrationTool(name)
   if (orchestration) return line("delegate", "", complete, false, orchestrationLabel(orchestration, complete, false))
   if (isPreviewOpenTool(name)) return line("other", "", complete, false, previewToolLabel(input, complete, false))
+  const image = imageReadPath(call)
+  if (image) return imageReadLine(image.path, complete)
 
   if (!WEB_SEARCH_TOOLS.has(tool) && (matchesTool(COMMAND_TOOLS, tool, leaf) || leaf === "execcommand")) {
     const actions = commandActions(input)
@@ -857,6 +891,7 @@ export function toolVisualKind(
   const leaf = leafToolName(call.name)
   if ([tool, leaf].some((value) => value === "skill" || value === "useskill" || value === "loadskill"))
     return "skill"
+  if (activity.kind === "read" && imageReadPath(call)) return "image"
   return activity.kind
 }
 
@@ -883,13 +918,14 @@ export interface ToolCallSummary {
   entryCount: number
 }
 
-type SummaryCategory = "command" | "edit" | "read" | "search" | "agent" | "computer" | "item" | "itemWrite" | "tool"
+type SummaryCategory = "command" | "edit" | "read" | "image" | "search" | "agent" | "computer" | "item" | "itemWrite" | "tool"
 
 /** By importance: what changed, what ran, then what was looked at. */
 const SUMMARY_ORDER: readonly SummaryCategory[] = [
   "edit",
   "command",
   "read",
+  "image",
   "search",
   "agent",
   "computer",
@@ -923,8 +959,10 @@ export function toolSummaryPhrases(items: readonly ToolSummaryItem[]): string[] 
   const fileKeys = new Map<SummaryCategory, Set<string>>()
   for (const item of items) {
     const activity = toolLine(item.call, true)
-    const category = toolSurface(item.call)?.kind === "computer" ? "computer" : agentItemCategory(item.call) ?? (orchestrationTool(item.call.name) ? "tool" : summaryCategory(activity.kind))
-    if (category === "read" || category === "edit") {
+    const category = toolSurface(item.call)?.kind === "computer"
+      ? "computer"
+      : agentItemCategory(item.call) ?? (orchestrationTool(item.call.name) ? "tool" : imageReadPath(item.call) ? "image" : summaryCategory(activity.kind))
+    if (category === "read" || category === "image" || category === "edit") {
       const keys = summaryFileKeys(item.call, activity)
       if (keys.length > 0) {
         const seen = fileKeys.get(category) ?? new Set<string>()
@@ -981,7 +1019,7 @@ function summaryFileKeys(
   const direct = inputString(call.input, ["file_path", "filePath", "path"])
   if (direct) return [direct]
   const detail = activity.detail.trim()
-  if (!detail || detail === "a file") return []
+  if (!detail || detail === "a file" || detail === "an image") return []
   return detail.split(/,\s+/).filter(Boolean)
 }
 
@@ -994,6 +1032,8 @@ function summaryPhrase(category: SummaryCategory, count: number): string {
       return `edited ${count} ${plural("file")}`
     case "read":
       return `read ${count} ${plural("file")}`
+    case "image":
+      return `read ${count} ${plural("image")}`
     case "search":
       return `searched ${count} ${plural("time")}`
     case "agent":
