@@ -1090,15 +1090,11 @@ struct PendingTurnCompletion {
     anchors: TurnAnchors,
 }
 
-/// The turn record for a driver that reports only the legacy `Usage` (the drivers PR B moves to `TurnUsage`):
-/// partial, with the cache parts folded into the input total. Grok Build counts cache reads inside
-/// `input_tokens`; every other harness does not.
-fn derived_turn_usage(provider: ProviderKind, usage: &Usage) -> TurnUsage {
-    let mut usage = usage.clone();
-    if provider == ProviderKind::GrokBuild {
-        usage.input_tokens = usage.input_tokens.saturating_sub(usage.cache_read_tokens);
-    }
-    TurnUsage::from_legacy(&usage, TurnUsageStatus::Partial)
+/// The turn record for a driver that sends only the legacy `Usage` (input without the cache): partial, with
+/// the cache parts folded into the input total. Every shipped driver sends a `TurnUsage` of its own; this
+/// is for one that does not (a remote machine on an older Kybern, a test double).
+fn derived_turn_usage(usage: &Usage) -> TurnUsage {
+    TurnUsage::from_legacy(usage, TurnUsageStatus::Partial)
 }
 
 /// Some of a turn's tokens, with the cost the harness reported for them.
@@ -6182,8 +6178,7 @@ impl Orchestrator {
             // Captured outside the pump (`handle_driver_event`); a retained session's app is not kept.
             DriverEvent::McpAppFound { .. } => {}
             DriverEvent::TurnCompleted { stop_reason, usage, cost_usd, duration_ms, anchors, turn_usage } => {
-                let provider = turn_guard.as_ref().map(|turn| turn.provider);
-                let usage = turn_usage.unwrap_or_else(|| derived_turn_usage(provider.unwrap_or(ProviderKind::ClaudeCode), &usage));
+                let usage = turn_usage.unwrap_or_else(|| derived_turn_usage(&usage));
                 let Some(turn) = turn_guard.as_mut() else {
                     drop(turn_guard);
                     return self.record_late_usage(thread_id, live, (usage, cost_usd)).await;

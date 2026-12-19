@@ -500,8 +500,25 @@ impl AcpFlavor for AgyAcp {
             return event;
         }
         let step = mark.and_then(|mark| self.conversation_db(session_id).and_then(|db| steps_after(&db, mark)));
+        // A turn that agy answered but whose steps failed still used what its answer counted.
+        let spent = match &event {
+            DriverEvent::TurnCompleted { turn_usage: Some(used), .. } => {
+                let mut used = used.clone();
+                if used.status == TurnUsageStatus::Complete {
+                    used.status = TurnUsageStatus::Partial;
+                }
+                Some(used)
+            }
+            _ => None,
+        };
         let outcome = match step {
-            Some(StepsAfter { error: Some(text), reached_model, .. }) => failed(&text, reached_model),
+            Some(StepsAfter { error: Some(text), reached_model, .. }) => {
+                let mut event = failed(&text, reached_model);
+                if let DriverEvent::TurnFailed { turn_usage, .. } = &mut event {
+                    *turn_usage = spent;
+                }
+                event
+            }
             step if refused => {
                 // The reset time rides in agy's quota error: its error step, else the words it sent.
                 let mut words = String::new();
@@ -515,7 +532,7 @@ impl AcpFlavor for AgyAcp {
                 DriverEvent::TurnFailed {
                     error: "You have reached your Antigravity quota for this period.".into(),
                     problem: Some(crate::failure::rate_limited_problem(ProviderKind::Antigravity, &detail)),
-                    turn_usage: None,
+                    turn_usage: spent,
                 }
             }
             _ => event,
