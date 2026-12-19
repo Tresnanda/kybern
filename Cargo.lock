@@ -2180,6 +2180,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "image",
+ "indexmap 2.14.1",
  "jiff",
  "junction",
  "kybern-client",
