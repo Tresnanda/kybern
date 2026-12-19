@@ -898,7 +898,7 @@ impl OpencodeSession {
                 let mut state = self.state.lock().await;
                 if state.counted_messages.insert(id.to_string()) {
                     let model = model_key(&reply["model"]).or_else(|| state.step_model.clone()).or_else(|| state.model.clone());
-                    state.tally.add(opencode_request(model.as_deref(), reply.get("tokens"), reply["cost"].as_f64()));
+                    state.tally.add(opencode_request(model, reply.get("tokens"), reply["cost"].as_f64()));
                 }
             }
         }
@@ -1131,7 +1131,7 @@ impl OpencodeSession {
                         state.counted_messages.insert(message.to_string());
                     }
                     let model = state.step_model.clone().or_else(|| state.model.clone());
-                    state.tally.add(opencode_request(model.as_deref(), Some(tokens), data["cost"].as_f64()));
+                    state.tally.add(opencode_request(model, Some(tokens), data["cost"].as_f64()));
                     // T3 Code's choice: the model's input limit, else its context, as the window for a meter
                     // whose numerator also counts the step's output (`model_window`).
                     state.step_model.as_ref().and_then(|model| state.context_windows.get(model).copied())
