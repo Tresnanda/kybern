@@ -25,8 +25,9 @@ use tokio::sync::{Mutex, mpsc};
 use super::{
     CHILD_RULES_TIMEOUT, FIRST_SUBSCRIBE_TIMEOUT, MAX_LISTED_CHILDREN, OPENCODE_READ_ONLY_TOOLS, RECONCILE_CALL_TIMEOUT, RULE_WRITE_TRIES,
     SILENT_STREAM_TIMEOUT, SUBSCRIBE_TIMEOUT, StartFailure, StderrTail, gateway_routes, is_database_locked, mcp_config, model_window, net,
-    read_frames, retry_locked_start, split_model, unruled_child_notice,
+    opencode_request, read_frames, retry_locked_start, split_model, unruled_child_notice,
 };
+use crate::turn_tally::TurnTally;
 use crate::{
     AgentSession, DriverError, DriverEvent, DriverRuntimeTask, DriverRuntimeTaskUpdate, McpGatewaySession, NativeToolBridge, Result,
     SessionConfig, SpawnedSession,
@@ -469,8 +470,8 @@ struct State {
     model: Option<String>,
     effort: Option<String>,
     active: bool,
-    turn_usage: Usage,
-    turn_cost: f64,
+    /// The turn's steps in `TurnUsage`'s convention.
+    tally: TurnTally,
     turn_started: Option<std::time::Instant>,
     /// OpenCode id of the current turn's user message: the rewind anchor.
     current_message_id: Option<String>,
@@ -501,8 +502,7 @@ impl State {
             model: None,
             effort: None,
             active: false,
-            turn_usage: Usage::default(),
-            turn_cost: 0.0,
+            tally: TurnTally::default(),
             turn_started: None,
             current_message_id: None,
             pending: HashMap::new(),
@@ -897,12 +897,8 @@ impl OpencodeSession {
             if let Some(id) = reply["id"].as_str() {
                 let mut state = self.state.lock().await;
                 if state.counted_messages.insert(id.to_string()) {
-                    let count = |path: &str| reply.pointer(path).and_then(Value::as_u64).unwrap_or(0);
-                    state.turn_usage.input_tokens += count("/tokens/input");
-                    state.turn_usage.output_tokens += count("/tokens/output") + count("/tokens/reasoning");
-                    state.turn_usage.cache_read_tokens += count("/tokens/cache/read");
-                    state.turn_usage.cache_write_tokens += count("/tokens/cache/write");
-                    state.turn_cost += reply["cost"].as_f64().unwrap_or(0.0);
+                    let model = model_key(&reply["model"]).or_else(|| state.step_model.clone()).or_else(|| state.model.clone());
+                    state.tally.add(opencode_request(model.as_deref(), reply.get("tokens"), reply["cost"].as_f64()));
                 }
             }
         }
@@ -946,7 +942,7 @@ impl OpencodeSession {
 
     /// The turn ended. With `turn`, only if that is the turn still running.
     async fn finish_turn_of(&self, turn: Option<&str>, stop_reason: StopReason) {
-        let (usage, cost, duration_ms, active, anchors) = {
+        let (tally, duration_ms, active, anchors) = {
             let mut state = self.state.lock().await;
             if turn.is_some_and(|turn| state.current_message_id.as_deref() != Some(turn)) {
                 return;
@@ -955,11 +951,20 @@ impl OpencodeSession {
             let duration = state.turn_started.take().map(|t| t.elapsed().as_millis() as u64).unwrap_or(0);
             let anchors = crate::TurnAnchors { turn_id: state.current_message_id.take(), previous_end: None };
             state.counted_messages.clear();
-            (std::mem::take(&mut state.turn_usage), state.turn_cost, duration, active, anchors)
+            (std::mem::take(&mut state.tally), duration, active, anchors)
         };
         if active {
-            self.emit(DriverEvent::TurnCompleted { stop_reason, usage, cost_usd: Some(cost), duration_ms, anchors, turn_usage: None })
-                .await;
+            // A turn that was stopped used what its finished steps counted, and no more.
+            let status = if stop_reason == StopReason::Interrupted { TurnUsageStatus::Partial } else { TurnUsageStatus::Complete };
+            self.emit(DriverEvent::TurnCompleted {
+                stop_reason,
+                usage: tally.legacy(),
+                cost_usd: tally.cost_usd(),
+                duration_ms,
+                anchors,
+                turn_usage: Some(tally.turn_usage(status)),
+            })
+            .await;
         }
     }
 
@@ -970,16 +975,20 @@ impl OpencodeSession {
 
     /// The turn failed. With `turn`, only if that is the turn still running.
     async fn fail_turn_of(&self, turn: Option<&str>, text: String, error: Option<&Value>) {
-        let active = {
+        let (active, tally) = {
             let mut state = self.state.lock().await;
             if turn.is_some_and(|turn| state.current_message_id.as_deref() != Some(turn)) {
                 return;
             }
             state.turn_started = None;
-            std::mem::take(&mut state.active)
+            (std::mem::take(&mut state.active), std::mem::take(&mut state.tally))
         };
         if active {
-            self.emit(DriverEvent::turn_failed(ProviderKind::Opencode, text)).await;
+            let mut failed = DriverEvent::turn_failed(ProviderKind::Opencode, text);
+            if let DriverEvent::TurnFailed { turn_usage, .. } = &mut failed {
+                *turn_usage = Some(tally.turn_usage(TurnUsageStatus::Partial));
+            }
+            self.emit(failed).await;
         } else {
             self.emit(DriverEvent::Notice { level: NoticeLevel::Error, text, data: error.cloned() }).await;
         }
@@ -1045,8 +1054,7 @@ impl OpencodeSession {
                 if !state.active {
                     state.active = true;
                     state.turn_started = Some(std::time::Instant::now());
-                    state.turn_usage = Usage::default();
-                    state.turn_cost = 0.0;
+                    state.tally = TurnTally::default();
                 }
             }
             "session.text.delta" => {
@@ -1122,11 +1130,10 @@ impl OpencodeSession {
                     if let Some(message) = data["assistantMessageID"].as_str() {
                         state.counted_messages.insert(message.to_string());
                     }
-                    state.turn_usage.input_tokens += count("/input");
-                    state.turn_usage.output_tokens += count("/output") + count("/reasoning");
-                    state.turn_usage.cache_read_tokens += count("/cache/read");
-                    state.turn_usage.cache_write_tokens += count("/cache/write");
-                    state.turn_cost += data["cost"].as_f64().unwrap_or(0.0);
+                    let model = state.step_model.clone().or_else(|| state.model.clone());
+                    state.tally.add(opencode_request(model.as_deref(), Some(tokens), data["cost"].as_f64()));
+                    // T3 Code's choice: the model's input limit, else its context, as the window for a meter
+                    // whose numerator also counts the step's output (`model_window`).
                     state.step_model.as_ref().and_then(|model| state.context_windows.get(model).copied())
                 };
                 if let Some(window_tokens) = window {
@@ -1471,7 +1478,8 @@ impl OpencodeSession {
             "session.step.ended" => {
                 let tokens = &data["tokens"];
                 let count = |path: &str| tokens.pointer(path).and_then(Value::as_u64).unwrap_or(0);
-                let step = count("/input") + count("/output") + count("/reasoning") + count("/cache/write");
+                // Input, cache reads and writes, and output: the cache reads are tokens the subagent used too.
+                let step = count("/input") + count("/output") + count("/reasoning") + count("/cache/read") + count("/cache/write");
                 let stats = {
                     let mut state = self.state.lock().await;
                     let Some(child) = state.children.get_mut(session_id) else { return };
@@ -1546,8 +1554,7 @@ impl OpencodeSession {
         let mut state = self.state.lock().await;
         state.active = true;
         state.turn_started = Some(std::time::Instant::now());
-        state.turn_usage = Usage::default();
-        state.turn_cost = 0.0;
+        state.tally = TurnTally::default();
         state.current_message_id = None;
         state.completed_blocks.clear();
         state.counted_messages.clear();
