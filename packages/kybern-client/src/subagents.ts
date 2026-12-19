@@ -200,7 +200,11 @@ export function formatTokenCount(count: number | null | undefined): string | nul
   return `${(count / 1_000_000).toFixed(1)}M tokens`;
 }
 
-/** Tokens for a subagent: the provider's own count, else the usage totals. */
+/**
+ * Tokens for a subagent: the provider's own count, else the usage totals. `usage.input_tokens` leaves out
+ * the cache, so the cache reads and writes are added back: they are tokens the subagent used, and the sum
+ * is the same total `TurnUsage` counts (input with the cache, plus output).
+ */
 export function subagentTokenCount(thread: Timed): number | null {
   const info = thread.subagent;
   if (!info) return null;
@@ -208,7 +212,7 @@ export function subagentTokenCount(thread: Timed): number | null {
   if (typeof reported === "number" && reported > 0) return reported;
   const usage = info.usage;
   if (!usage) return null;
-  const total = usage.input_tokens + usage.output_tokens;
+  const total = usage.input_tokens + usage.output_tokens + (usage.cache_read_tokens ?? 0) + (usage.cache_write_tokens ?? 0);
   return total > 0 ? total : null;
 }
 

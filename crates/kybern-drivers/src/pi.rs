@@ -19,9 +19,9 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
 
-use crate::turn_tally::{Request, TurnTally};
 use crate::binary::{at_least, resolve, version_of};
 use crate::ndjson::NdjsonChild;
+use crate::turn_tally::{Request, TurnTally};
 use crate::{
     AgentDriver, AgentSession, DriverError, DriverEvent, DriverRuntimeTask, DriverRuntimeTaskUpdate, ProbeContext, Result, SessionConfig,
     SpawnedSession,
@@ -3201,7 +3201,10 @@ mod tests {
 
         assert_eq!(turn_usage.status, TurnUsageStatus::Complete);
         assert_eq!(turn_usage.input_tokens, Some(100 + 900 + 50 + 20 + 1_000));
-        assert_eq!((turn_usage.cached_input_tokens, turn_usage.cache_creation_tokens, turn_usage.output_tokens), (Some(1_900), Some(50), Some(80)));
+        assert_eq!(
+            (turn_usage.cached_input_tokens, turn_usage.cache_creation_tokens, turn_usage.output_tokens),
+            (Some(1_900), Some(50), Some(80))
+        );
         assert_eq!((turn_usage.model_calls, turn_usage.models.as_slice()), (Some(2), ["anthropic/sonnet".to_string()].as_slice()));
         assert_eq!(turn_usage.reported_cost.map(|cost| (cost.usd, cost.source)), Some((0.25, CostSource::Harness)));
         assert_eq!(cost_usd, Some(0.25));

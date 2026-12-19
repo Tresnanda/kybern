@@ -27,8 +27,8 @@ use tokio::sync::{Mutex, mpsc};
 
 pub(crate) use v2::Server as V2Server;
 
-use crate::turn_tally::{Request, TurnTally};
 use crate::binary::{at_least, parse_semver, resolve, version_of};
+use crate::turn_tally::{Request, TurnTally};
 use crate::{
     AgentDriver, AgentSession, DriverError, DriverEvent, DriverRuntimeTask, DriverRuntimeTaskUpdate, McpGatewayRoute, McpGatewaySession,
     NativeToolBridge, ProbeContext, Result, SessionConfig, SpawnedSession, summarize_tool_call,
@@ -1885,7 +1885,8 @@ impl OpencodeSession {
             "message.updated" => {
                 let info = &p["info"];
                 if info["role"].as_str() == Some("assistant")
-                    && let (Some(id), Some(provider), Some(model)) = (info["id"].as_str(), info["providerID"].as_str(), info["modelID"].as_str())
+                    && let (Some(id), Some(provider), Some(model)) =
+                        (info["id"].as_str(), info["providerID"].as_str(), info["modelID"].as_str())
                 {
                     self.state.lock().await.message_models.insert(id.to_owned(), format!("{provider}/{model}"));
                 }

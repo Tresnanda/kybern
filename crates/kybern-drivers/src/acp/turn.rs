@@ -477,17 +477,6 @@ pub(crate) fn stop_reason(acp: AcpStop) -> StopReason {
 mod tests {
     use super::*;
 
-    fn turn_end(duration_ms: u64) -> DriverEvent {
-        DriverEvent::TurnCompleted {
-            stop_reason: StopReason::Completed,
-            usage: kybern_protocol::Usage::default(),
-            cost_usd: None,
-            duration_ms,
-            anchors: Default::default(),
-            turn_usage: None,
-        }
-    }
-
     /// A prompt's answer that used `input` tokens (the cache is `cached` of them) and cost `usd`.
     fn spent(duration_ms: u64, input: u64, cached: u64, usd: f64) -> DriverEvent {
         let mut usage = TurnUsage::counted(TurnUsageStatus::Complete, input, Some(cached), Some(0), 10, None);

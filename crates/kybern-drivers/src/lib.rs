@@ -52,7 +52,6 @@ pub mod claude_integrations;
 mod claude_plugin;
 mod claude_tokens;
 mod claude_usage;
-mod turn_tally;
 pub mod codex;
 pub mod codex_integrations;
 mod codex_tokens;
@@ -73,6 +72,7 @@ pub mod pi;
 pub mod process_tree;
 pub mod registry;
 pub mod sessions;
+mod turn_tally;
 pub mod update;
 pub mod windows_path;
 
