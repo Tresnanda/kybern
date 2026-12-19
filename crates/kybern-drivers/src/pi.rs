@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
 
+use crate::turn_tally::{Request, TurnTally};
 use crate::binary::{at_least, resolve, version_of};
 use crate::ndjson::NdjsonChild;
 use crate::{
@@ -510,8 +511,8 @@ struct State {
     /// OMP streams many explicit content blocks in one native message.
     current_block: Option<usize>,
     block_content: HashMap<usize, (String, String)>,
-    turn_usage: Usage,
-    turn_cost: f64,
+    /// The turn's assistant messages in `TurnUsage`'s convention (Pi's `input` excludes the cache; the tally adds it back).
+    tally: TurnTally,
     turn_started: Option<std::time::Instant>,
     turn_error: Option<String>,
     aborted: bool,
@@ -830,8 +831,7 @@ impl PiSession {
                 if !st.active {
                     st.active = true;
                     st.turn_started = Some(std::time::Instant::now());
-                    st.turn_usage = Usage::default();
-                    st.turn_cost = 0.0;
+                    st.tally = TurnTally::default();
                     st.turn_error = None;
                     st.aborted = false;
                 }
@@ -977,11 +977,7 @@ impl PiSession {
                         }
                     }
                     if let Some(u) = msg.get("usage") {
-                        st.turn_usage.input_tokens += u.get("input").and_then(|x| x.as_u64()).unwrap_or(0);
-                        st.turn_usage.output_tokens += u.get("output").and_then(|x| x.as_u64()).unwrap_or(0);
-                        st.turn_usage.cache_read_tokens += u.get("cacheRead").and_then(|x| x.as_u64()).unwrap_or(0);
-                        st.turn_usage.cache_write_tokens += u.get("cacheWrite").and_then(|x| x.as_u64()).unwrap_or(0);
-                        st.turn_cost += u.pointer("/cost/total").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        st.tally.add(pi_request(msg, u));
                     }
                     match msg.get("stopReason").and_then(|s| s.as_str()) {
                         Some("error") => {
@@ -1282,8 +1278,7 @@ impl PiSession {
         st.steered.clear();
         st.native_command = None;
         st.turn_started = Some(std::time::Instant::now());
-        st.turn_usage = Usage::default();
-        st.turn_cost = 0.0;
+        st.tally = TurnTally::default();
         st.turn_error = None;
         st.aborted = false;
         st.tool_previews.clear();
@@ -1313,7 +1308,7 @@ impl PiSession {
         // A settled callback may start extension compaction or retries. Verify
         // the entire idle/anchor boundary, including events received while the
         // anchor request was pending, before publishing terminal state.
-        let (anchor, usage, cost, duration_ms, error, aborted, handoff_notice) = loop {
+        let (anchor, tally, duration_ms, error, aborted, handoff_notice) = loop {
             let revision = {
                 let st = self.state.lock().await;
                 if !st.active || st.closed || st.generation != generation {
@@ -1372,7 +1367,7 @@ impl PiSession {
             st.bash_commands.clear();
             let duration = st.turn_started.take().map(|t| t.elapsed().as_millis() as u64).unwrap_or(0);
             let handoff_notice = self.flavor == Flavor::Omp && st.native_command.as_deref() == Some("handoff") && !st.compaction_noticed;
-            break (anchor, std::mem::take(&mut st.turn_usage), st.turn_cost, duration, st.turn_error.take(), st.aborted, handoff_notice);
+            break (anchor, std::mem::take(&mut st.tally), duration, st.turn_error.take(), st.aborted, handoff_notice);
         };
         self.withdraw_requests().await;
         // OMP handoff can compact without emitting the compaction lifecycle frames.
@@ -1383,22 +1378,27 @@ impl PiSession {
         let ev = if aborted {
             DriverEvent::TurnCompleted {
                 stop_reason: StopReason::Interrupted,
-                usage,
-                cost_usd: Some(cost),
+                usage: tally.legacy(),
+                cost_usd: tally.cost_usd(),
                 duration_ms,
                 anchors,
-                turn_usage: None,
+                turn_usage: Some(tally.turn_usage(TurnUsageStatus::Partial)),
             }
         } else if let Some(error) = error {
-            DriverEvent::turn_failed(PiDriver::kind_of(self.flavor), error)
+            // The requests before the failure were billed: keep what they used.
+            let mut failed = DriverEvent::turn_failed(PiDriver::kind_of(self.flavor), error);
+            if let DriverEvent::TurnFailed { turn_usage, .. } = &mut failed {
+                *turn_usage = Some(tally.turn_usage(TurnUsageStatus::Partial));
+            }
+            failed
         } else {
             DriverEvent::TurnCompleted {
                 stop_reason: StopReason::Completed,
-                usage,
-                cost_usd: Some(cost),
+                usage: tally.legacy(),
+                cost_usd: tally.cost_usd(),
                 duration_ms,
                 anchors,
-                turn_usage: None,
+                turn_usage: Some(tally.turn_usage(TurnUsageStatus::Complete)),
             }
         };
         self.emit(ev).await;
@@ -2057,6 +2057,29 @@ fn omp_background_process(frame: &Value, known_command: Option<&str>) -> Option<
         capabilities: RuntimeTaskCapabilities::default(),
         turn_usage: None,
     })
+}
+
+/// One assistant message as a request. Pi's `usage.input` and `output` exclude `cacheRead` and
+/// `cacheWrite`, so the input total is their sum (T3 Code, pingdotgg/t3code#40758); `output` already
+/// includes thinking, which Pi does not report apart. `usage.cost.total` is Pi's own figure in USD.
+fn pi_request(message: &Value, usage: &Value) -> Request {
+    let count = |key: &str| usage.get(key).and_then(Value::as_u64);
+    let model = match (message.get("provider").and_then(Value::as_str), message.get("model").and_then(Value::as_str)) {
+        (Some(provider), Some(model)) => Some(format!("{provider}/{model}")),
+        (None, Some(model)) => Some(model.to_owned()),
+        _ => None,
+    };
+    let mut request = Request::from_uncached_input(
+        None,
+        count("input").unwrap_or(0),
+        Some(count("cacheRead").unwrap_or(0)),
+        Some(count("cacheWrite").unwrap_or(0)),
+        count("output").unwrap_or(0),
+        None,
+        usage.pointer("/cost/total").and_then(Value::as_f64),
+    );
+    request.model = model;
+    request
 }
 
 fn is_omp_async_result(message: &Value) -> bool {
@@ -3148,6 +3171,41 @@ mod tests {
         .expect("OMP terminal frame should not block its own response reader");
 
         assert_eq!(completed.as_deref(), Some("entry-1"));
+        session.child.kill().await;
+    }
+
+    #[tokio::test]
+    async fn a_turn_reports_pi_input_with_the_cache_and_the_cost_pi_computed() {
+        let command = crate::test_process::omp();
+        let (events, mut rx) = mpsc::channel(8);
+        let mut state = State { active: true, ..State::default() };
+        let message = json!({"role": "assistant", "provider": "anthropic", "model": "sonnet"});
+        for (input, read, write) in [(100, 900, 50), (20, 1_000, 0)] {
+            let usage = json!({"input": input, "output": 40, "cacheRead": read, "cacheWrite": write, "cost": {"total": 0.125}});
+            state.tally.add(pi_request(&message, &usage));
+        }
+        let session = omp_session(Arc::new(NdjsonChild::spawn(command).expect("spawn fake omp")), events, state);
+        let reader = session.clone();
+        tokio::spawn(async move { reader.read_loop().await });
+
+        let (usage, cost_usd, turn_usage) = tokio::time::timeout(Duration::from_secs(1), async {
+            while let Some(event) = rx.recv().await {
+                if let DriverEvent::TurnCompleted { usage, cost_usd, turn_usage, .. } = event {
+                    return (usage, cost_usd, turn_usage.expect("Pi reports the turn's tokens"));
+                }
+            }
+            panic!("the turn never completed");
+        })
+        .await
+        .expect("the turn should complete");
+
+        assert_eq!(turn_usage.status, TurnUsageStatus::Complete);
+        assert_eq!(turn_usage.input_tokens, Some(100 + 900 + 50 + 20 + 1_000));
+        assert_eq!((turn_usage.cached_input_tokens, turn_usage.cache_creation_tokens, turn_usage.output_tokens), (Some(1_900), Some(50), Some(80)));
+        assert_eq!((turn_usage.model_calls, turn_usage.models.as_slice()), (Some(2), ["anthropic/sonnet".to_string()].as_slice()));
+        assert_eq!(turn_usage.reported_cost.map(|cost| (cost.usd, cost.source)), Some((0.25, CostSource::Harness)));
+        assert_eq!(cost_usd, Some(0.25));
+        assert_eq!((usage.input_tokens, usage.cache_read_tokens, usage.cache_write_tokens), (120, 1_900, 50));
         session.child.kill().await;
     }
 }

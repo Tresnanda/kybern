@@ -1118,7 +1118,7 @@ const CHILD_HELD_PARTS: usize = 64;
 /// One OpenCode step (a `step-finish` part, a v2 `session.step.ended` or a stored reply) as a request.
 /// `tokens.input` excludes the cache (`cache.read`, `cache.write`) and `tokens.output` excludes
 /// `tokens.reasoning`; `cost` is OpenCode's own figure in USD, absent when it priced nothing.
-pub(super) fn opencode_request<'a>(model: Option<&'a str>, tokens: Option<&Value>, cost: Option<f64>) -> Request<'a> {
+pub(super) fn opencode_request(model: Option<String>, tokens: Option<&Value>, cost: Option<f64>) -> Request {
     let count = |path: &str| tokens.and_then(|tokens| tokens.pointer(path)).and_then(Value::as_u64);
     let reasoning = count("/reasoning");
     Request::from_uncached_input(
@@ -1132,7 +1132,7 @@ pub(super) fn opencode_request<'a>(model: Option<&'a str>, tokens: Option<&Value
     )
 }
 
-fn opencode_step<'a>(model: Option<&'a str>, part: &Value) -> Request<'a> {
+fn opencode_step(model: Option<String>, part: &Value) -> Request {
     opencode_request(model, part.get("tokens"), part.get("cost").and_then(Value::as_f64))
 }
 
@@ -2298,7 +2298,7 @@ impl OpencodeSession {
             // reconnect must not be counted again.
             "step-finish" if !std::mem::replace(&mut info.started, true) => {
                 let model = st.message_models.get(&message_id).or(st.model.as_ref()).cloned();
-                st.tally.add(opencode_step(model.as_deref(), part));
+                st.tally.add(opencode_step(model, part));
             }
             _ => {}
         }

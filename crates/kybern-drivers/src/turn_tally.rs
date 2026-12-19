@@ -8,9 +8,9 @@ use kybern_protocol::{CostSource, ModelTokenUsage, ReportedCost, TurnUsage, Turn
 
 /// One model request, already in Kybern's convention.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Request<'a> {
+pub(crate) struct Request {
     /// The model that answered, as the harness named it.
-    pub model: Option<&'a str>,
+    pub model: Option<String>,
     /// Input tokens including `cache_read` and `cache_write`.
     pub input: u64,
     /// Cache reads; `None` when the harness does not say.
@@ -25,10 +25,10 @@ pub(crate) struct Request<'a> {
     pub cost_usd: Option<f64>,
 }
 
-impl<'a> Request<'a> {
+impl Request {
     /// A request from a harness whose input excludes the cache (OpenCode, Pi): the total is rebuilt.
     pub fn from_uncached_input(
-        model: Option<&'a str>,
+        model: Option<String>,
         input: u64,
         cache_read: Option<u64>,
         cache_write: Option<u64>,
@@ -65,7 +65,7 @@ fn add_known(total: Option<u64>, part: Option<u64>) -> Option<u64> {
 }
 
 impl TurnTally {
-    pub fn add(&mut self, request: Request<'_>) {
+    pub fn add(&mut self, request: Request) {
         self.calls += 1;
         self.input += request.input;
         self.output += request.output;
@@ -75,7 +75,7 @@ impl TurnTally {
         if let Some(cost) = request.cost_usd {
             self.cost_usd = Some(self.cost_usd.unwrap_or(0.0) + cost);
         }
-        let Some(model) = request.model.filter(|model| !model.is_empty()) else { return };
+        let Some(model) = request.model.as_deref().filter(|model| !model.is_empty()) else { return };
         let index = match self.models.iter().position(|part| part.model == model) {
             Some(index) => index,
             None => {
@@ -131,9 +131,9 @@ mod tests {
     #[test]
     fn requests_sum_with_input_including_the_cache() {
         let mut tally = TurnTally::default();
-        tally.add(Request::from_uncached_input(Some("anthropic/sonnet"), 100, Some(900), Some(50), 40, Some(10), Some(0.02)));
-        tally.add(Request::from_uncached_input(Some("anthropic/sonnet"), 20, Some(1_000), Some(0), 30, Some(0), Some(0.01)));
-        tally.add(Request::from_uncached_input(Some("openai/mini"), 5, Some(0), Some(0), 6, None, None));
+        tally.add(Request::from_uncached_input(Some("anthropic/sonnet".into()), 100, Some(900), Some(50), 40, Some(10), Some(0.02)));
+        tally.add(Request::from_uncached_input(Some("anthropic/sonnet".into()), 20, Some(1_000), Some(0), 30, Some(0), Some(0.01)));
+        tally.add(Request::from_uncached_input(Some("openai/mini".into()), 5, Some(0), Some(0), 6, None, None));
         let usage = tally.turn_usage(TurnUsageStatus::Complete);
         assert_eq!(usage.input_tokens, Some(100 + 900 + 50 + 20 + 1_000 + 5));
         assert_eq!(usage.cached_input_tokens, Some(1_900));
