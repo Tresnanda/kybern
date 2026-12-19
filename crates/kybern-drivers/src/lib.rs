@@ -52,6 +52,7 @@ pub mod claude_integrations;
 mod claude_plugin;
 mod claude_tokens;
 mod claude_usage;
+mod turn_tally;
 pub mod codex;
 pub mod codex_integrations;
 mod codex_tokens;

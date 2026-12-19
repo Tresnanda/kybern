@@ -972,8 +972,13 @@ async fn a_settled_turn_reports_the_tokens_and_cost_of_the_steps_the_stream_miss
         .await;
     session.settle_after_reconnect().await;
     let events = drain(&mut rx);
-    let Some(DriverEvent::TurnCompleted { usage, cost_usd, .. }) = events.last() else { panic!("{events:?}") };
+    let Some(DriverEvent::TurnCompleted { usage, cost_usd, turn_usage, .. }) = events.last() else { panic!("{events:?}") };
     assert_eq!((usage.input_tokens, usage.output_tokens, usage.cache_read_tokens, *cost_usd), (30, 6, 8, Some(0.75)));
+    // Two steps (the one the stream counted is not counted again), input with the cache read back in.
+    let turn_usage = turn_usage.as_ref().expect("OpenCode reports the turn's tokens");
+    assert_eq!((turn_usage.model_calls, turn_usage.input_tokens, turn_usage.cached_input_tokens), (Some(2), Some(38), Some(8)));
+    assert_eq!((turn_usage.output_tokens, turn_usage.reasoning_tokens), (Some(6), Some(2)));
+    assert_eq!(turn_usage.reported_cost.map(|cost| cost.usd), Some(0.75));
 }
 
 #[tokio::test]

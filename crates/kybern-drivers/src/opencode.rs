@@ -27,6 +27,7 @@ use tokio::sync::{Mutex, mpsc};
 
 pub(crate) use v2::Server as V2Server;
 
+use crate::turn_tally::{Request, TurnTally};
 use crate::binary::{at_least, parse_semver, resolve, version_of};
 use crate::{
     AgentDriver, AgentSession, DriverError, DriverEvent, DriverRuntimeTask, DriverRuntimeTaskUpdate, McpGatewayRoute, McpGatewaySession,
@@ -432,8 +433,8 @@ impl AgentDriver for OpencodeDriver {
                 parts: HashMap::new(),
                 message_roles: HashMap::new(),
                 pending_images: HashMap::new(),
-                turn_usage: Usage::default(),
-                turn_cost: 0.0,
+                tally: TurnTally::default(),
+                message_models: HashMap::new(),
                 turn_started: None,
                 active: false,
                 pending: HashMap::new(),
@@ -1114,6 +1115,27 @@ struct ChildPart {
 /// How many parts may wait for their message's role.
 const CHILD_HELD_PARTS: usize = 64;
 
+/// One OpenCode step (a `step-finish` part, a v2 `session.step.ended` or a stored reply) as a request.
+/// `tokens.input` excludes the cache (`cache.read`, `cache.write`) and `tokens.output` excludes
+/// `tokens.reasoning`; `cost` is OpenCode's own figure in USD, absent when it priced nothing.
+pub(super) fn opencode_request<'a>(model: Option<&'a str>, tokens: Option<&Value>, cost: Option<f64>) -> Request<'a> {
+    let count = |path: &str| tokens.and_then(|tokens| tokens.pointer(path)).and_then(Value::as_u64);
+    let reasoning = count("/reasoning");
+    Request::from_uncached_input(
+        model,
+        count("/input").unwrap_or(0),
+        Some(count("/cache/read").unwrap_or(0)),
+        Some(count("/cache/write").unwrap_or(0)),
+        count("/output").unwrap_or(0) + reasoning.unwrap_or(0),
+        Some(reasoning.unwrap_or(0)),
+        cost,
+    )
+}
+
+fn opencode_step<'a>(model: Option<&'a str>, part: &Value) -> Request<'a> {
+    opencode_request(model, part.get("tokens"), part.get("cost").and_then(Value::as_f64))
+}
+
 fn opencode_child_status(status: &str, backgrounded: bool) -> RuntimeTaskStatus {
     match status {
         "error" | "failed" => RuntimeTaskStatus::Failed,
@@ -1225,8 +1247,10 @@ struct State {
     parts: HashMap<String, PartInfo>,
     message_roles: HashMap<String, String>,
     pending_images: HashMap<String, Value>,
-    turn_usage: Usage,
-    turn_cost: f64,
+    /// The turn's steps in `TurnUsage`'s convention (`step-finish` input excludes the cache; the tally adds it back).
+    tally: TurnTally,
+    /// Assistant message id -> `provider/model`, so a step is counted on the model that ran it.
+    message_models: HashMap<String, String>,
     turn_started: Option<std::time::Instant>,
     active: bool,
     /// permission id -> session id
@@ -1699,7 +1723,7 @@ impl OpencodeSession {
     /// End the turn. With `turn`, only if that is the turn still running;
     /// `forgive_overflow` drops an overflow that was already dealt with.
     async fn finish_turn_idle_of(&self, turn: Option<&str>, forgive_overflow: bool) {
-        let (usage, cost, duration_ms, active, anchors, overflow) = {
+        let (tally, duration_ms, active, anchors, overflow) = {
             let mut st = self.state.lock().await;
             if turn.is_some_and(|turn| st.current_message_id.as_deref() != Some(turn)) {
                 return;
@@ -1712,21 +1736,28 @@ impl OpencodeSession {
             st.active = false;
             let d = st.turn_started.take().map(|t| t.elapsed().as_millis() as u64).unwrap_or(0);
             let anchors = crate::TurnAnchors { turn_id: st.current_message_id.take(), previous_end: None };
-            (std::mem::take(&mut st.turn_usage), st.turn_cost, d, active, anchors, st.context_overflow.take())
+            (std::mem::take(&mut st.tally), d, active, anchors, st.context_overflow.take())
         };
         if !active {
             return;
         }
         match overflow {
-            Some(text) => self.emit(DriverEvent::turn_failed(ProviderKind::Opencode, text)).await,
+            // The steps before the overflow were billed: the failed turn keeps what they used.
+            Some(text) => {
+                let mut failed = DriverEvent::turn_failed(ProviderKind::Opencode, text);
+                if let DriverEvent::TurnFailed { turn_usage, .. } = &mut failed {
+                    *turn_usage = Some(tally.turn_usage(TurnUsageStatus::Partial));
+                }
+                self.emit(failed).await
+            }
             None => {
                 self.emit(DriverEvent::TurnCompleted {
                     stop_reason: StopReason::Completed,
-                    usage,
-                    cost_usd: Some(cost),
+                    usage: tally.legacy(),
+                    cost_usd: tally.cost_usd(),
                     duration_ms,
                     anchors,
-                    turn_usage: None,
+                    turn_usage: Some(tally.turn_usage(TurnUsageStatus::Complete)),
                 })
                 .await
             }
@@ -1754,29 +1785,35 @@ impl OpencodeSession {
             self.state.lock().await.context_overflow = Some(format!("{name}: {msg}"));
             return;
         }
-        let active = {
+        let (active, tally) = {
             let mut st = self.state.lock().await;
             let a = st.active;
             st.compact_operation = None;
             st.active = false;
             st.turn_started = None;
             st.context_overflow = None;
-            a
+            (a, std::mem::take(&mut st.tally))
         };
+        // Whatever the steps before the stop used is real, so an interrupted or failed turn keeps it as partial.
+        let partial = tally.turn_usage(TurnUsageStatus::Partial);
         if name == "MessageAbortedError" {
             if active {
                 self.emit(DriverEvent::TurnCompleted {
                     stop_reason: StopReason::Interrupted,
-                    usage: Usage::default(),
-                    cost_usd: None,
+                    usage: tally.legacy(),
+                    cost_usd: tally.cost_usd(),
                     duration_ms: 0,
                     anchors: crate::TurnAnchors::default(),
-                    turn_usage: None,
+                    turn_usage: Some(partial),
                 })
                 .await;
             }
         } else if active {
-            self.emit(DriverEvent::turn_failed(ProviderKind::Opencode, format!("{name}: {msg}"))).await;
+            let mut failed = DriverEvent::turn_failed(ProviderKind::Opencode, format!("{name}: {msg}"));
+            if let DriverEvent::TurnFailed { turn_usage, .. } = &mut failed {
+                *turn_usage = Some(partial);
+            }
+            self.emit(failed).await;
         } else {
             self.emit(DriverEvent::Notice { level: NoticeLevel::Error, text: format!("{name}: {msg}"), data: Some(err.clone()) }).await;
         }
@@ -1847,6 +1884,11 @@ impl OpencodeSession {
             }
             "message.updated" => {
                 let info = &p["info"];
+                if info["role"].as_str() == Some("assistant")
+                    && let (Some(id), Some(provider), Some(model)) = (info["id"].as_str(), info["providerID"].as_str(), info["modelID"].as_str())
+                {
+                    self.state.lock().await.message_models.insert(id.to_owned(), format!("{provider}/{model}"));
+                }
                 if info["role"].as_str() == Some("assistant") && info.pointer("/time/completed").and_then(Value::as_u64).is_some() {
                     let model = format!("{}/{}", info["providerID"].as_str().unwrap_or(""), info["modelID"].as_str().unwrap_or(""));
                     let window = self.state.lock().await.context_windows.get(&model).copied();
@@ -1956,8 +1998,7 @@ impl OpencodeSession {
                     "busy" if !st.active => {
                         st.active = true;
                         st.turn_started = Some(std::time::Instant::now());
-                        st.turn_usage = Usage::default();
-                        st.turn_cost = 0.0;
+                        st.tally = TurnTally::default();
                     }
                     "retry" => {
                         let msg = p.pointer("/status/message").and_then(|m| m.as_str()).unwrap_or("retrying").to_string();
@@ -2162,15 +2203,8 @@ impl OpencodeSession {
                 self.update_child(session_id, Some(RuntimeTaskStatus::Running), None, Some(tool), Some(stats), false).await;
             }
             "step-finish" => {
-                let step_tokens = part
-                    .get("tokens")
-                    .map(|tokens| {
-                        tokens.get("input").and_then(Value::as_u64).unwrap_or(0)
-                            + tokens.get("output").and_then(Value::as_u64).unwrap_or(0)
-                            + tokens.get("reasoning").and_then(Value::as_u64).unwrap_or(0)
-                            + tokens.pointer("/cache/write").and_then(Value::as_u64).unwrap_or(0)
-                    })
-                    .unwrap_or(0);
+                let step = opencode_step(None, part);
+                let step_tokens = step.input + step.output;
                 let stats = {
                     let mut state = self.state.lock().await;
                     let Some(child) = state.children.get_mut(session_id) else { return };
@@ -2263,14 +2297,8 @@ impl OpencodeSession {
             // `started` marks the step as counted: one read back after a
             // reconnect must not be counted again.
             "step-finish" if !std::mem::replace(&mut info.started, true) => {
-                if let Some(t) = part.get("tokens") {
-                    st.turn_usage.input_tokens += t.get("input").and_then(|v| v.as_u64()).unwrap_or(0);
-                    st.turn_usage.output_tokens +=
-                        t.get("output").and_then(|v| v.as_u64()).unwrap_or(0) + t.get("reasoning").and_then(|v| v.as_u64()).unwrap_or(0);
-                    st.turn_usage.cache_read_tokens += t.pointer("/cache/read").and_then(|v| v.as_u64()).unwrap_or(0);
-                    st.turn_usage.cache_write_tokens += t.pointer("/cache/write").and_then(|v| v.as_u64()).unwrap_or(0);
-                }
-                st.turn_cost += part.get("cost").and_then(|c| c.as_f64()).unwrap_or(0.0);
+                let model = st.message_models.get(&message_id).or(st.model.as_ref()).cloned();
+                st.tally.add(opencode_step(model.as_deref(), part));
             }
             _ => {}
         }
@@ -2401,8 +2429,7 @@ impl AgentSession for Handle {
                 .ok_or_else(|| DriverError::Unsupported("Choose a provider/model before compacting.".into()))?;
             state.active = true;
             state.turn_started = Some(std::time::Instant::now());
-            state.turn_usage = Usage::default();
-            state.turn_cost = 0.0;
+            state.tally = TurnTally::default();
             state.current_message_id = None;
             state.context_overflow = None;
             state.compact_operation = Some(operation.clone());
@@ -2490,8 +2517,7 @@ impl AgentSession for Handle {
             let mut st = s.state.lock().await;
             st.active = true;
             st.turn_started = Some(std::time::Instant::now());
-            st.turn_usage = Usage::default();
-            st.turn_cost = 0.0;
+            st.tally = TurnTally::default();
             st.current_message_id = Some(oc_message_id.clone());
             st.context_overflow = None;
         }
@@ -2630,8 +2656,8 @@ mod tests {
                 parts: HashMap::new(),
                 message_roles: HashMap::new(),
                 pending_images: HashMap::new(),
-                turn_usage: Usage::default(),
-                turn_cost: 0.0,
+                tally: TurnTally::default(),
+                message_models: HashMap::new(),
                 turn_started: None,
                 active: true,
                 pending: HashMap::new(),
@@ -2759,8 +2785,8 @@ mod tests {
                 parts: HashMap::new(),
                 message_roles: HashMap::new(),
                 pending_images: HashMap::new(),
-                turn_usage: Usage::default(),
-                turn_cost: 0.0,
+                tally: TurnTally::default(),
+                message_models: HashMap::new(),
                 turn_started: None,
                 active: true,
                 pending: HashMap::new(),
@@ -2861,8 +2887,8 @@ mod tests {
                 parts: HashMap::new(),
                 message_roles: HashMap::new(),
                 pending_images: HashMap::new(),
-                turn_usage: Usage::default(),
-                turn_cost: 0.0,
+                tally: TurnTally::default(),
+                message_models: HashMap::new(),
                 turn_started: None,
                 active: true,
                 pending: HashMap::new(),
