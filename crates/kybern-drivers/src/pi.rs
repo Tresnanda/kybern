@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use crate::binary::{at_least, resolve, version_of};
 use crate::ndjson::NdjsonChild;
+use crate::turn_tally::{Request, TurnTally};
 use crate::{
     AgentDriver, AgentSession, DriverError, DriverEvent, DriverRuntimeTask, DriverRuntimeTaskUpdate, ProbeContext, Result, SessionConfig,
     SpawnedSession,
@@ -510,8 +511,11 @@ struct State {
     /// OMP streams many explicit content blocks in one native message.
     current_block: Option<usize>,
     block_content: HashMap<usize, (String, String)>,
-    turn_usage: Usage,
-    turn_cost: f64,
+    /// The turn's assistant messages in `TurnUsage`'s convention (Pi's `input` excludes the cache; the tally adds it back).
+    tally: TurnTally,
+    /// The turn's assistant messages, with usage or without. Fewer counted in `tally` leaves the turn
+    /// `Partial` (T3 Code's `counted === messages`).
+    assistant_messages: u64,
     turn_started: Option<std::time::Instant>,
     turn_error: Option<String>,
     aborted: bool,
@@ -830,8 +834,8 @@ impl PiSession {
                 if !st.active {
                     st.active = true;
                     st.turn_started = Some(std::time::Instant::now());
-                    st.turn_usage = Usage::default();
-                    st.turn_cost = 0.0;
+                    st.tally = TurnTally::default();
+                    st.assistant_messages = 0;
                     st.turn_error = None;
                     st.aborted = false;
                 }
@@ -976,12 +980,10 @@ impl PiSession {
                             _ => {}
                         }
                     }
-                    if let Some(u) = msg.get("usage") {
-                        st.turn_usage.input_tokens += u.get("input").and_then(|x| x.as_u64()).unwrap_or(0);
-                        st.turn_usage.output_tokens += u.get("output").and_then(|x| x.as_u64()).unwrap_or(0);
-                        st.turn_usage.cache_read_tokens += u.get("cacheRead").and_then(|x| x.as_u64()).unwrap_or(0);
-                        st.turn_usage.cache_write_tokens += u.get("cacheWrite").and_then(|x| x.as_u64()).unwrap_or(0);
-                        st.turn_cost += u.pointer("/cost/total").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                    // T3 Code counts a message only when its usage names both input and output.
+                    st.assistant_messages += 1;
+                    if let Some(request) = msg.get("usage").and_then(|usage| pi_request(msg, usage)) {
+                        st.tally.add(request);
                     }
                     match msg.get("stopReason").and_then(|s| s.as_str()) {
                         Some("error") => {
@@ -1282,8 +1284,8 @@ impl PiSession {
         st.steered.clear();
         st.native_command = None;
         st.turn_started = Some(std::time::Instant::now());
-        st.turn_usage = Usage::default();
-        st.turn_cost = 0.0;
+        st.tally = TurnTally::default();
+        st.assistant_messages = 0;
         st.turn_error = None;
         st.aborted = false;
         st.tool_previews.clear();
@@ -1313,7 +1315,7 @@ impl PiSession {
         // A settled callback may start extension compaction or retries. Verify
         // the entire idle/anchor boundary, including events received while the
         // anchor request was pending, before publishing terminal state.
-        let (anchor, usage, cost, duration_ms, error, aborted, handoff_notice) = loop {
+        let (anchor, tally, every_message_counted, duration_ms, error, aborted, handoff_notice) = loop {
             let revision = {
                 let st = self.state.lock().await;
                 if !st.active || st.closed || st.generation != generation {
@@ -1372,7 +1374,16 @@ impl PiSession {
             st.bash_commands.clear();
             let duration = st.turn_started.take().map(|t| t.elapsed().as_millis() as u64).unwrap_or(0);
             let handoff_notice = self.flavor == Flavor::Omp && st.native_command.as_deref() == Some("handoff") && !st.compaction_noticed;
-            break (anchor, std::mem::take(&mut st.turn_usage), st.turn_cost, duration, st.turn_error.take(), st.aborted, handoff_notice);
+            let every_message_counted = st.tally.calls() == st.assistant_messages;
+            break (
+                anchor,
+                std::mem::take(&mut st.tally),
+                every_message_counted,
+                duration,
+                st.turn_error.take(),
+                st.aborted,
+                handoff_notice,
+            );
         };
         self.withdraw_requests().await;
         // OMP handoff can compact without emitting the compaction lifecycle frames.
@@ -1383,22 +1394,32 @@ impl PiSession {
         let ev = if aborted {
             DriverEvent::TurnCompleted {
                 stop_reason: StopReason::Interrupted,
-                usage,
-                cost_usd: Some(cost),
+                usage: tally.legacy(),
+                cost_usd: tally.cost_usd(),
                 duration_ms,
                 anchors,
-                turn_usage: None,
+                turn_usage: Some(tally.turn_usage(TurnUsageStatus::Partial)),
             }
         } else if let Some(error) = error {
-            DriverEvent::turn_failed(PiDriver::kind_of(self.flavor), error)
+            // The requests before the failure were billed: keep what they used.
+            let mut failed = DriverEvent::turn_failed(PiDriver::kind_of(self.flavor), error);
+            if let DriverEvent::TurnFailed { turn_usage, .. } = &mut failed {
+                *turn_usage = Some(tally.turn_usage(TurnUsageStatus::Partial));
+            }
+            failed
         } else {
             DriverEvent::TurnCompleted {
                 stop_reason: StopReason::Completed,
-                usage,
-                cost_usd: Some(cost),
+                usage: tally.legacy(),
+                cost_usd: tally.cost_usd(),
                 duration_ms,
                 anchors,
-                turn_usage: None,
+                // T3 Code: complete only when every assistant message reported its tokens.
+                turn_usage: Some(tally.turn_usage(if every_message_counted {
+                    TurnUsageStatus::Complete
+                } else {
+                    TurnUsageStatus::Partial
+                })),
             }
         };
         self.emit(ev).await;
@@ -2057,6 +2078,31 @@ fn omp_background_process(frame: &Value, known_command: Option<&str>) -> Option<
         capabilities: RuntimeTaskCapabilities::default(),
         turn_usage: None,
     })
+}
+
+/// One assistant message as a request. Pi's `usage.input` and `output` exclude `cacheRead` and
+/// `cacheWrite`, so the input total is their sum (T3 Code, pingdotgg/t3code#40758); `output` already
+/// includes thinking, which Pi does not report apart. `usage.cost.total` is Pi's own figure in USD.
+/// `None` when the usage lacks `input` or `output`: T3 Code does not count such a message.
+fn pi_request(message: &Value, usage: &Value) -> Option<Request> {
+    let count = |key: &str| usage.get(key).and_then(Value::as_u64);
+    let (input, output) = (count("input")?, count("output")?);
+    let model = match (message.get("provider").and_then(Value::as_str), message.get("model").and_then(Value::as_str)) {
+        (Some(provider), Some(model)) => Some(format!("{provider}/{model}")),
+        (None, Some(model)) => Some(model.to_owned()),
+        _ => None,
+    };
+    let mut request = Request::from_uncached_input(
+        None,
+        input,
+        Some(count("cacheRead").unwrap_or(0)),
+        Some(count("cacheWrite").unwrap_or(0)),
+        output,
+        None,
+        usage.pointer("/cost/total").and_then(Value::as_f64),
+    );
+    request.model = model;
+    Some(request)
 }
 
 fn is_omp_async_result(message: &Value) -> bool {
@@ -3149,6 +3195,59 @@ mod tests {
 
         assert_eq!(completed.as_deref(), Some("entry-1"));
         session.child.kill().await;
+    }
+
+    #[tokio::test]
+    async fn a_turn_reports_pi_input_with_the_cache_and_the_cost_pi_computed() {
+        let (turn_usage, usage, cost_usd) = omp_turn(&[(100, 900, 50), (20, 1_000, 0)], false).await;
+        assert_eq!(turn_usage.status, TurnUsageStatus::Complete);
+        assert_eq!(turn_usage.input_tokens, Some(100 + 900 + 50 + 20 + 1_000));
+        assert_eq!(
+            (turn_usage.cached_input_tokens, turn_usage.cache_creation_tokens, turn_usage.output_tokens),
+            (Some(1_900), Some(50), Some(80))
+        );
+        assert_eq!((turn_usage.model_calls, turn_usage.models.as_slice()), (Some(2), ["anthropic/sonnet".to_string()].as_slice()));
+        assert_eq!(turn_usage.reported_cost.map(|cost| (cost.usd, cost.source)), Some((0.25, CostSource::Harness)));
+        assert_eq!(cost_usd, Some(0.25));
+        assert_eq!((usage.input_tokens, usage.cache_read_tokens, usage.cache_write_tokens), (120, 1_900, 50));
+    }
+
+    #[tokio::test]
+    async fn an_assistant_message_without_usage_leaves_the_turn_partial() {
+        let (turn_usage, _, _) = omp_turn(&[(100, 900, 50)], true).await;
+        assert_eq!((turn_usage.status, turn_usage.model_calls, turn_usage.input_tokens), (TurnUsageStatus::Partial, Some(1), Some(1_050)));
+    }
+
+    /// A turn whose assistant messages go through the real `message_end` handler (with the usage
+    /// `(input, cacheRead, cacheWrite)`, and one more without usage when `untold`), ended by the fake OMP.
+    async fn omp_turn(messages: &[(u64, u64, u64)], untold: bool) -> (kybern_protocol::TurnUsage, Usage, Option<f64>) {
+        let (events, mut rx) = mpsc::channel(32);
+        let state = State { active: true, ..State::default() };
+        let session = omp_session(Arc::new(NdjsonChild::spawn(crate::test_process::omp()).expect("spawn fake omp")), events, state);
+        for (input, read, write) in messages {
+            let usage = json!({"input": input, "output": 40, "cacheRead": read, "cacheWrite": write, "cost": {"total": 0.125}});
+            let message = json!({"role": "assistant", "provider": "anthropic", "model": "sonnet", "content": [], "usage": usage});
+            session.handle_frame(json!({"type": "message_end", "message": message})).await;
+        }
+        if untold {
+            let message = json!({"role": "assistant", "content": [], "usage": {"cacheRead": 5}});
+            session.handle_frame(json!({"type": "message_end", "message": message})).await;
+        }
+        // The fake OMP's first line ends the turn.
+        let reader = session.clone();
+        tokio::spawn(async move { reader.read_loop().await });
+        let settled = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(event) = rx.recv().await {
+                if let DriverEvent::TurnCompleted { usage, cost_usd, turn_usage, .. } = event {
+                    return (turn_usage.expect("Pi reports the turn's tokens"), usage, cost_usd);
+                }
+            }
+            panic!("the turn never completed");
+        })
+        .await
+        .expect("the turn should complete");
+        session.child.kill().await;
+        settled
     }
 }
 

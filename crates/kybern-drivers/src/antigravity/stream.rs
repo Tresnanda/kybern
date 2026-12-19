@@ -8,7 +8,9 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use kybern_protocol::rpc::{Problem, ProblemAction, ProblemKind};
-use kybern_protocol::{EventOrigin, ProviderKind, StopReason, ToolCall, Usage};
+use kybern_protocol::{EventOrigin, ProviderKind, StopReason, ToolCall, TurnUsageStatus};
+
+use crate::turn_tally::{Request, TurnTally};
 use serde_json::Value;
 
 use super::SIGN_IN;
@@ -40,7 +42,8 @@ pub(crate) struct TurnMapper {
     /// Steps that are `agy` reading its own MCP tool schemas: nothing is shown for them.
     hidden_tools: HashSet<u64>,
     counted_usage: HashSet<u64>,
-    usage: Usage,
+    /// The turn's model calls, one per `agent_response` step that reported usage.
+    tally: TurnTally,
     outcome: Option<Outcome>,
     error_event: Option<String>,
     /// This turn wrote an `error_message` step, `agy`'s record of a run that failed.
@@ -65,7 +68,7 @@ impl TurnMapper {
             started_tools: HashSet::new(),
             hidden_tools: HashSet::new(),
             counted_usage: HashSet::new(),
-            usage: Usage::default(),
+            tally: TurnTally::default(),
             outcome: None,
             error_event: None,
             error_step: false,
@@ -187,11 +190,20 @@ impl TurnMapper {
     /// Per-step usage summed for this turn; `result.usage` is cumulative over the conversation.
     fn count_usage(&mut self, update: &Value, index: u64) {
         let Some(usage) = update.get("usage").filter(|_| self.counted_usage.insert(index)) else { return };
-        let number = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-        self.usage.input_tokens += number("input_tokens");
-        // `agy`'s `output_tokens` already includes `thinking_tokens` (`input + output = total`).
-        self.usage.output_tokens += number("output_tokens");
-        self.usage.cache_read_tokens += number("cache_read_tokens");
+        let number = |key: &str| usage.get(key).and_then(Value::as_u64);
+        // `agy`'s `input_tokens` leave out the cache reads (its ACP answer, recorded from 1.5.14, says so:
+        // 2,397 in + 56 out + 6,735 read = 9,188 total), so the total input adds them back. Its `output_tokens`
+        // already include `thinking_tokens`. Cache writes are never reported, so they stay unknown.
+        let cache_read = number("cache_read_tokens").unwrap_or(0);
+        self.tally.add(Request {
+            model: None,
+            input: number("input_tokens").unwrap_or(0) + cache_read,
+            cache_read: Some(cache_read),
+            cache_write: None,
+            output: number("output_tokens").unwrap_or(0),
+            reasoning: number("thinking_tokens"),
+            cost_usd: None,
+        });
     }
 
     fn tool(&mut self, update: &Value, index: u64, done: bool) -> Vec<DriverEvent> {
@@ -269,14 +281,25 @@ impl TurnMapper {
     /// The events that end the turn, once the process has gone.
     pub(crate) fn finish(&mut self, code: Option<i32>, stderr: Option<&str>, interrupted: bool) -> Vec<DriverEvent> {
         let duration_ms = self.started.elapsed().as_millis() as u64;
-        let usage = self.usage.clone();
-        let completed = |stop_reason| DriverEvent::TurnCompleted {
-            stop_reason,
-            usage: usage.clone(),
-            cost_usd: None,
-            duration_ms,
-            anchors: Default::default(),
-            turn_usage: None,
+        let tally = self.tally.clone();
+        // Only a turn that ran to its result counted every step.
+        let completed = |stop_reason| {
+            let status = if stop_reason == StopReason::Completed { TurnUsageStatus::Complete } else { TurnUsageStatus::Partial };
+            DriverEvent::TurnCompleted {
+                stop_reason,
+                usage: tally.legacy(),
+                cost_usd: None,
+                duration_ms,
+                anchors: Default::default(),
+                turn_usage: Some(tally.turn_usage(status)),
+            }
+        };
+        // A failed turn keeps the steps that finished before it.
+        let partial = |mut event: DriverEvent| {
+            if let DriverEvent::TurnFailed { turn_usage, .. } = &mut event {
+                *turn_usage = Some(tally.turn_usage(TurnUsageStatus::Partial));
+            }
+            event
         };
         let outcome = self.outcome.take();
         match outcome {
@@ -291,13 +314,13 @@ impl TurnMapper {
                 if is_invalid_thinking_signature(&error) {
                     self.conversation_poisoned = true;
                 }
-                vec![failed(&error, self.reached_model)]
+                vec![partial(failed(&error, self.reached_model))]
             }
             // No result at all: killed (an interrupt that had to escalate), or it crashed.
             None if interrupted => vec![completed(StopReason::Interrupted)],
             None => {
                 let raw = stderr.map(str::to_string).or_else(|| self.error_event.take());
-                vec![match (raw, code) {
+                vec![partial(match (raw, code) {
                     (Some(raw), _) => {
                         if is_invalid_thinking_signature(&raw) {
                             self.conversation_poisoned = true;
@@ -311,7 +334,7 @@ impl TurnMapper {
                         ProviderKind::Antigravity,
                         format!("Antigravity exited with code {code}. Send your message again, or pick another agent."),
                     ),
-                }]
+                })]
             }
         }
     }

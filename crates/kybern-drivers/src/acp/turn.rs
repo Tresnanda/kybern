@@ -9,7 +9,7 @@ use std::time::Duration;
 use futures::StreamExt;
 
 use agent_client_protocol::schema::v1::{ContentBlock, StopReason as AcpStop};
-use kybern_protocol::{PermissionMode, StopReason, Usage};
+use kybern_protocol::{PermissionMode, StopReason, TurnUsage, TurnUsageStatus};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::{DriverError, DriverEvent, Result, SessionConfig};
@@ -145,10 +145,24 @@ impl Watch<'_> {
     }
 }
 
-/// `event` with `extra` added to its usage, when it is a turn's completion.
-fn with_usage(mut event: DriverEvent, extra: &Usage) -> DriverEvent {
-    if let DriverEvent::TurnCompleted { usage, .. } = &mut event {
-        usage.add(extra);
+/// Add what a replaced prompt used to `extra`: tokens and the cost the agent reported for it.
+fn add_extra(extra: &mut Option<TurnUsage>, used: &TurnUsage) {
+    match extra {
+        Some(extra) => extra.merge(used),
+        None => *extra = Some(used.clone()),
+    }
+}
+
+/// `event` with `extra` (the answers of prompts a steer replaced) added to its usage and its cost, when it
+/// is a turn's completion.
+fn with_usage(mut event: DriverEvent, extra: &Option<TurnUsage>) -> DriverEvent {
+    let Some(extra) = extra else { return event };
+    if let DriverEvent::TurnCompleted { usage, cost_usd, turn_usage, .. } = &mut event {
+        let mut total = turn_usage.take().unwrap_or_else(TurnUsage::unavailable);
+        total.merge(extra);
+        *usage = total.legacy();
+        *cost_usd = total.reported_cost.map(|cost| cost.usd).or(*cost_usd);
+        *turn_usage = Some(total);
     }
     event
 }
@@ -273,7 +287,7 @@ pub(crate) async fn settle_watched<'a, C: Completion>(
     }
     // Answers of prompts a steer replaced: they still cost tokens.
     let mut superseded = futures::stream::FuturesUnordered::<PromptAnswer<'a>>::new();
-    let mut extra = Usage::default();
+    let mut extra: Option<TurnUsage> = None;
     let watching = watch.as_ref().is_some_and(|watch| watch.holds || watch.inactivity.is_some());
     let mut tick = tokio::time::interval(WATCH_TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -295,8 +309,8 @@ pub(crate) async fn settle_watched<'a, C: Completion>(
                 return Settled { event: with_usage(event, &extra), close, next: None };
             }
             Some(event) = superseded.next(), if !superseded.is_empty() => {
-                if let DriverEvent::TurnCompleted { usage, .. } = &event {
-                    extra.add(usage);
+                if let DriverEvent::TurnCompleted { turn_usage: Some(used), .. } = &event {
+                    add_extra(&mut extra, used);
                 }
             }
             Some(complete) = completions.recv() => {
@@ -336,17 +350,29 @@ pub(crate) async fn settle_watched<'a, C: Completion>(
             }
             () = &mut deadline, if cancelled => {
                 let duration_ms = started.elapsed().as_millis() as u64;
-                let mut usage = extra.clone();
-                if let Some(DriverEvent::TurnCompleted { usage: held, .. }) = &held {
-                    usage.add(held);
+                let mut used = extra.clone();
+                if let Some(DriverEvent::TurnCompleted { turn_usage: Some(held), .. }) = &held {
+                    add_extra(&mut used, held);
                 }
-                let event = DriverEvent::TurnCompleted {
+                // What the interrupted turn used before it stopped is what the answers in hand counted.
+                let mut event = DriverEvent::TurnCompleted {
                     stop_reason: StopReason::Interrupted,
-                    usage,
+                    usage: Default::default(),
                     cost_usd: None,
                     duration_ms,
                     anchors: Default::default(),
-                 turn_usage: None };
+                    turn_usage: None,
+                };
+                if let DriverEvent::TurnCompleted { usage, cost_usd, turn_usage, .. } = &mut event
+                    && let Some(mut used) = used
+                {
+                    if used.status == TurnUsageStatus::Complete {
+                        used.status = TurnUsageStatus::Partial;
+                    }
+                    *usage = used.legacy();
+                    *cost_usd = used.reported_cost.map(|cost| cost.usd);
+                    *turn_usage = Some(used);
+                }
                 return Settled { event, close, next: None };
             }
             command = commands.recv(), if !close => {
@@ -371,7 +397,7 @@ pub(crate) async fn settle_watched<'a, C: Completion>(
                                 let replaced = std::mem::replace(&mut answer, next);
                                 match held.take() {
                                     // The held prompt already answered: its usage is in hand.
-                                    Some(DriverEvent::TurnCompleted { usage, .. }) => extra.add(&usage),
+                                    Some(DriverEvent::TurnCompleted { turn_usage: Some(used), .. }) => add_extra(&mut extra, &used),
                                     Some(_) => {}
                                     None => superseded.push(replaced),
                                 }
@@ -451,14 +477,17 @@ pub(crate) fn stop_reason(acp: AcpStop) -> StopReason {
 mod tests {
     use super::*;
 
-    fn turn_end(duration_ms: u64) -> DriverEvent {
+    /// A prompt's answer that used `input` tokens (the cache is `cached` of them) and cost `usd`.
+    fn spent(duration_ms: u64, input: u64, cached: u64, usd: f64) -> DriverEvent {
+        let mut usage = TurnUsage::counted(TurnUsageStatus::Complete, input, Some(cached), Some(0), 10, None);
+        usage.reported_cost = Some(kybern_protocol::ReportedCost { usd, source: kybern_protocol::CostSource::Harness });
         DriverEvent::TurnCompleted {
             stop_reason: StopReason::Completed,
-            usage: Usage::default(),
-            cost_usd: None,
+            usage: usage.legacy(),
+            cost_usd: Some(usd),
             duration_ms,
             anchors: Default::default(),
-            turn_usage: None,
+            turn_usage: Some(usage),
         }
     }
 
@@ -476,7 +505,7 @@ mod tests {
                 "kybern-steer".into(),
                 Box::pin(async move {
                     let _ = next.await;
-                    turn_end(9)
+                    spent(9, 500, 400, 0.5)
                 }),
             ))
         }
@@ -495,7 +524,7 @@ mod tests {
         // The first prompt would answer at once, but the steer replaced it.
         let first = async {
             tokio::time::sleep(Duration::from_secs(1)).await;
-            turn_end(1)
+            spent(1, 100, 0, 0.25)
         };
         let wait = settle_prompt(first, "kybern-first", started, &mut completions, &mut commands, CANCEL_GRACE, control);
         let mut wait = std::pin::pin!(wait);
@@ -503,7 +532,14 @@ mod tests {
         assert!(matches!(steer_rx.await, Ok(Ok(()))));
         done_tx.send(()).unwrap();
         let settled = wait.await;
-        assert!(matches!(settled.event, DriverEvent::TurnCompleted { duration_ms: 9, .. }), "{:?}", settled.event);
+        // The prompt the steer replaced still cost tokens and money: both answers add up.
+        let DriverEvent::TurnCompleted { duration_ms: 9, usage, cost_usd, turn_usage: Some(turn_usage), .. } = &settled.event else {
+            panic!("{:?}", settled.event)
+        };
+        assert_eq!((turn_usage.input_tokens, turn_usage.cached_input_tokens, turn_usage.model_calls), (Some(600), Some(400), None));
+        assert_eq!(turn_usage.reported_cost.map(|cost| cost.usd), Some(0.75));
+        assert_eq!(*cost_usd, Some(0.75));
+        assert_eq!((usage.input_tokens, usage.cache_read_tokens), (200, 400));
         assert_eq!(steered.get(), 1);
     }
 
@@ -535,7 +571,7 @@ mod tests {
     fn completed(input_tokens: u64) -> DriverEvent {
         DriverEvent::TurnCompleted {
             stop_reason: StopReason::Completed,
-            usage: Usage { input_tokens, ..Usage::default() },
+            usage: kybern_protocol::Usage { input_tokens, ..Default::default() },
             cost_usd: None,
             duration_ms: 0,
             anchors: Default::default(),
