@@ -13,11 +13,6 @@ export interface ContextView {
   compacted: boolean
   /** The context size, in tokens, at which the agent compacts on its own; null when it doesn't or it isn't known. */
   autoCompactAt: number | null
-  /**
-   * The latest turn, summed over its requests, in tokens: `input` includes cache reads and writes, `cachedInput` is
-   * the part read from the cache, `output` includes reasoning. Null until a turn reports them.
-   */
-  lastTurn: { input: number; cachedInput: number; output: number } | null
 }
 
 export type ContextTone = 'normal' | 'warning' | 'critical'
@@ -32,8 +27,6 @@ export interface ContextFigures {
   caption: string
   /** Where the agent compacts, "167k", or null. */
   compactAt: string | null
-  /** "1.2M in, 96% cached · 8.4k out", or null. */
-  lastTurn: string | null
 }
 
 /** Warning from 80%, critical from 95%, as the ring (`glyphTone`). */
@@ -48,14 +41,11 @@ export function contextFigures(view: ContextView): ContextFigures {
   const caption = view.used !== null
     ? `${view.used.toLocaleString('en-US')} of ${view.window.toLocaleString('en-US')} tokens`
     : view.compacted ? 'Compacted. The new size shows after the next turn.' : 'Shows after the next turn.'
-  const turn = view.lastTurn
-  const cached = turn && turn.input > 0 ? Math.round(turn.cachedInput / turn.input * 100) : null
   return {
     percent,
     tick,
     tone: contextTone(percent),
     caption,
     compactAt: tick !== null ? tokenCount(view.autoCompactAt!) : null,
-    lastTurn: turn ? `${tokenCount(turn.input)} in${cached !== null && cached > 0 ? `, ${cached}% cached` : ''} · ${tokenCount(turn.output)} out` : null,
   }
 }

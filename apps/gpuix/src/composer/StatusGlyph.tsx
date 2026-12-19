@@ -169,12 +169,12 @@ export function StatusGlyph({ provider, running }: { provider: ProviderInstance;
 }
 
 /**
- * The context meter's view from today's `ProviderUsage`: size and window only. The auto-compact point, the compacted
- * state and the last turn's tokens arrive with per-turn token records.
+ * The context meter's view from today's `ProviderUsage`: size and window only. The auto-compact point and the compacted
+ * state arrive with per-turn token records.
  */
 export function contextView(usage: ProviderUsage | undefined): ContextView | null {
   const context = contextUsage(usage?.context)
-  return context ? { window: context.window, used: context.used, compacted: false, autoCompactAt: null, lastTurn: null } : null
+  return context ? { window: context.window, used: context.used, compacted: false, autoCompactAt: null } : null
 }
 
 /** Tailwind `shadow-xl` (its larger layer), `popover.tsx`'s `rounded-2xl shadow-xl`. */
@@ -246,10 +246,9 @@ export function UsagePopover({
               ? <><Label color={t.text} size={SM} lineHeight={SM * 1.5}>{context.used.toLocaleString()}</Label><Label color={muted} size={SM} lineHeight={SM * 1.5}>{` of ${context.window.toLocaleString()} tokens`}</Label></>
               : <Caption color={muted}>{figures.caption}</Caption>}
           </div>
-          {(figures.compactAt || figures.lastTurn) && <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 12 }}>
-            {/* The small mark before the value is the tick on the meter it names. */}
-            {figures.compactAt && <Fact testId="composer-status-compact" label="Compacts at" value={figures.compactAt} muted={muted} mark={<div style={{ width: 2, height: 10, borderRadius: 1, backgroundColor: t.text, flexShrink: 0 }} />} />}
-            {figures.lastTurn && <Fact testId="composer-status-last-turn" label="Last turn" value={figures.lastTurn} muted={muted} />}
+          {/* The small mark before the value is the tick on the meter it names. */}
+          {figures.compactAt && <div style={{ display: 'flex', flexDirection: 'column', marginTop: 12 }}>
+            <Fact testId="composer-status-compact" label="Compacts at" value={figures.compactAt} muted={muted} mark={<div style={{ width: 2, height: 10, borderRadius: 1, backgroundColor: t.text, flexShrink: 0 }} />} />
           </div>}
         </> : <Caption color={muted}>Context usage hasn’t been reported yet.</Caption>}
         {refresh && (

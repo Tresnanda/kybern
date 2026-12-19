@@ -2,9 +2,9 @@
 // token mix, subscription value, the activity chart and the breakdown. `UsagePage` owns loading, the toolbar and the
 // account limits, and lays these sections out in its virtual list.
 import { useState, type ReactNode } from 'react'
-import type { UsageGroup } from '../../../../packages/kybern-client/src/types.ts'
+import type { ProviderKind, UsageGroup } from '../../../../packages/kybern-client/src/types.ts'
 import { PROVIDER_NAMES } from '@/lib/providerUsage'
-import { Tip } from '../nav/overlay.tsx'
+import { Menu, MenuItem, Tip } from '../nav/overlay.tsx'
 import { ink, Label, ProviderMark, REDUCED_MOTION, useTheme } from '../ui.tsx'
 import { Rise, SwapOnChange } from '../motion/kit.tsx'
 import { DURATION, EASE } from '../motion/tokens.ts'
@@ -13,7 +13,7 @@ import { load, save as savePreference } from '../pulls/persist.ts'
 import { Button } from '../kit/Button.tsx'
 import { TextField } from '../kit/Field.tsx'
 import { column, row } from './controls.tsx'
-import { axisLabels, chartBars, costText, dollars, multipleText, partialText, planValue, processed, sourceText, tokenCount, turnCount, uncachedInput, type UsageFigures, type UsageReportView, type UsageRowView } from './report.ts'
+import { agentPlans, axisLabels, chartBars, costText, dollars, multipleText, noteText, partialText, planValue, processed, tokenCount, uncachedInput, type KnownPlan, type UsageFigures, type UsageReportView, type UsageRowView } from './report.ts'
 
 export interface ReportMotion {
   /** Bumped for a keyboard change: the headline numbers show at once instead of swapping. */
@@ -26,17 +26,17 @@ export interface ReportMotion {
   pane: boolean
 }
 
-/** The report as the page's virtual-list sections, in order. */
-export function usageReportSections(view: UsageReportView, motion: ReportMotion, onShowAll: () => void): { key: string; content: ReactNode }[] {
+/**
+ * The report as the page's virtual-list sections, in order. `known` holds the plans Kybern read from each agent's
+ * accounts, which price the subscription value unless the person set a price.
+ */
+export function usageReportSections(view: UsageReportView, motion: ReportMotion, onShowAll: () => void, known: Partial<Record<ProviderKind, readonly KnownPlan[]>> = {}): { key: string; content: ReactNode }[] {
+  if (view.total.turns === 0) return [{ key: 'empty', content: <Empty all={view.period === 'all'} onShowAll={onShowAll} /> }]
   const sections: { key: string; content: ReactNode }[] = [
     { key: 'stats', content: <Headline figures={view.total} salt={motion.salt} /> },
   ]
-  if (view.total.turns === 0) {
-    sections.push({ key: 'empty', content: <Empty all={view.period === 'all'} onShowAll={onShowAll} /> })
-    return sections
-  }
   sections.push({ key: 'mix', content: <TokenMix figures={view.total} /> })
-  sections.push({ key: 'plan', content: <PlanValue view={view} /> })
+  sections.push({ key: 'plan', content: <PlanValue view={view} known={known} /> })
   sections.push({ key: 'chart', content: <Activity view={view} motion={motion} /> })
   sections.push({ key: 'breakdown', content: <Rise kind="pane" play={motion.pane}><div style={{ ...column, gap: 20, paddingBottom: 12 }}><Heading title="Breakdown" /><BreakdownHeader group={view.group} /></div></Rise> })
   for (const r of view.rows) sections.push({ key: `row-${r.key}`, content: <Rise kind="pane" play={motion.pane}><BreakdownRow row={r} group={view.group} max={Math.max(1, ...view.rows.map(x => processed(x.own.tokens)))} /></Rise> })
@@ -101,9 +101,8 @@ function TokenMix({ figures }: { figures: UsageFigures }) {
 function Empty({ all, onShowAll }: { all: boolean; onShowAll: () => void }) {
   const t = useTheme()
   return (
-    <div style={{ ...column, gap: 10, paddingTop: 30, paddingBottom: 30, alignItems: 'flex-start' }}>
-      <Label color={t.text}>No usage in this period</Label>
-      <Label color={t.textSecondary} size={13} lineHeight={20.8} style={{ maxWidth: 440 }}>Usage appears here after an agent finishes a turn on this machine. Try a longer period to see earlier activity.</Label>
+    <div testId="usage-empty" style={{ ...column, gap: 16, paddingTop: 30, paddingBottom: 30, alignItems: 'flex-start' }}>
+      <Label color={t.textSecondary} size={13} lineHeight={20.8}>Usage appears here once an agent finishes a turn.</Label>
       {!all && <Button onClick={onShowAll}>Show all time</Button>}
     </div>
   )
@@ -111,33 +110,55 @@ function Empty({ all, onShowAll }: { all: boolean; onShowAll: () => void }) {
 
 // ---- subscription value ----
 
-const storedPlan = Number(load('usage.plan-cost', null))
-let planCost: number | null = Number.isFinite(storedPlan) && storedPlan > 0 ? storedPlan : null
+/** The monthly plan price the person set for each agent, by agent kind, kept locally. */
+function storedPlans(): Partial<Record<string, number>> {
+  const stored = load('usage.plan-costs', {}) as unknown
+  if (!stored || typeof stored !== 'object') return {}
+  return Object.fromEntries(Object.entries(stored).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1]) && e[1] > 0))
+}
+let setPlans = storedPlans()
 
-/** The estimate against the subscription's cost over the same days. The monthly cost is the person's own, kept locally. */
-function PlanValue({ view }: { view: UsageReportView }) {
+const agentName = (kind: string) => PROVIDER_NAMES[kind] ?? kind
+const perMonth = (n: number) => `$${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}/mo`
+
+/**
+ * The estimate against the subscriptions' cost over the same days, each agent priced by its own plan: the plan Kybern
+ * read from its accounts, or the monthly price the person set. One button shows the total; its menu edits an agent.
+ */
+function PlanValue({ view, known }: { view: UsageReportView; known: Partial<Record<ProviderKind, readonly KnownPlan[]>> }) {
   const t = useTheme()
   const [error, setError] = useState<string | null>(null)
-  const [monthly, setMonthly] = useState(planCost)
-  const [edit, setEdit] = useState(false)
+  const [set, setSet] = useState(setPlans)
+  const [editing, setEditing] = useState<ProviderKind | null>(null)
   const [draft, setDraft] = useState('')
-  const value = planValue(view, monthly)
+  const plans = agentPlans(view.agents.map(a => a.provider), known, set)
+  const total = plans.reduce((n, p) => n + (p.monthly ?? 0), 0)
+  const value = planValue(view, plans)
   const span = view.period === '7' ? 'in the last 7 days' : view.period === '30' ? 'in the last 30 days' : 'since your first turn'
+  const edit = (provider: ProviderKind) => { const p = plans.find(x => x.provider === provider); setDraft(p?.monthly ? String(p.monthly) : ''); setEditing(provider) }
   const save = () => {
+    if (!editing) return
     const n = Number(draft)
-    const next = Number.isFinite(n) && n > 0 ? n : null
-    try { savePreference('usage.plan-cost', next); planCost = next; setMonthly(next); setEdit(false); setError(null) } catch { setError('Unable to save plan cost. Check your local preferences folder and try again.') }
+    const next = { ...set }
+    if (Number.isFinite(n) && n > 0) next[editing] = n
+    else delete next[editing]
+    try { savePreference('usage.plan-costs', next); setPlans = next; setSet(next); setEditing(null); setError(null) } catch { setError('Unable to save plan cost. Check your local preferences folder and try again.') }
   }
   const body = value
-    ? `${dollars(value.spent)} of usage at API prices for ${dollars(value.planCost)} of subscription ${span}.${value.atLeast ? ' Some turns aren’t priced, so the real value is higher.' : ''}`
-    : monthly ? 'None of this period’s turns are priced yet.' : 'Add what your plans cost per month to see how much API-priced usage they cover.'
+    ? `${dollars(value.spent)} of usage at API prices for ${dollars(value.planCost)} of subscription ${span}.${value.leftOut.length ? ' Agents without a plan aren’t counted.' : ''}${value.atLeast ? ' Some turns aren’t priced, so the real value is higher.' : ''}`
+    : total ? 'None of this period’s turns from agents with a plan are priced yet.' : 'Add what your plans cost per month to see how much API-priced usage they cover.'
+  const editingPlan = editing ? plans.find(p => p.provider === editing) : undefined
   return (
     <div testId="usage-plan" style={{ ...column, gap: 8, padding: 18, borderWidth: 1, borderColor: t.border, borderRadius: 12 }}>
       <div style={{ ...row, justifyContent: 'space-between' }}>
         <Label color={t.text} size={13} weight={600}>Subscription value</Label>
-        {edit
-          ? <div style={row}><TextField label="Monthly plan cost" testId="usage-plan-input" autoFocus value={draft} onChange={v => setDraft(v.replace(/[^0-9.]/g, ''))} onSubmit={save} onKeyDown={e => { if (e.key === 'escape') setEdit(false) }} placeholder="200" width={96} /><Button variant="primary" onClick={save}>Save</Button></div>
-          : <Button testId="usage-plan-edit" variant={monthly ? 'secondary' : 'primary'} onClick={() => { setDraft(monthly ? String(monthly) : ''); setEdit(true) }}>{monthly ? `$${monthly}/mo` : 'Set plan cost'}</Button>}
+        {editing
+          ? <div style={row}><TextField label={`${agentName(editing)} monthly plan cost`} testId="usage-plan-input" autoFocus value={draft} onChange={v => setDraft(v.replace(/[^0-9.]/g, ''))} onSubmit={save} onKeyDown={e => { if (e.key === 'escape') setEditing(null) }} placeholder={editingPlan?.source === 'account' && editingPlan.monthly ? String(editingPlan.monthly) : '20'} width={96} /><Button variant="primary" onClick={save}>Save</Button></div>
+          : plans.length === 1
+            ? <Button testId="usage-plan-edit" variant={total ? 'secondary' : 'primary'} onClick={() => edit(plans[0]!.provider)}>{total ? perMonth(total) : 'Set plan cost'}</Button>
+            : <Menu testId="usage-plan-menu" align="end" trigger={() => <Button testId="usage-plan-edit" variant={total ? 'secondary' : 'primary'} chevron>{total ? perMonth(total) : 'Set plan cost'}</Button>}>
+                {plans.map(p => <MenuItem key={p.provider} id={p.provider} testId={`usage-plan-${p.provider}`} iconNode={<ProviderMark kind={p.provider} size={14} />} label={agentName(p.provider)} {...(p.name ? { description: p.name } : {})} detail={p.monthly ? perMonth(p.monthly) : 'Not set'} onSelect={() => edit(p.provider)} />)}
+              </Menu>}
       </div>
       {error && <Label color={t.red} size={12}>{error}</Label>}
       {value && <Label color={t.text} size={42} weight={600}>{multipleText(value.multiple)}</Label>}
@@ -246,11 +267,9 @@ function PartialMark() {
 
 function Note({ figures }: { figures: UsageFigures }) {
   const t = useTheme()
-  const source = sourceText(figures.cost, PROVIDER_NAMES)
-  const unpriced = figures.cost.unpricedTurns
   return (
     <div style={{ ...column, gap: 10 }}>
-      <Label color={t.textSecondary} size={12} lineHeight={19}>{['Estimates use API list prices: what this usage would cost pay-as-you-go, not what your subscription costs.', source, unpriced ? `${turnCount(unpriced)} use a model without a known price and aren’t in the estimate.` : null, 'Input includes cache reads and writes; output includes reasoning.'].filter(Boolean).join(' ')}</Label>
+      <Label color={t.textSecondary} size={12} lineHeight={19}>{noteText(figures.cost, PROVIDER_NAMES)}</Label>
       {figures.partialTurns > 0 && <div style={{ ...row, gap: 8 }}><PartialMark /><Label color={t.textSecondary} size={12} lineHeight={19}>Partial: the turn failed or was recorded before full token counts, so its numbers may be low.</Label></div>}
     </div>
   )

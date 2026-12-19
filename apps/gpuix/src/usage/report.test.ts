@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { contextFigures } from './context.ts'
 import { CONTEXTS, figures, mixed } from './fixtures.ts'
-import { chartBars, costText, dollars, partialText, periodDays, planValue, sourceText, tokenCount } from './report.ts'
+import { agentPlans, chartBars, costText, dollars, knownPlan, noteText, partialText, periodDays, planValue, tokenCount } from './report.ts'
 
 describe('cost text', () => {
   test('a row with no priced turn reads Not priced, never $0.00 or <$0.01', () => {
@@ -18,9 +18,10 @@ describe('cost text', () => {
   test('dollars drop the cents from $10,000', () => {
     expect([dollars(1284.1), dollars(12_840.4)]).toEqual(['$1,284.10', '$12,840'])
   })
-  test('the sources name both and who reported', () => {
-    expect(sourceText(mixed.total.cost, { opencode: 'OpenCode', pi: 'pi' })).toBe('$63.45 is priced from API list prices and $22.26 is the cost OpenCode and pi reported.')
-    expect(sourceText(figures({ turns: 1, input: 1, cached: 0, output: 0, priced: 3 }).cost, {})).toBeNull()
+  test('the note is one sentence: who reported their own cost, and what input counts', () => {
+    expect(noteText(mixed.total.cost, { opencode: 'OpenCode', pi: 'pi' })).toBe('OpenCode and pi reported their own cost; input includes cache reads and writes.')
+    expect(noteText(figures({ turns: 1, input: 1, cached: 0, output: 0, reported: 2, reportedBy: ['opencode'] }).cost, { opencode: 'OpenCode' })).toBe('OpenCode reported its own cost; input includes cache reads and writes.')
+    expect(noteText(figures({ turns: 1, input: 1, cached: 0, output: 0, priced: 3 }).cost, {})).toBe('Input includes cache reads and writes.')
   })
 })
 
@@ -47,15 +48,37 @@ describe('all time means all time', () => {
     expect(bars.at(-1)!.key).toBe('2026-12-13')
     expect(bars.at(-1)!.tokens).toBe(7)
   })
+  const claude = figures({ turns: 10, input: 1, cached: 0, output: 0, priced: 2000, unpriced: 2 })
   test('the subscription value counts every day since the first turn', () => {
     expect(periodDays(view)).toBe(200)
-    const value = planValue({ ...view, group: 'provider', rows: [], total: figures({ turns: 10, input: 1, cached: 0, output: 0, priced: 2000, unpriced: 2 }) }, 300)!
+    const value = planValue({ ...view, group: 'provider', rows: [], total: claude, agents: [{ provider: 'claude-code', figures: claude }] }, agentPlans(['claude-code'], {}, { 'claude-code': 300 }))!
     expect(value.planCost).toBe(2000)
     expect(value.multiple).toBe(1)
     expect(value.atLeast).toBe(true)
   })
   test('without a priced turn there is no value to show', () => {
-    expect(planValue({ ...view, group: 'provider', rows: [], total: figures({ turns: 3, input: 1, cached: 0, output: 0, unpriced: 3 }) }, 200)).toBeNull()
+    const unpriced = figures({ turns: 3, input: 1, cached: 0, output: 0, unpriced: 3 })
+    expect(planValue({ ...view, group: 'provider', rows: [], total: unpriced, agents: [{ provider: 'cursor', figures: unpriced }] }, agentPlans(['cursor'], {}, { cursor: 200 }))).toBeNull()
+  })
+})
+
+describe('a plan price per agent', () => {
+  test('a plan Kybern read is priced by its name; a price the person set wins', () => {
+    expect([knownPlan('claude-code', 'Max (20x)').monthly, knownPlan('codex', 'Plus').monthly, knownPlan('codex', 'Team').monthly]).toEqual([200, 20, null])
+    const plans = agentPlans(['claude-code', 'codex', 'opencode'], { 'claude-code': [knownPlan('claude-code', 'Max (5x)')], codex: [knownPlan('codex', 'Plus')] }, { codex: 25 })
+    expect(plans).toEqual([
+      { provider: 'claude-code', monthly: 100, source: 'account', name: 'Max (5x)' },
+      { provider: 'codex', monthly: 25, source: 'set', name: 'Plus' },
+      { provider: 'opencode', monthly: null, source: null, name: null },
+    ])
+  })
+  test('the multiple is the planned agents’ estimate over their plans; agents without one are left out', () => {
+    // mixed (7 days): Claude Code $61.27 on Max (5x), Cursor unpriced on Pro, Antigravity $2.18 at a set $20.
+    const value = planValue(mixed, agentPlans(mixed.agents.map(a => a.provider), { 'claude-code': [knownPlan('claude-code', 'Max (5x)')], cursor: [knownPlan('cursor', 'Pro')] }, { antigravity: 20 }))!
+    expect(value.spent).toBeCloseTo(63.45)
+    expect(value.planCost).toBeCloseTo(140 * 7 / 30)
+    expect(value.leftOut).toEqual(['opencode', 'pi'])
+    expect(value.atLeast).toBe(true)
   })
 })
 
@@ -66,9 +89,9 @@ describe('context meter', () => {
     expect(f.caption).toBe('Compacted. The new size shows after the next turn.')
     expect(f.tick).toBeCloseTo(0.835)
   })
-  test('the auto-compact tick and the last turn read plainly', () => {
+  test('the auto-compact tick reads plainly', () => {
     const f = contextFigures(CONTEXTS['near-full']!)
-    expect([Math.round(f.percent!), f.tone, f.compactAt, f.lastTurn]).toEqual([87, 'warning', '245k', '2.9M in, 92% cached · 15k out'])
+    expect([Math.round(f.percent!), f.tone, f.compactAt]).toEqual([87, 'warning', '245k'])
     expect(contextFigures({ ...CONTEXTS.normal!, autoCompactAt: 250_000 }).tick).toBeNull()
   })
 })

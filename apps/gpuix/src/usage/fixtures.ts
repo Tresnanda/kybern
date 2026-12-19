@@ -3,7 +3,7 @@
 // are a few percent of input.
 import type { ProviderKind, UsageGroup } from '../../../../packages/kybern-client/src/types.ts'
 import type { ContextView } from './context.ts'
-import { NO_USAGE, type UsageDay, type UsageFigures, type UsagePeriod, type UsageReportView, type UsageRowView } from './report.ts'
+import { knownPlan, NO_USAGE, type KnownPlan, type UsageAgentView, type UsageDay, type UsageFigures, type UsagePeriod, type UsageReportView, type UsageRowView } from './report.ts'
 
 const M = 1_000_000
 
@@ -60,12 +60,13 @@ const END = '2026-12-19'
 const total = (f: UsageFigures) => f.tokens.input + f.tokens.output
 const row = (key: string, label: string, own: UsageFigures, provider?: ProviderKind, withSubagents?: UsageRowView['withSubagents']): UsageRowView => ({ key, label, own, ...(provider ? { provider } : {}), ...(withSubagents ? { withSubagents } : {}) })
 
-function report(period: UsagePeriod, group: UsageGroup, rows: UsageRowView[], start: string, seed: number, totalFigures?: UsageFigures): UsageReportView {
+/** By agent, the agents are the rows; any other grouping names them (`agents`). */
+function report(period: UsagePeriod, group: UsageGroup, rows: UsageRowView[], start: string, seed: number, totalFigures?: UsageFigures, agents?: UsageAgentView[]): UsageReportView {
   const all = totalFigures ?? sum(rows.map(r => r.withSubagents?.figures ?? r.own))
   const length = Math.round((Date.parse(`${END}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000) + 1
   // By day, the chart is the rows themselves.
   const days = group === 'day' ? rows.map(r => ({ day: r.key, tokens: total(r.own) })) : series(END, length, total(all), seed)
-  return { period, group, total: all, start, end: END, days, rows }
+  return { period, group, total: all, start, end: END, days, rows, agents: agents ?? rows.map(r => ({ provider: r.provider!, figures: r.own })) }
 }
 
 // ---- a normal month: Claude Code and Codex, everything priced ----
@@ -85,7 +86,7 @@ export const largeMonth = report('30', 'model', [
   row('claude-sonnet-4-5', 'claude-sonnet-4-5', sonnet, 'claude-code'),
   row('gpt-5.1-codex', 'gpt-5.1-codex', gpt, 'codex'),
   row('claude-haiku-4-5', 'claude-haiku-4-5', haiku, 'claude-code'),
-], '2026-11-20', 11)
+], '2026-11-20', 11, undefined, [{ provider: 'claude-code', figures: sum([opus, sonnet, haiku]) }, { provider: 'codex', figures: gpt }])
 
 // ---- mixed sources: priced, reported by the agent, and unpriced ----
 
@@ -111,7 +112,7 @@ const days: [string, UsageFigures][] = [
   ['2026-12-16', figures({ turns: 27, input: 11.3, cached: 0, output: 0.12, priced: 41.66, partial: 27 })],
   ['2026-12-15', figures({ turns: 19, input: 7.7, cached: 0, output: 0.09, priced: 28.3, partial: 19 })],
 ]
-export const partial = report('7', 'day', days.map(([day, f]) => row(day, day, f)), '2026-12-13', 5)
+export const partial = report('7', 'day', days.map(([day, f]) => row(day, day, f)), '2026-12-13', 5, undefined, [{ provider: 'claude-code', figures: sum(days.map(([, f]) => f)) }])
 
 // ---- threads with subagents ----
 
@@ -126,7 +127,7 @@ export const subagents = report('30', 'thread', [
   row('t2', 'Fix the relay token check', fix, 'claude-code', { subagents: 1, figures: fixAll }),
   row('t3', 'Review the Windows installer changes', review, 'codex'),
   row('t4', 'Tidy the release notes', docs, 'opencode'),
-], '2026-11-20', 13, sum([leadAll, fixAll, review, docs]))
+], '2026-11-20', 13, sum([leadAll, fixAll, review, docs]), [{ provider: 'claude-code', figures: sum([leadAll, fixAll]) }, { provider: 'codex', figures: review }, { provider: 'opencode', figures: docs }])
 
 // ---- all time: since June, by month ----
 
@@ -137,16 +138,30 @@ export const allTime = report('all', 'provider', [
   row('cursor', 'Cursor', figures({ turns: 88, input: 21, cached: 0, output: 0.4, unpriced: 88 }), 'cursor'),
 ], '2026-06-03', 17)
 
-export const empty: UsageReportView = { period: '7', group: 'provider', total: NO_USAGE, start: '2026-12-13', end: END, days: [], rows: [] }
+export const empty: UsageReportView = { period: '7', group: 'provider', total: NO_USAGE, start: '2026-12-13', end: END, days: [], rows: [], agents: [] }
 
 export const REPORTS: Record<string, UsageReportView> = { normal, 'large-month': largeMonth, mixed, partial, subagents, 'all-time': allTime, empty }
+
+// ---- plans Kybern read from each agent's accounts ----
+
+/** The plans each fixture's accounts report; `partial` and `subagents` have none, so they ask for a price. */
+export const KNOWN_PLANS: Record<string, Partial<Record<ProviderKind, KnownPlan[]>>> = {
+  normal: { 'claude-code': [knownPlan('claude-code', 'Max (20x)')], codex: [knownPlan('codex', 'Plus')] },
+  'large-month': { 'claude-code': [knownPlan('claude-code', 'Max (20x)')], codex: [knownPlan('codex', 'Pro')] },
+  // Cursor's turns are all unpriced, so the value reads as a floor; OpenCode and pi have no plan and are left out.
+  mixed: { 'claude-code': [knownPlan('claude-code', 'Max (5x)')], cursor: [knownPlan('cursor', 'Pro')] },
+  'all-time': { 'claude-code': [knownPlan('claude-code', 'Max (20x)')], codex: [knownPlan('codex', 'Plus')], cursor: [knownPlan('cursor', 'Pro')] },
+}
+
+/** Prices the person set, per fixture (`usage.plan-costs`): Antigravity reports no plan name, so its price is entered. */
+export const SET_PLANS: Record<string, Record<string, number>> = { mixed: { antigravity: 20 } }
 
 // ---- the context meter ----
 
 export const CONTEXTS: Record<string, ContextView | null> = {
-  normal: { window: 200_000, used: 61_240, compacted: false, autoCompactAt: 167_000, lastTurn: { input: 1_184_300, cachedInput: 1_131_900, output: 8_420 } },
-  'near-full': { window: 272_000, used: 236_900, compacted: false, autoCompactAt: 244_800, lastTurn: { input: 2_862_100, cachedInput: 2_644_000, output: 14_700 } },
-  compacted: { window: 200_000, used: null, compacted: true, autoCompactAt: 167_000, lastTurn: { input: 1_904_000, cachedInput: 1_702_500, output: 11_260 } },
-  'no-compact': { window: 1_000_000, used: 318_400, compacted: false, autoCompactAt: null, lastTurn: null },
+  normal: { window: 200_000, used: 61_240, compacted: false, autoCompactAt: 167_000 },
+  'near-full': { window: 272_000, used: 236_900, compacted: false, autoCompactAt: 244_800 },
+  compacted: { window: 200_000, used: null, compacted: true, autoCompactAt: 167_000 },
+  'no-compact': { window: 1_000_000, used: 318_400, compacted: false, autoCompactAt: null },
   unreported: null,
 }
