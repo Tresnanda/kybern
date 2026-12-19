@@ -57,8 +57,6 @@ pub(crate) struct TurnTokens {
 pub(crate) struct TokenLedger {
     /// `total` at the previous update. `None` until the first one after a spawn, resume or fork.
     baseline: Option<CodexTokens>,
-    /// `last` at the previous update: a total that went backwards with the same `last` is no new response.
-    last: Option<CodexTokens>,
     turn: TurnTokens,
     /// The turn spawned subagents.
     pub has_subagents: bool,
@@ -74,17 +72,16 @@ impl TokenLedger {
     /// An update from a turn that is not the one counting (a turn that already ended, or another one):
     /// it moves the baseline only. Once the current turn has counted tokens, a lower total from another
     /// turn is stale (T3 #54918), not a reset of the current turn, and is ignored.
-    pub fn observe_other_turn(&mut self, total: CodexTokens, last: CodexTokens) {
+    pub fn observe_other_turn(&mut self, total: CodexTokens) {
         if self.turn.observed && self.baseline.is_some_and(|baseline| total.regressed_from(&baseline)) {
             return;
         }
         self.baseline = Some(total);
-        self.last = Some(last);
     }
 
     /// An update for the turn counting now. Its tokens are the growth of `total`; without a baseline (the
     /// first update after a resume) or when the total went backwards (a rollback), the newest response
-    /// `last` stands for it, unless `last` is the response already counted.
+    /// `last` stands for it (T3's `codexTurnTokenUsageDelta`).
     pub fn observe(&mut self, total: CodexTokens, last: CodexTokens) {
         let delta = match self.baseline {
             Some(previous) if !total.regressed_from(&previous) => CodexTokens {
@@ -97,11 +94,9 @@ impl TokenLedger {
                 output: total.output - previous.output,
                 reasoning: total.reasoning - previous.reasoning,
             },
-            Some(_) if self.last == Some(last) => CodexTokens::default(),
             _ => last,
         };
         self.baseline = Some(total);
-        self.last = Some(last);
         let turn = &mut self.turn;
         if !delta.is_zero() {
             turn.observed = true;

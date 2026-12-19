@@ -37,8 +37,8 @@ pub(crate) struct LedgerEntry {
 /// Per-model ledger counts.
 pub(crate) type Ledger = BTreeMap<String, LedgerEntry>;
 
-/// Read a `modelUsage`-shaped object. `None` when it is absent, empty or malformed: a process that did model
-/// work never reports an empty ledger, except right after `/clear`, which the caller handles.
+/// Read a `modelUsage`-shaped object. `None` (unknown) when it is absent, empty or malformed: a process that did
+/// model work never reports an empty ledger (T3's `claudeModelLedger`).
 pub(crate) fn ledger(value: Option<&Value>) -> Option<Ledger> {
     let models = value?.as_object()?;
     if models.is_empty() {
@@ -144,8 +144,7 @@ impl LedgerBaseline {
 
     /// Read a result's ledger, preferring the per-result growth, and move the baseline to it.
     pub fn observe(&mut self, result: &Value) -> ResultLedger {
-        let cumulative = result.get("modelUsage");
-        let current = ledger(cumulative).or_else(|| cumulative.and_then(Value::as_object).map(|_| Ledger::new()));
+        let current = ledger(result.get("modelUsage"));
         let total_cost = result.get("total_cost_usd").and_then(Value::as_f64).filter(|cost| cost.is_finite() && *cost >= 0.0);
         let since = result.get("model_usage_since_last_result");
         let out = match since.and_then(Value::as_object) {
@@ -164,8 +163,9 @@ impl LedgerBaseline {
                 ResultLedger { growth, cost: cost.map(|usd| ReportedCost { usd, source: CostSource::ClaudeTotalCost }) }
             }
         };
+        // A ledger that went backwards (or turned unknown) cannot anchor the next result's growth.
         let regressed = self.ledger.is_some() && ledger_delta(self.ledger.as_ref(), current.as_ref()).is_none();
-        self.ledger = if regressed && current.as_ref().is_some_and(|ledger| !ledger.is_empty()) { None } else { current };
+        self.ledger = if regressed { None } else { current };
         self.total_cost = total_cost.or(self.total_cost);
         out
     }
@@ -212,14 +212,17 @@ pub(crate) struct StreamUsage {
     pub usage: Value,
 }
 
-/// Merge a `message_delta` usage into the request's: a null or absent field keeps the earlier value and a
-/// number (zero included) replaces it. `iterations` is replaced when present.
+/// Merge a `message_delta` usage into the request's (T3's `mergeClaudeStreamUsage`): a count (zero included)
+/// replaces the earlier one and anything else keeps it. `iterations` is replaced when present.
 pub(crate) fn merge_stream_usage(current: &mut Value, delta: &Value) {
     let Some(current) = current.as_object_mut() else { return };
-    for key in ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens", "iterations"] {
-        if let Some(value) = delta.get(key).filter(|value| !value.is_null()) {
-            current.insert(key.into(), value.clone());
+    for key in ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"] {
+        if let Some(tokens) = count(delta.get(key)) {
+            current.insert(key.into(), tokens.into());
         }
+    }
+    if let Some(iterations) = delta.get("iterations").filter(|iterations| !iterations.is_null()) {
+        current.insert("iterations".into(), iterations.clone());
     }
 }
 
@@ -311,6 +314,10 @@ pub(crate) fn turn_usage(result: &Value, completed: bool, ledger: &ResultLedger,
 pub(crate) struct ChildRequests {
     requests: Vec<(Option<String>, RequestTokens)>,
     model: Option<String>,
+    /// The subagent's task ended.
+    pub finished: bool,
+    /// When it was first seen, among the session's subagents.
+    pub order: u64,
 }
 
 impl ChildRequests {
@@ -360,9 +367,53 @@ impl ChildRequests {
     }
 }
 
-/// The auto-compact trigger for a `window`, when Kybern or the account set Claude's auto-compact window.
-/// A setting at or above the window never applies; Claude then compacts the reserve short of the window.
+/// The auto-compact trigger for a `window`, when Kybern or the account set Claude's auto-compact window below
+/// it (T3's `claudeAutoCompactThreshold`): Claude compacts the reserve short of the setting. A setting at or
+/// above the window never applies, and then nothing is known.
 pub(crate) fn auto_compact_tokens(setting: Option<u64>, window: u64) -> Option<u64> {
-    let setting = setting.filter(|setting| *setting > 0)?;
-    Some(setting.min(window).saturating_sub(AUTO_COMPACT_RESERVE_TOKENS))
+    let setting = setting.filter(|setting| *setting > 0 && *setting < window)?;
+    Some(setting.saturating_sub(AUTO_COMPACT_RESERVE_TOKENS))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_1m_model_reads_the_window_claude_code_reported_under_its_base_id() {
+        let windows = context_windows(Some(&json!({
+            "claude-opus-5-5": {"inputTokens": 1, "outputTokens": 1, "contextWindow": 1_000_000},
+            "claude-haiku-5-5": {"inputTokens": 1, "outputTokens": 1, "contextWindow": 200_000},
+        })));
+        assert_eq!(context_window(&windows, "claude-opus-5-5[1m]"), Some(1_000_000));
+        assert_eq!(context_window(&windows, "claude-haiku-5-5"), Some(200_000));
+        assert_eq!(context_window(&windows, "claude-sonnet-5-5[1m]"), None);
+    }
+
+    #[test]
+    fn an_auto_compact_window_at_or_above_the_models_says_nothing() {
+        assert_eq!(auto_compact_tokens(Some(150_000), 200_000), Some(117_000));
+        assert_eq!(auto_compact_tokens(Some(200_000), 200_000), None);
+        assert_eq!(auto_compact_tokens(Some(400_000), 200_000), None);
+        assert_eq!(auto_compact_tokens(None, 200_000), None);
+    }
+
+    #[test]
+    fn an_empty_model_ledger_is_unknown_and_cannot_anchor_the_next_result() {
+        let mut baseline = LedgerBaseline::zero();
+        let ledger = |input: u64| json!({"claude-haiku-5-5": {"inputTokens": input, "outputTokens": 1}});
+        assert!(baseline.observe(&json!({"modelUsage": {}})).growth.is_none());
+        // An older CLI resumed with restored totals: they are not this turn's.
+        assert!(baseline.observe(&json!({"modelUsage": ledger(90_000)})).growth.is_none());
+        let growth = baseline.observe(&json!({"modelUsage": ledger(91_000)})).growth.expect("known again");
+        assert_eq!(growth["claude-haiku-5-5"].input, 1_000);
+    }
+
+    #[test]
+    fn a_message_delta_replaces_counts_and_keeps_the_rest() {
+        let mut usage = json!({"input_tokens": 5, "cache_read_input_tokens": 40, "output_tokens": 1});
+        merge_stream_usage(&mut usage, &json!({"input_tokens": null, "cache_read_input_tokens": 0, "output_tokens": 30}));
+        assert_eq!(usage, json!({"input_tokens": 5, "cache_read_input_tokens": 0, "output_tokens": 30}));
+    }
 }

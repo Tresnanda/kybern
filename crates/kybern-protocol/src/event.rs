@@ -263,8 +263,9 @@ pub enum EventPayload {
         /// Durable identity of the terminal non-empty root assistant message.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         terminal_message_id: Option<MessageId>,
-        /// The turn's tokens as the harness reported them (`usage` is the same in the legacy shape).
-        /// Absent on events from before it existed.
+        /// The turn's tokens as the harness reported them when it settled (`usage` is the same in the legacy
+        /// shape). Absent on events from before it existed. The turn's `turn_usage` row (the Usage page) is
+        /// authoritative: tokens reported after the turn settled update the row, never this event.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_usage: Option<TurnUsage>,
     },
@@ -274,7 +275,8 @@ pub enum EventPayload {
         /// on. Absent on events from before it existed and when Kybern can't tell; `error` is then all there is.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<crate::rpc::Problem>,
-        /// What the failed turn used before it ended, when the harness said.
+        /// What the failed turn used before it ended, when the harness said. As with `TurnCompleted`, the
+        /// turn's `turn_usage` row is authoritative.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_usage: Option<TurnUsage>,
     },

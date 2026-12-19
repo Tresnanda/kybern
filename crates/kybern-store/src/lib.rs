@@ -2252,6 +2252,22 @@ impl Store {
         })
     }
 
+    /// The usage row of the thread's turn that settled last.
+    pub fn usage_latest_for_thread(&self, thread_id: ThreadId) -> Result<Option<TurnUsageRow>> {
+        self.with(|c| {
+            Ok(c.query_row(
+                "SELECT turn_id, thread_id, provider_kind, model, cost_usd, duration_ms, at, usage_status, total_input_tokens,
+                    cached_input_tokens, cache_creation_tokens, total_output_tokens, reasoning_tokens, models, model_usage,
+                    other_input_tokens, other_output_tokens, has_subagents, counted_in_parent, cost_source,
+                    reported_cost_usd, reported_cost_source, cache_creation_1h_tokens, model_calls, speed
+                 FROM turn_usage WHERE thread_id = ?1 ORDER BY at DESC LIMIT 1",
+                [thread_id.to_string()],
+                row_to_turn_usage,
+            )
+            .optional()?)
+        })
+    }
+
     pub fn usage_summary(&self, since: Option<DateTime<Utc>>, group: methods::UsageGroup) -> Result<Vec<methods::UsageRow>> {
         self.with(|c| {
             let key_expr = match group {
@@ -4763,7 +4779,7 @@ mod turn_usage_tests {
         type OldRow = (&'static str, i64, i64, i64, i64, Option<f64>);
         let rows: [OldRow; 4] = [
             ("claude-code", 2, 4, 31_997, 13_737, Some(0.0091)),
-            ("codex", 139_672, 324, 85_801, 0, Some(0.5)),
+            ("codex", 139_672, 324, 85_801, 0, None),
             ("opencode", 100, 10, 50, 5, Some(0.01)),
             ("grok-build", 36_893, 267, 30_000, 0, Some(0.02)),
         ];
@@ -4779,7 +4795,7 @@ mod turn_usage_tests {
         let mut statement = conn
             .prepare(
                 "SELECT provider_kind, usage_status, total_input_tokens, cached_input_tokens, cache_creation_tokens, total_output_tokens,
-                    input_tokens, cost_usd, cost_source FROM turn_usage ORDER BY thread_id",
+                    input_tokens, cost_usd, cost_source, reported_cost_usd, reported_cost_source FROM turn_usage ORDER BY thread_id",
             )
             .unwrap();
         let migrated = statement
@@ -4794,22 +4810,28 @@ mod turn_usage_tests {
                     r.get::<_, i64>(6)?,
                     r.get::<_, Option<f64>>(7)?,
                     r.get::<_, Option<String>>(8)?,
+                    r.get::<_, Option<f64>>(9)?,
+                    r.get::<_, Option<String>>(10)?,
                 ))
             })
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
+        // Legacy input leaves cache reads out for every harness; Claude's own cost stays as a reference only.
         let expected = [
-            ("claude-code", 2 + 31_997 + 13_737, 31_997, 13_737, 4, 2, None, None),
-            ("codex", 139_672, 85_801, 0, 324, 139_672 - 85_801, None, None),
-            ("opencode", 155, 50, 5, 10, 100, Some(0.01), Some("harness")),
-            ("grok-build", 36_893, 30_000, 0, 267, 36_893, Some(0.02), Some("harness")),
+            ("claude-code", 2 + 31_997 + 13_737, 31_997, 13_737, 4, 2, None, None, Some(0.0091), Some("claude_total_cost")),
+            ("codex", 139_672, 85_801, 0, 324, 139_672 - 85_801, None, None, None, None),
+            ("opencode", 155, 50, 5, 10, 100, Some(0.01), Some("harness"), None, None),
+            ("grok-build", 36_893, 30_000, 0, 267, 36_893 - 30_000, Some(0.02), Some("harness"), None, None),
         ];
-        for (row, (provider, total, cached, creation, output, legacy, cost, source)) in migrated.iter().zip(expected) {
+        for (row, (provider, total, cached, creation, output, legacy, cost, source, reported, reported_source)) in
+            migrated.iter().zip(expected)
+        {
             assert_eq!(row.0, provider);
             assert_eq!(row.1, "partial", "{provider}: Kybern never counted these the T3 way");
             assert_eq!((row.2, row.3, row.4, row.5, row.6), (total, cached, creation, output, legacy), "{provider}");
             assert_eq!((row.7, row.8.as_deref()), (cost, source), "{provider}");
+            assert_eq!((row.9, row.10.as_deref()), (reported, reported_source), "{provider}");
         }
     }
 

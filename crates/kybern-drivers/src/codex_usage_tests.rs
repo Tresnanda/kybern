@@ -98,9 +98,10 @@ async fn a_finished_compaction_leaves_the_meter_unknown_until_codex_measures_aga
 }
 
 /// T3 #54918: once the turn has counted tokens, a lower total from another turn is a late update, not a
-/// reset; and a total that went backwards with the response already counted is no new request.
+/// reset. A total of the turn's own that went backwards (a rollback) counts the newest response `last`, as T3
+/// counts it.
 #[tokio::test]
-async fn late_and_rolled_back_totals_do_not_count_a_response_twice() {
+async fn late_totals_are_ignored_and_a_rollback_counts_the_newest_response() {
     let (session, mut rx) = session();
     session
         .handle_notification(
@@ -115,12 +116,12 @@ async fn late_and_rolled_back_totals_do_not_count_a_response_twice() {
     session
         .handle_notification("thread/tokenUsage/updated", &update("root", "turn-1", (13_000, 0, 130, 0, 13_130), (3_000, 0, 30, 0, 3_030)))
         .await;
-    // Rolled back: the total drops, and `last` is the response already counted.
+    // Rolled back: the total drops, and `last` stands for the update.
     session
-        .handle_notification("thread/tokenUsage/updated", &update("root", "turn-1", (9_000, 0, 90, 0, 9_090), (3_000, 0, 30, 0, 3_030)))
+        .handle_notification("thread/tokenUsage/updated", &update("root", "turn-1", (9_000, 0, 90, 0, 9_090), (4_000, 0, 40, 0, 4_040)))
         .await;
     let (_, usage) = complete(&session, &mut rx, "turn-1").await;
-    assert_eq!((usage.input_tokens, usage.output_tokens, usage.model_calls), (Some(13_000), Some(130), Some(2)));
+    assert_eq!((usage.input_tokens, usage.output_tokens, usage.model_calls), (Some(17_000), Some(170), Some(3)));
     session.child.kill().await;
 }
 

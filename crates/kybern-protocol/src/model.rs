@@ -1628,6 +1628,11 @@ pub struct ReportedCost {
 /// parent turn's `other_usage` (Claude Code runs subagents in the parent's process and ledger), so a sum
 /// over turns skips it; one without the flag (a Codex child thread, which has a ledger of its own) adds
 /// to it.
+///
+/// A turn's `turn_usage` row is the record (the Usage page reads it); the copy on a transcript event is the
+/// figure when the turn settled. Tokens reported later are written to the row again: a subagent's last
+/// request, which Claude Code reports with its launch call's result, and work Claude Code did for the turn
+/// after it settled (answering a background task's notification).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct TurnUsage {
     pub status: TurnUsageStatus,

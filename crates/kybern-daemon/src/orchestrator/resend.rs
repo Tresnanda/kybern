@@ -49,11 +49,23 @@ pub(super) struct ResendEntry {
     /// Stop came after the turn was claimed for sending, while the message was on its way: the new session
     /// is interrupted as soon as it has it (an interrupt that reaches it before the message would be lost).
     stop_requested: AtomicBool,
+    /// Tokens the attempts that failed used, for the attempt that takes the turn next.
+    carried: std::sync::Mutex<Option<super::UsagePart>>,
 }
 
 impl ResendEntry {
     pub(super) fn turn_id(&self) -> TurnId {
         self.turn_id
+    }
+
+    /// Add what a failed attempt used.
+    pub(super) fn carry(&self, part: super::UsagePart) {
+        super::join_usage(&mut self.carried.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), Some(part));
+    }
+
+    /// What the earlier attempts used, taken by the attempt that runs the turn now.
+    pub(super) fn take_carried(&self) -> Option<super::UsagePart> {
+        self.carried.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take()
     }
 
     /// Claim the turn's end for `to`. Only the first claim wins.
@@ -184,7 +196,13 @@ impl Orchestrator {
     /// lets go of the turn, so a Stop in between finds it.
     pub(super) fn begin_resend(&self, thread_id: ThreadId, turn_id: TurnId, reason: ResendReason) -> ResendGuard {
         let (outcome, _) = watch::channel(ResendOutcome::Pending);
-        let entry = Arc::new(ResendEntry { turn_id, reason, outcome, stop_requested: AtomicBool::new(false) });
+        let entry = Arc::new(ResendEntry {
+            turn_id,
+            reason,
+            outcome,
+            stop_requested: AtomicBool::new(false),
+            carried: std::sync::Mutex::new(None),
+        });
         let previous = self.inner.resends.lock().insert(thread_id, entry.clone());
         // A resend nobody settled: the same turn's is replaced by this one (its task then sends nothing), an
         // older turn's is not this thread's turn any more.

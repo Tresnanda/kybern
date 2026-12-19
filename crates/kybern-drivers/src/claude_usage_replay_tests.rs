@@ -10,9 +10,9 @@ const RESUMED: &str = include_str!("../tests/fixtures/claude-usage-resumed.ndjso
 const SUBAGENT: &str = include_str!("../tests/fixtures/claude-usage-subagent.ndjson");
 const FAILED: &str = include_str!("../tests/fixtures/claude-usage-failed.ndjson");
 
-async fn replay(frames: &str, resumed: bool, edit: impl Fn(&mut Value)) -> Vec<DriverEvent> {
+fn session() -> (Arc<ClaudeSession>, mpsc::Receiver<DriverEvent>) {
     let child = Arc::new(NdjsonChild::spawn(crate::test_process::echo()).unwrap());
-    let (events, mut rx) = mpsc::channel(1024);
+    let (events, rx) = mpsc::channel(1024);
     let session = Arc::new(ClaudeSession {
         child: child.clone(),
         events,
@@ -24,7 +24,14 @@ async fn replay(frames: &str, resumed: bool, edit: impl Fn(&mut Value)) -> Vec<D
         catalog: None,
         decline_resume_prompt: false,
         _native_mcp_config: None,
+        context_checkpoints: Default::default(),
     });
+    (session, rx)
+}
+
+async fn replay(frames: &str, resumed: bool, edit: impl Fn(&mut Value)) -> Vec<DriverEvent> {
+    let (session, mut rx) = session();
+    let child = session.child.clone();
     if resumed {
         session.state.lock().await.ledger_baseline = crate::claude_tokens::LedgerBaseline::unknown();
     }
@@ -203,4 +210,85 @@ async fn a_failed_turn_keeps_what_it_used() {
     assert_eq!(failed.other_usage, Some(OtherTokenUsage { input_tokens: 1_174, output_tokens: 14 }));
     assert!(close(cost(failed), (0.0001244, CostSource::ClaudeResultLedger)));
     assert!(failed.models.is_empty(), "the <synthetic> error message is no model's");
+}
+
+fn message_start(id: &str, model: &str, input: u64) -> Value {
+    json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{
+        "id": id, "model": model, "usage": {"input_tokens": input, "output_tokens": 1}}}})
+}
+
+fn result_frame(input: u64) -> Value {
+    json!({"type":"result","subtype":"success","is_error":false,"duration_ms":1,"total_cost_usd":0,
+        "usage":{"input_tokens": input, "output_tokens": 1},
+        "modelUsage":{"claude-haiku-5-5":{"inputTokens": input, "outputTokens": 1, "contextWindow": 200_000}}})
+}
+
+fn meter_readings(rx: &mut mpsc::Receiver<DriverEvent>) -> Vec<u64> {
+    std::iter::from_fn(|| rx.try_recv().ok())
+        .filter_map(|event| match event {
+            DriverEvent::UsageUpdated(usage) => usage.context.map(|context| context.used_tokens),
+            _ => None,
+        })
+        .collect()
+}
+
+/// T3's `turnUsageCheckpoints`: inside a turn, a context update is persisted at most every ten seconds, the newest
+/// held one when the window ends; the result's exact value goes out at once and drops what was held.
+#[tokio::test(start_paused = true)]
+async fn context_updates_are_persisted_at_most_every_ten_seconds() {
+    let (session, mut rx) = session();
+    session.state.lock().await.context_window = Some(200_000);
+    for request in 1..=5 {
+        session.handle_frame(message_start(&format!("msg-{request}"), "claude-haiku-5-5", request * 1_000)).await;
+    }
+    assert_eq!(meter_readings(&mut rx), [1_001], "the first at once, the rest held");
+
+    tokio::time::advance(CONTEXT_CHECKPOINT).await;
+    let held = rx.recv().await.expect("the held update when the window ends");
+    assert!(matches!(held, DriverEvent::UsageUpdated(usage) if usage.context.as_ref().is_some_and(|context| context.used_tokens == 5_001)));
+
+    session.handle_frame(message_start("msg-6", "claude-haiku-5-5", 6_000)).await;
+    assert!(meter_readings(&mut rx).is_empty());
+    session.handle_frame(result_frame(6_000)).await;
+    assert_eq!(meter_readings(&mut rx), [6_001], "the result's exact value, at once");
+
+    // Nothing held is left to go out after it, and the next turn's first update is not held.
+    tokio::time::advance(CONTEXT_CHECKPOINT * 2).await;
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    assert!(meter_readings(&mut rx).is_empty());
+    session.handle_frame(message_start("msg-7", "claude-haiku-5-5", 7_000)).await;
+    assert_eq!(meter_readings(&mut rx), [7_001]);
+    session.child.kill().await;
+}
+
+/// Claude Code's own notices and API errors come from `<synthetic>` with zero usage: the meter keeps the last
+/// real request, and the turn names no such model.
+#[tokio::test]
+async fn synthetic_messages_never_move_the_context_meter() {
+    let (session, mut rx) = session();
+    session.state.lock().await.context_window = Some(200_000);
+    session.handle_frame(message_start("msg-1", "claude-haiku-5-5", 40_000)).await;
+    session
+        .handle_frame(json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg-1","model":"claude-haiku-5-5",
+            "usage":{"input_tokens":40_000,"output_tokens":1},"content":[{"type":"text","text":"…"}]}}))
+        .await;
+    session
+        .handle_frame(json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg-syn","model":"<synthetic>",
+            "usage":{"input_tokens":0,"output_tokens":0},"content":[{"type":"text","text":"API Error"}]}}))
+        .await;
+    session.handle_frame(result_frame(40_000)).await;
+    let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    let readings: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            DriverEvent::UsageUpdated(usage) => usage.context.as_ref().map(|context| context.used_tokens),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(readings, [40_001, 40_001]);
+    let (usage, _) = turns_of(&events).pop().expect("the turn");
+    assert_eq!(usage.models, ["claude-haiku-5-5".to_string()]);
+    session.child.kill().await;
 }

@@ -541,6 +541,7 @@ impl Orchestrator {
                 terminal_message_id: None,
                 completed: false,
                 pending_completion: None,
+                carried_usage: None,
                 internal: Some(InternalTurn { messages: Vec::new(), partial: String::new(), done: Some(done) }),
                 rotation_seed: None,
             });

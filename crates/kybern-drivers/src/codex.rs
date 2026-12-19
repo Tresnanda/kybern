@@ -1784,7 +1784,7 @@ impl CodexSession {
                     let named = p.get("turnId").and_then(Value::as_str);
                     let ledger = st.child_tokens.entry(thread_id.to_string()).or_default();
                     if named.is_some_and(|named| active.as_deref().is_some_and(|active| active != named)) {
-                        ledger.observe_other_turn(total, last);
+                        ledger.observe_other_turn(total);
                         None
                     } else {
                         ledger.observe(total, last);
@@ -1961,8 +1961,8 @@ impl CodexSession {
         };
         if let Some(turn) = named_turn.filter(|_| stale) {
             if method == "thread/tokenUsage/updated" {
-                let (total, last) = token_breakdowns(p);
-                self.state.lock().await.tokens.observe_other_turn(total, last);
+                let (total, _) = token_breakdowns(p);
+                self.state.lock().await.tokens.observe_other_turn(total);
             }
             tracing::debug!(method, turn, "dropped a notification from a Codex turn that already ended");
             return;
@@ -4233,7 +4233,7 @@ done
         {
             let mut st = session.state.lock().await;
             st.turn_id = None;
-            st.tokens.observe_other_turn(crate::codex_tokens::CodexTokens { input: 1_000, ..Default::default() }, Default::default());
+            st.tokens.observe_other_turn(crate::codex_tokens::CodexTokens { input: 1_000, ..Default::default() });
         }
         let handle = handle(&session);
         let sending = tokio::spawn(async move {

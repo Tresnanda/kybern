@@ -1036,7 +1036,7 @@ expression: schema_for!(ThreadEvent)
           "format": "uuid"
         },
         "turn_usage": {
-          "description": "The turn's tokens as the harness reported them (`usage` is the same in the legacy shape).\nAbsent on events from before it existed.",
+          "description": "The turn's tokens as the harness reported them when it settled (`usage` is the same in the legacy\nshape). Absent on events from before it existed. The turn's `turn_usage` row (the Usage page) is\nauthoritative: tokens reported after the turn settled update the row, never this event.",
           "anyOf": [
             {
               "$ref": "#/$defs/TurnUsage"
@@ -1076,7 +1076,7 @@ expression: schema_for!(ThreadEvent)
           ]
         },
         "turn_usage": {
-          "description": "What the failed turn used before it ended, when the harness said.",
+          "description": "What the failed turn used before it ended, when the harness said. As with `TurnCompleted`, the\nturn's `turn_usage` row is authoritative.",
           "anyOf": [
             {
               "$ref": "#/$defs/TurnUsage"
@@ -4004,7 +4004,7 @@ expression: schema_for!(ThreadEvent)
       ]
     },
     "TurnUsage": {
-      "description": "A turn's tokens as the harness reported them, counted the way T3 Code counts them.\n\n`input_tokens` includes cache reads and cache writes; `cached_input_tokens` and\n`cache_creation_tokens` are parts of it. `output_tokens` includes reasoning; `reasoning_tokens` is\npart of it. Parts never exceed their totals. An absent count is unknown, not zero.\n\nThe counts are the main agent's own requests. Work its ledger saw beyond them is `other_usage`.\n\nSumming without counting anything twice: a turn's \"with subagents\" total is its own counts plus\n`other_usage`. A subagent thread's turn whose `counted_in_parent` is set is already inside its\nparent turn's `other_usage` (Claude Code runs subagents in the parent's process and ledger), so a sum\nover turns skips it; one without the flag (a Codex child thread, which has a ledger of its own) adds\nto it.",
+      "description": "A turn's tokens as the harness reported them, counted the way T3 Code counts them.\n\n`input_tokens` includes cache reads and cache writes; `cached_input_tokens` and\n`cache_creation_tokens` are parts of it. `output_tokens` includes reasoning; `reasoning_tokens` is\npart of it. Parts never exceed their totals. An absent count is unknown, not zero.\n\nThe counts are the main agent's own requests. Work its ledger saw beyond them is `other_usage`.\n\nSumming without counting anything twice: a turn's \"with subagents\" total is its own counts plus\n`other_usage`. A subagent thread's turn whose `counted_in_parent` is set is already inside its\nparent turn's `other_usage` (Claude Code runs subagents in the parent's process and ledger), so a sum\nover turns skips it; one without the flag (a Codex child thread, which has a ledger of its own) adds\nto it.\n\nA turn's `turn_usage` row is the record (the Usage page reads it); the copy on a transcript event is the\nfigure when the turn settled. Tokens reported later are written to the row again: a subagent's last\nrequest, which Claude Code reports with its launch call's result, and work Claude Code did for the turn\nafter it settled (answering a background task's notification).",
       "type": "object",
       "properties": {
         "status": {
