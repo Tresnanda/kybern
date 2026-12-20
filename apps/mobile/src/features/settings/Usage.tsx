@@ -170,7 +170,7 @@ function costFooter(usage: UsageSummaryResult): string {
   return [
     "At API prices, not your bill. Tokens include cache reads and writes.",
     unpriced > 0 ? `${count(unpriced, "turn")} not priced.` : null,
-    partial > 0 ? `${count(partial, "partial turn")} may count low.` : null,
+    partial > 0 ? `${count(partial, "partial turn")}: counts may be low.` : null,
   ]
     .filter(Boolean)
     .join(" ");
