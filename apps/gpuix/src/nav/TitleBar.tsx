@@ -259,9 +259,13 @@ function ancestorsOf(thread: Thread): Thread[] {
 
 /** "Refresh context" for a project Coordinator, with the tokens in use on the right. Off while a turn or a refresh runs. No motion (menu item). */
 function RefreshContextItem({ thread }: { thread: Thread }) {
-  const used = useApp((s) => (s.open.thread?.id === thread.id ? s.open.providerUsage?.context?.used_tokens : undefined))
+  // After a compaction the size is unknown until the next turn: "—", never the size from before.
+  const used = useApp((s) => {
+    const context = s.open.thread?.id === thread.id ? s.open.providerUsage?.context : undefined
+    return context?.unknown ? null : context?.used_tokens
+  })
   const rotating = useApp((s) => s.open.thread?.id === thread.id && (latestRotation(s.open.blocks, 64)?.pending ?? false))
-  return <MenuItem id="refresh-context" testId="header-refresh-context" icon={N.refresh} label={ROTATION_COPY.refreshMenu} detail={used ? formatTokens(used) : undefined} disabled={thread.status === 'running' || rotating} onSelect={() => void refreshContext(thread.id, (thread as StateThread).machineId)} />
+  return <MenuItem id="refresh-context" testId="header-refresh-context" icon={N.refresh} label={ROTATION_COPY.refreshMenu} detail={used === null ? '—' : used ? formatTokens(used) : undefined} disabled={thread.status === 'running' || rotating} onSelect={() => void refreshContext(thread.id, (thread as StateThread).machineId)} />
 }
 
 /** The width under which "Hand off" shows its glyph only (spec §6). */

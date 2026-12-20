@@ -1,7 +1,7 @@
 // The Usage page's report, drawn from a `UsageReportView` (`report.ts`) and nothing else: the headline numbers, the
 // token mix, subscription value, the activity chart and the breakdown. `UsagePage` owns loading, the toolbar and the
 // account limits, and lays these sections out in its virtual list.
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { ProviderKind, UsageGroup } from '../../../../packages/kybern-client/src/types.ts'
 import { PROVIDER_NAMES } from '@/lib/providerUsage'
 import { Menu, MenuItem, Tip } from '../nav/overlay.tsx'
@@ -117,6 +117,13 @@ function storedPlans(): Partial<Record<string, number>> {
   return Object.fromEntries(Object.entries(stored).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1]) && e[1] > 0))
 }
 let setPlans = storedPlans()
+const planListeners = new Set<(plans: Partial<Record<string, number>>) => void>()
+
+/** Read the set plan prices again after something else changed them (the carry-over of the old single price). */
+export function reloadStoredPlans() {
+  setPlans = storedPlans()
+  for (const listener of planListeners) listener(setPlans)
+}
 
 const agentName = (kind: string) => PROVIDER_NAMES[kind] ?? kind
 const perMonth = (n: number) => `$${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}/mo`
@@ -129,6 +136,7 @@ function PlanValue({ view, known }: { view: UsageReportView; known: Partial<Reco
   const t = useTheme()
   const [error, setError] = useState<string | null>(null)
   const [set, setSet] = useState(setPlans)
+  useEffect(() => { planListeners.add(setSet); return () => { planListeners.delete(setSet) } }, [])
   const [editing, setEditing] = useState<ProviderKind | null>(null)
   const [draft, setDraft] = useState('')
   const plans = agentPlans(view.agents.map(a => a.provider), known, set)

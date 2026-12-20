@@ -201,6 +201,22 @@ export function agentPlans(agents: readonly ProviderKind[], known: Partial<Recor
 }
 
 /**
+ * The plan prices set per agent after carrying over the single price earlier versions kept for every agent: it becomes
+ * Claude Code's price unless Kybern read a priced Claude Code plan from its accounts or one is set already. Null when
+ * nothing changes (the old value is dropped either way).
+ */
+export function carryPlanCost(old: unknown, set: unknown, claude: readonly KnownPlan[] | undefined): Record<string, number> | null {
+  const price = Number(old)
+  if (!Number.isFinite(price) || price <= 0) return null
+  const current = set && typeof set === 'object' && !Array.isArray(set) ? set as Record<string, unknown> : {}
+  const own = current['claude-code']
+  if (typeof own === 'number' && own > 0) return null
+  if (claude?.some(plan => plan.monthly !== null)) return null
+  const kept = Object.fromEntries(Object.entries(current).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1]) && e[1] > 0))
+  return { ...kept, 'claude-code': price }
+}
+
+/**
  * The subscription value: the estimate of the agents that have a plan against what their plans cost over the same
  * days (monthly × days / 30). Agents without a plan are left out (`leftOut`, those with turns). Null without a plan
  * or a priced turn of a planned agent. `atLeast` when some of those turns have no price, so the true value is higher.

@@ -5,8 +5,8 @@ import { asError } from '../../../../packages/kybern-client/src/problem.ts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { PROVIDER_NAMES, limitLabel, limitLeftLabel, limitPace, limitUsed, limitTone, resetIn, staleCaption, staleFix, updatedAgo } from '@/lib/providerUsage'
 import { accountsOfKind, limitsForAccount } from '@/lib/accountUi'
-import type { AccountSummary, ProviderKind, UsageLimitsResult, UsageGroup, UsageRow, UsageSummaryResult, ProviderLimits } from '../../../../packages/kybern-client/src/types.ts'
-import { getClient, useApp, type StateThread } from '../state.ts'
+import type { AccountSummary, ProviderKind, UsageLimitsResult, UsageGroup, UsageSummaryResult, ProviderLimits } from '../../../../packages/kybern-client/src/types.ts'
+import { getClient, useApp } from '../state.ts'
 import { askLimits } from '../nav/live.ts'
 import { getNav, useNav } from '../nav/store.ts'
 import { Menu, MenuItem } from '../nav/overlay.tsx'
@@ -15,12 +15,14 @@ import { LimitFill } from './AccountMark.tsx'
 import { column, row } from './controls.tsx'
 import { Button } from '../kit/Button.tsx'
 import { Segmented } from '../kit/Segmented.tsx'
-import { usageReportSections } from './UsageReport.tsx'
-import { knownPlan, NO_USAGE, type KnownPlan, type UsageFigures, type UsagePeriod, type UsageReportView } from './report.ts'
+import { reloadStoredPlans, usageReportSections } from './UsageReport.tsx'
+import { carryPlanCost, knownPlan, type KnownPlan, type UsagePeriod } from './report.ts'
+import { isLegacySummary, summaryReport } from './summary.ts'
+import { load as loadPreference, save as savePreference } from '../pulls/persist.ts'
 
 const PERIODS = [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['all', 'All time']] as const
 type Period = UsagePeriod
-type Loaded = { scope: string; revision: number; period: Period; group: UsageGroup; summary: UsageSummaryResult; daily: UsageSummaryResult; agents: UsageSummaryResult; end: string }
+type Loaded = { scope: string; revision: number; period: Period; group: UsageGroup; summary: UsageSummaryResult; daily?: UsageSummaryResult; agents?: UsageSummaryResult; end: string }
 
 export function UsagePage() {
   const t = useTheme()
@@ -36,8 +38,10 @@ export function UsagePage() {
     if (connection !== 'open' || !client) return
     let canceled = false
     const unsubscribe = client.onNotification('usage.limits.changed', event => { if (!canceled) setAccountLimits((event as UsageLimitsResult).accounts ?? []) })
-    void client.call('providers.accounts.list', {}).then(r => { if (!canceled) setAccounts(r.accounts) }, () => {})
-    void client.call('usage.limits', { cached: true, all_accounts: true, ...(accountRevision > 0 ? { refresh: true } : {}) }).then(r => { if (!canceled) setAccountLimits(r.accounts ?? []) }, () => {})
+    const listed = client.call('providers.accounts.list', {}).then(r => { if (!canceled) setAccounts(r.accounts); return r.accounts })
+    const read = client.call('usage.limits', { cached: true, all_accounts: true, ...(accountRevision > 0 ? { refresh: true } : {}) }).then(r => { if (!canceled) setAccountLimits(r.accounts ?? []); return r.accounts ?? [] })
+    // The single plan price of earlier versions goes to Claude Code, once Kybern knows whether it read Claude Code's plan.
+    void Promise.all([listed, read]).then(([listedAccounts, readLimits]) => { if (!canceled) carryOldPlanCost(knownPlans(listedAccounts, readLimits, getNav().limits)) }, () => {})
     return () => { canceled = true; unsubscribe() }
   }, [connection, accountRevision])
   const groups = [...new Set([...limits.map(l => l.provider), ...accountLimits.map(l => l.provider)])].flatMap(kind => {
@@ -68,12 +72,19 @@ export function UsagePage() {
     start.setUTCDate(start.getUTCDate() - Number(period === 'all' ? 30 : period) + 1)
     const since = period === 'all' ? undefined : start.toISOString()
     const client = getClient()!
-    const summary = client.call('usage.summary', { group_by: group, since })
-    const daily = group === 'day' ? summary : client.call('usage.summary', { group_by: 'day', since })
-    // The subscription value prices each agent by its own plan, whatever the grouping.
-    const agents = group === 'provider' ? summary : client.call('usage.summary', { group_by: 'provider', since })
-    void Promise.all([summary, daily, agents]).then(([summary, daily, agents]) => {
-      if (!canceled) { setLoaded({ scope, revision, period, group, summary, daily, agents, end: now.toISOString().slice(0, 10) }); setFailure(null) }
+    // One answer carries the grouping, the daily series and every agent's usage. An older daemon answers one grouping
+    // at a time: the chart and the subscription value (each agent against its own plan) ask for theirs.
+    const load = async () => {
+      const summary = await client.call('usage.summary', { group_by: group, since })
+      if (!isLegacySummary(summary)) return { summary }
+      const [daily, agents] = await Promise.all([
+        group === 'day' ? summary : client.call('usage.summary', { group_by: 'day', since }),
+        group === 'provider' ? summary : client.call('usage.summary', { group_by: 'provider', since }),
+      ])
+      return { summary, daily, agents }
+    }
+    void load().then(answer => {
+      if (!canceled) { setLoaded({ scope, revision, period, group, ...answer, end: now.toISOString().slice(0, 10) }); setFailure(null) }
     }, e => { if (!canceled) setFailure({ scope, error: asError(e) }) })
     return () => { canceled = true }
   }, [scope, period, group, revision, connection])
@@ -116,7 +127,12 @@ export function UsagePage() {
   if (loading && !stats) sections.push({ key: 'loading', content: <div role="status" style={{ ...column, gap: 16 }}><Label color={t.textSecondary} size={12}>Loading usage…</Label><div style={{ height: 150, borderRadius: 10, backgroundColor: t.buttonSecondary }} /></div> })
   if (error) sections.push({ key: 'error', content: <div role="alert" style={{ ...column, gap: 10 }}><ProblemLine error={error} action={data ? 'refresh usage' : 'load usage'} retry={refreshAll} testId="usage-problem" />{data && <Label color={t.textSecondary}>Showing the last loaded totals.</Label>}</div> })
   if (stats) {
-    const view = summaryReport(stats, threads)
+    const view = summaryReport({
+      ...stats,
+      names: PROVIDER_NAMES,
+      title: key => threads.find(t => t.id === key)?.title,
+      providerOf: key => threads.find(t => t.id === key)?.provider.kind,
+    })
     sections.push(...usageReportSections(view, { salt: statSalt.current, grow: entryMotion && !entryPlayed, instant: keyedPeriod.current, pane: panePlay }, () => changePeriod('all'), knownPlans(accounts, accountLimits, limits)))
   }
   return <div testId="page-usage" style={{ ...column, flexGrow: 1, minHeight: 0 }}><virtual-list testId="usage-scroll" style={{ flexGrow: 1, minHeight: 0 }} estimatedItemHeight={140}>{sections.map(({ key, content }) => <div key={key} style={{ ...row, width: '100%', justifyContent: 'center', paddingLeft: 40, paddingRight: 40, paddingTop: key === 'toolbar' ? 26 : key.startsWith('row-') ? 0 : key === 'mix' ? 20 : 28, paddingBottom: key === 'note' ? 64 : 0 }}><div style={{ ...column, flexGrow: 1, flexBasis: 0, width: '100%', maxWidth: 960 }}>{content}</div></div>)}</virtual-list></div>
@@ -148,6 +164,23 @@ function knownPlans(accounts: readonly AccountSummary[], accountLimits: readonly
   return known
 }
 
+/**
+ * Earlier versions kept one plan price for every agent (`usage.plan-cost`). It becomes Claude Code's own price unless
+ * Kybern read Claude Code's plan from its accounts or one is set, then the old value is dropped.
+ */
+function carryOldPlanCost(known: Partial<Record<ProviderKind, KnownPlan[]>>) {
+  const old = loadPreference('usage.plan-cost', null) as unknown
+  if (old === null || old === undefined) return
+  const next = carryPlanCost(old, loadPreference('usage.plan-costs', {}) as unknown, known['claude-code'])
+  try {
+    if (next) savePreference('usage.plan-costs', next)
+    savePreference('usage.plan-cost', undefined)
+    if (next) reloadStoredPlans()
+  } catch {
+    // Kept for the next visit: nothing is lost.
+  }
+}
+
 function Heading({ title, detail }: { title: string; detail?: string }) { const t = useTheme(); return <div style={{ ...row, justifyContent: 'space-between' }}><Label color={t.text} size={14} weight={600}>{title}</Label>{detail && <Label color={t.textSecondary} size={12}>{detail}</Label>}</div> }
 function LimitCard({ entry, account, showDefault, play }: { entry: ProviderLimits; account?: AccountSummary; showDefault: boolean; /** The bars grow in when the page was opened by pointer. */ play: boolean }) {
   const t = useTheme(); const now = Date.now(); const signIn = resolveAction(staleFix(entry), {}, 'usage-sign-in')
@@ -155,44 +188,4 @@ function LimitCard({ entry, account, showDefault, play }: { entry: ProviderLimit
     const used = limitUsed(limit, now); const pace = limitPace(limit, now); const reset = resetIn(limit.resets_at, now)
     return <div key={i} style={{ ...column, gap: 7 }}><div style={{ ...row, justifyContent: 'space-between' }}><Label color={t.text} size={12}>{limitLabel(limit, entry.provider)}</Label><Label color={t.textSecondary} size={12}>{limitLeftLabel(limit, now)}</Label></div>{used !== null && <div style={{ position: 'relative', height: 4, backgroundColor: ink(t, .1), borderRadius: 2 }}><LimitFill left={Math.max(0, 100 - used)} play={play} color={limitTone(used) === 'critical' ? t.red : limitTone(used) === 'warning' ? t.warning : ink(t, .65)} />{pace && <div style={{ position: 'absolute', left: 0, top: -3, height: 10, width: `${pace.evenLeft}%`, borderRightWidth: 1, borderColor: ink(t, .45) }} />}</div>}{reset !== null && <div style={{ ...row, justifyContent: 'space-between' }}><Label color={t.textSecondary} size={11}>{reset}</Label>{pace && <Label color={pace.short ? t.warning : t.textSecondary} size={11}>{pace.label}</Label>}</div>}</div>
   })}{staleCaption(entry, now) && <Label color={t.textSecondary} size={11}>{staleCaption(entry, now)}</Label>}{signIn && <div testId={signIn.testId} onClick={signIn.onClick} style={{ alignSelf: 'flex-start', cursor: 'pointer' }}><Label color={t.text} size={12} weight={500}>{signIn.label}</Label></div>}</div>
-}
-
-/**
- * Today's `usage.summary` as the report's view model, until the daemon sends per-turn token records and priced costs.
- * Every cost is the agent's own figure, input is the sum of the three input counts, and nothing is partial or unpriced.
- */
-function summaryReport(loaded: Loaded, threads: readonly StateThread[]): UsageReportView {
-  const { period, group } = loaded
-  const figures = (r: UsageRow): UsageFigures => ({
-    ...NO_USAGE,
-    turns: r.turns,
-    tokens: { input: r.usage.input_tokens + r.usage.cache_read_tokens + r.usage.cache_write_tokens, cacheRead: r.usage.cache_read_tokens, cacheWrite: r.usage.cache_write_tokens, output: r.usage.output_tokens, reasoning: null },
-    cost: { ...NO_USAGE.cost, providerReported: r.cost_usd },
-  })
-  const processed = (r: UsageRow) => r.usage.input_tokens + r.usage.cache_read_tokens + r.usage.cache_write_tokens + r.usage.output_tokens
-  const rows = [...loaded.summary.rows].sort((a, b) => group === 'day' ? b.key.localeCompare(a.key) : processed(b) - processed(a))
-  const end = loaded.end
-  const first = loaded.daily.rows.reduce<string>((min, r) => r.key < min ? r.key : min, end)
-  const back = new Date(`${end}T00:00:00Z`)
-  back.setUTCDate(back.getUTCDate() - Number(period === 'all' ? 0 : period) + 1)
-  const title = (key: string) => threads.find(t => t.id === key)?.title?.trim() || 'Untitled thread'
-  const providerOf = (key: string): { provider?: ProviderKind } => {
-    const kind = group === 'provider' ? key as ProviderKind : group === 'thread' ? threads.find(t => t.id === key)?.provider.kind : undefined
-    return kind ? { provider: kind } : {}
-  }
-  return {
-    period,
-    group,
-    total: figures(loaded.summary.total),
-    start: period === 'all' ? first : back.toISOString().slice(0, 10),
-    end,
-    days: loaded.daily.rows.map(r => ({ day: r.key, tokens: processed(r) })),
-    agents: loaded.agents.rows.map(r => ({ provider: r.key as ProviderKind, figures: figures(r) })),
-    rows: rows.map(r => ({
-      key: r.key,
-      label: group === 'provider' ? PROVIDER_NAMES[r.key] ?? r.key : group === 'model' ? (r.key === '(default)' ? 'Default model' : r.key) : group === 'thread' ? title(r.key) : r.key,
-      ...providerOf(r.key),
-      own: figures(r),
-    })),
-  }
 }

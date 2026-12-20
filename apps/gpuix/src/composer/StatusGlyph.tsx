@@ -94,7 +94,7 @@ export function StatusGlyph({ provider, running }: { provider: ProviderInstance;
   const cache: CacheState | null = window ? cacheState(!!running, remaining) : null
   // The daemon leaves Coordinators (they refresh their context), subagents, inbound and moved threads alone.
   const compactable = useApp(s => { const thread = s.open.thread; return !thread?.coordinator_project_id && !thread?.subagent && !thread?.inbound && !thread?.moved })
-  const compactAtMs = window && !running && compactable ? idleCompactionAt(window, idleCompactionFor(settings, { kind, instance }), kind, usage?.context?.used_tokens ?? null, now) : null
+  const compactAtMs = window && !running && compactable ? idleCompactionAt(window, idleCompactionFor(settings, { kind, instance }), kind, usage?.context && !usage.context.unknown ? usage.context.used_tokens : null, now) : null
   const compactAt = compactAtMs === null ? null : clockTime(new Date(compactAtMs).toISOString())
   // The context window the ring and the popover show. Its size is unknown right after a compaction: then the ring has no arc.
   const meter = contextView(usage)
@@ -168,13 +168,10 @@ export function StatusGlyph({ provider, running }: { provider: ProviderInstance;
   )
 }
 
-/**
- * The context meter's view from today's `ProviderUsage`: size and window only. The auto-compact point and the compacted
- * state arrive with per-turn token records.
- */
+/** The context meter's view: the size the agent last reported (none right after a compaction) and where it compacts. */
 export function contextView(usage: ProviderUsage | undefined): ContextView | null {
   const context = contextUsage(usage?.context)
-  return context ? { window: context.window, used: context.used, compacted: false, autoCompactAt: null } : null
+  return context ? { window: context.window, used: context.used, compacted: context.unknown, autoCompactAt: context.autoCompact } : null
 }
 
 /** Tailwind `shadow-xl` (its larger layer), `popover.tsx`'s `rounded-2xl shadow-xl`. */

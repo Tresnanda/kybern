@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { contextFigures } from './context.ts'
 import { CONTEXTS, figures, mixed } from './fixtures.ts'
-import { agentPlans, chartBars, costText, dollars, knownPlan, noteText, partialText, periodDays, planValue, tokenCount } from './report.ts'
+import { agentPlans, carryPlanCost, chartBars, costText, dollars, knownPlan, noteText, partialText, periodDays, planValue, tokenCount } from './report.ts'
 
 describe('cost text', () => {
   test('a row with no priced turn reads Not priced, never $0.00 or <$0.01', () => {
@@ -93,5 +93,17 @@ describe('context meter', () => {
     const f = contextFigures(CONTEXTS['near-full']!)
     expect([Math.round(f.percent!), f.tone, f.compactAt]).toEqual([87, 'warning', '245k'])
     expect(contextFigures({ ...CONTEXTS.normal!, autoCompactAt: 250_000 }).tick).toBeNull()
+  })
+})
+
+describe('the old single plan price carries over to Claude Code', () => {
+  test('when Kybern knows no priced Claude Code plan and none is set', () => {
+    expect(carryPlanCost(200, { codex: 20 }, undefined)).toEqual({ codex: 20, 'claude-code': 200 })
+    expect(carryPlanCost('100', {}, [knownPlan('claude-code', 'Enterprise')])).toEqual({ 'claude-code': 100 })
+  })
+  test('not over a plan read from its accounts or a price already set', () => {
+    expect(carryPlanCost(200, {}, [knownPlan('claude-code', 'Max (20x)')])).toBeNull()
+    expect(carryPlanCost(200, { 'claude-code': 100 }, undefined)).toBeNull()
+    expect(carryPlanCost(null, {}, undefined)).toBeNull()
   })
 })
