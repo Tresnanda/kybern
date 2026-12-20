@@ -994,14 +994,7 @@ async fn dispatch_part_11(state: &AppState, ctx: &ConnectionCtx, method: &str, s
         SkillsCopy::NAME => ok(crate::network::skill_sync::copy(state, parse(params)?).await?),
         UsageSummary::NAME => {
             let p: UsageSummaryParams = parse_or_default(params)?;
-            let rows = state.store.usage_summary(p.since, p.group_by).map_err(internal)?;
-            let mut total = UsageRow { key: "total".into(), turns: 0, usage: Usage::default(), cost_usd: 0.0 };
-            for r in &rows {
-                total.turns += r.turns;
-                total.usage.add(&r.usage);
-                total.cost_usd += r.cost_usd;
-            }
-            ok(UsageSummaryResult { rows, total })
+            ok(crate::usage_summary::answer(state, p).await.map_err(internal)?)
         }
         UsageLimits::NAME => {
             let p: UsageLimitsParams = parse_or_default(params)?;

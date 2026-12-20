@@ -46,7 +46,7 @@ mod pi_sessions;
 mod pick;
 mod power;
 mod previews;
-// The price engine for usage estimates; `usage.summary` starts using it in a later change.
+// The price engine behind `usage.summary`; its status, forced refresh and per-call pricing have no caller yet.
 #[allow(dead_code, unused_imports)]
 mod pricing;
 mod problem;
@@ -84,6 +84,7 @@ mod thread_projection;
 mod thread_video;
 mod thumbnail;
 mod usage;
+mod usage_summary;
 mod visuals;
 mod ws;
 mod ws_deflate;
@@ -431,6 +432,8 @@ async fn serve() -> Result<()> {
     };
     // The askpass endpoint checks which process holds the connection (`askpass::connection_owned_by`).
     // TCP_NODELAY: previews, relayed pages and session frames are small, latency-bound writes.
+    // The Usage page's price table, read on the blocking pool while the daemon starts answering.
+    state.pricing.warm();
     use axum::serve::ListenerExt as _;
     let listener = listener.tap_io(|socket| {
         let _ = socket.set_nodelay(true);

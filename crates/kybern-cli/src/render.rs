@@ -439,20 +439,12 @@ pub fn transcript(r: &ThreadsGetResult) {
                     println!("  ! {} changed outside this chat's worktree", repo.name);
                 }
             }
-            TranscriptEntry::TurnSummary { usage, cost_usd, duration_ms, error, stop_reason, .. } => {
-                let cost = cost_usd.map(|c| format!("  ${c:.4}")).unwrap_or_default();
-                match error {
-                    Some(err) => println!("\n  ✗ {err}"),
-                    None => println!(
-                        "\n  ✓ {:?}  {}in/{}out tokens  {:.1}s{}",
-                        stop_reason,
-                        usage.input_tokens,
-                        usage.output_tokens,
-                        *duration_ms as f64 / 1000.0,
-                        cost
-                    ),
+            TranscriptEntry::TurnSummary { usage, turn_usage, duration_ms, error, stop_reason, .. } => match error {
+                Some(err) => println!("\n  ✗ {err}"),
+                None => {
+                    println!("\n  ✓ {:?}  {}  {:.1}s", stop_reason, turn_tokens(usage, turn_usage.as_ref()), *duration_ms as f64 / 1000.0)
                 }
-            }
+            },
         }
     }
     for a in &r.pending_approvals {
@@ -526,20 +518,12 @@ pub async fn follow_turn(client: &Client, subscription_id: SubscriptionId, threa
                 }
                 eprintln!("  [{level:?}] {text}");
             }
-            EventPayload::TurnCompleted { usage, cost_usd, duration_ms, stop_reason, .. } => {
+            EventPayload::TurnCompleted { usage, turn_usage, duration_ms, stop_reason, .. } => {
                 if !json {
                     if line_open {
                         println!();
                     }
-                    let cost = cost_usd.map(|c| format!("  ${c:.4}")).unwrap_or_default();
-                    eprintln!(
-                        "\n  ✓ {:?}  {}in/{}out tokens  {:.1}s{}",
-                        stop_reason,
-                        usage.input_tokens,
-                        usage.output_tokens,
-                        *duration_ms as f64 / 1000.0,
-                        cost
-                    );
+                    eprintln!("\n  ✓ {:?}  {}  {:.1}s", stop_reason, turn_tokens(usage, turn_usage.as_ref()), *duration_ms as f64 / 1000.0);
                 }
                 return Ok(());
             }
@@ -627,18 +611,78 @@ pub async fn watch(client: &Client, subscription_id: SubscriptionId, json: bool)
     Ok(())
 }
 
+/// A turn's tokens the T3 way: input with the cache (and how much of it was cached), output with reasoning. Events
+/// from before per-turn records add the legacy counts' cache back into the input.
+fn turn_tokens(usage: &Usage, turn: Option<&TurnUsage>) -> String {
+    let (input, cached, output) = match turn {
+        Some(turn) if turn.input_tokens.is_some() || turn.output_tokens.is_some() => {
+            (turn.input_tokens.unwrap_or(0), turn.cached_input_tokens.unwrap_or(0), turn.output_tokens.unwrap_or(0))
+        }
+        _ => (usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens, usage.cache_read_tokens, usage.output_tokens),
+    };
+    let partial = turn.is_some_and(|turn| turn.status != TurnUsageStatus::Complete);
+    format!("{input} in ({cached} cached) / {output} out tokens{}", if partial { " (partial)" } else { "" })
+}
+
+/// The estimate at API list prices, or "not priced" when no turn has a price; never $0 for those.
+fn estimate(figures: &UsageFigures) -> String {
+    let cost = &figures.cost;
+    if figures.turns > 0 && cost.unpriced_turns >= figures.turns {
+        return "not priced".into();
+    }
+    format!("${:.2}", cost.model_priced_usd + cost.provider_reported_usd)
+}
+
 pub fn usage(r: &UsageSummaryResult) {
-    println!("{:<28} {:>6} {:>10} {:>10} {:>10} {:>9}", "", "turns", "input", "output", "cache", "cost");
-    for row in r.rows.iter().chain(std::iter::once(&r.total)) {
+    let Some(total) = &r.total.figures else {
+        // An older daemon: its own figures, input without the cache.
+        println!("{:<28} {:>6} {:>10} {:>10} {:>10} {:>9}", "", "turns", "input", "output", "cache", "cost");
+        for row in r.rows.iter().chain(std::iter::once(&r.total)) {
+            println!(
+                "{:<28} {:>6} {:>10} {:>10} {:>10} {:>9}",
+                row.key.chars().take(28).collect::<String>(),
+                row.turns,
+                row.usage.input_tokens,
+                row.usage.output_tokens,
+                row.usage.cache_read_tokens + row.usage.cache_write_tokens,
+                format!("${:.2}", row.cost_usd)
+            );
+        }
+        return;
+    };
+    println!("{:<28} {:>6} {:>8} {:>12} {:>12} {:>10} {:>11}", "", "turns", "partial", "input", "cache read", "output", "estimate");
+    let line = |name: &str, figures: &UsageFigures| {
+        let t = &figures.tokens;
         println!(
-            "{:<28} {:>6} {:>10} {:>10} {:>10} {:>9}",
-            row.key.chars().take(28).collect::<String>(),
-            row.turns,
-            row.usage.input_tokens,
-            row.usage.output_tokens,
-            row.usage.cache_read_tokens + row.usage.cache_write_tokens,
-            format!("${:.2}", row.cost_usd)
+            "{:<28} {:>6} {:>8} {:>12} {:>12} {:>10} {:>11}",
+            name.chars().take(28).collect::<String>(),
+            figures.turns,
+            figures.partial_turns,
+            t.input,
+            t.cache_read,
+            t.output,
+            estimate(figures)
         );
+    };
+    for row in &r.rows {
+        let Some(figures) = &row.figures else { continue };
+        line(row.label.as_deref().unwrap_or(&row.key), figures);
+        if let Some(all) = &row.with_subagents {
+            line(&format!("  with {} subagent{}", all.subagents, if all.subagents == 1 { "" } else { "s" }), &all.figures);
+        }
+    }
+    line("total", total);
+    println!();
+    println!("Estimate at API list prices, not your bill. Input includes cache reads and writes.");
+    if total.cost.unpriced_turns > 0 {
+        println!("{} turns have no price (a model missing from the price table); their tokens are counted.", total.cost.unpriced_turns);
+    }
+    if total.partial_turns > 0 {
+        println!("{} partial turns (failed, or recorded before full token counts): their numbers may be low.", total.partial_turns);
+    }
+    if !total.cost.reported_by.is_empty() {
+        let names: Vec<&str> = total.cost.reported_by.iter().map(|kind| kind.as_str()).collect();
+        println!("Reported by the agent itself: {} (${:.2}).", names.join(", "), total.cost.provider_reported_usd);
     }
 }
 

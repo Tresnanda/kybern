@@ -264,6 +264,16 @@ pub struct TurnUsageRow {
     pub at: DateTime<Utc>,
 }
 
+/// A thread as the usage summary names and groups it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageThread {
+    pub id: ThreadId,
+    pub title: String,
+    pub provider: Option<ProviderKind>,
+    /// Set for a subagent thread: the thread that owns its provider session.
+    pub root_thread_id: Option<ThreadId>,
+}
+
 fn prepare_connection(conn: &Connection) -> Result<()> {
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
@@ -2268,34 +2278,49 @@ impl Store {
         })
     }
 
-    pub fn usage_summary(&self, since: Option<DateTime<Utc>>, group: methods::UsageGroup) -> Result<Vec<methods::UsageRow>> {
+    /// Every turn's usage row recorded at or after `since` (every row without it), oldest first.
+    pub fn usage_rows_since(&self, since: Option<DateTime<Utc>>) -> Result<Vec<TurnUsageRow>> {
         self.with(|c| {
-            let key_expr = match group {
-                methods::UsageGroup::Provider => "provider_kind",
-                methods::UsageGroup::Model => "COALESCE(model, '(default)')",
-                methods::UsageGroup::Day => "substr(at, 1, 10)",
-                methods::UsageGroup::Thread => "thread_id",
-            };
-            let sql = format!(
-                "SELECT {key_expr} AS k, COUNT(*), SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens), SUM(cache_write_tokens), COALESCE(SUM(cost_usd), 0)
-                 FROM turn_usage WHERE at >= ?1 GROUP BY k ORDER BY k"
-            );
+            let mut st = c.prepare(
+                "SELECT turn_id, thread_id, provider_kind, model, cost_usd, duration_ms, at, usage_status, total_input_tokens,
+                    cached_input_tokens, cache_creation_tokens, total_output_tokens, reasoning_tokens, models, model_usage,
+                    other_input_tokens, other_output_tokens, has_subagents, counted_in_parent, cost_source,
+                    reported_cost_usd, reported_cost_source, cache_creation_1h_tokens, model_calls, speed
+                 FROM turn_usage WHERE at >= ?1 ORDER BY at",
+            )?;
             let since = since.map(|s| s.to_rfc3339()).unwrap_or_else(|| "1970-01-01T00:00:00Z".into());
-            let mut st = c.prepare(&sql)?;
+            // A row this build can't read (an unknown provider from a newer machine) is left out, not fatal.
+            let rows = st.query_map([since], |r| Ok(row_to_turn_usage(r).ok()))?;
+            Ok(rows.filter_map(|row| row.transpose()).collect::<Result<Vec<_>, _>>()?)
+        })
+    }
+
+    /// The threads usage rows since `since` belong to, and the root threads of those that are subagents.
+    pub fn usage_threads(&self, since: Option<DateTime<Utc>>) -> Result<Vec<UsageThread>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "WITH used AS (SELECT DISTINCT thread_id FROM turn_usage WHERE at >= ?1)
+                 SELECT id, title, provider_kind, json_extract(subagent, '$.root_thread_id') FROM threads
+                 WHERE id IN (SELECT thread_id FROM used)
+                    OR id IN (SELECT json_extract(subagent, '$.root_thread_id') FROM threads
+                              WHERE subagent IS NOT NULL AND id IN (SELECT thread_id FROM used))",
+            )?;
+            let since = since.map(|s| s.to_rfc3339()).unwrap_or_else(|| "1970-01-01T00:00:00Z".into());
             let rows = st.query_map([since], |r| {
-                Ok(methods::UsageRow {
-                    key: r.get::<_, String>(0)?,
-                    turns: r.get::<_, i64>(1)? as u64,
-                    usage: Usage {
-                        input_tokens: r.get::<_, i64>(2)? as u64,
-                        output_tokens: r.get::<_, i64>(3)? as u64,
-                        cache_read_tokens: r.get::<_, i64>(4)? as u64,
-                        cache_write_tokens: r.get::<_, i64>(5)? as u64,
-                    },
-                    cost_usd: r.get::<_, f64>(6)?,
-                })
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?))
             })?;
-            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+            let mut threads = Vec::new();
+            for row in rows {
+                let (id, title, provider, root) = row?;
+                let Ok(id) = id.parse() else { continue };
+                threads.push(UsageThread {
+                    id,
+                    title,
+                    provider: provider.parse().ok(),
+                    root_thread_id: root.and_then(|root| root.parse().ok()),
+                });
+            }
+            Ok(threads)
         })
     }
 
@@ -4866,7 +4891,7 @@ mod turn_usage_tests {
         row.turn_usage.merge(&usage);
         store.usage_insert(&row).unwrap();
         assert_eq!(store.usage_get(turn_id).unwrap().unwrap().turn_usage.input_tokens, Some(2 * 104_728));
-        let summary = store.usage_summary(None, methods::UsageGroup::Thread).unwrap();
-        assert_eq!((summary.len(), summary[0].turns, summary[0].usage.input_tokens), (1, 1, 2 * 4));
+        let rows = store.usage_rows_since(None).unwrap();
+        assert_eq!((rows.len(), rows[0].turn_usage.input_tokens), (1, Some(2 * 104_728)));
     }
 }

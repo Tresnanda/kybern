@@ -20,10 +20,9 @@
 //! A scratch daemon started with `KYBERN_PRICE_FEED_FAKE=<litellm-shaped.json>` refreshes from that file instead.
 //!
 //! **Warming.** Reading the table costs a gunzip and a parse of about 1 MB of JSON. The book never does that on the
-//! caller's thread: the first `table`, `estimate`, `status` or `refresh` awaits it on the blocking pool. The wiring
-//! PR should call [`PriceBook::warm`] when the daemon has started serving (or when a Usage page is first opened), so
-//! the first `usage.summary` finds the table ready instead of waiting for it. Warming reads files only; it never
-//! builds the HTTP client or fetches.
+//! caller's thread: the first `table`, `estimate`, `status` or `refresh` awaits it on the blocking pool. The daemon
+//! calls [`PriceBook::warm`] as it starts serving, so the first `usage.summary` finds the table ready instead of
+//! waiting for it. Warming reads files only; it never builds the HTTP client or fetches.
 mod estimate;
 mod shipped;
 mod table;
@@ -303,6 +302,20 @@ impl PriceBook {
             tokio::spawn(async move { book.refresh_at(now_ms(), true).await });
         }
         table.estimate(usage)
+    }
+
+    /// Starts one forced background refresh when any of `models` (models [`RateTable::is_unlisted`] names, found
+    /// while pricing many records from [`PriceBook::table`]) has not been checked against a fresh table yet.
+    pub fn refresh_for_unlisted(&self, models: &[String]) {
+        let now = now_ms();
+        let mut due = false;
+        for model in models {
+            due |= self.note_unlisted(model, now);
+        }
+        if due && let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let book = self.clone();
+            runtime.spawn(async move { book.refresh_at(now_ms(), true).await });
+        }
     }
 
     /// The current table, refreshed in the background when it is a day old. Hold it to price many records alike.
