@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { ProviderLimits, UsageSummaryResult } from "../../state/protocol";
 import { PROVIDER_DISPLAY_NAME, providerDisplayName} from "../../state/protocol";
 import { useAccounts, loadAccounts } from "../../state/accounts";
-import { count } from "../../state/format";
+import { count, estimateText, processedTokens } from "../../state/format";
 import { activeEnvironment, currentClient, errorText } from "../../state/runtime";
 import { settingsRpc, useSettingsChoice, useSettingsLive } from "../../state/machineChoice";
 import { limitCards, loadUsageLimits, useUsageLimits } from "../../state/usage";
@@ -104,8 +104,14 @@ function Cost() {
     };
   }, [online, machine, group]);
   if (!online) return null;
-  const tokens = (row: UsageSummaryResult["total"]) =>
-    count(row.usage.input_tokens + row.usage.output_tokens, "token");
+  // Every token the agents processed, cache reads and writes included.
+  const tokens = (row: UsageSummaryResult["total"]) => count(processedTokens(row), "token");
+  // A priced row with turns left out says how many, as the total does.
+  const rowSubtitle = (row: UsageSummaryResult["total"]) => {
+    const estimate = estimateText(row);
+    const left = !estimate.missing && estimate.unpriced > 0 ? ` · ${count(estimate.unpriced, "turn")} not priced` : "";
+    return `${count(row.turns, "turn")} · ${tokens(row)}${left}`;
+  };
   const rowTitle = (key: string) =>
     group === "provider" ? (providerDisplayName(key as keyof typeof PROVIDER_DISPLAY_NAME) ?? key) : key;
   // September's Usage group: the total in heading size, text chips to group by, a row per group.
@@ -113,13 +119,13 @@ function Cost() {
     <>
       <ErrorBanner error={error} />
       {usage ? (
-        <Section title="Cost" footer="Estimated from each agent's reported tokens.">
+        <Section title="Cost" footer={costFooter(usage)}>
           <ListRow
-            title="Total cost"
+            title="API estimate"
             subtitle={`${count(usage.total.turns, "turn")} · ${tokens(usage.total)}`}
             trailing={
-              <T variant="heading" style={{ fontVariant: ["tabular-nums"] }}>
-                ${usage.total.cost_usd.toFixed(2)}
+              <T variant="heading" tone={estimateText(usage.total).missing ? "secondary" : undefined} style={{ fontVariant: ["tabular-nums"] }}>
+                {estimateText(usage.total).text}
               </T>
             }
           />
@@ -149,10 +155,10 @@ function Cost() {
               key={row.key}
               title={rowTitle(row.key)}
               leading={group === "provider" && row.key in PROVIDER_DISPLAY_NAME ? <ProviderMark kind={row.key as keyof typeof PROVIDER_DISPLAY_NAME} size={20} /> : undefined}
-              subtitle={`${count(row.turns, "turn")} · ${tokens(row)}`}
+              subtitle={rowSubtitle(row)}
               trailing={
-                <T variant="caption" style={{ fontVariant: ["tabular-nums"] }}>
-                  ${row.cost_usd.toFixed(2)}
+                <T variant="caption" tone={estimateText(row).missing ? "secondary" : undefined} style={{ fontVariant: ["tabular-nums"] }}>
+                  {estimateText(row).text}
                 </T>
               }
             />
@@ -161,4 +167,18 @@ function Cost() {
       ) : null}
     </>
   );
+}
+
+/** What the estimate is, and the turns it leaves out: the same meanings as the desktop's Usage page. */
+function costFooter(usage: UsageSummaryResult): string {
+  const unpriced = estimateText(usage.total).unpriced;
+  const partial = usage.total.figures?.partial_turns ?? 0;
+  return [
+    "At API prices, not your bill. Tokens include cache reads and writes.",
+    unpriced > 0 ? `${count(unpriced, "turn")} not priced.` : null,
+    partial > 0 ? `${count(partial, "partial turn")}: counts may be low.` : null,
+    usage.unreadable_turns ? `${count(usage.unreadable_turns, "turn")} couldn’t be read, so the totals may be low.` : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }

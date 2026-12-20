@@ -264,6 +264,16 @@ pub struct TurnUsageRow {
     pub at: DateTime<Utc>,
 }
 
+/// A thread as the usage summary names and groups it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageThread {
+    pub id: ThreadId,
+    pub title: String,
+    pub provider: Option<ProviderKind>,
+    /// Set for a subagent thread: the thread that owns its provider session.
+    pub root_thread_id: Option<ThreadId>,
+}
+
 fn prepare_connection(conn: &Connection) -> Result<()> {
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
@@ -2268,34 +2278,84 @@ impl Store {
         })
     }
 
-    pub fn usage_summary(&self, since: Option<DateTime<Utc>>, group: methods::UsageGroup) -> Result<Vec<methods::UsageRow>> {
-        self.with(|c| {
-            let key_expr = match group {
-                methods::UsageGroup::Provider => "provider_kind",
-                methods::UsageGroup::Model => "COALESCE(model, '(default)')",
-                methods::UsageGroup::Day => "substr(at, 1, 10)",
-                methods::UsageGroup::Thread => "thread_id",
-            };
-            let sql = format!(
-                "SELECT {key_expr} AS k, COUNT(*), SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens), SUM(cache_write_tokens), COALESCE(SUM(cost_usd), 0)
-                 FROM turn_usage WHERE at >= ?1 GROUP BY k ORDER BY k"
-            );
-            let since = since.map(|s| s.to_rfc3339()).unwrap_or_else(|| "1970-01-01T00:00:00Z".into());
-            let mut st = c.prepare(&sql)?;
-            let rows = st.query_map([since], |r| {
-                Ok(methods::UsageRow {
-                    key: r.get::<_, String>(0)?,
-                    turns: r.get::<_, i64>(1)? as u64,
-                    usage: Usage {
-                        input_tokens: r.get::<_, i64>(2)? as u64,
-                        output_tokens: r.get::<_, i64>(3)? as u64,
-                        cache_read_tokens: r.get::<_, i64>(4)? as u64,
-                        cache_write_tokens: r.get::<_, i64>(5)? as u64,
-                    },
-                    cost_usd: r.get::<_, f64>(6)?,
-                })
+    /// Every turn's usage row recorded at or after `since` (every row without it), in no particular order.
+    ///
+    /// The table is read in rowid order, at most [`USAGE_SCAN_BATCH`] rows per lock, so turns that are running record
+    /// their events between batches instead of waiting for an All time read, and the JSON columns are parsed after
+    /// the lock is released. A turn recorded again during the read (its row replaced under a new rowid) is read once,
+    /// as its latest row. A row this build can't read (an unknown provider from a newer machine) is counted in
+    /// `unreadable` and logged, never dropped silently.
+    pub fn usage_rows_since(&self, since: Option<DateTime<Utc>>) -> Result<UsageRows> {
+        self.usage_rows_in_batches(since, USAGE_SCAN_BATCH)
+    }
+
+    fn usage_rows_in_batches(&self, since: Option<DateTime<Utc>>, batch: i64) -> Result<UsageRows> {
+        let since = since.map(|s| s.to_rfc3339()).unwrap_or_else(|| "1970-01-01T00:00:00Z".into());
+        // The latest record of each turn, by turn id.
+        let mut raws: std::collections::HashMap<String, RawTurnUsage> = std::collections::HashMap::new();
+        let mut after: i64 = 0;
+        loop {
+            let (read, scanned_to) = self.with(|c| {
+                // The keyset: the next `batch` rows by rowid, whatever their time, so one lock never scans more.
+                let end: Option<i64> = c.query_row(
+                    "SELECT MAX(rowid) FROM (SELECT rowid FROM turn_usage WHERE rowid > ?1 ORDER BY rowid LIMIT ?2)",
+                    params![after, batch],
+                    |r| r.get(0),
+                )?;
+                let Some(end) = end else { return Ok((Vec::new(), None)) };
+                let mut st = c.prepare_cached(&format!(
+                    "SELECT {TURN_USAGE_COLUMNS} FROM turn_usage WHERE rowid > ?1 AND rowid <= ?2 AND at >= ?3"
+                ))?;
+                let rows = st.query_map(params![after, end, since], raw_turn_usage)?;
+                Ok((rows.collect::<Result<Vec<_>, _>>()?, Some(end)))
             })?;
-            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+            for raw in read {
+                raws.insert(raw.turn_id.clone(), raw);
+            }
+            match scanned_to {
+                Some(end) => after = end,
+                None => break,
+            }
+        }
+        let mut out = UsageRows { rows: Vec::with_capacity(raws.len()), unreadable: 0 };
+        for (turn_id, raw) in raws {
+            match raw.parse() {
+                Ok(row) => out.rows.push(row),
+                Err(reason) => {
+                    tracing::warn!(turn = %turn_id, reason, "usage row left out of the summary: this build can't read it");
+                    out.unreadable += 1;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The threads usage rows since `since` belong to, and the root threads of those that are subagents.
+    pub fn usage_threads(&self, since: Option<DateTime<Utc>>) -> Result<Vec<UsageThread>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "WITH used AS (SELECT DISTINCT thread_id FROM turn_usage WHERE at >= ?1)
+                 SELECT id, title, provider_kind, json_extract(subagent, '$.root_thread_id') FROM threads
+                 WHERE id IN (SELECT thread_id FROM used)
+                    OR id IN (SELECT json_extract(subagent, '$.root_thread_id') FROM threads
+                              WHERE subagent IS NOT NULL AND id IN (SELECT thread_id FROM used))",
+            )?;
+            let since = since.map(|s| s.to_rfc3339()).unwrap_or_else(|| "1970-01-01T00:00:00Z".into());
+            let rows = st.query_map([since], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?))
+            })?;
+            let mut threads = Vec::new();
+            for row in rows {
+                let (id, title, provider, root) = row?;
+                let Ok(id) = id.parse() else { continue };
+                threads.push(UsageThread {
+                    id,
+                    title,
+                    provider: provider.parse().ok(),
+                    root_thread_id: root.and_then(|root| root.parse().ok()),
+                });
+            }
+            Ok(threads)
         })
     }
 
@@ -2539,47 +2599,112 @@ fn row_to_thread(r: &rusqlite::Row<'_>) -> rusqlite::Result<Thread> {
     })
 }
 
-fn row_to_turn_usage(r: &rusqlite::Row<'_>) -> rusqlite::Result<TurnUsageRow> {
-    use kybern_protocol::{CostSource, OtherTokenUsage, ReportedCost, TurnUsage, TurnUsageStatus};
-    let id = |text: String| text.parse().map_err(|_| rusqlite::Error::InvalidQuery);
-    let count = |index: usize| r.get::<_, Option<i64>>(index).map(|tokens| tokens.map(|tokens| tokens.max(0) as u64));
-    let json = |index: usize| r.get::<_, Option<String>>(index);
-    let other = match (count(15)?, count(16)?) {
-        (Some(input_tokens), Some(output_tokens)) => Some(OtherTokenUsage { input_tokens, output_tokens }),
-        _ => None,
-    };
-    let reported_cost = match (r.get::<_, Option<f64>>(20)?, r.get::<_, Option<String>>(21)?.as_deref().and_then(CostSource::parse)) {
-        (Some(usd), Some(source)) => Some(ReportedCost { usd, source }),
-        _ => None,
-    };
-    let at: String = r.get(6)?;
-    Ok(TurnUsageRow {
-        turn_id: id(r.get(0)?)?,
-        thread_id: id(r.get(1)?)?,
-        provider: r.get::<_, String>(2)?.parse().map_err(|_| rusqlite::Error::InvalidQuery)?,
+/// The columns [`raw_turn_usage`] reads, in its order.
+const TURN_USAGE_COLUMNS: &str = "turn_id, thread_id, provider_kind, model, cost_usd, duration_ms, at, usage_status,
+    total_input_tokens, cached_input_tokens, cache_creation_tokens, total_output_tokens, reasoning_tokens, models,
+    model_usage, other_input_tokens, other_output_tokens, has_subagents, counted_in_parent, cost_source,
+    reported_cost_usd, reported_cost_source, cache_creation_1h_tokens, model_calls, speed";
+
+/// Rows per locked read of [`Store::usage_rows_since`].
+const USAGE_SCAN_BATCH: i64 = 2_000;
+
+/// What [`Store::usage_rows_since`] read.
+#[derive(Debug, Default)]
+pub struct UsageRows {
+    pub rows: Vec<TurnUsageRow>,
+    /// Rows this build couldn't read, left out of `rows`.
+    pub unreadable: u64,
+}
+
+/// A `turn_usage` row's columns as stored, read under the lock and parsed after it.
+struct RawTurnUsage {
+    turn_id: String,
+    thread_id: String,
+    provider: String,
+    model: Option<String>,
+    cost_usd: Option<f64>,
+    duration_ms: i64,
+    at: String,
+    status: String,
+    counts: [Option<i64>; 9],
+    models: Option<String>,
+    model_usage: Option<String>,
+    has_subagents: bool,
+    counted_in_parent: bool,
+    cost_source: Option<String>,
+    reported_cost_usd: Option<f64>,
+    reported_cost_source: Option<String>,
+    speed: Option<String>,
+}
+
+fn raw_turn_usage(r: &rusqlite::Row<'_>) -> rusqlite::Result<RawTurnUsage> {
+    let count = |index: usize| r.get::<_, Option<i64>>(index);
+    Ok(RawTurnUsage {
+        turn_id: r.get(0)?,
+        thread_id: r.get(1)?,
+        provider: r.get(2)?,
         model: r.get(3)?,
-        turn_usage: TurnUsage {
-            status: TurnUsageStatus::parse(&r.get::<_, String>(7)?).unwrap_or_default(),
-            input_tokens: count(8)?,
-            cached_input_tokens: count(9)?,
-            cache_creation_tokens: count(10)?,
-            cache_creation_1h_tokens: count(22)?,
-            output_tokens: count(11)?,
-            reasoning_tokens: count(12)?,
-            model_calls: count(23)?,
-            speed: r.get(24)?,
-            models: json(13)?.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default(),
-            model_usage: json(14)?.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default(),
-            other_usage: other,
-            has_subagents: r.get(17)?,
-            counted_in_parent: r.get(18)?,
-            reported_cost,
-        },
         cost_usd: r.get(4)?,
-        cost_source: r.get::<_, Option<String>>(19)?.as_deref().and_then(CostSource::parse),
-        duration_ms: r.get::<_, i64>(5)?.max(0) as u64,
-        at: DateTime::parse_from_rfc3339(&at).map(|at| at.with_timezone(&Utc)).map_err(|_| rusqlite::Error::InvalidQuery)?,
+        duration_ms: r.get(5)?,
+        at: r.get(6)?,
+        status: r.get(7)?,
+        // total input, cached, creation, total output, reasoning, other input, other output, creation 1h, calls
+        counts: [count(8)?, count(9)?, count(10)?, count(11)?, count(12)?, count(15)?, count(16)?, count(22)?, count(23)?],
+        models: r.get(13)?,
+        model_usage: r.get(14)?,
+        has_subagents: r.get(17)?,
+        counted_in_parent: r.get(18)?,
+        cost_source: r.get(19)?,
+        reported_cost_usd: r.get(20)?,
+        reported_cost_source: r.get(21)?,
+        speed: r.get(24)?,
     })
+}
+
+impl RawTurnUsage {
+    fn parse(self) -> std::result::Result<TurnUsageRow, &'static str> {
+        use kybern_protocol::{CostSource, OtherTokenUsage, ReportedCost, TurnUsage, TurnUsageStatus};
+        let count = |index: usize| self.counts[index].map(|tokens| tokens.max(0) as u64);
+        let other = match (count(5), count(6)) {
+            (Some(input_tokens), Some(output_tokens)) => Some(OtherTokenUsage { input_tokens, output_tokens }),
+            _ => None,
+        };
+        let reported_cost = match (self.reported_cost_usd, self.reported_cost_source.as_deref().and_then(CostSource::parse)) {
+            (Some(usd), Some(source)) => Some(ReportedCost { usd, source }),
+            _ => None,
+        };
+        Ok(TurnUsageRow {
+            turn_id: self.turn_id.parse().map_err(|_| "turn id")?,
+            thread_id: self.thread_id.parse().map_err(|_| "thread id")?,
+            provider: self.provider.parse().map_err(|_| "unknown provider")?,
+            model: self.model,
+            turn_usage: TurnUsage {
+                status: TurnUsageStatus::parse(&self.status).unwrap_or_default(),
+                input_tokens: count(0),
+                cached_input_tokens: count(1),
+                cache_creation_tokens: count(2),
+                cache_creation_1h_tokens: count(7),
+                output_tokens: count(3),
+                reasoning_tokens: count(4),
+                model_calls: count(8),
+                speed: self.speed,
+                models: self.models.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default(),
+                model_usage: self.model_usage.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default(),
+                other_usage: other,
+                has_subagents: self.has_subagents,
+                counted_in_parent: self.counted_in_parent,
+                reported_cost,
+            },
+            cost_usd: self.cost_usd,
+            cost_source: self.cost_source.as_deref().and_then(CostSource::parse),
+            duration_ms: self.duration_ms.max(0) as u64,
+            at: DateTime::parse_from_rfc3339(&self.at).map(|at| at.with_timezone(&Utc)).map_err(|_| "time")?,
+        })
+    }
+}
+
+fn row_to_turn_usage(r: &rusqlite::Row<'_>) -> rusqlite::Result<TurnUsageRow> {
+    raw_turn_usage(r)?.parse().map_err(|_| rusqlite::Error::InvalidQuery)
 }
 
 fn row_to_checkpoint(r: &rusqlite::Row<'_>) -> rusqlite::Result<Checkpoint> {
@@ -4866,7 +4991,46 @@ mod turn_usage_tests {
         row.turn_usage.merge(&usage);
         store.usage_insert(&row).unwrap();
         assert_eq!(store.usage_get(turn_id).unwrap().unwrap().turn_usage.input_tokens, Some(2 * 104_728));
-        let summary = store.usage_summary(None, methods::UsageGroup::Thread).unwrap();
-        assert_eq!((summary.len(), summary[0].turns, summary[0].usage.input_tokens), (1, 1, 2 * 4));
+        let read = store.usage_rows_since(None).unwrap();
+        assert_eq!((read.rows.len(), read.rows[0].turn_usage.input_tokens, read.unreadable), (1, Some(2 * 104_728), 0));
+    }
+
+    /// Batches of two rows over seven: every readable row since the cut is read once, a replaced row as its
+    /// latest record, and a row this build can't read is counted.
+    #[test]
+    fn usage_rows_are_read_in_batches_and_unreadable_ones_counted() {
+        let store = Store::open_in_memory().unwrap();
+        let day = |day: u32| DateTime::parse_from_rfc3339(&format!("2026-12-{day:02}T12:00:00Z")).unwrap().with_timezone(&Utc);
+        let mut rows = Vec::new();
+        for day_of_month in 10..17 {
+            let row = TurnUsageRow {
+                turn_id: Uuid::now_v7(),
+                thread_id: Uuid::now_v7(),
+                provider: ProviderKind::Codex,
+                model: Some("gpt-5.5".into()),
+                turn_usage: TurnUsage::counted(TurnUsageStatus::Complete, 100, Some(50), None, 10, None),
+                cost_usd: None,
+                cost_source: None,
+                duration_ms: 1,
+                at: day(day_of_month),
+            };
+            store.usage_insert(&row).unwrap();
+            rows.push(row);
+        }
+        // Recorded again: the row moves to a new rowid.
+        rows[2].turn_usage.output_tokens = Some(99);
+        store.usage_insert(&rows[2]).unwrap();
+        store
+            .with(|c| {
+                Ok(c.execute("UPDATE turn_usage SET provider_kind = 'from-the-future' WHERE turn_id = ?1", [rows[4].turn_id.to_string()])?)
+            })
+            .unwrap();
+        let read = store.usage_rows_in_batches(Some(day(11)), 2).unwrap();
+        let mut ids: Vec<_> = read.rows.iter().map(|row| row.turn_id).collect();
+        ids.sort();
+        let expected: Vec<_> = [1, 2, 3, 5, 6].iter().map(|&i| rows[i].turn_id).collect();
+        assert_eq!((ids, read.unreadable), (expected, 1));
+        let replaced = read.rows.iter().find(|row| row.turn_id == rows[2].turn_id).unwrap();
+        assert_eq!(replaced.turn_usage.output_tokens, Some(99));
     }
 }

@@ -4,9 +4,16 @@ export function reportedPercent(value: number): number | null {
   return Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : null
 }
 
-export function contextUsage(context?: ProviderUsage["context"]) {
-  if (!context || !Number.isFinite(context.used_tokens) || !Number.isFinite(context.window_tokens) || context.used_tokens < 0 || context.window_tokens <= 0) return null
-  return { used: context.used_tokens, window: context.window_tokens, percent: reportedPercent(context.used_tokens / context.window_tokens * 100)! }
+/**
+ * The context meter's numbers. `used` and `percent` are null while the size is unknown: after a compaction, until the
+ * next turn measures it (`unknown`). `autoCompact` is where the agent compacts on its own, when Kybern knows it.
+ */
+export function contextUsage(context?: ProviderUsage["context"]): { used: number | null; window: number; percent: number | null; unknown: boolean; autoCompact: number | null } | null {
+  if (!context || !Number.isFinite(context.window_tokens) || context.window_tokens <= 0) return null
+  const autoCompact = typeof context.auto_compact_tokens === "number" && context.auto_compact_tokens > 0 ? context.auto_compact_tokens : null
+  if (context.unknown) return { used: null, window: context.window_tokens, percent: null, unknown: true, autoCompact }
+  if (!Number.isFinite(context.used_tokens) || context.used_tokens < 0) return null
+  return { used: context.used_tokens, window: context.window_tokens, percent: reportedPercent(context.used_tokens / context.window_tokens * 100), unknown: false, autoCompact }
 }
 
 // Friendly names for the raw limit kinds harnesses report (Claude passes some

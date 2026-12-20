@@ -3685,16 +3685,65 @@ export interface UsageSummaryParams {
   group_by?: UsageGroup;
 }
 
+/** Tokens in T3 Code's convention: `input` includes `cache_read` and `cache_write`, `output` includes `reasoning`. */
+export interface UsageTokens {
+  input: number;
+  cache_read: number;
+  cache_write: number;
+  output: number;
+  /** Absent when no counted turn reported reasoning. */
+  reasoning?: number | null;
+}
+
+/** US dollars at API list prices, never a subscription bill. The estimate is `model_priced_usd + provider_reported_usd`. */
+export interface UsageCost {
+  /** Tokens at the model's list price (Kybern's LiteLLM price table). */
+  model_priced_usd: number;
+  /** The agent's own per-turn cost (OpenCode, Pi, Grok Build, ACP agents); never Claude Code's figure. */
+  provider_reported_usd: number;
+  reported_by?: ProviderKind[];
+  /** Turns with no price: their tokens count, no dollars are added (never $0). */
+  unpriced_turns: number;
+  /** What cache reads saved; absent when no priced turn read the cache. */
+  cache_savings_usd?: number | null;
+}
+
+export interface UsageFigures {
+  turns: number;
+  /** Failed or interrupted turns, and turns recorded before per-turn token records. */
+  partial_turns: number;
+  tokens: UsageTokens;
+  cost: UsageCost;
+}
+
 export interface UsageRow {
   key: string;
   turns: number;
+  /** Legacy shape: input without cache reads and writes. */
   usage: Usage;
+  /** The estimate in USD. */
   cost_usd: number;
+  /** Priced figures in T3's convention (a thread row's: the thread alone). Absent from older daemons. */
+  figures?: UsageFigures | null;
+  /** Thread rows: the thread's title. */
+  label?: string | null;
+  /** Model and thread rows: the agent. */
+  provider?: ProviderKind | null;
+  /** Thread rows with subagents: the thread and its subagents together. */
+  with_subagents?: { subagents: number; figures: UsageFigures } | null;
 }
 
 export interface UsageSummaryResult {
   rows: UsageRow[];
   total: UsageRow;
+  /** Processed tokens per UTC day (`YYYY-MM-DD`); days without turns are left out. */
+  days?: { day: string; tokens: number }[];
+  /** The period's first turn day, UTC. */
+  first_day?: string | null;
+  /** Every agent with a turn in the period. */
+  agents?: { provider: ProviderKind; figures: UsageFigures }[];
+  /** Recorded turns the daemon couldn't read, left out of every figure; absent when 0. Above 0 the totals may be low. */
+  unreadable_turns?: number;
 }
 
 export interface UsageLimitsParams {

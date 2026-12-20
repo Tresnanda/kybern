@@ -295,7 +295,7 @@ function TreeMember({
   );
 }
 
-/** "12:51 · 3m 43s · $3.52" in the phone's own clock convention; see `turnFooterText`. */
+/** "12:51 · 3m 43s" in the phone's own clock convention; see `turnFooterText`. */
 const clockTime = (date: Date) => date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 function turnFooter(block: Extract<Block, { kind: "turn_end" }>) {
   return turnFooterText(block, clockTime, workDuration);

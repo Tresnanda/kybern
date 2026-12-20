@@ -1,0 +1,338 @@
+{
+  "fresh": [
+    {
+      "status": "complete",
+      "input_tokens": 45736,
+      "cached_input_tokens": 31997,
+      "cache_creation_tokens": 13737,
+      "cache_creation_1h_tokens": 13737,
+      "output_tokens": 4,
+      "reasoning_tokens": 0,
+      "model_calls": 1,
+      "speed": "standard",
+      "models": [
+        "claude-haiku-5-5"
+      ],
+      "model_usage": [
+        {
+          "model": "claude-haiku-5-5",
+          "input_tokens": 46910,
+          "cached_input_tokens": 31997,
+          "cache_creation_tokens": 13737,
+          "cache_creation_1h_tokens": 13737,
+          "output_tokens": 16,
+          "calls": 1,
+          "reported_cost_usd": 0.0031929700000000003
+        }
+      ],
+      "other_usage": {
+        "input_tokens": 1174,
+        "output_tokens": 12
+      },
+      "reported_cost": {
+        "usd": 0.0031929700000000003,
+        "source": "claude_result_ledger"
+      }
+    },
+    {
+      "status": "complete",
+      "input_tokens": 57029,
+      "cached_input_tokens": 45733,
+      "cache_creation_tokens": 11294,
+      "cache_creation_1h_tokens": 11294,
+      "output_tokens": 4,
+      "reasoning_tokens": 0,
+      "model_calls": 1,
+      "speed": "standard",
+      "models": [
+        "claude-haiku-5-5"
+      ],
+      "model_usage": [
+        {
+          "model": "claude-haiku-5-5",
+          "input_tokens": 57029,
+          "cached_input_tokens": 45733,
+          "cache_creation_tokens": 11294,
+          "cache_creation_1h_tokens": 11294,
+          "output_tokens": 4,
+          "calls": 1,
+          "reported_cost_usd": 0.00271833
+        }
+      ],
+      "reported_cost": {
+        "usd": 0.00271833,
+        "source": "claude_result_ledger"
+      }
+    }
+  ],
+  "resumed": [
+    {
+      "status": "complete",
+      "input_tokens": 58369,
+      "cached_input_tokens": 57026,
+      "cache_creation_tokens": 1341,
+      "cache_creation_1h_tokens": 1341,
+      "output_tokens": 3,
+      "reasoning_tokens": 0,
+      "model_calls": 1,
+      "speed": "standard",
+      "models": [
+        "claude-haiku-5-5"
+      ],
+      "model_usage": [
+        {
+          "model": "claude-haiku-5-5",
+          "input_tokens": 58369,
+          "cached_input_tokens": 57026,
+          "cache_creation_tokens": 1341,
+          "cache_creation_1h_tokens": 1341,
+          "output_tokens": 3,
+          "calls": 1,
+          "reported_cost_usd": 0.0008401600000000001
+        }
+      ],
+      "reported_cost": {
+        "usd": 0.0008401600000000001,
+        "source": "claude_result_ledger"
+      }
+    },
+    {
+      "status": "complete",
+      "input_tokens": 0,
+      "cached_input_tokens": 0,
+      "cache_creation_tokens": 0,
+      "cache_creation_1h_tokens": 0,
+      "output_tokens": 0,
+      "reasoning_tokens": 0,
+      "model_calls": 0,
+      "speed": "standard",
+      "model_usage": [
+        {
+          "model": "claude-haiku-5-5",
+          "input_tokens": 60529,
+          "cached_input_tokens": 58366,
+          "cache_creation_tokens": 3,
+          "cache_creation_1h_tokens": 0,
+          "output_tokens": 997,
+          "reported_cost_usd": 0.001298535
+        }
+      ],
+      "other_usage": {
+        "input_tokens": 60529,
+        "output_tokens": 997
+      },
+      "reported_cost": {
+        "usd": 0.001298535,
+        "source": "claude_result_ledger"
+      }
+    },
+    {
+      "status": "complete",
+      "input_tokens": 45997,
+      "cached_input_tokens": 0,
+      "cache_creation_tokens": 45995,
+      "cache_creation_1h_tokens": 45995,
+      "output_tokens": 100,
+      "reasoning_tokens": 94,
+      "model_calls": 1,
+      "speed": "standard",
+      "models": [
+        "claude-haiku-5-5"
+      ],
+      "model_usage": [
+        {
+          "model": "claude-haiku-5-5",
+          "input_tokens": 45997,
+          "cached_input_tokens": 0,
+          "cache_creation_tokens": 45995,
+          "cache_creation_1h_tokens": 45995,
+          "output_tokens": 100,
+          "calls": 1,
+          "reported_cost_usd": 0.0092492
+        }
+      ],
+      "reported_cost": {
+        "usd": 0.0092492,
+        "source": "claude_result_ledger"
+      }
+    },
+    {
+      "status": "complete",
+      "input_tokens": 0,
+      "cached_input_tokens": 0,
+      "cache_creation_tokens": 0,
+      "cache_creation_1h_tokens": 0,
+      "output_tokens": 0,
+      "reasoning_tokens": 0,
+      "model_calls": 0,
+      "speed": "standard",
+      "reported_cost": {
+        "usd": -0.0,
+        "source": "claude_result_ledger"
+      }
+    },
+    {
+      "status": "complete",
+      "input_tokens": 44814,
+      "cached_input_tokens": 19628,
+      "cache_creation_tokens": 25184,
+      "cache_creation_1h_tokens": 25184,
+      "output_tokens": 7,
+      "reasoning_tokens": 0,
+      "model_calls": 1,
+      "speed": "standard",
+      "models": [
+        "claude-haiku-5-5"
+      ],
+      "model_usage": [
+        {
+          "model": "claude-haiku-5-5",
+          "input_tokens": 44814,
+          "cached_input_tokens": 19628,
+          "cache_creation_tokens": 25184,
+          "cache_creation_1h_tokens": 25184,
+          "output_tokens": 7,
+          "calls": 1,
+          "reported_cost_usd": 0.005236780000000001
+        }
+      ],
+      "reported_cost": {
+        "usd": 0.005236780000000001,
+        "source": "claude_result_ledger"
+      }
+    }
+  ],
+  "subagent": [
+    {
+      "status": "complete",
+      "input_tokens": 104728,
+      "cached_input_tokens": 75103,
+      "cache_creation_tokens": 29621,
+      "cache_creation_1h_tokens": 29621,
+      "output_tokens": 406,
+      "reasoning_tokens": 185,
+      "model_calls": 2,
+      "speed": "standard",
+      "models": [
+        "claude-haiku-5-5"
+      ],
+      "model_usage": [
+        {
+          "model": "claude-haiku-5-5",
+          "input_tokens": 249071,
+          "cached_input_tokens": 181048,
+          "cache_creation_tokens": 66804,
+          "cache_creation_1h_tokens": 29621,
+          "output_tokens": 950,
+          "calls": 5,
+          "reported_cost_usd": 0.012979455000000004
+        }
+      ],
+      "other_usage": {
+        "input_tokens": 144343,
+        "output_tokens": 544
+      },
+      "has_subagents": true,
+      "reported_cost": {
+        "usd": 0.012979455000000004,
+        "source": "claude_result_ledger"
+      }
+    },
+    {
+      "status": "complete",
+      "input_tokens": 118432,
+      "cached_input_tokens": 118063,
+      "cache_creation_tokens": 365,
+      "cache_creation_1h_tokens": 365,
+      "output_tokens": 97,
+      "reasoning_tokens": 0,
+      "model_calls": 2,
+      "speed": "standard",
+      "models": [
+        "claude-haiku-5-5"
+      ],
+      "model_usage": [
+        {
+          "model": "claude-haiku-5-5",
+          "input_tokens": 118432,
+          "cached_input_tokens": 118063,
+          "cache_creation_tokens": 365,
+          "cache_creation_1h_tokens": 365,
+          "output_tokens": 97,
+          "calls": 2,
+          "reported_cost_usd": 0.00130253
+        }
+      ],
+      "reported_cost": {
+        "usd": 0.00130253,
+        "source": "claude_result_ledger"
+      }
+    },
+    {
+      "status": "partial",
+      "input_tokens": 59380,
+      "cached_input_tokens": 59322,
+      "cache_creation_tokens": 56,
+      "cache_creation_1h_tokens": 56,
+      "output_tokens": 82,
+      "reasoning_tokens": 0,
+      "model_calls": 2,
+      "speed": "standard",
+      "models": [
+        "claude-haiku-5-5"
+      ],
+      "model_usage": [
+        {
+          "model": "claude-haiku-5-5",
+          "input_tokens": 118981,
+          "cached_input_tokens": 118700,
+          "cache_creation_tokens": 277,
+          "cache_creation_1h_tokens": 277,
+          "output_tokens": 403,
+          "calls": 2,
+          "reported_cost_usd": 0.0014443
+        }
+      ],
+      "other_usage": {
+        "input_tokens": 59601,
+        "output_tokens": 321
+      },
+      "reported_cost": {
+        "usd": 0.0014443,
+        "source": "claude_result_ledger"
+      }
+    }
+  ],
+  "failed": [
+    {
+      "status": "partial",
+      "input_tokens": 0,
+      "cached_input_tokens": 0,
+      "cache_creation_tokens": 0,
+      "cache_creation_1h_tokens": 0,
+      "output_tokens": 0,
+      "reasoning_tokens": 0,
+      "model_calls": 0,
+      "speed": "standard",
+      "model_usage": [
+        {
+          "model": "claude-haiku-5-5",
+          "input_tokens": 1174,
+          "cached_input_tokens": 0,
+          "cache_creation_tokens": 0,
+          "cache_creation_1h_tokens": 0,
+          "output_tokens": 14,
+          "reported_cost_usd": 0.0001244
+        }
+      ],
+      "other_usage": {
+        "input_tokens": 1174,
+        "output_tokens": 14
+      },
+      "reported_cost": {
+        "usd": 0.0001244,
+        "source": "claude_result_ledger"
+      }
+    }
+  ]
+}

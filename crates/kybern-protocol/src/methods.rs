@@ -3036,22 +3036,136 @@ pub enum UsageGroup {
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct UsageSummaryParams {
+    /// The first moment counted; every recorded turn without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
     pub group_by: UsageGroup,
 }
+
+/// Tokens in T3 Code's convention: `input` includes `cache_read` and `cache_write`, `output` includes
+/// `reasoning`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct UsageTokens {
+    pub input: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub output: u64,
+    /// The part of `output` spent reasoning; absent when no counted turn reported it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<u64>,
+}
+
+/// US dollars at API list prices: what the turns would cost pay-as-you-go, never a subscription bill. The
+/// estimate is `model_priced_usd + provider_reported_usd`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct UsageCost {
+    /// Tokens priced at the model's list price from Kybern's price table (LiteLLM's).
+    pub model_priced_usd: f64,
+    /// The harness's own per-turn cost (OpenCode, Pi, Grok Build, ACP agents). Claude Code's own figure is not
+    /// used: Claude is priced from tokens.
+    pub provider_reported_usd: f64,
+    /// The agents whose own figures make up `provider_reported_usd`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reported_by: Vec<ProviderKind>,
+    /// Turns with no price: a model the table does not list (or an alias such as "opus") and no reported cost.
+    /// Their tokens count; no dollars are added for them, never $0.
+    pub unpriced_turns: u64,
+    /// What cache reads saved against the same tokens at the full input price; absent when no priced turn
+    /// read the cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_savings_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct UsageFigures {
+    /// Turns recorded, failed ones included.
+    pub turns: u64,
+    /// Turns whose counts are incomplete: failed and interrupted turns, and turns recorded before per-turn
+    /// token records. They are in every total.
+    pub partial_turns: u64,
+    pub tokens: UsageTokens,
+    pub cost: UsageCost,
+}
+
+/// A thread's usage together with its subagents', each counted once.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct UsageWithSubagents {
+    /// Subagent threads with a turn in the period (at least 1 when a turn started subagents).
+    pub subagents: u64,
+    pub figures: UsageFigures,
+}
+
+/// One group of a usage summary.
+///
+/// Turn counts depend on the grouping. Agent and day rows split the turns: their counts add up to the total. A
+/// model row counts every turn that ran the model, so a turn that ran two models (a main agent and its subagent,
+/// say) counts once in each model's row and the model rows' turns can add up to more than the total; their tokens
+/// and dollars still add up. A thread row counts the thread's own turns; a subagent thread's turns are only in
+/// its parent's `with_subagents`, never in a row of their own.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct UsageRow {
+    /// The agent kind, the model id as the harness reported it, a `YYYY-MM-DD` UTC day or a thread id.
     pub key: String,
+    /// Turns in this group; see the type's notes on how each grouping counts them.
     pub turns: u64,
+    /// The counts in the legacy shape older clients read: input without cache reads and writes.
     pub usage: Usage,
+    /// The estimate in USD (`figures.cost`'s two parts together).
     pub cost_usd: f64,
+    /// The figures in T3 Code's convention, priced. A thread row's are the thread alone, without its
+    /// subagents. Absent from older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub figures: Option<UsageFigures>,
+    /// Thread rows: the thread's title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Model and thread rows: the agent that ran the turns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<ProviderKind>,
+    /// Thread rows with subagents: the thread and its subagents together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with_subagents: Option<UsageWithSubagents>,
 }
+
+/// One UTC day of the activity chart.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct UsageDay {
+    /// `YYYY-MM-DD`, UTC.
+    pub day: String,
+    /// Input (cache included) and output tokens that day.
+    pub tokens: u64,
+}
+
+/// One agent's usage over the period, whatever the grouping.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct UsageAgent {
+    pub provider: ProviderKind,
+    pub figures: UsageFigures,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct UsageSummaryResult {
     pub rows: Vec<UsageRow>,
+    /// Every turn in the period, subagents included, each counted once.
     pub total: UsageRow,
+    /// Processed tokens per UTC day; days without turns are left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub days: Vec<UsageDay>,
+    /// The day of the period's first turn, `YYYY-MM-DD` UTC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_day: Option<String>,
+    /// Every agent with a turn in the period.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<UsageAgent>,
+    /// Recorded turns this daemon couldn't read (from a newer Kybern on another machine, say), left out of every
+    /// figure: when it is above 0 the totals may be low.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub unreadable_turns: u64,
+}
+
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 method!(UsageSummary, "usage.summary", Some(Scope::OrchestrationRead), UsageSummaryParams, UsageSummaryResult);
 

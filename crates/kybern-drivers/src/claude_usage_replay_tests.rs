@@ -292,3 +292,23 @@ async fn synthetic_messages_never_move_the_context_meter() {
     assert_eq!(usage.models, ["claude-haiku-5-5".to_string()]);
     session.child.kill().await;
 }
+
+/// The records these replays produce, as `claude-usage-records.json` keeps them for the daemon's price check
+/// (`usage_summary` tests price them and compare with Claude Code's own cost). Regenerate it with
+/// `KYBERN_UPDATE_USAGE_RECORDS=1 cargo test -p kybern-drivers claude_usage_replay`.
+#[tokio::test]
+async fn the_records_file_matches_the_replays() {
+    let mut records = serde_json::Map::new();
+    for (name, frames, resumed) in
+        [("fresh", FRESH, false), ("resumed", RESUMED, true), ("subagent", SUBAGENT, false), ("failed", FAILED, false)]
+    {
+        let turns: Vec<TurnUsage> = turns_of(&replay(frames, resumed, |_| {}).await).into_iter().map(|(usage, _)| usage).collect();
+        records.insert(name.into(), serde_json::to_value(turns).unwrap());
+    }
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/claude-usage-records.json");
+    let text = serde_json::to_string_pretty(&Value::Object(records)).unwrap() + "\n";
+    if std::env::var_os("KYBERN_UPDATE_USAGE_RECORDS").is_some() {
+        std::fs::write(path, &text).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(path).unwrap_or_default(), text, "run with KYBERN_UPDATE_USAGE_RECORDS=1 to update");
+}
