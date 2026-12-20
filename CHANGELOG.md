@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.32.0
+
+<!-- kybern-release-title: Usage and cost you can trust -->
+<!-- kybern-release-summary: Kybern now counts tokens the way each agent does, prices them at public API rates, and says so when it can't. The context meter shows where compaction kicks in, and image reads say so. -->
+
+- **Accurate token counts.** Input now includes cached tokens for every agent, the same way Claude Code, Codex, OpenCode, Cursor, Pi, Antigravity and Grok count them. Subagents and compaction count once, and a turn that fails keeps what it used.
+- **No more inflated Claude cost.** After a resumed session, Claude's cost could include all of that session's earlier spend again, which made the Usage page show several times the real figure. Your past Claude turns are re-priced from their tokens.
+- **Cost as an API estimate.** The Usage page prices each turn at public API rates (the LiteLLM price list), and uses the cost an agent reports itself when it has one. A turn Kybern can't price says "Not priced" instead of $0. Cost no longer appears under each turn on mobile.
+- **A clearer Usage page.** See processed tokens, how much was cached and what the cache saved, a breakdown by agent, model, day or thread (with each thread's subagents), and real All time history. Set a plan price per agent to see what your subscriptions are worth.
+- **A better context meter.** It marks where automatic compaction starts, shows "—" right after a compaction instead of an old number, and resets after /clear.
+- **Image reads say so.** When Claude or Codex opens an image, the row reads "Read image" instead of "Read a file" or "Used a tool".
+
 ## 0.31.3
 
 <!-- kybern-release-title: Agents ask for MCP keys in a private card -->
