@@ -171,15 +171,66 @@ fn main_model(row: &TurnUsageRow) -> String {
     row.model.clone().or_else(|| models.first().cloned()).unwrap_or_else(|| "(default)".into())
 }
 
+/// The prefix of the model ids older Cursor rows recorded: base64url JSON of the SDK's model selection.
+const CURSOR_MODEL: &str = "cursor-model:";
+
+/// A recorded model id as it is shown and priced: an older Cursor row's `cursor-model:<base64url JSON>` is its
+/// selection's `id` (`claude-opus-5-5`, `grok-4.7`), with `fast` when its params chose the fast mode. An id that
+/// doesn't decode stays as recorded, and is never priced (`undecoded`).
+fn model_id(raw: &str) -> ModelId {
+    let Some(encoded) = raw.strip_prefix(CURSOR_MODEL) else {
+        return ModelId { name: raw.to_string(), fast: false, undecoded: false };
+    };
+    decode_cursor_model(encoded).unwrap_or_else(|| ModelId { name: raw.to_string(), fast: false, undecoded: true })
+}
+
+struct ModelId {
+    name: String,
+    fast: bool,
+    undecoded: bool,
+}
+
+fn decode_cursor_model(encoded: &str) -> Option<ModelId> {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
+    let bare = encoded.trim().trim_end_matches('=');
+    let bytes = URL_SAFE_NO_PAD.decode(bare).or_else(|_| STANDARD_NO_PAD.decode(bare)).ok()?;
+    let selection: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let name = selection.get("id")?.as_str()?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let on = |value: &serde_json::Value| value.as_bool().unwrap_or_else(|| value.as_str() == Some("true"));
+    let fast = selection.get("params").and_then(serde_json::Value::as_array).is_some_and(|params| {
+        params.iter().any(|param| param.get("id").and_then(serde_json::Value::as_str) == Some("fast") && param.get("value").is_some_and(on))
+    });
+    Some(ModelId { name: name.to_string(), fast, undecoded: false })
+}
+
 /// Tokens and request count of one slice before it is priced.
 struct Counts {
     model: String,
     tokens: Tokens,
     calls: u64,
+    /// The model was chosen in its fast mode (a Cursor selection): priced at the fast rate where the table has one.
+    fast: bool,
+    /// An older Cursor id that didn't decode: kept as its name, never priced.
+    undecoded: bool,
+}
+
+impl Counts {
+    fn new(raw_model: &str, tokens: Tokens, calls: u64) -> Self {
+        let id = model_id(raw_model);
+        Counts { model: id.name, tokens, calls, fast: id.fast, undecoded: id.undecoded }
+    }
 }
 
 fn price(table: &RateTable, counts: &Counts, speed: Speed) -> (Cost, Option<f64>) {
+    if counts.undecoded {
+        return (Cost::Unpriced, None);
+    }
     let calls = u32::try_from(counts.calls).unwrap_or(u32::MAX);
+    let speed = if counts.fast { Speed::Fast } else { speed };
     let estimate = table.estimate(&PriceUsage::new(&counts.model, counts.tokens).speed(speed).model_calls(calls));
     let savings = (estimate.source != PriceSource::Unpriced && counts.tokens.cached_input > 0).then_some(estimate.cache_savings_usd);
     match estimate.cost_usd {
@@ -257,9 +308,9 @@ fn ledger_counts(part: &ModelTokenUsage, single: bool, row: &TurnUsageRow) -> Co
         .cache_creation_1h_tokens
         .or(if single { usage.cache_creation_1h_tokens } else { None })
         .unwrap_or_else(|| assumed_one_hour(row, part.cache_creation_tokens));
-    Counts {
-        model: part.model.clone(),
-        tokens: Tokens {
+    Counts::new(
+        &part.model,
+        Tokens {
             input: part.input_tokens,
             cached_input: part.cached_input_tokens,
             cache_creation: part.cache_creation_tokens,
@@ -267,15 +318,15 @@ fn ledger_counts(part: &ModelTokenUsage, single: bool, row: &TurnUsageRow) -> Co
             output: part.output_tokens,
             reasoning: 0,
         },
-        calls: part.calls.or(if single { usage.model_calls } else { None }).unwrap_or(1),
-    }
+        part.calls.or(if single { usage.model_calls } else { None }).unwrap_or(1),
+    )
 }
 
 fn main_counts(row: &TurnUsageRow) -> Counts {
     let usage = &row.turn_usage;
-    Counts {
-        model: main_model(row),
-        tokens: Tokens {
+    Counts::new(
+        &main_model(row),
+        Tokens {
             input: usage.input_tokens.unwrap_or(0),
             cached_input: usage.cached_input_tokens.unwrap_or(0),
             cache_creation: usage.cache_creation_tokens.unwrap_or(0),
@@ -285,8 +336,8 @@ fn main_counts(row: &TurnUsageRow) -> Counts {
             output: usage.output_tokens.unwrap_or(0),
             reasoning: usage.reasoning_tokens.unwrap_or(0),
         },
-        calls: usage.model_calls.unwrap_or(1),
-    }
+        usage.model_calls.unwrap_or(1),
+    )
 }
 
 /// Prices one row: the whole turn by model, the thread's own share, and the rest.
@@ -381,6 +432,8 @@ fn slice_counts(slice: &Slice) -> Counts {
             reasoning: 0,
         },
         calls: 1,
+        fast: false,
+        undecoded: false,
     }
 }
 
@@ -388,9 +441,10 @@ fn slice_counts(slice: &Slice) -> Counts {
 pub fn unlisted_models(table: &RateTable, rows: &[TurnUsageRow]) -> Vec<String> {
     let mut models = BTreeSet::new();
     for row in rows {
-        for model in row.turn_usage.model_usage.iter().map(|part| part.model.clone()).chain([main_model(row)]) {
-            if table.is_unlisted(&model) {
-                models.insert(model);
+        for raw in row.turn_usage.model_usage.iter().map(|part| part.model.clone()).chain([main_model(row)]) {
+            let id = model_id(&raw);
+            if !id.undecoded && table.is_unlisted(&id.name) {
+                models.insert(id.name);
             }
         }
     }

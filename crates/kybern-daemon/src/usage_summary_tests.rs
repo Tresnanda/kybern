@@ -251,3 +251,41 @@ async fn model_rows_count_a_turn_per_model_and_subagent_threads_have_no_row() {
     assert_eq!(by_thread.rows.iter().map(|row| row.key.clone()).collect::<Vec<_>>(), [parent.to_string()]);
     assert_eq!(by_thread.rows[0].with_subagents.as_ref().map(|all| all.subagents), Some(1));
 }
+
+/// Older Cursor rows recorded the SDK's selection as `cursor-model:<base64url JSON>`: they are shown and priced as
+/// the selection's `id` (padding or not), at the fast rate when its params chose fast; an id that doesn't decode
+/// keeps its name and stays unpriced.
+#[tokio::test]
+async fn old_cursor_model_ids_are_decoded_shown_and_priced() {
+    use base64::Engine as _;
+    let table = shipped_table().await;
+    let encode = |selection: serde_json::Value, pad: bool| {
+        let bytes = serde_json::to_vec(&selection).unwrap();
+        let engine = if pad { base64::engine::general_purpose::URL_SAFE } else { base64::engine::general_purpose::URL_SAFE_NO_PAD };
+        format!("cursor-model:{}", engine.encode(bytes))
+    };
+    let fast = encode(
+        serde_json::json!({"id": "claude-opus-5-5", "params": [{"id": "context", "value": "200k"}, {"id": "fast", "value": "true"}]}),
+        true,
+    );
+    let standard = encode(serde_json::json!({"id": "claude-opus-5-5", "params": [{"id": "fast", "value": "false"}]}), false);
+    let broken = "cursor-model:not*base64";
+    let counted = || TurnUsage::counted(TurnUsageStatus::Complete, 40_000, Some(30_000), None, 800, None);
+    let tokens = Tokens { input: 40_000, cached_input: 30_000, cache_creation: 0, cache_creation_1h: 0, output: 800, reasoning: 0 };
+    let list = |speed: Speed| table.estimate(&PriceUsage::new("claude-opus-5-5", tokens).speed(speed)).cost_usd.unwrap();
+    let thread = Uuid::now_v7();
+    let rows = [
+        row(thread, ProviderKind::Cursor, &fast, counted(), "2026-12-19"),
+        row(thread, ProviderKind::Cursor, &standard, counted(), "2026-12-19"),
+        row(thread, ProviderKind::Cursor, broken, counted(), "2026-12-19"),
+    ];
+    let by_model = summarize(&table, &rows, &[], UsageGroup::Model);
+    let keys: Vec<&str> = by_model.rows.iter().map(|row| row.key.as_str()).collect();
+    assert_eq!(keys, ["claude-opus-5-5", broken]);
+    let opus = by_model.rows[0].figures.as_ref().unwrap();
+    assert_eq!((opus.turns, opus.cost.unpriced_turns), (2, 0));
+    assert!((usd(opus) - (list(Speed::Fast) + list(Speed::Standard))).abs() < 1e-9, "one fast turn, one standard");
+    let undecoded = by_model.rows[1].figures.as_ref().unwrap();
+    assert_eq!((undecoded.cost.unpriced_turns, usd(undecoded)), (1, 0.0));
+    assert!(unlisted_models(&table, &rows).is_empty(), "an undecoded id never forces a refresh of the table");
+}
