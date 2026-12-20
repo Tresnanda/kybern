@@ -228,8 +228,9 @@ export function ThreadDetails({ thread, rename = false }: { thread: Thread; rena
   );
 }
 
-function contextPercent(context: { used_tokens: number; window_tokens: number } | null | undefined) {
-  if (!context || context.window_tokens <= 0) return null;
+/** Unknown (null) right after a compaction, until the next turn measures the context again. */
+function contextPercent(context: { used_tokens: number; window_tokens: number; unknown?: boolean } | null | undefined) {
+  if (!context || context.window_tokens <= 0 || context.unknown) return null;
   return Math.round(Math.min(1, context.used_tokens / context.window_tokens) * 100);
 }
 

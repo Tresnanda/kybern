@@ -79,8 +79,10 @@ export function ComposerControls({
   const defaultModel = (provider?.models ?? []).find((m) => m.is_default);
   const modelLabel = selectedModel?.display_name || model || defaultModel?.display_name || "Agent default";
   const context = usage?.context;
+  // Right after a compaction the size is unknown until the next turn: an empty ring, never the old size.
+  const compacted = !!context?.unknown;
   const fraction =
-    context && context.window_tokens > 0
+    context && context.window_tokens > 0 && !compacted
       ? Math.max(0, Math.min(1, context.used_tokens / context.window_tokens))
       : 0;
   const effortLabel = effort
@@ -141,9 +143,11 @@ export function ComposerControls({
       {thread && (
         <Tap
           label={
-            context
-              ? `Context usage: ${Math.round(fraction * 100)} percent`
-              : "Context usage unavailable"
+            compacted
+              ? "Context usage unknown until the next turn"
+              : context
+                ? `Context usage: ${Math.round(fraction * 100)} percent`
+                : "Context usage unavailable"
           }
           disabled={disabled}
           onPress={() => openOptions("usage")}
@@ -422,8 +426,9 @@ export function ComposerUsage({ thread }: { thread: Thread }) {
   const t = useComposerTarget(thread);
   const usage = useThreadValue(thread.id, selectUsage);
   const context = usage?.context;
+  const compacted = !!context?.unknown;
   const fraction =
-    context && context.window_tokens > 0
+    context && context.window_tokens > 0 && !compacted
       ? Math.min(1, context.used_tokens / context.window_tokens)
       : 0;
   return (
@@ -431,14 +436,16 @@ export function ComposerUsage({ thread }: { thread: Thread }) {
       <ErrorBanner error={t.error} />
       <Meter
         title="Context"
-        value={context ? `${Math.round(fraction * 100)}% used` : "Not reported"}
+        value={compacted ? "—" : context ? `${Math.round(fraction * 100)}% used` : "Not reported"}
         fraction={fraction}
         warn={fraction >= 0.85}
         selectable
         detail={
-          context
-            ? `${context.used_tokens.toLocaleString()} / ${context.window_tokens.toLocaleString()} tokens`
-            : "The agent has not reported its context window yet."
+          compacted
+            ? "Compacted. The new size shows after the next turn."
+            : context
+              ? `${context.used_tokens.toLocaleString()} / ${context.window_tokens.toLocaleString()} tokens`
+              : "The agent has not reported its context window yet."
         }
       />
       {usage?.limits?.map((l) => {

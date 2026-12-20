@@ -24,7 +24,7 @@ export function count(n: number, singular: string, pluralForm = `${singular}s`) 
   return plural(n, { one: `{n} ${singular}`, other: `{n} ${pluralForm}` });
 }
 
-/** A turn's reported cost: "$70.08", "<$0.01"; nothing for a missing, zero or nonsensical value. */
+/** A dollar amount: "$70.08", "<$0.01"; nothing for a missing, zero or nonsensical value. */
 export function formatUsd(value: number | null | undefined): string | null {
   if (value == null || !Number.isFinite(value) || value <= 0) return null;
   if (value < 0.005) return "<$0.01";
@@ -33,12 +33,13 @@ export function formatUsd(value: number | null | undefined): string | null {
 }
 
 /**
- * The line under a finished turn: "12:51 · 3m 43s · $3.52". A turn that did not
+ * The line under a finished turn: "12:51 · 3m 43s". A turn that did not
  * complete says how it ended first. `clock` formats the time of day (the
- * device's convention); `duration` the time worked.
+ * device's convention); `duration` the time worked. Cost shows only on the
+ * Usage screen, as an estimate.
  */
 export function turnFooterText(
-  turn: { at: string; stopReason: string; durationMs: number | null | undefined; costUsd: number | null | undefined },
+  turn: { at: string; stopReason: string; durationMs: number | null | undefined },
   clock: (date: Date) => string,
   duration: (ms: number) => string,
 ): string {
@@ -52,7 +53,28 @@ export function turnFooterText(
           ? "Failed"
           : "Turn limit reached";
   const worked = turn.durationMs != null && Number.isFinite(turn.durationMs) && turn.durationMs > 0 ? duration(turn.durationMs) : null;
-  return [ending, Number.isNaN(at.getTime()) ? null : clock(at), worked, formatUsd(turn.costUsd)].filter(Boolean).join(" · ");
+  return [ending, Number.isNaN(at.getTime()) ? null : clock(at), worked].filter(Boolean).join(" · ");
+}
+
+/** Usage figures as `usage.summary` sends them (input includes the cache). */
+type Figures = { turns: number; tokens: { input: number; output: number }; cost: { model_priced_usd: number; provider_reported_usd: number; unpriced_turns: number } };
+type SummaryRow = { turns: number; usage: { input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number }; cost_usd: number; figures?: Figures | null };
+
+/** Tokens the agents processed for a summary row: input with cache reads and writes, plus output. */
+export function processedTokens(row: SummaryRow): number {
+  if (row.figures) return row.figures.tokens.input + row.figures.tokens.output;
+  return row.usage.input_tokens + row.usage.cache_read_tokens + row.usage.cache_write_tokens + row.usage.output_tokens;
+}
+
+/**
+ * A row's estimate at API prices: "$2.18", or "Not priced" when none of its
+ * turns has a price (never "$0.00"). `unpriced` counts its turns without one.
+ */
+export function estimateText(row: SummaryRow): { text: string; missing: boolean; unpriced: number } {
+  if (!row.figures) return { text: formatUsd(row.cost_usd) ?? "$0.00", missing: false, unpriced: 0 };
+  const { cost, turns } = row.figures;
+  if (turns > 0 && cost.unpriced_turns >= turns) return { text: "Not priced", missing: true, unpriced: cost.unpriced_turns };
+  return { text: formatUsd(cost.model_priced_usd + cost.provider_reported_usd) ?? "$0.00", missing: false, unpriced: cost.unpriced_turns };
 }
 
 /** "Ann", "Ann and Bo", "Ann, Bo and Cy", "Ann, Bo and 2 others": distinct names, in order. */
