@@ -478,7 +478,9 @@ pub fn summarize(table: &RateTable, rows: &[TurnUsageRow], threads: &[UsageThrea
     let mut agents: BTreeMap<ProviderKind, Acc> = BTreeMap::new();
     let mut days: BTreeMap<String, u64> = BTreeMap::new();
     let mut groups: BTreeMap<String, Acc> = BTreeMap::new();
-    let mut providers: BTreeMap<String, ProviderKind> = BTreeMap::new();
+    // Model grouping: the tokens each agent ran on each model, so a model two agents ran is shown with the one that
+    // ran most of it (rows arrive in no particular order).
+    let mut providers: BTreeMap<String, BTreeMap<ProviderKind, u64>> = BTreeMap::new();
     // Thread grouping: the subagent threads seen under each thread, and its total with them.
     let mut with: BTreeMap<String, Acc> = BTreeMap::new();
     let mut children: BTreeMap<String, BTreeSet<ThreadId>> = BTreeMap::new();
@@ -508,7 +510,8 @@ pub fn summarize(table: &RateTable, rows: &[TurnUsageRow], threads: &[UsageThrea
                 }
                 for (model, slices) in by_model {
                     groups.entry(model.to_string()).or_default().add_turn(row.provider, turn.partial, &slices);
-                    providers.entry(model.to_string()).or_insert(row.provider);
+                    let tokens: u64 = slices.iter().map(|slice| slice.input + slice.output).sum();
+                    *providers.entry(model.to_string()).or_default().entry(row.provider).or_default() += tokens;
                 }
             }
             UsageGroup::Thread => match root {
@@ -535,7 +538,11 @@ pub fn summarize(table: &RateTable, rows: &[TurnUsageRow], threads: &[UsageThrea
         .map(|(key, acc)| {
             let mut out = acc.row(key.clone());
             match group {
-                UsageGroup::Model => out.provider = providers.get(&key).copied(),
+                UsageGroup::Model => {
+                    // Most tokens wins; a tie goes to the first agent in `ProviderKind` order.
+                    let by_agent = providers.get(&key).into_iter().flatten();
+                    out.provider = by_agent.max_by_key(|(kind, tokens)| (**tokens, std::cmp::Reverse(**kind))).map(|(kind, _)| *kind);
+                }
                 UsageGroup::Thread => {
                     let thread = key.parse().ok().and_then(|id: ThreadId| threads.get(&id));
                     out.label = thread.map(|thread| thread.title.clone());

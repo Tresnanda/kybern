@@ -289,3 +289,20 @@ async fn old_cursor_model_ids_are_decoded_shown_and_priced() {
     assert_eq!((undecoded.cost.unpriced_turns, usd(undecoded)), (1, 0.0));
     assert!(unlisted_models(&table, &rows).is_empty(), "an undecoded id never forces a refresh of the table");
 }
+
+/// Rows arrive in no particular order: a model two agents ran is shown with the agent that ran most of its tokens,
+/// whatever the order.
+#[tokio::test]
+async fn a_model_row_takes_the_agent_that_ran_most_of_it() {
+    let table = shipped_table().await;
+    let counted = |input: u64| TurnUsage::counted(TurnUsageStatus::Complete, input, Some(0), None, 10, None);
+    let mut rows = vec![
+        row(Uuid::now_v7(), ProviderKind::Codex, "gpt-5.5", counted(1_000), "2026-12-19"),
+        row(Uuid::now_v7(), ProviderKind::Cursor, "gpt-5.5", counted(9_000), "2026-12-19"),
+    ];
+    for _ in 0..2 {
+        let by_model = summarize(&table, &rows, &[], UsageGroup::Model);
+        assert_eq!(by_model.rows[0].provider, Some(ProviderKind::Cursor));
+        rows.reverse();
+    }
+}
