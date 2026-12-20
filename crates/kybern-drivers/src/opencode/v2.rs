@@ -574,6 +574,7 @@ fn subagent_task(call_id: &str, input: &Value, child_id: &str, parent_id: Option
         usage: None,
         stats: RuntimeTaskStats::default(),
         capabilities: RuntimeTaskCapabilities { stop: true, background: false },
+        turn_usage: None,
     }
 }
 
@@ -957,7 +958,8 @@ impl OpencodeSession {
             (std::mem::take(&mut state.turn_usage), state.turn_cost, duration, active, anchors)
         };
         if active {
-            self.emit(DriverEvent::TurnCompleted { stop_reason, usage, cost_usd: Some(cost), duration_ms, anchors }).await;
+            self.emit(DriverEvent::TurnCompleted { stop_reason, usage, cost_usd: Some(cost), duration_ms, anchors, turn_usage: None })
+                .await;
         }
     }
 
@@ -1130,7 +1132,7 @@ impl OpencodeSession {
                 if let Some(window_tokens) = window {
                     let used_tokens = ["/input", "/output", "/reasoning", "/cache/read", "/cache/write"].iter().map(|p| count(p)).sum();
                     self.emit(DriverEvent::UsageUpdated(ProviderUsage {
-                        context: Some(ContextUsage { used_tokens, window_tokens }),
+                        context: Some(ContextUsage { used_tokens, window_tokens, unknown: false, auto_compact_tokens: None }),
                         limits: None,
                         prompt_cache: None,
                     }))
@@ -1397,6 +1399,7 @@ impl OpencodeSession {
             usage: None,
             stats,
             capabilities: terminal.then(RuntimeTaskCapabilities::default),
+            turn_usage: None,
         };
         self.emit(if terminal { DriverEvent::RuntimeTaskCompleted(update) } else { DriverEvent::RuntimeTaskUpdated(update) }).await;
     }

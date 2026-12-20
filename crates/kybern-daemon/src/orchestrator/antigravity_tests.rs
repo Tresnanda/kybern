@@ -373,7 +373,7 @@ impl kybern_drivers::AgentSession for ScriptedAgySession {
                             DriverEvent::SessionBound { session_id, .. } => {
                                 *conversation.lock().unwrap() = Some(session_id.clone());
                             }
-                            DriverEvent::TurnFailed { error, problem } if kind == ProviderKind::Antigravity => {
+                            DriverEvent::TurnFailed { error, problem, turn_usage: _ } if kind == ProviderKind::Antigravity => {
                                 let poisoned = problem
                                     .as_ref()
                                     .and_then(|p| p.detail.as_deref())
@@ -568,7 +568,7 @@ async fn antigravity_thinking_signature_failure_retries_once_on_a_fresh_conversa
         vec![DriverEvent::TurnFailed {
             error: "Antigravity's saved conversation can no longer be sent to the model.".into(),
             problem: Some(sig_problem.clone()),
-        }],
+         turn_usage: None }],
         // Automatic retry on a fresh conversation succeeds.
         vec![
             DriverEvent::SessionBound { session_id: "conv-fresh".into(), model: None },
@@ -581,10 +581,10 @@ async fn antigravity_thinking_signature_failure_retries_once_on_a_fresh_conversa
             completed_response(StopReason::Completed),
         ],
         // Turn 3 fails twice in a row: must stop after one retry instead of looping.
-        vec![DriverEvent::TurnFailed { error: raw_sig_err.into(), problem: Some(sig_problem.clone()) }],
+        vec![DriverEvent::TurnFailed { error: raw_sig_err.into(), problem: Some(sig_problem.clone()), turn_usage: None }],
         vec![
             DriverEvent::SessionBound { session_id: "conv-also-bad".into(), model: None },
-            DriverEvent::TurnFailed { error: raw_sig_err.into(), problem: Some(sig_problem) },
+            DriverEvent::TurnFailed { error: raw_sig_err.into(), problem: Some(sig_problem), turn_usage: None },
         ],
         // Turn 4 (after daemon declined a second automatic retry): the driver dropped its
         // conversation id, and the daemon preserved a portable handoff so Turn 4 keeps context.
@@ -722,7 +722,7 @@ async fn antigravity_declined_recovery_when_session_is_released_preserves_handof
         .process_driver_event(
             thread.id,
             &live,
-            DriverEvent::TurnFailed { error: raw_sig_err.into(), problem: Some(sig_problem) },
+            DriverEvent::TurnFailed { error: raw_sig_err.into(), problem: Some(sig_problem), turn_usage: None },
             false,
         )
         .await
@@ -768,7 +768,7 @@ async fn stop_during_antigravity_thinking_signature_retry_cancels_resend() {
                 },
                 completed_response(StopReason::Completed),
             ],
-            vec![DriverEvent::TurnFailed { error: raw_sig_err.into(), problem: Some(sig_problem.clone()) }],
+            vec![DriverEvent::TurnFailed { error: raw_sig_err.into(), problem: Some(sig_problem.clone()), turn_usage: None }],
         ]));
         let close_barrier = driver.pause_close(0);
 
@@ -824,7 +824,7 @@ async fn stop_during_antigravity_thinking_signature_retry_cancels_resend() {
                 },
                 completed_response(StopReason::Completed),
             ],
-            vec![DriverEvent::TurnFailed { error: raw_sig_err.into(), problem: Some(sig_problem) }],
+            vec![DriverEvent::TurnFailed { error: raw_sig_err.into(), problem: Some(sig_problem), turn_usage: None }],
         ]));
         let spawn_barrier = driver.pause_spawn(1);
 
@@ -1192,7 +1192,7 @@ async fn edit_from_here_at_first_checkpoint_preserves_imported_history() {
                 cost_usd: None,
                 duration_ms: 0,
                 terminal_message_id: None,
-            },
+             turn_usage: None },
         )
         .unwrap();
 

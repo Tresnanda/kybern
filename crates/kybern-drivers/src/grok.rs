@@ -575,7 +575,7 @@ fn completion_event(complete: &PromptComplete, duration_ms: u64) -> DriverEvent 
         Some("rate_limit") => {
             let error = words.unwrap_or_else(|| "Grok Build reached its usage limit.".into());
             let problem = crate::failure::rate_limited_problem(ProviderKind::GrokBuild, detail.as_deref().unwrap_or(&error));
-            return DriverEvent::TurnFailed { error, problem: Some(problem) };
+            return DriverEvent::TurnFailed { error, problem: Some(problem), turn_usage: None };
         }
         Some("error") => {
             let error = words.unwrap_or_else(|| "Grok Build ended the turn with an error.".into());
@@ -589,18 +589,25 @@ fn completion_event(complete: &PromptComplete, duration_ms: u64) -> DriverEvent 
                     )
                     .with_action(ProblemAction::retry("Try again"))
             });
-            return DriverEvent::TurnFailed { error, problem: Some(problem) };
+            return DriverEvent::TurnFailed { error, problem: Some(problem), turn_usage: None };
         }
         Some("cancelled") => StopReason::Interrupted,
         Some("max_tokens" | "max_turn_requests") => StopReason::MaxTurns,
         _ => StopReason::Completed,
     };
-    DriverEvent::TurnCompleted { stop_reason: stop, usage: Usage::default(), cost_usd: None, duration_ms, anchors: Default::default() }
+    DriverEvent::TurnCompleted {
+        stop_reason: stop,
+        usage: Usage::default(),
+        cost_usd: None,
+        duration_ms,
+        anchors: Default::default(),
+        turn_usage: None,
+    }
 }
 
 fn usage_limit_failure(error: String) -> DriverEvent {
     let problem = Some(crate::failure::rate_limited_problem(ProviderKind::GrokBuild, &error));
-    DriverEvent::TurnFailed { error, problem }
+    DriverEvent::TurnFailed { error, problem, turn_usage: None }
 }
 
 /// A failed `session/prompt`: `-32003` is a usage limit whatever its text says.

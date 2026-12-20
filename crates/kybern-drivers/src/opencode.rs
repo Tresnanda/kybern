@@ -1174,6 +1174,7 @@ fn opencode_child_task(part: &Value, parent_id: Option<String>) -> Option<(Strin
         usage: None,
         stats: RuntimeTaskStats::default(),
         capabilities: RuntimeTaskCapabilities { stop: status.is_active(), background: false },
+        turn_usage: None,
     };
     Some((child_id, task))
 }
@@ -1206,6 +1207,7 @@ fn opencode_child_session(info: &Value, parent_id: Option<String>) -> Option<(St
             usage: None,
             stats: RuntimeTaskStats::default(),
             capabilities: RuntimeTaskCapabilities { stop: true, background: false },
+            turn_usage: None,
         },
     ))
 }
@@ -1492,6 +1494,7 @@ impl OpencodeSession {
             usage: None,
             stats,
             capabilities: terminal.then(RuntimeTaskCapabilities::default),
+            turn_usage: None,
         };
         self.emit(if terminal { DriverEvent::RuntimeTaskCompleted(update) } else { DriverEvent::RuntimeTaskUpdated(update) }).await;
     }
@@ -1723,6 +1726,7 @@ impl OpencodeSession {
                     cost_usd: Some(cost),
                     duration_ms,
                     anchors,
+                    turn_usage: None,
                 })
                 .await
             }
@@ -1767,6 +1771,7 @@ impl OpencodeSession {
                     cost_usd: None,
                     duration_ms: 0,
                     anchors: crate::TurnAnchors::default(),
+                    turn_usage: None,
                 })
                 .await;
             }
@@ -1851,7 +1856,12 @@ impl OpencodeSession {
                             .filter_map(|path| tokens.pointer(path).and_then(Value::as_u64))
                             .sum();
                         self.emit(DriverEvent::UsageUpdated(kybern_protocol::ProviderUsage {
-                            context: Some(kybern_protocol::ContextUsage { used_tokens, window_tokens }),
+                            context: Some(kybern_protocol::ContextUsage {
+                                used_tokens,
+                                window_tokens,
+                                unknown: false,
+                                auto_compact_tokens: None,
+                            }),
                             limits: None,
                             prompt_cache: None,
                         }))
@@ -2418,6 +2428,7 @@ impl AgentSession for Handle {
                     cost_usd: None,
                     duration_ms: 0,
                     anchors: crate::TurnAnchors::default(),
+                    turn_usage: None,
                 })
                 .await;
         }

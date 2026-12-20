@@ -1462,7 +1462,14 @@ mod tests {
     }
 
     fn turn_completed(stop_reason: StopReason) -> EventPayload {
-        EventPayload::TurnCompleted { stop_reason, usage: Usage::default(), cost_usd: None, duration_ms: 1, terminal_message_id: None }
+        EventPayload::TurnCompleted {
+            stop_reason,
+            usage: Usage::default(),
+            cost_usd: None,
+            duration_ms: 1,
+            terminal_message_id: None,
+            turn_usage: None,
+        }
     }
 
     fn tool(name: &str, input: serde_json::Value) -> EventPayload {
@@ -1657,7 +1664,7 @@ mod tests {
         assert_eq!((interrupted.status, interrupted.runs[0].state), (TaskStatus::NeedsReview, TaskRunState::Interrupted));
 
         fixture.emit(&thread, turn_started());
-        fixture.emit(&thread, EventPayload::TurnFailed { error: "boom".into(), problem: None });
+        fixture.emit(&thread, EventPayload::TurnFailed { error: "boom".into(), problem: None, turn_usage: None });
         let failed = fixture.current(&task);
         assert_eq!((failed.status, failed.runs[0].state), (TaskStatus::NeedsReview, TaskRunState::Failed));
 
@@ -2594,7 +2601,13 @@ mod tests {
         let settings = SettingsStore::load(&paths.settings).unwrap();
         let (events_tx, _) = crate::bounded_broadcast::channel(8, 1024 * 1024);
         let restarted = Orchestrator::new(fixture.store.clone(), DriverRegistry::default(), events_tx, paths, settings);
-        restarted.emit(thread.id, Some(Uuid::nil()), EventPayload::TurnFailed { error: "daemon restarted".into(), problem: None }).unwrap();
+        restarted
+            .emit(
+                thread.id,
+                Some(Uuid::nil()),
+                EventPayload::TurnFailed { error: "daemon restarted".into(), problem: None, turn_usage: None },
+            )
+            .unwrap();
         let settled = fixture.current(&task);
         assert_eq!((settled.status, settled.runs[0].state), (TaskStatus::NeedsReview, TaskRunState::Failed));
     }

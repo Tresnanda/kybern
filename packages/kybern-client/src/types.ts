@@ -746,11 +746,68 @@ export interface UserMessage {
   parts: ContentPart[];
 }
 
+/** A turn's tokens in the legacy shape: `input_tokens` excludes cache reads and writes for every harness. */
 export interface Usage {
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens: number;
   cache_write_tokens: number;
+}
+
+/** How completely the harness reported a turn's tokens. */
+export type TurnUsageStatus = "complete" | "partial" | "unavailable";
+
+/** Where a cost figure came from. */
+export type CostSource = "harness" | "claude_result_ledger" | "claude_total_cost";
+
+/** Ledger tokens beyond the main agent's own requests (subagents, compaction, side requests). Input includes cache. */
+export interface OtherTokenUsage {
+  input_tokens: number;
+  output_tokens: number;
+}
+
+/** One model's share of the whole turn, as the harness ledger split it. Input includes cache reads and writes. */
+export interface ModelTokenUsage {
+  /** The id exactly as the harness reported it (`[1m]` included). */
+  model: string;
+  input_tokens: number;
+  cached_input_tokens?: number;
+  cache_creation_tokens?: number;
+  /** The one-hour part of `cache_creation_tokens`, when known. */
+  cache_creation_1h_tokens?: number | null;
+  output_tokens: number;
+  /** Requests Kybern saw on this model (main agent and subagents; not the harness's side requests). */
+  calls?: number | null;
+  reported_cost_usd?: number | null;
+}
+
+/**
+ * A turn's tokens, counted the way T3 Code counts them. `input_tokens` includes `cached_input_tokens` and
+ * `cache_creation_tokens`; `output_tokens` includes `reasoning_tokens`. An absent count is unknown.
+ * Summing turns: add each turn's counts and `other_usage`, and skip turns with `counted_in_parent`
+ * (a subagent turn its parent's `other_usage` already holds).
+ */
+export interface TurnUsage {
+  status: TurnUsageStatus;
+  input_tokens?: number | null;
+  cached_input_tokens?: number | null;
+  cache_creation_tokens?: number | null;
+  /** The one-hour part of `cache_creation_tokens`, when known. */
+  cache_creation_1h_tokens?: number | null;
+  output_tokens?: number | null;
+  reasoning_tokens?: number | null;
+  /** How many model requests the main agent's counts sum. */
+  model_calls?: number | null;
+  /** The speed or service tier the harness named (Claude's `usage.speed`, Codex's `serviceTier`). */
+  speed?: string | null;
+  /** Native model ids the main agent ran, in first-use order. */
+  models?: string[];
+  model_usage?: ModelTokenUsage[];
+  other_usage?: OtherTokenUsage | null;
+  has_subagents?: boolean;
+  counted_in_parent?: boolean;
+  /** The harness's own cost, kept as a reference next to the cost Kybern shows. */
+  reported_cost?: { usd: number; source: CostSource } | null;
 }
 
 export type RuntimeTaskKind = "agent" | "process" | "monitor";
@@ -800,6 +857,8 @@ export interface RuntimeTask {
   backgrounded: boolean;
   last_tool_name?: string | null;
   usage?: Usage | null;
+  /** The task's tokens for its current unit of work (a subagent's latest turn). */
+  turn_usage?: TurnUsage | null;
   stats: RuntimeTaskStats;
   capabilities: RuntimeTaskCapabilities;
   started_at: DateTime;
@@ -1282,6 +1341,7 @@ export type TranscriptEntry =
       error?: string | null;
       /** What `error` means, when Kybern could tell. */
       problem?: Problem | null;
+      turn_usage?: TurnUsage | null;
     }
   | {
       role: "runtime_task";
@@ -1588,6 +1648,7 @@ export type EventPayload =
       cost_usd: number | null;
       duration_ms: number;
       terminal_message_id?: MessageId | null;
+      turn_usage?: TurnUsage | null;
     }
   | { kind: "session_imported"; provider: ProviderKind; session_id: string }
   | { kind: "provider_commands_updated"; commands: ProviderCommand[] }
@@ -1595,7 +1656,7 @@ export type EventPayload =
   /** Kybern started this turn's compaction because the thread sat idle above 200K tokens and its cache was about to expire. */
   | { kind: "idle_compaction_started"; context_tokens: number; cache_expires_at: DateTime; cache_ttl_seconds?: number | null }
   /** `problem` says what the failure means (signed out, rate limited, offline, ...) when Kybern could tell; events from before it existed have none. */
-  | { kind: "turn_failed"; error: string; problem?: Problem | null }
+  | { kind: "turn_failed"; error: string; problem?: Problem | null; turn_usage?: TurnUsage | null }
   | {
       kind: "provider_notice";
       level: NoticeLevel;
@@ -6273,10 +6334,20 @@ export interface PeerHarnessUpdatesRunResult {
 export interface ProviderCommand { name: string; description: string; aliases?: string[]; source?: string; input_hint?: string; subcommands?: ProviderCommand[] }
 
 export interface ProviderUsage {
-  context?: { used_tokens: number; window_tokens: number };
+  context?: ContextUsage;
   limits?: { name: string; used_percent: number; window_minutes: number | null; resets_at: number | null }[];
   /** The prompt cache the latest turn's last request left. Absent when the harness reports nothing to estimate from. */
   prompt_cache?: PromptCache;
+}
+
+/** Context occupancy: the last request's input (cache included) plus its output. */
+export interface ContextUsage {
+  used_tokens: number;
+  window_tokens: number;
+  /** The harness compacted and has not measured since: `used_tokens` means nothing until the next report. */
+  unknown?: boolean;
+  /** The size at which the harness compacts on its own, when Kybern knows it. */
+  auto_compact_tokens?: number | null;
 }
 
 /** How long the provider keeps a turn's prompt cache, and when it lapses. */

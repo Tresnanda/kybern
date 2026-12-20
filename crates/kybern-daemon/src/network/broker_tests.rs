@@ -143,10 +143,11 @@ impl AgentSession for LentSession {
                         cost_usd: Some(0.0),
                         duration_ms: 1,
                         anchors: TurnAnchors::default(),
+                        turn_usage: None,
                     })
                     .await;
             } else {
-                let _ = tx.send(DriverEvent::TurnFailed { error: REVOKED.into(), problem: None }).await;
+                let _ = tx.send(DriverEvent::TurnFailed { error: REVOKED.into(), problem: None, turn_usage: None }).await;
             }
         });
         Ok(())
@@ -621,7 +622,7 @@ async fn the_broker_being_offline_falls_back_with_the_right_message_and_a_held_l
             .unwrap()
             .into_iter()
             .find_map(|event| match event.payload {
-                EventPayload::TurnFailed { error, problem } => Some((error, problem)),
+                EventPayload::TurnFailed { error, problem, turn_usage: _ } => Some((error, problem)),
                 _ => None,
             })
             .unwrap();

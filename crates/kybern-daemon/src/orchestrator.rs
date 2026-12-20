@@ -1069,6 +1069,9 @@ struct ActiveTurn {
     /// an internal task notification. Hold that provisional result so the
     /// continuation remains part of this turn and retains stable message ids.
     pending_completion: Option<PendingTurnCompletion>,
+    /// Tokens earlier attempts at this turn used before a failure moved it to this session (a resend): its row
+    /// sums them with this attempt's.
+    carried_usage: Option<UsagePart>,
     /// A Kybern-internal turn (the rotation handoff): its output is collected
     /// here and never persisted, and clients never see the turn.
     internal: Option<rotation::InternalTurn>,
@@ -1080,20 +1083,76 @@ struct ActiveTurn {
 #[derive(Clone)]
 struct PendingTurnCompletion {
     stop_reason: StopReason,
-    usage: Usage,
+    /// The whole turn so far: a reopened turn settles with every part, and `turn_usage` keeps one row per turn.
+    usage: TurnUsage,
     cost_usd: Option<f64>,
     duration_ms: u64,
     anchors: TurnAnchors,
 }
 
+/// The turn record for a driver that reports only the legacy `Usage` (the drivers PR B moves to `TurnUsage`):
+/// partial, with the cache parts folded into the input total. Grok Build counts cache reads inside
+/// `input_tokens`; every other harness does not.
+fn derived_turn_usage(provider: ProviderKind, usage: &Usage) -> TurnUsage {
+    let mut usage = usage.clone();
+    if provider == ProviderKind::GrokBuild {
+        usage.input_tokens = usage.input_tokens.saturating_sub(usage.cache_read_tokens);
+    }
+    TurnUsage::from_legacy(&usage, TurnUsageStatus::Partial)
+}
+
+/// Some of a turn's tokens, with the cost the harness reported for them.
+type UsagePart = (TurnUsage, Option<f64>);
+
+/// Add `part` to what `total` holds so far.
+fn join_usage(total: &mut Option<UsagePart>, part: Option<UsagePart>) {
+    let Some((usage, cost)) = part else { return };
+    match total.as_mut() {
+        Some((kept, kept_cost)) => {
+            kept.merge(&usage);
+            *kept_cost = add_costs(*kept_cost, cost);
+        }
+        None => *total = Some((usage, cost)),
+    }
+}
+
+fn add_costs(left: Option<f64>, right: Option<f64>) -> Option<f64> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left + right),
+        (left, right) => left.or(right),
+    }
+}
+
+/// A turn's `turn_usage` row. The model is the one the harness reported using, else the thread's.
+fn turn_usage_row(thread: &Thread, turn_id: TurnId, usage: &TurnUsage, cost_usd: Option<f64>, duration_ms: u64) -> TurnUsageRow {
+    TurnUsageRow {
+        turn_id,
+        thread_id: thread.id,
+        provider: thread.provider.kind,
+        model: usage.models.first().cloned().or_else(|| thread.model.clone()),
+        turn_usage: usage.clone(),
+        cost_source: cost_usd.map(|_| CostSource::Harness),
+        cost_usd,
+        duration_ms,
+        at: Utc::now(),
+    }
+}
+
+impl ActiveTurn {
+    /// What the turn reported before it ended unsettled: earlier attempts' tokens and the results held while its
+    /// tasks ran.
+    fn used_so_far(&mut self) -> Option<UsagePart> {
+        let mut used = self.carried_usage.take();
+        join_usage(&mut used, self.pending_completion.take().map(|pending| (pending.usage, pending.cost_usd)));
+        used
+    }
+}
+
 impl PendingTurnCompletion {
-    fn merge(&mut self, stop_reason: StopReason, usage: Usage, cost_usd: Option<f64>, duration_ms: u64, anchors: TurnAnchors) {
+    fn merge(&mut self, stop_reason: StopReason, usage: TurnUsage, cost_usd: Option<f64>, duration_ms: u64, anchors: TurnAnchors) {
         self.stop_reason = stop_reason;
-        self.usage.add(&usage);
-        self.cost_usd = match (self.cost_usd, cost_usd) {
-            (Some(left), Some(right)) => Some(left + right),
-            (left, right) => left.or(right),
-        };
+        self.usage.merge(&usage);
+        self.cost_usd = add_costs(self.cost_usd, cost_usd);
         self.duration_ms = self.duration_ms.saturating_add(duration_ms);
         if anchors.turn_id.is_some() {
             self.anchors.turn_id = anchors.turn_id;
@@ -1546,6 +1605,7 @@ impl Orchestrator {
                     cost_usd: None,
                     duration_ms: 0,
                     terminal_message_id: None,
+                    turn_usage: None,
                 },
             )?;
             self.emit(
@@ -3262,7 +3322,7 @@ impl Orchestrator {
                 }
                 // The whole chain: "start claude: program not found", not just the outermost context.
                 let (text, problem) = (crate::problem::detail(&error), crate::problem::turn_problem(thread.provider.kind, &error));
-                self.emit(thread.id, Some(turn_id), EventPayload::TurnFailed { error: text.clone(), problem })?;
+                self.emit(thread.id, Some(turn_id), EventPayload::TurnFailed { error: text.clone(), problem, turn_usage: None })?;
                 let thread_id = thread.id;
                 let mut failed = thread;
                 failed.status = ThreadStatus::Failed;
@@ -3311,6 +3371,7 @@ impl Orchestrator {
                 terminal_message_id: None,
                 completed: false,
                 pending_completion: None,
+                carried_usage: resend.as_ref().and_then(|entry| entry.take_carried()),
                 internal: None,
                 rotation_seed: None,
             });
@@ -3457,7 +3518,7 @@ impl Orchestrator {
                 return Ok(());
             }
             let (text, problem) = crate::problem::driver_failure(thread.provider.kind, &e);
-            self.emit(thread.id, Some(turn_id), EventPayload::TurnFailed { error: text.clone(), problem })?;
+            self.emit(thread.id, Some(turn_id), EventPayload::TurnFailed { error: text.clone(), problem, turn_usage: None })?;
             let thread_id = thread.id;
             let mut t = thread;
             t.status = ThreadStatus::Failed;
@@ -3626,6 +3687,7 @@ impl Orchestrator {
                     cost_usd: None,
                     duration_ms: 0,
                     anchors: TurnAnchors::default(),
+                    turn_usage: None,
                 },
                 true,
             )
@@ -3710,6 +3772,7 @@ impl Orchestrator {
                 usage: None,
                 stats: None,
                 capabilities: Some(RuntimeTaskCapabilities { stop: task.capabilities.stop, background: false }),
+                turn_usage: None,
             },
             RuntimeTaskUpdateKind::Progress,
         )
@@ -5142,7 +5205,8 @@ impl Orchestrator {
                 task.effort = incoming.effort.or(task.effort);
                 task.backgrounded |= incoming.backgrounded;
                 task.last_tool_name = incoming.last_tool_name.or(task.last_tool_name);
-                task.usage = incoming.usage.or(task.usage);
+                task.usage = incoming.turn_usage.as_ref().map(TurnUsage::legacy).or(incoming.usage).or(task.usage);
+                task.turn_usage = incoming.turn_usage.or(task.turn_usage);
                 merge_task_stats(&mut task.stats, incoming.stats);
                 task.capabilities = if task.status.is_active() { incoming.capabilities } else { RuntimeTaskCapabilities::default() };
                 task.updated_at = now;
@@ -5170,12 +5234,13 @@ impl Orchestrator {
                     effort: incoming.effort,
                     backgrounded: incoming.backgrounded,
                     last_tool_name: incoming.last_tool_name,
-                    usage: incoming.usage,
+                    usage: incoming.turn_usage.as_ref().map(TurnUsage::legacy).or(incoming.usage),
                     stats: incoming.stats,
                     capabilities: incoming.capabilities,
                     started_at: now,
                     updated_at: now,
                     completed_at: (!incoming.status.is_active()).then_some(now),
+                    turn_usage: incoming.turn_usage,
                 },
                 true,
             ),
@@ -5241,8 +5306,17 @@ impl Orchestrator {
         if let Some(last_tool_name) = update.last_tool_name {
             task.last_tool_name = Some(last_tool_name);
         }
+        if resumed {
+            // A new unit of work: the previous one's tokens are not its own.
+            task.usage = None;
+            task.turn_usage = None;
+        }
         if let Some(usage) = update.usage {
             task.usage = Some(usage);
+        }
+        if let Some(turn_usage) = update.turn_usage {
+            task.usage = Some(turn_usage.legacy());
+            task.turn_usage = Some(turn_usage);
         }
         if let Some(stats) = update.stats {
             merge_task_stats(&mut task.stats, stats);
@@ -5310,6 +5384,7 @@ impl Orchestrator {
                         usage: None,
                         stats: None,
                         capabilities: None,
+                        turn_usage: None,
                     },
                     RuntimeTaskUpdateKind::Complete,
                 )
@@ -5395,13 +5470,18 @@ impl Orchestrator {
             (turn, resend)
         };
         if let Some(plan) = resend {
+            if let Some(mut turn) = turn {
+                let (turn_id, duration_ms) = (turn.id, turn.started.elapsed().as_millis() as u64);
+                self.carry_to_resend(thread_id, turn_id, &plan, turn.used_so_far(), duration_ms);
+            }
             self.run_resend(thread_id, &live, plan).await;
         } else if let Some(mut turn) = turn.filter(|t| !t.completed) {
             // A handoff turn is invisible: its rotation goes on without a handoff.
             if let Some(internal) = turn.internal.as_mut() {
                 internal.finish(Err("The session exited before it wrote a handoff.".into()));
             } else {
-                self.fail_exited_turn(thread_id, &live, turn.id, exit_error.as_deref()).await;
+                let (used, duration_ms) = (turn.used_so_far(), turn.started.elapsed().as_millis() as u64);
+                self.fail_exited_turn(thread_id, &live, turn.id, exit_error.as_deref(), used, duration_ms).await;
             }
         } else if let Some(error) = exit_error.as_deref() {
             // No turn was waiting, but the next one would resume the same missing conversation.
@@ -5436,8 +5516,82 @@ impl Orchestrator {
         kybern_drivers::failure::classify(kind, text)
     }
 
-    /// The provider exited in the middle of a user's turn.
-    async fn fail_exited_turn(&self, thread_id: ThreadId, live: &Arc<LiveSession>, turn_id: TurnId, cause: Option<&str>) {
+    /// Tokens the harness reported while no turn was open (Claude Code answering a background task's notification
+    /// after the turn settled). They belong to the session's last turn: its row is written again with the sum, and a
+    /// settled turn that reopens later keeps them in its total.
+    async fn record_late_usage(&self, thread_id: ThreadId, live: &Arc<LiveSession>, (usage, cost_usd): UsagePart) -> Result<()> {
+        let continued = live.continuation.lock().await.as_mut().map(|turn| {
+            if let Some(pending) = turn.pending_completion.as_mut() {
+                pending.usage.merge(&usage);
+                pending.cost_usd = add_costs(pending.cost_usd, cost_usd);
+            }
+            turn.id
+        });
+        let last_turn = match continued {
+            Some(turn_id) => Some(turn_id),
+            None => *live.last_turn_id.lock().await,
+        };
+        let row = match last_turn {
+            Some(turn_id) => self.inner.store.usage_get(turn_id)?,
+            None => self.inner.store.usage_latest_for_thread(thread_id)?,
+        };
+        let row = match (row, last_turn) {
+            (Some(mut row), _) => {
+                row.turn_usage.merge(&usage);
+                row.cost_usd = add_costs(row.cost_usd, cost_usd);
+                row.cost_source = row.cost_source.or(row.cost_usd.map(|_| CostSource::Harness));
+                row
+            }
+            // The turn ended without a row of its own (Stop): this is all it is known to have used.
+            (None, Some(turn_id)) => {
+                let Some(thread) = self.inner.store.thread_get(thread_id)? else { return Ok(()) };
+                let mut usage = usage;
+                if usage.status == TurnUsageStatus::Complete {
+                    usage.status = TurnUsageStatus::Partial;
+                }
+                turn_usage_row(&thread, turn_id, &usage, cost_usd, 0)
+            }
+            (None, None) => {
+                tracing::debug!(%thread_id, "usage reported before the thread's first turn; nothing to count it for");
+                return Ok(());
+            }
+        };
+        self.inner.store.usage_insert(&row)
+    }
+
+    /// A failure moves turn `turn_id` to a new session: what this attempt used is recorded as the turn's for now
+    /// (the resend may never run) and carried to the next attempt, whose row sums both.
+    fn carry_to_resend(
+        &self,
+        thread_id: ThreadId,
+        turn_id: TurnId,
+        plan: &resend::PlannedResend,
+        used: Option<UsagePart>,
+        duration_ms: u64,
+    ) {
+        let Some((mut usage, cost_usd)) = used else { return };
+        if usage.status == TurnUsageStatus::Complete {
+            usage.status = TurnUsageStatus::Partial;
+        }
+        if let Ok(Some(thread)) = self.inner.store.thread_get(thread_id)
+            && let Err(error) = self.inner.store.usage_insert(&turn_usage_row(&thread, turn_id, &usage, cost_usd, duration_ms))
+        {
+            tracing::warn!(%thread_id, %turn_id, %error, "could not record what the failed attempt used");
+        }
+        plan.guard.entry().carry((usage, cost_usd));
+    }
+
+    /// The provider exited in the middle of a user's turn. `used`: what the turn reported before it did (earlier
+    /// attempts, results held while its tasks ran), recorded as the failed turn's.
+    async fn fail_exited_turn(
+        &self,
+        thread_id: ThreadId,
+        live: &Arc<LiveSession>,
+        turn_id: TurnId,
+        cause: Option<&str>,
+        used: Option<UsagePart>,
+        duration_ms: u64,
+    ) {
         let _ = self.resolve_finished_requests(thread_id, turn_id, live).await;
         let text = match cause {
             Some(cause) => format!("provider exited before finishing the turn: {cause}"),
@@ -5446,7 +5600,18 @@ impl Orchestrator {
         // Always a problem: without one, clients would show `text`, the
         // harness's raw stderr, as the failure itself.
         let problem = Some(self.exited_problem(thread_id, Some(&text), true));
-        let _ = self.emit(thread_id, Some(turn_id), EventPayload::TurnFailed { error: text.clone(), problem });
+        let turn_usage = used.map(|(mut usage, cost_usd)| {
+            if usage.status == TurnUsageStatus::Complete {
+                usage.status = TurnUsageStatus::Partial;
+            }
+            if let Ok(Some(thread)) = self.inner.store.thread_get(thread_id)
+                && let Err(error) = self.inner.store.usage_insert(&turn_usage_row(&thread, turn_id, &usage, cost_usd, duration_ms))
+            {
+                tracing::warn!(%thread_id, %turn_id, %error, "could not record what the exited turn used");
+            }
+            usage
+        });
+        let _ = self.emit(thread_id, Some(turn_id), EventPayload::TurnFailed { error: text.clone(), problem, turn_usage });
         if let Ok(Some(mut t)) = self.inner.store.thread_get(thread_id) {
             t.status = ThreadStatus::Failed;
             let _ = self.update_thread(t);
@@ -5822,6 +5987,7 @@ impl Orchestrator {
                                 usage: None,
                                 stats: None,
                                 capabilities: None,
+                                turn_usage: None,
                             },
                             RuntimeTaskUpdateKind::Progress,
                         )
@@ -5899,6 +6065,7 @@ impl Orchestrator {
                                     usage: None,
                                     stats: None,
                                     capabilities: None,
+                                    turn_usage: None,
                                 },
                                 RuntimeTaskUpdateKind::Complete,
                             )
@@ -6014,8 +6181,13 @@ impl Orchestrator {
             }
             // Captured outside the pump (`handle_driver_event`); a retained session's app is not kept.
             DriverEvent::McpAppFound { .. } => {}
-            DriverEvent::TurnCompleted { stop_reason, usage, cost_usd, duration_ms, anchors } => {
-                let Some(turn) = turn_guard.as_mut() else { return Ok(()) };
+            DriverEvent::TurnCompleted { stop_reason, usage, cost_usd, duration_ms, anchors, turn_usage } => {
+                let provider = turn_guard.as_ref().map(|turn| turn.provider);
+                let usage = turn_usage.unwrap_or_else(|| derived_turn_usage(provider.unwrap_or(ProviderKind::ClaudeCode), &usage));
+                let Some(turn) = turn_guard.as_mut() else {
+                    drop(turn_guard);
+                    return self.record_late_usage(thread_id, live, (usage, cost_usd)).await;
+                };
                 let has_pending_tasks = if turn.provider == ProviderKind::ClaudeCode && stop_reason == StopReason::Completed {
                     live.tasks.lock().await.values().any(|task| {
                         task.origin_turn_id == turn.id
@@ -6046,14 +6218,19 @@ impl Orchestrator {
                 }
 
                 let had_pending_completion = turn.pending_completion.is_some();
-                let mut completion = turn.pending_completion.take().unwrap_or(PendingTurnCompletion {
-                    stop_reason,
-                    usage: Usage::default(),
-                    cost_usd: None,
-                    duration_ms: 0,
-                    anchors: TurnAnchors::default(),
-                });
-                completion.merge(stop_reason, usage, cost_usd, duration_ms, anchors);
+                let mut completion = match turn.pending_completion.take() {
+                    Some(mut pending) => {
+                        pending.merge(stop_reason, usage, cost_usd, duration_ms, anchors);
+                        pending
+                    }
+                    None => PendingTurnCompletion { stop_reason, usage, cost_usd, duration_ms, anchors },
+                };
+                if let Some((carried, carried_cost)) = turn.carried_usage.take() {
+                    let mut total = carried;
+                    total.merge(&completion.usage);
+                    completion.usage = total;
+                    completion.cost_usd = add_costs(carried_cost, completion.cost_usd);
+                }
                 if !had_pending_completion {
                     // `completion` began empty above; merge supplied this event.
                     completion.duration_ms =
@@ -6066,7 +6243,8 @@ impl Orchestrator {
                 // Retain cumulative accounting when this settled turn is
                 // reopened by a process/monitor notification later.
                 turn.pending_completion = Some(completion.clone());
-                let PendingTurnCompletion { stop_reason, usage, cost_usd, duration_ms, anchors } = completion;
+                let PendingTurnCompletion { stop_reason, usage: turn_usage, cost_usd, duration_ms, anchors } = completion;
+                let usage = turn_usage.legacy();
                 if (anchors.turn_id.is_some() || anchors.previous_end.is_some())
                     && let Ok(Some(mut c)) = self.inner.store.checkpoint_get(turn.id)
                 {
@@ -6092,16 +6270,7 @@ impl Orchestrator {
                 drop(turn_guard);
                 self.resolve_finished_requests(thread_id, turn_id, live).await?;
                 let mut t = self.inner.store.thread_get(thread_id)?.ok_or_else(|| anyhow!("thread vanished"))?;
-                self.inner.store.usage_insert(&TurnUsageRow {
-                    turn_id,
-                    thread_id,
-                    provider: t.provider.kind,
-                    model: t.model.clone(),
-                    usage: usage.clone(),
-                    cost_usd,
-                    duration_ms,
-                    at: Utc::now(),
-                })?;
+                self.inner.store.usage_insert(&turn_usage_row(&t, turn_id, &turn_usage, cost_usd, duration_ms))?;
                 let has_active_tasks =
                     live.tasks.lock().await.values().any(|task| task.origin_turn_id == turn_id && task.status.is_active());
                 if has_active_tasks {
@@ -6117,7 +6286,14 @@ impl Orchestrator {
                 self.emit(
                     thread_id,
                     Some(turn_id),
-                    EventPayload::TurnCompleted { stop_reason, usage, cost_usd, duration_ms, terminal_message_id },
+                    EventPayload::TurnCompleted {
+                        stop_reason,
+                        usage,
+                        cost_usd,
+                        duration_ms,
+                        terminal_message_id,
+                        turn_usage: Some(turn_usage),
+                    },
                 )?;
                 self.inner.usage.turn_finished(t.provider.kind);
                 t.status = ThreadStatus::Idle;
@@ -6144,8 +6320,17 @@ impl Orchestrator {
                 self.schedule_idle_compaction(thread_id);
                 self.after_settled_turn(thread_id);
             }
-            DriverEvent::TurnFailed { error, problem } => {
-                let Some(turn) = turn_guard.as_mut() else { return Ok(()) };
+            DriverEvent::TurnFailed { error, problem, turn_usage } => {
+                let Some(turn) = turn_guard.as_mut() else {
+                    drop(turn_guard);
+                    let Some(usage) = turn_usage else { return Ok(()) };
+                    return self.record_late_usage(thread_id, live, (usage, None)).await;
+                };
+                // What the turn used before it failed: earlier attempts', results held while its tasks ran, and the
+                // failure's own report. Each part is partial at best.
+                let mut failed_usage = turn.carried_usage.take();
+                join_usage(&mut failed_usage, turn.pending_completion.take().map(|pending| (pending.usage, pending.cost_usd)));
+                join_usage(&mut failed_usage, turn_usage.map(|usage| (usage, None)));
                 // A login another machine lent was rejected (the broker rotated it): borrow again, resume and
                 // send the message once more instead of failing the turn. Or Claude Code no longer has the
                 // conversation this session resumed: continue on a fresh one. The resend is registered while
@@ -6165,17 +6350,25 @@ impl Orchestrator {
                     })
                     .flatten();
                 if let Some(plan) = resend {
+                    let (turn_id, duration_ms) = (turn.id, turn.started.elapsed().as_millis() as u64);
                     *turn_guard = None;
                     drop(turn_guard);
+                    self.carry_to_resend(thread_id, turn_id, &plan, failed_usage, duration_ms);
                     self.run_resend(thread_id, live, plan).await;
                     return Ok(());
                 }
                 turn.completed = true;
                 let turn_id = turn.id;
+                let duration_ms = turn.started.elapsed().as_millis() as u64;
                 *turn_guard = None;
                 drop(turn_guard);
                 self.resolve_finished_requests(thread_id, turn_id, live).await?;
                 let mut t = self.inner.store.thread_get(thread_id)?.ok_or_else(|| anyhow!("thread vanished"))?;
+                let (mut turn_usage, cost_usd) = failed_usage.unwrap_or_else(|| (TurnUsage::unavailable(), None));
+                if turn_usage.status == TurnUsageStatus::Complete {
+                    turn_usage.status = TurnUsageStatus::Partial;
+                }
+                self.inner.store.usage_insert(&turn_usage_row(&t, turn_id, &turn_usage, cost_usd, duration_ms))?;
                 let has_active_tasks =
                     live.tasks.lock().await.values().any(|task| task.origin_turn_id == turn_id && task.status.is_active());
                 if has_active_tasks {
@@ -6191,10 +6384,11 @@ impl Orchestrator {
                         Some(turn_id),
                         EventPayload::TurnCompleted {
                             stop_reason: StopReason::Interrupted,
-                            usage: Usage::default(),
-                            cost_usd: None,
+                            usage: turn_usage.legacy(),
+                            cost_usd,
                             duration_ms: 0,
                             terminal_message_id: None,
+                            turn_usage: Some(turn_usage),
                         },
                     )?;
                     self.emit(
@@ -6223,7 +6417,11 @@ impl Orchestrator {
                 // by the thread's own harness.
                 let problem = problem.or_else(|| kybern_drivers::failure::classify(t.provider.kind, &error));
                 self.mcp_context_turn_ended(&t, live, false);
-                self.emit(thread_id, Some(turn_id), EventPayload::TurnFailed { error: error.clone(), problem })?;
+                self.emit(
+                    thread_id,
+                    Some(turn_id),
+                    EventPayload::TurnFailed { error: error.clone(), problem, turn_usage: Some(turn_usage) },
+                )?;
                 // A failed turn may have hit a plan limit.
                 self.inner.usage.turn_finished(t.provider.kind);
                 t.status = ThreadStatus::Failed;
@@ -6460,6 +6658,7 @@ fn generic_runtime_task(call: &ToolCall) -> Option<DriverRuntimeTask> {
         usage: None,
         stats: RuntimeTaskStats::default(),
         capabilities: RuntimeTaskCapabilities::default(),
+        turn_usage: None,
     })
 }
 
@@ -6936,7 +7135,11 @@ mod tests {
         fixture.store.thread_upsert(&thread).unwrap();
         fixture
             .orchestrator
-            .emit(thread.id, None, EventPayload::TurnFailed { error: "original old model cursor-grok-4.5-high".into(), problem: None })
+            .emit(
+                thread.id,
+                None,
+                EventPayload::TurnFailed { error: "original old model cursor-grok-4.5-high".into(), problem: None, turn_usage: None },
+            )
             .unwrap();
         let before = fixture.store.events_for_thread(thread.id).unwrap();
         // No discovery or mutation if this daemon has no cached catalog.
@@ -7364,6 +7567,7 @@ mod tests {
             started_at: now,
             updated_at: now,
             completed_at: None,
+            turn_usage: None,
         };
         let live = Arc::new(LiveSession {
             session_instance_id: Uuid::now_v7(),
@@ -7386,6 +7590,7 @@ mod tests {
                 terminal_message_id: None,
                 completed: false,
                 pending_completion: None,
+                carried_usage: None,
                 internal: None,
                 rotation_seed: None,
             })),
@@ -7438,6 +7643,7 @@ mod tests {
                     cost_usd: Some(0.1),
                     duration_ms: 5,
                     anchors: TurnAnchors::default(),
+                    turn_usage: None,
                 },
             )
             .await
@@ -7486,6 +7692,7 @@ mod tests {
                     usage: None,
                     stats: RuntimeTaskStats::default(),
                     capabilities: RuntimeTaskCapabilities::default(),
+                    turn_usage: None,
                 };
                 orchestrator.handle_driver_event(thread.id, &live, DriverEvent::RuntimeTaskStarted(task)).await.unwrap();
                 orchestrator
@@ -7498,6 +7705,7 @@ mod tests {
                             cost_usd: None,
                             duration_ms: 1,
                             anchors: TurnAnchors::default(),
+                            turn_usage: None,
                         },
                     )
                     .await
@@ -7578,6 +7786,7 @@ mod tests {
                     cost_usd: Some(0.2),
                     duration_ms: 7,
                     anchors: TurnAnchors::default(),
+                    turn_usage: None,
                 },
             )
             .await
@@ -7869,6 +8078,7 @@ mod tests {
             cost_usd: Some(0.0),
             duration_ms: 1,
             anchors: TurnAnchors::default(),
+            turn_usage: None,
         }
     }
 
@@ -8348,6 +8558,7 @@ mod tests {
                     cost_usd: None,
                     duration_ms: 1,
                     terminal_message_id: None,
+                    turn_usage: None,
                 },
             )
             .unwrap();
@@ -9014,6 +9225,7 @@ mod tests {
                     cost_usd: Some(0.2),
                     duration_ms: 20,
                     anchors: TurnAnchors::default(),
+                    turn_usage: None,
                 },
             )
             .await
@@ -9068,6 +9280,7 @@ mod tests {
             usage: None,
             stats: RuntimeTaskStats::default(),
             capabilities: RuntimeTaskCapabilities { stop: true, background: false },
+            turn_usage: None,
         };
         fixture.orchestrator.handle_driver_event(thread.id, &live, DriverEvent::RuntimeTaskStarted(task)).await.unwrap();
         fixture
@@ -9095,6 +9308,7 @@ mod tests {
                     usage: None,
                     stats: None,
                     capabilities: Some(RuntimeTaskCapabilities { stop: true, background: false }),
+                    turn_usage: None,
                 }),
             )
             .await
@@ -9132,6 +9346,7 @@ mod tests {
             usage: None,
             stats: RuntimeTaskStats::default(),
             capabilities: RuntimeTaskCapabilities::default(),
+            turn_usage: None,
         };
         fixture.orchestrator.handle_driver_event(thread.id, &live, DriverEvent::RuntimeTaskStarted(task)).await.unwrap();
         // Background work outlives the turn that started it.
@@ -10624,6 +10839,64 @@ mod tests {
         fixture.orchestrator.shutdown().await;
     }
 
+    /// A result that reports `input` / `output` tokens and `cost`.
+    fn counted_response(input: u64, output: u64, cost: f64) -> DriverEvent {
+        DriverEvent::TurnCompleted {
+            stop_reason: StopReason::Completed,
+            usage: Usage::default(),
+            cost_usd: Some(cost),
+            duration_ms: 1,
+            anchors: TurnAnchors::default(),
+            turn_usage: Some(TurnUsage::counted(TurnUsageStatus::Complete, input, Some(0), Some(0), output, None)),
+        }
+    }
+
+    fn recorded_usage(fixture: &Fixture, turn_id: TurnId) -> (Option<u64>, Option<u64>, Option<f64>) {
+        let row = fixture.store.usage_get(turn_id).unwrap().expect("the turn's usage row");
+        (row.turn_usage.input_tokens, row.turn_usage.output_tokens, row.cost_usd.map(|cost| (cost * 100.0).round() / 100.0))
+    }
+
+    #[tokio::test]
+    async fn a_reopened_turn_keeps_one_usage_row_with_every_part() {
+        let fixture = Fixture::new();
+        let thread = fixture.thread(ThreadStatus::Idle);
+        let (live, _) = fixture.park(&thread, Instant::now()).await;
+        let (turn_id, _) = fixture.orchestrator.send(thread.id, UserMessage::text("monitor")).await.unwrap();
+        live.turn_ready.notified().await;
+        fixture.orchestrator.handle_driver_event(thread.id, &live, counted_response(100, 10, 0.1)).await.unwrap();
+        assert_eq!(recorded_usage(&fixture, turn_id), (Some(100), Some(10), Some(0.1)));
+        fixture.orchestrator.handle_driver_event(thread.id, &live, DriverEvent::ResponseStarted).await.unwrap();
+        fixture.orchestrator.handle_driver_event(thread.id, &live, counted_response(50, 5, 0.2)).await.unwrap();
+        let events = fixture.store.events_for_thread(thread.id).unwrap();
+        assert_eq!(events.iter().filter(|event| matches!(event.payload, EventPayload::TurnResumed)).count(), 1);
+        assert_eq!(recorded_usage(&fixture, turn_id), (Some(150), Some(15), Some(0.3)), "one row, the sum of both parts");
+        fixture.orchestrator.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn usage_reported_after_a_turn_settled_counts_for_that_turn_not_the_next() {
+        let fixture = Fixture::new();
+        let thread = fixture.thread(ThreadStatus::Idle);
+        let (live, _) = fixture.park(&thread, Instant::now()).await;
+        let (first, _) = fixture.orchestrator.send(thread.id, UserMessage::text("start background work")).await.unwrap();
+        live.turn_ready.notified().await;
+        fixture.orchestrator.handle_driver_event(thread.id, &live, counted_response(100, 10, 0.1)).await.unwrap();
+        // Claude Code answers the background task's notification with no turn open.
+        fixture.orchestrator.handle_driver_event(thread.id, &live, counted_response(20, 2, 0.2)).await.unwrap();
+        assert_eq!(recorded_usage(&fixture, first), (Some(120), Some(12), Some(0.3)));
+        // A reopened turn keeps the late part in its total.
+        fixture.orchestrator.handle_driver_event(thread.id, &live, DriverEvent::ResponseStarted).await.unwrap();
+        fixture.orchestrator.handle_driver_event(thread.id, &live, counted_response(5, 1, 0.0)).await.unwrap();
+        assert_eq!(recorded_usage(&fixture, first), (Some(125), Some(13), Some(0.3)));
+
+        let (second, _) = fixture.orchestrator.send(thread.id, UserMessage::text("next")).await.unwrap();
+        live.turn_ready.notified().await;
+        fixture.orchestrator.handle_driver_event(thread.id, &live, counted_response(7, 1, 0.0)).await.unwrap();
+        assert_eq!(recorded_usage(&fixture, second), (Some(7), Some(1), Some(0.0)), "nothing carried into the next turn");
+        assert_eq!(recorded_usage(&fixture, first), (Some(125), Some(13), Some(0.3)));
+        fixture.orchestrator.shutdown().await;
+    }
+
     fn policy(session_idle_minutes: u32, max_idle_sessions: u32) -> BackgroundSettings {
         BackgroundSettings { session_idle_minutes, max_idle_sessions, ..BackgroundSettings::default() }
     }
@@ -10691,6 +10964,7 @@ mod tests {
             terminal_message_id: None,
             completed: false,
             pending_completion: None,
+            carried_usage: None,
             internal: None,
             rotation_seed: None,
         });
@@ -11033,12 +11307,12 @@ mod tests {
         let raw = "Invalid API key · Please run /login".to_string();
         fixture
             .orchestrator
-            .handle_driver_event(thread.id, &live, DriverEvent::TurnFailed { error: raw.clone(), problem: None })
+            .handle_driver_event(thread.id, &live, DriverEvent::TurnFailed { error: raw.clone(), problem: None, turn_usage: None })
             .await
             .unwrap();
         let events = fixture.store.events_for_thread(thread.id).unwrap();
         let failed = events.iter().find_map(|event| match &event.payload {
-            EventPayload::TurnFailed { error, problem } => Some((error.clone(), problem.clone())),
+            EventPayload::TurnFailed { error, problem, turn_usage: _ } => Some((error.clone(), problem.clone())),
             _ => None,
         });
         let (error, problem) = failed.expect("the turn failed");
@@ -11086,7 +11360,11 @@ mod tests {
         live.turn_ready.notified().await;
         fixture.orchestrator.begin_shutdown();
         let raw = "[ede_diagnostic] result_type=user stop_reason=tool_use".to_string();
-        fixture.orchestrator.handle_driver_event(thread.id, &live, DriverEvent::TurnFailed { error: raw, problem: None }).await.unwrap();
+        fixture
+            .orchestrator
+            .handle_driver_event(thread.id, &live, DriverEvent::TurnFailed { error: raw, problem: None, turn_usage: None })
+            .await
+            .unwrap();
         let events = fixture.store.events_for_thread(thread.id).unwrap();
         assert!(!events.iter().any(|event| matches!(event.payload, EventPayload::TurnFailed { .. })), "no raw failure");
         assert!(
@@ -11123,6 +11401,7 @@ mod tests {
             terminal_message_id: None,
             completed: false,
             pending_completion: None,
+            carried_usage: None,
             internal: None,
             rotation_seed: None,
         });
@@ -11156,6 +11435,7 @@ mod tests {
                 started_at: now,
                 updated_at: now,
                 completed_at: None,
+                turn_usage: None,
             },
         );
 
@@ -11441,6 +11721,7 @@ for line in sys.stdin:
             usage: None,
             stats: RuntimeTaskStats::default(),
             capabilities: RuntimeTaskCapabilities { stop: true, background: true },
+            turn_usage: None,
         }
     }
 
@@ -11580,6 +11861,41 @@ for line in sys.stdin:
         );
         // Lists leave them to callers that ask.
         assert_eq!(fixture.store.subagent_children(thread.id).unwrap().len(), 1);
+    }
+
+    /// Claude Code reports a subagent's last request with its launch call's result, after the task settled: the
+    /// child turn's row takes it, while its `TurnCompleted` keeps the figure at settle time.
+    #[tokio::test]
+    async fn a_subagent_report_after_it_settled_rewrites_its_turn_row() {
+        let (fixture, thread, live) = subagent_fixture().await;
+        let o = &fixture.orchestrator;
+        let mut task = agent_task("task-1", Some("toolu_1"), None);
+        task.turn_usage = Some(TurnUsage::counted(TurnUsageStatus::Partial, 100, Some(0), Some(0), 10, None));
+        o.handle_driver_event(thread.id, &live, DriverEvent::RuntimeTaskStarted(task)).await.unwrap();
+        o.handle_driver_event(
+            thread.id,
+            &live,
+            DriverEvent::RuntimeTaskCompleted(DriverRuntimeTaskUpdate::status("task-1", RuntimeTaskStatus::Completed)),
+        )
+        .await
+        .unwrap();
+        let child = child_of(&fixture, thread.id, "task-1");
+        let row = |fixture: &Fixture| {
+            let row = fixture.store.usage_latest_for_thread(child.id).unwrap().expect("the child turn's row");
+            (row.turn_usage.input_tokens, row.turn_usage.output_tokens)
+        };
+        assert_eq!(row(&fixture), (Some(100), Some(10)));
+
+        let mut late = DriverRuntimeTaskUpdate::status("task-1", RuntimeTaskStatus::Completed);
+        late.status = None;
+        late.turn_usage = Some(TurnUsage::counted(TurnUsageStatus::Partial, 150, Some(0), Some(0), 12, None));
+        o.handle_driver_event(thread.id, &live, DriverEvent::RuntimeTaskUpdated(late)).await.unwrap();
+        assert_eq!(row(&fixture), (Some(150), Some(12)), "the row is the record");
+        let settled = fixture.store.events_for_thread(child.id).unwrap().into_iter().find_map(|event| match event.payload {
+            EventPayload::TurnCompleted { turn_usage, .. } => turn_usage,
+            _ => None,
+        });
+        assert_eq!(settled.and_then(|usage| usage.input_tokens), Some(100), "the transcript keeps the settled figure");
     }
 
     #[tokio::test]

@@ -856,6 +856,58 @@ const MIGRATIONS: &[&str] = &[
     );
     COMMIT;
     ",
+    // v37: turn usage counted the way T3 Code counts it (`TurnUsage`). The legacy columns keep one meaning for every
+    // harness: `input_tokens` excludes cache reads and writes. The new totals include them: `total_input_tokens`
+    // holds `cached_input_tokens` and `cache_creation_tokens`, `total_output_tokens` holds `reasoning_tokens`.
+    // `cache_creation_1h_tokens` is the one-hour part of the cache writes; `model_calls` the requests the main agent's
+    // counts sum; `speed` the harness's speed or service tier. `model_usage` is the harness ledger's per-model split of
+    // the whole turn, as JSON (`ModelTokenUsage`). `other_*` is ledger work beyond the main agent (subagents, compaction, side requests); a row with
+    // `counted_in_parent` is a subagent turn already inside its parent's `other_*`. `model` is the model the harness
+    // reported using. `cost_usd` is the cost Kybern shows and sums, `cost_source` where it came from;
+    // `reported_cost_usd` is a harness's own figure kept only as a reference (Claude Code's).
+    // Rows from before are `partial`. Codex, Grok Build and Cursor counted cache reads inside `input_tokens` (Cursor's
+    // SDK input already holds its cache: in real old rows the cache never exceeds the input and is 90-97% of large
+    // ones); every other harness did not. Claude Code's stored cost moves to `reported_cost_usd` (source `claude_total_cost`, the growth of
+    // `total_cost_usd`) and `cost_usd` is cleared: Claude is priced from tokens from now on. Those old figures
+    // over-report the first turn after a resume, which counted every earlier turn of the session again. Codex never
+    // reported a cost, so its rows have none to move.
+    "
+    BEGIN;
+    ALTER TABLE turn_usage ADD COLUMN usage_status TEXT NOT NULL DEFAULT 'partial';
+    ALTER TABLE turn_usage ADD COLUMN total_input_tokens INTEGER;
+    ALTER TABLE turn_usage ADD COLUMN cached_input_tokens INTEGER;
+    ALTER TABLE turn_usage ADD COLUMN cache_creation_tokens INTEGER;
+    ALTER TABLE turn_usage ADD COLUMN cache_creation_1h_tokens INTEGER;
+    ALTER TABLE turn_usage ADD COLUMN total_output_tokens INTEGER;
+    ALTER TABLE turn_usage ADD COLUMN reasoning_tokens INTEGER;
+    ALTER TABLE turn_usage ADD COLUMN model_calls INTEGER;
+    ALTER TABLE turn_usage ADD COLUMN speed TEXT;
+    ALTER TABLE turn_usage ADD COLUMN models TEXT;
+    ALTER TABLE turn_usage ADD COLUMN model_usage TEXT;
+    ALTER TABLE turn_usage ADD COLUMN other_input_tokens INTEGER;
+    ALTER TABLE turn_usage ADD COLUMN other_output_tokens INTEGER;
+    ALTER TABLE turn_usage ADD COLUMN has_subagents INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE turn_usage ADD COLUMN counted_in_parent INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE turn_usage ADD COLUMN cost_source TEXT;
+    ALTER TABLE turn_usage ADD COLUMN reported_cost_usd REAL;
+    ALTER TABLE turn_usage ADD COLUMN reported_cost_source TEXT;
+    UPDATE turn_usage SET
+        total_input_tokens = CASE WHEN provider_kind IN ('codex', 'grok-build', 'cursor') THEN input_tokens
+                                  ELSE input_tokens + cache_read_tokens + cache_write_tokens END,
+        cached_input_tokens = cache_read_tokens,
+        cache_creation_tokens = cache_write_tokens,
+        total_output_tokens = output_tokens;
+    UPDATE turn_usage SET cached_input_tokens = MIN(cached_input_tokens, total_input_tokens),
+        cache_creation_tokens = MIN(cache_creation_tokens, MAX(total_input_tokens - cached_input_tokens, 0));
+    UPDATE turn_usage SET input_tokens = MAX(input_tokens - cache_read_tokens - cache_write_tokens, 0)
+        WHERE provider_kind IN ('codex', 'grok-build', 'cursor');
+    -- The first turn after a resume over-reports here: Claude Code's restored total counted every earlier turn again.
+    UPDATE turn_usage SET reported_cost_usd = cost_usd, reported_cost_source = 'claude_total_cost'
+        WHERE provider_kind = 'claude-code' AND cost_usd IS NOT NULL;
+    UPDATE turn_usage SET cost_usd = NULL WHERE provider_kind = 'claude-code';
+    UPDATE turn_usage SET cost_source = 'harness' WHERE cost_usd IS NOT NULL;
+    COMMIT;
+    ",
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

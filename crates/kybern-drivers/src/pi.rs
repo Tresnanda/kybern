@@ -940,7 +940,12 @@ impl PiSession {
                             .filter_map(|key| usage.get(key).and_then(Value::as_u64))
                             .sum();
                         self.emit(DriverEvent::UsageUpdated(kybern_protocol::ProviderUsage {
-                            context: Some(kybern_protocol::ContextUsage { used_tokens, window_tokens }),
+                            context: Some(kybern_protocol::ContextUsage {
+                                used_tokens,
+                                window_tokens,
+                                unknown: false,
+                                auto_compact_tokens: None,
+                            }),
                             limits: None,
                             prompt_cache: None,
                         }))
@@ -1255,6 +1260,7 @@ impl PiSession {
                 cost_usd: Some(0.0),
                 duration_ms: 0,
                 anchors: crate::TurnAnchors::default(),
+                turn_usage: None,
             })
             .await;
             return Ok(None);
@@ -1375,11 +1381,25 @@ impl PiSession {
         }
         let anchors = crate::TurnAnchors { turn_id: anchor, previous_end: None };
         let ev = if aborted {
-            DriverEvent::TurnCompleted { stop_reason: StopReason::Interrupted, usage, cost_usd: Some(cost), duration_ms, anchors }
+            DriverEvent::TurnCompleted {
+                stop_reason: StopReason::Interrupted,
+                usage,
+                cost_usd: Some(cost),
+                duration_ms,
+                anchors,
+                turn_usage: None,
+            }
         } else if let Some(error) = error {
             DriverEvent::turn_failed(PiDriver::kind_of(self.flavor), error)
         } else {
-            DriverEvent::TurnCompleted { stop_reason: StopReason::Completed, usage, cost_usd: Some(cost), duration_ms, anchors }
+            DriverEvent::TurnCompleted {
+                stop_reason: StopReason::Completed,
+                usage,
+                cost_usd: Some(cost),
+                duration_ms,
+                anchors,
+                turn_usage: None,
+            }
         };
         self.emit(ev).await;
         drop(_gate);
@@ -1394,7 +1414,7 @@ impl PiSession {
             )
         {
             let event = DriverEvent::UsageUpdated(kybern_protocol::ProviderUsage {
-                context: Some(kybern_protocol::ContextUsage { used_tokens, window_tokens }),
+                context: Some(kybern_protocol::ContextUsage { used_tokens, window_tokens, unknown: false, auto_compact_tokens: None }),
                 limits: None,
                 prompt_cache: None,
             });
@@ -1421,7 +1441,7 @@ impl PiSession {
             window
         };
         self.emit(DriverEvent::UsageUpdated(kybern_protocol::ProviderUsage {
-            context: Some(kybern_protocol::ContextUsage { used_tokens, window_tokens }),
+            context: Some(kybern_protocol::ContextUsage { used_tokens, window_tokens, unknown: false, auto_compact_tokens: None }),
             limits: None,
             prompt_cache: None,
         }))
@@ -1520,6 +1540,7 @@ impl PiSession {
                         .duration_ms
                         .map(|duration_ms| RuntimeTaskStats { duration_ms: Some(duration_ms), ..RuntimeTaskStats::default() }),
                     capabilities: None,
+                    turn_usage: None,
                 }))
                 .await;
             }
@@ -1980,6 +2001,7 @@ fn omp_subagent_task(frame: &Value) -> Option<DriverRuntimeTask> {
         // OMP exposes observation and transcripts over RPC, but targeted
         // cancellation/backgrounding remains a model-facing `hub` operation.
         capabilities: RuntimeTaskCapabilities::default(),
+        turn_usage: None,
     })
 }
 
@@ -2033,6 +2055,7 @@ fn omp_background_process(frame: &Value, known_command: Option<&str>) -> Option<
         usage: None,
         stats,
         capabilities: RuntimeTaskCapabilities::default(),
+        turn_usage: None,
     })
 }
 

@@ -54,6 +54,8 @@ fn main() {
     add::<TerminalOutputNotification>(&mut types, "TerminalOutputNotification");
     add::<TerminalExitedNotification>(&mut types, "TerminalExitedNotification");
     add::<RuntimeTask>(&mut types, "RuntimeTask");
+    add::<TurnUsage>(&mut types, "TurnUsage");
+    add::<ContextUsage>(&mut types, "ContextUsage");
     add::<ThreadActivitySummary>(&mut types, "ThreadActivitySummary");
     add::<TranscriptPageBudget>(&mut types, "TranscriptPageBudget");
     add::<ProjectThreadCount>(&mut types, "ProjectThreadCount");

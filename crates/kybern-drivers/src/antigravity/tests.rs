@@ -181,7 +181,7 @@ fn failures_say_what_to_do_next() {
     let mut mapper = TurnMapper::new(None);
     feed(&mut mapper, r#"{"event":"result","result":{"conversation_id":"c","status":"ERROR","error":"authentication required"}}"#);
     let events = mapper.finish(Some(1), None, false);
-    let [DriverEvent::TurnFailed { error, problem }] = &events[..] else { panic!("{events:?}") };
+    let [DriverEvent::TurnFailed { error, problem, turn_usage: _ }] = &events[..] else { panic!("{events:?}") };
     assert!(error.contains("Settings → Agents → Antigravity"), "{error}");
     // The friendly sentence is the headline text; the problem is what the buttons are keyed by.
     let problem = problem.as_ref().expect("a signed-out problem");
@@ -267,7 +267,7 @@ fn a_failed_turn_with_an_error_step_still_fails() {
         ),
     );
     let events = field.finish(Some(1), None, false);
-    let [DriverEvent::TurnFailed { error, problem }] = &events[..] else { panic!("{events:?}") };
+    let [DriverEvent::TurnFailed { error, problem, turn_usage: _ }] = &events[..] else { panic!("{events:?}") };
     assert!(error.contains("NOT_FOUND"), "{error}");
     let problem = problem.as_ref().expect("404 problem");
     assert_eq!((problem.kind, problem.subject.as_deref()), (kybern_protocol::rpc::ProblemKind::NotFound, Some("antigravity")));
@@ -329,7 +329,7 @@ fn invalid_thinking_signature_is_detected_and_poisons_the_mapper() {
     );
     let events = mapper.finish(Some(1), None, false);
     assert!(mapper.conversation_poisoned());
-    let [DriverEvent::TurnFailed { error, problem }] = &events[..] else { panic!("{events:?}") };
+    let [DriverEvent::TurnFailed { error, problem, turn_usage: _ }] = &events[..] else { panic!("{events:?}") };
     assert!(error.contains("fresh conversation"), "{error}");
     let problem = problem.as_ref().expect("problem");
     assert!(problem.retryable);
