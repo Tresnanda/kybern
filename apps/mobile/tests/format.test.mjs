@@ -28,6 +28,8 @@ test("usage rows: tokens include the cache, and unpriced turns never read $0", (
   assert.equal(processedTokens({ turns: 4, usage, cost_usd: 0, figures: figures(1, 0) }), 100);
   assert.deepEqual(estimateText({ turns: 4, usage, cost_usd: 0, figures: figures(1.68, 1) }), { text: "$2.18", missing: false, unpriced: 1 });
   assert.deepEqual(estimateText({ turns: 4, usage, cost_usd: 0, figures: { ...figures(0, 4), cost: { model_priced_usd: 0, provider_reported_usd: 0, unpriced_turns: 4 } } }), { text: "Not priced", missing: true, unpriced: 4 });
+  // Every turn has an unpriced part, but the row has dollars: it shows them.
+  assert.deepEqual(estimateText({ turns: 4, usage, cost_usd: 0, figures: figures(1, 4) }), { text: "$1.50", missing: false, unpriced: 4 });
 });
 
 test("a turn that did not complete says how it ended first", () => {

@@ -106,6 +106,12 @@ function Cost() {
   if (!online) return null;
   // Every token the agents processed, cache reads and writes included.
   const tokens = (row: UsageSummaryResult["total"]) => count(processedTokens(row), "token");
+  // A priced row with turns left out says how many, as the total does.
+  const rowSubtitle = (row: UsageSummaryResult["total"]) => {
+    const estimate = estimateText(row);
+    const left = !estimate.missing && estimate.unpriced > 0 ? ` · ${count(estimate.unpriced, "turn")} not priced` : "";
+    return `${count(row.turns, "turn")} · ${tokens(row)}${left}`;
+  };
   const rowTitle = (key: string) =>
     group === "provider" ? (providerDisplayName(key as keyof typeof PROVIDER_DISPLAY_NAME) ?? key) : key;
   // September's Usage group: the total in heading size, text chips to group by, a row per group.
@@ -149,7 +155,7 @@ function Cost() {
               key={row.key}
               title={rowTitle(row.key)}
               leading={group === "provider" && row.key in PROVIDER_DISPLAY_NAME ? <ProviderMark kind={row.key as keyof typeof PROVIDER_DISPLAY_NAME} size={20} /> : undefined}
-              subtitle={`${count(row.turns, "turn")} · ${tokens(row)}`}
+              subtitle={rowSubtitle(row)}
               trailing={
                 <T variant="caption" tone={estimateText(row).missing ? "secondary" : undefined} style={{ fontVariant: ["tabular-nums"] }}>
                   {estimateText(row).text}
@@ -171,6 +177,7 @@ function costFooter(usage: UsageSummaryResult): string {
     "At API prices, not your bill. Tokens include cache reads and writes.",
     unpriced > 0 ? `${count(unpriced, "turn")} not priced.` : null,
     partial > 0 ? `${count(partial, "partial turn")}: counts may be low.` : null,
+    usage.unreadable_turns ? `${count(usage.unreadable_turns, "turn")} couldn’t be read, so the totals may be low.` : null,
   ]
     .filter(Boolean)
     .join(" ");

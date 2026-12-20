@@ -239,12 +239,15 @@ fn price_parts(table: &RateTable, parts: &[Counts], reasoning: &[Option<u64>], s
         .collect()
 }
 
-/// The one-hour part of `creation` cache writes when the record doesn't say. Claude Code's main agent writes its cache
-/// for an hour (every main-agent write in the real replays is one-hour), and Claude rows from before the split priced at
-/// the one-hour rate match Claude Code's own figure within 0.1%, against 19-37% under at the five-minute rate. Other
-/// harnesses: unknown counts at the five-minute rate.
+/// The one-hour part of `creation` cache writes when the record doesn't say. Only Claude Code rows migrated from
+/// before v37 (no `model_calls`: every newer Claude record sets it) are assumed to write for an hour: Claude Code's
+/// main agent writes its cache for an hour (every main-agent write in the real replays is one-hour), and those rows
+/// priced at the one-hour rate match Claude Code's own figure within 0.1%, against 19-37% under at the five-minute
+/// rate. A newer row without the split (Bedrock, Vertex, a proxy, an older CLI, merged segments) and every other
+/// harness count at the five-minute rate.
 fn assumed_one_hour(row: &TurnUsageRow, creation: u64) -> u64 {
-    if row.provider == ProviderKind::ClaudeCode { creation } else { 0 }
+    let before_split = row.provider == ProviderKind::ClaudeCode && row.turn_usage.model_calls.is_none();
+    if before_split { creation } else { 0 }
 }
 
 fn ledger_counts(part: &ModelTokenUsage, single: bool, row: &TurnUsageRow) -> Counts {
@@ -293,7 +296,11 @@ fn price_turn<'a>(table: &RateTable, row: &'a TurnUsageRow) -> PricedTurn<'a> {
     let reported = harness_cost(row);
     let main = main_counts(row);
     let other = usage.other_usage.filter(|other| other.input_tokens > 0 || other.output_tokens > 0);
-    let whole = if usage.model_usage.is_empty() {
+    let uncounted = usage.status == TurnUsageStatus::Unavailable || (usage.input_tokens.is_none() && usage.output_tokens.is_none());
+    let whole = if usage.model_usage.is_empty() && uncounted && other.is_none() && reported.is_none() {
+        // No counts and no reported cost: unknown, never $0.
+        vec![slice(&main, usage.reasoning_tokens, Cost::Unpriced, None)]
+    } else if usage.model_usage.is_empty() {
         // An older or simpler record: the main agent's counts, plus any other work as plain input and output.
         let mut counts = main_counts(row);
         if let Some(other) = other {
@@ -390,16 +397,18 @@ pub fn unlisted_models(table: &RateTable, rows: &[TurnUsageRow]) -> Vec<String> 
     models.into_iter().collect()
 }
 
-/// Answers `usage.summary`: reads the rows and prices them off the async workers, with the table the daemon warmed
-/// when it started serving.
+/// Answers `usage.summary`: reads the rows and prices them off the async workers. The first `usage.*` call loads
+/// the price table; this one waits for it.
 pub async fn answer(state: &crate::state::AppState, params: UsageSummaryParams) -> anyhow::Result<UsageSummaryResult> {
     let table = state.pricing.table().await;
     let store = state.store.clone();
     let book = state.pricing.clone();
     let (summary, unlisted) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-        let rows = store.usage_rows_since(params.since)?;
+        let read = store.usage_rows_since(params.since)?;
         let threads = if params.group_by == UsageGroup::Thread { store.usage_threads(params.since)? } else { Vec::new() };
-        Ok((summarize(&table, &rows, &threads, params.group_by), unlisted_models(&table, &rows)))
+        let mut summary = summarize(&table, &read.rows, &threads, params.group_by);
+        summary.unreadable_turns = read.unreadable;
+        Ok((summary, unlisted_models(&table, &read.rows)))
     })
     .await??;
     // A model released after the table was fetched: fetch it again once, in the background.
@@ -495,6 +504,7 @@ pub fn summarize(table: &RateTable, rows: &[TurnUsageRow], threads: &[UsageThrea
         days: days.into_iter().map(|(day, tokens)| UsageDay { day, tokens }).collect(),
         first_day,
         agents: agents.into_iter().map(|(provider, acc)| UsageAgent { provider, figures: acc.figures() }).collect(),
+        unreadable_turns: 0,
     }
 }
 

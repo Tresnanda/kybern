@@ -79,6 +79,8 @@ export interface UsageReportView {
   rows: UsageRowView[]
   /** Every agent with a turn in the period and its usage, whatever the grouping: the subscription value prices each agent against its own plan. */
   agents: UsageAgentView[]
+  /** Recorded turns the daemon couldn't read, left out of every figure: above 0 the totals may be low. */
+  unreadableTurns: number
 }
 
 /** One agent's usage over the period. */
@@ -114,7 +116,7 @@ export function dollars(n: number): string {
 }
 
 export interface CostText {
-  /** The figure, or "Not priced" when no turn of the row has a price: never "$0.00" or "<$0.01" for those. */
+  /** The figure, or "Not priced" when the row has no priced dollars at all: never "$0.00" or "<$0.01" for those. */
   text: string
   /** True for "Not priced": drawn in secondary ink. */
   missing: boolean
@@ -122,10 +124,13 @@ export interface CostText {
   unpriced: string | null
 }
 
-/** How a row's or a total's cost reads. */
+/**
+ * How a row's or a total's cost reads. A turn counts as not priced when any part of it has no price (a subagent's
+ * model, say), so a row whose turns are all "not priced" can still carry dollars: it shows them, with the count.
+ */
 export function costText(f: UsageFigures): CostText {
   const unpriced = f.cost.unpricedTurns
-  if (f.turns > 0 && pricedTurns(f) === 0) return { text: 'Not priced', missing: true, unpriced: null }
+  if (f.turns > 0 && pricedTurns(f) === 0 && estimate(f.cost) === 0) return { text: 'Not priced', missing: true, unpriced: null }
   return { text: dollars(estimate(f.cost)), missing: false, unpriced: unpriced > 0 ? `${turnCount(unpriced)} not priced` : null }
 }
 
@@ -135,6 +140,22 @@ export const turnCount = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 
 export function partialText(f: UsageFigures): string | null {
   if (f.partialTurns <= 0) return null
   return `${f.partialTurns.toLocaleString('en-US')} partial ${f.partialTurns === 1 ? 'turn' : 'turns'}: counts may be low`
+}
+
+/** "2 turns couldn’t be read, so the totals may be low."; null when every turn was read. */
+export function unreadableText(n: number): string | null {
+  if (n <= 0) return null
+  return `${turnCount(n)} couldn’t be read, so the totals may be low. Update Kybern to include ${n === 1 ? 'it' : 'them'}.`
+}
+
+/**
+ * The Model breakdown counts a turn once for each model it used, so its turns can add up to more than the total.
+ * The sentence that says so, only when they do.
+ */
+export function modelTurnsText(view: Pick<UsageReportView, 'group' | 'rows' | 'total'>): string | null {
+  if (view.group !== 'model') return null
+  const sum = view.rows.reduce((n, r) => n + r.own.turns, 0)
+  return sum > view.total.turns ? 'A turn that used more than one model counts once for each.' : null
 }
 
 /** The note under the breakdown, one sentence: who reported their own cost, and what input counts. */
@@ -200,29 +221,61 @@ export function agentPlans(agents: readonly ProviderKind[], known: Partial<Recor
   })
 }
 
-/**
- * The plan prices set per agent after carrying over the single price earlier versions kept for every agent: it becomes
- * Claude Code's price unless Kybern read a priced Claude Code plan from its accounts or one is set already. Null when
- * nothing changes (the old value is dropped either way).
- */
-export function carryPlanCost(old: unknown, set: unknown, claude: readonly KnownPlan[] | undefined): Record<string, number> | null {
-  const price = Number(old)
-  if (!Number.isFinite(price) || price <= 0) return null
-  const current = set && typeof set === 'object' && !Array.isArray(set) ? set as Record<string, unknown> : {}
-  const own = current['claude-code']
-  if (typeof own === 'number' && own > 0) return null
-  if (claude?.some(plan => plan.monthly !== null)) return null
-  const kept = Object.fromEntries(Object.entries(current).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1]) && e[1] > 0))
-  return { ...kept, 'claude-code': price }
+/** What decides where the old single plan price goes, and when. */
+export interface CarryFacts {
+  /** The accounts list came back, and it has a signed-in (or not yet checked) Claude Code account. */
+  claudeAccount: boolean
+  /**
+   * A live `usage.limits` read for Claude Code has come back in this daemon run (its plan read, or the read failed),
+   * not values kept from an earlier run.
+   */
+  claudeRead: boolean
+  /** The agents with a turn in all the recorded usage; null until that summary has loaded. */
+  agentsWithTurns: readonly ProviderKind[] | null
 }
 
 /**
- * The subscription value: the estimate of the agents that have a plan against what their plans cost over the same
- * days (monthly × days / 30). Agents without a plan are left out (`leftOut`, those with turns). Null without a plan
- * or a priced turn of a planned agent. `atLeast` when some of those turns have no price, so the true value is higher.
+ * The agent that inherits the single plan price earlier versions kept for every agent, or null while Kybern can't
+ * tell yet: with a Claude Code account, until a live read says whether its plan is known. The price goes to the one
+ * agent the person has used, else to Claude Code.
+ */
+export function carryTarget(facts: CarryFacts): ProviderKind | null {
+  if (facts.claudeAccount && !facts.claudeRead) return null
+  if (!facts.agentsWithTurns) return null
+  return facts.agentsWithTurns.length === 1 ? facts.agentsWithTurns[0]! : 'claude-code'
+}
+
+/** Whether a limits entry comes from a live read in this daemon run: values kept from the last run don't count. */
+export function readLive(entry: { source?: string; stale?: string }): boolean {
+  if (entry.stale) return entry.stale !== 'from_last_run'
+  return entry.source === 'live'
+}
+
+/**
+ * The plan prices set per agent after carrying the old single price over to `target`: unless Kybern read a priced plan
+ * for it from its accounts or a price is set for it already, which is never overwritten. Null when nothing changes
+ * (the old value is dropped either way).
+ */
+export function carryPlanCost(old: unknown, set: unknown, target: ProviderKind, targetPlans: readonly KnownPlan[] | undefined): Record<string, number> | null {
+  const price = Number(old)
+  if (!Number.isFinite(price) || price <= 0) return null
+  const current = set && typeof set === 'object' && !Array.isArray(set) ? set as Record<string, unknown> : {}
+  const own = current[target]
+  if (typeof own === 'number' && own > 0) return null
+  if (targetPlans?.some(plan => plan.monthly !== null)) return null
+  const kept = Object.fromEntries(Object.entries(current).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1]) && e[1] > 0))
+  return { ...kept, [target]: price }
+}
+
+/**
+ * The subscription value: the estimate of the agents that have a plan and a turn in the period against what those
+ * plans cost over the same days (monthly × days / 30). A plan whose agent had no turn isn't counted, and agents
+ * with turns but no plan are left out (`leftOut`). Null without such a plan or a priced turn of a planned agent.
+ * `atLeast` when some of those turns have no price, so the true value is higher.
  */
 export function planValue(view: UsageReportView, plans: readonly AgentPlan[]) {
-  const planned = plans.filter(p => p.monthly !== null && p.monthly > 0)
+  const used = new Set(view.agents.filter(a => a.figures.turns > 0).map(a => a.provider))
+  const planned = plans.filter(p => p.monthly !== null && p.monthly > 0 && used.has(p.provider))
   const covered = view.agents.filter(a => planned.some(p => p.provider === a.provider))
   if (!planned.length || !covered.some(a => pricedTurns(a.figures) > 0)) return null
   const days = periodDays(view)
@@ -232,8 +285,8 @@ export function planValue(view: UsageReportView, plans: readonly AgentPlan[]) {
   return { multiple: spent / planCost, planCost, spent, days, atLeast: covered.some(a => a.figures.cost.unpricedTurns > 0), leftOut }
 }
 
-/** "4.2×", "31×". */
-export const multipleText = (m: number) => `${m >= 10 ? Math.round(m).toLocaleString('en-US') : m.toFixed(1)}×`
+/** "4.2×", "31×", and "<0.1×" below a tenth, which would round to "0.0×". */
+export const multipleText = (m: number) => m < 0.1 ? '<0.1×' : `${m >= 10 ? Math.round(m).toLocaleString('en-US') : m.toFixed(1)}×`
 
 // ---- chart ----
 

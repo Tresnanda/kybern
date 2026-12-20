@@ -68,13 +68,16 @@ export function processedTokens(row: SummaryRow): number {
 
 /**
  * A row's estimate at API prices: "$2.18", or "Not priced" when none of its
- * turns has a price (never "$0.00"). `unpriced` counts its turns without one.
+ * turns has a price and it carries no dollars (never "$0.00"). A turn with an
+ * unpriced part counts as not priced, so a row can have dollars and every turn
+ * counted in `unpriced`: it shows the dollars.
  */
 export function estimateText(row: SummaryRow): { text: string; missing: boolean; unpriced: number } {
   if (!row.figures) return { text: formatUsd(row.cost_usd) ?? "$0.00", missing: false, unpriced: 0 };
   const { cost, turns } = row.figures;
-  if (turns > 0 && cost.unpriced_turns >= turns) return { text: "Not priced", missing: true, unpriced: cost.unpriced_turns };
-  return { text: formatUsd(cost.model_priced_usd + cost.provider_reported_usd) ?? "$0.00", missing: false, unpriced: cost.unpriced_turns };
+  const usd = cost.model_priced_usd + cost.provider_reported_usd;
+  if (turns > 0 && cost.unpriced_turns >= turns && usd === 0) return { text: "Not priced", missing: true, unpriced: cost.unpriced_turns };
+  return { text: formatUsd(usd) ?? "$0.00", missing: false, unpriced: cost.unpriced_turns };
 }
 
 /** "Ann", "Ann and Bo", "Ann, Bo and Cy", "Ann, Bo and 2 others": distinct names, in order. */

@@ -177,3 +177,77 @@ async fn old_claude_rows_price_their_cache_writes_for_an_hour() {
         assert!(((estimate - reported) / reported).abs() <= 0.02, "${estimate} against Claude Code's ${reported}");
     }
 }
+
+/// A Claude row recorded since v37 sets `model_calls`; without a one-hour split (Bedrock, Vertex, a proxy, an older
+/// CLI, merged segments) its cache writes are priced at the five-minute rate. Only pre-v37 rows get the hour.
+#[tokio::test]
+async fn new_claude_rows_without_a_split_price_their_cache_writes_for_five_minutes() {
+    let table = shipped_table().await;
+    let counted = || TurnUsage::counted(TurnUsageStatus::Complete, 60_000, Some(20_000), Some(30_000), 500, None);
+    let five_minutes = table.estimate(&PriceUsage::new(
+        "claude-opus-5-5",
+        Tokens { input: 60_000, cached_input: 20_000, cache_creation: 30_000, cache_creation_1h: 0, output: 500, reasoning: 0 },
+    ));
+    let five_minutes = five_minutes.cost_usd.unwrap();
+    let priced = |usage: TurnUsage| {
+        let rows = [row(Uuid::now_v7(), ProviderKind::ClaudeCode, "claude-opus-5-5", usage, "2026-12-19")];
+        usd(&summarize(&table, &rows, &[], UsageGroup::Provider).total.figures.unwrap())
+    };
+    for calls in [Some(3), Some(0)] {
+        let mut usage = counted();
+        usage.model_calls = calls;
+        assert!((priced(usage) - five_minutes).abs() < 1e-12, "model_calls {calls:?}: five-minute writes");
+    }
+    assert!(priced(counted()) > five_minutes * 1.1, "a pre-v37 row (no model_calls) writes for an hour");
+}
+
+/// A turn with no counts (an old row recorded with nothing) is unpriced, never $0.
+#[tokio::test]
+async fn a_turn_without_counts_is_unpriced() {
+    let table = shipped_table().await;
+    let empty = TurnUsage::from_legacy(&Usage::default(), TurnUsageStatus::Partial);
+    assert_eq!(empty.status, TurnUsageStatus::Unavailable);
+    let rows = [row(Uuid::now_v7(), ProviderKind::Codex, "gpt-5.5", empty, "2026-12-19")];
+    let total = summarize(&table, &rows, &[], UsageGroup::Provider).total.figures.unwrap();
+    assert_eq!((total.turns, total.cost.unpriced_turns, usd(&total)), (1, 1, 0.0));
+}
+
+/// How each grouping counts turns (`UsageRow`'s notes): a turn that ran two models counts in both model rows, so
+/// model rows' turns add up to more than the total while their tokens still add up; a subagent thread has no row.
+#[tokio::test]
+async fn model_rows_count_a_turn_per_model_and_subagent_threads_have_no_row() {
+    let table = shipped_table().await;
+    let (parent, child) = (Uuid::now_v7(), Uuid::now_v7());
+    let ledger = |model: &str, input: u64, output: u64| ModelTokenUsage {
+        model: model.into(),
+        input_tokens: input,
+        cached_input_tokens: 0,
+        cache_creation_tokens: 0,
+        cache_creation_1h_tokens: None,
+        output_tokens: output,
+        calls: Some(1),
+        reported_cost_usd: None,
+    };
+    let mut usage = TurnUsage::counted(TurnUsageStatus::Complete, 1_000, Some(0), Some(0), 100, None);
+    usage.model_usage = vec![ledger("claude-opus-5-5", 1_000, 100), ledger("claude-haiku-5-5", 3_000, 300)];
+    usage.other_usage = Some(kybern_protocol::OtherTokenUsage { input_tokens: 3_000, output_tokens: 300 });
+    usage.has_subagents = true;
+    usage.model_calls = Some(1);
+    let mut inside = TurnUsage::counted(TurnUsageStatus::Complete, 3_000, Some(0), Some(0), 300, None);
+    inside.counted_in_parent = true;
+    let rows = [
+        row(parent, ProviderKind::ClaudeCode, "claude-opus-5-5", usage, "2026-12-19"),
+        row(child, ProviderKind::ClaudeCode, "claude-haiku-5-5", inside, "2026-12-19"),
+    ];
+    let threads =
+        [thread(parent, "Fix login", ProviderKind::ClaudeCode, None), thread(child, "Explore", ProviderKind::ClaudeCode, Some(parent))];
+    let by_model = summarize(&table, &rows, &threads, UsageGroup::Model);
+    assert_eq!(by_model.total.turns, 1);
+    let turns: Vec<u64> = by_model.rows.iter().map(|row| row.turns).collect();
+    assert_eq!(turns, [1, 1], "one turn in each model's row");
+    let tokens: u64 = by_model.rows.iter().map(|row| row.figures.as_ref().map_or(0, |f| f.tokens.input + f.tokens.output)).sum();
+    assert_eq!(tokens, 4_400, "the tokens still add up to the total");
+    let by_thread = summarize(&table, &rows, &threads, UsageGroup::Thread);
+    assert_eq!(by_thread.rows.iter().map(|row| row.key.clone()).collect::<Vec<_>>(), [parent.to_string()]);
+    assert_eq!(by_thread.rows[0].with_subagents.as_ref().map(|all| all.subagents), Some(1));
+}

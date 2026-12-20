@@ -20,9 +20,10 @@
 //! A scratch daemon started with `KYBERN_PRICE_FEED_FAKE=<litellm-shaped.json>` refreshes from that file instead.
 //!
 //! **Warming.** Reading the table costs a gunzip and a parse of about 1 MB of JSON. The book never does that on the
-//! caller's thread: the first `table`, `estimate`, `status` or `refresh` awaits it on the blocking pool. The daemon
-//! calls [`PriceBook::warm`] as it starts serving, so the first `usage.summary` finds the table ready instead of
-//! waiting for it. Warming reads files only; it never builds the HTTP client or fetches.
+//! caller's thread: the first `table`, `estimate`, `status` or `refresh` awaits it on the blocking pool. Nothing
+//! loads it when the daemon starts: the first `usage.*` call does. `usage.limits` calls [`PriceBook::warm`], which
+//! loads it in the background, and `usage.summary` awaits it (a few milliseconds the first time the Usage page
+//! opens). Warming reads files only; it never builds the HTTP client or fetches.
 mod estimate;
 mod shipped;
 mod table;
@@ -235,8 +236,8 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-/// The daemon-owned price table. Cheap to clone; inert until first used: it reads no file, builds no HTTP client
-/// and fetches nothing before then.
+/// The daemon-owned price table. Cheap to clone; inert until first used (the daemon's first `usage.*` call): it
+/// reads no file, builds no HTTP client and fetches nothing before then.
 #[derive(Clone)]
 pub struct PriceBook {
     inner: Arc<BookInner>,
@@ -288,6 +289,9 @@ impl PriceBook {
     /// Loads the table on the blocking pool in the background, so the first request that prices finds it ready.
     /// Reads files only. Does nothing outside a Tokio runtime.
     pub fn warm(&self) {
+        if self.inner.first_load.initialized() {
+            return;
+        }
         let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
         let book = self.clone();
         runtime.spawn(async move { book.ensure_loaded_at(now_ms()).await });

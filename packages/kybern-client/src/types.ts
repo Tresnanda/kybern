@@ -3742,6 +3742,8 @@ export interface UsageSummaryResult {
   first_day?: string | null;
   /** Every agent with a turn in the period. */
   agents?: { provider: ProviderKind; figures: UsageFigures }[];
+  /** Recorded turns the daemon couldn't read, left out of every figure; absent when 0. Above 0 the totals may be low. */
+  unreadable_turns?: number;
 }
 
 export interface UsageLimitsParams {

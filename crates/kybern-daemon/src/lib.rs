@@ -432,8 +432,6 @@ async fn serve() -> Result<()> {
     };
     // The askpass endpoint checks which process holds the connection (`askpass::connection_owned_by`).
     // TCP_NODELAY: previews, relayed pages and session frames are small, latency-bound writes.
-    // The Usage page's price table, read on the blocking pool while the daemon starts answering.
-    state.pricing.warm();
     use axum::serve::ListenerExt as _;
     let listener = listener.tap_io(|socket| {
         let _ = socket.set_nodelay(true);

@@ -74,6 +74,7 @@ export function summaryReport(input: SummaryInput): UsageReportView {
     end,
     days: daily,
     agents,
+    unreadableTurns: summary.unreadable_turns ?? 0,
     rows: rows.map(r => {
       const provider = r.provider ?? (group === 'provider' ? r.key as ProviderKind : group === 'thread' ? input.providerOf?.(r.key) : undefined)
       const label = group === 'provider' ? names[r.key] ?? r.key
@@ -89,4 +90,10 @@ export function summaryReport(input: SummaryInput): UsageReportView {
       }
     }),
   }
+}
+
+/** The agents with a turn in an agent-grouped answer; an older daemon's rows are keyed by agent. */
+export function agentsWithTurns(result: UsageSummaryResult): ProviderKind[] {
+  if (result.agents) return result.agents.filter(a => a.figures.turns > 0).map(a => a.provider)
+  return result.rows.filter(r => r.turns > 0).map(r => r.key as ProviderKind)
 }

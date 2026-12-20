@@ -624,13 +624,20 @@ fn turn_tokens(usage: &Usage, turn: Option<&TurnUsage>) -> String {
     format!("{input} in ({cached} cached) / {output} out tokens{}", if partial { " (partial)" } else { "" })
 }
 
-/// The estimate at API list prices, or "not priced" when no turn has a price; never $0 for those.
+/// The estimate at API list prices, or "not priced" when no turn has a price and no dollars were counted; never $0
+/// for those.
 fn estimate(figures: &UsageFigures) -> String {
     let cost = &figures.cost;
-    if figures.turns > 0 && cost.unpriced_turns >= figures.turns {
+    let usd = cost.model_priced_usd + cost.provider_reported_usd;
+    if figures.turns > 0 && cost.unpriced_turns >= figures.turns && usd == 0.0 {
         return "not priced".into();
     }
-    format!("${:.2}", cost.model_priced_usd + cost.provider_reported_usd)
+    dollars(usd)
+}
+
+/// "$1.25", and "<$0.01" for a priced amount that would round to "$0.00".
+fn dollars(usd: f64) -> String {
+    if usd > 0.0 && usd < 0.005 { "<$0.01".into() } else { format!("${usd:.2}") }
 }
 
 pub fn usage(r: &UsageSummaryResult) {
@@ -665,8 +672,22 @@ pub fn usage(r: &UsageSummaryResult) {
         );
     };
     for row in &r.rows {
-        let Some(figures) = &row.figures else { continue };
-        line(row.label.as_deref().unwrap_or(&row.key), figures);
+        let name = row.label.as_deref().unwrap_or(&row.key);
+        let Some(figures) = &row.figures else {
+            // A row without priced figures (a mixed answer): its name and turns, the rest unknown.
+            println!(
+                "{:<28} {:>6} {:>8} {:>12} {:>12} {:>10} {:>11}",
+                name.chars().take(28).collect::<String>(),
+                row.turns,
+                "—",
+                "—",
+                "—",
+                "—",
+                "—"
+            );
+            continue;
+        };
+        line(name, figures);
         if let Some(all) = &row.with_subagents {
             line(&format!("  with {} subagent{}", all.subagents, if all.subagents == 1 { "" } else { "s" }), &all.figures);
         }
@@ -690,7 +711,18 @@ pub fn usage(r: &UsageSummaryResult) {
     }
     if !total.cost.reported_by.is_empty() {
         let names: Vec<&str> = total.cost.reported_by.iter().map(|kind| kind.as_str()).collect();
-        println!("Reported by the agent itself: {} (${:.2}).", names.join(", "), total.cost.provider_reported_usd);
+        println!("Reported by the agent itself: {} ({}).", names.join(", "), dollars(total.cost.provider_reported_usd));
+    }
+    if r.rows.iter().map(|row| row.turns).sum::<u64>() > total.turns {
+        println!("A turn that used more than one model counts once for each.");
+    }
+    if r.unreadable_turns > 0 {
+        let n = r.unreadable_turns;
+        println!(
+            "{n} {} be read, so the totals may be low. Update Kybern to include {}.",
+            if n == 1 { "turn couldn't" } else { "turns couldn't" },
+            if n == 1 { "it" } else { "them" }
+        );
     }
 }
 

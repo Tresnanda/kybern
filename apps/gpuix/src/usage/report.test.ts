@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { contextFigures } from './context.ts'
 import { CONTEXTS, figures, mixed } from './fixtures.ts'
-import { agentPlans, carryPlanCost, chartBars, costText, dollars, knownPlan, noteText, partialText, periodDays, planValue, tokenCount } from './report.ts'
+import { agentPlans, carryPlanCost, carryTarget, chartBars, costText, dollars, knownPlan, modelTurnsText, multipleText, noteText, partialText, periodDays, planValue, readLive, tokenCount, unreadableText } from './report.ts'
 
 describe('cost text', () => {
   test('a row with no priced turn reads Not priced, never $0.00 or <$0.01', () => {
@@ -10,6 +10,9 @@ describe('cost text', () => {
   test('a partly priced row shows its estimate and how many turns are left out', () => {
     expect(costText(figures({ turns: 12, input: 2, cached: 1, output: 0.1, priced: 2.18, unpriced: 4 }))).toEqual({ text: '$2.18', missing: false, unpriced: '4 turns not priced' })
     expect(costText(figures({ turns: 2, input: 1, cached: 0, output: 0, priced: 0.4, unpriced: 1 })).unpriced).toBe('1 turn not priced')
+  })
+  test('a row whose every turn has an unpriced part still shows its dollars, with the count, as the headline does', () => {
+    expect(costText(figures({ turns: 3, input: 1, cached: 0, output: 0, priced: 1.5, unpriced: 3 }))).toEqual({ text: '$1.50', missing: false, unpriced: '3 turns not priced' })
   })
   test('a priced amount under a cent is <$0.01; a priced zero is $0.00', () => {
     expect(costText(figures({ turns: 1, input: 0.001, cached: 0, output: 0, priced: 0.004 })).text).toBe('<$0.01')
@@ -35,7 +38,7 @@ test('token counts reach billions', () => {
 })
 
 describe('all time means all time', () => {
-  const view = { period: 'all' as const, start: '2026-06-03', end: '2026-12-19', days: [{ day: '2026-06-03', tokens: 5 }, { day: '2026-12-19', tokens: 7 }] }
+  const view = { period: 'all' as const, start: '2026-06-03', end: '2026-12-19', days: [{ day: '2026-06-03', tokens: 5 }, { day: '2026-12-19', tokens: 7 }], unreadableTurns: 0 }
   test('the chart covers the whole history, a bar a month past 26 weeks', () => {
     const { bars, unit } = chartBars(view)
     expect(unit).toBe('month')
@@ -63,6 +66,15 @@ describe('all time means all time', () => {
 })
 
 describe('a plan price per agent', () => {
+  test('only plans of agents with a turn in the period count', () => {
+    const claude = figures({ turns: 10, input: 1, cached: 0, output: 0, priced: 70 })
+    const view = { period: '7' as const, start: '2026-12-13', end: '2026-12-19', days: [], group: 'provider' as const, rows: [], total: claude, agents: [{ provider: 'claude-code' as const, figures: claude }], unreadableTurns: 0 }
+    const value = planValue(view, agentPlans(['claude-code'], { 'claude-code': [knownPlan('claude-code', 'Max (5x)')], codex: [knownPlan('codex', 'Pro')] }, {}))!
+    expect(value.planCost).toBeCloseTo(100 * 7 / 30)
+  })
+  test('a multiple below a tenth reads <0.1×', () => {
+    expect([multipleText(0.005), multipleText(0.1), multipleText(4.24), multipleText(31.4)]).toEqual(['<0.1×', '0.1×', '4.2×', '31×'])
+  })
   test('a plan Kybern read is priced by its name; a price the person set wins', () => {
     expect([knownPlan('claude-code', 'Max (20x)').monthly, knownPlan('codex', 'Plus').monthly, knownPlan('codex', 'Team').monthly]).toEqual([200, 20, null])
     const plans = agentPlans(['claude-code', 'codex', 'opencode'], { 'claude-code': [knownPlan('claude-code', 'Max (5x)')], codex: [knownPlan('codex', 'Plus')] }, { codex: 25 })
@@ -96,14 +108,41 @@ describe('context meter', () => {
   })
 })
 
-describe('the old single plan price carries over to Claude Code', () => {
-  test('when Kybern knows no priced Claude Code plan and none is set', () => {
-    expect(carryPlanCost(200, { codex: 20 }, undefined)).toEqual({ codex: 20, 'claude-code': 200 })
-    expect(carryPlanCost('100', {}, [knownPlan('claude-code', 'Enterprise')])).toEqual({ 'claude-code': 100 })
+describe('the old single plan price carries over', () => {
+  test('to Claude Code when Kybern knows no priced Claude Code plan and none is set', () => {
+    expect(carryPlanCost(200, { codex: 20 }, 'claude-code', undefined)).toEqual({ codex: 20, 'claude-code': 200 })
+    expect(carryPlanCost('100', {}, 'claude-code', [knownPlan('claude-code', 'Enterprise')])).toEqual({ 'claude-code': 100 })
   })
   test('not over a plan read from its accounts or a price already set', () => {
-    expect(carryPlanCost(200, {}, [knownPlan('claude-code', 'Max (20x)')])).toBeNull()
-    expect(carryPlanCost(200, { 'claude-code': 100 }, undefined)).toBeNull()
-    expect(carryPlanCost(null, {}, undefined)).toBeNull()
+    expect(carryPlanCost(200, {}, 'claude-code', [knownPlan('claude-code', 'Max (20x)')])).toBeNull()
+    expect(carryPlanCost(200, { 'claude-code': 100 }, 'claude-code', undefined)).toBeNull()
+    expect(carryPlanCost(200, { codex: 25 }, 'codex', undefined)).toBeNull()
+    expect(carryPlanCost(null, {}, 'claude-code', undefined)).toBeNull()
+  })
+  test('with a Claude Code account, only after a live read of its limits', () => {
+    expect(carryTarget({ claudeAccount: true, claudeRead: false, agentsWithTurns: ['claude-code'] })).toBeNull()
+    expect(carryTarget({ claudeAccount: true, claudeRead: true, agentsWithTurns: ['claude-code', 'codex'] })).toBe('claude-code')
+    expect([readLive({ source: 'live' }), readLive({ source: 'live', stale: 'from_last_run' }), readLive({ source: 'stored' }), readLive({ source: 'live', stale: 'throttled' })]).toEqual([true, false, false, true])
+  })
+  test('to the one agent with turns, else Claude Code', () => {
+    expect(carryTarget({ claudeAccount: false, claudeRead: false, agentsWithTurns: null })).toBeNull()
+    expect(carryTarget({ claudeAccount: false, claudeRead: false, agentsWithTurns: ['codex'] })).toBe('codex')
+    expect(carryTarget({ claudeAccount: true, claudeRead: true, agentsWithTurns: ['codex'] })).toBe('codex')
+    expect(carryTarget({ claudeAccount: false, claudeRead: false, agentsWithTurns: ['codex', 'cursor'] })).toBe('claude-code')
+    expect(carryTarget({ claudeAccount: false, claudeRead: false, agentsWithTurns: [] })).toBe('claude-code')
+  })
+})
+
+describe('notes', () => {
+  test('the Model breakdown says a turn counts once per model, only when its turns add up to more than the total', () => {
+    const one = figures({ turns: 1, input: 1, cached: 0, output: 0, priced: 1 })
+    const rows = [{ key: 'a', label: 'a', own: one }, { key: 'b', label: 'b', own: one }]
+    expect(modelTurnsText({ group: 'model', rows, total: one })).toBe('A turn that used more than one model counts once for each.')
+    expect(modelTurnsText({ group: 'model', rows: rows.slice(0, 1), total: one })).toBeNull()
+    expect(modelTurnsText({ group: 'provider', rows, total: one })).toBeNull()
+  })
+  test('unreadable turns say the totals may be low', () => {
+    expect(unreadableText(0)).toBeNull()
+    expect(unreadableText(2)).toBe('2 turns couldn’t be read, so the totals may be low. Update Kybern to include them.')
   })
 })

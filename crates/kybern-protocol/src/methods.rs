@@ -3096,10 +3096,18 @@ pub struct UsageWithSubagents {
     pub figures: UsageFigures,
 }
 
+/// One group of a usage summary.
+///
+/// Turn counts depend on the grouping. Agent and day rows split the turns: their counts add up to the total. A
+/// model row counts every turn that ran the model, so a turn that ran two models (a main agent and its subagent,
+/// say) counts once in each model's row and the model rows' turns can add up to more than the total; their tokens
+/// and dollars still add up. A thread row counts the thread's own turns; a subagent thread's turns are only in
+/// its parent's `with_subagents`, never in a row of their own.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct UsageRow {
     /// The agent kind, the model id as the harness reported it, a `YYYY-MM-DD` UTC day or a thread id.
     pub key: String,
+    /// Turns in this group; see the type's notes on how each grouping counts them.
     pub turns: u64,
     /// The counts in the legacy shape older clients read: input without cache reads and writes.
     pub usage: Usage,
@@ -3150,6 +3158,14 @@ pub struct UsageSummaryResult {
     /// Every agent with a turn in the period.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<UsageAgent>,
+    /// Recorded turns this daemon couldn't read (from a newer Kybern on another machine, say), left out of every
+    /// figure: when it is above 0 the totals may be low.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub unreadable_turns: u64,
+}
+
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 method!(UsageSummary, "usage.summary", Some(Scope::OrchestrationRead), UsageSummaryParams, UsageSummaryResult);
 

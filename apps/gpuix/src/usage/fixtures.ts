@@ -66,7 +66,7 @@ function report(period: UsagePeriod, group: UsageGroup, rows: UsageRowView[], st
   const length = Math.round((Date.parse(`${END}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000) + 1
   // By day, the chart is the rows themselves.
   const days = group === 'day' ? rows.map(r => ({ day: r.key, tokens: total(r.own) })) : series(END, length, total(all), seed)
-  return { period, group, total: all, start, end: END, days, rows, agents: agents ?? rows.map(r => ({ provider: r.provider!, figures: r.own })) }
+  return { period, group, total: all, start, end: END, days, rows, agents: agents ?? rows.map(r => ({ provider: r.provider!, figures: r.own })), unreadableTurns: 0 }
 }
 
 // ---- a normal month: Claude Code and Codex, everything priced ----
@@ -123,10 +123,10 @@ const fixAll = sum([fix, figures({ turns: 6, input: 3.9, cached: 3.1, written: 0
 const review = figures({ turns: 7, input: 4.2, cached: 3.7, output: 0.05, priced: 3.12, savings: 4.1 })
 const docs = figures({ turns: 3, input: 0.9, cached: 0.6, output: 0.02, reported: 0.38, reportedBy: ['opencode'] })
 export const subagents = report('30', 'thread', [
-  row('t1', 'Kybern cost and token accuracy audit', lead, 'claude-code', { subagents: 4, figures: leadAll }),
-  row('t2', 'Fix the relay token check', fix, 'claude-code', { subagents: 1, figures: fixAll }),
-  row('t3', 'Review the Windows installer changes', review, 'codex'),
-  row('t4', 'Tidy the release notes', docs, 'opencode'),
+  row('t1', 'Add a settings page', lead, 'claude-code', { subagents: 4, figures: leadAll }),
+  row('t2', 'Fix login', fix, 'claude-code', { subagents: 1, figures: fixAll }),
+  row('t3', 'Update docs', review, 'codex'),
+  row('t4', 'Write release notes', docs, 'opencode'),
 ], '2026-11-20', 13, sum([leadAll, fixAll, review, docs]), [{ provider: 'claude-code', figures: sum([leadAll, fixAll]) }, { provider: 'codex', figures: review }, { provider: 'opencode', figures: docs }])
 
 // ---- all time: since June, by month ----
@@ -138,7 +138,7 @@ export const allTime = report('all', 'provider', [
   row('cursor', 'Cursor', figures({ turns: 88, input: 21, cached: 0, output: 0.4, unpriced: 88 }), 'cursor'),
 ], '2026-06-03', 17)
 
-export const empty: UsageReportView = { period: '7', group: 'provider', total: NO_USAGE, start: '2026-12-13', end: END, days: [], rows: [], agents: [] }
+export const empty: UsageReportView = { period: '7', group: 'provider', total: NO_USAGE, start: '2026-12-13', end: END, days: [], rows: [], agents: [], unreadableTurns: 0 }
 
 export const REPORTS: Record<string, UsageReportView> = { normal, 'large-month': largeMonth, mixed, partial, subagents, 'all-time': allTime, empty }
 

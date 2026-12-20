@@ -13,7 +13,7 @@ import { load, save as savePreference } from '../pulls/persist.ts'
 import { Button } from '../kit/Button.tsx'
 import { TextField } from '../kit/Field.tsx'
 import { column, row } from './controls.tsx'
-import { agentPlans, axisLabels, chartBars, costText, dollars, multipleText, noteText, partialText, planValue, processed, tokenCount, uncachedInput, type KnownPlan, type UsageFigures, type UsageReportView, type UsageRowView } from './report.ts'
+import { agentPlans, axisLabels, chartBars, costText, dollars, modelTurnsText, multipleText, noteText, partialText, planValue, processed, tokenCount, uncachedInput, unreadableText, type KnownPlan, type UsageFigures, type UsageReportView, type UsageRowView } from './report.ts'
 
 export interface ReportMotion {
   /** Bumped for a keyboard change: the headline numbers show at once instead of swapping. */
@@ -39,8 +39,9 @@ export function usageReportSections(view: UsageReportView, motion: ReportMotion,
   sections.push({ key: 'plan', content: <PlanValue view={view} known={known} /> })
   sections.push({ key: 'chart', content: <Activity view={view} motion={motion} /> })
   sections.push({ key: 'breakdown', content: <Rise kind="pane" play={motion.pane}><div style={{ ...column, gap: 20, paddingBottom: 12 }}><Heading title="Breakdown" /><BreakdownHeader group={view.group} /></div></Rise> })
-  for (const r of view.rows) sections.push({ key: `row-${r.key}`, content: <Rise kind="pane" play={motion.pane}><BreakdownRow row={r} group={view.group} max={Math.max(1, ...view.rows.map(x => processed(x.own.tokens)))} /></Rise> })
-  sections.push({ key: 'note', content: <Note figures={view.total} /> })
+  const max = view.rows.reduce((n, r) => Math.max(n, processed(r.own.tokens)), 1)
+  for (const r of view.rows) sections.push({ key: `row-${r.key}`, content: <Rise kind="pane" play={motion.pane}><BreakdownRow row={r} group={view.group} max={max} /></Rise> })
+  sections.push({ key: 'note', content: <Note view={view} /> })
   return sections
 }
 
@@ -273,11 +274,16 @@ function PartialMark() {
   return <div style={{ width: 7, height: 7, borderRadius: 4, borderWidth: 1.5, borderColor: t.textSecondary, flexShrink: 0 }} />
 }
 
-function Note({ figures }: { figures: UsageFigures }) {
+function Note({ view }: { view: UsageReportView }) {
   const t = useTheme()
+  const figures = view.total
+  const perModel = modelTurnsText(view)
+  const unreadable = unreadableText(view.unreadableTurns)
   return (
     <div style={{ ...column, gap: 10 }}>
       <Label color={t.textSecondary} size={12} lineHeight={19}>{noteText(figures.cost, PROVIDER_NAMES)}</Label>
+      {perModel && <Label color={t.textSecondary} size={12} lineHeight={19}>{perModel}</Label>}
+      {unreadable && <Label color={t.textSecondary} size={12} lineHeight={19}>{unreadable}</Label>}
       {figures.partialTurns > 0 && <div style={{ ...row, gap: 8 }}><PartialMark /><Label color={t.textSecondary} size={12} lineHeight={19}>Partial: the turn failed or was recorded before full token counts, so its numbers may be low.</Label></div>}
     </div>
   )

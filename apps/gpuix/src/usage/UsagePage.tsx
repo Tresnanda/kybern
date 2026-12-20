@@ -2,11 +2,11 @@ import { N } from '../nav/glyphs.ts'
 import { ProblemLine } from '../problems/Line.tsx'
 import { resolveAction } from '../problems/actions.ts'
 import { asError } from '../../../../packages/kybern-client/src/problem.ts'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { PROVIDER_NAMES, limitLabel, limitLeftLabel, limitPace, limitUsed, limitTone, resetIn, staleCaption, staleFix, updatedAgo } from '@/lib/providerUsage'
 import { accountsOfKind, limitsForAccount } from '@/lib/accountUi'
 import type { AccountSummary, ProviderKind, UsageLimitsResult, UsageGroup, UsageSummaryResult, ProviderLimits } from '../../../../packages/kybern-client/src/types.ts'
-import { getClient, useApp } from '../state.ts'
+import { getClient, getState, useApp } from '../state.ts'
 import { askLimits } from '../nav/live.ts'
 import { getNav, useNav } from '../nav/store.ts'
 import { Menu, MenuItem } from '../nav/overlay.tsx'
@@ -16,8 +16,8 @@ import { column, row } from './controls.tsx'
 import { Button } from '../kit/Button.tsx'
 import { Segmented } from '../kit/Segmented.tsx'
 import { reloadStoredPlans, usageReportSections } from './UsageReport.tsx'
-import { carryPlanCost, knownPlan, type KnownPlan, type UsagePeriod } from './report.ts'
-import { isLegacySummary, summaryReport } from './summary.ts'
+import { carryPlanCost, carryTarget, knownPlan, readLive, type KnownPlan, type UsagePeriod } from './report.ts'
+import { agentsWithTurns, isLegacySummary, summaryReport } from './summary.ts'
 import { load as loadPreference, save as savePreference } from '../pulls/persist.ts'
 
 const PERIODS = [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['all', 'All time']] as const
@@ -31,6 +31,7 @@ export function UsagePage() {
   const limits = useNav(s => s.limits)
   const refreshing = useNav(s => s.limitsRefreshing.length > 0)
   const [accounts, setAccounts] = useState<AccountSummary[]>([])
+  const [accountsListed, setAccountsListed] = useState(false)
   const [accountLimits, setAccountLimits] = useState<ProviderLimits[]>([])
   const [accountRevision, refreshAccounts] = useState(0)
   useEffect(() => {
@@ -38,10 +39,8 @@ export function UsagePage() {
     if (connection !== 'open' || !client) return
     let canceled = false
     const unsubscribe = client.onNotification('usage.limits.changed', event => { if (!canceled) setAccountLimits((event as UsageLimitsResult).accounts ?? []) })
-    const listed = client.call('providers.accounts.list', {}).then(r => { if (!canceled) setAccounts(r.accounts); return r.accounts })
-    const read = client.call('usage.limits', { cached: true, all_accounts: true, ...(accountRevision > 0 ? { refresh: true } : {}) }).then(r => { if (!canceled) setAccountLimits(r.accounts ?? []); return r.accounts ?? [] })
-    // The single plan price of earlier versions goes to Claude Code, once Kybern knows whether it read Claude Code's plan.
-    void Promise.all([listed, read]).then(([listedAccounts, readLimits]) => { if (!canceled) carryOldPlanCost(knownPlans(listedAccounts, readLimits, getNav().limits)) }, () => {})
+    void client.call('providers.accounts.list', {}).then(r => { if (!canceled) { setAccounts(r.accounts); setAccountsListed(true) } }, () => {})
+    void client.call('usage.limits', { cached: true, all_accounts: true, ...(accountRevision > 0 ? { refresh: true } : {}) }).then(r => { if (!canceled) setAccountLimits(r.accounts ?? []) }, () => {})
     return () => { canceled = true; unsubscribe() }
   }, [connection, accountRevision])
   const groups = [...new Set([...limits.map(l => l.provider), ...accountLimits.map(l => l.provider)])].flatMap(kind => {
@@ -93,7 +92,35 @@ export function UsagePage() {
   const loading = (!data || data.revision !== revision) && !error
   // The headline numbers keep the last answer while the next one loads, so they can swap instead of vanishing.
   const stats = data ?? loaded
-  const threads = useApp(s => s.threads)
+  // Built once per answer. Only an older daemon's thread rows need the app's threads, read when the answer arrives.
+  const view = useMemo(() => {
+    if (!stats) return null
+    const byId = isLegacySummary(stats.summary) && stats.group === 'thread' ? new Map(getState().threads.map(t => [t.id, t])) : null
+    return summaryReport({
+      ...stats,
+      names: PROVIDER_NAMES,
+      ...(byId ? { title: (key: string) => byId.get(key)?.title, providerOf: (key: string) => byId.get(key)?.provider.kind } : {}),
+    })
+  }, [stats])
+  // The single plan price of earlier versions goes to one agent, once Kybern can tell which (`carryTarget`): the
+  // agents with a turn in all the recorded usage are asked for once, only while that old price is still stored.
+  const [usedAgents, setUsedAgents] = useState<ProviderKind[] | null>(null)
+  useEffect(() => {
+    const client = getClient()
+    if (connection !== 'open' || !client || !oldPlanCostStored()) return
+    let canceled = false
+    void client.call('usage.summary', { group_by: 'provider' }).then(r => { if (!canceled) setUsedAgents(agentsWithTurns(r)) }, () => {})
+    return () => { canceled = true }
+  }, [connection])
+  useEffect(() => {
+    if (!accountsListed || !usedAgents) return
+    const target = carryTarget({
+      claudeAccount: accountsOfKind(accounts, 'claude-code').some(a => a.status === 'signed_in' || a.status === 'unknown'),
+      claudeRead: [...limits, ...accountLimits].some(l => l.provider === 'claude-code' && readLive(l)),
+      agentsWithTurns: usedAgents,
+    })
+    if (target) carryOldPlanCost(target, knownPlans(accounts, accountLimits, limits)[target])
+  }, [accountsListed, accounts, accountLimits, limits, usedAgents])
   // Entry only: once the first set of bars has painted, neither virtual remounts
   // nor period/group switches can replay the grow animation.
   useEffect(() => {
@@ -126,13 +153,7 @@ export function UsagePage() {
   }
   if (loading && !stats) sections.push({ key: 'loading', content: <div role="status" style={{ ...column, gap: 16 }}><Label color={t.textSecondary} size={12}>Loading usage…</Label><div style={{ height: 150, borderRadius: 10, backgroundColor: t.buttonSecondary }} /></div> })
   if (error) sections.push({ key: 'error', content: <div role="alert" style={{ ...column, gap: 10 }}><ProblemLine error={error} action={data ? 'refresh usage' : 'load usage'} retry={refreshAll} testId="usage-problem" />{data && <Label color={t.textSecondary}>Showing the last loaded totals.</Label>}</div> })
-  if (stats) {
-    const view = summaryReport({
-      ...stats,
-      names: PROVIDER_NAMES,
-      title: key => threads.find(t => t.id === key)?.title,
-      providerOf: key => threads.find(t => t.id === key)?.provider.kind,
-    })
+  if (view) {
     sections.push(...usageReportSections(view, { salt: statSalt.current, grow: entryMotion && !entryPlayed, instant: keyedPeriod.current, pane: panePlay }, () => changePeriod('all'), knownPlans(accounts, accountLimits, limits)))
   }
   return <div testId="page-usage" style={{ ...column, flexGrow: 1, minHeight: 0 }}><virtual-list testId="usage-scroll" style={{ flexGrow: 1, minHeight: 0 }} estimatedItemHeight={140}>{sections.map(({ key, content }) => <div key={key} style={{ ...row, width: '100%', justifyContent: 'center', paddingLeft: 40, paddingRight: 40, paddingTop: key === 'toolbar' ? 26 : key.startsWith('row-') ? 0 : key === 'mix' ? 20 : 28, paddingBottom: key === 'note' ? 64 : 0 }}><div style={{ ...column, flexGrow: 1, flexBasis: 0, width: '100%', maxWidth: 960 }}>{content}</div></div>)}</virtual-list></div>
@@ -164,17 +185,28 @@ function knownPlans(accounts: readonly AccountSummary[], accountLimits: readonly
   return known
 }
 
-/**
- * Earlier versions kept one plan price for every agent (`usage.plan-cost`). It becomes Claude Code's own price unless
- * Kybern read Claude Code's plan from its accounts or one is set, then the old value is dropped.
- */
-function carryOldPlanCost(known: Partial<Record<ProviderKind, KnownPlan[]>>) {
+/** Set once the old single price is gone, so later account and limit changes don't read the preferences again. */
+let oldPlanCostGone = false
+
+function oldPlanCostStored(): boolean {
+  if (oldPlanCostGone) return false
   const old = loadPreference('usage.plan-cost', null) as unknown
-  if (old === null || old === undefined) return
-  const next = carryPlanCost(old, loadPreference('usage.plan-costs', {}) as unknown, known['claude-code'])
+  if (old === null || old === undefined) oldPlanCostGone = true
+  return !oldPlanCostGone
+}
+
+/**
+ * Earlier versions kept one plan price for every agent (`usage.plan-cost`). It becomes `target`'s own price unless
+ * Kybern read a priced plan for it from its accounts or one is set, then the old value is dropped.
+ */
+function carryOldPlanCost(target: ProviderKind, known: readonly KnownPlan[] | undefined) {
+  if (!oldPlanCostStored()) return
+  const old = loadPreference('usage.plan-cost', null) as unknown
+  const next = carryPlanCost(old, loadPreference('usage.plan-costs', {}) as unknown, target, known)
   try {
     if (next) savePreference('usage.plan-costs', next)
     savePreference('usage.plan-cost', undefined)
+    oldPlanCostGone = true
     if (next) reloadStoredPlans()
   } catch {
     // Kept for the next visit: nothing is lost.

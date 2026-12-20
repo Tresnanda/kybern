@@ -997,6 +997,8 @@ async fn dispatch_part_11(state: &AppState, ctx: &ConnectionCtx, method: &str, s
             ok(crate::usage_summary::answer(state, p).await.map_err(internal)?)
         }
         UsageLimits::NAME => {
+            // The price table loads on the first `usage.*` call, so a Usage page opened next finds it ready.
+            state.pricing.warm();
             let p: UsageLimitsParams = parse_or_default(params)?;
             ok(state.orchestrator.usage().limits(p).await)
         }
