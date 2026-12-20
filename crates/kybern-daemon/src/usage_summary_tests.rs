@@ -154,3 +154,26 @@ async fn unpriced_and_reported_turns() {
     assert_eq!((alias.tokens.input, alias.tokens.cache_read), (6_000, 5_000), "old rows count the cache in the input");
     assert_eq!(summary.first_day.as_deref(), Some("2026-11-02"));
 }
+
+/// Claude Code rows from before the one-hour cache split (real rows from this machine, migrated by v37, with Claude
+/// Code's own figure kept as `claude_total_cost`): their cache writes are priced as one-hour writes.
+#[tokio::test]
+async fn old_claude_rows_price_their_cache_writes_for_an_hour() {
+    let table = shipped_table().await;
+    // (uncached input, output, cache reads, cache writes, Claude Code's cost)
+    let old = [
+        (2, 14, 8_338, 22_021, 0.1781236),
+        (14, 3_651, 185_453, 24_234, 0.304376),
+        (16, 1_435, 206_277, 25_421, 0.2735172),
+        (50, 12_545, 1_409_729, 66_978, 1.0690029),
+    ];
+    for (input, output, read, write, reported) in old {
+        let usage = TurnUsage::from_legacy(
+            &Usage { input_tokens: input, output_tokens: output, cache_read_tokens: read, cache_write_tokens: write },
+            TurnUsageStatus::Partial,
+        );
+        let rows = [row(Uuid::now_v7(), ProviderKind::ClaudeCode, "claude-opus-5-5", usage, "2026-11-10")];
+        let estimate = usd(&summarize(&table, &rows, &[], UsageGroup::Provider).total.figures.unwrap());
+        assert!(((estimate - reported) / reported).abs() <= 0.02, "${estimate} against Claude Code's ${reported}");
+    }
+}

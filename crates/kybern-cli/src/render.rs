@@ -675,10 +675,18 @@ pub fn usage(r: &UsageSummaryResult) {
     println!();
     println!("Estimate at API list prices, not your bill. Input includes cache reads and writes.");
     if total.cost.unpriced_turns > 0 {
-        println!("{} turns have no price (a model missing from the price table); their tokens are counted.", total.cost.unpriced_turns);
+        let n = total.cost.unpriced_turns;
+        println!(
+            "{n} {} no price (a model missing from the price table); the tokens are counted.",
+            if n == 1 { "turn has" } else { "turns have" }
+        );
     }
     if total.partial_turns > 0 {
-        println!("{} partial turns (failed, or recorded before full token counts): their numbers may be low.", total.partial_turns);
+        let n = total.partial_turns;
+        println!(
+            "{n} partial {} (failed, or recorded before full token counts): counts may be low.",
+            if n == 1 { "turn" } else { "turns" }
+        );
     }
     if !total.cost.reported_by.is_empty() {
         let names: Vec<&str> = total.cost.reported_by.iter().map(|kind| kind.as_str()).collect();

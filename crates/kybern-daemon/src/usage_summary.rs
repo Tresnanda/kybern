@@ -239,17 +239,28 @@ fn price_parts(table: &RateTable, parts: &[Counts], reasoning: &[Option<u64>], s
         .collect()
 }
 
+/// The one-hour part of `creation` cache writes when the record doesn't say. Claude Code's main agent writes its cache
+/// for an hour (every main-agent write in the real replays is one-hour), and Claude rows from before the split priced at
+/// the one-hour rate match Claude Code's own figure within 0.1%, against 19-37% under at the five-minute rate. Other
+/// harnesses: unknown counts at the five-minute rate.
+fn assumed_one_hour(row: &TurnUsageRow, creation: u64) -> u64 {
+    if row.provider == ProviderKind::ClaudeCode { creation } else { 0 }
+}
+
 fn ledger_counts(part: &ModelTokenUsage, single: bool, row: &TurnUsageRow) -> Counts {
     let usage = &row.turn_usage;
     // Ledgers without the one-hour split: a single-model turn's main-agent split is the best guess.
-    let one_hour = part.cache_creation_1h_tokens.or(if single { usage.cache_creation_1h_tokens } else { None });
+    let one_hour = part
+        .cache_creation_1h_tokens
+        .or(if single { usage.cache_creation_1h_tokens } else { None })
+        .unwrap_or_else(|| assumed_one_hour(row, part.cache_creation_tokens));
     Counts {
         model: part.model.clone(),
         tokens: Tokens {
             input: part.input_tokens,
             cached_input: part.cached_input_tokens,
             cache_creation: part.cache_creation_tokens,
-            cache_creation_1h: one_hour.unwrap_or(0),
+            cache_creation_1h: one_hour,
             output: part.output_tokens,
             reasoning: 0,
         },
@@ -265,7 +276,9 @@ fn main_counts(row: &TurnUsageRow) -> Counts {
             input: usage.input_tokens.unwrap_or(0),
             cached_input: usage.cached_input_tokens.unwrap_or(0),
             cache_creation: usage.cache_creation_tokens.unwrap_or(0),
-            cache_creation_1h: usage.cache_creation_1h_tokens.unwrap_or(0),
+            cache_creation_1h: usage
+                .cache_creation_1h_tokens
+                .unwrap_or_else(|| assumed_one_hour(row, usage.cache_creation_tokens.unwrap_or(0))),
             output: usage.output_tokens.unwrap_or(0),
             reasoning: usage.reasoning_tokens.unwrap_or(0),
         },
