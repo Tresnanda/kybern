@@ -72,6 +72,7 @@ pub mod pi;
 pub mod process_tree;
 pub mod registry;
 pub mod sessions;
+mod turn_tally;
 pub mod update;
 pub mod windows_path;
 

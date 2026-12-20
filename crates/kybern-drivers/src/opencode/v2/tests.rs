@@ -125,7 +125,7 @@ async fn a_root_turn_maps_v2_events_and_anchors_the_user_message() {
             "thought msg_a",
             "tool shell call_1 \"ls\"",
             "done call_1 \"a.txt\" false",
-            "context 165/1000",
+            "context 160/1000",
             "text msg_b:1 po",
             "message msg_b:1 pong",
             "turn Completed in=100 out=15 cache=50 cost=Some(0.5) anchor=Some(\"msg_x\")",
@@ -150,6 +150,79 @@ async fn interrupted_and_failed_executions_end_the_turn() {
     assert_eq!(error, "provider.auth: denied");
     let problem = problem.expect("a signed-out problem");
     assert_eq!((problem.kind, problem.subject.as_deref()), (kybern_protocol::rpc::ProblemKind::SignedOut, Some("opencode")));
+}
+
+fn step_started(message: &str) -> Value {
+    event("session.step.started", json!({"sessionID":"ses_root","model":{"providerID":"p","id":"m"},"assistantMessageID":message}))
+}
+
+fn step_end(ty: &str, message: &str, input: u64) -> Value {
+    event(
+        ty,
+        json!({"sessionID":"ses_root","assistantMessageID":message,"tokens":{"input":input,"output":2,"reasoning":1,"cache":{"read":4,"write":0}},"cost":0.25}),
+    )
+}
+
+async fn run(session: &OpencodeSession, frames: &[Value]) {
+    session.handle_event(&event("session.execution.started", json!({"sessionID":"ses_root"}))).await;
+    for frame in frames {
+        session.handle_event(frame).await;
+    }
+}
+
+fn settled_usage(events: Vec<DriverEvent>) -> (&'static str, TurnUsage) {
+    match events.into_iter().find(|event| matches!(event, DriverEvent::TurnCompleted { .. } | DriverEvent::TurnFailed { .. })) {
+        Some(DriverEvent::TurnCompleted { stop_reason: StopReason::Interrupted, turn_usage, .. }) => ("interrupted", turn_usage.unwrap()),
+        Some(DriverEvent::TurnCompleted { turn_usage, .. }) => ("completed", turn_usage.unwrap()),
+        Some(DriverEvent::TurnFailed { turn_usage, .. }) => ("failed", turn_usage.unwrap()),
+        _ => panic!("the turn must settle"),
+    }
+}
+
+#[tokio::test]
+async fn a_failed_step_counts_its_tokens_and_a_failed_turn_keeps_every_step() {
+    let (session, mut rx) = session("http://127.0.0.1:9");
+    let failed = event("session.execution.failed", json!({"sessionID":"ses_root","error":{"type":"provider","message":"overloaded"}}));
+    run(
+        &session,
+        &[
+            step_started("msg_a"),
+            step_end("session.step.ended", "msg_a", 10),
+            step_started("msg_b"),
+            step_end("session.step.failed", "msg_b", 20),
+            failed,
+        ],
+    )
+    .await;
+    let (how, usage) = settled_usage(drain(&mut rx));
+    assert_eq!((how, usage.status), ("failed", TurnUsageStatus::Partial));
+    assert_eq!((usage.model_calls, usage.input_tokens, usage.output_tokens), (Some(2), Some(10 + 20 + 8), Some(6)));
+    assert_eq!(usage.reported_cost.map(|cost| cost.usd), Some(0.5));
+}
+
+#[tokio::test]
+async fn an_interrupted_turn_is_partial_with_the_steps_that_finished() {
+    let (session, mut rx) = session("http://127.0.0.1:9");
+    let interrupted = event("session.execution.interrupted", json!({"sessionID":"ses_root","reason":"user"}));
+    run(&session, &[step_started("msg_a"), step_end("session.step.ended", "msg_a", 10), step_started("msg_b"), interrupted]).await;
+    let (how, usage) = settled_usage(drain(&mut rx));
+    assert_eq!((how, usage.status, usage.model_calls, usage.input_tokens), ("interrupted", TurnUsageStatus::Partial, Some(1), Some(14)));
+}
+
+#[tokio::test]
+async fn a_step_that_started_and_never_ended_leaves_the_turn_partial() {
+    let succeeded = || event("session.execution.succeeded", json!({"sessionID":"ses_root"}));
+    let (session, mut rx) = session("http://127.0.0.1:9");
+    // A step without tokens is not counted, as in T3 Code.
+    let untold = event("session.step.failed", json!({"sessionID":"ses_root","assistantMessageID":"msg_b"}));
+    run(&session, &[step_started("msg_a"), step_end("session.step.ended", "msg_a", 10), step_started("msg_b"), untold, succeeded()]).await;
+    let (how, usage) = settled_usage(drain(&mut rx));
+    assert_eq!((how, usage.status, usage.model_calls), ("completed", TurnUsageStatus::Partial, Some(1)));
+    // Every started step counted, and a replayed end counted once: complete.
+    let replayed = step_end("session.step.ended", "msg_c", 10);
+    run(&session, &[step_started("msg_c"), replayed.clone(), replayed, succeeded()]).await;
+    let (how, usage) = settled_usage(drain(&mut rx));
+    assert_eq!((how, usage.status, usage.model_calls, usage.input_tokens), ("completed", TurnUsageStatus::Complete, Some(1), Some(14)));
 }
 
 #[tokio::test]
@@ -972,8 +1045,15 @@ async fn a_settled_turn_reports_the_tokens_and_cost_of_the_steps_the_stream_miss
         .await;
     session.settle_after_reconnect().await;
     let events = drain(&mut rx);
-    let Some(DriverEvent::TurnCompleted { usage, cost_usd, .. }) = events.last() else { panic!("{events:?}") };
+    let Some(DriverEvent::TurnCompleted { usage, cost_usd, turn_usage, .. }) = events.last() else { panic!("{events:?}") };
     assert_eq!((usage.input_tokens, usage.output_tokens, usage.cache_read_tokens, *cost_usd), (30, 6, 8, Some(0.75)));
+    // Two steps (the one the stream counted is not counted again), input with the cache read back in.
+    let turn_usage = turn_usage.as_ref().expect("OpenCode reports the turn's tokens");
+    assert_eq!((turn_usage.model_calls, turn_usage.input_tokens, turn_usage.cached_input_tokens), (Some(2), Some(38), Some(8)));
+    assert_eq!((turn_usage.output_tokens, turn_usage.reasoning_tokens), (Some(6), Some(2)));
+    assert_eq!(turn_usage.reported_cost.map(|cost| cost.usd), Some(0.75));
+    // The stream was down, so steps may have gone by unseen (T3's `missedEvents`).
+    assert_eq!(turn_usage.status, TurnUsageStatus::Partial);
 }
 
 #[tokio::test]

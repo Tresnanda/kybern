@@ -39,6 +39,7 @@ use agent_client_protocol::schema::v1::{
     LoadSessionRequest, McpServer, Meta, NewSessionRequest, PermissionOption, PromptRequest, RequestPermissionRequest,
     RequestPermissionResponse, SessionConfigOption, SessionConfigValueId, SessionId, SessionModeState, SessionNotification, SessionUpdate,
     SetSessionConfigOptionRequest, SetSessionModeRequest, ToolCall as AcpToolCall, ToolCallStatus, ToolCallUpdateFields, ToolKind,
+    UsageUpdate,
 };
 use agent_client_protocol::{
     Agent, ByteStreams, Client, ConnectionTo, Handled, Responder, UntypedMessage, on_receive_notification, on_receive_request,
@@ -294,9 +295,10 @@ pub(crate) trait AcpFlavor: Send + Sync + Sized + 'static {
     fn completion(&self, _method: &str, _params: &Value) -> Option<Self::Completion> {
         None
     }
-    /// A turn's tokens and cost from the prompt answer's `_meta`.
-    fn turn_usage(&self, _meta: Option<&Meta>) -> (Usage, Option<f64>) {
-        (Usage::default(), None)
+    /// A turn's tokens and cost from the prompt answer's `_meta`, counted as `TurnUsage` documents:
+    /// input with the cache, the agent's own cost as `reported_cost`. Unavailable when it reports none.
+    fn turn_usage(&self, _meta: Option<&Meta>) -> TurnUsage {
+        TurnUsage::unavailable()
     }
     /// The turn's end for a failed `session/prompt`.
     fn prompt_failure(&self, error: &agent_client_protocol::Error) -> DriverEvent {
@@ -441,6 +443,7 @@ struct Shared {
     woke: tokio::sync::Notify,
     /// The agent's process while it runs (0: not started, or gone).
     pid: std::sync::atomic::AtomicU32,
+    cost: std::sync::Mutex<SessionCost>,
 }
 
 impl Shared {
@@ -454,7 +457,12 @@ impl Shared {
             activity: std::sync::Mutex::new(turn::Activity::new()),
             woke: tokio::sync::Notify::new(),
             pid: std::sync::atomic::AtomicU32::new(0),
+            cost: std::sync::Mutex::new(SessionCost::default()),
         }
+    }
+
+    fn lock_cost(&self) -> std::sync::MutexGuard<'_, SessionCost> {
+        self.cost.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn mode(&self) -> PermissionMode {
@@ -621,14 +629,94 @@ impl MessageIds {
 }
 
 /// A prompt's own token usage as the turn's (T3 Code's `acpPerTurnPromptUsage`). ACP's `inputTokens`
-/// counts the cache read and written, which Kybern keeps apart; each count is clamped to what holds it.
-pub(crate) fn per_turn_usage(usage: Option<&Value>) -> Usage {
-    let Some(usage) = usage else { return Usage::default() };
-    let number = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-    let input = number("inputTokens");
-    let read = number("cachedReadTokens").min(input);
-    let write = number("cachedWriteTokens").min(input - read);
-    Usage { input_tokens: input - read - write, output_tokens: number("outputTokens"), cache_read_tokens: read, cache_write_tokens: write }
+/// counts the cache read and written, so it is `TurnUsage`'s input as it is; `thoughtTokens` is part of
+/// `outputTokens`. Parts are clamped to what holds them. No `usage` is unavailable, not zero.
+pub(crate) fn per_turn_usage(usage: Option<&Value>) -> TurnUsage {
+    counted_prompt_usage(usage, 0)
+}
+
+/// [`per_turn_usage`], where the agent's `inputTokens` leave out `extra_input` tokens (Gemini's cache
+/// reads, which agy reports apart: T3 Code's `geminiUsage`), so they are added to it.
+pub(crate) fn counted_prompt_usage(usage: Option<&Value>, extra_input: u64) -> TurnUsage {
+    let Some(usage) = usage.filter(|usage| usage.is_object()) else { return TurnUsage::unavailable() };
+    let number = |key: &str| usage.get(key).and_then(Value::as_u64);
+    let input = number("inputTokens").unwrap_or(0) + extra_input;
+    TurnUsage::counted(
+        TurnUsageStatus::Complete,
+        input,
+        number("cachedReadTokens"),
+        number("cachedWriteTokens"),
+        number("outputTokens").unwrap_or(0),
+        number("thoughtTokens"),
+    )
+}
+
+/// The cost an ACP agent's `usage_update`s have reported for the session so far (the protocol's `cost` is
+/// cumulative) and where the current turn started, so a turn's own cost is the difference. A session
+/// loaded from before Kybern saw it has no start until its first update, so its first turn has no cost.
+#[derive(Default)]
+struct SessionCost {
+    /// The session's total in USD as the last `usage_update` said.
+    last: Option<f64>,
+    /// The total when the turn began; `None` when that is not known.
+    since: Option<f64>,
+    /// A session this connection created: it began at zero.
+    fresh: bool,
+    /// The context window the last `usage_update` with a `size` gave.
+    window: Option<u64>,
+}
+
+/// The session's running cost from a `usage_update`, in USD only: a turn's spend is what it adds. Another
+/// currency, or an amount that is negative or not finite, says nothing.
+fn usage_update_cost(update: &UsageUpdate) -> Option<f64> {
+    let cost = update.cost.as_ref().filter(|cost| cost.currency.trim().eq_ignore_ascii_case("usd"))?;
+    Some(cost.amount).filter(|amount| amount.is_finite() && *amount >= 0.0)
+}
+
+/// The context fill a `usage_update` reports: `used` always, as T3 Code passes it (#27927). A `size` of 0
+/// means the agent did not say, so the window stays the last one it gave; it is never replaced by 0. The
+/// cost the update may carry is the turn's spend and never touches the fill.
+fn usage_update_context(update: &UsageUpdate, window: &mut Option<u64>) -> ContextUsage {
+    if update.size > 0 {
+        *window = Some(update.size);
+    }
+    // No window was ever given: 0 is "unknown" to every reader of the meter.
+    ContextUsage { used_tokens: update.used, window_tokens: window.unwrap_or(0), unknown: false, auto_compact_tokens: None }
+}
+
+impl SessionCost {
+    fn begin_turn(&mut self) {
+        self.since = self.last.or(self.fresh.then_some(0.0));
+    }
+
+    /// The turn's spend, when the agent reports a cost and the turn spent some, and the next turn's start.
+    fn end_turn(&mut self) -> Option<f64> {
+        let spent = self.last.zip(self.since).map(|(last, since)| last - since).filter(|spent| *spent > 0.0);
+        self.since = self.last.or(self.fresh.then_some(0.0));
+        spent
+    }
+}
+
+/// `event`, a turn's end, with `spent` as its cost when the agent's own prompt answer gave none.
+fn with_session_cost(mut event: DriverEvent, spent: Option<f64>) -> DriverEvent {
+    let Some(usd) = spent else { return event };
+    let ledger = |usage: &mut TurnUsage| {
+        if usage.reported_cost.is_none() {
+            usage.reported_cost = Some(ReportedCost { usd, source: CostSource::Harness });
+        }
+    };
+    match &mut event {
+        DriverEvent::TurnCompleted { cost_usd, turn_usage, .. } => {
+            if cost_usd.is_none() {
+                let usage = turn_usage.get_or_insert_with(TurnUsage::unavailable);
+                ledger(usage);
+                *cost_usd = usage.reported_cost.map(|cost| cost.usd);
+            }
+        }
+        DriverEvent::TurnFailed { turn_usage, .. } => ledger(turn_usage.get_or_insert_with(TurnUsage::unavailable)),
+        _ => {}
+    }
+    event
 }
 
 /// A chunk's agent message id, and whether it is the whole message ([`wire::WHOLE_MESSAGE`], V2 only).
@@ -668,15 +756,20 @@ fn send_prompt<'a, F: AcpFlavor>(
     let answer = async move {
         match prompt.block_task().await {
             Ok(r) => {
-                let (usage, cost_usd) = flavor.turn_usage(r.meta.as_ref());
+                let mut turn_usage = flavor.turn_usage(r.meta.as_ref());
+                let stop_reason = turn::stop_reason(r.stop_reason);
+                // A stopped turn's counts are what the agent got to, not a whole turn's.
+                if stop_reason != StopReason::Completed && turn_usage.status == TurnUsageStatus::Complete {
+                    turn_usage.status = TurnUsageStatus::Partial;
+                }
                 let duration_ms = started.elapsed().as_millis() as u64;
                 DriverEvent::TurnCompleted {
-                    stop_reason: turn::stop_reason(r.stop_reason),
-                    usage,
-                    cost_usd,
+                    stop_reason,
+                    usage: turn_usage.legacy(),
+                    cost_usd: turn_usage.reported_cost.map(|cost| cost.usd),
                     duration_ms,
                     anchors: Default::default(),
-                    turn_usage: None,
+                    turn_usage: Some(turn_usage),
                 }
             }
             Err(e) => flavor.prompt_failure(&e),
@@ -1014,9 +1107,12 @@ impl<F: AcpFlavor> Connection<F> {
                     }
                     SessionUpdate::AvailableCommandsUpdate(update) => Some(command_update(update)),
                     SessionUpdate::UsageUpdate(u) => {
-                        let context =
-                            Some(ContextUsage { used_tokens: u.used, window_tokens: u.size, unknown: false, auto_compact_tokens: None });
-                        Some(DriverEvent::UsageUpdated(ProviderUsage { context, limits: None, prompt_cache: None }))
+                        let mut cost = shared.lock_cost();
+                        if let Some(amount) = usage_update_cost(&u) {
+                            cost.last = Some(amount);
+                        }
+                        let context = usage_update_context(&u, &mut cost.window);
+                        Some(DriverEvent::UsageUpdated(ProviderUsage { context: Some(context), limits: None, prompt_cache: None }))
                     }
                     other => flavor.other_update(other),
                 };
@@ -1203,6 +1299,7 @@ impl<F: AcpFlavor> Connection<F> {
                         }
                         match created {
                             Ok(created) => {
+                                shared.lock_cost().fresh = true;
                                 let mut state = shared.lock_config();
                                 state.modes = created.modes;
                                 if let Some(options) = created.config_options {
@@ -1264,7 +1361,8 @@ impl<F: AcpFlavor> Connection<F> {
                         activity.tools.clear();
                     }
                     shared.withdraw_all().await;
-                    let _ = shared.events.send(event).await;
+                    let spent = shared.lock_cost().end_turn();
+                    let _ = shared.events.send(with_session_cost(event, spent)).await;
                     messages.lock().await.open = false;
                 };
                 let mut next_command: Option<SessionCommand> = None;
@@ -1339,6 +1437,7 @@ impl<F: AcpFlavor> Connection<F> {
                             }
                             let mark = flavor.prompt_mark(&session_id.0);
                             let started = std::time::Instant::now();
+                            shared.lock_cost().begin_turn();
                             messages.lock().await.open = false;
                             {
                                 let mut activity = shared.lock_activity();
@@ -1570,5 +1669,96 @@ mod message_ids_tests {
         ids.chunk(Part::Text, None, "Checking.");
         ids.tool_started();
         assert_eq!(ids.chunk(Part::Text, None, " Done."), first, "T3 Code keeps the reasoning open; the run holds both");
+    }
+}
+
+#[cfg(test)]
+mod session_cost_tests {
+    use super::*;
+    use agent_client_protocol::schema::v1::Cost;
+
+    #[test]
+    fn a_usage_update_without_a_size_keeps_the_window_and_still_reports_what_is_used() {
+        let mut window = None;
+        let first = usage_update_context(&UsageUpdate::new(40_000, 200_000), &mut window);
+        assert_eq!((first.used_tokens, first.window_tokens), (40_000, 200_000));
+        let sizeless = usage_update_context(&UsageUpdate::new(52_000, 0), &mut window);
+        assert_eq!((sizeless.used_tokens, sizeless.window_tokens), (52_000, 200_000), "the window is never replaced by 0");
+        // An agent that never gave a window: the fill is still passed, the window unknown.
+        let unknown = usage_update_context(&UsageUpdate::new(7, 0), &mut None);
+        assert_eq!((unknown.used_tokens, unknown.window_tokens), (7, 0));
+    }
+
+    #[test]
+    fn only_a_usd_amount_that_is_not_negative_counts_as_the_sessions_cost() {
+        let priced = |amount: f64, currency: &str| UsageUpdate::new(1, 10).cost(Cost::new(amount, currency));
+        assert_eq!(usage_update_cost(&priced(0.75, " USD ")), Some(0.75));
+        assert_eq!(usage_update_cost(&priced(0.75, "EUR")), None);
+        assert_eq!(usage_update_cost(&priced(-1.0, "usd")), None);
+        assert_eq!(usage_update_cost(&priced(f64::NAN, "usd")), None);
+        assert_eq!(usage_update_cost(&UsageUpdate::new(1, 10)), None);
+    }
+
+    fn completed() -> DriverEvent {
+        DriverEvent::TurnCompleted {
+            stop_reason: StopReason::Completed,
+            usage: Usage::default(),
+            cost_usd: None,
+            duration_ms: 1,
+            anchors: Default::default(),
+            turn_usage: Some(TurnUsage::counted(TurnUsageStatus::Complete, 100, Some(40), Some(0), 10, None)),
+        }
+    }
+
+    #[test]
+    fn a_turns_cost_is_what_the_sessions_running_total_grew_by() {
+        // The protocol's `usage_update.cost` is the session's total so far, in USD.
+        let mut cost = SessionCost { fresh: true, ..SessionCost::default() };
+        cost.begin_turn();
+        cost.last = Some(0.25);
+        assert_eq!(cost.end_turn(), Some(0.25));
+        cost.begin_turn();
+        cost.last = Some(0.75);
+        assert_eq!(cost.end_turn(), Some(0.5));
+        // A turn that spent nothing the agent counted has no cost to report, not a 0.
+        cost.begin_turn();
+        assert_eq!(cost.end_turn(), None);
+    }
+
+    #[test]
+    fn a_loaded_session_has_no_cost_until_the_agent_has_told_where_it_stood() {
+        let mut cost = SessionCost::default();
+        cost.begin_turn();
+        cost.last = Some(12.0);
+        assert_eq!(cost.end_turn(), None, "the 12.0 includes every earlier turn");
+        cost.begin_turn();
+        cost.last = Some(12.5);
+        assert_eq!(cost.end_turn(), Some(0.5));
+        // An agent that replays its total while loading gives the first turn a start.
+        let mut replayed = SessionCost { last: Some(3.0), ..SessionCost::default() };
+        replayed.begin_turn();
+        replayed.last = Some(3.5);
+        assert_eq!(replayed.end_turn(), Some(0.5));
+    }
+
+    #[test]
+    fn the_session_cost_fills_in_a_cost_the_prompt_answer_did_not_carry() {
+        let DriverEvent::TurnCompleted { cost_usd, turn_usage: Some(turn_usage), .. } = with_session_cost(completed(), Some(0.5)) else {
+            panic!("a completed turn stays one")
+        };
+        assert_eq!(cost_usd, Some(0.5));
+        let reported = turn_usage.reported_cost.expect("the turn reports the cost");
+        assert_eq!((reported.usd, reported.source), (0.5, CostSource::Harness));
+        // The tokens are untouched.
+        assert_eq!((turn_usage.input_tokens, turn_usage.cached_input_tokens), (Some(100), Some(40)));
+
+        // The agent's own per-prompt figure is not added to.
+        let mut priced = completed();
+        if let DriverEvent::TurnCompleted { cost_usd, .. } = &mut priced {
+            *cost_usd = Some(0.125);
+        }
+        let DriverEvent::TurnCompleted { cost_usd, .. } = with_session_cost(priced, Some(0.5)) else { panic!() };
+        assert_eq!(cost_usd, Some(0.125));
+        assert!(matches!(with_session_cost(completed(), None), DriverEvent::TurnCompleted { cost_usd: None, .. }));
     }
 }

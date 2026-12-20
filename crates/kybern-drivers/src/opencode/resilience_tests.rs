@@ -379,8 +379,8 @@ fn v1_session(base: &str, mode: PermissionMode) -> (Arc<OpencodeSession>, mpsc::
             parts: HashMap::new(),
             message_roles: HashMap::new(),
             pending_images: HashMap::new(),
-            turn_usage: Usage::default(),
-            turn_cost: 0.0,
+            tally: crate::turn_tally::TurnTally::default(),
+            message_models: HashMap::new(),
             turn_started: None,
             active: false,
             pending: HashMap::new(),
@@ -1291,8 +1291,59 @@ async fn a_step_the_stream_counted_is_not_counted_again_when_the_turn_is_settled
     session.handle_event(&event("message.part.updated", json!({"sessionID": "ses_root", "part": steps[0]}))).await;
     session.settle_after_reconnect().await;
     let events = drain(&mut rx);
-    let Some(DriverEvent::TurnCompleted { usage, cost_usd, .. }) = events.last() else { panic!("{events:?}") };
+    let Some(DriverEvent::TurnCompleted { usage, cost_usd, turn_usage, .. }) = events.last() else { panic!("{events:?}") };
     assert_eq!((usage.input_tokens, usage.output_tokens, *cost_usd), (30, 2, Some(1.0)));
+    // Counted once each: two steps, not three.
+    let turn_usage = turn_usage.as_ref().expect("OpenCode reports the turn's tokens");
+    assert_eq!((turn_usage.status, turn_usage.model_calls, turn_usage.input_tokens), (TurnUsageStatus::Complete, Some(2), Some(30)));
+}
+
+#[tokio::test]
+async fn steps_report_input_with_the_cache_and_the_cost_opencode_computed() {
+    let (session, mut rx) = v1_session("http://127.0.0.1:9", PermissionMode::Supervised);
+    waiting_turn(&session).await;
+    session
+        .handle_event(&event(
+            "message.updated",
+            json!({"sessionID": "ses_root", "info": {"id": "msg_reply", "role": "assistant", "providerID": "anthropic", "modelID": "sonnet"}}),
+        ))
+        .await;
+    let step = |id: &str, input: u64, read: u64, write: u64| {
+        json!({"id": id, "type": "step-finish", "messageID": "msg_reply",
+            "tokens": {"input": input, "output": 40, "reasoning": 10, "cache": {"read": read, "write": write}}, "cost": 0.125})
+    };
+    for part in [step("s1", 100, 900, 50), step("s2", 20, 1_000, 0)] {
+        session.handle_event(&event("message.part.updated", json!({"sessionID": "ses_root", "part": part}))).await;
+    }
+    session.handle_event(&event("session.idle", json!({"sessionID": "ses_root"}))).await;
+    let events = drain(&mut rx);
+    let Some(DriverEvent::TurnCompleted { usage, cost_usd, turn_usage, .. }) = events.last() else { panic!("{events:?}") };
+    let turn_usage = turn_usage.as_ref().expect("OpenCode reports the turn's tokens");
+    assert_eq!(turn_usage.input_tokens, Some(100 + 900 + 50 + 20 + 1_000));
+    assert_eq!((turn_usage.cached_input_tokens, turn_usage.cache_creation_tokens), (Some(1_900), Some(50)));
+    assert_eq!((turn_usage.output_tokens, turn_usage.reasoning_tokens), (Some(100), Some(20)));
+    assert_eq!(turn_usage.models, ["anthropic/sonnet"]);
+    let reported = turn_usage.reported_cost.expect("OpenCode priced the steps");
+    assert_eq!((reported.usd, reported.source), (0.25, CostSource::Harness));
+    assert_eq!(*cost_usd, Some(0.25));
+    // The legacy figure keeps its one meaning: input without the cache.
+    assert_eq!((usage.input_tokens, usage.cache_read_tokens, usage.cache_write_tokens, usage.output_tokens), (120, 1_900, 50, 100));
+}
+
+#[tokio::test]
+async fn a_context_overflow_failure_keeps_what_the_earlier_steps_used() {
+    let (session, mut rx) = v1_session("http://127.0.0.1:9", PermissionMode::Supervised);
+    waiting_turn(&session).await;
+    let part = json!({"id": "s1", "type": "step-finish", "messageID": "msg_reply", "tokens": {"input": 7, "output": 3, "cache": {"read": 90, "write": 0}}, "cost": 0});
+    session.handle_event(&event("message.part.updated", json!({"sessionID": "ses_root", "part": part}))).await;
+    let overflow = json!({"sessionID": "ses_root", "error": {"name": "ContextOverflowError", "data": {"message": "too long"}}});
+    session.handle_event(&event("session.error", overflow)).await;
+    session.handle_event(&event("session.idle", json!({"sessionID": "ses_root"}))).await;
+    let events = drain(&mut rx);
+    let [DriverEvent::TurnFailed { turn_usage: Some(turn_usage), .. }] = events.as_slice() else { panic!("{events:?}") };
+    assert_eq!((turn_usage.status, turn_usage.input_tokens, turn_usage.output_tokens), (TurnUsageStatus::Partial, Some(97), Some(3)));
+    // A cost OpenCode reported as 0 is a real 0, not a missing one.
+    assert_eq!(turn_usage.reported_cost.map(|cost| cost.usd), Some(0.0));
 }
 
 #[tokio::test]

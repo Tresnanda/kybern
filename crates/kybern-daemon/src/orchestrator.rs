@@ -1090,13 +1090,15 @@ struct PendingTurnCompletion {
     anchors: TurnAnchors,
 }
 
-/// The turn record for a driver that reports only the legacy `Usage` (the drivers PR B moves to `TurnUsage`):
-/// partial, with the cache parts folded into the input total. Grok Build counts cache reads inside
-/// `input_tokens`; every other harness does not.
+/// The turn record for a driver that sends only the legacy `Usage` (input without the cache): partial, with
+/// the cache parts folded into the input total. Every shipped driver sends a `TurnUsage` of its own; this is
+/// for one that does not: a remote machine on an older Kybern, or a test double. An older Kybern's Grok Build
+/// driver left the cache inside its legacy `input_tokens` (as migration v37 found in old rows), so that one
+/// harness's input is taken as already holding it.
 fn derived_turn_usage(provider: ProviderKind, usage: &Usage) -> TurnUsage {
     let mut usage = usage.clone();
     if provider == ProviderKind::GrokBuild {
-        usage.input_tokens = usage.input_tokens.saturating_sub(usage.cache_read_tokens);
+        usage.input_tokens = usage.input_tokens.saturating_sub(usage.cache_read_tokens + usage.cache_write_tokens);
     }
     TurnUsage::from_legacy(&usage, TurnUsageStatus::Partial)
 }
@@ -6834,6 +6836,15 @@ pub(crate) fn worktree_label(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A Grok Build turn from a remote machine on an older Kybern arrives as legacy `Usage` with the cache
+    /// inside `input_tokens`; it must not be counted again.
+    #[test]
+    fn legacy_grok_usage_already_holds_its_cache() {
+        let usage = Usage { input_tokens: 36_893, output_tokens: 267, cache_read_tokens: 30_000, cache_write_tokens: 0 };
+        assert_eq!(super::derived_turn_usage(ProviderKind::GrokBuild, &usage).input_tokens, Some(36_893));
+        assert_eq!(super::derived_turn_usage(ProviderKind::Opencode, &usage).input_tokens, Some(66_893));
+    }
+
     #[tokio::test]
     async fn effort_selection_validates_against_the_model_s_own_list() {
         let fixture = Fixture::new();

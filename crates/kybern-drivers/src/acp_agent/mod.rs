@@ -468,11 +468,11 @@ impl AcpFlavor for Agent {
         acp::permission_response(self.name(), None, options, decision)
     }
 
-    fn turn_usage(&self, meta: Option<&Meta>) -> (Usage, Option<f64>) {
+    fn turn_usage(&self, meta: Option<&Meta>) -> TurnUsage {
         if !self.quirks.reports_turn_usage() {
-            return (Usage::default(), None);
+            return TurnUsage::unavailable();
         }
-        (acp::per_turn_usage(meta.and_then(|meta| meta.get(acp::wire::PROMPT_USAGE))), None)
+        acp::per_turn_usage(meta.and_then(|meta| meta.get(acp::wire::PROMPT_USAGE)))
     }
 
     fn prompt_failure(&self, error: &agent_client_protocol::Error) -> DriverEvent {
