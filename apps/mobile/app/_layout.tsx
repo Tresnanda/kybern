@@ -418,6 +418,7 @@ function Navigation() {
         <Stack.Screen name="sessions" options={page({ title: "Resume a session" })} />
         <Stack.Screen name="pair" options={page({ headerShown: false })} />
         <Stack.Screen name="dev-kit" options={page({ title: "Design kit" }, withHeader)} />
+        <Stack.Screen name="dev-ui" options={page({ title: "Kybern UI" }, withHeader)} />
         <Stack.Screen name="dev-sheet" options={{ title: "Sheet", ...sheet }} />
       </RootStack>
       </Shell>

@@ -1,0 +1,181 @@
+// Development-only gallery of Kybern UI blocks: the shared fixtures drawn by the mobile renderer through the native
+// sandbox, a block streamed in part by part, and the sandbox's numbers. Open it with `kybern://dev-ui` (optionally
+// `?fixture=runs-chart` for one block, `?stream=1` to start streaming). Release builds redirect home.
+import { Redirect, Stack, useLocalSearchParams } from "expo-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ScrollView, View } from "react-native";
+import type { UiBlockSession, UiHostAction } from "../../../packages/kybern-client/src/ui/contract.ts";
+import { UI_FIXTURES } from "../../../packages/kybern-client/src/ui/fixtures/index.ts";
+import { mobileUiSandbox, uiSandboxEngine } from "../modules/kybern-ui-sandbox";
+import { createMobileUiSession } from "../src/kui/engine";
+
+import { UiBlockView } from "../src/kui/UiBlock";
+import { Button, T } from "../src/ui/primitives";
+import { Segmented } from "../src/ui/Segmented";
+import { showToast } from "../src/ui/Toast";
+import { useTheme, type Appearance } from "../src/ui/theme";
+
+type Timing = { name: string; ms: number };
+
+/** The gallery's host: a reply shows what it would send instead of sending it. */
+function galleryAct(action: UiHostAction) {
+  if (action.kind === "reply") showToast(`Reply: ${action.label ?? action.text}`);
+  else if (action.kind === "copy") showToast("Copied");
+  else showToast(`Open ${action.target.kind}`);
+}
+
+function useGallerySession(source: string, onReady: (ms: number) => void, dark: boolean): UiBlockSession {
+  const env = useRef({ dark, reducedMotion: false, width: 360 });
+  env.current.dark = dark;
+  const session = useMemo(() => createMobileUiSession({ act: galleryAct, environment: () => env.current }), []);
+  useEffect(() => {
+    const started = Date.now();
+    let reported = false;
+    const stop = session.subscribe((state) => {
+      if (!reported && state.status !== "streaming") {
+        reported = true;
+        onReady(Date.now() - started);
+      }
+    });
+    session.update(source, true);
+    return () => {
+      stop();
+    };
+  }, [session, source]);
+  useEffect(() => () => session.dispose(), [session]);
+  return session;
+}
+
+function FixtureBlock({ name, source, onReady }: { name: string; source: string; onReady: (t: Timing) => void }) {
+  const { dark } = useTheme();
+  const session = useGallerySession(source, (ms) => onReady({ name, ms }), dark);
+  return (
+    <View style={{ gap: 12 }}>
+      <T variant="footnote" tone="muted">
+        {name}
+      </T>
+      <UiBlockView session={session} source={source} threadId={null} interactive act={galleryAct} />
+    </View>
+  );
+}
+
+/** A fixture fed to its session a few characters at a time, as a reply streams. */
+function StreamedBlock({ source, autostart }: { source: string; autostart: boolean }) {
+  const { dark } = useTheme();
+  const env = useRef({ dark, reducedMotion: false, width: 360 });
+  const [run, setRun] = useState(autostart ? 1 : 0);
+  const [shown, setShown] = useState(0);
+  const session = useMemo(() => createMobileUiSession({ act: galleryAct, environment: () => env.current }), [run]);
+  useEffect(() => () => session.dispose(), [session]);
+  useEffect(() => {
+    if (!run) return;
+    let at = 0;
+    const timer = setInterval(() => {
+      at = Math.min(source.length, at + 24);
+      setShown(at);
+      session.update(source.slice(0, at), at >= source.length);
+      if (at >= source.length) clearInterval(timer);
+    }, 60);
+    return () => clearInterval(timer);
+  }, [session, run, source]);
+  return (
+    <View style={{ gap: 12 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+        <T variant="footnote" tone="muted">{`Streamed · ${shown} of ${source.length} characters`}</T>
+        <Button role="tinted" size="small" onPress={() => setRun((n) => n + 1)}>
+          Stream again
+        </Button>
+      </View>
+      <UiBlockView session={session} source={source.slice(0, shown)} threadId={null} interactive act={galleryAct} />
+    </View>
+  );
+}
+
+/** One block on its own after the gallery settles: create → first draw, then 20 reader events (median). */
+async function measureOne(source: string): Promise<{ cold: number; event: number }> {
+  const session = createMobileUiSession({ act() {}, environment: () => ({ dark: false, reducedMotion: false, width: 360 }) });
+  const next = () => new Promise<void>((resolve) => {
+    const stop = session.subscribe(() => {
+      stop();
+      resolve();
+    });
+  });
+  const started = Date.now();
+  await new Promise<void>((resolve) => {
+    const stop = session.subscribe((state) => {
+      if (state.status === "streaming") return;
+      stop();
+      resolve();
+    });
+    session.update(source, true);
+  });
+  const cold = Date.now() - started;
+  const chart = session.state().nodes.find((n) => n.kind === "element" && n.type === "Chart");
+  const handler = chart && chart.kind === "element" ? (chart.props.onSelect as { $handler?: string } | undefined)?.$handler : undefined;
+  const times: number[] = [];
+  for (let i = 0; handler && i < 20; i++) {
+    const t = performance.now();
+    const done = next();
+    session.dispatch(handler, [i % 5]);
+    await done;
+    times.push(performance.now() - t);
+  }
+  session.dispose();
+  times.sort((a, b) => a - b);
+  return { cold, event: times.length ? Math.round(times[10]! * 10) / 10 : 0 };
+}
+
+export default function DevUi() {
+  const { fixture, stream } = useLocalSearchParams<{ fixture?: string; stream?: string }>();
+  const { colors, appearance, setAppearance } = useTheme();
+  const [timings, setTimings] = useState<Timing[]>([]);
+  const [memory, setMemory] = useState("");
+  const [one, setOne] = useState<{ cold: number; event: number } | null>(null);
+  const shown = UI_FIXTURES.filter((f) => !fixture || f.name === fixture);
+  useEffect(() => {
+    if (timings.length < shown.length) return;
+    void mobileUiSandbox()
+      .memory()
+      .then((list) => {
+        const used = list.map((m) => m.used);
+        const peak = list.map((m) => m.peak);
+        const text = list.length
+          ? `${list.length} realms · ${Math.round(used.reduce((a, b) => a + b, 0) / list.length / 1024)} KiB each now, ${Math.round(Math.max(...peak) / 1024)} KiB peak`
+          : "";
+        setMemory(text);
+        return measureOne(UI_FIXTURES[0]!.source).then((one) => {
+          setOne(one);
+          console.log(`[kybern-ui] ${JSON.stringify({ engine: uiSandboxEngine(), alone: one, gallery: timings, memory: list })}`);
+        });
+      });
+  }, [timings.length, shown.length]);
+  if (!__DEV__) return <Redirect href="/" />;
+  const sorted = [...timings].sort((a, b) => a.ms - b.ms);
+  const median = sorted.length ? sorted[Math.floor(sorted.length / 2)]!.ms : 0;
+  return (
+    <>
+      <Stack.Screen options={{ title: "Kybern UI" }} />
+      <ScrollView style={{ backgroundColor: colors.background }} contentContainerStyle={{ padding: 24, gap: 36, paddingBottom: 80 }}>
+        <View style={{ gap: 12 }}>
+          <Segmented<Appearance>
+            label="Appearance"
+            value={appearance}
+            onChange={setAppearance}
+            options={[
+              { value: "light", label: "Light" },
+              { value: "dark", label: "Dark" },
+              { value: "system", label: "System" },
+            ]}
+          />
+          <T variant="footnote" tone="secondary">
+            {`${uiSandboxEngine() ?? "No sandbox in this build"}${timings.length ? ` · all ${shown.length} drawn in ${sorted.at(-1)!.ms} ms (median ${median})` : ""}${one ? ` · one block alone ${one.cold} ms, an event ${one.event} ms` : ""}${memory ? ` · ${memory}` : ""}`}
+          </T>
+        </View>
+        {!fixture || stream ? <StreamedBlock source={(UI_FIXTURES.find((f) => f.name === (fixture ?? "weather-compare")) ?? UI_FIXTURES[0]!).source} autostart={!!stream} /> : null}
+        {shown.map((f) => (
+          <FixtureBlock key={f.name} name={f.name} source={f.source} onReady={(t) => setTimings((list) => [...list, t])} />
+        ))}
+      </ScrollView>
+    </>
+  );
+}

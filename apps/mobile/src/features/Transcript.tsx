@@ -43,6 +43,7 @@ import { NarrationRow, RunRow, ThoughtRow, ToolChipRow, TreeRail, WorkedRow, mem
 import { turnFooterText } from "../state/format";
 import { workDuration } from "../state/turnRows";
 import { Markdown } from "../ui/Markdown";
+import { ReplyMarkdown } from "../kui/ReplyMarkdown";
 import { Button, ErrorBanner, Icon, IconButton, T, Tap, styles } from "../ui/primitives";
 import { failedToast } from "../ui/failedToast";
 import { showToast } from "../ui/Toast";
@@ -534,7 +535,7 @@ export const TranscriptBlock = memo(function TranscriptBlock({
       return (
         <View style={{ paddingBottom: 18, gap: 10 }}>
           {!!block.thinking && <Reasoning text={block.thinking} thinking={thinking} expanded={expanded} onToggle={setExpanded} />}
-          {!!block.text && <StreamedMarkdown text={block.text} complete={block.complete} active={active} />}
+          {!!block.text && <StreamedMarkdown text={block.text} complete={block.complete} active={active} messageId={block.id} threadId={threadId} />}
           {block.complete && !grouped && !!block.text && <AnswerActions text={block.text} threadId={threadId} />}
         </View>
       );
@@ -671,11 +672,16 @@ const StreamedMarkdown = memo(function StreamedMarkdown({
   text,
   complete,
   active,
+  messageId,
+  threadId,
 }: {
   text: string;
   complete: boolean;
   active: boolean;
+  messageId: string;
+  threadId: string;
 }) {
   const shown = useStreamedText(text, complete, active);
-  return <Markdown chat text={shown} />;
+  // ```ui fences become Kybern UI blocks (src/kui); everything else is the reply's Markdown.
+  return <ReplyMarkdown text={shown} complete={complete && shown === text} active={active} messageId={messageId} threadId={threadId} />;
 });

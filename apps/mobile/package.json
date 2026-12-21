@@ -9,6 +9,7 @@
     "android": "expo run:android",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:sandbox": "node --experimental-strip-types --test modules/kybern-ui-sandbox/test/sandbox.test.mjs",
     "export": "expo export --platform ios",
     "start:go": "expo start --go"
   },
@@ -53,7 +54,8 @@
     "react-native-screens": "4.30.1",
     "react-native-svg": "15.16.0",
     "react-native-webview": "14.0.1",
-    "react-native-worklets": "0.13.0"
+    "react-native-worklets": "0.13.0",
+    "sucrase": "3.35.1"
   },
   "devDependencies": {
     "@types/react": "19.3.3",
