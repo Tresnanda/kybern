@@ -1,0 +1,93 @@
+// Kybern UI blocks at the transcript's column width.
+//   KIT_SECTION=ui-examples UI_PAGE=1|2         the shared ```ui sources (`UI_FIXTURES`) run by the real engine, six a page
+//   KIT_SECTION=ui-stream UI_EXAMPLE=<name>     one of them at four points of its source as it streams, side by side
+//   KIT_SECTION=ui-catalog                      one of each catalog component (a hand-built tree, `ui/examples.ts`)
+//   KIT_SECTION=ui-hand UI_PAGE=1|2             the ten hand-built trees (`fixtureSession`), five a page
+// `bun scripts/ui-gallery-shots.ts <out> [dark|light|both]` captures them.
+import { useEffect, useMemo, type ComponentType } from 'react'
+import type { UiHost } from '../../../../../packages/kybern-client/src/ui/contract.ts'
+import { UI_FIXTURES } from '../../../../../packages/kybern-client/src/ui/fixtures/index.ts'
+import { useTheme, Label } from '../../ui.tsx'
+import { createGpuixUiSession } from '../../ui/engine/index.ts'
+import { catalogProgram, UI_EXAMPLES } from '../../ui/examples.ts'
+import { fixtureSession, type FixtureProgram } from '../../ui/fixture.ts'
+import { UiBlockView } from '../../ui/UiBlock.tsx'
+
+const HOST: UiHost = { act() {}, environment: () => ({ dark: true, reducedMotion: true, width: 560 }) }
+
+/** A block run by the engine from `source` (`complete` false: a stream cut there). */
+function RealBlock({ source, complete = true, width, title }: { source: string; complete?: boolean; width: number; title?: string }) {
+  const t = useTheme()
+  const session = useMemo(() => createGpuixUiSession(HOST), [])
+  useEffect(() => { session.update(source, complete) }, [session, source, complete])
+  useEffect(() => () => session.dispose(), [session])
+  return <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width, flexShrink: 0 }}>
+    {title && <Label color={t.textTertiary} size={12}>{title}</Label>}
+    <UiBlockView session={session} width={width} source={source} threadId={null} />
+  </div>
+}
+
+/** The transcript's reply column (736) less its row padding. */
+const COLUMN = 680
+
+function Block({ program, reveal, width = COLUMN, title }: { program: FixtureProgram; reveal?: number; width?: number; title?: string }) {
+  const t = useTheme()
+  const session = useMemo(() => fixtureSession(program, reveal === undefined ? {} : { streaming: true, reveal }), [program, reveal])
+  return <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width, flexShrink: 0 }}>
+    {title && <Label color={t.textTertiary} size={12}>{title}</Label>}
+    <UiBlockView session={session} width={width} threadId={null} />
+  </div>
+}
+
+function Catalog() {
+  return <div testId="ui-gallery" style={{ display: 'flex', flexDirection: 'row', justifyContent: 'center', padding: 32 }}>
+    <Block program={catalogProgram} width={760} />
+  </div>
+}
+
+function Examples() {
+  const page = Number(process.env.UI_PAGE ?? 1)
+  const shown = UI_FIXTURES.slice((page - 1) * 6, page * 6)
+  const columns = [shown.filter((_, i) => i % 2 === 0), shown.filter((_, i) => i % 2 === 1)]
+  return <div testId="ui-gallery" style={{ display: 'flex', flexDirection: 'row', justifyContent: 'center', alignItems: 'flex-start', gap: 48, padding: 32 }}>
+    {columns.map((column, c) => <div key={c} style={{ display: 'flex', flexDirection: 'column', gap: 44 }}>
+      {column.map(f => <RealBlock key={f.name} source={f.source} width={560} title={f.name} />)}
+    </div>)}
+  </div>
+}
+
+function Hand() {
+  const page = Number(process.env.UI_PAGE ?? 1)
+  const names = Object.keys(UI_EXAMPLES).slice((page - 1) * 5, page * 5)
+  // Two columns, filled top to bottom, so tall blocks do not leave holes.
+  const columns = [names.filter((_, i) => i % 2 === 0), names.filter((_, i) => i % 2 === 1)]
+  return <div testId="ui-gallery" style={{ display: 'flex', flexDirection: 'row', justifyContent: 'center', alignItems: 'flex-start', gap: 48, padding: 32 }}>
+    {columns.map((column, c) => <div key={c} style={{ display: 'flex', flexDirection: 'column', gap: 44 }}>
+      {column.map(name => <Block key={name} program={UI_EXAMPLES[name]!.program} width={560} title={UI_EXAMPLES[name]!.title} />)}
+    </div>)}
+  </div>
+}
+
+/** The same source cut at four points: what the reader sees as it streams (open elements draw with what they have). */
+function Stream() {
+  const name = process.env.UI_EXAMPLE ?? 'test-durations'
+  const source = (UI_FIXTURES.find(f => f.name === name) ?? UI_FIXTURES[0]!).source
+  // Nothing draws before the block's script closes; the cuts fall after it, between its elements.
+  const after = source.indexOf('</script>') + 9
+  const cuts = [0.15, 0.45, 0.8, 1].map(r => Math.round(after + (source.length - after) * r))
+  return <div testId="ui-gallery" style={{ display: 'flex', flexDirection: 'row', alignItems: 'flex-start', gap: 28, padding: 28 }}>
+    {cuts.map((cut, i) => <RealBlock key={i} source={source.slice(0, cut)} complete={i === cuts.length - 1} width={290} title={i === cuts.length - 1 ? 'Complete' : `${Math.round((cut / source.length) * 100)}% of the source`} />)}
+  </div>
+}
+
+/** The hand-built trees streamed node by node (`fixtureSession` reveal), for layout without the runtime. */
+function HandStream() {
+  const program = UI_EXAMPLES[process.env.UI_EXAMPLE ?? 'test-durations']!.program
+  const total = fixtureSession(program).total
+  const stops = [Math.max(1, Math.round(total * 0.15)), Math.round(total * 0.45), Math.round(total * 0.75), total]
+  return <div testId="ui-gallery" style={{ display: 'flex', flexDirection: 'row', alignItems: 'flex-start', gap: 28, padding: 28 }}>
+    {stops.map((count, i) => <Block key={i} program={program} reveal={i === stops.length - 1 ? undefined : count} width={290} title={i === stops.length - 1 ? 'Complete' : `${count} of ${total} nodes`} />)}
+  </div>
+}
+
+export const sections: Record<string, ComponentType> = { 'ui-catalog': Catalog, 'ui-examples': Examples, 'ui-stream': Stream, 'ui-hand': Hand, 'ui-hand-stream': HandStream }

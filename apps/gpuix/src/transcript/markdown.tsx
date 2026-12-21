@@ -45,6 +45,8 @@ import { localImageLink } from '../../../../packages/kybern-client/src/responseI
 import { observeElementBounds, type ElementBoundsEvent } from '../native/layout.ts'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { openTarget } from '../platform/os.ts'
+import { splitUiFences } from '../ui/fence.ts'
+import { UiBlock } from '../ui/UiBlock.tsx'
 
 /** `image`: a Markdown image on a line of its own (`text` is its source as written, `alt` its caption). */
 export type MarkdownPart = { kind: 'prose' | 'code' | 'image'; text: string; language?: string; alt?: string; key: string }
@@ -380,7 +382,7 @@ const REPLY_CULL = PATCHED_NATIVE && process.env.KYBERN_REPLY_CULL !== '0'
 /** Pieces stay mounted this far above and below the visible part of a reply, so a scroll finds them painted. */
 const OVERSCAN = Number(process.env.KYBERN_REPLY_OVERSCAN ?? 600)
 
-type Piece = { kind: 'text'; text: string } | { kind: 'image'; source: string; alt: string }
+type Piece = { kind: 'text'; text: string } | { kind: 'image'; source: string; alt: string } | { kind: 'ui'; source: string; complete: boolean; index: number }
 type Measured = { piece: Piece; width: number; height: number }
 
 /**
@@ -449,12 +451,13 @@ function splitBoxStyle(style: MarkdownProps['style']): [Record<string, unknown>,
  *  just follows the tail) re-lays out all of it; pieces well outside the visible part are therefore spacers of their
  *  measured height, and a frame lays out what is on screen. Clamping is the caller's choice (`ClampedMarkdown` for
  *  agent-to-agent messages), never a cut here. */
-export const BoundedMarkdown = memo(function BoundedMarkdown({ text, tone = 'bright', stream, at }: { text: string; tone?: 'bright' | 'muted'; stream?: MarkdownStream; at?: string }) {
+export const BoundedMarkdown = memo(function BoundedMarkdown({ text, tone = 'bright', stream, at, uiKey }: { text: string; tone?: 'bright' | 'muted'; stream?: MarkdownStream; at?: string; /** The message id: its ```ui fences draw as Kybern UI blocks (`ui/UiBlock.tsx`), keyed `<uiKey>:<fence index>`. */ uiKey?: string }) {
   const t = useTheme()
   const threadId = usePaneAccess().get().selectedId
-  // Text pieces and the images that stand on their own lines between them, in order.
-  const pieces = useMemo(() => splitImages(text).flatMap((segment): Piece[] =>
-    segment.kind === 'image' ? [segment] : textChunks(segment.text).map(chunk => ({ kind: 'text', text: chunk }))), [text])
+  // Text pieces, the images that stand on their own lines between them and the reply's ui blocks, in order.
+  const pieces = useMemo(() => (uiKey ? splitUiFences(text) : [{ kind: 'text' as const, text }]).flatMap((part): Piece[] => part.kind === 'ui' ? [part]
+    : splitImages(part.text).flatMap((segment): Piece[] =>
+      segment.kind === 'image' ? [segment] : textChunks(segment.text).map(chunk => ({ kind: 'text', text: chunk })))), [text, uiKey])
   const gaps = useMemo(() => pieces.map((piece, i) => {
     const before = pieces[i - 1]
     return !before ? 0 : before.kind === 'text' && piece.kind === 'text' ? chunkGap(before.text, piece.text) : BLOCK_MARGIN
@@ -508,15 +511,20 @@ export const BoundedMarkdown = memo(function BoundedMarkdown({ text, tone = 'bri
       if (spacer) return <div key={i} style={{ height: spacer.height, flexShrink: 0, ...(gap ? { marginTop: gap } : {}) }} />
       const body = piece.kind === 'image'
         ? <ThreadImage threadId={threadId} source={piece.source} alt={piece.alt} at={at} />
+        : piece.kind === 'ui'
+        ? <UiBlock source={piece.source} complete={piece.complete || !stream} cacheKey={`${uiKey}:${piece.index}`} threadId={threadId} />
         : (stream && last ? <StreamMarkdown source={piece.text} theme={withStream(theme, stream)} style={style} /> : <FencedMarkdown source={piece.text} theme={last ? withStream(theme, stream) : theme} style={style} />)
       const flex = piece.kind === 'image' ? { display: 'flex' as const } : { display: 'flex' as const, flexDirection: 'column' as const }
-      if (!cull || last) return <div key={i} style={{ ...flex, ...(gap ? { marginTop: gap } : {}) }}>{body}</div>
+      // A ui block is never culled to a spacer: it holds the reader's state and its own height changes with it.
+      if (!cull || last || piece.kind === 'ui') return <div key={i} style={{ ...flex, ...(gap ? { marginTop: gap } : {}) }}>{body}</div>
       return <MeasuredPiece key={i} index={i} piece={piece} gap={gap} flex={flex} onMeasure={measure}>{body}</MeasuredPiece>
     })}
   </div>
 })
 
-const samePiece = (a: Piece, b: Piece) => a.kind === 'text' ? b.kind === 'text' && a.text === b.text : b.kind === 'image' && a.source === b.source && a.alt === b.alt
+const samePiece = (a: Piece, b: Piece) => a.kind === 'text' ? b.kind === 'text' && a.text === b.text
+  : a.kind === 'image' ? b.kind === 'image' && a.source === b.source && a.alt === b.alt
+  : b.kind === 'ui' && a.source === b.source && a.complete === b.complete
 
 /** A mounted piece that reports its painted height whenever it changes (a first paint can still be short). */
 function MeasuredPiece({ index, piece, gap, flex, onMeasure, children }: { index: number; piece: Piece; gap: number; flex: { display: 'flex'; flexDirection?: 'column' }; onMeasure: (index: number, piece: Piece, width: number, height: number) => void; children: ReactNode }) {

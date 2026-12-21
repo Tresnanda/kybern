@@ -34,8 +34,15 @@ function rss(): number {
   return process.memoryUsage.rss();
 }
 
+/**
+ * Where the worker is. From source, beside this file. In a `bun build --compile` app every module's `import.meta.url` is
+ * the binary itself, and the worker (an entrypoint of its own) is embedded at its path from the entrypoints' common
+ * folder: the package scripts name that path with `define` (`scripts/ui-sandbox-entry.ts`).
+ */
+const WORKER_URL = process.env.KYBERN_UI_SANDBOX_WORKER || new URL("./sandbox.worker.ts", import.meta.url);
+
 /** All realms in one Worker. */
-export function createWorkerSandbox(workerUrl: string | URL = new URL("./sandbox.worker.ts", import.meta.url)): GpuixSandbox {
+export function createWorkerSandbox(workerUrl: string | URL = WORKER_URL): GpuixSandbox {
   let worker: Worker | null = null;
   /** The worker has answered once, so QuickJS is loaded. */
   let warm = false;

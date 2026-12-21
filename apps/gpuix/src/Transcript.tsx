@@ -26,6 +26,8 @@ import { ThreadImage } from './transcript/ThreadImage.tsx'
 import { AccountNoticeRow } from './transcript/AccountNotice.tsx'
 import { accountNotice } from '../../../packages/kybern-client/src/accountNotices.ts'
 import { MermaidBlock } from './transcript/MermaidBlock.tsx'
+import { UiBlock } from './ui/UiBlock.tsx'
+import { UI_FENCE } from '../../../packages/kybern-client/src/ui/contract.ts'
 import { MessageRail, type RailItem } from './transcript/rail.tsx'
 import { createTranscriptNavigation } from './shared/lib/transcriptNavigation.ts'
 import { T } from './transcript/glyphs.ts'
@@ -209,7 +211,7 @@ export function Transcript() {
       const answerSeq = turn.answer?.seq ?? -1
       const parts = markdownParts(answerText)
       // Where each piece sits in the answer's text, so find can tell which row holds a match (`find/jump.ts`).
-      let cursor = 0
+      let cursor = 0, uiIndex = 0
       const locate = (text: string, from: number) => { const at = text ? answerText.indexOf(text, from) : -1; return at < 0 ? from : at }
       for (const [partIndex, part] of parts.entries()) {
         const partKey = `${key}:answer:${part.key}`
@@ -220,6 +222,10 @@ export function Transcript() {
         if (part.kind === 'image') {
           // A Markdown image on its own line (`splitImages`): the image itself, or why it cannot show.
           result.push({ key: partKey, turn, estimate: 234, node: <Row><ThreadImage threadId={threadId!} source={part.text} alt={part.alt ?? ''} at={turn.answer?.at} /></Row> })
+        } else if (part.kind === 'code' && part.language === UI_FENCE) {
+          // A Kybern UI block: the session the live row started (`<message id>:<fence index>`) carries on here.
+          const index = uiIndex++
+          result.push({ key: partKey, turn, estimate: 240, node: <Row><UiBlock source={part.text} complete cacheKey={`${turn.answer?.messageId ?? key}:${index}`} threadId={threadId!} /></Row> })
         } else if (part.kind === 'code' && part.language === 'mermaid') {
           // One row: the header (Preview/Source, expand, copy) and the diagram or its source.
           const state = codeState[partKey] ?? { expanded: false, wrap: false }
