@@ -214,6 +214,11 @@ expression: schema_for!(Settings)
       "type": "boolean",
       "default": true
     },
+    "kybern_ui": {
+      "description": "Teach new agent sessions Kybern UI: interfaces written in a reply as a ```ui fence and drawn by the\nclients (design: intelligent UI). Off until the clients draw them; applies to sessions started after the change.",
+      "type": "boolean",
+      "default": false
+    },
     "ask_deadlines": {
       "description": "Whether an agent's question may carry a default and a wait, and the\nlongest wait it can set (`kybern_ask_user`).",
       "$ref": "#/$defs/AskDeadlineSettings",

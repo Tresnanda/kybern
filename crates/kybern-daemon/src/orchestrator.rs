@@ -5135,11 +5135,12 @@ impl Orchestrator {
         tools: &[kybern_drivers::NativeToolDefinition],
         restrictions: &kybern_drivers::NativeToolRestrictions,
     ) -> Option<String> {
-        if !self.inner.settings.get().tell_agents_about_kybern {
+        let settings = self.inner.settings.get();
+        if !settings.tell_agents_about_kybern {
             return None;
         }
         let names = tools.iter().map(|tool| tool.name.as_str()).filter(|name| restrictions.permits(name));
-        let guide = crate::agent_guide::render(&crate::agent_guide::GuideTools::from_names(names));
+        let guide = crate::agent_guide::render(&crate::agent_guide::GuideTools::from_names(names).with_kybern_ui(settings.kybern_ui));
         tracing::debug!(version = crate::agent_guide::GUIDE_VERSION, bytes = guide.len(), "attaching the Kybern guide to a new session");
         Some(guide)
     }

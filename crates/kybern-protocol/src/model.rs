@@ -3335,6 +3335,9 @@ pub struct Settings {
     /// Give new agent sessions a short guide to Kybern: images, notes and
     /// tasks, other threads, helpers. Applies to sessions started after the change.
     pub tell_agents_about_kybern: bool,
+    /// Teach new agent sessions Kybern UI: interfaces written in a reply as a ```ui fence and drawn by the
+    /// clients (design: intelligent UI). Off until the clients draw them; applies to sessions started after the change.
+    pub kybern_ui: bool,
     /// Whether an agent's question may carry a default and a wait, and the
     /// longest wait it can set (`kybern_ask_user`).
     pub ask_deadlines: AskDeadlineSettings,
@@ -3883,6 +3886,7 @@ impl Default for Settings {
             orchestration: OrchestrationSettings::default(),
             coordinator_mcp_servers: BTreeMap::new(),
             tell_agents_about_kybern: true,
+            kybern_ui: false,
             ask_deadlines: AskDeadlineSettings::default(),
             preview_allowed_folders: Vec::new(),
             network: NetworkSettings::default(),

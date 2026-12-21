@@ -102,11 +102,11 @@ const SPECS: UiComponentSpec[] = [
     Stack: {
       direction: e(["column", "row"], "column"),
       gap: e(UI_GAPS, "md"),
-      align: e(["stretch", "start", "center", "end", "baseline"]),
-      justify: e(["start", "center", "end", "between"], "start"),
-      wrap: b(),
+      align: rare(e(["stretch", "start", "center", "end", "baseline"])),
+      justify: rare(e(["start", "center", "end", "between"], "start")),
+      wrap: rare(b()),
     },
-    Grid: { columns: n(undefined, 1, 12), min: rare(e(["xs", "sm", "md", "lg"], "sm")), gap: e(UI_GAPS, "md") },
+    Grid: { columns: n(undefined, 1, 12), min: rare(e(["xs", "sm", "md", "lg"], "sm")), gap: rare(e(UI_GAPS, "md")) },
     Card: { title: s(), tone: tone() },
     Tabs: {},
     Tab: { title: s("") },
@@ -116,7 +116,7 @@ const SPECS: UiComponentSpec[] = [
   ...spec("text", "text", {
     Text: {
       size: e(UI_SIZES, "md"),
-      weight: e(["regular", "medium", "semibold", "bold"], "regular"),
+      weight: rare(e(["regular", "medium", "semibold", "bold"], "regular")),
       tone: tone(),
       mono: b(),
       muted: b(),
@@ -131,7 +131,7 @@ const SPECS: UiComponentSpec[] = [
   ...spec("data", "none", {
     Stat: { label: s(""), value: val, delta: n(), better: e(["up", "down"], "up"), hint: s() },
     Progress: { value: n(0), max: n(100), label: s(), tone: rare(tone("accent")) },
-    Meter: { value: n(0), min: n(0), max: n(100), low: rare(n()), high: rare(n()), label: s() },
+    Meter: { value: n(0), min: rare(n(0)), max: n(100), low: rare(n()), high: rare(n()), label: s() },
     Chart: {
       kind: e(["line", "bar", "area", "scatter", "pie"], "line"),
       data: arr,
@@ -151,33 +151,33 @@ const SPECS: UiComponentSpec[] = [
     List: { ordered: b() },
     Item: {},
     Timeline: {},
-    Event: { title: s(""), time: s(), tone: tone() },
+    Event: { title: s(""), time: s(), tone: rare(tone()) },
     Steps: { current: rare(n(0, 0)) },
     Step: { title: s("") },
   }),
   ...spec("drawing", "any", {
     Drawing: { width: n(100, 1, 4000), height: n(100, 1, 4000) },
     Group: { transform: s() },
-    Label: { x: n(0), y: n(0), tone: ink(), size: e(UI_SIZES, "sm"), anchor: e(["start", "middle", "end"], "start") },
+    Label: { x: n(0), y: n(0), tone: ink(), size: rare(e(UI_SIZES, "sm")), anchor: rare(e(["start", "middle", "end"], "start")) },
   }),
   ...spec("drawing", "none", {
-    Line: { x1: n(0), y1: n(0), x2: n(0), y2: n(0), tone: ink(), width: n(1, 0, 100), dash: b() },
-    Rect: { x: n(0), y: n(0), width: n(0), height: n(0), rx: n(0), tone: ink(), fill: fill() },
+    Line: { x1: n(0), y1: n(0), x2: n(0), y2: n(0), tone: ink(), width: rare(n(1, 0, 100)), dash: rare(b()) },
+    Rect: { x: n(0), y: n(0), width: n(0), height: n(0), rx: rare(n(0)), tone: ink(), fill: fill() },
     Circle: { cx: n(0), cy: n(0), r: n(0), tone: ink(), fill: fill() },
-    Path: { d: s(""), tone: ink(), fill: fill(), width: n(1, 0, 100) },
-    Polyline: { points: json, tone: ink(), fill: fill(), width: n(1, 0, 100) },
+    Path: { d: s(""), tone: ink(), fill: fill(), width: rare(n(1, 0, 100)) },
+    Polyline: { points: json, tone: ink(), fill: fill(), width: rare(n(1, 0, 100)) },
   }),
   ...spec("input", "text", {
-    Button: { variant: e(["secondary", "primary", "ghost"], "secondary"), onClick: fn, disabled: b(), icon: e(UI_ICONS) },
+    Button: { variant: e(["secondary", "primary", "ghost"], "secondary"), onClick: fn, disabled: rare(b()), icon: rare(e(UI_ICONS)) },
   }),
   ...spec("input", "none", {
-    Slider: { min: n(0), max: n(100), step: n(1), value: n(), onChange: fn, label: s(), format: s() },
+    Slider: { min: n(0), max: n(100), step: n(1), value: n(), onChange: fn, label: s(), format: rare(s()) },
     Switch: { label: s(), checked: b(), onChange: fn },
     Checkbox: { label: s(), checked: b(), onChange: fn },
     Segmented: { options: opts, value: val, onChange: fn },
     Select: { options: opts, value: val, onChange: fn, label: s(), placeholder: rare(s()) },
-    TextField: { value: s(), onChange: fn, onSubmit: fn, label: s(), placeholder: s(), multiline: rare(b()) },
-    NumberField: { value: n(), onChange: fn, label: s(), min: n(), max: n(), step: n(1) },
+    TextField: { value: s(), onChange: fn, onSubmit: rare(fn), label: s(), placeholder: rare(s()), multiline: rare(b()) },
+    NumberField: { value: n(), onChange: fn, label: s(), min: rare(n()), max: rare(n()), step: rare(n(1)) },
     Choice: { options: opts, onChoose: fn, label: s() },
   }),
   ...spec("project", "none", {
@@ -379,6 +379,9 @@ function signatureOf(c: UiComponentSpec): string {
   return parts.join(" ");
 }
 
+/** The icons the guide names (the rest of `UI_ICONS` works too); the full list costs ~60 tokens in every session. */
+const GUIDE_ICONS = ["check", "x", "info", "warning", "error", "clock", "calendar", "file", "branch", "star", "user", "play"] as const;
+
 /**
  * The catalog as compact text for the agent guide: a legend, then one line per component. `p` is a string, `p:n` a
  * number, `p?` a boolean, `p=a|b` a choice whose first value is the default, `p:fn` a handler, `p:[]` a list.
@@ -386,7 +389,7 @@ function signatureOf(c: UiComponentSpec): string {
 export function catalogSignatures(): string {
   const lines = [
     `Props: p text, p:n number, p? flag, p=a|b first is default, p:fn handler, p:[] list (options: strings or {label,value}).`,
-    `tone=${UI_TONES.join("|")} gap=${UI_GAPS.join("|")} ink=ink|muted|tone icon=${UI_ICONS.join("|")}`,
+    `tone=${UI_TONES.join("|")} gap=${UI_GAPS.join("|")} ink=ink|muted|tone icon=${GUIDE_ICONS.join("|")}|…`,
   ];
   for (const c of SPECS) lines.push(signatureOf(c));
   return lines.join("\n");

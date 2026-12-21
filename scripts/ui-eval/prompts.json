@@ -1,0 +1,278 @@
+{
+  "about": "Kybern UI eval prompts. expect: block = a ```ui block explains this better than prose; prose = a block would be wrong. quick: part of the 12-prompt pass. Data is in the prompt so runs are cheap and repeatable; coding prompts may read the fixture project the runner creates (see fixture.mjs).",
+  "prompts": [
+    {
+      "id": "run-5k",
+      "expect": "block",
+      "kind": "everyday",
+      "quick": true,
+      "prompt": "My 5K times this month: Dec 2 31:24, Dec 5 30:58, Dec 9 30:06, Dec 12 30:40, Dec 16 28:54, Dec 19 29:10. Am I getting faster? Show me."
+    },
+    {
+      "id": "recipe-scale",
+      "expect": "block",
+      "kind": "everyday",
+      "quick": true,
+      "prompt": "This pancake recipe serves 4: 200 g flour, 2 eggs, 300 ml milk, 1 tbsp sugar, 2 tsp baking powder, a pinch of salt, 30 g melted butter. I sometimes cook for 2 and sometimes for 10. Can you give me something to scale it?"
+    },
+    {
+      "id": "timezone-overlap",
+      "expect": "block",
+      "kind": "everyday",
+      "quick": true,
+      "prompt": "Our team is in San Francisco, London and Jakarta. Everyone works 9 to 6 local time. When do our working hours overlap, and what's the least bad meeting slot?"
+    },
+    {
+      "id": "weather-compare",
+      "expect": "block",
+      "kind": "everyday",
+      "quick": false,
+      "prompt": "Help me pick where to spend March. Average March highs/lows (°C) and rainy days: Lisbon 19/11, 10 days; Barcelona 17/9, 6 days; Kyoto 14/3, 11 days; Mexico City 26/10, 3 days. Compare them for me."
+    },
+    {
+      "id": "clap-rhythm",
+      "expect": "block",
+      "kind": "everyday",
+      "quick": true,
+      "prompt": "Teach me to clap a son clave rhythm (3-2). I can't read music. Something I can follow along with at my own pace would be great."
+    },
+    {
+      "id": "sunset-bearing",
+      "expect": "block",
+      "kind": "everyday",
+      "quick": false,
+      "prompt": "Why does the sun set further north in summer? I live at about 52° N. Explain it so I can see how the sunset direction changes through the year."
+    },
+    {
+      "id": "mortgage",
+      "expect": "block",
+      "kind": "everyday",
+      "quick": false,
+      "prompt": "I'm borrowing 300,000 at 4.2% over 25 years. How much would I save in interest by paying an extra 200 a month? I'd like to play with the extra amount."
+    },
+    {
+      "id": "budget-split",
+      "expect": "block",
+      "kind": "everyday",
+      "quick": false,
+      "prompt": "My monthly spending: rent 1450, groceries 520, transport 180, eating out 340, subscriptions 95, gym 60, savings 600, other 255. Where is my money going?"
+    },
+    {
+      "id": "pomodoro",
+      "expect": "block",
+      "kind": "everyday",
+      "quick": false,
+      "prompt": "I want to try the Pomodoro technique right now while I study. Can you give me something I can use?"
+    },
+    {
+      "id": "plant-watering",
+      "expect": "block",
+      "kind": "everyday",
+      "quick": false,
+      "prompt": "I have a monstera, a snake plant, a fiddle leaf fig, basil and a cactus. Give me a weekly watering plan I can follow."
+    },
+    {
+      "id": "unit-convert",
+      "expect": "block",
+      "kind": "everyday",
+      "quick": false,
+      "prompt": "I'm moving from the US to Germany and keep getting confused by temperatures. Give me a way to get a feel for Celsius vs Fahrenheit."
+    },
+    {
+      "id": "pace-calc",
+      "expect": "block",
+      "kind": "everyday",
+      "quick": false,
+      "prompt": "I want to run a half marathon in under 2 hours. What pace do I need per km and per mile, and what are my split targets at 5, 10, 15 and 20 km?"
+    },
+    {
+      "id": "diff-explain",
+      "expect": "block",
+      "kind": "coding",
+      "quick": true,
+      "prompt": "Explain what this diff changes and whether it's safe to merge:\n\n```diff\n--- a/src/cache.ts\n+++ b/src/cache.ts\n@@ -1,14 +1,24 @@\n-export class Cache<V> {\n-  private map = new Map<string, V>()\n-  get(key: string) { return this.map.get(key) }\n-  set(key: string, value: V) { this.map.set(key, value) }\n+export class Cache<V> {\n+  private map = new Map<string, { value: V; at: number }>()\n+  constructor(private ttlMs = 60_000, private max = 500) {}\n+  get(key: string) {\n+    const hit = this.map.get(key)\n+    if (!hit) return undefined\n+    if (Date.now() - hit.at > this.ttlMs) { this.map.delete(key); return undefined }\n+    return hit.value\n+  }\n+  set(key: string, value: V) {\n+    if (this.map.size >= this.max) this.map.delete(this.map.keys().next().value!)\n+    this.map.set(key, { value, at: Date.now() })\n+  }\n }\n--- a/src/api.ts\n+++ b/src/api.ts\n@@ -3,7 +3,7 @@\n-const users = new Cache<User>()\n+const users = new Cache<User>(5 * 60_000)\n```"
+    },
+    {
+      "id": "lib-choose",
+      "expect": "block",
+      "kind": "coding",
+      "quick": true,
+      "prompt": "Our TypeScript monorepo uses Jest (about 1,800 tests, 6 minutes in CI). Should we move to Vitest? Compare the two for us and let me choose."
+    },
+    {
+      "id": "migration-plan",
+      "expect": "block",
+      "kind": "coding",
+      "quick": true,
+      "prompt": "Plan the migration of our Express 4 REST API (42 routes, Passport sessions, Mongoose) to Fastify 5. Give me the plan as steps I can work through."
+    },
+    {
+      "id": "test-durations",
+      "expect": "block",
+      "kind": "coding",
+      "quick": true,
+      "prompt": "Here are our CI test durations (minutes) for the last 10 main builds: #812 6.1, #813 6.0, #814 6.3, #815 7.9, #816 8.1, #817 8.0, #818 8.4, #819 6.2, #820 6.1, #821 6.0. Unit/integration split for #815-#818 was roughly 2.1/6.0, otherwise 2.0/4.1. What happened?"
+    },
+    {
+      "id": "pr-review-summary",
+      "expect": "block",
+      "kind": "coding",
+      "quick": false,
+      "prompt": "Summarize this PR review for me so I know what to fix first. Comments: (1) alice, blocking: `parseConfig` swallows the YAML error, return it. (2) bob, nit: rename `tmp2`. (3) alice, blocking: the migration drops the `owner_id` index, which the dashboard query needs. (4) carol, question: why is the retry count 7? (5) bob, suggestion: the new `RetryPolicy` duplicates `Backoff` in utils. (6) carol, blocking: no test covers the timeout path. (7) bob, nit: typo in README."
+    },
+    {
+      "id": "bundle-size",
+      "expect": "block",
+      "kind": "coding",
+      "quick": false,
+      "prompt": "Our web bundle is 1.42 MB gzipped. Breakdown: react-dom 130 KB, moment + locales 290 KB, lodash 72 KB, chart.js 210 KB, our code 480 KB, firebase 160 KB, other 78 KB. Where should we cut first?"
+    },
+    {
+      "id": "flaky-tests",
+      "expect": "block",
+      "kind": "coding",
+      "quick": false,
+      "prompt": "Flaky test report for the last 200 CI runs: `upload resumes after reconnect` failed 23 times, `search debounce` 11, `session expiry redirect` 9, `drag reorder` 4, `csv export` 2. Each costs a 4-minute retry. Which should we fix first and why?"
+    },
+    {
+      "id": "db-index-choice",
+      "expect": "block",
+      "kind": "coding",
+      "quick": false,
+      "prompt": "Postgres: our `orders` table has 40M rows. The slow query is `WHERE customer_id = $1 AND status IN ('open','pending') ORDER BY created_at DESC LIMIT 20`. Give me the index options with their trade-offs and let me pick one."
+    },
+    {
+      "id": "release-checklist",
+      "expect": "block",
+      "kind": "coding",
+      "quick": false,
+      "prompt": "Give me a release checklist for shipping a mobile app update to both stores (React Native, we use EAS). I want to tick things off as I go."
+    },
+    {
+      "id": "regex-explain",
+      "expect": "block",
+      "kind": "coding",
+      "quick": false,
+      "prompt": "Explain this regex piece by piece: ^(?=.*[A-Z])(?=.*\\d)(?!.*\\s)[\\w!@#$%]{12,64}$"
+    },
+    {
+      "id": "big-o",
+      "expect": "block",
+      "kind": "coding",
+      "quick": false,
+      "prompt": "Help me get an intuition for O(n), O(n log n) and O(n²): how much slower does each get as n grows from 10 to a million?"
+    },
+    {
+      "id": "branch-strategy",
+      "expect": "block",
+      "kind": "coding",
+      "quick": false,
+      "prompt": "We're 6 engineers deciding between trunk-based development and GitFlow. Lay out the trade-offs and let us choose."
+    },
+    {
+      "id": "latency-percentiles",
+      "expect": "block",
+      "kind": "coding",
+      "quick": false,
+      "prompt": "API latency this week (ms) p50/p95/p99: Mon 42/180/610, Tue 40/175/590, Wed 45/240/1450, Thu 44/230/1380, Fri 41/182/600. We deployed v2.8 Wednesday morning and rolled back Thursday night. How bad was it?"
+    },
+    {
+      "id": "file-tour",
+      "expect": "block",
+      "kind": "coding",
+      "quick": false,
+      "prompt": "Give me a quick tour of this repository: what each file does and where I should start reading."
+    },
+    {
+      "id": "cron-explain",
+      "expect": "block",
+      "kind": "coding",
+      "quick": false,
+      "prompt": "When will this cron run next, and how often? `*/15 9-17 * * 1-5`. I want to see the schedule."
+    },
+    {
+      "id": "deps-upgrade",
+      "expect": "block",
+      "kind": "coding",
+      "quick": false,
+      "prompt": "Outdated dependencies: react 18.2 -> 19.1 (major), typescript 5.3 -> 5.7, eslint 8 -> 9 (major, flat config), vite 5 -> 6 (major), zod 3.22 -> 3.24, @types/node 18 -> 22. Which order should we upgrade in, and which are risky?"
+    },
+    {
+      "id": "color-contrast",
+      "expect": "block",
+      "kind": "coding",
+      "quick": false,
+      "prompt": "Our button is white text on #4F9DFF. Does it pass WCAG AA? If not, what's the closest blue that does?"
+    },
+    {
+      "id": "capital-fact",
+      "expect": "prose",
+      "kind": "everyday",
+      "quick": true,
+      "prompt": "What's the capital of Australia?"
+    },
+    {
+      "id": "yes-no-git",
+      "expect": "prose",
+      "kind": "coding",
+      "quick": true,
+      "prompt": "Does `git pull --rebase` rewrite commits I've already pushed?"
+    },
+    {
+      "id": "one-liner-command",
+      "expect": "prose",
+      "kind": "coding",
+      "quick": true,
+      "prompt": "What's the command to list files by size, biggest first, in the current folder?"
+    },
+    {
+      "id": "typo-fix-explain",
+      "expect": "prose",
+      "kind": "coding",
+      "quick": true,
+      "prompt": "Why does `const x = [1,2,3].lenght` give undefined?"
+    },
+    {
+      "id": "define-word",
+      "expect": "prose",
+      "kind": "everyday",
+      "quick": false,
+      "prompt": "What does 'idempotent' mean?"
+    },
+    {
+      "id": "thanks",
+      "expect": "prose",
+      "kind": "everyday",
+      "quick": false,
+      "prompt": "Thanks, that's all I needed!"
+    },
+    {
+      "id": "write-email",
+      "expect": "prose",
+      "kind": "everyday",
+      "quick": false,
+      "prompt": "Write a short, polite email declining a meeting on Friday because I'm travelling."
+    },
+    {
+      "id": "single-number",
+      "expect": "prose",
+      "kind": "everyday",
+      "quick": false,
+      "prompt": "How many minutes are in a week?"
+    },
+    {
+      "id": "code-snippet",
+      "expect": "prose",
+      "kind": "coding",
+      "quick": false,
+      "prompt": "Write a TypeScript function that debounces another function."
+    },
+    {
+      "id": "error-meaning",
+      "expect": "prose",
+      "kind": "coding",
+      "quick": false,
+      "prompt": "What does 'EADDRINUSE' mean when I start my Node server?"
+    }
+  ]
+}

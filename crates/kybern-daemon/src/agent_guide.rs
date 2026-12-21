@@ -10,21 +10,33 @@
 use std::collections::BTreeSet;
 
 /// Bumped with every wording change so a changed guide is a deliberate act.
-pub(crate) const GUIDE_VERSION: u32 = 27;
+pub(crate) const GUIDE_VERSION: u32 = 30;
 
 /// Hard ceiling for the rendered guide (about 1.5k tokens at 4 bytes a token).
 #[cfg(test)]
 pub(crate) const MAX_GUIDE_BYTES: usize = 8900;
 
+/// The ceiling with the Kybern UI section (about 750 tokens) and its longer "Presenting findings".
+#[cfg(test)]
+pub(crate) const MAX_GUIDE_UI_BYTES: usize = MAX_GUIDE_BYTES + 3300;
+
 /// Which groups of Kybern tools a session has.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct GuideTools {
     names: BTreeSet<String>,
+    /// The `kybern_ui` setting: teach ```ui blocks and make HTML pages the escape hatch.
+    kybern_ui: bool,
 }
 
 impl GuideTools {
     pub(crate) fn from_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
-        Self { names: names.into_iter().map(str::to_owned).collect() }
+        Self { names: names.into_iter().map(str::to_owned).collect(), kybern_ui: false }
+    }
+
+    /// Adds the Kybern UI section (the `kybern_ui` setting).
+    pub(crate) fn with_kybern_ui(mut self, on: bool) -> Self {
+        self.kybern_ui = on;
+        self
     }
 
     fn has(&self, name: &str) -> bool {
@@ -73,6 +85,88 @@ const NOTE_TASK_TOOLS: [&str; 9] = [
     "kybern_task_update",
 ];
 
+/// Kybern UI (the `kybern_ui` setting): when to write a ```ui block and its rules. The catalog follows.
+const KYBERN_UI_INTRO: &str = r#"
+## Kybern UI
+A ```ui fence in your reply is drawn as a native interface while it streams. Write one where you would reach for a Markdown table, a numbered plan or many numbers: options compared (`Table`, then `Choice`, which replies with the tapped option), numbers over time (`Chart`, `Stat`), a plan to work through (`Steps`), a change to explain (`Diff`, `File`, `Code`), something to try (`Slider`, `useInterval`). Never for a short answer, a yes or no, or one fact. Prose outside the fence gives the verdict and the why; never repeat the block's content as Markdown.
+- Write catalog elements as JSX with `{expression}`, and JavaScript in `<script>` tags just before the elements that use it.
+- The block is one component, rerun on every change. Hooks: `useState`, `useMemo` and `useInterval(fn, ms)`, at the top of a script; no `useEffect` or `useRef`. Plain JavaScript: no imports, `fetch`, DOM or timers; `Intl` is a small English stand-in.
+- Handlers may call `kybern.reply(text, { label, value })`, `kybern.open({ kind: "file", path })` and `kybern.copy(text)`.
+- Components look right with no props: choose meaning (`tone`, `size`, `gap`), never pixels, colours, `style`, `className` or HTML tags. Use only these:
+"#;
+
+// BEGIN generated: catalogSignatures() from packages/kybern-client/src/ui/catalog.ts (scripts/ui-eval/guide-catalog.mjs --write).
+// packages/kybern-client/tests/ui-guide-catalog.test.mjs fails when this drifts; regenerate, then bump GUIDE_VERSION.
+const KYBERN_UI_CATALOG: &str = r#"Props: p text, p:n number, p? flag, p=a|b first is default, p:fn handler, p:[] list (options: strings or {label,value}).
+tone=neutral|accent|info|success|warning|danger gap=none|xs|sm|md|lg|xl ink=ink|muted|tone icon=check|x|info|warning|error|clock|calendar|file|branch|star|user|play|…
+Stack direction=column|row gap=gap
+Grid columns:n
+Card title tone=tone
+Tabs
+Tab title
+Details summary open?
+Divider
+Spacer
+Text size=md|sm|lg tone=tone mono? muted?
+Heading level:n
+Badge tone=tone
+Kbd
+Code lang
+Callout tone=info|success|warning|danger title
+Icon name=icon tone=tone
+Stat label value delta:n better=up|down hint
+Progress value:n max:n label
+Meter value:n max:n label
+Chart kind=line|bar|area|scatter|pie data:[] x y height:n selected:n onSelect:fn
+Image src alt
+Table columns:[] rows:[]
+Row
+Cell
+List ordered?
+Item
+Timeline
+Event title time
+Steps
+Step title
+Drawing width:n height:n
+Group transform
+Label x:n y:n tone=ink
+Line x1:n y1:n x2:n y2:n tone=ink
+Rect x:n y:n width:n height:n tone=ink fill=ink|none
+Circle cx:n cy:n r:n tone=ink fill=ink|none
+Path d tone=ink fill=ink|none
+Polyline points:[] tone=ink fill=ink|none
+Button variant=secondary|primary|ghost onClick:fn
+Slider min:n max:n step:n value:n onChange:fn label
+Switch label checked? onChange:fn
+Checkbox label checked? onChange:fn
+Segmented options:[] value onChange:fn
+Select options:[] value onChange:fn label
+TextField value onChange:fn label
+NumberField value:n onChange:fn label
+Choice options:[] onChoose:fn label
+File path line:n endLine:n
+Diff path base head
+Commit sha
+Pr number:n
+Task id
+Note id
+Thread id
+Terminal id
+"#;
+// END generated
+
+const KYBERN_UI_EXAMPLES: &str = r#"
+Example:
+```ui
+<script>
+  const [km, setKm] = useState(5)
+</script>
+<Slider label="Distance (km)" max={42} value={km} onChange={setKm} />
+<Stat label="At 5:30 per km" value={`${Math.round(km * 5.5)} min`} />
+```
+"#;
+
 /// Render the guide for a session with `tools`. Sections whose tools are absent are omitted.
 pub(crate) fn render(tools: &GuideTools) -> String {
     let mut out = String::from(
@@ -87,13 +181,26 @@ pub(crate) fn render(tools: &GuideTools) -> String {
          - To show an image, put `![Caption](path/to/image.png)` on its own line. A path relative to your working folder, an absolute path or a `~/` path all render, from any folder, hidden ones like `.screenshots/` too, so there is no need to copy an image in. PNG, JPEG, GIF, WebP and AVIF are shown; MP4, WebM and MOV videos play.\n\
          - Link files with paths from your working folder's root, not your shell's folder: `[main.rs](src/main.rs)` or `[main.rs:42](src/main.rs#L42)`; Kybern shows them as clickable links that open the file.\n",
     );
+    if tools.kybern_ui {
+        out.push_str(KYBERN_UI_INTRO);
+        out.push_str(KYBERN_UI_CATALOG);
+        out.push_str(KYBERN_UI_EXAMPLES);
+    }
     if tools.has("kybern_html_preview") && tools.has("kybern_html_publish") {
-        out.push_str(
+        out.push_str(if tools.kybern_ui {
+            "\n## Presenting findings\n\
+             Put findings in the conversation. Answer ordinary questions in plain text. For a substantial comparison, plan or visual report, prefer a Kybern UI block; use an inline page from `kybern_html_publish` only for what the catalog cannot draw. Never use a Markdown file or an external link instead. Write a report file only when the user asks or the task needs one, and still give the findings here. Publish elsewhere only when the user wants a shareable link.\n\
+             \n\
+             ## HTML pages\n\
+             The escape hatch for what Kybern UI cannot draw: 3D, audio, canvas-heavy simulations, a full document. "
+        } else {
             "\n## Presenting findings\n\
              Put findings in the conversation. Answer ordinary questions in plain text. For a substantial comparison, plan, diagram or visual report, prefer an inline page from `kybern_html_publish` over a Markdown file or an external link. Write a report file only when the user asks or the task needs one, and still give the findings here. Publish elsewhere only when the user wants a shareable link.\n\
              \n\
-             ## Visual replies\n\
-             Write one self-contained HTML document; call `kybern_html_preview` for a screenshot and console diagnostics, then `kybern_html_publish` before your final written reply. The page appears above that reply, stored with its absolute local images embedded. Pages follow the reader’s theme through CSS variables. The page is live inline and fits its content: keep width fluid and height content-driven, never use `vh` units, and keep the main content out of inner scrolling boxes. Kybern captions the page with your title: add no title, page background or outer card. The reader sees the page: add only what it does not explain in the final reply.\n\
+             ## Visual replies\n"
+        });
+        out.push_str(
+            "Write one self-contained HTML document; call `kybern_html_preview` for a screenshot and console diagnostics, then `kybern_html_publish` before your final written reply. The page appears above that reply, stored with its absolute local images embedded. Pages follow the reader’s theme through CSS variables. The page is live inline and fits its content: keep width fluid and height content-driven, never use `vh` units, and keep the main content out of inner scrolling boxes. Kybern captions the page with your title: add no title, page background or outer card. The reader sees the page: add only what it does not explain in the final reply.\n\
              For a choice before you go on, publish with `await_answer` and `answer_schema`: the call waits, the page calls `kybern.answer.draft(value, {label})`, and Kybern draws the send button. You get answered, replied, skipped, cancelled or timed_out.\n",
         );
     }
@@ -243,28 +350,61 @@ mod tests {
         render(&GuideTools::from_names(names.iter().copied()))
     }
 
-    #[test]
-    fn full_tool_set_matches_the_golden_text() {
+    fn full_guide(kybern_ui: bool) -> String {
         let names = all_names();
-        let guide = render(&GuideTools::from_names(names.iter().map(String::as_str)));
-        let golden = concat!(env!("CARGO_MANIFEST_DIR"), "/src/agent_guide_full.golden.txt");
+        render(&GuideTools::from_names(names.iter().map(String::as_str)).with_kybern_ui(kybern_ui))
+    }
+
+    fn assert_golden(guide: &str, file: &str, golden: &str) {
         if std::env::var_os("KYBERN_UPDATE_GOLDEN").is_some() {
-            std::fs::write(golden, &guide).unwrap();
+            std::fs::write(file, guide).unwrap();
         }
         assert_eq!(
             guide,
-            include_str!("agent_guide_full.golden.txt").replace("\r\n", "\n"),
+            golden.replace("\r\n", "\n"),
             "guide wording changed: bump GUIDE_VERSION and update the golden file (KYBERN_UPDATE_GOLDEN=1)"
         );
-        assert_eq!(GUIDE_VERSION, 27);
+    }
+
+    #[test]
+    fn full_tool_set_matches_the_golden_text() {
+        assert_golden(
+            &full_guide(false),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/src/agent_guide_full.golden.txt"),
+            include_str!("agent_guide_full.golden.txt"),
+        );
+        assert_golden(
+            &full_guide(true),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/src/agent_guide_ui.golden.txt"),
+            include_str!("agent_guide_ui.golden.txt"),
+        );
+        assert_eq!(GUIDE_VERSION, 30);
     }
 
     #[test]
     fn guide_stays_within_the_token_budget() {
-        let names = all_names();
-        let guide = render(&GuideTools::from_names(names.iter().map(String::as_str)));
+        let guide = full_guide(false);
         assert!(guide.len() <= MAX_GUIDE_BYTES, "guide grew to {} bytes", guide.len());
         assert!(guide.len() >= 1500, "guide is suspiciously short: {}", guide.len());
+        let ui = full_guide(true);
+        assert!(ui.len() <= MAX_GUIDE_UI_BYTES, "guide with Kybern UI grew to {} bytes", ui.len());
+    }
+
+    #[test]
+    fn kybern_ui_section_follows_the_setting() {
+        let off = full_guide(false);
+        assert!(!off.contains("## Kybern UI") && !off.contains("```ui") && off.contains("## Visual replies"));
+        let on = full_guide(true);
+        assert!(
+            on.contains("## Kybern UI")
+                && on.contains("```ui")
+                && on.contains("Choice options:[] onChoose:fn")
+                && on.contains("never repeat the block")
+        );
+        assert!(on.contains("prefer a Kybern UI block") && on.contains("## HTML pages") && !on.contains("## Visual replies"));
+        assert!(on.contains("escape hatch") && on.contains("`kybern_html_publish`"));
+        let bare = render(&GuideTools::from_names([]).with_kybern_ui(true));
+        assert!(bare.contains("## Kybern UI") && !bare.contains("kybern_html"), "blocks need no tool; pages do");
     }
 
     #[test]
@@ -346,7 +486,7 @@ mod tests {
     #[test]
     fn every_tool_the_guide_names_exists() {
         let names = all_names();
-        let guide = render(&GuideTools::from_names(names.iter().map(String::as_str)));
+        let guide = full_guide(true) + &full_guide(false);
         for word in guide.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
             if word.starts_with("kybern_") && !word.ends_with('_') {
                 assert!(names.iter().any(|name| name == word), "guide names unknown tool {word}");
