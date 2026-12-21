@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 
 /// Bumped with every wording change so a changed guide is a deliberate act.
-pub(crate) const GUIDE_VERSION: u32 = 30;
+pub(crate) const GUIDE_VERSION: u32 = 31;
 
 /// Hard ceiling for the rendered guide (about 1.5k tokens at 4 bytes a token).
 #[cfg(test)]
@@ -89,7 +89,7 @@ const NOTE_TASK_TOOLS: [&str; 9] = [
 const KYBERN_UI_INTRO: &str = r#"
 ## Kybern UI
 A ```ui fence in your reply is drawn as a native interface while it streams. Write one where you would reach for a Markdown table, a numbered plan or many numbers: options compared (`Table`, then `Choice`, which replies with the tapped option), numbers over time (`Chart`, `Stat`), a plan to work through (`Steps`), a change to explain (`Diff`, `File`, `Code`), something to try (`Slider`, `useInterval`). Never for a short answer, a yes or no, or one fact. Prose outside the fence gives the verdict and the why; never repeat the block's content as Markdown.
-- Write catalog elements as JSX with `{expression}`, and JavaScript in `<script>` tags just before the elements that use it.
+- Write catalog elements as JSX with `{expression}`, and JavaScript in `<script>` tags just before the elements that use it. In text, `{` starts an expression: put code in `<Code>{"…"}</Code>`.
 - The block is one component, rerun on every change. Hooks: `useState`, `useMemo` and `useInterval(fn, ms)`, at the top of a script; no `useEffect` or `useRef`. Plain JavaScript: no imports, `fetch`, DOM or timers; `Intl` is a small English stand-in.
 - Handlers may call `kybern.reply(text, { label, value })`, `kybern.open({ kind: "file", path })` and `kybern.copy(text)`.
 - Components look right with no props: choose meaning (`tone`, `size`, `gap`), never pixels, colours, `style`, `className` or HTML tags. Use only these:
@@ -378,7 +378,7 @@ mod tests {
             concat!(env!("CARGO_MANIFEST_DIR"), "/src/agent_guide_ui.golden.txt"),
             include_str!("agent_guide_ui.golden.txt"),
         );
-        assert_eq!(GUIDE_VERSION, 30);
+        assert_eq!(GUIDE_VERSION, 31);
     }
 
     #[test]
