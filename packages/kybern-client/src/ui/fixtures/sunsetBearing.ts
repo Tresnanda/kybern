@@ -4,7 +4,7 @@ export default `<script>
   const [day, setDay] = useState(355)
   const rad = Math.PI / 180
   const decl = -23.44 * Math.cos((360 / 365) * (day + 10) * rad)
-  const azimuth = Math.acos(Math.max(-1, Math.min(1, -Math.sin(decl * rad) / Math.cos(lat * rad)))) / rad
+  const azimuth = Math.acos(Math.max(-1, Math.min(1, Math.sin(decl * rad) / Math.cos(lat * rad)))) / rad
   const bearing = 360 - azimuth
   const date = new Date(Date.UTC(2026, 0, day))
   const label = date.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })
