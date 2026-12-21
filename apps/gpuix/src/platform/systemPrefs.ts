@@ -147,6 +147,22 @@ function installCleanup() {
 }
 
 /**
+ * `gsettings monitor <schema>` that ends with this process however it ends: util-linux's `setpriv` asks the kernel to stop it
+ * when the app dies, which a crash or SIGKILL leaves no time to do here (`installCleanup` covers the ordinary exits, and a
+ * system without `setpriv`).
+ */
+function spawnMonitor(schema: string, onSpawn: (child: ChildProcess) => void) {
+  const start = (command: string, args: string[], fallback?: () => void) => {
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'ignore'] })
+    // Not installed: the next way to start it, else nothing to follow.
+    child.on('error', () => fallback?.())
+    onSpawn(child)
+  }
+  const plain = ['monitor', schema]
+  start('setpriv', ['--pdeathsig', 'TERM', 'gsettings', ...plain], () => { try { start('gsettings', plain) } catch { /* Nothing to follow. */ } })
+}
+
+/**
  * Follow `keys` of a GNOME schema while the app runs: one `gsettings monitor <schema>` per schema, whoever asks, its
  * output split by line. Returns a stop function; the child ends with its last listener, and on exit, SIGTERM or SIGINT.
  * A missing `gsettings` just never calls back.
@@ -157,22 +173,25 @@ export function watchGsettings(schema: string, keys: readonly string[], onChange
     monitor = { child: null, listeners: new Set() }
     monitors.set(schema, monitor)
     try {
-      const child = spawn('gsettings', ['monitor', schema], { stdio: ['ignore', 'pipe', 'ignore'] })
-      monitor.child = child
-      installCleanup()
-      child.on('error', () => {})
-      let buffered = ''
-      const listeners = monitor.listeners
+      const own = monitor
+      const listeners = own.listeners
       const line = (text: string) => { const change = parseMonitorLine(text); if (change) for (const listener of [...listeners]) listener(change.key, change.value) }
-      child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-        buffered += chunk
-        const lines = buffered.split('\n')
-        buffered = lines.pop() ?? ''
-        for (const text of lines) line(text)
+      installCleanup()
+      spawnMonitor(schema, child => {
+        // Its last listener left while the first way to start it was failing.
+        if (monitors.get(schema) !== own) { child.kill(); return }
+        own.child = child
+        let buffered = ''
+        child.stdout!.setEncoding('utf8').on('data', (chunk: string) => {
+          buffered += chunk
+          const lines = buffered.split('\n')
+          buffered = lines.pop() ?? ''
+          for (const text of lines) line(text)
+        })
+        child.stdout!.on('end', () => { if (buffered) line(buffered) })
+        child.unref()
+        ;(child.stdout as { unref?: () => void }).unref?.()
       })
-      child.stdout.on('end', () => { if (buffered) line(buffered) })
-      child.unref()
-      ;(child.stdout as { unref?: () => void }).unref?.()
     } catch { /* No gsettings: nothing to follow. */ }
   }
   const listener: KeyListener = (key, value) => { if (keys.includes(key)) onChange(key, value) }
