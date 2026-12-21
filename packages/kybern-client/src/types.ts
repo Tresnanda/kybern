@@ -2986,6 +2986,45 @@ export interface ThreadsDiffParams {
   path?: string;
 }
 
+/** One commit of the thread's repository, for a compact row (a Kybern UI `Commit`). */
+export interface ThreadsCommitParams {
+  thread_id: ThreadId;
+  /** A full or short sha, or a ref. */
+  sha: string;
+}
+
+export interface ThreadsCommitResult {
+  sha: string;
+  subject: string;
+  author: string;
+  /** Author date, ISO 8601. */
+  date: string;
+  files: number;
+  additions: number;
+  deletions: number;
+}
+
+/** `base..head` of the thread's repository (a Kybern UI `Diff` with `base`): 200 files at most, totals over all. */
+export interface ThreadsCompareParams {
+  thread_id: ThreadId;
+  base: string;
+  /** The thread's `HEAD` when omitted. */
+  head?: string;
+  /** One path, with its patch (64 KiB at most). */
+  path?: string;
+}
+
+export interface ThreadsCompareResult {
+  base: string;
+  head: string;
+  files: FileChange[];
+  total_files: number;
+  additions: number;
+  deletions: number;
+  patch: string;
+  patch_truncated: boolean;
+}
+
 export interface ThreadsRevertParams {
   thread_id: ThreadId;
   turn_id: TurnId;
@@ -3023,6 +3062,19 @@ export interface TerminalsListParams {
 
 export interface TerminalsListResult {
   terminals: TerminalInfo[];
+}
+
+/** The last lines of a terminal's output as plain text (a Kybern UI `Terminal`). */
+export interface TerminalsTailParams {
+  terminal_id: TerminalId;
+  /** 1 to 200; 12 when omitted. */
+  lines?: number;
+}
+
+export interface TerminalsTailResult {
+  terminal: TerminalInfo;
+  lines: string[];
+  truncated: boolean;
 }
 
 export interface TerminalsInputParams {
@@ -5967,9 +6019,12 @@ export interface Methods {
   "threads.regenerateTitle": [ThreadsRegenerateTitleParams, Thread];
   "threads.checkpoints": [ThreadsCheckpointsParams, ThreadsCheckpointsResult];
   "threads.diff": [ThreadsDiffParams, Diff];
+  "threads.commit": [ThreadsCommitParams, ThreadsCommitResult];
+  "threads.compare": [ThreadsCompareParams, ThreadsCompareResult];
   "threads.revert": [ThreadsRevertParams, ThreadsRevertResult];
   "terminals.create": [TerminalsCreateParams, TerminalInfo];
   "terminals.list": [TerminalsListParams, TerminalsListResult];
+  "terminals.tail": [TerminalsTailParams, TerminalsTailResult];
   "terminals.input": [TerminalsInputParams, Empty];
   "terminals.resize": [TerminalsResizeParams, Empty];
   "terminals.close": [TerminalsCloseParams, Empty];

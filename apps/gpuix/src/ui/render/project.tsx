@@ -2,12 +2,13 @@
 // fills it in from the daemon, so it is never stale and costs the agent a reference, not the content. Each is a compact
 // row (a `File` and a `Diff` add an excerpt) that opens the full view with the app's own openers (`host.ts`).
 //
-// Reads go through the block's thread (`threads.files.read`, `threads.diff`, `tasks.items.get`, `notes.get`,
-// `terminals.list`, `github.pr.detail`) and are kept in one small cache per reference, so a row scrolled back in, or the
-// next streaming version of the block, draws at once.
+// Reads go through the block's thread, on the machine that holds it (`threads.files.read`, `threads.diff`,
+// `threads.compare`, `threads.commit`, `tasks.items.get`, `notes.get`, `terminals.tail`, `github.pr.detail`) and are kept
+// in one small cache per reference, so a row scrolled back in, or the next streaming version of the block, draws at once.
+// A terminal's tail is read again each time its row mounts: it is the one reference whose content keeps changing.
 import { memo, useEffect, useState, type ReactNode } from 'react'
 import type { UiElement } from '../../../../../packages/kybern-client/src/ui/contract.ts'
-import type { Diff as DiffResult, FilesReadResult, Note as NoteRecord, PrDetailResult, TaskItem, TerminalInfo } from '../../../../../packages/kybern-client/src/types.ts'
+import type { Diff as DiffResult, FileChange, FilesReadResult, Note as NoteRecord, PrDetailResult, TaskItem, TerminalsTailResult, ThreadsCommitResult, ThreadsCompareResult } from '../../../../../packages/kybern-client/src/types.ts'
 import { asError } from '../../../../../packages/kybern-client/src/problem.ts'
 import { IconButton } from '../../kit/IconButton.tsx'
 import { N } from '../../nav/glyphs.ts'
@@ -18,7 +19,7 @@ import { FONT_MONO } from '../../theme.ts'
 import { DiffChunk } from '../../transcript/DiffChunk.tsx'
 import { T } from '../../transcript/glyphs.ts'
 import { CodeChunk } from '../../transcript/markdown.tsx'
-import { writeClipboardText } from '../../platform/os.ts'
+import { relativeTime } from '../../shared/lib/format.ts'
 import { ink, Label, useTheme } from '../../ui.tsx'
 import { openTabFromPane } from '../../tabs/open.ts'
 import { openUiTarget, threadProject } from '../host.ts'
@@ -34,16 +35,21 @@ function remember(key: string, entry: Entry<unknown>) {
   while (cache.size > KEPT) cache.delete(cache.keys().next().value!)
 }
 
-/** One read per reference while mounted; `null` key reads nothing (the gallery, a missing prop). */
-function useRead<T>(key: string | null, read: () => Promise<T>): Entry<T> & { loading: boolean } {
+/** One read per reference while mounted; `null` key reads nothing (the gallery, a missing prop). `again`: draw what is
+ *  cached at once and still read it anew. */
+function useRead<T>(key: string | null, read: () => Promise<T>, again = false): Entry<T> & { loading: boolean } {
   const [entry, setEntry] = useState<Entry<T> | undefined>(() => (key ? cache.get(key) as Entry<T> | undefined : undefined))
   useEffect(() => {
     if (!key) return
     const known = cache.get(key) as Entry<T> | undefined
-    if (known?.value !== undefined) { setEntry(known); return }
+    if (known?.value !== undefined) { setEntry(known); if (!again) return }
     let live = true
     // A read that throws at once (the machine is offline) is a failed read like any other, never a render error.
-    Promise.resolve().then(read).then(value => ({ value }), e => ({ error: asError(e) })).then(next => { remember(key, next); if (live) setEntry(next) })
+    Promise.resolve().then(read).then(value => ({ value }), e => ({ error: asError(e) })).then(next => {
+      // A refresh that fails keeps what was drawn.
+      if (again && 'error' in next && known?.value !== undefined) return
+      remember(key, next); if (live) setEntry(next)
+    })
     return () => { live = false }
   }, [key])
   return { ...(entry ?? {}), loading: !!key && !entry }
@@ -99,28 +105,64 @@ export const File = memo(function File({ node }: { node: UiElement }) {
 })
 
 const DIFF_LINES = 40
+/** Patch lines without the file headers, cut to the row's excerpt. */
+const excerptOf = (patch: string) => patch.split('\n').filter(l => !/^(diff --git|index |--- |\+\+\+ )/.test(l)).slice(0, DIFF_LINES).join('\n')
+const short = (sha: string) => sha.slice(0, 7)
+
+/** The thread's worktree diff (every file, or one `path` with its patch), or with `base` the commits `base..head`. */
 export const Diff = memo(function Diff({ node }: { node: UiElement }) {
-  const t = useTheme()
+  const base = str(node.props, 'base')
+  return base ? <CommitRange node={node} base={base} /> : <WorktreeDiff node={node} />
+})
+
+const WorktreeDiff = memo(function WorktreeDiff({ node }: { node: UiElement }) {
   const { threadId, open } = useOpen()
   const path = str(node.props, 'path')
   const read = useRead<DiffResult>(threadId ? `diff:${threadId}:${path ?? '*'}` : null, () => client(threadId).call('threads.diff', { thread_id: threadId!, include_patch: !!path, ...(path ? { path } : {}) }))
   const files = read.value?.files ?? []
   const add = files.reduce((n, f) => n + f.additions, 0), del = files.reduce((n, f) => n + f.deletions, 0)
-  const patch = path && read.value?.patch ? read.value.patch.split('\n').filter(l => !/^(diff --git|index |--- |\+\+\+ )/.test(l)).slice(0, DIFF_LINES).join('\n') : ''
-  const title = path ?? (read.value ? `${files.length} ${files.length === 1 ? 'file' : 'files'} changed` : 'Changes')
+  const patch = path && read.value?.patch ? excerptOf(read.value.patch) : ''
+  const title = path ?? (read.value ? filesChanged(files.length) : 'Changes')
   return <ProjectRow testId={`ui-${node.id}`} icon={T.changes} title={title} mono={!!path} onOpen={() => open({ kind: 'diff', ...(path ? { path } : {}) })}
     failed={failure(read.error, 'read the changes')}
     trailing={read.value && (add || del) ? <DiffStat add={add} del={del} /> : undefined}>
     {patch && <DiffChunk text={patch} wrap={true} first last />}
-    {!path && files.length > 0 && <div style={{ display: 'flex', flexDirection: 'column', paddingLeft: 38, paddingRight: 12, paddingBottom: 8, gap: 2 }}>
-      {files.slice(0, 6).map(f => <div key={f.path} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <Label color={t.textSecondary} size={12} font={FONT_MONO} truncate style={{ flexGrow: 1 }}>{f.path}</Label>
-        <DiffStat add={f.additions} del={f.deletions} />
-      </div>)}
-      {files.length > 6 && <Label color={t.textTertiary} size={12}>{`${files.length - 6} more`}</Label>}
-    </div>}
+    {!path && <FileList files={files} total={files.length} />}
   </ProjectRow>
 })
+
+/** `base..head` (head: the thread's HEAD): the same row as the worktree diff, named by the two commits. The app has no
+ *  view of a commit range, so the row opens nothing; its files and, for one `path`, the patch are the content. */
+const CommitRange = memo(function CommitRange({ node, base }: { node: UiElement; base: string }) {
+  const { threadId } = useOpen()
+  const path = str(node.props, 'path'), head = str(node.props, 'head')
+  const read = useRead<ThreadsCompareResult>(threadId ? `compare:${threadId}:${base}..${head ?? 'HEAD'}:${path ?? '*'}` : null,
+    () => client(threadId).call('threads.compare', { thread_id: threadId!, base, ...(head ? { head } : {}), ...(path ? { path } : {}) }))
+  const range = read.value
+  const span = range ? `${short(range.base)}..${short(range.head)}` : `${base}..${head ?? 'HEAD'}`
+  const patch = path && range?.patch ? excerptOf(range.patch) : ''
+  return <ProjectRow testId={`ui-${node.id}`} icon={T.changes} title={path ?? (range ? filesChanged(range.total_files) : 'Changes')} mono={!!path} detail={span}
+    failed={failure(read.error, 'compare the commits')}
+    trailing={range && (range.additions || range.deletions) ? <DiffStat add={range.additions} del={range.deletions} /> : undefined}>
+    {patch && <DiffChunk text={patch} wrap={true} first last />}
+    {!path && range && <FileList files={range.files} total={range.total_files} />}
+  </ProjectRow>
+})
+
+const filesChanged = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'file' : 'files'} changed`
+
+/** The first six files with their counts, then how many more. */
+function FileList({ files, total }: { files: readonly FileChange[]; total: number }) {
+  const t = useTheme()
+  if (!files.length) return null
+  return <div style={{ display: 'flex', flexDirection: 'column', paddingLeft: 38, paddingRight: 12, paddingBottom: 8, gap: 2 }}>
+    {files.slice(0, 6).map(f => <div key={f.path} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <Label color={t.textSecondary} size={12} font={FONT_MONO} truncate style={{ flexGrow: 1 }}>{f.path}</Label>
+      <DiffStat add={f.additions} del={f.deletions} />
+    </div>)}
+    {total > 6 && <Label color={t.textTertiary} size={12}>{`${(total - 6).toLocaleString('en-US')} more`}</Label>}
+  </div>
+}
 
 function DiffStat({ add, del }: { add: number; del: number }) {
   const t = useTheme()
@@ -130,13 +172,26 @@ function DiffStat({ add, del }: { add: number; del: number }) {
   </div>
 }
 
-/** No daemon read for one commit yet: the row names it and copies its id. */
-export function Commit({ node }: { node: UiElement }) {
-  const sha = str(node.props, 'sha', '')
-  const message = str(node.props, 'message') ?? str(node.props, 'title')
-  return <ProjectRow testId={`ui-${node.id}`} icon={N.branch} title={message ?? `Commit ${sha.slice(0, 7)}`} detail={message ? sha.slice(0, 7) : undefined}
-    trailing={sha ? <IconButton testId={`ui-${node.id}-copy`} label="Copy commit id" icon={T.copy} size="sm" onClick={() => void writeClipboardText(sha).catch(() => {})} /> : undefined} />
-}
+/** A commit: its subject, short sha, author, when, and what it changed. The app has no commit view, so the row's button
+ *  copies the full sha. */
+export const Commit = memo(function Commit({ node }: { node: UiElement }) {
+  const { threadId, open } = useOpen()
+  const sha = str(node.props, 'sha', '').trim()
+  const read = useRead<ThreadsCommitResult>(sha && threadId ? `commit:${threadId}:${sha}` : null, () => client(threadId).call('threads.commit', { thread_id: threadId!, sha }))
+  const commit = read.value
+  const fallback = str(node.props, 'message') ?? str(node.props, 'title')
+  const when = commit?.date ? relativeTime(commit.date) : ''
+  const detail = commit
+    ? [short(commit.sha), commit.author, when, filesWord(commit.files)].filter(Boolean).join(' · ')
+    : sha ? short(sha) : undefined
+  return <ProjectRow testId={`ui-${node.id}`} icon={N.branch} title={commit?.subject || fallback || `Commit ${short(sha)}`} detail={detail}
+    failed={failure(read.error, 'read the commit')}
+    trailing={<>
+      {commit && (commit.additions || commit.deletions) ? <DiffStat add={commit.additions} del={commit.deletions} /> : null}
+      {sha && <IconButton testId={`ui-${node.id}-copy`} label="Copy commit ID" icon={T.copy} size="sm" onClick={() => open({ kind: 'commit', sha: commit?.sha ?? sha })} />}
+    </>} />
+})
+const filesWord = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'file' : 'files'}`
 
 export const Pr = memo(function Pr({ node }: { node: UiElement }) {
   const { threadId, pane, open } = useOpen()
@@ -177,17 +232,25 @@ export function Thread({ node }: { node: UiElement }) {
     onOpen={id ? () => open({ kind: 'thread', id }) : undefined} />
 }
 
+/** The terminal's last lines in mono (the block's `lines`, 20 by default), its title and state; opens the terminal. */
 export const Terminal = memo(function Terminal({ node }: { node: UiElement }) {
   const t = useTheme()
   const { threadId } = useOpen()
   const pane = usePaneAccess()
   const { interactive } = useUi()
   const id = str(node.props, 'id', '')
-  const read = useRead<{ terminals: TerminalInfo[] }>(id && threadId ? `terminals:${threadId}` : null, () => client(threadId).call('terminals.list', { thread_id: threadId! }))
-  const info = read.value?.terminals.find(term => term.id === id)
-  const status = info ? (info.alive ? 'Running' : info.exit_code ? `Exited with ${info.exit_code}` : 'Finished') : undefined
+  const lines = Math.round(num(node.props, 'lines') ?? 20)
+  const read = useRead<TerminalsTailResult>(id && threadId ? `tail:${threadId}:${id}:${lines}` : null, () => client(threadId).call('terminals.tail', { terminal_id: id, lines }), true)
+  const info = read.value?.terminal
+  const status = info ? (info.alive ? 'Running' : info.exit_code ? `Exited with code ${info.exit_code}` : 'Finished') : undefined
+  const tail = read.value?.lines ?? []
   return <ProjectRow testId={`ui-${node.id}`} icon={T.terminal} title={info?.title || str(node.props, 'title') || 'Terminal'} detail={status}
     failed={failure(read.error, 'read the terminal')}
     trailing={info?.alive ? <div style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: t.green, flexShrink: 0 }} /> : undefined}
-    onOpen={id ? () => { if (interactive) openTabFromPane(pane.id, { kind: 'terminal', id }) } : undefined} />
+    onOpen={id ? () => { if (interactive) openTabFromPane(pane.id, { kind: 'terminal', id }) } : undefined}>
+    {/* One line per row, cut at the edge as a terminal does; a long line is the terminal's to show. */}
+    {tail.some(line => line.trim()) && <div testId={`ui-${node.id}-tail`} style={{ display: 'flex', flexDirection: 'column', paddingLeft: 12, paddingRight: 12, paddingTop: 8, paddingBottom: 10, borderTopWidth: 1, borderColor: t.cardEdge, backgroundColor: ink(t, 0.02) }}>
+      {tail.map((line, i) => <Label key={i} color={t.textSecondary} size={12} lineHeight={17} font={FONT_MONO} truncate>{line || ' '}</Label>)}
+    </div>}
+  </ProjectRow>
 })

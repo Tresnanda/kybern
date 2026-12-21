@@ -4607,6 +4607,68 @@ impl Orchestrator {
         repo.diff_with_options(&from, &to, include_patch, path).await
     }
 
+    /// One commit of the thread's repository (`threads.commit`).
+    pub async fn commit_summary(&self, thread_id: ThreadId, sha: &str) -> Result<methods::ThreadsCommitResult> {
+        let repo = self.thread_repo(thread_id).await?;
+        let (entry, stat) = repo.commit_summary(sha).await?;
+        Ok(methods::ThreadsCommitResult {
+            sha: entry.hash,
+            subject: entry.subject,
+            author: entry.author,
+            date: entry.date,
+            files: stat.files,
+            additions: stat.additions,
+            deletions: stat.deletions,
+        })
+    }
+
+    /// `base..head` in the thread's repository (`threads.compare`), bounded for a compact row.
+    pub async fn compare(
+        &self,
+        thread_id: ThreadId,
+        base: &str,
+        head: Option<&str>,
+        path: Option<&str>,
+    ) -> Result<methods::ThreadsCompareResult> {
+        const MAX_FILES: usize = 200;
+        const MAX_PATCH: usize = 64 * 1024;
+        let repo = self.thread_repo(thread_id).await?;
+        let (base, head) = tokio::try_join!(repo.resolve_commit(base), repo.resolve_commit(head.unwrap_or("HEAD")))?;
+        let mut diff = repo.diff_with_options(&base, &head, path.is_some(), path).await?;
+        let (additions, deletions) =
+            diff.files.iter().fold((0u32, 0u32), |(a, d), f| (a.saturating_add(f.additions), d.saturating_add(f.deletions)));
+        let total_files = u32::try_from(diff.files.len()).unwrap_or(u32::MAX);
+        diff.files.truncate(MAX_FILES);
+        let mut patch_truncated = diff.patch_truncated;
+        if diff.patch.len() > MAX_PATCH {
+            let mut end = MAX_PATCH;
+            while !diff.patch.is_char_boundary(end) {
+                end -= 1;
+            }
+            diff.patch.truncate(end);
+            patch_truncated = true;
+        }
+        Ok(methods::ThreadsCompareResult {
+            base,
+            head,
+            files: diff.files,
+            total_files,
+            additions,
+            deletions,
+            patch: diff.patch,
+            patch_truncated,
+        })
+    }
+
+    /// The git repository a single-folder thread works in. A group thread's folder holds several and is not one.
+    async fn thread_repo(&self, thread_id: ThreadId) -> Result<Repo> {
+        let thread = self.inner.store.thread_get(thread_id)?.ok_or_else(|| anyhow!("thread not found"))?;
+        if !Repo::check(std::path::Path::new(&thread.cwd)).await? {
+            return Err(anyhow!("project is not a git repository"));
+        }
+        Ok(Repo::new(&thread.cwd))
+    }
+
     /// Reset the working tree to the snapshot taken before `turn_id`.
     pub async fn revert(&self, thread_id: ThreadId, turn_id: TurnId) -> Result<(String, bool)> {
         self.ensure_not_subagent(thread_id)?;

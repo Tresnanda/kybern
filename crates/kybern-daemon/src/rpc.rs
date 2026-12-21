@@ -836,6 +836,14 @@ async fn dispatch_part_9(state: &AppState, _ctx: &ConnectionCtx, method: &str, s
             let p: ThreadsDiffParams = parse(params)?;
             ok(state.orchestrator.diff(p.thread_id, p.turn_id, p.include_patch, p.path.as_deref()).await.map_err(bad)?)
         }
+        ThreadsCommit::NAME => {
+            let p: ThreadsCommitParams = parse(params)?;
+            ok(state.orchestrator.commit_summary(p.thread_id, &p.sha).await.map_err(bad)?)
+        }
+        ThreadsCompare::NAME => {
+            let p: ThreadsCompareParams = parse(params)?;
+            ok(state.orchestrator.compare(p.thread_id, &p.base, p.head.as_deref(), p.path.as_deref()).await.map_err(bad)?)
+        }
         ThreadsRevert::NAME => {
             let p: ThreadsRevertParams = parse(params)?;
             let (commit, conversation_rewound) = state.orchestrator.revert(p.thread_id, p.turn_id).await.map_err(bad)?;
@@ -864,6 +872,12 @@ async fn dispatch_part_10(state: &AppState, ctx: &ConnectionCtx, method: &str, s
         TerminalsList::NAME => {
             let p: TerminalsListParams = parse_or_default(params)?;
             ok(TerminalsListResult { terminals: state.terminals.list(p.thread_id) })
+        }
+        TerminalsTail::NAME => {
+            let p: TerminalsTailParams = parse(params)?;
+            let t = state.terminals.get(p.terminal_id).ok_or_else(|| RpcError::not_found("terminal"))?;
+            let (lines, truncated) = t.tail(usize::from(p.lines.unwrap_or(12).clamp(1, 200)));
+            ok(TerminalsTailResult { terminal: t.info(), lines, truncated })
         }
         TerminalsInput::NAME => {
             use base64::Engine;

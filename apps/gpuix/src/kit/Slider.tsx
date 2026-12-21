@@ -1,4 +1,5 @@
-// A continuous integer slider: a 160 × 4 track, an accent fill and a 16 px white thumb, with the value beside it.
+// A continuous integer slider: a 160 × 4 track, an accent fill and a 16 px white thumb, with the value beside it. With
+// `fill` the track takes the row's free width instead (at least 96), measured once per layout change.
 //
 // Ported from Synara, apps/web/src/components/ThemePackEditor.tsx (`ThemeSlider`) (MIT License):
 //   Copyright (c) 2026 T3 Tools Inc.
@@ -16,18 +17,21 @@
 // stops there (sizes that do not fit the display).
 import { useGpuix, type PublicInstance } from '@gpuix/react'
 import { useEffect, useRef, useState } from 'react'
+import { observeElementBounds } from '../native/layout.ts'
 import { Label, ink, useTheme } from '../ui.tsx'
 import { useFocusRing } from './Switch.tsx'
 import { useControls } from './controls.ts'
 
-const TRACK = 160
+const FIXED_TRACK = 160
 const THUMB = 16
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 
 const DASH = 4, GAP = 3
 
-export function Slider({ value, min, max, onChange, onCommit, valueLabel, muted = false, 'aria-label': label, ariaValueText, disabled = false, testId, detents = false, limit }: {
+export function Slider({ value, min, max, onChange, onCommit, valueLabel, muted = false, 'aria-label': label, ariaValueText, disabled = false, testId, detents = false, limit, fill: grow = false }: {
   value: number; min: number; max: number
+  /** The track takes the free width of its row instead of 160. */
+  fill?: boolean
   /** A tick under the rail at each integer stop. */
   detents?: boolean
   /** The largest value that can be chosen (default `max`); the rest of the rail reads as unavailable. */
@@ -48,8 +52,15 @@ export function Slider({ value, min, max, onChange, onCommit, valueLabel, muted 
   const c = useControls()
   const { renderer } = useGpuix()
   const top = Math.min(max, Math.max(min, limit ?? max))
-  const x = (v: number) => THUMB / 2 + ((v - min) / (max - min)) * (TRACK - THUMB)
   const track = useRef<PublicInstance | null>(null)
+  const [measured, setMeasured] = useState<number | null>(null)
+  useEffect(() => {
+    const id = track.current?.id
+    if (!grow || !renderer || id === undefined) return
+    return observeElementBounds(renderer, { id }, (e) => { if (e.rect) setMeasured((old) => (old !== null && Math.abs(old - e.rect!.width) < 0.5 ? old : e.rect!.width)) })
+  }, [grow, renderer])
+  const TRACK = grow ? Math.max(THUMB * 2, measured ?? FIXED_TRACK) : FIXED_TRACK
+  const x = (v: number) => THUMB / 2 + ((v - min) / (max - min)) * (TRACK - THUMB)
   const focus = useFocusRing()
   // A press and its release can arrive in one tick, before the drag state re-renders.
   const dragging = useRef<number | null>(null)
@@ -90,7 +101,7 @@ export function Slider({ value, min, max, onChange, onCommit, valueLabel, muted 
   }
 
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 12, opacity: disabled ? 0.45 : 1 }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, opacity: disabled ? 0.45 : 1, ...(grow ? { flexGrow: 1, flexShrink: 1, minWidth: 0 } : {}) }}>
       <div
         ref={(el) => { track.current = el }}
         testId={testId}
@@ -123,7 +134,7 @@ export function Slider({ value, min, max, onChange, onCommit, valueLabel, muted 
           clearTimeout(keyTimer.current)
           keyTimer.current = setTimeout(flushKeys, 250)
         }}
-        style={{ position: 'relative', width: TRACK, height: 28, flexShrink: 0, borderRadius: 8, cursor: disabled ? 'default' : 'pointer', ...(disabled ? {} : { focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 0 } }) }}
+        style={{ position: 'relative', ...(grow ? { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 96 } : { width: TRACK, flexShrink: 0 }), height: 28, borderRadius: 8, cursor: disabled ? 'default' : 'pointer', ...(disabled ? {} : { focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 0 } }) }}
       >
         {/* The parts paint fills, which would take the press from the track. */}
         <div style={{ position: 'absolute', left: 0, top: 12, width: top < max ? x(top) : TRACK, height: 4, borderRadius: 2, backgroundColor: c.slider.track, pointerEvents: 'none' }} />

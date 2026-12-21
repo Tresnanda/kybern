@@ -13,6 +13,7 @@ import { Select as KitSelect } from '../../kit/Select.tsx'
 import { Slider as KitSlider } from '../../kit/Slider.tsx'
 import { Switch as KitSwitch } from '../../kit/Switch.tsx'
 import { TextField as KitTextField } from '../../kit/Field.tsx'
+import { TextArea as KitTextArea } from '../../kit/TextArea.tsx'
 import { N } from '../../nav/glyphs.ts'
 import { ink, Label, useTheme } from '../../ui.tsx'
 import { GAP, UI_FONT, useUi } from './context.tsx'
@@ -75,9 +76,10 @@ export function Slider({ node }: { node: UiElement }) {
     if (commit || wait <= 0) { last.current = Date.now(); send(next) }
     else pending.current = setTimeout(() => { pending.current = null; last.current = Date.now(); send(next) }, wait)
   }
-  return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: GAP.md, minWidth: 0, flexWrap: 'wrap' }}>
-    {label && <Label color={t.text} size={13} style={{ flexGrow: 1, flexBasis: 0, minWidth: 96 }} truncate>{label}</Label>}
-    <KitSlider testId={`ui-${node.id}-slider`} min={0} max={stops} value={index} valueLabel={shown.length <= 6 ? shown : ''} aria-label={label ?? 'Value'} ariaValueText={shown}
+  // With a label the track takes the rest of the row; alone it keeps the kit's width, so it sits well beside other controls.
+  return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: GAP.md, minWidth: 0 }}>
+    {label && <Label color={t.text} size={13} style={{ flexShrink: 1, maxWidth: 200, minWidth: 48 }} truncate>{label}</Label>}
+    <KitSlider testId={`ui-${node.id}-slider`} fill={!!label} min={0} max={stops} value={index} valueLabel={shown.length <= 6 ? shown : ''} aria-label={label ?? 'Value'} ariaValueText={shown}
       onChange={i => change(i, false)} onCommit={i => change(i, true)} />
     {shown.length > 6 && <Label color={t.textTertiary} size={13} style={{ fontVariantNumeric: 'tabular-nums' } as never}>{shown}</Label>}
   </div>
@@ -143,9 +145,14 @@ export function TextField({ node }: { node: UiElement }) {
   const submit = useSend(node, 'onSubmit')
   const [text, setText] = useEcho(str(node.props, 'value', ''))
   const label = str(node.props, 'label', 'Text')
+  const change = (next: string) => { setText(next); send(next) }
+  // `multiline`: the kit's text area, three lines growing to twelve; Enter starts a new line, so leaving it submits.
   return <Field node={node} label={str(node.props, 'label')}>
-    <KitTextField testId={`ui-${node.id}-field`} label={label} placeholder={str(node.props, 'placeholder')} value={text} mono={bool(node.props, 'mono')}
-      onChange={next => { setText(next); send(next) }} onSubmit={() => submit(text)} width="100%" />
+    {bool(node.props, 'multiline')
+      ? <KitTextArea testId={`ui-${node.id}-field`} label={label} placeholder={str(node.props, 'placeholder')} value={text} onChange={change} onBlur={() => submit(text)}
+        minRows={3} maxRows={12} width="100%" />
+      : <KitTextField testId={`ui-${node.id}-field`} label={label} placeholder={str(node.props, 'placeholder')} value={text} mono={bool(node.props, 'mono')}
+        onChange={change} onSubmit={() => submit(text)} width="100%" />}
   </Field>
 }
 

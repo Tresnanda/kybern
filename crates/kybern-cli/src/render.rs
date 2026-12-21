@@ -741,6 +741,16 @@ pub async fn terminal(client: &Client, cmd: crate::TerminalCommand, json: bool) 
                 }
             }
         }
+        T::Tail { terminal, lines } => {
+            let r = client.call::<TerminalsTail>(TerminalsTailParams { terminal_id: terminal.parse()?, lines: Some(lines) }).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r)?)
+            } else {
+                for line in r.lines {
+                    println!("{line}");
+                }
+            }
+        }
         T::Create { thread, cwd } => {
             let info = client
                 .call::<TerminalsCreate>(TerminalsCreateParams {

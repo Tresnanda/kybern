@@ -1,6 +1,8 @@
 //! Composer chips that exist only in the user's message and become text for the
-//! provider: `$NAME` (a pasted secret stored privately) and an anchor (an element
-//! the user ⌥-clicked in the Preview or a visual).
+//! provider: `$NAME` (a pasted secret stored privately), an anchor (an element
+//! the user ⌥-clicked in the Preview or a visual) and a reply (an answer the user
+//! gave in a Kybern UI block: the reader sees its label, the agent also gets the
+//! text and the value).
 //!
 //! The stored message keeps the chip. The provider's copy never holds a secret
 //! value (the chip carries a name and a file, nothing else) and frames anchor
@@ -17,11 +19,16 @@ use crate::pick::picked_result;
 
 pub(crate) const SECRET_PREFIX: &str = "kybern://secret/";
 pub(crate) const ANCHOR_PREFIX: &str = "kybern://anchor/";
+pub(crate) const REPLY_PREFIX: &str = "kybern://reply/";
 /// Anchors travel in the message, so keep one small.
 const MAX_ANCHOR_PATH_BYTES: usize = 16 * 1024;
+/// A block's reply: 4,000 characters of text and 16 KiB of value (`checkHostAction`), in base64.
+const MAX_REPLY_PATH_BYTES: usize = 64 * 1024;
+/// The value as the provider sees it.
+const MAX_REPLY_VALUE_BYTES: usize = 16 * 1024;
 
 fn is_chip(part: &ContentPart) -> bool {
-    matches!(part, ContentPart::Mention { path, .. } if path.starts_with(SECRET_PREFIX) || path.starts_with(ANCHOR_PREFIX))
+    matches!(part, ContentPart::Mention { path, .. } if path.starts_with(SECRET_PREFIX) || path.starts_with(ANCHOR_PREFIX) || path.starts_with(REPLY_PREFIX))
 }
 
 /// The provider's copy of `message`, or `None` when it holds no chip.
@@ -38,6 +45,9 @@ pub(crate) fn expand(message: &UserMessage, asset_path: impl Fn(&str) -> Option<
             }
             ContentPart::Mention { path, .. } if path.starts_with(ANCHOR_PREFIX) => {
                 ContentPart::Text { text: anchor_text(&path[ANCHOR_PREFIX.len()..], &asset_path) }
+            }
+            ContentPart::Mention { path, name, display_name } if path.starts_with(REPLY_PREFIX) => {
+                ContentPart::Text { text: reply_text(display_name.as_deref().unwrap_or(name), &path[REPLY_PREFIX.len()..]) }
             }
             other => other.clone(),
         })
@@ -64,6 +74,35 @@ fn secret_text(rest: &str) -> String {
     format!(
         "${key} (a secret the user saved to `{file}`; read it from the environment or that file at runtime, never print it or write it into code)"
     )
+}
+
+/// The label the reader saw, the text the block sent and its value as JSON. A chip that cannot be read keeps the label.
+fn reply_text(label: &str, encoded: &str) -> String {
+    let label = label.trim();
+    let payload = (encoded.len() <= MAX_REPLY_PATH_BYTES)
+        .then(|| URL_SAFE_NO_PAD.decode(encoded).ok())
+        .flatten()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let mut text = label.to_owned();
+    let Some(payload) = payload else { return text };
+    if let Some(body) = payload.get("text").and_then(Value::as_str).map(str::trim)
+        && !body.is_empty()
+        && body != label
+    {
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str(body);
+    }
+    if let Some(value) = payload.get("value")
+        && let Ok(json) = serde_json::to_string_pretty(value)
+        && json.len() <= MAX_REPLY_VALUE_BYTES
+    {
+        text.push_str("\n\n```json\n");
+        text.push_str(&json);
+        text.push_str("\n```");
+    }
+    text
 }
 
 fn anchor_text(encoded: &str, asset_path: &impl Fn(&str) -> Option<PathBuf>) -> String {
@@ -133,6 +172,22 @@ mod tests {
         let bad = text_of(&expand(&mention("kybern://secret/9x; rm -rf"), none).unwrap());
         assert!(bad.contains("unavailable") && !bad.contains("rm"));
         assert!(expand(&UserMessage { parts: vec![ContentPart::Text { text: "hi".into() }] }, none).is_none());
+    }
+
+    #[test]
+    fn reply_chips_give_the_provider_the_label_text_and_value() {
+        let none = |_: &str| None;
+        let payload = json!({"text": "Use valibot for request validation.", "value": {"library": "valibot"}});
+        let path = format!("{REPLY_PREFIX}{}", URL_SAFE_NO_PAD.encode(payload.to_string()));
+        let message = UserMessage {
+            parts: vec![ContentPart::Mention { name: "Chose valibot".into(), path, display_name: Some("Chose valibot".into()) }],
+        };
+        let text = text_of(&expand(&message, none).unwrap());
+        assert_eq!(text, "Chose valibot\n\nUse valibot for request validation.\n\n```json\n{\n  \"library\": \"valibot\"\n}\n```");
+        let broken = UserMessage {
+            parts: vec![ContentPart::Mention { name: "Chose x".into(), path: format!("{REPLY_PREFIX}%%%"), display_name: None }],
+        };
+        assert_eq!(text_of(&expand(&broken, none).unwrap()), "Chose x");
     }
 
     #[test]

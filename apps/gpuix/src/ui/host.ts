@@ -1,7 +1,8 @@
 // `UiHost` for a block in a thread's reply: what `kybern.reply`, `kybern.open` and `kybern.copy` do in GPUIX, through
 // the paths the app already has (the composer's send and queue, the tab openers, the clipboard helper).
-import type { UiHost, UiHostAction, UiJson, UiOpenTarget } from '../../../../packages/kybern-client/src/ui/contract.ts'
-import type { ContentPart, UserMessage } from '../../../../packages/kybern-client/src/types.ts'
+import type { UiHost, UiHostAction, UiOpenTarget } from '../../../../packages/kybern-client/src/ui/contract.ts'
+import type { UserMessage } from '../../../../packages/kybern-client/src/types.ts'
+import { replyParts } from '../../../../packages/kybern-client/src/userInput.ts'
 import { sendToThread } from '../composer/store.ts'
 import { goPage, openThread } from '../nav/history.ts'
 import { openNote } from '../notes/store.ts'
@@ -13,18 +14,12 @@ import { openTabFromPane } from '../tabs/open.ts'
 import { openTask } from '../tasks/store.ts'
 
 /**
- * The message a reply sends. The reader sees `label` (else `text`); the agent also gets the value, as JSON after the
- * label. Until the daemon has a part that shows a label and expands to data in the provider's copy only (as
- * `kybern://anchor/…` chips do), the value travels as a second, plainly framed text part.
+ * The message a reply sends: a reply chip the reader sees as its label ("Chose valibot"), which the daemon expands into
+ * the label, the text and the value as JSON in the provider's copy only (`crates/kybern-daemon/src/chips.rs`).
  */
 export function replyMessage(action: Extract<UiHostAction, { kind: 'reply' }>): UserMessage {
-  const shown = (action.label ?? action.text).trim() || action.text
-  const parts: ContentPart[] = [{ type: 'text', text: shown }]
-  if (action.label && action.text.trim() && action.text.trim() !== shown) parts[0] = { type: 'text', text: `${shown}\n\n${action.text}` }
-  if (action.value !== undefined && !(typeof action.value === 'string' && action.value === shown)) parts.push({ type: 'text', text: `\n\n${valueBlock(action.value)}` })
-  return { parts }
+  return { parts: replyParts(action) }
 }
-const valueBlock = (value: UiJson) => '```json\n' + JSON.stringify(value, null, 1).slice(0, 8192) + '\n```'
 
 /** Running (or waiting on an approval): the reply waits in the queue like a message typed during the turn. */
 function delivery(threadId: string): 'send' | 'queue' {

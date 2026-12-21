@@ -2335,6 +2335,61 @@ pub struct ThreadsDiffParams {
 }
 method!(ThreadsDiff, "threads.diff", Some(Scope::OrchestrationRead), ThreadsDiffParams, Diff);
 
+/// One commit of the thread's repository, for a compact row (a Kybern UI `Commit`): its subject, author, date and what
+/// it changed against its first parent (a root commit against nothing). Read-only.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadsCommitParams {
+    pub thread_id: ThreadId,
+    /// A full or short sha, or a ref the repository resolves to a commit.
+    pub sha: String,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadsCommitResult {
+    /// The full sha.
+    pub sha: String,
+    pub subject: String,
+    pub author: String,
+    /// Author date, ISO 8601.
+    pub date: String,
+    pub files: u32,
+    pub additions: u32,
+    pub deletions: u32,
+}
+method!(ThreadsCommit, "threads.commit", Some(Scope::OrchestrationRead), ThreadsCommitParams, ThreadsCommitResult);
+
+/// What changed between two commits of the thread's repository (`base..head`, a Kybern UI `Diff` with `base`), bounded
+/// for a compact row: at most 200 files with the totals over all of them, and a patch only for one `path`. Read-only.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadsCompareParams {
+    pub thread_id: ThreadId,
+    /// A sha or ref.
+    pub base: String,
+    /// A sha or ref; the thread's `HEAD` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    /// Limit to one path relative to the repository; the result then carries its patch (at most 64 KiB).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadsCompareResult {
+    /// The full shas compared.
+    pub base: String,
+    pub head: String,
+    /// The first 200 changed files.
+    pub files: Vec<FileChange>,
+    /// Totals over every changed file, listed or not.
+    pub total_files: u32,
+    pub additions: u32,
+    pub deletions: u32,
+    /// Unified diff of `path`; empty without one.
+    #[serde(default)]
+    pub patch: String,
+    #[serde(default)]
+    pub patch_truncated: bool,
+}
+method!(ThreadsCompare, "threads.compare", Some(Scope::OrchestrationRead), ThreadsCompareParams, ThreadsCompareResult);
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadsRevertParams {
     pub thread_id: ThreadId,
@@ -2436,6 +2491,25 @@ pub struct TerminalsListResult {
     pub terminals: Vec<TerminalInfo>,
 }
 method!(TerminalsList, "terminals.list", Some(Scope::TerminalOperate), TerminalsListParams, TerminalsListResult);
+
+/// The last lines of a terminal's retained output as plain text (escape sequences removed, a line redrawn with `\r`
+/// kept as its last state), for a compact row (a Kybern UI `Terminal`). Read-only.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct TerminalsTailParams {
+    pub terminal_id: TerminalId,
+    /// How many lines, 1 to 200; 12 when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<u16>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct TerminalsTailResult {
+    pub terminal: TerminalInfo,
+    /// Oldest first; each at most 400 characters.
+    pub lines: Vec<String>,
+    /// True when earlier output was left out.
+    pub truncated: bool,
+}
+method!(TerminalsTail, "terminals.tail", Some(Scope::TerminalOperate), TerminalsTailParams, TerminalsTailResult);
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct TerminalsInputParams {
@@ -6591,9 +6665,12 @@ registry!(
     ThreadsRegenerateTitle,
     ThreadsCheckpoints,
     ThreadsDiff,
+    ThreadsCommit,
+    ThreadsCompare,
     ThreadsRevert,
     TerminalsCreate,
     TerminalsList,
+    TerminalsTail,
     TerminalsInput,
     TerminalsResize,
     TerminalsClose,

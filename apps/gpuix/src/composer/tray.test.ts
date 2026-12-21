@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { replyParts } from '../../../../packages/kybern-client/src/userInput.ts'
 import { commandSummary, queuedPreview, trayDefaultOpen, traySummary, type TrayCounts } from '../../../../packages/kybern-client/src/composerTray.ts'
 
 const none: TrayCounts = { subagents: { working: 0, done: 0, failed: 0, stopped: 0 }, tasks: 0, helpers: { total: 0, working: 0, approval: 0 }, queued: 0 }
@@ -26,6 +27,8 @@ test('delegated results and thread messages read from their parts', () => {
 test('a prompt of only skills, mentions or files names them', () => {
   expect(queuedPreview({ parts: [{ type: 'skill', name: 'review', path: '/s' }, { type: 'file_mention', path: 'src/a.ts' }] }).text).toBe('$review @src/a.ts')
   expect(queuedPreview({ parts: [] }).text).toBe('Queued follow-up')
+  // A Kybern UI block's reply waits as its label, not as a mention.
+  expect(queuedPreview({ parts: replyParts({ text: 'Use valibot.', label: 'Chose valibot', value: { library: 'valibot' } }) }).text).toBe('Chose valibot')
 })
 
 test('a command loses its cd prefix and keeps the folder', () => {

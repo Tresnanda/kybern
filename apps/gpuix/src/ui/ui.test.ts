@@ -5,6 +5,8 @@ import { assignIds, countElements, el, fixtureSession, revealPrefix, share } fro
 import { niceTicks, safePathData, safeTransform } from './render/geometry.ts'
 import { drawingLayers } from './render/drawing.tsx'
 import { replyMessage } from './host.ts'
+import { parseReplyMention, readerParts } from '../../../../packages/kybern-client/src/userInput.ts'
+import type { ContentPart } from '../../../../packages/kybern-client/src/types.ts'
 import { UI_EXAMPLES, catalogProgram } from './examples.ts'
 
 describe('ui fences', () => {
@@ -72,9 +74,14 @@ describe('drawing and chart geometry', () => {
   })
 })
 
-test('a reply shows its label; the value travels as JSON', () => {
+test('a reply shows its label; the text and value travel in a chip the reader sees as the label', () => {
   expect(replyMessage({ kind: 'reply', text: 'Portland', label: 'Portland', value: 'Portland' }).parts).toEqual([{ type: 'text', text: 'Portland' }])
-  const parts = replyMessage({ kind: 'reply', text: 'Chose valibot', value: { library: 'valibot' } }).parts
-  expect(parts).toHaveLength(2)
-  expect((parts[1] as { text: string }).text).toContain('"library": "valibot"')
+  const parts = replyMessage({ kind: 'reply', text: 'Use valibot for request validation.', label: 'Chose valibot', value: { library: 'valibot' } }).parts
+  expect(parts).toHaveLength(1)
+  const chip = parts[0] as Extract<ContentPart, { type: 'mention' }>
+  expect(chip).toMatchObject({ type: 'mention', name: 'Chose valibot', display_name: 'Chose valibot' })
+  expect(parseReplyMention(chip.path)).toEqual({ text: 'Use valibot for request validation.', value: { library: 'valibot' } })
+  expect(readerParts(parts)).toEqual([{ type: 'text', text: 'Chose valibot' }])
+  const plain: ContentPart[] = [{ type: 'text', text: 'hi' }]
+  expect(readerParts(plain)).toBe(plain)
 })

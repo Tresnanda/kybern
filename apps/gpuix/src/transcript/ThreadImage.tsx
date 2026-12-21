@@ -92,19 +92,20 @@ export function useThreadImage(threadId: string | null, source: string) {
   return { ...current, retry: () => setState({ key, attempt: current.attempt + 1 }) }
 }
 
-export function ThreadImage({ threadId, source, alt, at }: { threadId: string | null; source: string; alt: string; at?: string }) {
+/** `box`: the largest size to draw the image at (280 wide by default); it is never drawn larger than it is. */
+export function ThreadImage({ threadId, source, alt, at, box }: { threadId: string | null; source: string; alt: string; at?: string; box?: { maxWidth?: number; maxHeight?: number } }) {
   // The same syntax names a video (`![Demo](out/demo.mp4)`): its own card.
   if (videoReference(source)) return <ThreadVideo threadId={threadId} source={source} alt={alt} />
   const target = imageSource(reference(source))
   const label = alt || 'Agent image'
   if (!target) return <ImageCard label={label} reason="This image source cannot be shown." />
-  if (target.kind !== 'local') return <ResponseImage source={reference(source)} label={label} at={at} />
-  return <LocalThreadImage threadId={threadId} source={source} label={label} at={at} />
+  if (target.kind !== 'local') return <ResponseImage source={reference(source)} label={label} at={at} {...box} />
+  return <LocalThreadImage threadId={threadId} source={source} label={label} at={at} box={box} />
 }
 
-function LocalThreadImage({ threadId, source, label, at }: { threadId: string | null; source: string; label: string; at?: string }) {
+function LocalThreadImage({ threadId, source, label, at, box }: { threadId: string | null; source: string; label: string; at?: string; box?: { maxWidth?: number; maxHeight?: number } }) {
   const image = useThreadImage(threadId, source)
-  if (image.image) return <ResponseImage source={image.image.source} tabSource={source} label={label} at={at} />
+  if (image.image) return <ResponseImage source={image.image.source} tabSource={source} label={label} at={at} {...box} />
   if (!image.failure) return <ImageCard label={label} loading />
   // Retry helps only when the file may still appear or the connection failed.
   const retryable = image.failure.status === 404 || image.failure.status === 0 || image.failure.status >= 500

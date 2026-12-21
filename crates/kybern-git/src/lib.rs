@@ -922,16 +922,38 @@ impl Repo {
 
     /// Files and lines changed from `base` to `head` (binary files count as a file).
     pub async fn diffstat(&self, base: &str, head: &str) -> Result<DiffStat> {
-        let numstat = self.git(&["diff", "--numstat", "-M", base, head]).await?;
-        let mut stat = DiffStat::default();
-        for line in numstat.lines() {
-            let mut parts = line.split('\t');
-            let (add, del) = (parts.next().unwrap_or("-"), parts.next().unwrap_or("-"));
-            stat.files += 1;
-            stat.additions += add.parse::<u32>().unwrap_or(0);
-            stat.deletions += del.parse::<u32>().unwrap_or(0);
+        Ok(sum_numstat(&self.git(&["diff", "--numstat", "-M", base, head]).await?))
+    }
+
+    /// The full sha of a commit someone named (a sha, a short sha, a ref). A name git could read as an option or a
+    /// range is refused before git sees it.
+    pub async fn resolve_commit(&self, revision: &str) -> Result<String> {
+        let revision = revision.trim();
+        let plain = !revision.is_empty()
+            && revision.len() <= 256
+            && !revision.starts_with('-')
+            && !revision.contains("..")
+            && !revision.chars().any(|c| c.is_whitespace() || c.is_control());
+        if !plain {
+            return Err(anyhow!("not a commit name: {revision:?}"));
         }
-        Ok(stat)
+        self.rev_parse(revision).await
+    }
+
+    /// One commit: who wrote it and when, its subject, and what it changed against its first parent (a root commit
+    /// against nothing).
+    pub async fn commit_summary(&self, revision: &str) -> Result<(LogEntry, DiffStat)> {
+        let sha = self.resolve_commit(revision).await?;
+        let out = self.git(&["show", "-m", "--first-parent", "--numstat", "-M", "--format=%H%x1f%an%x1f%aI%x1f%s", &sha]).await?;
+        let (header, numstat) = out.split_once('\n').unwrap_or((&out, ""));
+        let mut fields = header.split('\x1f');
+        let entry = LogEntry {
+            hash: fields.next().filter(|hash| !hash.is_empty()).unwrap_or(&sha).to_string(),
+            author: fields.next().unwrap_or("").to_string(),
+            date: fields.next().unwrap_or("").to_string(),
+            subject: fields.next().unwrap_or("").to_string(),
+        };
+        Ok((entry, sum_numstat(numstat)))
     }
 
     // ---- operations behind the Coordinator's git tool ----
@@ -1298,6 +1320,19 @@ fn size_up_to(path: &Path, limit: u64) -> u64 {
     total
 }
 
+/// Totals of a `--numstat` listing (a binary file counts as a file with no lines); blank lines are skipped.
+fn sum_numstat(numstat: &str) -> DiffStat {
+    let mut stat = DiffStat::default();
+    for line in numstat.lines().filter(|line| !line.trim().is_empty()) {
+        let mut parts = line.split('\t');
+        let (add, del) = (parts.next().unwrap_or("-"), parts.next().unwrap_or("-"));
+        stat.files += 1;
+        stat.additions += add.parse::<u32>().unwrap_or(0);
+        stat.deletions += del.parse::<u32>().unwrap_or(0);
+    }
+    stat
+}
+
 fn truncate_utf8(value: &mut String, max_bytes: usize) -> bool {
     if value.len() <= max_bytes {
         return false;
@@ -1369,6 +1404,27 @@ mod tests {
         let error = Repo::git_unavailable(std::io::ErrorKind::NotFound);
         assert_eq!((error.tool().as_str(), error.kind()), ("git", std::io::ErrorKind::NotFound));
         assert_eq!(error.to_string(), "run git: program not found");
+    }
+
+    #[tokio::test]
+    async fn commit_summary_reads_one_commit_and_refuses_option_like_names() {
+        let (dir, repo) = init_repo().await;
+        std::fs::write(dir.path().join("a.txt"), "one\ntwo\n").unwrap();
+        repo.git(&["add", "."]).await.unwrap();
+        repo.git(&["commit", "-q", "-m", "init"]).await.unwrap();
+        let (root, stat) = repo.commit_summary("HEAD").await.unwrap();
+        assert_eq!((root.subject.as_str(), root.author.as_str()), ("init", "t"));
+        assert_eq!((stat.files, stat.additions, stat.deletions), (1, 2, 0), "a root commit counts against nothing");
+        std::fs::write(dir.path().join("a.txt"), "one\nthree\n").unwrap();
+        std::fs::write(dir.path().join("b.txt"), "b\n").unwrap();
+        repo.git(&["add", "."]).await.unwrap();
+        repo.git(&["commit", "-q", "-m", "second"]).await.unwrap();
+        let (second, stat) = repo.commit_summary(&repo.head().await.unwrap()[..9]).await.unwrap();
+        assert_eq!(second.hash, repo.head().await.unwrap());
+        assert_eq!((stat.files, stat.additions, stat.deletions), (2, 2, 1));
+        for name in ["--output=x", "HEAD~1..HEAD", "a b", ""] {
+            assert!(repo.resolve_commit(name).await.is_err(), "{name}");
+        }
     }
 
     #[tokio::test]

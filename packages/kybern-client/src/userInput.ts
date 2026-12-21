@@ -242,6 +242,44 @@ export function parseComposerChip(path: string): { kind: "secret"; key: string; 
   return null
 }
 
+/**
+ * A reader's answer from a Kybern UI block (`kybern.reply`, a `Choice` tap): `kybern://reply/<base64url JSON>` carrying
+ * the text and the value. The chip's name is the label the reader sees ("Chose valibot"); the daemon expands it into the
+ * label, the text and the value as JSON in the provider's copy only. A client that predates it draws a chip with the label.
+ */
+export const REPLY_MENTION_PREFIX = "kybern://reply/"
+
+/** What a reply chip carries besides its label. */
+export interface ReplyPayload {
+  text: string
+  value?: unknown
+}
+
+/** The message parts of a block's reply: a plain text part when there is nothing beyond what the reader sees. */
+export function replyParts(reply: { text: string; label?: string; value?: unknown }): ContentPart[] {
+  const shown = mentionLabel(reply.label ?? reply.text, reply.text.trim() || "Reply")
+  const text = reply.text.trim()
+  const plain = (text === shown || !text) && (reply.value === undefined || reply.value === shown || reply.value === text)
+  if (plain) return [{ type: "text", text: shown }]
+  const payload: ReplyPayload = { text, ...(reply.value !== undefined ? { value: reply.value } : {}) }
+  return [{ type: "mention", name: shown, path: `${REPLY_MENTION_PREFIX}${toBase64Url(JSON.stringify(payload))}`, display_name: shown }]
+}
+
+/** The text and value a reply chip carries, or null for any other path. */
+export function parseReplyMention(path: string): ReplyPayload | null {
+  if (!path.startsWith(REPLY_MENTION_PREFIX)) return null
+  try {
+    const payload = JSON.parse(fromBase64Url(path.slice(REPLY_MENTION_PREFIX.length))) as ReplyPayload
+    return payload && typeof payload === "object" && typeof payload.text === "string" ? payload : null
+  } catch { return null }
+}
+
+/** A message as the reader sees it: a reply chip reads as its label, in plain text. The same array when there is none. */
+export function readerParts(parts: ContentPart[]): ContentPart[] {
+  if (!parts.some((part) => part.type === "mention" && part.path.startsWith(REPLY_MENTION_PREFIX))) return parts
+  return parts.map((part) => part.type === "mention" && part.path.startsWith(REPLY_MENTION_PREFIX) ? { type: "text" as const, text: part.display_name ?? part.name } : part)
+}
+
 /** Kybern's own consent for computer use, asked by the daemon rather than a harness. */
 export function computerConsent(approval: ApprovalRequest): { app: string; foreground: boolean } | null {
   if (approval.tool_name !== "kybern_computer_use") return null

@@ -3,6 +3,7 @@
 import { agentResultItems, plainLine, structuredMessageSummary, threadMessagePart } from "./delegations.ts";
 import { stripLabel, subagentGroupDefaultOpen, type SubagentCounts } from "./subagents.ts";
 import type { ContentPart, UserMessage } from "./types.ts";
+import { readerParts } from "./userInput.ts";
 
 export interface QueuedPreview {
   /** The line the row shows. Never empty. */
@@ -44,7 +45,9 @@ function partLabel(part: ContentPart): string | null {
  * agents`); a prompt shows its words. A prompt without words (an image, a file, a skill) still says what it carries instead
  * of a placeholder: `Image`, `2 images`, `$review @src/a.ts`.
  */
-export function queuedPreview(message: Pick<UserMessage, "parts">): QueuedPreview {
+export function queuedPreview(sent: Pick<UserMessage, "parts">): QueuedPreview {
+  // A Kybern UI block's reply reads as its label, as in the transcript.
+  const message = { parts: readerParts(sent.parts) };
   const images = message.parts.flatMap((part) => (part.type === "image" ? [`data:${part.media_type};base64,${part.data}`] : []));
   const imageCount = images.length + message.parts.filter(isImageAttachment).length;
   const structured = structuredMessageSummary(message);

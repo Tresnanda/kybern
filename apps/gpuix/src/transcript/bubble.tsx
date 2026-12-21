@@ -11,6 +11,7 @@ import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
 import { partToken } from '../../../../packages/kybern-client/src/composerTokens.ts'
 import { agentResultItems, threadMessagePart } from '../../../../packages/kybern-client/src/delegations.ts'
 import type { ContentPart } from '../../../../packages/kybern-client/src/types.ts'
+import { readerParts } from '../../../../packages/kybern-client/src/userInput.ts'
 import { clockTime } from './clock.ts'
 import { Icon } from '../icons.tsx'
 import { openSaveToNote } from '../notes/store.ts'
@@ -87,9 +88,11 @@ export function messageText(parts: ContentPart[]): string {
 /** The footer's height: `pt-1` over a 24px action. */
 const FOOTER_HEIGHT = 28
 
-export const UserBubble = memo(function UserBubble({ parts, at, id, pending = false, clampLines }: { parts: ContentPart[]; at: string; /** The message id: an optimistic bubble keeps it when the daemon's copy replaces it. */ id?: string; pending?: boolean; clampLines?: number }) {
+export const UserBubble = memo(function UserBubble({ parts: sent, at, id, pending = false, clampLines }: { parts: ContentPart[]; at: string; /** The message id: an optimistic bubble keeps it when the daemon's copy replaces it. */ id?: string; pending?: boolean; clampLines?: number }) {
   const t = useTheme()
   const g = useGlass()
+  // A block's reply reads as its label ("Chose valibot"); the provider's copy carries the rest.
+  const parts = useMemo(() => readerParts(sent), [sent])
   const [hover, setHover] = useState(false)
   const renderer = useGpuixRequired()
   const body = useRef<PublicInstance | null>(null)

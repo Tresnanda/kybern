@@ -240,8 +240,12 @@ export function Image({ node }: { node: UiElement }) {
   const { threadId } = useUi()
   const src = str(node.props, 'src')
   const alt = str(node.props, 'alt', '')
+  // `height`: the tallest it draws (16–640), as wide as the block allows; without it, the transcript's 280-wide image.
+  const height = num(node.props, 'height')
   if (!src || !(/^https:\/\//.test(src) || !/^[a-z]+:/i.test(src))) return <Label color={t.textSecondary} size={13}>{alt || 'Image'}</Label>
-  return <div style={{ display: 'flex', flexDirection: 'row', minWidth: 0, borderRadius: 8, overflow: 'hidden', alignSelf: 'flex-start', backgroundColor: alpha(t.text, 0.03) }}><ThreadImage threadId={threadId} source={src} alt={alt} /></div>
+  return <div style={{ display: 'flex', flexDirection: 'row', minWidth: 0, borderRadius: 8, overflow: 'hidden', alignSelf: 'flex-start', backgroundColor: alpha(t.text, 0.03) }}>
+    <ThreadImage threadId={threadId} source={src} alt={alt} {...(height ? { box: { maxHeight: height, maxWidth: 560 } } : {})} />
+  </div>
 }
 
 /** Plain nodes in a block's text fallback (copy, notifications). */
