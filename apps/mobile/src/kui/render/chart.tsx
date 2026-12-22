@@ -595,7 +595,7 @@ function Pie(props: ChartProps) {
     const total = values.reduce((a, b) => a + b, 0) || 1;
     const cut = values.length > SLICES;
     const list = values.slice(0, cut ? SLICES - 1 : SLICES).map((value, i) => ({ name: names[i]!, value }));
-    if (cut) list.push({ name: `Other (${values.length - SLICES + 1})`, value: values.slice(SLICES - 1).reduce((a, b) => a + b, 0) });
+    if (cut) list.push({ name: `${values.length - SLICES + 1} more`, value: values.slice(SLICES - 1).reduce((a, b) => a + b, 0) });
     let at = 0;
     const gap = list.length > 1 ? 1 / (size / 2) : 0;
     return {

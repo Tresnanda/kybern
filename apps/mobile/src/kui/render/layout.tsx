@@ -22,6 +22,8 @@ const drawn = (nodes: readonly UiNode[]) => nodes.filter((child) => child.kind !
 /** Controls and marks keep their own width in a row; everything else shares it. */
 const FIXED = new Set(["Button", "Badge", "Icon", "Kbd", "Spacer", "Select", "NumberField"]);
 const grows = (node: UiNode) => node.kind === "element" && !FIXED.has(node.type);
+/** A Spacer without a size takes the room a row has left. */
+const pushes = (node: UiNode) => node.kind === "element" && node.type === "Spacer" && !str(node.props, "size");
 
 export const Stack = memo(function Stack({ node }: { node: UiElement }) {
   const gap = gapOf(node, "md");
@@ -45,11 +47,34 @@ function RowStack({ node, gap }: { node: UiElement; gap: number }) {
   if (cells.length > 1 && cells.every(grows)) return <Cells cells={cells} gap={gap} asked={cells.length} />;
   const align: FlexAlignType = ALIGN[oneOf(node.props, "align", Object.keys(ALIGN) as (keyof typeof ALIGN)[], "center")];
   const justify = JUSTIFY[oneOf(node.props, "justify", Object.keys(JUSTIFY) as (keyof typeof JUSTIFY)[], "start")];
+  if (cells.some(pushes)) return <PushedRow cells={cells} gap={gap} align={align} />;
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap, alignItems: align, justifyContent: justify, minWidth: 0 }}>
       {cells.map((cell) => (
         <View key={cell.id} style={grows(cell) ? { flexGrow: justify === "flex-start" ? 1 : 0, flexShrink: 1, flexBasis: "auto", maxWidth: "100%", minWidth: 0 } : { flexShrink: 0, maxWidth: "100%" }}>
           <UiNodeView node={cell} />
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** A row with a Spacer stays one line: what follows it keeps its width at the far edge, and the words before it wrap. */
+function PushedRow({ cells, gap, align }: { cells: readonly UiNode[]; gap: number; align: FlexAlignType }) {
+  const groups: UiNode[][] = [[]];
+  for (const cell of cells) {
+    if (pushes(cell)) groups.push([]);
+    else groups[groups.length - 1]!.push(cell);
+  }
+  return (
+    <View style={{ flexDirection: "row", gap, alignItems: align, minWidth: 0 }}>
+      {groups.map((group, i) => (
+        <View key={i} style={[{ flexDirection: "row", flexWrap: "wrap", gap, alignItems: align, minWidth: 0 }, i === groups.length - 1 ? { flexShrink: 0, maxWidth: "60%" } : { flexGrow: 1, flexShrink: 1 }]}>
+          {group.map((cell) => (
+            <View key={cell.id} style={{ flexShrink: grows(cell) ? 1 : 0, maxWidth: "100%", minWidth: 0 }}>
+              <UiNodeView node={cell} />
+            </View>
+          ))}
         </View>
       ))}
     </View>
