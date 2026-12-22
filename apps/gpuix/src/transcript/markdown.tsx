@@ -441,13 +441,35 @@ function splitBoxStyle(style: MarkdownProps['style']): [Record<string, unknown>,
  *  just follows the tail) re-lays out all of it; pieces well outside the visible part are therefore spacers of their
  *  measured height, and a frame lays out what is on screen. Clamping is the caller's choice (`ClampedMarkdown` for
  *  agent-to-agent messages), never a cut here. */
+const PIECE_COL = { display: 'flex' as const, flexDirection: 'column' as const }
+const PIECE_ROW = { display: 'flex' as const }
+const pieceStyles = new Map<string, { display: 'flex'; flexDirection?: 'column'; marginTop?: number }>()
+function pieceStyle(image: boolean, gap: number) {
+  if (!gap) return image ? PIECE_ROW : PIECE_COL
+  const key = `${image ? 1 : 0}:${gap}`
+  let style = pieceStyles.get(key)
+  if (!style) {
+    style = image ? { display: 'flex', marginTop: gap } : { display: 'flex', flexDirection: 'column', marginTop: gap }
+    pieceStyles.set(key, style)
+  }
+  return style
+}
+
 export const BoundedMarkdown = memo(function BoundedMarkdown({ text, tone = 'bright', stream, at, uiKey }: { text: string; tone?: 'bright' | 'muted'; stream?: MarkdownStream; at?: string; /** The message (`uiMessageKey`): its ```ui fences draw as Kybern UI blocks (`ui/UiBlock.tsx`). */ uiKey?: string }) {
   const t = useTheme()
   const threadId = usePaneAccess().get().selectedId
   // Text pieces, the images that stand on their own lines between them and the reply's ui blocks, in order.
-  const pieces = useMemo(() => (uiKey ? splitUiFences(text) : [{ kind: 'text' as const, text }]).flatMap((part): Piece[] => part.kind === 'ui' ? [part]
-    : splitImages(part.text).flatMap((segment): Piece[] =>
-      segment.kind === 'image' ? [segment] : textChunks(segment.text).map(chunk => ({ kind: 'text', text: chunk })))), [text, uiKey])
+  // Keep unchanged prefix pieces by identity so a streaming ui fence never churns sibling wrappers or measurements.
+  const prevPieces = useRef<Piece[]>([])
+  const pieces = useMemo(() => {
+    const raw = (uiKey ? splitUiFences(text) : [{ kind: 'text' as const, text }]).flatMap((part): Piece[] => part.kind === 'ui' ? [part]
+      : splitImages(part.text).flatMap((segment): Piece[] =>
+        segment.kind === 'image' ? [segment] : textChunks(segment.text).map(chunk => ({ kind: 'text', text: chunk }))))
+    const prev = prevPieces.current
+    const stable = raw.map((piece, i) => (prev[i] && samePiece(prev[i]!, piece) ? prev[i]! : piece))
+    prevPieces.current = stable
+    return stable
+  }, [text, uiKey])
   const gaps = useMemo(() => pieces.map((piece, i) => {
     const before = pieces[i - 1]
     return !before ? 0 : before.kind === 'text' && piece.kind === 'text' ? chunkGap(before.text, piece.text) : BLOCK_MARGIN
@@ -504,9 +526,9 @@ export const BoundedMarkdown = memo(function BoundedMarkdown({ text, tone = 'bri
         : piece.kind === 'ui'
         ? <UiBlock source={piece.source} complete={piece.complete || !stream} settled={!stream} messageKey={uiKey!} fence={piece.index} threadId={threadId} />
         : (stream && last ? <StreamMarkdown source={piece.text} theme={withStream(theme, stream)} style={style} /> : <FencedMarkdown source={piece.text} theme={last ? withStream(theme, stream) : theme} style={style} />)
-      const flex = piece.kind === 'image' ? { display: 'flex' as const } : { display: 'flex' as const, flexDirection: 'column' as const }
+      const flex = piece.kind === 'image' ? PIECE_ROW : PIECE_COL
       // A ui block is never culled to a spacer: it holds the reader's state and its own height changes with it.
-      if (!cull || last || piece.kind === 'ui') return <div key={i} style={{ ...flex, ...(gap ? { marginTop: gap } : {}) }}>{body}</div>
+      if (!cull || last || piece.kind === 'ui') return <div key={i} style={pieceStyle(piece.kind === 'image', gap)}>{body}</div>
       return <MeasuredPiece key={i} index={i} piece={piece} gap={gap} flex={flex} onMeasure={measure}>{body}</MeasuredPiece>
     })}
   </div>

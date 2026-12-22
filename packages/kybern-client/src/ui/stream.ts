@@ -569,23 +569,86 @@ function clearOpen(node: UiMarkupNode): void {
   for (const child of node.children) clearOpen(child);
 }
 
+export interface UiSplitter {
+  split(src: string, complete: boolean): UiSplit;
+}
+
 /**
  * Splits a fence body into pieces in source order. With `complete` false, the last piece may be an open element
  * and anything half written is left out (`pending`). With `complete` true, open elements are closed, an
  * unterminated script takes the rest of the source, and anything unreadable is listed in `problems`.
  */
 export function splitUiSource(src: string, complete: boolean): UiSplit {
-  const pieces: UiPiece[] = [];
-  const problems: string[] = [];
+  const { pieces, settled, pending, problems } = splitFrom(src, complete, 0, [], []);
+  return { pieces, settled, pending, problems };
+}
+
+/**
+ * Incremental splitter for a streaming block: when `src` extends the previous call past its `settled` offset,
+ * only the unsettled tail is scanned and earlier pieces keep their object identity.
+ */
+export function createUiSplitter(): UiSplitter {
+  let lastSrc = "";
+  let lastComplete = false;
+  let lastSplit: UiSplit | null = null;
   let settled = 0;
+  let settledSrc = "";
+  let settledPieces: UiPiece[] = [];
+  let settledProblems: string[] = [];
+
+  return {
+    split(src: string, complete: boolean): UiSplit {
+      if (lastSplit && src === lastSrc && complete === lastComplete) return lastSplit;
+      const reuse = settled > 0 && src.length >= settled && src.startsWith(settledSrc);
+      const start = reuse ? settled : 0;
+      const basePieces = reuse ? settledPieces : [];
+      const baseProblems = reuse ? settledProblems : [];
+      const result = splitFrom(src, complete, start, basePieces, baseProblems);
+      const split: UiSplit = { pieces: result.pieces, settled: result.settled, pending: result.pending, problems: result.problems };
+      lastSrc = src;
+      lastComplete = complete;
+      lastSplit = split;
+      if (!complete) {
+        if (result.settled > start || !reuse) {
+          settled = result.settled;
+          settledSrc = settled > 0 ? src.slice(0, settled) : "";
+          let count = basePieces.length;
+          while (count < result.pieces.length && result.pieces[count]!.start < settled) count++;
+          settledPieces = result.pieces.slice(0, count);
+          // Only keep problems from settled pieces (problems thrown before NeedMore belong to the unsettled tail).
+          settledProblems = result.settledProblems;
+        }
+      } else {
+        settled = 0;
+        settledSrc = "";
+        settledPieces = [];
+        settledProblems = [];
+      }
+      return split;
+    },
+  };
+}
+
+interface InternalSplit extends UiSplit {
+  settledProblems: string[];
+}
+
+function splitFrom(src: string, complete: boolean, start: number, basePieces: readonly UiPiece[], baseProblems: readonly string[]): InternalSplit {
+  const pieces: UiPiece[] = basePieces.slice();
+  const problems: string[] = baseProblems.slice();
+  let settled = start;
+  let settledProblemCount = problems.length;
   let pending = false;
-  let i = 0;
+  let i = start;
   const n = src.length;
   while (i < n) {
     const c = src[i]!;
     if (SPACE.test(c)) {
       i++;
-      if (pieces.length === 0 || pieces[pieces.length - 1]!.kind === "script") settled = i;
+      if (pieces.length === 0 || pieces[pieces.length - 1]!.kind === "script") {
+        settled = i;
+        settledProblemCount = problems.length;
+      }
       continue;
     }
     try {
@@ -596,12 +659,14 @@ export function splitUiSource(src: string, complete: boolean): UiSplit {
           const script = parseScript(src, i);
           pieces.push(script.piece);
           i = settled = script.end;
+          settledProblemCount = problems.length;
           continue;
         }
         if (src.startsWith("<!--", i)) {
           const close = src.indexOf("-->", i + 4);
           if (close < 0) NEED(i);
           i = settled = close + 3;
+          settledProblemCount = problems.length;
           continue;
         }
         if (src[i + 1] === "/") {
@@ -609,6 +674,7 @@ export function splitUiSource(src: string, complete: boolean): UiSplit {
           if (close < 0) NEED(i);
           problems.push(`A closing ${src.slice(i, close + 1)} has no matching opening tag.`);
           i = settled = close + 1;
+          settledProblemCount = problems.length;
           continue;
         }
         if (src[i + 1] === ">" || ID_START.test(src[i + 1]!)) {
@@ -626,6 +692,7 @@ export function splitUiSource(src: string, complete: boolean): UiSplit {
               const close = src.indexOf(">", i);
               i = settled = close + 1;
             }
+            settledProblemCount = problems.length;
           } catch (e) {
             problems.push(...parser.problems);
             throw e;
@@ -638,13 +705,17 @@ export function splitUiSource(src: string, complete: boolean): UiSplit {
         const close = scanExpression(src, i + 1);
         pieces.push({ kind: "markup", node: { kind: "expr", code: src.slice(i + 1, close), start: i }, scripts: [], start: i });
         i = settled = close + 1;
+        settledProblemCount = problems.length;
         continue;
       }
       let j = i + 1;
       while (j < n && src[j] !== "<" && src[j] !== "{") j++;
       pieces.push({ kind: "markup", node: { kind: "text", raw: src.slice(i, j), start: i }, scripts: [], start: i });
       i = j;
-      if (j < n) settled = j;
+      if (j < n) {
+        settled = j;
+        settledProblemCount = problems.length;
+      }
     } catch (e) {
       if (e instanceof TooDeep) {
         // Nothing after this can be read; what came before it still draws.
@@ -659,11 +730,21 @@ export function splitUiSource(src: string, complete: boolean): UiSplit {
     }
   }
   if (complete) {
-    for (const piece of pieces) if (piece.kind === "markup") clearOpen(piece.node);
+    // Only pieces parsed from `start` onward can still be open; settled pieces are already closed.
+    for (let k = basePieces.length; k < pieces.length; k++) {
+      const piece = pieces[k]!;
+      if (piece.kind === "markup") clearOpen(piece.node);
+    }
     pending = false;
     settled = n;
   }
-  return { pieces, settled, pending, problems: problems.slice(0, MAX_PROBLEMS) };
+  return {
+    pieces,
+    settled,
+    pending,
+    problems: problems.slice(0, MAX_PROBLEMS),
+    settledProblems: problems.slice(0, Math.min(settledProblemCount, MAX_PROBLEMS)),
+  };
 }
 
 /** The source ended inside something: decide what a complete block makes of it. */

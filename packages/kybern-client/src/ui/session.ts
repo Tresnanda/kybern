@@ -28,9 +28,9 @@ import {
 } from "./contract.ts";
 import { coerceProps } from "./catalog.ts";
 import { errorMessage } from "../problem.ts";
-import { programParts, resolveComponentRefs } from "./program.ts";
+import { emitMarkup, resolveComponentRefs, type UiProgramPart } from "./program.ts";
 import { UI_PROP_VALUES, UI_REALM, UI_SAVED_CHARS, realmPrelude, type UiRealmErrorCode } from "./realm.ts";
-import { splitUiSource } from "./stream.ts";
+import { createUiSplitter, type UiPiece } from "./stream.ts";
 
 /** Turns JSX into calls. Throws on a syntax error. */
 export interface UiCompiler {
@@ -86,6 +86,12 @@ export interface UiBlockSessionOptions {
   /** Defaults to the global timers. */
   timers?: UiTimers;
   limits?: Partial<typeof UI_LIMITS>;
+  /**
+   * Called when a new revision is published. Call `done()` once that revision has been drawn so streaming versions
+   * and continuous controls (sliders) collapse while a draw is in flight and pace by the whole trip's cost.
+   * Omit when the client does not report draws.
+   */
+  onPublish?: (revision: number, done: () => void) => void;
 }
 
 /** The most text a realm may hand back from one run: reading it takes the UI thread some 15 ms, where a real block needs under one. */
@@ -102,9 +108,13 @@ const MAX_ID_CHARS = 512;
 /** The most values the props of one block may hold together. */
 const MAX_BLOCK_VALUES = 4 * UI_PROP_VALUES;
 /** After a tick a block's timers rest this many times as long as it took, waiting for other blocks included, and so does the
- *  next version of a block whose source takes `SLOW_UPDATE_MS` to compile: no block, or crowd of them, keeps a core busy. */
+ *  next version of a block whose compile or draw takes more than `SLOW_UPDATE_MS`: no block, or crowd of them, keeps a core busy. */
 const REST = 4;
 const SLOW_UPDATE_MS = 4;
+/** Upper bound on streaming rest between commits, so a slow draw never freezes visible growth. */
+const MAX_STREAM_REST_MS = 300;
+/** Safety bound on waiting for a client's draw callback (e.g. a window hidden mid-draw). */
+const DRAW_TIMEOUT_MS = 500;
 const BAD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 const ERROR_MESSAGES: Record<UiRealmErrorCode | "run" | "handler" | "timeout" | "memory", string> = {
@@ -527,8 +537,11 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
   const now = () => (timers.now ? timers.now() : performance.now());
 
   const listeners = new Set<(state: UiBlockState) => void>();
+  const splitter = createUiSplitter();
   /** The parts of the version compiled last: streaming mostly adds to the end, so the rest is found here. */
   let compiled = new Map<string, CompiledPart>();
+  /** Settled pieces reused by `splitter` keep their identity, so their emitted + compiled parts are cached per piece. */
+  const pieceCompiled = new WeakMap<UiPiece, CompiledPart[]>();
   const queue: Task[] = [];
   const timerHandles = new Map<number, { ms: number; handle: unknown }>();
   const firedOnce = new Set<number>();
@@ -543,10 +556,19 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
   let runMs: number = limits.runMs;
   /** Until when the block's timers rest. */
   let quietUntil = 0;
-  /** When the next streaming version may be compiled, the newest one waiting for that, and its timer. */
+  /** When the next streaming version may be compiled/run, the newest one waiting for that, and its timer. */
   let restUntil = 0;
   let waiting: string | null = null;
   let waitTimer: unknown = null;
+  /** Whole-trip draw back-pressure: while the client is drawing `drawRev`, streaming versions and moving dispatches wait. */
+  let drawing = false;
+  let drawRev = 0;
+  let drawTimer: unknown = null;
+  let drawTripStart = 0;
+  let drawFromStream = false;
+  let versionTripStart: number | null = null;
+  let lastSource: string | null = null;
+  let lastComplete = false;
   let goodNodes: readonly UiNode[] = state.nodes;
   let problem: UiNode | null = null;
   let complete = false;
@@ -563,7 +585,49 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
   let intervals: { slot: number; ms: number }[] = [];
   let everCommitted = false;
 
-  function publish(next: Omit<UiBlockState, "revision">): void {
+  function clearDraw(): void {
+    drawing = false;
+    if (drawTimer !== null) timers.clearTimeout(drawTimer);
+    drawTimer = null;
+  }
+
+  function startDraw(rev: number, fromStream: boolean, tripStart: number): void {
+    if (!options.onPublish || disposed || failed) return;
+    clearDraw();
+    drawing = true;
+    drawRev = rev;
+    drawFromStream = fromStream;
+    drawTripStart = tripStart;
+    options.onPublish(rev, () => finishDraw(rev));
+    if (drawing && drawRev === rev) {
+      drawTimer = timers.setTimeout(() => finishDraw(rev), DRAW_TIMEOUT_MS);
+    }
+  }
+
+  function finishDraw(rev: number): void {
+    if (disposed || !drawing || rev !== drawRev) return;
+    clearDraw();
+    const finished = now();
+    if (drawFromStream && !complete) {
+      const took = Math.max(0, finished - drawTripStart);
+      if (took > SLOW_UPDATE_MS) {
+        const rest = Math.min(MAX_STREAM_REST_MS, Math.round(took * REST));
+        restUntil = Math.max(restUntil, finished + rest);
+      }
+    }
+    if (waiting !== null && !failed) {
+      if (!complete && finished < restUntil) {
+        scheduleWait(restUntil - finished);
+      } else {
+        const next = waiting;
+        waiting = null;
+        update(next, false);
+      }
+    }
+    if (queue.length > 0 && !failed) void pump();
+  }
+
+  function publish(next: Omit<UiBlockState, "revision">, fromStream = false, tripStart = now()): boolean {
     if (
       next.status === state.status &&
       next.nodes === state.nodes &&
@@ -571,12 +635,14 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
       next.error?.message === state.error?.message &&
       next.error?.detail === state.error?.detail
     ) {
-      return;
+      return false;
     }
     const s: UiBlockState = { ...next, revision: state.revision + 1 };
     if (!s.error) delete s.error;
     state = Object.freeze(s);
     for (const listener of [...listeners]) listener(state);
+    if (options.onPublish && !failed) startDraw(state.revision, fromStream, tripStart);
+    return true;
   }
 
   function currentNodes(): readonly UiNode[] {
@@ -584,19 +650,25 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
     return Object.freeze([...goodNodes, problem]);
   }
 
-  function publishCurrent(): void {
+  function publishCurrent(fromStream = false, tripStart = now()): boolean {
     const status = failed ? "failed" : complete && programKey === loadedKey ? "ready" : "streaming";
-    publish({
-      status,
-      nodes: currentNodes(),
-      animating: !failed && intervals.length > 0,
-      ...(failed ? { error: failed } : {}),
-    });
+    return publish(
+      {
+        status,
+        nodes: currentNodes(),
+        animating: !failed && intervals.length > 0,
+        ...(failed ? { error: failed } : {}),
+      },
+      fromStream,
+      tripStart,
+    );
   }
 
   function fail(message: string, detail?: string): void {
     failed = detail ? { message, detail } : { message };
     clearTimers();
+    clearDraw();
+    stopWaiting();
     intervals = [];
     queue.length = 0;
     publishCurrent();
@@ -618,21 +690,44 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
     return part;
   }
 
+  function scheduleWait(ms: number): void {
+    if (waitTimer !== null) return;
+    waitTimer = timers.setTimeout(() => {
+      waitTimer = null;
+      if (disposed || failed) return;
+      if (waiting !== null) {
+        const next = waiting;
+        waiting = null;
+        update(next, false);
+      } else if (queue.length > 0) {
+        void pump();
+      }
+    }, Math.max(0, Math.ceil(ms)));
+  }
+
   function update(source: string, isComplete: boolean): void {
     if (disposed || failed) return;
     const started = now();
-    if (!isComplete && !complete && started < restUntil) {
-      waiting = source;
-      waitTimer ??= timers.setTimeout(() => {
-        waitTimer = null;
-        if (waiting !== null) update(waiting, false);
-      }, Math.ceil(restUntil - started));
-      return;
+    if (!isComplete && !complete) {
+      if (drawing) {
+        waiting = source;
+        return;
+      }
+      if (started < restUntil) {
+        waiting = source;
+        scheduleWait(restUntil - started);
+        return;
+      }
     }
     stopWaiting();
-    read(source, isComplete);
+    const enqueued = read(source, isComplete);
     const took = now() - started;
-    restUntil = took > SLOW_UPDATE_MS ? started + took * (1 + REST) : 0;
+    if (!isComplete && !complete) {
+      if (enqueued) versionTripStart ??= started;
+      restUntil = took > SLOW_UPDATE_MS ? Math.max(restUntil, started + took * (1 + REST)) : options.onPublish ? restUntil : 0;
+    } else if (complete) {
+      restUntil = 0;
+    }
   }
 
   function stopWaiting(): void {
@@ -641,31 +736,74 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
     waitTimer = null;
   }
 
-  /** Splits, compiles and, when the program changed, runs one version of the source. */
-  function read(source: string, isComplete: boolean): void {
+  function pieceProgramParts(piece: UiPiece): UiProgramPart[] {
+    if (piece.kind === "script") return [{ kind: "script", source: piece.code }];
+    const out: UiProgramPart[] = [];
+    for (const script of piece.scripts) out.push({ kind: "script", source: script.code });
+    const code = emitMarkup(piece.node);
+    if (code) {
+      const top = piece.node.kind === "element" ? `__ui_x(() => ${code})` : code;
+      out.push({ kind: "markup", source: `__ui_push(${top});` });
+    }
+    return out;
+  }
+
+  /** Splits, compiles and, when the program changed, runs one version of the source. Returns whether a run was enqueued. */
+  function read(source: string, isComplete: boolean): boolean {
+    const nextComplete = complete || isComplete;
+    if (source === lastSource && nextComplete === lastComplete) return false;
     if (byteLength(source) > limits.sourceBytes) {
       complete = true;
+      lastSource = source;
+      lastComplete = true;
       fail("This block is too long to show", `The block is ${byteLength(source)} bytes; the limit is ${limits.sourceBytes}.`);
-      return;
+      return false;
     }
     const wasComplete = complete;
-    complete = complete || isComplete;
-    const split = splitUiSource(source, complete);
+    complete = nextComplete;
+    lastSource = source;
+    lastComplete = complete;
+    const split = splitter.split(source, complete);
     const next: CompiledPart[] = [];
     const used = new Map<string, CompiledPart>();
-    for (const piece of programParts(split)) {
-      const cacheKey = `${piece.kind}\u0000${piece.source}`;
-      const part = used.get(cacheKey) ?? compiled.get(cacheKey) ?? compilePart(piece.kind, piece.source);
-      used.set(cacheKey, part);
-      if (part.error && part.kind === "script") {
-        if (complete) {
-          fail("This block could not be read", part.error);
-          return;
+    let scriptFailed = false;
+    for (const piece of split.pieces) {
+      const settledPiece = !complete && piece.start < split.settled;
+      const cachedParts = pieceCompiled.get(piece);
+      if (cachedParts) {
+        for (const part of cachedParts) {
+          if (part.error && part.kind === "script") {
+            if (complete) {
+              fail("This block could not be read", part.error);
+              return false;
+            }
+            scriptFailed = true;
+            break;
+          }
+          next.push(part);
         }
-        // A closed script that does not compile: run what comes before it while the rest streams.
-        break;
+        if (scriptFailed) break;
+        continue;
       }
-      next.push(part);
+      const built: CompiledPart[] = [];
+      for (const item of pieceProgramParts(piece)) {
+        const cacheKey = `${item.kind}\u0000${item.source}`;
+        const part = used.get(cacheKey) ?? compiled.get(cacheKey) ?? compilePart(item.kind, item.source);
+        used.set(cacheKey, part);
+        built.push(part);
+        if (part.error && part.kind === "script") {
+          if (complete) {
+            fail("This block could not be read", part.error);
+            return false;
+          }
+          // A closed script that does not compile: run what comes before it while the rest streams.
+          scriptFailed = true;
+          break;
+        }
+        next.push(part);
+      }
+      if (settledPiece && !scriptFailed) pieceCompiled.set(piece, built);
+      if (scriptFailed) break;
     }
     compiled = used;
     if (complete && split.problems.length > 0) {
@@ -676,33 +814,71 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
     parts = next;
     programKey = key;
     if (changed) {
-      if (pausedStreaming && !complete) return;
+      if (pausedStreaming && !complete) return false;
       enqueue({ kind: "version" });
-    } else if (complete !== wasComplete) {
-      enqueue({ kind: "version" });
+      return true;
     }
+    if (complete !== wasComplete) {
+      enqueue({ kind: "version" });
+      return true;
+    }
+    return false;
+  }
+
+  function isMovingTask(task: Task): boolean {
+    if (task.kind !== "dispatch") return false;
+    const site = handlers.get(task.handler);
+    return !!site && isMoving(site);
   }
 
   function enqueue(task: Task): void {
     if (disposed || failed) return;
-    const last = queue.at(-1);
-    if (task.kind === "dispatch" && last?.kind === "dispatch" && last.handler === task.handler && isMoving(handlers.get(task.handler)!)) {
-      // A drag faster than the realm: only its newest value matters.
-      last.args = task.args;
+    if (task.kind === "dispatch" && isMovingTask(task)) {
+      // A drag faster than the realm or draw: collapse into the single queued update for this control.
+      const existing = queue.findIndex((t) => t.kind === "dispatch" && t.handler === task.handler);
+      if (existing >= 0) {
+        (queue[existing] as Extract<Task, { kind: "dispatch" }>).args = task.args;
+        return;
+      }
+    }
+    if (task.kind === "version" && queue.some((t) => t.kind === "version")) {
+      // A queued streaming version may have been parked behind `drawing` or `restUntil`; wake `pump` now that `complete` or timing may allow it.
+      void pump();
       return;
     }
-    if (task.kind === "version" && queue.some((t) => t.kind === "version")) return;
     if (task.kind === "tick" && queue.some((t) => t.kind === "tick" && t.slot === task.slot)) return;
     queue.push(task);
     void pump();
+  }
+
+  function nextRunnableIndex(): number {
+    for (let i = 0; i < queue.length; i++) {
+      const task = queue[i]!;
+      if (task.kind === "version") {
+        if (complete) return i;
+        if (!drawing && now() >= restUntil) return i;
+        continue;
+      }
+      if (task.kind === "dispatch") {
+        if (!isMovingTask(task) || !drawing) return i;
+        continue;
+      }
+      if (task.kind === "tick") {
+        if (!drawing) return i;
+        continue;
+      }
+    }
+    return -1;
   }
 
   async function pump(): Promise<void> {
     if (running) return;
     running = true;
     try {
-      while (queue.length > 0 && !disposed && !failed) {
-        const task = queue.shift()!;
+      while (!disposed && !failed) {
+        const idx = nextRunnableIndex();
+        if (idx < 0) break;
+        const task = queue.splice(idx, 1)[0]!;
         const started = now();
         try {
           await execute(task);
@@ -716,7 +892,12 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
     } finally {
       running = false;
     }
-    if (!disposed) publishCurrent();
+    if (!disposed) {
+      if (!drawing && !complete && queue.some((t) => t.kind === "version") && now() < restUntil) {
+        scheduleWait(restUntil - now());
+      }
+      publishCurrent();
+    }
   }
 
   function ensureRealm(): UiRealm {
@@ -836,7 +1017,9 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
         }
       }
     }
-    publishCurrent();
+    const tripStart = task.kind === "version" ? (versionTripStart ?? now()) : now();
+    if (task.kind === "version") versionTripStart = null;
+    publishCurrent(task.kind === "version" && !complete, tripStart);
   }
 
   function runFailed(task: Task, kind: UiRunErrorKind, detail: string, message = errorKindMessage(kind)): void {
@@ -974,6 +1157,7 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
       if (disposed) return;
       disposed = true;
       clearTimers();
+      clearDraw();
       stopWaiting();
       queue.length = 0;
       listeners.clear();
