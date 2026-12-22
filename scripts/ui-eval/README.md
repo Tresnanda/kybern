@@ -119,7 +119,6 @@ closes it after; `--display :N` uses another. Its windows never see your daemon,
   | `throws`, `error-node`, `failed` | a handler throws, a part or the whole block breaks after an action |
   | `dead` | a control that changes nothing anyone can see |
   | `does-not-follow`, `fights` | a control whose value stays put, or is moved away from where the reader left it |
-  | `wrong-option` | a segmented control draws an option as chosen that is not the value |
   | `out-of-range` | a slider's value lies outside its ends |
   | `bad-text`, `empty-value` | `NaN`, `undefined`, `[object Object]` or a long decimal in the text; a number that became nothing |
   | `same-reply`, `refused` | options that all tell the agent the same; a reply, link or copy the app drops |

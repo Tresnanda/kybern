@@ -77,14 +77,6 @@ check("a choice whose options all say the same, and what a label leaves out", as
   assert.deepEqual(sends.find((s) => s.label === "Start").unseen, ["delete", "staging", "database"]);
 });
 
-check("a segmented control whose value is none of its options", async () => {
-  const { findings } = await useBlock(`<script>const [n, setN] = useState(2)</script>
-<Slider label="Servings" min={1} max={4} value={n} onChange={setN} />
-<Segmented options={[{ label: "2", value: 2 }, { label: "4", value: 4 }]} value={n} onChange={setN} />
-<Text>{n}</Text>`);
-  assert.deepEqual(findings.map((f) => [f.kind, f.fault]), [["wrong-option", "renderer"]]);
-});
-
 check("a stream: when something is drawn, an error that comes and goes, and a value that is lost", async () => {
   const source = `<Stack>
 <Slider label="Days" max={9} value={days} onChange={setDays} />

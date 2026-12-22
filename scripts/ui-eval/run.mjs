@@ -284,6 +284,15 @@ function runOne(bin, dataDir, project, harness, prompt, timeoutS) {
             });
             break;
           }
+          case "async_questions_requested":
+            // A harness's own question that does not wait (Codex's): nobody is here to answer it later, so the run ends with it.
+            asks.push({ t, ui: null, how: "card", questions: (p.request?.questions ?? []).map((q) => q.question ?? q.title ?? "") });
+            setTimeout(() => {
+              if (completed || failed) return;
+              completed = { t };
+              child.kill("SIGTERM");
+            }, 20_000).unref();
+            break;
           case "provider_notice":
             notices.push(p.text);
             break;

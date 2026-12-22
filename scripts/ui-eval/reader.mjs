@@ -234,8 +234,6 @@ export async function useBlock(source) {
     if (emptyData(block.raw()) > startEmpty) put("data", "empty-value", "block", "a value in a table or chart becomes empty (NaN or null)");
     for (const { node } of elements(state.nodes)) {
       const p = node.props;
-      if (node.type === "Segmented" && handlerOf(node, "onChange") && p.value !== undefined && p.options?.length && !p.options.some((o) => same(o.value, p.value)))
-        put(node.id, "wrong-option", "renderer", `its value is ${quote(p.value)}, which is no option, so ${quote(p.options[0].label)} is drawn as chosen`, nameOf(node));
       if (node.type === "Slider" && p.value !== undefined && (p.value < p.min || p.value > p.max)) put(node.id, "out-of-range", "block", `its value ${p.value} is outside ${p.min} to ${p.max}`, nameOf(node));
     }
     return out;

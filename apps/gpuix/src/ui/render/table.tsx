@@ -9,6 +9,7 @@ import { Button } from '../../kit/Button.tsx'
 import { useTheme } from '../../ui.tsx'
 import { CAPTION, UI_FONT, useKept } from './context.tsx'
 import { Flow } from './flow.tsx'
+import { INLINE, InlineRun, isInlineCode } from './inline.tsx'
 import { LeftOut } from './leftOut.tsx'
 import { bool, display, json, onlyText, str, textOf, type Row } from './props.ts'
 import { hairline } from './surface.tsx'
@@ -33,7 +34,7 @@ export const Table = memo(function Table({ node }: { node: UiElement }) {
   const table = <div role="table" style={{ display: 'flex', flexDirection: 'column', minWidth: 0, ...(wide ? { width: need, flexShrink: 0 } : {}) }}>
     {model.columns.some(c => c.label) && <TableRow header>{columns.map((c, i) => <Box key={i} column={c} header><HeaderText column={c} /></Box>)}</TableRow>}
     {rows.map((row, r) => <TableRow key={r} last={r === rows.length - 1 && !cut}>
-      {columns.map((c, i) => <Box key={i} column={c}>{row[i]?.nodes ? <Available width={c.width}><Flow nodes={row[i]!.nodes!} /></Available> : <CellText text={row[i]?.text ?? ''} column={c} />}</Box>)}
+      {columns.map((c, i) => <Box key={i} column={c}>{row[i]?.nodes ? <Available width={c.width}><CellNodes nodes={row[i]!.nodes!} /></Available> : <CellText text={row[i]?.text ?? ''} column={c} />}</Box>)}
     </TableRow>)}
     {!model.rows.length && !node.open && <Empty />}
   </div>
@@ -126,6 +127,12 @@ function squeeze(model: Model, wants: number[], least: number[], room: number): 
 function HeaderText({ column }: { column: Column }) {
   const t = useTheme()
   return <text style={{ color: t.textSecondary, fontSize: CAPTION.size, lineHeight: CAPTION.lineHeight, fontWeight: 500, fontFamily: UI_FONT, minWidth: 0, textAlign: column.numeric ? 'right' : 'left' }}>{column.label}</text>
+}
+/** One line of text, code and badges reads as text does: a piece of code alone in a cell is no code box. */
+function CellNodes({ nodes }: { nodes: readonly UiNode[] }) {
+  const t = useTheme()
+  const line = nodes.every(n => n.kind === 'text' || isInlineCode(n) || (n.kind === 'element' && INLINE.has(n.type)))
+  return line ? <InlineRun nodes={nodes} style={{ color: t.text, size: 13, lineHeight: 19, weight: 400 }} /> : <Flow nodes={nodes} />
 }
 function CellText({ text, column }: { text: string; column: Column }) {
   const t = useTheme()

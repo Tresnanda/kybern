@@ -119,8 +119,9 @@ function LabeledToggle({ node, control, onToggle }: { node: UiElement; control: 
   const label = labelOf(node)
   const detail = str(node.props, 'detail')
   return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'row', alignItems: 'flex-start', gap: 8, minWidth: 0 }}>
+    {/* `textWidth` is an estimate: a little room to spare, or the last word wraps beside empty space. */}
     <div style={{ display: 'flex', alignItems: 'center', height: 20, flexShrink: 0 }}>{control}</div>
-    <div onClick={onToggle} style={{ display: 'flex', flexDirection: 'column', flexShrink: 1, flexBasis: Math.ceil(Math.max(textWidth(label, 13), textWidth(detail ?? '', 12))) + 4, minWidth: 0, cursor: 'pointer' }}>
+    <div onClick={onToggle} style={{ display: 'flex', flexDirection: 'column', flexShrink: 1, flexBasis: Math.ceil(Math.max(textWidth(label, 13), textWidth(detail ?? '', 12)) * 1.1) + 4, minWidth: 0, cursor: 'pointer' }}>
       {label && <Label color={t.text} size={13} lineHeight={20} style={{ whiteSpace: 'normal' }}>{label}</Label>}
       {detail && <Label color={t.textSecondary} size={12} lineHeight={17} style={{ whiteSpace: 'normal' }}>{detail}</Label>}
     </div>

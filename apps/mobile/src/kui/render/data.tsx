@@ -13,7 +13,7 @@ import { LeftOut } from "./leftOut";
 import { fitTable, rowWithNote, splitQuantity, STAT_SIZES, textWidth, unitSize, type TableFit } from "./metrics";
 import { Column, UiNodeView } from "./Node";
 import { bool, display, json, num, oneOf, onlyText, str, textOf, type Row } from "./props";
-import { isSentence, Sentence } from "./inline";
+import { isCellLine, isSentence, Sentence } from "./inline";
 import { LineMark, useTravel } from "./surface";
 import { ProjectList } from "./project";
 
@@ -202,6 +202,8 @@ const NARROW = 104;
 /** Past this many columns a row is data to scan across, and scrolls. */
 const RECORD_CELLS = 6;
 
+const CellNodes = ({ nodes }: { nodes: readonly UiNode[] }) => (isCellLine(nodes) ? <Sentence nodes={nodes} variant="subhead" /> : <Column nodes={nodes} gap={GAP.xs} />);
+
 /** Each row on its own: its name, then every other cell under the name of its column. */
 function Records({ model }: { model: TableModel }) {
   const { hair } = useLines();
@@ -214,7 +216,7 @@ function Records({ model }: { model: TableModel }) {
             const own = cell.node && !onlyText(cell.node.children) ? cell.node : null;
             if (!own && !cell.text) return null;
             const value = own ? (
-              <Column nodes={own.children} gap={GAP.xs} />
+              <CellNodes nodes={own.children} />
             ) : (
               <T variant={i ? "subhead" : "label"} selectable style={TABULAR}>
                 {cell.text}
@@ -257,7 +259,7 @@ function TableRows({ model, fit, columns, after = 0 }: { model: TableModel; fit:
           <View key={i} style={{ width: fit.widths[i], minWidth: 0, alignItems: end ? "flex-end" : "stretch" }}>
             {cell?.node && !onlyText(cell.node.children) && !header ? (
               <Width value={fit.widths[i]!}>
-                <Column nodes={cell.node.children} gap={GAP.xs} />
+                <CellNodes nodes={cell.node.children} />
               </Width>
             ) : (
               <T

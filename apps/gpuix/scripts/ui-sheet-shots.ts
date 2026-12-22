@@ -33,6 +33,13 @@ async function sheet<T>(columns: Block[][], height: number, theme: string, use: 
     await f.app.getByTestId('ui-gallery').waitFor({ timeoutMs: 60_000 })
     // Blocks run in the sandbox and code is highlighted in a worker: both settle well inside this.
     await Bun.sleep(1500 + blocks.length * 20)
+    // On a busy machine they may not: only its caption stands (26 pt) until it draws. One that never does fails the sheet.
+    for (const [c, column] of columns.entries()) for (const [i, block] of column.entries()) {
+      for (let wait = 0; (await patient(() => f.app.getByTestId(`ui-sheet-${c}-${i}`).bounds())).height < 36; wait++) {
+        if (wait > 60) throw new Error(`${block.caption} drew nothing in 30 seconds`)
+        await Bun.sleep(500)
+      }
+    }
     return await use(f.app)
   } finally { await f.close() }
 }
