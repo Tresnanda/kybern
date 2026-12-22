@@ -22,6 +22,8 @@ test('ordinary changes run only affected jobs, including cache inputs', () => {
   assert.deepEqual(affectedJobs(['.config/nextest.toml']), { ...none, rust: true })
   assert.deepEqual(affectedJobs(['scripts/report-flaky-tests.mjs']), { ...none, rust: true, release: true })
   assert.deepEqual(affectedJobs(['apps/gpuix/pnpm-lock.yaml']), { ...none, gpuix: true })
+  assert.deepEqual(affectedJobs(['apps/mobile/modules/kybern-ui-sandbox/cpp/kui_sandbox.c']), { ...none, gpuix: true })
+  assert.deepEqual(affectedJobs(['apps/mobile/app/index.tsx']), none)
   assert.deepEqual(affectedJobs(['scripts/release.sh']), { ...none, release: true })
   assert.deepEqual(affectedJobs(['crates/kybern-daemon/src/visuals/test.ts']), { ...none, rust: true, gpuix: true })
   for (const file of ['.github/workflows/ci.yml', '.github/actions/setup-pnpm-apps/action.yml', 'scripts/ci-paths.mjs', 'scripts/ci-paths.test.mjs']) {

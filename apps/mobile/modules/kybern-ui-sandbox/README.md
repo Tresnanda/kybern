@@ -20,7 +20,8 @@ test/               `kui_host.c`, a stdio host for the C core, and `sandbox.test
   it (16-byte header per block) and refuses any request that would cross `UI_LIMITS.memoryBytes`. QuickJS then
   throws an out-of-memory error, which the session reports. The only allocations outside it are a few bounded
   scratch buffers in libregexp and dtoa. Typed arrays are not in the realm at all.
-- **CPU**: an interrupt handler stops a run at `UI_LIMITS.runMs` (QuickJS polls it in the bytecode loop and in
+- **CPU**: an interrupt handler stops a run once its thread has worked `UI_LIMITS.runMs` (CPU time, so a slow or busy phone
+  does not stop good blocks; the session gives a run that hits it one more try with five times as long; QuickJS polls it in the bytecode loop and in
   regular-expression backtracking). Disposing a realm cancels its run at the next poll.
 - **Thread**: all realms live on one thread with an 8 MB stack (GCD and default pool threads are too small for a
   512 KB JS stack plus native frames); runs from different blocks queue on it. If a native answer is late by more

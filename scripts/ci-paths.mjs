@@ -12,7 +12,8 @@ const self = /^(\.github\/(workflows\/ci\.yml|actions\/setup-pnpm-apps\/)|script
 const paths = {
   rust: /^(crates\/|fixtures\/|Cargo\.(toml|lock)$|rust(-toolchain|fmt)\.toml$|\.cargo\/|\.config\/nextest\.toml$|scripts\/report-flaky-tests\.mjs$)/,
   release: /^(scripts\/|\.github\/|dist-workspace\.toml$|Cargo\.toml$|crates\/kybern\/dist\.toml$|crates\/kybern-drivers\/src\/cursor\/sdk\/)/,
-  gpuix: /^(apps\/gpuix\/|packages\/|assets\/release-background\.png$|fixtures\/|crates\/kybern-daemon\/src\/visuals\/)/,
+  // The desktop's block engine is built from the phone's sandbox core: its tests fail when the two drift apart.
+  gpuix: /^(apps\/gpuix\/|apps\/mobile\/modules\/kybern-ui-sandbox\/|packages\/|scripts\/ui-redteam\/|assets\/release-background\.png$|fixtures\/|crates\/kybern-daemon\/src\/visuals\/)/,
 }
 
 export function affectedJobs(files) {

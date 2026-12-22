@@ -1,6 +1,7 @@
 // Builds `kui_sandbox.wasm`, the engine every Kybern UI block runs in on desktop:
 //
 //   bun src/ui/engine/wasm/build.ts [--sdk <dir>]     from apps/gpuix; writes the module and `kui_sandbox.json`
+//   bun src/ui/engine/wasm/build.ts --check           builds it again and fails unless the committed files are the result
 //
 // Sources: the phone's realm core and vendored QuickJS-ng (`apps/mobile/modules/kybern-ui-sandbox`), unmodified, plus
 // `kui_wasm.c` here. The toolchain is one pinned wasi-sdk release, checked by its SHA-256 and unpacked under `--sdk`
@@ -31,7 +32,13 @@ const SDK = {
 
 /** The instance's hard ceiling: a block's 32 MB heap, the 1 MB stack, the engine's tables and the allocator's slack. */
 const MAX_MEMORY = 48 * 1024 * 1024;
-const STACK_BYTES = 1024 * 1024;
+/** QuickJS stops at 512 KB; the rest is for native calls under it. Past it the instance traps (`--stack-first`). */
+const STACK_BYTES = 768 * 1024;
+/**
+ * Room for a usual block without growing: JavaScriptCore moves a growing memory and so touches all of it, where pages a
+ * block never uses cost nothing (0.6 MB per block instead of 1.6).
+ */
+const INITIAL_MEMORY = 2 * 1024 * 1024;
 /** The engine's own files. Every loop in them is metered; the C library's (its allocator, number formatting) are short. */
 const ENGINE: Record<string, string[]> = {
   // Inlining less than `-O2` does takes 270 KB off and costs nothing measurable; `-Os` and `-Oz` slow the interpreter.
@@ -126,7 +133,7 @@ export function unmetered(disassembly: string): string[] {
   return found;
 }
 
-async function build(sdkDir: string): Promise<void> {
+async function build(sdkDir: string, check: boolean): Promise<void> {
   const sdk = await toolchain(sdkDir);
   const clang = path.join(sdk, "bin/clang");
   const dir = mkdtempSync(path.join(tmpdir(), "kui-wasm-"));
@@ -146,14 +153,19 @@ async function build(sdkDir: string): Promise<void> {
     const stripped = path.join(dir, "kui_sandbox.wasm");
     await run(clang, [
       "--target=wasm32-wasip1", "-O2", "-mexec-model=reactor",
-      `-Wl,--gc-sections,--strip-all,--stack-first,-z,stack-size=${STACK_BYTES},--max-memory=${MAX_MEMORY}`,
+      `-Wl,--gc-sections,--strip-all,--stack-first,-z,stack-size=${STACK_BYTES},--initial-memory=${INITIAL_MEMORY},--max-memory=${MAX_MEMORY}`,
       ...["kui_wasm", "kui_fuel", ...Object.keys(ENGINE)].map((name) => path.join(dir, `${name}.o`)), "-o", stripped,
     ]);
     const bytes = readFileSync(stripped);
     const imports = WebAssembly.Module.imports(new WebAssembly.Module(bytes)).map((i) => `${i.module}.${i.name}`);
     if (imports.sort().join() !== "kui.date,kui.now,kui.zone") throw new Error(`The module imports ${imports.join(", ")}`);
-    writeFileSync(WASM_FILE, bytes);
-    writeFileSync(LOCK_FILE, `${JSON.stringify({ toolchain: SDK.version, sources: sourceHash(), wasm: sha256(bytes) }, null, 2)}\n`);
+    const lock = `${JSON.stringify({ toolchain: SDK.version, sources: sourceHash(), wasm: sha256(bytes) }, null, 2)}\n`;
+    if (check) {
+      if (!readFileSync(WASM_FILE).equals(bytes) || readFileSync(LOCK_FILE, "utf8").replaceAll("\r\n", "\n") !== lock) throw new Error("The committed module is not what its sources build. Run this without --check and commit both files.");
+    } else {
+      writeFileSync(WASM_FILE, bytes);
+      writeFileSync(LOCK_FILE, lock);
+    }
     console.log(`${path.relative(process.cwd(), WASM_FILE)}: ${bytes.length} bytes, sha256 ${sha256(bytes)}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -162,5 +174,5 @@ async function build(sdkDir: string): Promise<void> {
 
 if (import.meta.main) {
   const at = process.argv.indexOf("--sdk");
-  await build(path.resolve(at > 0 ? process.argv[at + 1]! : path.join(tmpdir(), "kybern-wasi-sdk")));
+  await build(path.resolve(at > 0 ? process.argv[at + 1]! : path.join(tmpdir(), "kybern-wasi-sdk")), process.argv.includes("--check"));
 }
