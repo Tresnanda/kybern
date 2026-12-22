@@ -5,15 +5,19 @@
 //
 // It also joins neighbours that belong to one surface (project rows, disclosures) or to one line (text around a badge), and
 // plays the one arrival fade of a part that streams in.
-import { memo, useMemo, useState, type ReactNode } from 'react'
+import { createContext, memo, useContext, useMemo, useState, type ReactNode, type Ref } from 'react'
+import type { PublicInstance } from '@gpuix/react'
 import type { UiElement, UiNode } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import { uiIsPlainCard, uiSheetLines } from '../../../../../packages/kybern-client/src/ui/sheet.ts'
 import { enterTransform } from '../../motion/kit.tsx'
+import { useTheme } from '../../ui.tsx'
+import { isPointedAt, useHold } from './hold.ts'
 import { INLINE, InlineRun, isInlineCode } from './inline.tsx'
 import { UiNodeView } from './Node.tsx'
 import { DetailsGroup, PROJECT, ProjectGroup } from './groups.tsx'
 import { bool, str } from './props.ts'
 import { Hairline, SHEET, useInset, useSheet } from './surface.tsx'
+import { useAvailable } from './width.tsx'
 
 type Role = 'heading' | 'text' | 'note' | 'control' | 'data' | 'facts' | 'box' | 'section' | 'tick' | 'lead'
 const CONTROLS = new Set(['Button', 'Segmented', 'Slider', 'Select', 'Switch', 'Checkbox', 'TextField', 'NumberField'])
@@ -72,7 +76,7 @@ export function rhythm(above: Role, below: Role, inset: boolean): number {
   return inset ? 12 : 16
 }
 
-type Item = { key: string; first: UiNode; last: UiNode; draw: ReactNode }
+type Item = { key: string; nodes: readonly UiNode[]; first: UiNode; last: UiNode; draw: ReactNode }
 
 /** Neighbours joined: runs of project rows, of disclosures, and of text with small marks in it. */
 function itemsOf(nodes: readonly UiNode[]): Item[] {
@@ -90,7 +94,7 @@ function itemsOf(nodes: readonly UiNode[]): Item[] {
       if (inline.length > 1 && inline.some(n => n.kind === 'text' && !blank(n)) && inline.some(n => n.kind === 'element')) { part = inline; draw = <InlineRun nodes={inline} /> }
       else draw = <UiNodeView node={node} />
     }
-    out.push({ key: node.id, first: node, last: part.filter(n => !blank(n)).pop() ?? node, draw })
+    out.push({ key: node.id, nodes: part, first: node, last: part.filter(n => !blank(n)).pop() ?? node, draw })
     i += part.length - 1
   }
   return out
@@ -99,24 +103,31 @@ const DETAILS = new Set(['Details'])
 const blank = (node: UiNode) => node.kind === 'text' && !node.text.trim()
 const elements = (nodes: readonly UiNode[]) => nodes.filter((n): n is UiElement => n.kind === 'element')
 
+/** Set below the column that holds its parts still (`hold.ts`): the first one with several of them. */
+const Held = createContext(false)
+
 /** `gap`: one gap for all, when the agent asked for it. `arriving`: parts that mount now fade in (the top of a live block). */
 export const Flow = memo(function Flow({ nodes, gap, arriving = false, align }: { nodes: readonly UiNode[]; gap?: number; arriving?: boolean; align?: string }) {
   const inset = useInset()
   const sheet = useSheet()
   const items = useMemo(() => itemsOf(nodes), [nodes])
   const lines = useMemo(() => (sheet ? uiSheetLines(items) : []), [sheet, items])
-  return <>{items.map((item, i) => {
+  const inside = useContext(Held), several = items.length > 1
+  const hold = useHold(items, !inside && several && !arriving, useAvailable(), useTheme())
+  return <Held.Provider value={inside || several}>{items.map((item, i) => {
     const above = i ? roleOf(items[i - 1]!.last) : null, below = roleOf(item.first)
     const line = lines[i] ?? false
-    return <Part key={item.key} arriving={arriving} align={align} line={line} space={above === null ? 0 : line ? SHEET.gap : gap ?? rhythm(above, below, inset)}>{item.draw}</Part>
-  })}</>
+    const held = hold(item.key)
+    return <Part key={item.key} arriving={arriving} {...held} onMove={held && item.nodes.some(isPointedAt) ? held.onMove : undefined} align={align} line={line} space={above === null ? 0 : line ? SHEET.gap : gap ?? rhythm(above, below, inset)}>{item.draw}</Part>
+  })}</Held.Provider>
 })
 
-function Part({ space, line, arriving, align, children }: { space: number; line: boolean; arriving: boolean; align?: string; children: ReactNode }) {
+function Part({ space, line, arriving, align, box, height, onMove, onScroll, children }: { space: number; line: boolean; arriving: boolean; align?: string; box?: Ref<PublicInstance>; /** Held: the height it keeps. */ height?: number; onMove?: () => void; onScroll?: () => void; children: ReactNode }) {
   // Decided once, at mount: a part already on screen never plays it, and neither does one that comes back from a scroll.
   const [enter] = useState(() => (arriving ? enterTransform('label') : undefined))
-  return <div {...(enter ? { paintTransform: enter } : {})} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, ...(space ? { marginTop: space } : {}), ...(align ? { alignItems: align } : {}) }}>
-    {line && <div style={{ display: 'flex', flexDirection: 'column', paddingBottom: SHEET.gap }}><Hairline /></div>}
+  // The space above is padding, not margin: a cached view has no margins, and its height counts the padding.
+  return <div ref={box} {...(enter ? { paintTransform: enter } : {})} {...(onMove ? { onMouseMove: onMove } : {})} {...(onScroll ? { onScroll } : {})} {...(height ? { cache: true } : {})} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, ...(space ? { paddingTop: space } : {}), ...(align ? { alignItems: align } : {}), ...(height ? { width: '100%', height, flexShrink: 0 } : {}) }}>
+    {line && <Hairline below={SHEET.gap} />}
     {children}
   </div>
 }

@@ -128,15 +128,15 @@ function Columns({ id, nodes, gap, columns: asked, min, align, open }: { id: str
   if (figures && !sheet && !inset) return <Sheet pad={16}><Columns id={id} nodes={nodes} gap={gap} open={open} {...(asked ? { columns: asked } : {})} {...(min ? { min } : {})} {...(align ? { align } : {})} /></Sheet>
   if (split) return <DeltaUnder.Provider value={under}><div testId={`ui-${id}`} style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
     <Available width={cell}>
-      {rows.map((row, r) => <div key={r} style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-        {r > 0 && <div style={{ display: 'flex', flexDirection: 'column', paddingTop: split, paddingBottom: split }}><Hairline /></div>}
+      {rows.map((row, r) => <Fragment key={r}>
+        {r > 0 && <Hairline above={split} below={split} />}
         <div style={{ display: 'flex', flexDirection: 'row', gap: split, alignItems: 'stretch' }}>
           {Array.from({ length: columns }, (_, c) => <Fragment key={row[c]?.id ?? `empty-${c}`}>
             {c > 0 && (row[c] ? <Hairline vertical /> : <div style={{ width: 1, flexShrink: 0 }} />)}
             <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexBasis: 0, minWidth: 0 }}>{row[c] && <UiNodeView node={row[c]!} />}</div>
           </Fragment>)}
         </div>
-      </div>)}
+      </Fragment>)}
     </Available>
   </div></DeltaUnder.Provider>
   return <div testId={`ui-${id}`} style={{ display: 'flex', flexDirection: 'column', gap: boxes ? gap : Math.max(gap, 16), minWidth: 0 }}>

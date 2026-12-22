@@ -11,6 +11,7 @@ import { CAPTION, UI_FONT, useKept } from './context.tsx'
 import { Flow } from './flow.tsx'
 import { INLINE, InlineRun, isInlineCode } from './inline.tsx'
 import { LeftOut } from './leftOut.tsx'
+import { UiNodeView } from './Node.tsx'
 import { FileLink, fileLabel } from './project.tsx'
 import { bool, display, json, onlyText, str, textOf, type Row } from './props.ts'
 import { hairline } from './surface.tsx'
@@ -33,9 +34,9 @@ export const Table = memo(function Table({ node }: { node: UiElement }) {
   const need = columns.reduce((sum, c) => sum + c.width, 0) + GUTTER * Math.max(0, columns.length - 1)
   const wide = width > 0 && need > width + 1
   const table = <div role="table" style={{ display: 'flex', flexDirection: 'column', minWidth: 0, ...(wide ? { width: need, flexShrink: 0 } : {}) }}>
-    {model.columns.some(c => c.label) && <TableRow header>{columns.map((c, i) => <Box key={i} column={c} header><HeaderText column={c} /></Box>)}</TableRow>}
+    {model.columns.some(c => c.label) && <TableRow header>{columns.map((c, i) => <HeaderText key={i} column={c} />)}</TableRow>}
     {rows.map((row, r) => <TableRow key={r} last={r === rows.length - 1 && !cut}>
-      {columns.map((c, i) => <Box key={i} column={c}>{row[i]?.nodes ? <Available width={c.width}><CellNodes nodes={row[i]!.nodes!} /></Available> : <CellText text={row[i]?.text ?? ''} column={c} lead={i === 0 && !c.numeric && columns.length > 1} />}</Box>)}
+      {columns.map((c, i) => row[i]?.nodes ? <Box key={i} column={c} badge={!!onlyBadge(row[i]!.nodes!)}><Available width={c.width}><CellNodes nodes={row[i]!.nodes!} /></Available></Box> : <CellText key={i} text={row[i]?.text ?? ''} column={c} lead={i === 0 && !c.numeric && columns.length > 1} />)}
     </TableRow>)}
     {!model.rows.length && !node.open && <Empty />}
   </div>
@@ -127,28 +128,34 @@ function squeeze(model: Model, wants: number[], least: number[], room: number): 
 
 function HeaderText({ column }: { column: Column }) {
   const t = useTheme()
-  return <text style={{ color: t.textSecondary, fontSize: CAPTION.size, lineHeight: CAPTION.lineHeight, fontWeight: 500, fontFamily: UI_FONT, minWidth: 0, textAlign: column.numeric ? 'right' : 'left' }}>{column.label}</text>
+  return <text role="columnheader" style={{ width: column.width, flexShrink: 0, color: t.textSecondary, fontSize: CAPTION.size, lineHeight: CAPTION.lineHeight, fontWeight: 500, fontFamily: UI_FONT, minWidth: 0, textAlign: column.numeric ? 'right' : 'left' }}>{column.label}</text>
 }
+/** A badge is a little taller than its line: it borrows the row's padding, so its words sit level with the cells beside it. */
+const BORROW = { marginTop: -2, marginBottom: -2 } as const
 /** The files of a cell that holds nothing else. */
 const filesOf = (nodes: readonly UiNode[]) => { const drawn = nodes.filter(n => n.kind !== 'text' || n.text.trim()); return drawn.every((n): n is UiElement => n.kind === 'element' && n.type === 'File') ? drawn : [] }
+/** A cell that is one badge, the usual status column. */
+const onlyBadge = (nodes: readonly UiNode[]) => { const drawn = nodes.filter(n => n.kind !== 'text' || n.text.trim()); return drawn.length === 1 && drawn[0]!.kind === 'element' && drawn[0]!.type === 'Badge' ? drawn[0]! : null }
 /** One line of text, code and badges reads as text does: a piece of code alone in a cell is no code box. */
 function CellNodes({ nodes }: { nodes: readonly UiNode[] }) {
   const t = useTheme()
   const files = filesOf(nodes)
   if (files.length) return <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>{files.map(file => <FileLink key={file.id} node={file} />)}</div>
+  const badge = onlyBadge(nodes)
+  if (badge) return <UiNodeView node={badge} />
   const line = nodes.every(n => n.kind === 'text' || isInlineCode(n) || (n.kind === 'element' && INLINE.has(n.type)))
-  // A badge is a little taller than its line: it borrows the row's padding, so its words sit level with the cells beside it.
-  if (line && nodes.some(n => n.kind === 'element' && n.type === 'Badge')) return <div style={{ display: 'flex', flexDirection: 'column', marginTop: -2, marginBottom: -2, minWidth: 0 }}><InlineRun nodes={nodes} style={{ color: t.text, size: 13, lineHeight: 19, weight: 400 }} /></div>
+  if (line && nodes.some(n => n.kind === 'element' && n.type === 'Badge')) return <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, ...BORROW }}><InlineRun nodes={nodes} style={{ color: t.text, size: 13, lineHeight: 19, weight: 400 }} /></div>
   return line ? <InlineRun nodes={nodes} style={{ color: t.text, size: 13, lineHeight: 19, weight: 400 }} /> : <Flow nodes={nodes} />
 }
 function CellText({ text, column, lead = false }: { text: string; column: Column; lead?: boolean }) {
   const t = useTheme()
-  return <text style={{ color: t.text, fontSize: 13, lineHeight: 19, fontWeight: lead ? 500 : 400, fontFamily: UI_FONT, userSelect: 'text', minWidth: 0, textAlign: column.numeric ? 'right' : 'left' }}>{text}</text>
+  return <text role="cell" style={{ width: column.width, flexShrink: 0, color: t.text, fontSize: 13, lineHeight: 19, fontWeight: lead ? 500 : 400, fontFamily: UI_FONT, userSelect: 'text', minWidth: 0, textAlign: column.numeric ? 'right' : 'left' }}>{text}</text>
 }
 function TableRow({ children, header = false, last = false }: { children: ReactNode; header?: boolean; last?: boolean }) {
   const t = useTheme()
   return <div role="row" style={{ display: 'flex', flexDirection: 'row', gap: GUTTER, paddingTop: header ? 0 : 10, paddingBottom: header ? 8 : 10, alignItems: header ? 'flex-end' : 'flex-start', ...(last ? {} : { borderBottomWidth: 1, borderColor: hairline(t) }) }}>{children}</div>
 }
-function Box({ children, column, header = false }: { children: ReactNode; column: Column; header?: boolean }) {
-  return <div role={header ? 'columnheader' : 'cell'} style={{ display: 'flex', flexDirection: 'column', width: column.width, flexShrink: 0, minWidth: 0, alignItems: column.numeric ? 'flex-end' : 'stretch' }}>{children}</div>
+/** A cell that holds elements; one of text is the text itself (a box around each would be a fifth of a table's nodes). */
+function Box({ children, column, badge }: { children: ReactNode; column: Column; badge: boolean }) {
+  return <div role="cell" style={{ display: 'flex', flexDirection: 'column', width: column.width, flexShrink: 0, minWidth: 0, alignItems: column.numeric ? 'flex-end' : 'stretch', ...(badge ? BORROW : {}) }}>{children}</div>
 }
