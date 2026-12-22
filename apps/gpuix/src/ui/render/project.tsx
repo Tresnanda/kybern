@@ -142,6 +142,22 @@ export const File = memo(function File({ node }: { node: UiElement }) {
   </ProjectRow>
 })
 
+/** What a table cell calls a file: its path, and the line when it names one. */
+export const fileLabel = (node: UiElement) => { const line = num(node.props, 'line'); return `${str(node.props, 'path', '')}${line ? `:${line}` : ''}` }
+/** A `File` in a table cell: a link among words, not a row with an excerpt. It reads nothing until it is opened. */
+export const FileLink = memo(function FileLink({ node }: { node: UiElement }) {
+  const t = useTheme()
+  const { open } = useOpen()
+  const { focusVisible } = useRowStates(true)
+  const path = str(node.props, 'path', ''), line = num(node.props, 'line')
+  const go = () => open({ kind: 'file', path, ...(line ? { line } : {}) })
+  if (!path) return null
+  return <div testId={`ui-${node.id}`} role="link" aria-label={fileLabel(node)} tabIndex={0} onClick={go} onKeyDown={e => { if (e.key === 'enter' || e.key === 'space') go() }}
+    style={{ display: 'flex', minWidth: 0, borderRadius: 4, cursor: 'pointer', focusVisible }}>
+    <Label color={textColor(t, 'accent')} size={13} lineHeight={19} style={ELLIPSIS.start}>{fileLabel(node)}</Label>
+  </div>
+})
+
 const DIFF_LINES = 40
 /** Patch lines without the file headers, cut to the row's excerpt. A `@@` line parts two hunks; before the first it says nothing. */
 const excerptOf = (patch: string) => patch.split('\n').filter(l => !/^(diff --git|index |--- |\+\+\+ )/.test(l)).filter((l, i) => i > 0 || !l.startsWith('@@')).slice(0, DIFF_LINES).join('\n')

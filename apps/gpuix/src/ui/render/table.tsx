@@ -11,6 +11,7 @@ import { CAPTION, UI_FONT, useKept } from './context.tsx'
 import { Flow } from './flow.tsx'
 import { INLINE, InlineRun, isInlineCode } from './inline.tsx'
 import { LeftOut } from './leftOut.tsx'
+import { FileLink, fileLabel } from './project.tsx'
 import { bool, display, json, onlyText, str, textOf, type Row } from './props.ts'
 import { hairline } from './surface.tsx'
 import { Available, textWidth, useMeasuredWidth } from './width.tsx'
@@ -65,7 +66,7 @@ function modelOf(node: UiElement): Model {
   const childRows = node.children.filter((child): child is UiElement => child.kind === 'element' && child.type === 'Row')
   if (childRows.length) {
     const cells = childRows.map(row => row.children.filter((c): c is UiElement => c.kind === 'element').map((cell): Cell & { align?: string } =>
-      ({ text: textOf(cell.children).trim(), align: str(cell.props, 'align'), ...(onlyText(cell.children) ? {} : { nodes: cell.children }) })))
+      ({ text: textOf(cell.children).trim() || filesOf(cell.children).map(fileLabel).join(' '), align: str(cell.props, 'align'), ...(onlyText(cell.children) ? {} : { nodes: cell.children }) })))
     const header = bool(childRows[0]!.props, 'header')
     const body = header ? cells.slice(1) : cells
     const given = Math.max(0, ...cells.map(row => row.length)), count = Math.min(given, UI_DRAW.tableColumns)
@@ -128,9 +129,13 @@ function HeaderText({ column }: { column: Column }) {
   const t = useTheme()
   return <text style={{ color: t.textSecondary, fontSize: CAPTION.size, lineHeight: CAPTION.lineHeight, fontWeight: 500, fontFamily: UI_FONT, minWidth: 0, textAlign: column.numeric ? 'right' : 'left' }}>{column.label}</text>
 }
+/** The files of a cell that holds nothing else. */
+const filesOf = (nodes: readonly UiNode[]) => { const drawn = nodes.filter(n => n.kind !== 'text' || n.text.trim()); return drawn.every((n): n is UiElement => n.kind === 'element' && n.type === 'File') ? drawn : [] }
 /** One line of text, code and badges reads as text does: a piece of code alone in a cell is no code box. */
 function CellNodes({ nodes }: { nodes: readonly UiNode[] }) {
   const t = useTheme()
+  const files = filesOf(nodes)
+  if (files.length) return <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>{files.map(file => <FileLink key={file.id} node={file} />)}</div>
   const line = nodes.every(n => n.kind === 'text' || isInlineCode(n) || (n.kind === 'element' && INLINE.has(n.type)))
   return line ? <InlineRun nodes={nodes} style={{ color: t.text, size: 13, lineHeight: 19, weight: 400 }} /> : <Flow nodes={nodes} />
 }
