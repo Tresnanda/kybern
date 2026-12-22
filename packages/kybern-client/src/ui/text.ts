@@ -1,7 +1,10 @@
-// Kybern UI: a block as plain text, for the CLI, notifications and copy.
+// Kybern UI: a block as plain text, for copy, previews, notes and any place that cannot draw it. The daemon and the CLI
+// run no block code and have their own version of the static text (`crates/kybern-protocol/src/ui_text.rs`).
 
-import type { UiElement, UiJson, UiNode } from "./contract.ts";
-import { uiTableModel, type UiOption } from "./catalog.ts";
+import type { UiElement, UiJson, UiNode, UiProp } from "./contract.ts";
+import { coerceProps, uiTableModel, type UiOption } from "./catalog.ts";
+import { hasUiFence, splitUiFences } from "./fence.ts";
+import { jsxText, splitUiSource, type UiMarkupNode } from "./stream.ts";
 
 const BLOCK = new Set([
   "Stack",
@@ -208,4 +211,90 @@ function blocks(nodes: readonly UiNode[], depth: number): string {
 /** The block's content as plain text, one part per line. */
 export function uiPlainText(nodes: readonly UiNode[]): string {
   return blocks(nodes, 0);
+}
+
+/** A block with no words of its own (a chart of computed data) where it cannot run. */
+export const UI_BLOCK_FALLBACK = "Interactive reply";
+
+const LITERAL = /"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'|`(?:[^`\\]|\\[^])*`|([A-Za-z_$][\w$]*)(?=\s*(:)?)|-?\d[\d.eE]*|,(?=\s*[\]}])|[[\]{}:,\s]|[^]/g;
+
+/**
+ * A literal expression's value: strings, numbers, and arrays and objects of them as JavaScript writes them (bare keys, any
+ * quotes, trailing commas). Anything that has to run is undefined.
+ */
+function literal(code: string): UiJson | undefined {
+  let json = "";
+  for (const match of code.matchAll(LITERAL)) {
+    const [token, word, colon] = match;
+    if (word) {
+      if (colon) json += JSON.stringify(word);
+      else if (word === "true" || word === "false" || word === "null") json += word;
+      else return undefined;
+    } else if (/^["'`]./s.test(token) && token.length > 1) {
+      if (token[0] === "`" && /(^|[^\\])\$\{/.test(token)) return undefined;
+      json += JSON.stringify(token.slice(1, -1).replace(/\\([^])/g, (_, c: string) => (c === "n" ? "\n" : c === "t" ? "\t" : c)));
+    } else if (/^(-?\d[\d.eE]*|[[\]{}:,\s])$/.test(token)) {
+      // A comma before a closing bracket goes: JSON has none.
+      if (!(token === "," && /^\s*[\]}]/.test(code.slice(match.index + 1)))) json += token;
+    } else return undefined;
+  }
+  try {
+    return JSON.parse(json) as UiJson;
+  } catch {
+    return undefined;
+  }
+}
+
+function staticNode(node: UiMarkupNode, id: string): UiNode[] {
+  if (node.kind === "text") return [{ kind: "text", id, text: jsxText(node.raw) }];
+  if (node.kind === "expr") {
+    const value = literal(node.code);
+    return typeof value === "string" || typeof value === "number" ? [{ kind: "text", id, text: String(value) }] : [];
+  }
+  const children = node.children.flatMap((child, i) => staticNode(child, `${id}.${i}`));
+  // A button says nothing where it cannot be pressed.
+  if (node.name === "Button") return [];
+  if (node.name === "") return children;
+  const raw: Record<string, unknown> = {};
+  for (const attr of node.attrs) {
+    if (attr.kind === "string") raw[attr.name] = attr.value;
+    else if (attr.kind === "expr") {
+      const value = literal(attr.code);
+      if (value !== undefined) raw[attr.name] = value;
+    }
+  }
+  // What only running the block can fill in would read as empty or default values.
+  const missing = (key: string) => raw[key] === undefined;
+  if (node.name === "Chart" || node.name === "Drawing") return [];
+  if ((node.name === "Progress" || node.name === "Meter" || node.name === "Slider" || node.name === "NumberField") && missing("value")) {
+    return typeof raw.label === "string" ? [{ kind: "element", id, type: "Text", props: {}, children: [{ kind: "text", id: `${id}.l`, text: raw.label }] }] : [];
+  }
+  const props = (coerceProps(node.name, raw) ?? raw) as Record<string, UiProp>;
+  return [{ kind: "element", id, type: node.name, props, children }];
+}
+
+/** The words written in a block's source, without running it: literal text, labels and options. */
+export function uiStaticText(source: string): string {
+  let text = "";
+  try {
+    const nodes = splitUiSource(source, true).pieces.flatMap((piece, i) => (piece.kind === "markup" ? staticNode(piece.node, String(i)) : []));
+    text = uiPlainText(nodes).trim();
+  } catch {
+    // A source that cannot be read has no words to show.
+  }
+  return /[\p{L}\p{N}]/u.test(text) ? text : UI_BLOCK_FALLBACK;
+}
+
+/**
+ * A reply as text for people: its Markdown with each ```ui fence as readable text. `block` gives a block's text when the
+ * client has run it (`uiPlainText` of its nodes); without it, or for a block that has not run, the static text stands in.
+ */
+export function readableReply(markdown: string, block?: (source: string, index: number) => string | null | undefined): string {
+  if (!hasUiFence(markdown)) return markdown;
+  const parts = splitUiFences(markdown);
+  if (!parts.some((part) => part.kind === "ui")) return markdown;
+  return parts
+    .map((part) => (part.kind === "text" ? part.text.replace(/^\n+|\s+$/g, "") : block?.(part.source, part.index)?.trim() || uiStaticText(part.source)))
+    .filter(Boolean)
+    .join("\n\n");
 }

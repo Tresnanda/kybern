@@ -1,4 +1,4 @@
-import { COORDINATOR_BRIEF_TOOL, COORDINATOR_NOTES_TOOL, COORDINATOR_SETTINGS_TOOL, CURSOR_QUESTION_TOOL, LOGIN_REQUEST_TOOL, NORMALIZED_ANSWERS_KEY, PICK_REQUEST_TOOL, PROMPT_REQUEST_TOOL, SECRET_REQUEST_TOOL, VISUAL_ANSWER_TOOL, type ApprovalRequest, type PendingRequestKind, type ContentPart, type UserInputAnswer, type UserInputAttachment } from "./types.ts"
+import { KYBERN_UI_FEATURE, COORDINATOR_BRIEF_TOOL, COORDINATOR_NOTES_TOOL, COORDINATOR_SETTINGS_TOOL, CURSOR_QUESTION_TOOL, LOGIN_REQUEST_TOOL, NORMALIZED_ANSWERS_KEY, PICK_REQUEST_TOOL, PROMPT_REQUEST_TOOL, SECRET_REQUEST_TOOL, VISUAL_ANSWER_TOOL, type ApprovalRequest, type PendingRequestKind, type ContentPart, type UserInputAnswer, type UserInputAttachment } from "./types.ts"
 
 export const record = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -249,29 +249,114 @@ export function parseComposerChip(path: string): { kind: "secret"; key: string; 
  */
 export const REPLY_MENTION_PREFIX = "kybern://reply/"
 
-/** What a reply chip carries besides its label. */
+/** The block a reply came from: the reply's message (`uiMessageKey`), its ```ui fence, and the `Choice` that was tapped. */
+export interface ReplySource {
+  message_id: string
+  /** The fence's place among the message's ui fences, from 0. */
+  fence: number
+  /** The node that replied, when a control did it itself (a `Choice` without a handler). */
+  node?: string
+}
+
+/** What a reply chip carries besides its label. `fix`: a request to repair the block, not an answer to it. */
 export interface ReplyPayload {
   text: string
   value?: unknown
+  source?: ReplySource
+  fix?: true
 }
 
-/** The message parts of a block's reply: a plain text part when there is nothing beyond what the reader sees. */
-export function replyParts(reply: { text: string; label?: string; value?: unknown }): ContentPart[] {
-  const shown = mentionLabel(reply.label ?? reply.text, reply.text.trim() || "Reply")
+export interface ReplyPartsOptions {
+  /** Where the reply comes from, so the block reads as answered from the transcript alone (`ui/replies.ts`). */
+  source?: ReplySource
+  /**
+   * `daemon.info.features` of the thread's own machine. Without `KYBERN_UI_FEATURE` the daemon cannot expand a chip, so the
+   * reply goes out as text with its value. Leave out only where the daemon is known to have it.
+   */
+  features?: readonly string[] | null
+}
+
+/** A value inside a sentence for people: a plain word as it is, anything else as compact JSON. */
+const valueText = (value: unknown): string => typeof value === "string" || typeof value === "number" ? String(value) : JSON.stringify(value)
+
+/** Characters a reader cannot see: controls, zero-width marks, direction overrides and Unicode tags (joiners stay, emoji need them). */
+const UNSEEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]/gu
+
+/** The message parts of a block's reply: a chip the reader sees as its label, or plain text when there is nothing beyond it. */
+export function replyParts(reply: { text: string; label?: string; value?: unknown }, options: ReplyPartsOptions = {}): ContentPart[] {
+  return chipParts({ text: reply.text, label: reply.label, value: reply.value }, options)
+}
+
+function chipParts(reply: { text: string; label?: string; value?: unknown; fix?: true }, options: ReplyPartsOptions): ContentPart[] {
+  const shown = mentionLabel((reply.label ?? reply.text).replace(UNSEEN, ""), "Reply")
   const text = reply.text.trim()
-  const plain = (text === shown || !text) && (reply.value === undefined || reply.value === shown || reply.value === text)
-  if (plain) return [{ type: "text", text: shown }]
-  const payload: ReplyPayload = { text, ...(reply.value !== undefined ? { value: reply.value } : {}) }
+  const plainValue = reply.value === undefined || reply.value === shown || reply.value === text
+  if (options.features !== undefined && !options.features?.includes(KYBERN_UI_FEATURE)) {
+    const lines = [shown, ...(text && text !== shown ? [text] : []), ...(plainValue ? [] : [`Value: ${valueText(reply.value)}`])]
+    return [{ type: "text", text: lines.join("\n\n") }]
+  }
+  if (!options.source && plainValue && !reply.fix && (text === shown || !text)) return [{ type: "text", text: shown }]
+  const payload: ReplyPayload = {
+    text,
+    ...(plainValue ? {} : { value: reply.value }),
+    ...(options.source ? { source: options.source } : {}),
+    ...(reply.fix ? { fix: true } : {}),
+  }
   return [{ type: "mention", name: shown, path: `${REPLY_MENTION_PREFIX}${toBase64Url(JSON.stringify(payload))}`, display_name: shown }]
 }
 
-/** The text and value a reply chip carries, or null for any other path. */
+const MAX_FIX_DETAIL = 2000
+
+/** "Ask to fix" on a block that cannot run: a reply that tells the agent which block failed and how. */
+export function fixReplyParts(block: { source: ReplySource; code: string; message: string; detail?: string }, options: Omit<ReplyPartsOptions, "source"> = {}): ContentPart[] {
+  const opening = block.code.split("\n").map((line) => line.trim()).find(Boolean)?.slice(0, 160)
+  const detail = block.detail?.trim().slice(0, MAX_FIX_DETAIL)
+  const text = [
+    `The \`ui\` block number ${block.source.fence + 1} in your reply could not be drawn${opening ? `. It starts with \`${opening.replace(/`/g, "'")}\`` : ""}.`,
+    // The error's words can be the block's own (`throw new Error(…)`): quoted, so they never read as the reader's request.
+    `${block.message}${detail && detail !== block.message ? `. The error it reported:\n${detail.split("\n").map((line) => `> ${line}`).join("\n")}` : ""}`,
+    "Send the corrected block.",
+  ].join("\n\n")
+  return chipParts({ text, label: "Fix the interactive reply", fix: true }, { ...options, source: block.source })
+}
+
+/** What a reply chip carries, or null for any other path. */
 export function parseReplyMention(path: string): ReplyPayload | null {
   if (!path.startsWith(REPLY_MENTION_PREFIX)) return null
   try {
     const payload = JSON.parse(fromBase64Url(path.slice(REPLY_MENTION_PREFIX.length))) as ReplyPayload
     return payload && typeof payload === "object" && typeof payload.text === "string" ? payload : null
   } catch { return null }
+}
+
+/** What a reply sent beyond the label its bubble shows. */
+export interface ReplyDetails {
+  text?: string
+  /** A word as it is, anything else as indented JSON. */
+  value?: string
+}
+
+const sameWords = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim()
+/** Text with what a reader cannot see written out, so nothing in it stays hidden. */
+const shownWhole = (text: string) => text.replace(UNSEEN, (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`)
+
+/**
+ * What a message's reply chip told the agent besides its label, or null when the label says it all. The block wrote the text
+ * and the value, so a client shows them on request beside the label ("Show what was sent").
+ */
+export function replyDetails(parts: readonly ContentPart[]): ReplyDetails | null {
+  for (const part of parts) {
+    const payload = part.type === "mention" ? parseReplyMention(part.path) : null
+    if (part.type !== "mention" || !payload) continue
+    const label = part.display_name ?? part.name
+    const text = payload.text.trim()
+    const more = text && !sameWords(text, label) ? shownWhole(text) : undefined
+    const plain = typeof payload.value === "string" || typeof payload.value === "number" ? String(payload.value) : undefined
+    const value = payload.value === undefined || (plain !== undefined && (sameWords(plain, label) || sameWords(plain, text))) ? undefined
+      : shownWhole(plain ?? JSON.stringify(payload.value, null, 2))
+    if (more !== undefined || value !== undefined) return { ...(more !== undefined ? { text: more } : {}), ...(value !== undefined ? { value } : {}) }
+  }
+  return null
 }
 
 /** A message as the reader sees it: a reply chip reads as its label, in plain text. The same array when there is none. */

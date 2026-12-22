@@ -3004,13 +3004,14 @@ export interface ThreadsCommitResult {
   deletions: number;
 }
 
-/** `base..head` of the thread's repository (a Kybern UI `Diff` with `base`): 200 files at most, totals over all. */
+/** `base..head` of the thread's repository (a Kybern UI `Diff` with `base`), or one commit's own changes (`head` alone): 200 files at most, totals over all. */
 export interface ThreadsCompareParams {
   thread_id: ThreadId;
-  base: string;
+  /** Omit for what `head` itself changed, against its first parent. */
+  base?: string;
   /** The thread's `HEAD` when omitted. */
   head?: string;
-  /** One path, with its patch (64 KiB at most). */
+  /** One path, with its patch (256 KiB at most). */
   path?: string;
 }
 
@@ -3857,6 +3858,8 @@ export const ACCOUNT_WAIT_CONTINUE_FEATURE = "account_wait.continue.v1";
 export const ACP_AGENTS_FEATURE = "acp.agents.v1";
 /** `files.list` and `files.search` take `thread_id` and work in that thread's workspace (a worktree). Older daemons list the project. */
 export const FILES_THREAD_ROOT_FEATURE = "files.thread_root.v1";
+/** The daemon expands a Kybern UI block's reply chip (`kybern://reply/…`) for the agent; without it a reply goes out as plain text (`replyParts`). */
+export const KYBERN_UI_FEATURE = "kybern.ui.v1";
 
 // ---- ACP agents ----
 
