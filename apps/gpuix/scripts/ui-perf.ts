@@ -9,6 +9,8 @@ import { launchFixture } from '../src/requests/harness.ts'
 
 const args = process.argv.slice(2)
 const option = (name: string) => { const i = args.indexOf(name); return i < 0 ? undefined : args.splice(i, 2)[1] }
+/** The lab's window. */
+const HEIGHT = 1100
 const json = option('--json'), shots = option('--shot'), raw = option('--raw')
 const all: Record<string, unknown>[] = []
 for (const reply of args) {
@@ -36,16 +38,40 @@ for (const reply of args) {
   }
   const seen = async (what: string, ms = 90_000) => { const end = Date.now() + ms; while (!log.slice(mark).includes(what)) { if (Date.now() > end) throw new Error(`no ${what}: ${f.diagnostics()}`); await Bun.sleep(50) } }
   const root = f.app.getByTestId('stream-ready')
-  const key = (k: string) => root.press(k)
+  // The addon answers a call within 2 seconds or not at all, and a draw can take longer than that.
+  const key = async (k: string) => { for (let tries = 0; ; tries++) try { return await root.press(k) } catch (error) { if (tries > 15) throw error; await Bun.sleep(500) } }
   try {
     await root.waitFor({ timeoutMs: 30_000 })
     await Bun.sleep(800)
     await phase('stream', async () => { await key('f15'); await seen('"phase":"settle"') })
     if (shots) { mkdirSync(shots, { recursive: true }); await f.app.screenshot({ path: path.join(shots, `${path.basename(reply, '.md')}.png`) }) }
     const interact = (name: string, move: () => Promise<void>) => phase(name, async () => { await key('f13'); await move(); await Bun.sleep(200); await key('f14'); await seen('"phase":"interact"') })
-    // Everything the pointer can cross in the visible part, at 60 moves a second.
-    await interact('hover', async () => { for (let i = 0; i < 120; i++) { const t0 = performance.now(); await f.app.mouse.move({ x: 250 + (i * 5) % 600, y: 200 + (i * 4) % 480 }); await Bun.sleep(Math.max(0, 16 - (performance.now() - t0))) } })
-    await interact('scroll', async () => { for (let i = 0; i < 90; i++) { const t0 = performance.now(); await f.app.mouse.wheel({ x: 550, y: 400 }, 0, i < 45 ? 40 : -40); await Bun.sleep(Math.max(0, 16 - (performance.now() - t0))) } })
+    type Box = { x: number; y: number; width: number; height: number }
+    type Tree = { testId?: string; children?: Tree[] }
+    const ids = async () => { const out: string[] = []; const walk = (n: Tree) => { if (n.testId) out.push(n.testId); n.children?.forEach(walk) }; walk((await f.app.call('getTree', {})).tree as Tree); return out }
+    // One event every 16 ms, as a hand on a 60 Hz mouse sends them; a slow answer delays the next.
+    const steps = async (n: number, run: (at: number) => Promise<unknown>) => { for (let i = 0; i < n; i++) { const t0 = performance.now(); await run(i / (n - 1)); await Bun.sleep(Math.max(0, 16 - (performance.now() - t0))) } }
+    const show = async (id: string): Promise<Box> => {
+      for (let i = 0; i < 30; i++) {
+        const b = await f.app.getByTestId(id).bounds().catch(() => ({ x: 0, y: 1e4, width: 0, height: 0 }))
+        if (b.y > 80 && b.y + Math.min(b.height, 400) < HEIGHT - 120) return b
+        await f.app.mouse.wheel({ x: 550, y: 20 + HEIGHT / 2 }, 0, b.y <= 80 ? 160 : -160)
+        await Bun.sleep(60)
+      }
+      return f.app.getByTestId(id).bounds()
+    }
+    const found = await ids()
+    const one = async (name: string, test: RegExp, use: (box: Box, id: string) => Promise<void>) => { const id = found.find(x => test.test(x)); if (id) { const box = await show(id); await Bun.sleep(300); await interact(name, () => use(box, id)) } }
+    await one('chart-hover', /^ui-.*-plot$/, b => steps(90, at => f.app.mouse.move({ x: b.x + 4 + (b.width - 8) * at, y: b.y + b.height / 2 })))
+    await one('slider-drag', /^ui-.*-slider$/, async b => {
+      const y = b.y + b.height / 2, x = (at: number) => b.x + 8 + (b.width - 16) * at
+      await f.app.mouse.move({ x: x(0.35), y }); await f.app.mouse.down({ x: x(0.35), y })
+      await steps(90, at => f.app.mouse.move({ x: x(0.35 + 0.5 * at), y }))
+      await f.app.mouse.up({ x: x(0.85), y })
+    })
+    await one('segmented', /^ui-.*-(week|month)$/, async () => { for (const id of ['week', 'month', 'week', 'month']) { await f.app.getByTestId(found.find(x => x.startsWith('ui-') && x.endsWith(`-${id}`))!).click(); await Bun.sleep(300) } })
+    await interact('sweep', () => steps(90, at => f.app.mouse.move({ x: 550 + 300 * Math.sin(at * 9), y: 120 + (HEIGHT - 300) * at })))
+    await interact('scroll', () => steps(90, at => f.app.mouse.wheel({ x: 550, y: HEIGHT / 2 }, 0, at < 0.5 ? 40 : -40)))
   } finally { if (raw) writeFileSync(`${raw}-${path.basename(reply, '.md')}.log`, log); await f.close(); rmSync(scratch, { recursive: true, force: true }) }
 }
 if (json) writeFileSync(json, JSON.stringify(all, null, 1))
