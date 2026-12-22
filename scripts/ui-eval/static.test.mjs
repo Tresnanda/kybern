@@ -41,5 +41,6 @@ test("unknown components, HTML tags and pixel styling are found", () => {
   assert.deepEqual(f.htmlTags, ["div"]);
   assert.deepEqual(f.styling, ["Card.style", "Text.tone=#ff0000", "Text.size=12px"]);
   assert.deepEqual(f.wrongValues, ['Text.tone="#ff0000"', 'Text.size="12px"']);
-  assert.deepEqual(catalogFindings(parseBlock('<Stat value="1" delta="-2:30" better="Down" />'), catalog).wrongValues, ['Stat.delta="-2:30"']);
+  // A change may be written with its unit; a number may not be a word.
+  assert.deepEqual(catalogFindings(parseBlock('<Stat value="1" delta="-2:30" better="Down" /><Grid columns="two" />'), catalog).wrongValues, ['Grid.columns="two"']);
 });

@@ -9,6 +9,7 @@ import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from
 import type { UiBlockSession, UiHost, UiHostAction, UiJson } from '../../../../packages/kybern-client/src/ui/contract.ts'
 import { uiBlockKey, unshownAnswer, type UiBlockReplies } from '../../../../packages/kybern-client/src/ui/replies.ts'
 import type { ReplySource } from '../../../../packages/kybern-client/src/userInput.ts'
+import { uiOpensWithTitle } from '../../../../packages/kybern-client/src/ui/sheet.ts'
 import { useAfter } from '../dock/loading.tsx'
 import { Button } from '../kit/Button.tsx'
 import { useDetails } from '../kit/Problem.tsx'
@@ -24,6 +25,7 @@ import { askToFix, takesMessages, threadHost, type UiAction } from './host.ts'
 import { UiContext, type UiRenderContext } from './render/context.tsx'
 import { Flow } from './render/flow.tsx'
 import './render/index.ts'
+import { Sheet } from './render/surface.tsx'
 import { Available } from './render/width.tsx'
 import { useBlockReplies } from './replies.ts'
 import { acquireUiSession, createUiSession, releaseUiSession } from './session.ts'
@@ -138,7 +140,7 @@ export function UiBlockView({ session, width, source, threadId, interactive = tr
   return <UiContext.Provider value={context}>
     <Available width={width}>
       <div testId="ui-block-body" data-status={state.status} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingTop: 4, paddingBottom: 6 }}>
-        <Flow nodes={state.nodes} arriving={arriving} />
+        {uiOpensWithTitle(state.nodes) ? <Sheet testId="ui-block-sheet"><Flow nodes={state.nodes} arriving={arriving} /></Sheet> : <Flow nodes={state.nodes} arriving={arriving} />}
         {answer && <Answered label={answer.label} />}
       </div>
     </Available>

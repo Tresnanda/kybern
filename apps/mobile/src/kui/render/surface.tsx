@@ -11,7 +11,7 @@ import Animated, { useReducedMotion } from "react-native-reanimated";
 import { CSS_EASE_OUT, DURATION } from "../../components/liquid/motion";
 import { Icon, T } from "../../ui/primitives";
 import { radius, useTheme, type TypeRole } from "../../ui/theme";
-import { Deeper, useDepth, useLines } from "./context";
+import { alpha, Body, Deeper, useDepth, useLines, useWidth, Width } from "./context";
 
 export const ROW_PAD = 16;
 /** The leading glyph or mark's column, and the space after it. */
@@ -38,6 +38,35 @@ export function GroupSurface({ children, style }: PropsWithChildren<{ style?: Vi
       </Deeper>
     </RowPadContext.Provider>
   );
+}
+
+const SheetContext = createContext(false);
+/** On a sheet's open ground: a plain card there is a section of it, and figures split it into columns. */
+export const useSheet = () => useContext(SheetContext) && !useInset();
+
+/** Anywhere on a sheet, also inside its sections. */
+export const useOnSheet = () => useContext(SheetContext);
+
+/** The page a composed answer stands on: an outline and room. One per block; nothing inside it draws another. */
+export const SHEET = { pad: 16, gap: 18 } as const;
+export function Sheet({ pad = SHEET.pad, style, children }: PropsWithChildren<{ pad?: number; style?: ViewStyle }>) {
+  const { colors, dark } = useTheme();
+  const width = useWidth();
+  return (
+    <SheetContext.Provider value>
+      <View style={[{ minWidth: 0, borderRadius: radius.lg, borderCurve: "continuous", borderWidth: 1, borderColor: alpha(colors.ink, dark ? 0.14 : 0.11), backgroundColor: dark ? alpha(colors.ink, 0.03) : undefined, paddingHorizontal: SHEET.pad, paddingVertical: pad }, style]}>
+        <Width value={width - SHEET.pad * 2 - 2}>
+          <Body value="callout">{children}</Body>
+        </Width>
+      </View>
+    </SheetContext.Provider>
+  );
+}
+
+/** Between two columns. */
+export function Upright() {
+  const { hair } = useLines();
+  return <View style={{ width: 1, alignSelf: "stretch", backgroundColor: hair }} />;
 }
 
 /** Between two rows, from `inset` to the end. */

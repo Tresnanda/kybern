@@ -1,5 +1,8 @@
 // Text: Text, Heading, Badge, Icon, Kbd, Code, Callout.
-import { Analytics01Icon, AlertCircleIcon, Calendar03Icon, CloudAngledRainIcon, CloudIcon, FastWindIcon, FavouriteIcon, FlashIcon, GitCommitIcon, Link01Icon, LockIcon, MinusSignIcon, PauseIcon, PlayIcon, SnowIcon, StarIcon } from '@hugeicons/core-free-icons'
+import { Airplane01Icon, Analytics01Icon, AlertCircleIcon, Award01Icon, BedDoubleIcon, BookOpen01Icon, Briefcase01Icon, Bug01Icon, Calendar03Icon, CallIcon, Camera01Icon, Car01Icon, CloudAngledRainIcon, CloudIcon, Coffee01Icon, CpuIcon,
+  DatabaseIcon, Dollar01Icon, Dumbbell01Icon, FastWindIcon, FavouriteIcon, FireIcon, Flag01Icon, FlashIcon, GaugeIcon, GiftIcon, GitCommitIcon, Idea01Icon, Layers01Icon, Leaf01Icon, Link01Icon, Location01Icon, LockIcon, Mail01Icon, MinusSignIcon,
+  Mortarboard01Icon, MusicNote01Icon, PackageIcon, PaintBrush01Icon, PauseIcon, PlayIcon, Restaurant01Icon, Rocket01Icon, ServerStack01Icon, Shield01Icon, ShoppingCart01Icon, SnowIcon, SourceCodeIcon, StarIcon, Tag01Icon, Target01Icon, TestTube01Icon,
+  Train01Icon, UserMultipleIcon, Wallet01Icon, Wrench01Icon } from '@hugeicons/core-free-icons'
 import { useMemo } from 'react'
 import type { UiElement } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import { UI_DRAW } from '../../../../../packages/kybern-client/src/ui/draw.ts'
@@ -17,7 +20,7 @@ import { Label, useTheme } from '../../ui.tsx'
 import { HEADING, HERO, TEXT_SIZE, UI_FONT } from './context.tsx'
 import { Figures } from './figures.tsx'
 import { Flow } from './flow.tsx'
-import { InlineRun } from './inline.tsx'
+import { INLINE, InlineRun } from './inline.tsx'
 import { LeftOut } from './leftOut.tsx'
 import { bool, num, oneOf, onlyText, str, textOf } from './props.ts'
 import { Surface, SURFACE, surfaceFill, tintFill, useInset, WELL_RADIUS } from './surface.tsx'
@@ -55,7 +58,7 @@ export function Badge({ node }: { node: UiElement }) {
   const tone = oneOf<UiTone>(node.props, 'tone', TONES, 'neutral')
   const t = useTheme()
   const icon = iconSource(str(node.props, 'icon'))
-  return <div style={{ display: 'flex', flexDirection: 'row' }}><KitBadge testId={`ui-${node.id}`} variant={BADGE[tone]} color={tone === 'info' || tone === 'accent' ? inkColor(t, tone) : textColor(t, tone)} {...(icon ? { icon } : {})} style={{ height: 20, paddingLeft: icon ? 5 : 7, paddingRight: 7 }}>{textOf(node.children).trim() || str(node.props, 'label', '')}</KitBadge></div>
+  return <div style={{ display: 'flex', flexDirection: 'row' }}><KitBadge testId={`ui-${node.id}`} variant={BADGE[tone]} color={tone === 'info' || tone === 'accent' ? inkColor(t, tone) : textColor(t, tone)} {...(icon ? { icon } : {})} style={{ height: 22, paddingLeft: icon ? 7 : 9, paddingRight: 9, borderRadius: 11 }}>{textOf(node.children).trim() || str(node.props, 'label', '')}</KitBadge></div>
 }
 
 /** The names an agent may use for `Icon`; anything else draws nothing. */
@@ -64,7 +67,7 @@ const ICON_NAMES: Record<string, string> = {
   file: N.file, folder: N.folder, branch: N.branch, repo: N.repo, 'pull-request': N.pullRequest, pr: N.pullRequest,
   terminal: T.terminal, search: N.search, sun: N.sun, moon: N.moon, globe: N.globe, eye: N.eye, key: T.key, plus: N.plus,
   'arrow-right': N.arrowRight, 'arrow-left': N.arrowLeft, 'arrow-up': N.arrowUp, 'arrow-down': N.arrowDown,
-  'chevron-right': N.chevronRight, 'chevron-down': N.chevronDown, refresh: N.refresh, user: N.users, users: N.users,
+  'chevron-right': N.chevronRight, 'chevron-down': N.chevronDown, refresh: N.refresh, user: N.users, users: glyph(UserMultipleIcon),
   pencil: N.pencil, edit: N.pencil, trash: N.trash, pin: N.pin, note: N.note, task: N.tasks, tasks: N.tasks,
   github: T.github, question: T.question, brain: T.brain, robot: T.robot, bot: T.robot, copy: T.copy, laptop: N.laptop,
   stop: N.stop, external: N.external, filter: N.filter, settings: N.settings, bell: N.bell, home: N.home,
@@ -72,6 +75,12 @@ const ICON_NAMES: Record<string, string> = {
   star: glyph(StarIcon), heart: glyph(FavouriteIcon), cloud: glyph(CloudIcon), rain: glyph(CloudAngledRainIcon), snow: glyph(SnowIcon),
   wind: glyph(FastWindIcon), link: glyph(Link01Icon), lock: glyph(LockIcon), bolt: glyph(FlashIcon), chart: glyph(Analytics01Icon),
   play: glyph(PlayIcon), pause: glyph(PauseIcon),
+  'map-pin': glyph(Location01Icon), location: glyph(Location01Icon), car: glyph(Car01Icon), plane: glyph(Airplane01Icon), train: glyph(Train01Icon), bed: glyph(BedDoubleIcon),
+  food: glyph(Restaurant01Icon), coffee: glyph(Coffee01Icon), book: glyph(BookOpen01Icon), music: glyph(MusicNote01Icon), camera: glyph(Camera01Icon), mail: glyph(Mail01Icon), phone: glyph(CallIcon),
+  shield: glyph(Shield01Icon), database: glyph(DatabaseIcon), server: glyph(ServerStack01Icon), cpu: glyph(CpuIcon), bug: glyph(Bug01Icon), rocket: glyph(Rocket01Icon), package: glyph(PackageIcon), gift: glyph(GiftIcon),
+  trophy: glyph(Award01Icon), flag: glyph(Flag01Icon), tag: glyph(Tag01Icon), money: glyph(Dollar01Icon), cart: glyph(ShoppingCart01Icon), code: glyph(SourceCodeIcon), idea: glyph(Idea01Icon), target: glyph(Target01Icon),
+  leaf: glyph(Leaf01Icon), fire: glyph(FireIcon), flask: glyph(TestTube01Icon), school: glyph(Mortarboard01Icon), work: glyph(Briefcase01Icon), tool: glyph(Wrench01Icon), wallet: glyph(Wallet01Icon), fitness: glyph(Dumbbell01Icon),
+  layers: glyph(Layers01Icon), gauge: glyph(GaugeIcon), paint: glyph(PaintBrush01Icon),
 }
 export const ICON_LIST = Object.keys(ICON_NAMES)
 export const iconSource = (name: string | undefined) => (name ? ICON_NAMES[name.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase()] : undefined)
@@ -118,6 +127,7 @@ export function CodeText({ text, language, style, wrap = true }: { text: string;
   return <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, ...style }}><code softWrap={wrap} code={text} {...(language ? { language } : {})} theme={cachedCodeTheme(t, language)} style={{ minWidth: 0, userSelect: 'text' }} /></div>
 }
 
+const isInline = (node: { type: string }) => INLINE.has(node.type)
 const CALLOUT_ICON: Record<string, string> = { info: N.info, success: N.circleCheck, warning: N.alert, danger: N.alert }
 /** A remark set apart: a wash and one glyph in its tone. `info` is the everyday one, so it stays neutral and the colours keep
  *  their meaning. Inside a card or a disclosure it drops the wash: the glyph is enough. */
@@ -131,10 +141,10 @@ export function Callout({ node }: { node: UiElement }) {
   const row = <div testId={inset ? `ui-${node.id}` : undefined} style={{ display: 'flex', flexDirection: 'row', alignItems: 'flex-start', gap: 10, minWidth: 0 }}>
     <svg source={CALLOUT_ICON[tone]!} style={{ width: 16, height: 16, marginTop: 3, flexShrink: 0, color }} />
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
-      {title && <text style={{ color: t.text, fontSize: TEXT_SIZE.md.size, lineHeight: TEXT_SIZE.md.lineHeight, fontWeight: 600, fontFamily: UI_FONT, userSelect: 'text' }}>{title}</text>}
+      {title && <text style={{ color: t.text, fontSize: TEXT_SIZE.md.size, lineHeight: TEXT_SIZE.md.lineHeight, fontWeight: 600, fontFamily: UI_FONT, userSelect: 'text', ...(node.children.some(c => c.kind === 'element' && c.type !== 'Text' && !isInline(c)) ? { marginBottom: 6 } : {}) }}>{title}</text>}
       <Available width={width - 26 - (inset ? 0 : SURFACE.padX * 2)}><Flow nodes={node.children} /></Available>
     </div>
   </div>
   if (inset) return row
-  return <Surface testId={`ui-${node.id}`} fill={tone === 'info' ? surfaceFill(t) : tintFill(t, color)} edge={color} padded style={{ paddingTop: 10, paddingBottom: 10 }}>{row}</Surface>
+  return <Surface testId={`ui-${node.id}`} fill={tone === 'info' ? surfaceFill(t) : tintFill(t, color)} edge={color} padded style={{ paddingTop: 12, paddingBottom: 12 }}>{row}</Surface>
 }

@@ -1,18 +1,23 @@
 // Layout: Stack, Grid, Card, Divider, Spacer, Tabs/Tab, Details. Spacing is the September scale's words (`GAP`).
-import { memo, useContext, useMemo } from "react";
+import { Fragment, memo, useContext, useMemo } from "react";
 import { View, type FlexAlignType, type ViewStyle } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 import type { UiElement, UiNode } from "../../../../../packages/kybern-client/src/ui/contract.ts";
+import { uiIconHue } from "../../../../../packages/kybern-client/src/ui/hues.ts";
+import { uiIsPlainCard } from "../../../../../packages/kybern-client/src/ui/sheet.ts";
 import { DURATION } from "../../components/liquid/motion";
 import { T } from "../../ui/primitives";
 import { radius, useTheme } from "../../ui/theme";
-import { Body, CardListContext, Deeper, GAP, GAP_WORDS, softColor, StatContext, TONES, useKept, useLines, useTextFactor, useWidth, Width, type GapWord, type UiTone } from "./context";
-import { fitColumns, isProject, textWidth } from "./metrics";
+import { alpha, Body, CardListContext, Deeper, GAP, GAP_WORDS, softColor, StatContext, TONES, useKept, useLines, useTextFactor, useWidth, Width, type GapWord, type UiTone } from "./context";
+import { fitColumns, isFactsNode, isProject, textWidth } from "./metrics";
 import { Arrive, Column, UiChildren, UiNodeView } from "./Node";
-import { bool, num, oneOf, str } from "./props";
+import { useSend } from "./optimistic";
+import { bool, handler, num, oneOf, str } from "./props";
 import { ProjectList } from "./project";
 import { Segments } from "./segments";
-import { GroupLine, GroupSurface, LEAD, LEAD_GAP, PressRow, RowLine, TARGET, Turn, useInset, useRowPad } from "./surface";
+import { tick } from "./slider";
+import { GroupLine, GroupSurface, Hairline, LEAD, LEAD_GAP, Mark, PressRow, RowLine, Sheet, SHEET, TARGET, Turn, Upright, useInset, useRowPad, useSheet } from "./surface";
+import { iconName, IconTile } from "./text";
 
 const ALIGN = { start: "flex-start", center: "center", end: "flex-end", stretch: "stretch", baseline: "baseline" } as const;
 const JUSTIFY = { start: "flex-start", center: "center", end: "flex-end", between: "space-between", around: "space-around" } as const;
@@ -26,7 +31,7 @@ const grows = (node: UiNode) => node.kind === "element" && !FIXED.has(node.type)
 const pushes = (node: UiNode) => node.kind === "element" && node.type === "Spacer" && !str(node.props, "size");
 
 export const Stack = memo(function Stack({ node }: { node: UiElement }) {
-  const gap = gapOf(node, "md");
+  const gap = isFactsNode(node) && gapOf(node, "md") === GAP.md ? 6 : gapOf(node, "md");
   if (oneOf(node.props, "direction", ["column", "row"], "column") === "row") return <RowStack node={node} gap={gap} />;
   const align = oneOf(node.props, "align", Object.keys(ALIGN) as (keyof typeof ALIGN)[], "stretch");
   // `md` is what a stack has when nobody asked: headings and captions still sit closer to what they belong to.
@@ -93,11 +98,24 @@ export const Grid = memo(function Grid({ node }: { node: UiElement }) {
   return <Cells cells={cells} gap={gap} asked={asked ? Math.round(asked) : Math.max(1, Math.floor((width + gap) / (least + gap)))} />;
 });
 
+/** The room between two columns that a hairline parts, and the least of it. */
+const SPLIT = 25;
+const SPLIT_LEAST = 17;
+
 /** Equal columns, rows of one height. A column goes before any cell's content breaks badly (`fitColumns`). */
 function Cells({ cells, gap, asked }: { cells: readonly UiNode[]; gap: number; asked: number }) {
   const width = useWidth();
   const factor = useTextFactor();
-  const layout = useMemo(() => fitColumns(cells, width, gap, asked, factor), [cells, width, gap, asked, factor]);
+  const inset = useInset();
+  const sheet = useSheet();
+  // Figures side by side are one strip, and plain cards on a sheet are its sections: hairlines between them, no boxes.
+  const figures = cells.length > 1 && cells.every((c) => c.kind === "element" && c.type === "Stat");
+  const split = figures || (sheet && cells.length > 1 && cells.every(uiIsPlainCard));
+  // A strip that is on nothing yet brings its own sheet, whose edge the figures must fit inside.
+  const bare = figures && !sheet && !inset;
+  const between = split ? SPLIT : gap;
+  const room = bare ? width - SHEET.pad * 2 - 2 : width;
+  const layout = useMemo(() => fitColumns(cells, room, between, asked, factor, 0, split ? SPLIT_LEAST : undefined), [cells, room, between, asked, factor, split]);
   const stat = useMemo(() => {
     const labels = cells.flatMap((c) => (c.kind === "element" && c.type === "Stat" ? [String(c.props.label ?? "")] : []));
     return { size: layout.statSize, labelLines: labels.some((l) => textWidth(l, 13) * factor > layout.width) ? 2 : 1 };
@@ -105,36 +123,43 @@ function Cells({ cells, gap, asked }: { cells: readonly UiNode[]; gap: number; a
   const fills = cells.every((c) => c.kind === "element" && c.type === "Card");
   const rows: UiNode[][] = [];
   for (let i = 0; i < cells.length; i += layout.columns) rows.push(cells.slice(i, i + layout.columns));
-  return (
+  const grid = (
     <StatContext.Provider value={stat}>
       <CardListContext.Provider value={fills && layout.columns === 1 && cells.length > 1}>
         <Width value={layout.width}>
-          <View style={{ gap: layout.columns > 1 && rows.length > 1 ? Math.max(gap, GAP.md) : gap, minWidth: 0 }}>
+          <View style={{ gap: split ? (figures ? 14 : SHEET.gap) : layout.columns > 1 && rows.length > 1 ? Math.max(gap, GAP.md) : gap, minWidth: 0 }}>
             {rows.map((row, r) => (
-              <View key={r} style={{ flexDirection: "row", gap: layout.gap, alignItems: "stretch" }}>
-                {Array.from({ length: layout.columns }, (_, c) => (
-                  <View key={row[c]?.id ?? `empty-${c}`} style={{ flex: 1, minWidth: 0 }}>
-                    {row[c] ? <UiNodeView node={row[c]!} /> : null}
-                  </View>
-                ))}
-              </View>
+              <Fragment key={r}>
+                {split && r > 0 ? <Hairline inset={0} /> : null}
+                <View style={{ flexDirection: "row", gap: split ? (layout.gap - 1) / 2 : layout.gap, alignItems: "stretch" }}>
+                  {Array.from({ length: layout.columns }, (_, c) => (
+                    <Fragment key={row[c]?.id ?? `empty-${c}`}>
+                      {split && c > 0 ? row[c] ? <Upright /> : <View style={{ width: 1 }} /> : null}
+                      <View style={{ flex: 1, minWidth: 0 }}>{row[c] ? <UiNodeView node={row[c]!} /> : null}</View>
+                    </Fragment>
+                  ))}
+                </View>
+              </Fragment>
             ))}
           </View>
         </Width>
       </CardListContext.Provider>
     </StatContext.Provider>
   );
+  return bare ? <Sheet pad={14}>{grid}</Sheet> : grid;
 }
 
-/** A quiet surface: `raised` fill (or the tone's soft fill), 16 pt corners, no shadow, as the September cards. It fills
- *  its cell, so cards side by side share a height. */
-export function Surface({ tone = "neutral", pad = 16, style, children }: { tone?: UiTone; pad?: number; style?: ViewStyle; children: React.ReactNode }) {
-  const { colors } = useTheme();
+/** What a card stands on. Plain: a section of the sheet it is on, or a sheet of its own. In a tone: that tone's soft fill.
+ *  `edge`: a box on the page to press, outlined. It fills its cell, so cards side by side share a height. */
+export function Surface({ tone = "neutral", pad = 16, edge = false, style, children }: { tone?: UiTone; pad?: number; edge?: boolean; style?: ViewStyle; children: React.ReactNode }) {
+  const { colors, dark } = useTheme();
   const width = useWidth();
+  const sheet = useSheet();
   // A card in a card is one group: its title and its content, on the outer card's own edge.
   if (useInset()) return <View style={{ minWidth: 0 }}>{children}</View>;
+  if (tone === "neutral" && !edge) return sheet ? <View style={[{ minWidth: 0 }, style]}><Deeper>{children}</Deeper></View> : <Sheet style={style}><Deeper>{children}</Deeper></Sheet>;
   return (
-    <View style={[{ backgroundColor: softColor(colors, tone), borderRadius: radius.md, borderCurve: "continuous", padding: pad, minWidth: 0 }, style]}>
+    <View style={[edge ? { borderWidth: 1, borderColor: alpha(colors.ink, dark ? 0.18 : 0.14) } : { backgroundColor: softColor(colors, tone) }, { borderRadius: radius.md, borderCurve: "continuous", padding: pad, minWidth: 0 }, style]}>
       <Width value={width - pad * 2}>
         <Body value="callout">
           <Deeper>{children}</Deeper>
@@ -157,15 +182,32 @@ function besideFigure(node: UiElement): { figure: UiElement; words: UiNode[] } |
 }
 
 export const Card = memo(function Card({ node }: { node: UiElement }) {
+  const { colors, dark } = useTheme();
   const title = str(node.props, "title");
   const gap = gapOf(node, "md");
   const tone = oneOf<UiTone>(node.props, "tone", TONES, "neutral");
   const figure = useContext(CardListContext) && title ? besideFigure(node) : null;
-  const heading = title ? (
-    <T variant="label" style={{ fontWeight: "600", marginBottom: figure ? GAP.xs : drawn(node.children).length ? GAP.sm : 0 }} accessibilityRole="header">
+  const subtitle = str(node.props, "subtitle");
+  const icon = iconName(str(node.props, "icon"));
+  const send = useSend(node, "onClick");
+  const press = handler(node.props, "onClick") !== undefined;
+  const selected = press && bool(node.props, "selected");
+  const more = drawn(node.children).length > 0;
+  const name = title ? (
+    <T variant="label" style={{ fontWeight: "600", ...(icon || subtitle ? {} : { marginBottom: figure ? GAP.xs : more ? GAP.sm : 0 }) }} accessibilityRole={press ? undefined : "header"}>
       {title}
     </T>
   ) : null;
+  const heading = icon || subtitle || selected ? (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.md, marginBottom: more && !figure ? 14 : 0 }}>
+      {icon ? <IconTile name={icon} hue={uiIconHue(str(node.props, "icon"))} tone={tone} /> : null}
+      <View style={{ flex: 1, minWidth: 0 }}>
+        {name}
+        {subtitle ? <T variant="footnote" tone="secondary">{subtitle}</T> : null}
+      </View>
+      {selected ? <Mark on size={20} /> : null}
+    </View>
+  ) : name;
   // One card under another reads down its trailing edge: the figures stand in one line there.
   if (figure)
     return (
@@ -187,11 +229,20 @@ export const Card = memo(function Card({ node }: { node: UiElement }) {
         </View>
       </Surface>
     );
-  return (
-    <Surface tone={tone} style={{ flexGrow: 1 }}>
+  const card = (
+    <Surface tone={icon ? "neutral" : tone} edge={press && (tone === "neutral" || !!icon)} pad={press ? 14 : 16} style={{ flexGrow: 1 }}>
       {heading}
       <Column nodes={node.children} gap={gap} even={gap !== GAP.md} />
     </Surface>
+  );
+  if (!press) return card;
+  return (
+    <View style={{ flexGrow: 1, borderRadius: radius.md, borderCurve: "continuous", overflow: "hidden" }}>
+      <PressRow accessibilityRole="button" accessibilityLabel={[title, subtitle].filter(Boolean).join(", ") || undefined} accessibilityState={{ selected }} onPress={() => { if (!selected) tick(); void send(); }} bleed={0} style={{ flexGrow: 1 }}>
+        {card}
+      </PressRow>
+      {selected ? <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, borderRadius: radius.md, borderCurve: "continuous", borderWidth: 1.5, borderColor: colors.accent, backgroundColor: alpha(colors.accent, dark ? 0.1 : 0.04) }} /> : null}
+    </View>
   );
 });
 

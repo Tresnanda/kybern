@@ -15,7 +15,9 @@ import { Details } from "../../ui/Problem";
 import { Icon, T } from "../../ui/primitives";
 import { radius, useTheme } from "../../ui/theme";
 import { BLOCK_GAP, CountedContext, useBody, useDepth } from "./context";
+import { uiSheetLines } from "../../../../../packages/kybern-client/src/ui/sheet.ts";
 import { arrange, spaceAbove, type Arranged } from "./metrics";
+import { Hairline, SHEET, useSheet } from "./surface";
 
 export type UiComponent = ComponentType<{ node: UiElement }>;
 export type UiListComponent = ComponentType<{ nodes: UiElement[] }>;
@@ -58,10 +60,13 @@ function ArrangedView({ item }: { item: Arranged }) {
 /** Children down the page. `even`: an author who asked for a gap gets exactly that gap. */
 export function Column({ nodes, gap = BLOCK_GAP, even = false }: { nodes: readonly UiNode[]; gap?: number; even?: boolean }) {
   const items = useMemo(() => arrange(nodes), [nodes]);
+  const sheet = useSheet();
+  const lines = useMemo(() => (sheet ? uiSheetLines(items.map((item) => (item.kind === "node" ? { first: item.node, last: item.node } : { first: item.nodes[0]!, last: item.nodes[item.nodes.length - 1]! }))) : []), [sheet, items]);
   return (
     <View style={{ minWidth: 0 }}>
       {items.map((item, i) => (
-        <Arrive key={item.id} id={item.id} through={item.kind !== "node"} style={{ marginTop: i === 0 ? 0 : even ? gap : spaceAbove(items[i - 1], item, gap) }}>
+        <Arrive key={item.id} id={item.id} through={item.kind !== "node"} style={{ marginTop: i === 0 ? 0 : lines[i] ? SHEET.gap : even ? gap : spaceAbove(items[i - 1], item, gap) }}>
+          {lines[i] ? <View style={{ paddingBottom: SHEET.gap }}><Hairline inset={0} /></View> : null}
           {isType(item, "Steps") && (isType(items[i - 1], "Progress") || isType(items[i + 1], "Progress")) ? (
             <CountedContext.Provider value>
               <ArrangedView item={item} />

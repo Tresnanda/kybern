@@ -1,4 +1,27 @@
 import type { IconSvgElement } from "@hugeicons/react-native";
+import Airplane01Icon from "@hugeicons/core-free-icons/Airplane01Icon";
+import Award01Icon from "@hugeicons/core-free-icons/Award01Icon";
+import BedDoubleIcon from "@hugeicons/core-free-icons/BedDoubleIcon";
+import Bug01Icon from "@hugeicons/core-free-icons/Bug01Icon";
+import CallIcon from "@hugeicons/core-free-icons/CallIcon";
+import Car01Icon from "@hugeicons/core-free-icons/Car01Icon";
+import Dollar01Icon from "@hugeicons/core-free-icons/Dollar01Icon";
+import Dumbbell01Icon from "@hugeicons/core-free-icons/Dumbbell01Icon";
+import FireIcon from "@hugeicons/core-free-icons/FireIcon";
+import Flag01Icon from "@hugeicons/core-free-icons/Flag01Icon";
+import GaugeIcon from "@hugeicons/core-free-icons/GaugeIcon";
+import GiftIcon from "@hugeicons/core-free-icons/GiftIcon";
+import Home01Icon from "@hugeicons/core-free-icons/Home01Icon";
+import Location01Icon from "@hugeicons/core-free-icons/Location01Icon";
+import Mail01Icon from "@hugeicons/core-free-icons/Mail01Icon";
+import Mortarboard01Icon from "@hugeicons/core-free-icons/Mortarboard01Icon";
+import Restaurant01Icon from "@hugeicons/core-free-icons/Restaurant01Icon";
+import Rocket01Icon from "@hugeicons/core-free-icons/Rocket01Icon";
+import ShoppingCart01Icon from "@hugeicons/core-free-icons/ShoppingCart01Icon";
+import Tag01Icon from "@hugeicons/core-free-icons/Tag01Icon";
+import Train01Icon from "@hugeicons/core-free-icons/Train01Icon";
+import Wallet01Icon from "@hugeicons/core-free-icons/Wallet01Icon";
+import Wrench01Icon from "@hugeicons/core-free-icons/Wrench01Icon";
 import CloudAngledRainIcon from "@hugeicons/core-free-icons/CloudAngledRainIcon";
 import CloudIcon from "@hugeicons/core-free-icons/CloudIcon";
 import FastWindIcon from "@hugeicons/core-free-icons/FastWindIcon";
@@ -294,6 +317,30 @@ export const androidIcons = {
   snowflake: SnowIcon,
   wind: FastWindIcon,
   "smallcircle.filled.circle": GitCommitIcon,
+  mappin: Location01Icon,
+  house: Home01Icon,
+  car: Car01Icon,
+  airplane: Airplane01Icon,
+  "tram.fill": Train01Icon,
+  "bed.double": BedDoubleIcon,
+  "fork.knife": Restaurant01Icon,
+  envelope: Mail01Icon,
+  phone: CallIcon,
+  ladybug: Bug01Icon,
+  // SF Symbols has no rocket; its chequered flag is the start of something too.
+  "flag.checkered": Rocket01Icon,
+  gift: GiftIcon,
+  trophy: Award01Icon,
+  flag: Flag01Icon,
+  tag: Tag01Icon,
+  "dollarsign.circle": Dollar01Icon,
+  cart: ShoppingCart01Icon,
+  flame: FireIcon,
+  graduationcap: Mortarboard01Icon,
+  "wrench.adjustable": Wrench01Icon,
+  "wallet.pass": Wallet01Icon,
+  dumbbell: Dumbbell01Icon,
+  "gauge.medium": GaugeIcon,
   // An agent, where no harness logo applies (SF Symbols has no robot; both draw a head with a mind).
   "brain.head.profile": AiBrain01Icon,
 } as const satisfies Record<string, IconSvgElement>;

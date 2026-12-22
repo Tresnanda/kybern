@@ -11,6 +11,7 @@ import { answeredOption } from '../../../../../packages/kybern-client/src/ui/rep
 import { Button as KitButton, type ButtonVariant } from '../../kit/Button.tsx'
 import { Checkbox as KitCheckbox } from '../../kit/Checkbox.tsx'
 import { useControls } from '../../kit/controls.ts'
+import { IconButton } from '../../kit/IconButton.tsx'
 import { Segmented as KitSegmented } from '../../kit/Segmented.tsx'
 import { Select as KitSelect } from '../../kit/Select.tsx'
 import { Slider as KitSlider } from '../../kit/Slider.tsx'
@@ -23,7 +24,7 @@ import { PATCHED_NATIVE } from '../../native/local-build.ts'
 import { N } from '../../nav/glyphs.ts'
 import { T } from '../../transcript/glyphs.ts'
 import { Label, REDUCED_MOTION, useTheme } from '../../ui.tsx'
-import { CAPTION, UI_FONT, useActed, useKept, useUi } from './context.tsx'
+import { UI_FONT, useActed, useKept, useUi } from './context.tsx'
 import { useEcho } from './echo.ts'
 import { Figures } from './figures.tsx'
 import { Flow } from './flow.tsx'
@@ -102,7 +103,7 @@ export function Slider({ node }: { node: UiElement }) {
   // The value reads beside its label, on the line above; the track under them has the full width to be precise in.
   const track = <KitSlider testId={`ui-${node.id}-slider`} fill bare width={label ? available : Math.max(96, available - textWidth(shown, 13, 500) - 24)} min={0} max={stops} value={index} valueLabel="" aria-label={label ?? 'Value'} ariaValueText={shown}
     onChange={i => change(i, false)} onCommit={i => change(i, true)} />
-  const figure = <Figures text={shown} color={label ? t.textSecondary : t.text} size={13} lineHeight={18} weight={500} />
+  const figure = <Figures text={shown} color={t.text} size={13} lineHeight={18} weight={600} />
   if (!label) return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 12, minWidth: 0 }}>{track}{figure}</div>
   return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
     <div style={{ display: 'flex', flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
@@ -157,12 +158,12 @@ export function Segmented({ node }: { node: UiElement }) {
   const need = segmentsWidth(list.map(o => o.label))
   // Labels that would be cut to a syllable are better read whole in a menu.
   if (list.length > UI_DRAW.segments || need > width * 1.25) return <div style={{ display: 'flex', flexDirection: 'row' }}><KitSelect testId={`ui-${node.id}`} label={str(node.props, 'label', 'Options')} value={key} width={Math.min(FIELD_WIDTH, width || FIELD_WIDTH)} options={list.map(o => ({ value: o.key, label: o.label }))} onValueChange={change} /></div>
-  return <KitSegmented testId={`ui-${node.id}`} size="md" fill={need > width} aria-label={str(node.props, 'label', 'Options')} value={key}
+  return <KitSegmented testId={`ui-${node.id}`} size="md" tone="neutral" fill={need > width} aria-label={str(node.props, 'label', 'Options')} value={key}
     options={list.map(o => ({ value: o.key, label: o.label }))} onChange={change} />
 }
 
-/** A field and what it is called, above it. Fields keep a readable width in a wide reply. */
-const FIELD_WIDTH = 320
+/** A field and what it is called, above it. Fields keep a readable width in a wide reply, and fill a column. */
+const FIELD_WIDTH = 360
 export function Select({ node }: { node: UiElement }) {
   const send = useSend(node, 'onChange')
   const width = useAvailable()
@@ -190,16 +191,26 @@ export function TextField({ node }: { node: UiElement }) {
       ? <KitTextArea testId={`ui-${node.id}-field`} label={label} placeholder={str(node.props, 'placeholder')} value={text} onChange={change} onBlur={() => submit(text)}
         minRows={3} maxRows={12} width="100%" />
       : <KitTextField testId={`ui-${node.id}-field`} label={label} placeholder={str(node.props, 'placeholder')} value={text} mono={bool(node.props, 'mono')}
-        onChange={change} onSubmit={() => submit(text)} width={Math.min(FIELD_WIDTH * 1.25, width || FIELD_WIDTH)} />}
+        onChange={change} onSubmit={() => submit(text)} size="lg" width={Math.min(FIELD_WIDTH, width || FIELD_WIDTH)} />}
   </Field>
 }
 
+const LESS = iconSource('minus')!
+const NUMBER_WIDTH = 180
+/** A number with its steps at the field's end: one press for the next one, or type it. */
 export function NumberField({ node }: { node: UiElement }) {
   const send = useSend(node, 'onChange')
+  const available = useAvailable()
   const min = num(node.props, 'min', -Infinity), max = num(node.props, 'max', Infinity)
   const value = num(node.props, 'value', 0)
   const [draft, setDraft] = useEcho(String(value), false)
   const unit = str(node.props, 'unit')
+  const step = num(node.props, 'step', 1) || 1
+  const move = (by: number) => {
+    const next = Math.min(max, Math.max(min, Number(((Number(draft) || 0) + by * step).toFixed(6))))
+    setDraft(String(next))
+    if (next !== value) send(next)
+  }
   const commit = () => {
     const next = Number(draft)
     if (draft.trim() === '' || !Number.isFinite(next)) { setDraft(String(value)); return }
@@ -208,9 +219,13 @@ export function NumberField({ node }: { node: UiElement }) {
     if (bounded !== value) send(bounded)
   }
   return <Field node={node} label={str(node.props, 'label')}>
-    <KitTextField testId={`ui-${node.id}-field`} label={str(node.props, 'label', 'Number')} value={draft} width={112} style={{ fontVariantNumeric: 'tabular-nums' } as never}
-      onChange={setDraft} onBlur={commit} onSubmit={commit}
-      {...(unit ? { trailing: <UnitLabel unit={unit} /> } : {})} />
+    <KitTextField testId={`ui-${node.id}-field`} label={str(node.props, 'label', 'Number')} value={draft} size="lg" width={available && available <= FIELD_WIDTH ? available : NUMBER_WIDTH}
+      onChange={setDraft} onBlur={commit} onSubmit={commit} shell={{ paddingRight: 4 }}
+      trailing={<div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+        {unit && <UnitLabel unit={unit} />}
+        <IconButton testId={`ui-${node.id}-less`} icon={LESS} label="Less" size="sm" glyph={14} disabled={Number(draft) <= min} onClick={() => move(-1)} />
+        <IconButton testId={`ui-${node.id}-more`} icon={N.plus} label="More" size="sm" glyph={14} disabled={Number(draft) >= max} onClick={() => move(1)} />
+      </div>} />
   </Field>
 }
 
@@ -222,7 +237,7 @@ function UnitLabel({ unit }: { unit: string }) {
 function Field({ node, label, children }: { node: UiElement; label?: string; children: React.ReactNode }) {
   const t = useTheme()
   return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
-    {label && <Label color={t.textSecondary} size={CAPTION.size} lineHeight={CAPTION.lineHeight} weight={500}>{label}</Label>}
+    {label && <Label color={t.text} size={13} lineHeight={18} weight={500}>{label}</Label>}
     {children}
   </div>
 }
