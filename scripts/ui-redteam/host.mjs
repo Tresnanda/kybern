@@ -23,7 +23,7 @@ export function buildHost() {
   const out = path.join(dir, `redteam-${hash.digest("hex").slice(0, 12)}`);
   if (existsSync(out)) return out;
   mkdirSync(dir, { recursive: true });
-  execFileSync("cc", ["-O2", "-std=gnu11", "-funsigned-char", "-DNDEBUG", "-D_GNU_SOURCE", "-DQUICKJS_NG_BUILD", "-w", `-I${ENGINE}`, "-o", out, ...sources, "-lm"], { stdio: "inherit" });
+  execFileSync("cc", ["-O2", "-std=gnu11", "-funsigned-char", "-DNDEBUG", "-D_GNU_SOURCE", "-DQUICKJS_NG_BUILD", "-w", "-include", path.join(core, "cpp/kui_meter.h"), `-I${ENGINE}`, "-o", out, ...sources, "-lm"], { stdio: "inherit" });
   return out;
 }
 

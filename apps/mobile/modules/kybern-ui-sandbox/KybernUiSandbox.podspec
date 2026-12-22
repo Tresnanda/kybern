@@ -14,7 +14,12 @@ Pod::Spec.new do |s|
 
   s.dependency 'ExpoModulesCore'
 
-  s.source_files = 'ios/**/*.swift', 'cpp/*.{h,c}', 'vendor/quickjs-ng/*.{h,c}'
+  s.source_files = 'ios/**/*.swift', 'cpp/*.{h,c}', 'vendor/quickjs-ng/*.h'
+  # Every loop of the engine meets the deadline (cpp/kui_meter.h).
+  s.subspec 'Engine' do |engine|
+    engine.source_files = 'vendor/quickjs-ng/*.c'
+    engine.compiler_flags = '-include "${PODS_TARGET_SRCROOT}/cpp/kui_meter.h"'
+  end
   # Swift sees only the realm core's C API; QuickJS's headers stay private to the pod.
   s.public_header_files = 'cpp/kui_sandbox.h'
   s.pod_target_xcconfig = {

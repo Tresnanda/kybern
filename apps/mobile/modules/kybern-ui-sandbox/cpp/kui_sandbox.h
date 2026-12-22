@@ -5,7 +5,8 @@
 // string the evaluation returns. Limits are enforced here, not by QuickJS's own accounting:
 // - memory: every byte the runtime takes comes from this file's allocator, which refuses any request past the cap;
 // - CPU: an interrupt handler stops the run at its deadline (QuickJS polls it in its bytecode loop and in regular
-//   expression backtracking), or when another thread cancels the realm.
+//   expression backtracking), or when another thread cancels the realm. A run inside native code that never polls is
+//   left half way soon after (`kui_meter.h`); that realm then only reports `KUI_CRASHED` and is freed as usual.
 // A realm is not thread-safe: the platform calls everything but `kui_realm_cancel` from one thread.
 
 #ifndef KUI_SANDBOX_H

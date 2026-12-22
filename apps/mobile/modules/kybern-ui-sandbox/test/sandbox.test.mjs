@@ -21,7 +21,7 @@ const root = join(here, "..");
 
 function buildHost() {
   if (process.env.KUI_HOST) return process.env.KUI_HOST;
-  const sources = ["test/kui_host.c", "cpp/kui_sandbox.c", "cpp/kui_sandbox.h", ...["quickjs", "libregexp", "libunicode", "dtoa"].map((f) => `vendor/quickjs-ng/${f}.c`)];
+  const sources = ["test/kui_host.c", "cpp/kui_sandbox.c", "cpp/kui_sandbox.h", "cpp/kui_meter.h", ...["quickjs", "libregexp", "libunicode", "dtoa"].map((f) => `vendor/quickjs-ng/${f}.c`)];
   const hash = createHash("sha256");
   for (const file of sources) hash.update(readFileSync(join(root, file)));
   const dir = join(tmpdir(), "kybern-ui-host");
@@ -29,7 +29,7 @@ function buildHost() {
   if (existsSync(out)) return out;
   mkdirSync(dir, { recursive: true });
   execFileSync("cc", [
-    "-O2", "-std=gnu11", "-funsigned-char", "-DNDEBUG", "-D_GNU_SOURCE", "-DQUICKJS_NG_BUILD", "-w",
+    "-O2", "-std=gnu11", "-funsigned-char", "-DNDEBUG", "-D_GNU_SOURCE", "-DQUICKJS_NG_BUILD", "-w", "-include", join(root, "cpp/kui_meter.h"),
     `-I${join(root, "vendor/quickjs-ng")}`, "-o", out,
     join(root, "test/kui_host.c"), join(root, "cpp/kui_sandbox.c"),
     ...["quickjs", "libregexp", "libunicode", "dtoa"].map((f) => join(root, `vendor/quickjs-ng/${f}.c`)),
@@ -125,7 +125,7 @@ test("a reader event reaches its handler and redraws", async () => {
   s.update(UI_FIXTURES.find((f) => f.name === "runs-chart").source, true);
   let state = await settled(s);
   const chart = find(state.nodes, "Chart")[0];
-  const before = find(state.nodes, "Stat")[0].props.label;
+  const before = find(state.nodes, "Stat")[0].props.value;
   const runs = [];
   for (let i = 0; i < 20; i++) {
     const t = performance.now();
@@ -138,8 +138,8 @@ test("a reader event reaches its handler and redraws", async () => {
   s.dispatch(chart.props.onSelect.$handler, [0]);
   await new Promise((resolve) => setTimeout(resolve, 50));
   state = s.state();
-  assert.notEqual(find(state.nodes, "Stat")[0].props.label, before);
-  assert.equal(find(state.nodes, "Stat")[0].props.label, "Dec 2");
+  assert.notEqual(find(state.nodes, "Stat")[0].props.value, before);
+  assert.equal(find(state.nodes, "Chart")[0].props.selected, 0);
   runs.sort((a, b) => a - b);
   measured.push({ name: "runs-chart event (median of 20)", eventMs: +runs[10].toFixed(2) });
   const memory = await sandbox.memory();

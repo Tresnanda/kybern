@@ -2,6 +2,9 @@
 
 #include "kui_sandbox.h"
 
+#ifndef __wasm__
+#include <setjmp.h>
+#endif
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -24,10 +27,41 @@ struct kui_realm {
   bool interrupted;
   bool refused;
   atomic_int cancelled;
+#ifndef __wasm__
+  /** Where a run that will not stop is left from (`kui_refuel`), and every block it may have been changing. */
+  jmp_buf escape;
+  struct block *blocks;
+  /** A run was left half way: the engine's state means nothing, only its blocks are freed. */
+  bool abandoned;
+#endif
 };
 
 // Every block carries its size in a header, so the realm counts exactly what it holds and frees.
+#ifdef __wasm__
 #define HEADER 16
+#define LINK(r, at)
+#define UNLINK(r, at)
+#else
+// On the phone it is also in its realm's list, so an abandoned realm can give back everything it held.
+struct block {
+  size_t size;
+  struct block *prev, *next;
+};
+#define HEADER 32
+static void link_block(kui_realm *r, struct block *b) {
+  b->prev = NULL;
+  b->next = r->blocks;
+  if (b->next) b->next->prev = b;
+  r->blocks = b;
+}
+static void unlink_block(kui_realm *r, struct block *b) {
+  if (b->prev) b->prev->next = b->next;
+  else r->blocks = b->next;
+  if (b->next) b->next->prev = b->prev;
+}
+#define LINK(r, at) link_block(r, (struct block *)(at))
+#define UNLINK(r, at) unlink_block(r, (struct block *)(at))
+#endif
 
 /** The time this thread has worked, not the time that has passed: a busy or slowed-down device must not stop good blocks. */
 static int64_t now_ns(void) {
@@ -53,6 +87,7 @@ static void *realm_malloc(void *opaque, size_t size) {
     return NULL;
   }
   *(size_t *)block = size;
+  LINK(r, block);
   r->used += size + HEADER;
   if (r->used > r->peak) r->peak = r->used;
   return block + HEADER;
@@ -70,6 +105,7 @@ static void realm_free(void *opaque, void *ptr) {
   if (!ptr) return;
   unsigned char *block = (unsigned char *)ptr - HEADER;
   r->used -= *(size_t *)block + HEADER;
+  UNLINK(r, block);
   free(block);
 }
 
@@ -86,7 +122,9 @@ static void *realm_realloc(void *opaque, void *ptr, size_t size) {
     r->refused = true;
     return NULL;
   }
+  UNLINK(r, block);
   unsigned char *grown = realloc(block, size + HEADER);
+  LINK(r, grown ? grown : block);
   if (!grown) {
     r->refused = true;
     return NULL;
@@ -110,6 +148,20 @@ static int realm_interrupt(JSContext *ctx, void *opaque) {
   }
   return 0;
 }
+
+#ifndef __wasm__
+/** Loop turns between two looks at the clock (`kui_meter.h`): well under a millisecond of engine work. */
+#define FUEL 20000
+int kui_fuel = FUEL;
+/** The realm whose run is in progress: all realms run on one thread. */
+static kui_realm *running;
+static int64_t escape_ns;
+
+void kui_refuel(void) {
+  kui_fuel = FUEL;
+  if (running && (now_ns() > escape_ns || atomic_load(&running->cancelled))) longjmp(running->escape, 1);
+}
+#endif
 
 #define KUI_STR2(x) #x
 #define KUI_STR(x) KUI_STR2(x)
@@ -219,6 +271,22 @@ int kui_realm_eval(kui_realm *r, const char *code, size_t len, double budget_ms,
     *out = static_text("The realm was disposed.", out_len);
     return KUI_CRASHED;
   }
+#ifndef __wasm__
+  if (r->abandoned) {
+    *out = static_text("The realm was given up.", out_len);
+    return KUI_CRASHED;
+  }
+  // QuickJS gets half as long again to stop by itself, which leaves the realm usable.
+  escape_ns = now_ns() + (int64_t)(budget_ms * 1.5e6);
+  if (setjmp(r->escape)) {
+    running = NULL;
+    r->abandoned = true;
+    free(*out);
+    *out = static_text("interrupted", out_len);
+    return KUI_TIMEOUT;
+  }
+  running = r;
+#endif
   JSContext *ctx = r->ctx;
   r->interrupted = false;
   r->refused = false;
@@ -265,6 +333,9 @@ int kui_realm_eval(kui_realm *r, const char *code, size_t len, double budget_ms,
     }
   }
   r->deadline_ns = INT64_MAX;
+#ifndef __wasm__
+  running = NULL;
+#endif
   if (!*out) {
     *out = static_text("", out_len);
     if (status == KUI_OK) status = KUI_MEMORY;
@@ -286,6 +357,16 @@ size_t kui_realm_peak(const kui_realm *r) {
 
 void kui_realm_free(kui_realm *r) {
   if (!r) return;
+#ifndef __wasm__
+  if (r->abandoned) {
+    for (struct block *b = r->blocks, *next; b; b = next) {
+      next = b->next;
+      free(b);
+    }
+    free(r);
+    return;
+  }
+#endif
   if (r->ctx) JS_FreeContext(r->ctx);
   if (r->rt) JS_FreeRuntime(r->rt);
   free(r);
