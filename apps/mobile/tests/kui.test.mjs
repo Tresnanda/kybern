@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chartModel, closest } from "../src/kui/render/chartModel.ts";
-import { arrange, fitColumns, fitTable, isClock, rowWithNote, splitQuantity } from "../src/kui/render/metrics.ts";
+import { arrange, cellFile, cellNeed, fileLabel, fitColumns, fitTable, isClock, rowWithNote, splitQuantity } from "../src/kui/render/metrics.ts";
 import { settling } from "../src/kui/settle.ts";
 
 const el = (type, props = {}, children = [], id = type) => ({ kind: "element", id, type, props, children });
@@ -87,6 +87,28 @@ test("a table fills the reply, and scrolls only when its words cannot wrap any f
     const cut = fit.widths.slice(1).some((w) => ((x += fit.gap), (x += w), width + 24 > x - w * 0.8 && width + 24 < x - w * 0.2));
     assert.ok(fit.scrolls && cut, `cut at ${width}`);
   }
+});
+
+test("a file alone in a cell is a link as wide as its path, and gives up its folders first", () => {
+  const file = el("File", { path: "src/upload/worker.test.ts", line: 12 });
+  assert.equal(cellFile([text(" "), file, text("\n")]), file);
+  assert.equal(cellFile([file, text(" the queue")]), null);
+  assert.equal(cellFile([el("File", {})]), null);
+  assert.equal(fileLabel(file), "src/upload/worker.test.ts:12");
+  assert.equal(fileLabel(el("File", { path: "a.ts" })), "a.ts");
+  const need = cellNeed(fileLabel(file), [file], 15, false, 1);
+  const plain = cellNeed(fileLabel(file), undefined, 15, false, 1);
+  assert.equal(need.body, plain.body);
+  assert.ok(need.word < need.body && need.word > cellNeed("worker.test.ts", undefined, 15, false, 1).body);
+});
+
+test("a badge in a cell is as wide as its words and its own edge", () => {
+  const badge = el("Badge", { tone: "warning" }, [text("Behind a Node flag")]);
+  const need = cellNeed("Behind a Node flag", [badge], 15, false, 1);
+  // A short one stays whole; a long one wraps between words and leaves the table its columns.
+  const short = cellNeed("Poor fit", [el("Badge", {}, [text("Poor fit")])], 15, false, 1);
+  assert.equal(short.word, short.body);
+  assert.ok(need.word < need.body && need.word > cellNeed("Behind", undefined, 13, true, 1).body);
 });
 
 test("project rows join into one list, with an item's note inside its row", () => {

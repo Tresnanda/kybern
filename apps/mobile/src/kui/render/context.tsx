@@ -60,6 +60,10 @@ export function useTextFactor(ceiling = 1.6): number {
   return useTextScale().textScale * Math.min(ceiling, fontScale);
 }
 
+export const TABULAR = { fontVariant: ["tabular-nums" as const] };
+/** Figures that line up, for text that may be words: Inter's tabular set also widens the hyphen, and "sit-down" falls apart. */
+export const figures = (text: string | undefined) => (text && /\p{L}-\p{L}/u.test(text) ? null : TABULAR);
+
 const OWN_LEADING = { lineHeight: undefined };
 /**
  * For text drawn at a size of its own, or that stops growing before the rest. Android scales a line height without
@@ -75,8 +79,8 @@ const DepthContext = createContext(0);
 export const useDepth = () => useContext(DepthContext);
 export const Deeper = ({ children }: PropsWithChildren) => <DepthContext.Provider value={useDepth() + 1}>{children}</DepthContext.Provider>;
 
-/** Reading text in the reply's own size, a step smaller inside cards and callouts. */
-const BodyContext = createContext<"prose" | "callout">("prose");
+/** Reading text in the reply's own size, a step smaller inside cards and callouts, and again in a table's cells. */
+const BodyContext = createContext<"prose" | "callout" | "subhead">("prose");
 export const useBody = () => useContext(BodyContext);
 export const Body = BodyContext.Provider;
 

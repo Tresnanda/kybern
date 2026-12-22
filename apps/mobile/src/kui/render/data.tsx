@@ -8,16 +8,15 @@ import { UI_DRAW } from "../../../../../packages/kybern-client/src/ui/draw.ts";
 import { DURATION } from "../../components/liquid/motion";
 import { Button, T } from "../../ui/primitives";
 import { useTheme } from "../../ui/theme";
-import { BLOCK_GAP, Body, CountedContext, GAP, INKS, inkColor, shapeColor, StatContext, TONES, useBody, useKept, useLeading, useLines, useTextFactor, useUi, useWidth, Width, type UiInk, type UiTone } from "./context";
+import { BLOCK_GAP, Body, CountedContext, figures, GAP, INKS, inkColor, shapeColor, StatContext, TABULAR, TONES, useBody, useKept, useLeading, useLines, useTextFactor, useUi, useWidth, Width, type UiInk, type UiTone } from "./context";
 import { LeftOut } from "./leftOut";
-import { fitTable, rowWithNote, splitQuantity, STAT_SIZES, textWidth, unitSize, type TableFit } from "./metrics";
+import { cellFile, cellNeed, fileLabel, fitTable, rowWithNote, splitQuantity, STAT_SIZES, textWidth, unitSize, type TableFit } from "./metrics";
 import { Column, UiNodeView } from "./Node";
 import { bool, display, json, num, oneOf, onlyText, str, textOf, type Row } from "./props";
 import { isCellLine, isSentence, Sentence } from "./inline";
 import { LineMark, useTravel } from "./surface";
-import { ProjectList } from "./project";
+import { FileLink, ProjectList } from "./project";
 
-export const TABULAR = { fontVariant: ["tabular-nums" as const] };
 
 /**
  * A number worth a glance: its label, the number at display size with its unit small beside it, then what changed. One
@@ -47,12 +46,12 @@ export const Stat = memo(function Stat({ node }: { node: UiElement }) {
           {label}
         </T>
       ) : null}
-      <T variant="headline" style={[TABULAR, end, { fontSize: size, lineHeight: line, letterSpacing: -0.4, fontWeight: "700" }, leading]}>
+      <T variant="headline" style={[figures(value), end, { fontSize: size, lineHeight: line, letterSpacing: -0.4, fontWeight: "700" }, leading]}>
         {quantity ? quantity.number : value}
         {quantity?.unit ? <T variant="subhead" style={[{ fontSize: unitSize(size), lineHeight: line, fontWeight: "500", color: colors.secondary }, leading]}>{`\u00a0${quantity.unit}`}</T> : null}
       </T>
       {delta || hint ? (
-        <T variant="footnote" tone="secondary" style={[TABULAR, end]}>
+        <T variant="footnote" tone="secondary" style={[figures(hint), end]}>
           {delta ? <T variant="footnote" style={{ fontWeight: "600", color: good === null ? colors.secondary : inkColor(colors, good ? "success" : "danger", dark) }}>{delta.text}</T> : null}
           {delta && hint ? "  " : ""}
           {hint ?? ""}
@@ -76,13 +75,17 @@ export function deltaOf(value: UiJson | undefined): { text: string; sign: number
 }
 
 type Cell = { text: string; node?: UiElement };
+const cellOf = (node: UiElement): Cell => {
+  const file = cellFile(node.children);
+  return { text: file ? fileLabel(file) : textOf(node.children).replace(/\s+/g, " ").trim(), node };
+};
 /** `total` and `width`: how many rows and columns the block gave; what is drawn stops at `UI_DRAW`. */
 type TableModel = { header: Cell[] | null; rows: Cell[][]; ends: boolean[]; total: number; width: number };
 
 function modelOf(node: UiElement): TableModel {
   const childRows = node.children.filter((child): child is UiElement => child.kind === "element" && child.type === "Row");
   if (childRows.length) {
-    const all = childRows.slice(0, UI_DRAW.tableRows + 1).map((row) => row.children.flatMap((c): Cell[] => (c.kind === "element" ? [{ text: textOf(c.children).replace(/\s+/g, " ").trim(), node: c }] : [])));
+    const all = childRows.slice(0, UI_DRAW.tableRows + 1).map((row) => row.children.flatMap((c) => (c.kind === "element" ? [cellOf(c)] : [])));
     const header = bool(childRows[0]!.props, "header") ? all[0]! : null;
     const width = Math.max(1, ...all.map((r) => r.length));
     const count = Math.min(width, UI_DRAW.tableColumns);
@@ -136,14 +139,13 @@ export const Table = memo(function Table({ node }: { node: UiElement }) {
   const model = useMemo(() => (cut ? { ...full, rows: full.rows.slice(0, FIRST) } : full), [full, cut]);
   const count = model.ends.length;
   const fit = useMemo(() => {
-    const cells = (i: number) => model.rows.map((r) => r[i]?.text ?? "");
     return fitTable(
       model.ends.map((numeric, i) => {
         const head = model.header?.[i]?.text ?? "";
-        const words = (texts: readonly string[], size: number, bold: boolean) => Math.max(0, ...texts.flatMap(pieces).map((w) => textWidth(w, size, bold)));
-        const strong = i === 0 && model.ends.length > 1 && !numeric;
-        const body = Math.max(...cells(i).map((t) => textWidth(t, CELL, strong)), 0) * factor + 2;
-        return { numeric, body, natural: Math.max(body, textWidth(head, HEAD) * factor + 2), word: Math.max(words([head], HEAD, false), words(cells(i), CELL, strong)) * factor + 2 };
+        const title = cellNeed(head, undefined, HEAD, false, factor);
+        const cells = model.rows.map((r) => cellNeed(r[i]?.text ?? "", r[i]?.node?.children, CELL, i === 0 && model.ends.length > 1 && !numeric, factor));
+        const body = Math.max(0, ...cells.map((c) => c.body)) + 2;
+        return { numeric, body, natural: Math.max(body, title.body + 2), word: Math.max(title.word, ...cells.map((c) => c.word)) + 2 };
       }),
       room,
       COLUMN_GAP,
@@ -155,7 +157,7 @@ export const Table = memo(function Table({ node }: { node: UiElement }) {
     () =>
       count > 1 &&
       (!fit.scrolls || count <= RECORD_CELLS) &&
-      model.rows.some((r) => r.some((c, i) => !model.ends[i] && textWidth(c.text, CELL) * factor > fit.widths[i]! * (fit.scrolls ? 1.02 : fit.widths[i]! < NARROW * factor ? LINES : LINES * 2))),
+      model.rows.some((r) => r.some((c, i) => !model.ends[i] && !cellFile(c.node?.children) && textWidth(c.text, CELL) * factor > fit.widths[i]! * (fit.scrolls ? 1.02 : fit.widths[i]! < NARROW * factor ? LINES : LINES * 2))),
     [model, fit, count, factor],
   );
   if (!count || (!model.rows.length && !model.header)) return null;
@@ -202,7 +204,17 @@ const NARROW = 104;
 /** Past this many columns a row is data to scan across, and scrolls. */
 const RECORD_CELLS = 6;
 
-const CellNodes = ({ nodes }: { nodes: readonly UiNode[] }) => (isCellLine(nodes) ? <Sentence nodes={nodes} variant="subhead" /> : <Column nodes={nodes} gap={GAP.xs} />);
+/** Whatever a cell holds is read at the cell's size. */
+function CellNodes({ nodes, strong = false }: { nodes: readonly UiNode[]; strong?: boolean }) {
+  const file = cellFile(nodes);
+  if (file) return <FileLink node={file} strong={strong} />;
+  if (isCellLine(nodes)) return <Sentence nodes={nodes} variant="subhead" />;
+  return (
+    <Body value="subhead">
+      <Column nodes={nodes} gap={GAP.xs} />
+    </Body>
+  );
+}
 
 /** Each row on its own: its name, then every other cell under the name of its column. */
 function Records({ model }: { model: TableModel }) {
@@ -216,9 +228,9 @@ function Records({ model }: { model: TableModel }) {
             const own = cell.node && !onlyText(cell.node.children) ? cell.node : null;
             if (!own && !cell.text) return null;
             const value = own ? (
-              <CellNodes nodes={own.children} />
+              <CellNodes nodes={own.children} strong={!i} />
             ) : (
-              <T variant={i ? "subhead" : "label"} selectable style={TABULAR}>
+              <T variant={i ? "subhead" : "label"} selectable style={figures(cell.text)}>
                 {cell.text}
               </T>
             );
@@ -241,9 +253,6 @@ function Records({ model }: { model: TableModel }) {
 /** The scrolling columns run on under the page's margin, which says there are more. */
 const EDGE = 24;
 
-/** What a line can break between: words, and the parts of a long path. */
-const pieces = (text: string) => text.split(/\s+/).flatMap((w) => (w.length > 16 ? w.split(/(?<=\/)/) : [w]));
-
 function TableRows({ model, fit, columns, after = 0 }: { model: TableModel; fit: TableFit; columns: number[]; after?: number }) {
   const { hair } = useLines();
   const one = fit.scrolls;
@@ -255,11 +264,12 @@ function TableRows({ model, fit, columns, after = 0 }: { model: TableModel; fit:
       {columns.map((i) => {
         const cell = cells[i];
         const end = model.ends[i]!;
+        const strong = !header && i === 0 && model.ends.length > 1 && !end;
         return (
           <View key={i} style={{ width: fit.widths[i], minWidth: 0, alignItems: end ? "flex-end" : "stretch" }}>
             {cell?.node && !onlyText(cell.node.children) && !header ? (
               <Width value={fit.widths[i]!}>
-                <CellNodes nodes={cell.node.children} />
+                <CellNodes nodes={cell.node.children} strong={strong} />
               </Width>
             ) : (
               <T
@@ -267,7 +277,7 @@ function TableRows({ model, fit, columns, after = 0 }: { model: TableModel; fit:
                 tone={header ? "secondary" : "ink"}
                 selectable={!header && !one}
                 numberOfLines={one ? (header ? 2 : 1) : undefined}
-                style={[TABULAR, { textAlign: end ? "right" : "left" }, !header && i === 0 && model.ends.length > 1 && !end ? { fontWeight: "500" } : null]}
+                style={[figures(cell?.text), { textAlign: end ? "right" : "left" }, strong ? { fontWeight: "500" } : null]}
               >
                 {cell?.text ?? ""}
               </T>

@@ -32,6 +32,7 @@ import { useTheme } from "../../ui/theme";
 import { openUiTarget, threadProject } from "../host";
 import { CodeLines, patchLines, type CodeLine } from "./code";
 import { Body, GAP, inkColor, useLines, useUi, useWidth, Width } from "./context";
+import { fileLabel } from "./metrics";
 import { Arrive, Column } from "./Node";
 import { num, str } from "./props";
 import { useProjectRead } from "./reads";
@@ -177,6 +178,30 @@ const File = memo(function File({ node }: { node: UiElement }) {
     </ProjectRow>
   );
 });
+
+/** A cell's text is this high; the row's own padding makes up the rest of the target. */
+const CELL_LINE = 21;
+
+/** A file alone in a table cell: its path as a link in the cell's own text. What a column has no room for goes from the
+ *  start, since the name is at the end. It reads nothing; the file opens on a tap. */
+export function FileLink({ node, strong }: { node: UiElement; strong: boolean }) {
+  const { colors } = useTheme();
+  const { interactive } = useUi();
+  const { open } = useOpen();
+  const path = str(node.props, "path", "").trim();
+  const line = num(node.props, "line");
+  const text = fileLabel(node);
+  return (
+    <View style={{ marginVertical: (CELL_LINE - TARGET) / 2, minWidth: 0 }}>
+      <PressRow bleed={6} accessibilityRole="link" accessibilityLabel={text} accessibilityHint="Opens the file" disabled={!interactive} onPress={() => open({ kind: "file", path, ...(line ? { line } : {}) })} style={{ minHeight: TARGET, justifyContent: "center" }}>
+        <T variant="subhead" numberOfLines={1} ellipsizeMode="head" style={{ color: colors.accent, fontWeight: strong ? "500" : "400" }}>
+          {/* Android cuts a head-ellipsised line a hair too wide: the thin space loses its edge, not the last letter. */}
+          {`${text}\u2009`}
+        </T>
+      </PressRow>
+    </View>
+  );
+}
 
 const PATCH_LINES = 12;
 

@@ -17,8 +17,8 @@ const inlineCode = (node: UiNode): node is UiElement => node.kind === "element" 
 /** Whether these children are one sentence. */
 export const isSentence = (nodes: readonly UiNode[]) => nodes.some((n) => n.kind === "text" && n.text.trim()) && nodes.some((n) => n.kind === "element") && fitsLine(nodes);
 const fitsLine = (nodes: readonly UiNode[]) => nodes.every((n) => n.kind === "text" || (n.kind === "element" && (MARKS.has(n.type) || n.type === "Text" || inlineCode(n))));
-/** Whether a table cell reads as text: a piece of code alone in one is no code box. */
-export const isCellLine = (nodes: readonly UiNode[]) => nodes.some(inlineCode) && fitsLine(nodes);
+/** Whether a table cell reads as text: a badge and its words are one line, and a piece of code alone is no code box. */
+export const isCellLine = (nodes: readonly UiNode[]) => isSentence(nodes) || (nodes.some(inlineCode) && fitsLine(nodes));
 
 const WEIGHT: Record<string, TextStyle["fontWeight"]> = { medium: "500", semibold: "600", bold: "700" };
 

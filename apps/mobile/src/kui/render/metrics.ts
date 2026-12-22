@@ -95,6 +95,40 @@ export function minWidthOf(node: UiNode, factor: number): number {
   }
 }
 
+/** A `File` alone in a cell: a link of its path, never a card. */
+export function cellFile(nodes: readonly UiNode[] | undefined): UiElement | null {
+  const content = (nodes ?? []).filter((n) => n.kind !== "text" || n.text.trim());
+  const only = content[0];
+  return content.length === 1 && only!.kind === "element" && only!.type === "File" && typeof only!.props.path === "string" && only!.props.path.trim() ? (only as UiElement) : null;
+}
+/** `src/routes.ts:12`. */
+export function fileLabel(node: UiElement): string {
+  const line = Number(node.props.line);
+  return `${String(node.props.path).trim()}${line > 0 ? `:${line}` : ""}`;
+}
+
+/** What a line can break between: words, and the parts of a long path. */
+const pieces = (text: string) => text.split(/\s+/).flatMap((w) => (w.length > 16 ? w.split(/(?<=\/)/) : [w]));
+/** A file's name longer than this gives way before the table does. */
+const NAME = 150;
+/** A badge's own edge, and the width it keeps to one line: a longer one wraps between its words. */
+const BADGE_EDGE = 22;
+const BADGE_LINE = 96;
+
+/** A cell on one line (`body`), and the widest thing in it that does not break (`word`). `nodes`: what it holds, when that is more than text. */
+export function cellNeed(text: string, nodes: readonly UiNode[] | undefined, size: number, bold: boolean, factor: number): { body: number; word: number } {
+  const plain = { body: textWidth(text, size, bold), word: Math.max(0, ...pieces(text).map((w) => textWidth(w, size, bold))) };
+  const file = cellFile(nodes);
+  // The path gives up its folders, from the start; its name stays.
+  if (file) return { body: textWidth(text, size, bold) * factor, word: Math.min(NAME, textWidth(text.includes("/") ? `…${text.slice(text.lastIndexOf("/"))}` : text, size, bold)) * factor };
+  const badges = (nodes ?? []).flatMap((n) => (n.kind === "element" && n.type === "Badge" ? [words(n.children) || String(n.props.label ?? "")] : []));
+  if (!badges.length) return { body: plain.body * factor, word: plain.word * factor };
+  const badge = (b: string) => textWidth(b, 13, true) + BADGE_EDGE / factor;
+  const widths = badges.map(badge);
+  const inside = badges.reduce((sum, b) => sum + textWidth(b, size, bold), 0);
+  return { body: (Math.max(0, plain.body - inside) + widths.reduce((a, b) => a + b, 0)) * factor, word: Math.max(plain.word, ...widths.map((w) => Math.min(BADGE_LINE, w)), ...badges.flatMap((b) => b.split(" ").map(badge))) * factor };
+}
+
 const GAP_LEAST = 8;
 /** `textWidth` leaves room; a figure is digits and one short word, where it leaves too much. */
 const SNUG = 0.95;

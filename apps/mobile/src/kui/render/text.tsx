@@ -4,7 +4,7 @@ import { View } from "react-native";
 import type { UiElement } from "../../../../../packages/kybern-client/src/ui/contract.ts";
 import { Icon as InkIcon, T, type IconName } from "../../ui/primitives";
 import { MONO, radius, useTheme, type TypeRole } from "../../ui/theme";
-import { alpha, Body, Deeper, GAP, inkColor, INKS, softColor, TONES, useBody, useLeading, useWidth, Width, type UiInk, type UiTone } from "./context";
+import { alpha, Body, Deeper, figures, GAP, inkColor, INKS, softColor, TONES, useBody, useLeading, useWidth, Width, type UiInk, type UiTone } from "./context";
 import { CodeBox } from "./code";
 import { isSentence, Sentence } from "./inline";
 import { isClock } from "./metrics";
@@ -78,13 +78,15 @@ export const Badge = memo(function Badge({ node }: { node: UiElement }) {
   const tone = oneOf<UiTone>(node.props, "tone", TONES, "neutral");
   const icon = iconName(str(node.props, "icon"));
   const ink = tone === "neutral" ? colors.secondary : inkColor(colors, tone, dark);
+  const text = oneLine(node) || str(node.props, "label", "");
   return (
     <View style={{ flexDirection: "row" }}>
-      {/* The neutral fill is a wash of the ink, so the badge also shows on a card. */}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 5, minHeight: 26, paddingHorizontal: 10, paddingVertical: 3, borderRadius: radius.full, backgroundColor: tone === "neutral" ? alpha(colors.ink, dark ? 0.12 : 0.07) : softColor(colors, tone) }}>
+      {/* The neutral fill is a wash of the ink, so the badge also shows on a card. Where it has no room it takes a second
+          line: a cut badge has lost its point. */}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 5, minHeight: 26, paddingHorizontal: 10, paddingVertical: 3, borderRadius: 13, backgroundColor: tone === "neutral" ? alpha(colors.ink, dark ? 0.12 : 0.07) : softColor(colors, tone) }}>
         {icon ? <InkIcon name={icon} size={13} color={ink} /> : null}
-        <T variant="caption" style={{ fontWeight: "600", color: ink, flexShrink: 1, fontVariant: ["tabular-nums"] }} numberOfLines={1}>
-          {oneLine(node) || str(node.props, "label", "")}
+        <T variant="caption" style={[figures(text), { fontWeight: "600", color: ink, flexShrink: 1 }]}>
+          {text}
         </T>
       </View>
     </View>
