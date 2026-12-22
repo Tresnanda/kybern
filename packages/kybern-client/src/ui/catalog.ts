@@ -137,6 +137,7 @@ const SPECS: UiComponentSpec[] = [
       data: arr,
       x: s(),
       y: keys,
+      unit: rare(s()),
       height: n(180, 60, 480),
       selected: n(),
       onSelect: fn,
@@ -311,6 +312,15 @@ export interface UiTableModel {
   rows: string[][];
 }
 
+/**
+ * One amount with its unit: `400 g`, `28M`, `2.1M`, `12 ms`, `−2.2`, `$1,284.50`, `5.84 min/km`, `09:30`, `≈2 s`. Columns of these
+ * align on the right. A version (`1.2.3`), a date or a range is not an amount.
+ */
+const QUANTITY =
+  /^[~≈<>≤≥]?\s?[-+−]?\s?[$€£¥]?(\d{1,3}(,\d{3})+|\d+)(\.\d+|:\d{2}){0,1}\s?([%×°‰]|[a-zA-Z°µμ][a-zA-Z°µμ²³]{0,6}(\/[a-zA-Zµμ²³]{1,5})?)?$/;
+/** How a table writes "nothing here"; it says nothing about the column. */
+const NO_VALUE = /^([-–—]|n\/?a|none)$/i;
+
 function cellText(v: unknown): string {
   if (v === null || v === undefined) return "";
   if (typeof v === "object") return JSON.stringify(v);
@@ -341,8 +351,8 @@ export function uiTableModel(props: Readonly<Record<string, UiProp>>): UiTableMo
   const width = Math.max(columns.length, ...rows.map((r) => r.length), 0);
   while (columns.length < width) columns.push({ key: String(columns.length), label: "" });
   const numeric = columns.map((_, ci) => {
-    const cells = rows.map((r) => r[ci] ?? "").filter((x) => x !== "");
-    return cells.length > 0 && cells.every((x) => /^[-+]?[$€£]?[\d,.]+\s?(%|ms|s|m|h|kb|mb|gb|x)?$/i.test(x.trim()));
+    const cells = rows.map((r) => (r[ci] ?? "").trim()).filter((x) => x !== "" && !NO_VALUE.test(x));
+    return cells.length > 0 && cells.every((x) => QUANTITY.test(x));
   });
   return { columns: columns.map((c, i) => ({ ...c, numeric: numeric[i]! })), rows };
 }

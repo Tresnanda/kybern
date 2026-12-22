@@ -10,22 +10,26 @@ import { memo, useEffect, useState, type ReactNode } from 'react'
 import type { UiElement } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import type { Diff as DiffResult, FileChange, FilesReadResult, Note as NoteRecord, PrDetailResult, TaskItem, TerminalsTailResult, ThreadsCommitResult, ThreadsCompareResult } from '../../../../../packages/kybern-client/src/types.ts'
 import { asError } from '../../../../../packages/kybern-client/src/problem.ts'
-import { IconButton } from '../../kit/IconButton.tsx'
 import { N } from '../../nav/glyphs.ts'
 import { problemSentence } from '../../problems/sentence.ts'
 import { prCall } from '../../pulls/client.ts'
 import { requireThreadClient, useApp, usePaneAccess } from '../../state.ts'
 import { FONT_MONO } from '../../theme.ts'
 import { DiffChunk } from '../../transcript/DiffChunk.tsx'
+import { CopyAction } from '../../transcript/bubble.tsx'
 import { T } from '../../transcript/glyphs.ts'
-import { CodeChunk } from '../../transcript/markdown.tsx'
 import { relativeTime } from '../../shared/lib/format.ts'
-import { ink, Label, useTheme } from '../../ui.tsx'
+import { Label, useTheme } from '../../ui.tsx'
 import { openTabFromPane } from '../../tabs/open.ts'
 import { openUiTarget, threadProject } from '../host.ts'
 import { useUi } from './context.tsx'
-import { TABULAR } from './data.tsx'
+import { Flow } from './flow.tsx'
+import { Remark, useRowSlot } from './groups.tsx'
 import { num, str } from './props.ts'
+import { hairline, rowCorners, SURFACE, useRowStates, WELL_RADIUS } from './surface.tsx'
+import { CodeText } from './text.tsx'
+import { textColor } from './tones.ts'
+import { Available, useAvailable } from './width.tsx'
 
 type Entry<T> = { value?: T; error?: Error }
 const cache = new Map<string, Entry<unknown>>()
@@ -55,25 +59,46 @@ function useRead<T>(key: string | null, read: () => Promise<T>, again = false): 
   return { ...(entry ?? {}), loading: !!key && !entry }
 }
 
-/** The shared row: a glyph, a title, one line of detail and the open affordance. */
+/**
+ * The shared row: a glyph, a title, one line of detail, what it measures, and the open affordance. The list it stands in owns
+ * the surface (`ProjectRows`). `detail: ''` keeps the line's place while the reference is read, so the row never grows.
+ */
 function ProjectRow({ testId, icon, title, mono = false, detail, trailing, onOpen, children, failed }: {
   testId: string; icon: string; title: string; mono?: boolean; detail?: string; trailing?: ReactNode; onOpen?: () => void; children?: ReactNode; failed?: string
 }) {
   const t = useTheme()
-  return <div testId={testId} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, borderRadius: 10, borderWidth: 1, borderColor: t.cardEdge, overflow: 'hidden' }}>
-    <div role={onOpen ? 'button' : undefined} tabIndex={onOpen ? 0 : undefined} onClick={onOpen} onKeyDown={onOpen ? e => { if (e.key === 'enter' || e.key === 'space') onOpen() } : undefined}
-      style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 40, paddingLeft: 12, paddingRight: 8, paddingTop: 6, paddingBottom: 6,
-        ...(onOpen ? { cursor: 'pointer', hover: { backgroundColor: ink(t, 0.035) }, focusVisible: { outlineWidth: 2, outlineColor: t.link, outlineOffset: -2 } } : {}) }}>
+  const { note, flat, first, last } = useRowSlot()
+  const width = useAvailable()
+  const states = useRowStates(!!onOpen)
+  const under = failed ?? detail
+  const noted = !!note?.some(n => n.kind !== 'text' || n.text.trim())
+  const padX = flat ? 0 : SURFACE.padX
+  return <div testId={testId} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}>
+    <div role={onOpen ? 'button' : undefined} aria-label={onOpen ? title : undefined} tabIndex={onOpen ? 0 : undefined} onClick={onOpen} onKeyDown={onOpen ? e => { if (e.key === 'enter' || e.key === 'space') onOpen() } : undefined}
+      style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 10, flexGrow: children || noted ? 0 : 1, minHeight: under === undefined ? 44 : 54, paddingLeft: padX, paddingRight: Math.max(0, padX - 2), paddingTop: 7, paddingBottom: noted ? 4 : 7, ...(flat ? { borderRadius: 8 } : rowCorners(first, last && !children && !noted)), ...states }}>
       <svg source={icon} style={{ width: 16, height: 16, flexShrink: 0, color: t.textSecondary }} />
-      <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-        <Label color={t.text} size={mono ? 12.5 : 13} weight={500} font={mono ? FONT_MONO : undefined} truncate>{title}</Label>
-        {(failed || detail) && <Label color={failed ? t.textTertiary : t.textSecondary} size={12} lineHeight={17} truncate>{failed ?? detail!}</Label>}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 1, flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
+        <Label color={t.text} size={mono ? 12.5 : 14} lineHeight={20} weight={500} font={mono ? FONT_MONO : undefined} style={ELLIPSIS[mono ? 'start' : 'end']}>{title}</Label>
+        {under !== undefined && <Label color={t.textSecondary} size={12} lineHeight={17} truncate>{under || ' '}</Label>}
       </div>
       {trailing}
       {onOpen && <svg source={N.chevronRight} style={{ width: 14, height: 14, flexShrink: 0, color: t.textTertiary }} />}
     </div>
+    {noted && <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingLeft: padX + 26, paddingRight: SURFACE.padX, paddingBottom: 12 }}><Available width={width - padX - 26 - SURFACE.padX}><Remark><Flow nodes={note!} /></Remark></Available></div>}
     {children}
   </div>
+}
+/** A path is known by its end, a sentence by its start: each is cut where it says least. */
+const ELLIPSIS = {
+  start: { whiteSpace: 'nowrap', textOverflow: 'ellipsis-start', overflow: 'hidden', minWidth: 0, flexShrink: 1 },
+  end: { whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden', minWidth: 0, flexShrink: 1 },
+} as const
+
+/** Code under a row: the list's own width, set off by a hairline, on the code surface. */
+function Well({ children }: { children: ReactNode }) {
+  const t = useTheme()
+  const { flat } = useRowSlot()
+  return <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, backgroundColor: t.codeSurface, ...(flat ? { borderRadius: WELL_RADIUS, overflow: 'hidden', marginTop: 4, marginBottom: 6 } : { borderTopWidth: 1, borderColor: hairline(t) }) }}>{children}</div>
 }
 
 function useOpen() {
@@ -85,22 +110,25 @@ function useOpen() {
 const client = (threadId: string | null) => requireThreadClient(threadId)
 const failure = (error: Error | undefined, action: string) => (error ? problemSentence(error, { action }) : undefined)
 
-const EXCERPT_LINES = 14
+/** Lines of a file under its row, alone and as one of several. */
+const EXCERPT_LINES = 14, COMPACT_LINES = 5
 const extension = (path: string) => /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase()
 
 export const File = memo(function File({ node }: { node: UiElement }) {
   const { threadId, open } = useOpen()
+  const { compact } = useRowSlot()
   const path = str(node.props, 'path', '')
   const line = num(node.props, 'line'), endLine = num(node.props, 'endLine') ?? num(node.props, 'end')
   const read = useRead<FilesReadResult>(path && threadId ? `file:${threadId}:${path}` : null, () => client(threadId).call('threads.files.read', { thread_id: threadId!, path, max_bytes: 256 * 1024 }))
   const lines = read.value && !read.value.binary ? read.value.content.split('\n') : null
-  const from = Math.max(1, line ?? 1), to = Math.min(lines?.length ?? 0, endLine ?? (line ? from + EXCERPT_LINES - 1 : EXCERPT_LINES))
+  const most = compact ? COMPACT_LINES : EXCERPT_LINES
+  const from = Math.max(1, line ?? 1), to = Math.min(lines?.length ?? 0, compact ? from + most - 1 : Infinity, endLine ?? (line ? from + most - 1 : most))
   const excerpt = lines ? lines.slice(from - 1, Math.max(from, to)).join('\n') : null
   const where = line ? (endLine && endLine > line ? `Lines ${line}–${endLine}` : `Line ${line}`) : undefined
   const language = extension(path)
   return <ProjectRow testId={`ui-${node.id}`} icon={N.file} title={path || 'File'} mono detail={where} onOpen={path ? () => open({ kind: 'file', path, ...(line ? { line } : {}) }) : undefined}
     failed={failure(read.error, 'read the file') ?? (read.value?.binary ? 'A binary file: open it to see it' : undefined)}>
-    {excerpt !== null && excerpt.trim() && <CodeChunk text={excerpt} {...(language ? { language } : {})} wrap={false} first last />}
+    {excerpt !== null && excerpt.trim() && <Well><CodeText text={excerpt} {...(language ? { language } : {})} wrap={false} style={{ paddingLeft: SURFACE.padX, paddingRight: SURFACE.padX, paddingTop: 8, paddingBottom: 8 }} /></Well>}
   </ProjectRow>
 })
 
@@ -126,7 +154,7 @@ const WorktreeDiff = memo(function WorktreeDiff({ node }: { node: UiElement }) {
   return <ProjectRow testId={`ui-${node.id}`} icon={T.changes} title={title} mono={!!path} onOpen={() => open({ kind: 'diff', ...(path ? { path } : {}) })}
     failed={failure(read.error, 'read the changes')}
     trailing={read.value && (add || del) ? <DiffStat add={add} del={del} /> : undefined}>
-    {patch && <DiffChunk text={patch} wrap={true} first last />}
+    {patch && <Well><DiffChunk text={patch} wrap={true} first last={false} /><div style={{ height: 8 }} /></Well>}
     {!path && <FileList files={files} total={files.length} />}
   </ProjectRow>
 })
@@ -144,7 +172,7 @@ const CommitRange = memo(function CommitRange({ node, base }: { node: UiElement;
   return <ProjectRow testId={`ui-${node.id}`} icon={T.changes} title={path ?? (range ? filesChanged(range.total_files) : 'Changes')} mono={!!path} detail={span}
     failed={failure(read.error, 'compare the commits')}
     trailing={range && (range.additions || range.deletions) ? <DiffStat add={range.additions} del={range.deletions} /> : undefined}>
-    {patch && <DiffChunk text={patch} wrap={true} first last />}
+    {patch && <Well><DiffChunk text={patch} wrap={true} first last={false} /><div style={{ height: 8 }} /></Well>}
     {!path && range && <FileList files={range.files} total={range.total_files} />}
   </ProjectRow>
 })
@@ -154,41 +182,44 @@ const filesChanged = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'f
 /** The first six files with their counts, then how many more. */
 function FileList({ files, total }: { files: readonly FileChange[]; total: number }) {
   const t = useTheme()
+  const { flat } = useRowSlot()
   if (!files.length) return null
-  return <div style={{ display: 'flex', flexDirection: 'column', paddingLeft: 38, paddingRight: 12, paddingBottom: 8, gap: 2 }}>
+  return <div style={{ display: 'flex', flexDirection: 'column', paddingLeft: 26 + (flat ? 0 : SURFACE.padX), paddingRight: flat ? 0 : SURFACE.padX, paddingBottom: 12, gap: 4 }}>
     {files.slice(0, 6).map(f => <div key={f.path} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-      <Label color={t.textSecondary} size={12} font={FONT_MONO} truncate style={{ flexGrow: 1 }}>{f.path}</Label>
+      <Label color={t.textSecondary} size={12} lineHeight={18} font={FONT_MONO} style={{ ...ELLIPSIS.start, flexGrow: 1, flexBasis: 0 }}>{f.path}</Label>
       <DiffStat add={f.additions} del={f.deletions} />
     </div>)}
-    {total > 6 && <Label color={t.textTertiary} size={12}>{`${(total - 6).toLocaleString('en-US')} more`}</Label>}
+    {total > 6 && <Label color={t.textSecondary} size={12} lineHeight={18}>{`${(total - 6).toLocaleString('en-US')} more`}</Label>}
   </div>
 }
 
+/** What changed, without the zero that says nothing. */
 function DiffStat({ add, del }: { add: number; del: number }) {
   const t = useTheme()
   return <div style={{ display: 'flex', flexDirection: 'row', gap: 6, flexShrink: 0 }}>
-    <Label color={t.green} size={12} style={TABULAR}>{`+${add}`}</Label>
-    <Label color={t.red} size={12} style={TABULAR}>{`−${del}`}</Label>
+    {(add > 0 || !del) && <Label color={textColor(t, 'success')} size={12} lineHeight={17} weight={500}>{`+${add.toLocaleString('en-US')}`}</Label>}
+    {del > 0 && <Label color={textColor(t, 'danger')} size={12} lineHeight={17} weight={500}>{`−${del.toLocaleString('en-US')}`}</Label>}
   </div>
 }
 
 /** A commit: its subject, short sha, author, when, and what it changed. The app has no commit view, so the row's button
  *  copies the full sha. */
 export const Commit = memo(function Commit({ node }: { node: UiElement }) {
-  const { threadId, open } = useOpen()
+  const { threadId } = useOpen()
   const sha = str(node.props, 'sha', '').trim()
   const read = useRead<ThreadsCommitResult>(sha && threadId ? `commit:${threadId}:${sha}` : null, () => client(threadId).call('threads.commit', { thread_id: threadId!, sha }))
   const commit = read.value
   const fallback = str(node.props, 'message') ?? str(node.props, 'title')
   const when = commit?.date ? relativeTime(commit.date) : ''
+  // The title names the commit until its subject is known, so the detail never repeats the sha.
   const detail = commit
     ? [short(commit.sha), commit.author, when, filesWord(commit.files)].filter(Boolean).join(' · ')
-    : sha ? short(sha) : undefined
+    : fallback ? short(sha) : read.loading ? '' : undefined
   return <ProjectRow testId={`ui-${node.id}`} icon={N.branch} title={commit?.subject || fallback || `Commit ${short(sha)}`} detail={detail}
     failed={failure(read.error, 'read the commit')}
     trailing={<>
       {commit && (commit.additions || commit.deletions) ? <DiffStat add={commit.additions} del={commit.deletions} /> : null}
-      {sha && <IconButton testId={`ui-${node.id}-copy`} label="Copy commit ID" icon={T.copy} size="sm" onClick={() => open({ kind: 'commit', sha: commit?.sha ?? sha })} />}
+      {sha && <CopyAction testId={`ui-${node.id}-copy`} text={commit?.sha ?? sha} />}
     </>} />
 })
 const filesWord = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'file' : 'files'}`
@@ -198,10 +229,10 @@ export const Pr = memo(function Pr({ node }: { node: UiElement }) {
   const number = num(node.props, 'number')
   const projectId = threadProject(pane.id, threadId)
   const read = useRead<PrDetailResult>(number && projectId ? `pr:${projectId}:${number}` : null, () => prCall(projectId!, 'github.pr.detail', { project_id: projectId!, number: number! }))
-  const pr = read.value?.pull_request
+  const pr = read.value?.pull_request, named = str(node.props, 'title')
   const state = pr ? (pr.is_draft ? 'Draft' : pr.state.toLowerCase() === 'merged' ? 'Merged' : pr.state.toLowerCase() === 'closed' ? 'Closed' : 'Open') : undefined
-  return <ProjectRow testId={`ui-${node.id}`} icon={N.pullRequest} title={pr?.title ?? str(node.props, 'title') ?? `Pull request #${number ?? ''}`}
-    detail={pr ? `#${pr.number} · ${state} · ${pr.head}` : number ? `#${number}` : undefined} failed={failure(read.error, 'read the pull request')}
+  return <ProjectRow testId={`ui-${node.id}`} icon={N.pullRequest} title={pr?.title ?? named ?? `Pull request${number ? ` #${number}` : ''}`}
+    detail={pr ? `#${pr.number} · ${state} · ${pr.head}` : named && number ? `#${number}` : read.loading ? '' : undefined} failed={failure(read.error, 'read the pull request')}
     onOpen={number ? () => open({ kind: 'pr', number }) : undefined} />
 })
 
@@ -210,7 +241,7 @@ export const Task = memo(function Task({ node }: { node: UiElement }) {
   const id = str(node.props, 'id', '')
   const read = useRead<{ task?: TaskItem | null }>(id && threadId ? `task:${id}` : null, () => client(threadId).call('tasks.items.get', /^[A-Z]+-\d+$/.test(id) ? { key: id } : { id }))
   const task = read.value?.task
-  return <ProjectRow testId={`ui-${node.id}`} icon={N.tasks} title={task?.title ?? str(node.props, 'title') ?? id} detail={task ? `${task.key} · ${statusWord(task.status)}` : undefined}
+  return <ProjectRow testId={`ui-${node.id}`} icon={N.tasks} title={task?.title ?? str(node.props, 'title') ?? id} detail={task ? `${task.key} · ${statusWord(task.status)}` : read.loading ? '' : undefined}
     failed={failure(read.error, 'read the task')} onOpen={id ? () => open({ kind: 'task', id: task?.id ?? id }) : undefined} />
 })
 const statusWord = (status: string) => ({ inbox: 'Inbox', todo: 'To do', in_progress: 'In progress', review: 'In review', done: 'Done', canceled: 'Canceled', cancelled: 'Canceled' } as Record<string, string>)[status] ?? status
@@ -244,13 +275,13 @@ export const Terminal = memo(function Terminal({ node }: { node: UiElement }) {
   const info = read.value?.terminal
   const status = info ? (info.alive ? 'Running' : info.exit_code ? `Exited with code ${info.exit_code}` : 'Finished') : undefined
   const tail = read.value?.lines ?? []
-  return <ProjectRow testId={`ui-${node.id}`} icon={T.terminal} title={info?.title || str(node.props, 'title') || 'Terminal'} detail={status}
+  return <ProjectRow testId={`ui-${node.id}`} icon={T.terminal} title={info?.title || str(node.props, 'title') || 'Terminal'} detail={status ?? (read.loading ? '' : undefined)}
     failed={failure(read.error, 'read the terminal')}
     trailing={info?.alive ? <div style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: t.green, flexShrink: 0 }} /> : undefined}
     onOpen={id ? () => { if (interactive) openTabFromPane(pane.id, { kind: 'terminal', id }) } : undefined}>
     {/* One line per row, cut at the edge as a terminal does; a long line is the terminal's to show. */}
-    {tail.some(line => line.trim()) && <div testId={`ui-${node.id}-tail`} style={{ display: 'flex', flexDirection: 'column', paddingLeft: 12, paddingRight: 12, paddingTop: 8, paddingBottom: 10, borderTopWidth: 1, borderColor: t.cardEdge, backgroundColor: ink(t, 0.02) }}>
-      {tail.map((line, i) => <Label key={i} color={t.textSecondary} size={12} lineHeight={17} font={FONT_MONO} truncate>{line || ' '}</Label>)}
-    </div>}
+    {tail.some(line => line.trim()) && <Well><div testId={`ui-${node.id}-tail`} style={{ display: 'flex', flexDirection: 'column', paddingLeft: SURFACE.padX, paddingRight: SURFACE.padX, paddingTop: 8, paddingBottom: 10 }}>
+      {tail.map((line, i) => <Label key={i} color={t.textSecondary} size={12} lineHeight={18} font={FONT_MONO} truncate>{line || ' '}</Label>)}
+    </div></Well>}
   </ProjectRow>
 })

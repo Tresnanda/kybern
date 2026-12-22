@@ -28,10 +28,14 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
 
 const DASH = 4, GAP = 3
 
-export function Slider({ value, min, max, onChange, onCommit, valueLabel, muted = false, 'aria-label': label, ariaValueText, disabled = false, testId, detents = false, limit, fill: grow = false }: {
+export function Slider({ value, min, max, onChange, onCommit, valueLabel, muted = false, 'aria-label': label, ariaValueText, disabled = false, testId, detents = false, limit, fill: grow = false, width: given, bare = false }: {
   value: number; min: number; max: number
   /** The track takes the free width of its row instead of 160. */
   fill?: boolean
+  /** With `fill`: the width the track is about to get, so it draws right before (and without) its first measurement. */
+  width?: number
+  /** No value beside the track: the caller shows it (`valueLabel` is then unused). */
+  bare?: boolean
   /** A tick under the rail at each integer stop. */
   detents?: boolean
   /** The largest value that can be chosen (default `max`); the rest of the rail reads as unavailable. */
@@ -59,7 +63,7 @@ export function Slider({ value, min, max, onChange, onCommit, valueLabel, muted 
     if (!grow || !renderer || id === undefined) return
     return observeElementBounds(renderer, { id }, (e) => { if (e.rect) setMeasured((old) => (old !== null && Math.abs(old - e.rect!.width) < 0.5 ? old : e.rect!.width)) })
   }, [grow, renderer])
-  const TRACK = grow ? Math.max(THUMB * 2, measured ?? FIXED_TRACK) : FIXED_TRACK
+  const TRACK = grow ? Math.max(THUMB * 2, measured ?? given ?? FIXED_TRACK) : FIXED_TRACK
   const x = (v: number) => THUMB / 2 + ((v - min) / (max - min)) * (TRACK - THUMB)
   const focus = useFocusRing()
   // A press and its release can arrive in one tick, before the drag state re-renders.
@@ -146,7 +150,7 @@ export function Slider({ value, min, max, onChange, onCommit, valueLabel, muted 
         <div style={{ position: 'absolute', left: 0, top: 12, width: THUMB / 2 + ratio * (TRACK - THUMB), height: 4, borderRadius: 2, backgroundColor: fill, pointerEvents: 'none' }} />
         <div style={{ position: 'absolute', left: ratio * (TRACK - THUMB), top: 6, width: THUMB, height: THUMB, borderRadius: THUMB / 2, backgroundColor: '#ffffff', boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 0.5, color: 'rgba(0, 0, 0, 0.25)' }, { offsetX: 0, offsetY: 1, blurRadius: 3, spreadRadius: 0, color: 'rgba(0, 0, 0, 0.3)' }], pointerEvents: 'none' }} />
       </div>
-      <div style={{ display: 'flex', width: 40, justifyContent: 'flex-end', flexShrink: 0 }}><Label color={t.textTertiary} size={13} lineHeight={18} style={{ fontVariantNumeric: 'tabular-nums' } as never}>{valueLabel}</Label></div>
+      {!bare && <div style={{ display: 'flex', width: 40, justifyContent: 'flex-end', flexShrink: 0 }}><Label color={t.textTertiary} size={13} lineHeight={18} style={{ fontVariantNumeric: 'tabular-nums' } as never}>{valueLabel}</Label></div>}
     </div>
   )
 }

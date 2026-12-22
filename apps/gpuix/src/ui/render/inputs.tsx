@@ -1,32 +1,38 @@
 // Inputs: Button, Slider, Switch, Checkbox, Segmented, Select, TextField, NumberField, Choice. Every control is the kit's.
 //
-// The block owns the value (`value` prop) and hears about changes through its handler (`onChange`, `onClick`…). The
-// runtime answers in its own time, so each control echoes the reader's change at once and takes the block's value
-// again as soon as the block sends a new one (`useEcho`). A `Slider` sends its value at most every `UI_LIMITS.minIntervalMs`
-// while it moves and once more on release.
-import { useEffect, useRef, useState } from 'react'
+// The block owns the value (`value` prop) and hears about changes through its handler (`onChange`, `onClick`…). Its answer
+// takes a round trip through the sandbox, so each control shows the reader's change at once and reconciles when the answer
+// settles (`useEcho`). A `Slider` sends its value at most every `UI_LIMITS.minIntervalMs` while it moves and once more on release.
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useGpuix, type PublicInstance } from '@gpuix/react'
 import { UI_LIMITS, type UiElement, type UiJson } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import { Button as KitButton, type ButtonVariant } from '../../kit/Button.tsx'
 import { Checkbox as KitCheckbox } from '../../kit/Checkbox.tsx'
+import { useControls } from '../../kit/controls.ts'
 import { Segmented as KitSegmented } from '../../kit/Segmented.tsx'
 import { Select as KitSelect } from '../../kit/Select.tsx'
 import { Slider as KitSlider } from '../../kit/Slider.tsx'
 import { Switch as KitSwitch } from '../../kit/Switch.tsx'
 import { TextField as KitTextField } from '../../kit/Field.tsx'
 import { TextArea as KitTextArea } from '../../kit/TextArea.tsx'
+import { DURATION, EASE } from '../../motion/kit.tsx'
+import { strokeDraw } from '../../motion/success.ts'
+import { PATCHED_NATIVE } from '../../native/local-build.ts'
 import { N } from '../../nav/glyphs.ts'
-import { ink, Label, useTheme } from '../../ui.tsx'
-import { GAP, UI_FONT, useUi } from './context.tsx'
-import { bool, handler, json, num, oneOf, onlyText, options, str, textOf, type Option } from './props.ts'
+import { T } from '../../transcript/glyphs.ts'
+import { Label, REDUCED_MOTION, useTheme } from '../../ui.tsx'
+import { CAPTION, UI_FONT, useActed, useKept, useUi } from './context.tsx'
+import { useEcho } from './echo.ts'
+import { Figures } from './figures.tsx'
+import { Flow } from './flow.tsx'
+import { segmentsWidth } from './layout.tsx'
+import { bool, handler, json, num, oneOf, options, str, textOf, type Option } from './props.ts'
+import { rowCorners, RowLine, Surface, SURFACE, useInset, useRowStates } from './surface.tsx'
 import { iconSource } from './text.tsx'
-import { UiChildren } from './Node.tsx'
+import { textWidth, useAvailable } from './width.tsx'
 
-/** The block's value, or the reader's newer change until the block answers with a value of its own. */
-export function useEcho<T>(prop: T): [T, (value: T) => void] {
-  const [state, setState] = useState({ prop, local: prop })
-  const current = Object.is(state.prop, prop) ? state.local : prop
-  return [current, value => setState({ prop, local: value })]
-}
+/** The block passed this value and hears about its changes: its answer is the truth. */
+const owned = (node: UiElement, value: string, on = 'onChange') => node.props[value] !== undefined && handler(node.props, on) !== undefined
 
 const labelOf = (node: UiElement, fallback = '') => str(node.props, 'label') ?? (textOf(node.children).trim() || fallback)
 
@@ -36,13 +42,26 @@ function useSend(node: UiElement, key: string) {
   return (...args: UiJson[]) => { if (interactive && name) dispatch(name, args) }
 }
 
+/** How long a button that copied says so. */
+const COPIED_MS = 1400
+const COPIES = /^copy\b/i
+
 export function Button({ node }: { node: UiElement }) {
   const send = useSend(node, 'onClick')
   const variant = oneOf<ButtonVariant>(node.props, 'variant', ['primary', 'secondary', 'ghost'], 'secondary')
-  const icon = iconSource(str(node.props, 'icon'))
   const text = labelOf(node, 'Continue')
+  const [copied, setCopied] = useState(false)
+  const pressed = useActed('copy', () => setCopied(true))
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), COPIED_MS)
+    return () => clearTimeout(timer)
+  }, [copied])
+  // A copy button wears the copy glyph whatever the block named, so its check has a place to land.
+  const rest = COPIES.test(text) ? T.copy : iconSource(str(node.props, 'icon'))
+  const icon = copied ? N.check : rest
   return <div style={{ display: 'flex', flexDirection: 'row' }}>
-    <KitButton testId={`ui-${node.id}`} variant={variant} danger={bool(node.props, 'danger')} disabled={bool(node.props, 'disabled')} {...(icon ? { icon } : {})} onClick={() => send()}>{text}</KitButton>
+    <KitButton testId={`ui-${node.id}`} variant={variant} danger={bool(node.props, 'danger')} disabled={bool(node.props, 'disabled')} swapIcon {...(icon ? { icon } : {})} onClick={() => { pressed(); send() }}>{text}</KitButton>
   </div>
 }
 
@@ -62,10 +81,11 @@ export function Slider({ node }: { node: UiElement }) {
   // The kit slider moves in whole steps: it runs over step indices and this maps them back.
   const stops = Math.max(1, Math.round((max - min) / step))
   const toValue = (i: number) => Number((min + i * step).toFixed(6))
-  const [value, setValue] = useEcho(num(node.props, 'value', min))
+  const [value, setValue] = useEcho(num(node.props, 'value', min), owned(node, 'value'))
   const index = Math.round((Math.min(max, Math.max(min, value)) - min) / step)
   const label = str(node.props, 'label')
   const shown = formatValue(value, str(node.props, 'format'), str(node.props, 'unit'))
+  const available = useAvailable()
   const last = useRef(0), pending = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => () => { if (pending.current) clearTimeout(pending.current) }, [])
   const change = (i: number, commit: boolean) => {
@@ -76,39 +96,46 @@ export function Slider({ node }: { node: UiElement }) {
     if (commit || wait <= 0) { last.current = Date.now(); send(next) }
     else pending.current = setTimeout(() => { pending.current = null; last.current = Date.now(); send(next) }, wait)
   }
-  // With a label the track takes the rest of the row; alone it keeps the kit's width, so it sits well beside other controls.
-  return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: GAP.md, minWidth: 0 }}>
-    {label && <Label color={t.text} size={13} style={{ flexShrink: 1, maxWidth: 200, minWidth: 48 }} truncate>{label}</Label>}
-    <KitSlider testId={`ui-${node.id}-slider`} fill={!!label} min={0} max={stops} value={index} valueLabel={shown.length <= 6 ? shown : ''} aria-label={label ?? 'Value'} ariaValueText={shown}
-      onChange={i => change(i, false)} onCommit={i => change(i, true)} />
-    {shown.length > 6 && <Label color={t.textTertiary} size={13} style={{ fontVariantNumeric: 'tabular-nums' } as never}>{shown}</Label>}
+  // The value reads beside its label, on the line above; the track under them has the full width to be precise in.
+  const track = <KitSlider testId={`ui-${node.id}-slider`} fill bare width={label ? available : Math.max(96, available - textWidth(shown, 13, 500) - 24)} min={0} max={stops} value={index} valueLabel="" aria-label={label ?? 'Value'} ariaValueText={shown}
+    onChange={i => change(i, false)} onCommit={i => change(i, true)} />
+  const figure = <Figures text={shown} color={label ? t.textSecondary : t.text} size={13} lineHeight={18} weight={500} />
+  if (!label) return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 12, minWidth: 0 }}>{track}{figure}</div>
+  return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+    <div style={{ display: 'flex', flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+      <Label color={t.text} size={13} lineHeight={18} weight={500} truncate>{label}</Label>
+      {figure}
+    </div>
+    <div style={{ display: 'flex', flexDirection: 'row' }}>{track}</div>
   </div>
 }
 
-function LabeledToggle({ node, control }: { node: UiElement; control: React.ReactNode }) {
+/** A toggle and its words, side by side: the words are part of the target. */
+function LabeledToggle({ node, control, onToggle }: { node: UiElement; control: ReactNode; onToggle: () => void }) {
   const t = useTheme()
   const label = labelOf(node)
   const detail = str(node.props, 'detail')
-  return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: GAP.md, minWidth: 0 }}>
-    {node.type === 'Checkbox' && control}
-    <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-      {label && <Label color={t.text} size={13} style={{ whiteSpace: 'normal' }}>{label}</Label>}
-      {detail && <Label color={t.textSecondary} size={12} style={{ whiteSpace: 'normal' }}>{detail}</Label>}
+  return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'row', alignItems: 'flex-start', gap: 8, minWidth: 0 }}>
+    <div style={{ display: 'flex', alignItems: 'center', height: 20, flexShrink: 0 }}>{control}</div>
+    <div onClick={onToggle} style={{ display: 'flex', flexDirection: 'column', flexShrink: 1, flexBasis: Math.ceil(Math.max(textWidth(label, 13), textWidth(detail ?? '', 12))) + 4, minWidth: 0, cursor: 'pointer' }}>
+      {label && <Label color={t.text} size={13} lineHeight={20} style={{ whiteSpace: 'normal' }}>{label}</Label>}
+      {detail && <Label color={t.textSecondary} size={12} lineHeight={17} style={{ whiteSpace: 'normal' }}>{detail}</Label>}
     </div>
-    {node.type !== 'Checkbox' && control}
   </div>
 }
 
 export function Switch({ node }: { node: UiElement }) {
   const send = useSend(node, 'onChange')
-  const [checked, setChecked] = useEcho(bool(node.props, 'checked', bool(node.props, 'value')))
-  return <LabeledToggle node={node} control={<KitSwitch testId={`ui-${node.id}-switch`} aria-label={labelOf(node, 'Switch')} checked={checked} disabled={bool(node.props, 'disabled')} onCheckedChange={next => { setChecked(next); send(next) }} />} />
+  const [checked, setChecked] = useEcho(bool(node.props, 'checked', bool(node.props, 'value')), handler(node.props, 'onChange') !== undefined)
+  const change = (next: boolean) => { if (!bool(node.props, 'disabled')) { setChecked(next); send(next) } }
+  return <LabeledToggle node={node} onToggle={() => change(!checked)} control={<KitSwitch testId={`ui-${node.id}-switch`} aria-label={labelOf(node, 'Switch')} checked={checked} disabled={bool(node.props, 'disabled')} onCheckedChange={change} />} />
 }
 
 export function Checkbox({ node }: { node: UiElement }) {
   const send = useSend(node, 'onChange')
-  const [checked, setChecked] = useEcho(bool(node.props, 'checked', bool(node.props, 'value')))
-  return <LabeledToggle node={node} control={<KitCheckbox testId={`ui-${node.id}-check`} aria-label={labelOf(node, 'Checkbox')} checked={checked} disabled={bool(node.props, 'disabled')} onCheckedChange={next => { setChecked(!!next); send(!!next) }} />} />
+  const [checked, setChecked] = useEcho(bool(node.props, 'checked', bool(node.props, 'value')), handler(node.props, 'onChange') !== undefined)
+  const change = (next: boolean) => { if (!bool(node.props, 'disabled')) { setChecked(next); send(next) } }
+  return <LabeledToggle node={node} onToggle={() => change(!checked)} control={<KitCheckbox testId={`ui-${node.id}-check`} aria-label={labelOf(node, 'Checkbox')} checked={checked} disabled={bool(node.props, 'disabled')} onCheckedChange={next => change(!!next)} />} />
 }
 
 /** The option a value names (`value` compares as JSON). */
@@ -116,34 +143,38 @@ const keyOfValue = (list: Option[], value: UiJson | undefined) => list.find(o =>
 
 export function Segmented({ node }: { node: UiElement }) {
   const send = useSend(node, 'onChange')
-  const list = options(node.props).slice(0, 6)
-  const [key, setKey] = useEcho(keyOfValue(list, json(node.props, 'value')) || list[0]?.key || '')
+  const width = useAvailable()
+  const list = options(node.props).slice(0, 8)
+  const [key, setKey] = useEcho(keyOfValue(list, json(node.props, 'value')) || list[0]?.key || '', owned(node, 'value'))
   if (!list.length) return null
-  return <div style={{ display: 'flex', flexDirection: 'row' }}>
-    <KitSegmented testId={`ui-${node.id}`} size="sm" aria-label={str(node.props, 'label', 'Options')} value={key}
-      options={list.map(o => ({ value: o.key, label: o.label }))}
-      onChange={next => { setKey(next); send(list.find(o => o.key === next)?.value ?? next) }} />
-  </div>
+  const change = (next: string) => { setKey(next); send(list.find(o => o.key === next)?.value ?? next) }
+  const need = segmentsWidth(list.map(o => o.label))
+  // Labels that would be cut to a syllable are better read whole in a menu.
+  if (need > width * 1.25) return <div style={{ display: 'flex', flexDirection: 'row' }}><KitSelect testId={`ui-${node.id}`} label={str(node.props, 'label', 'Options')} value={key} options={list.map(o => ({ value: o.key, label: o.label }))} onValueChange={change} /></div>
+  return <KitSegmented testId={`ui-${node.id}`} size="md" fill={need > width} aria-label={str(node.props, 'label', 'Options')} value={key}
+    options={list.map(o => ({ value: o.key, label: o.label }))} onChange={change} />
 }
 
+/** A field and what it is called, above it. Fields keep a readable width in a wide reply. */
+const FIELD_WIDTH = 320
 export function Select({ node }: { node: UiElement }) {
-  const t = useTheme()
   const send = useSend(node, 'onChange')
+  const width = useAvailable()
   const list = options(node.props).slice(0, 200)
-  const [key, setKey] = useEcho(keyOfValue(list, json(node.props, 'value')) || null)
+  const [key, setKey] = useEcho<string | null>(keyOfValue(list, json(node.props, 'value')) || null, owned(node, 'value'))
   const label = str(node.props, 'label')
-  return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: GAP.md, minWidth: 0 }}>
-    {label && <Label color={t.text} size={13} style={{ flexGrow: 1, flexBasis: 0 }} truncate>{label}</Label>}
-    <KitSelect testId={`ui-${node.id}-select`} label={label ?? 'Choose'} placeholder={str(node.props, 'placeholder', 'Choose…')} value={key}
+  return <Field node={node} label={label}>
+    <KitSelect testId={`ui-${node.id}-select`} label={label ?? 'Choose'} placeholder={str(node.props, 'placeholder', 'Choose…')} value={key} width={Math.min(FIELD_WIDTH, width || FIELD_WIDTH)}
       options={list.map(o => ({ value: o.key, label: o.label }))}
       onValueChange={next => { setKey(next); send(list.find(o => o.key === next)?.value ?? next) }} />
-  </div>
+  </Field>
 }
 
 export function TextField({ node }: { node: UiElement }) {
   const send = useSend(node, 'onChange')
   const submit = useSend(node, 'onSubmit')
-  const [text, setText] = useEcho(str(node.props, 'value', ''))
+  const width = useAvailable()
+  const [text, setText] = useEcho(str(node.props, 'value', ''), owned(node, 'value'))
   const label = str(node.props, 'label', 'Text')
   const change = (next: string) => { setText(next); send(next) }
   // `multiline`: the kit's text area, three lines growing to twelve; Enter starts a new line, so leaving it submits.
@@ -152,7 +183,7 @@ export function TextField({ node }: { node: UiElement }) {
       ? <KitTextArea testId={`ui-${node.id}-field`} label={label} placeholder={str(node.props, 'placeholder')} value={text} onChange={change} onBlur={() => submit(text)}
         minRows={3} maxRows={12} width="100%" />
       : <KitTextField testId={`ui-${node.id}-field`} label={label} placeholder={str(node.props, 'placeholder')} value={text} mono={bool(node.props, 'mono')}
-        onChange={change} onSubmit={() => submit(text)} width="100%" />}
+        onChange={change} onSubmit={() => submit(text)} width={Math.min(FIELD_WIDTH * 1.25, width || FIELD_WIDTH)} />}
   </Field>
 }
 
@@ -160,7 +191,7 @@ export function NumberField({ node }: { node: UiElement }) {
   const send = useSend(node, 'onChange')
   const min = num(node.props, 'min', -Infinity), max = num(node.props, 'max', Infinity)
   const value = num(node.props, 'value', 0)
-  const [draft, setDraft] = useEcho(String(value))
+  const [draft, setDraft] = useEcho(String(value), false)
   const unit = str(node.props, 'unit')
   const commit = () => {
     const next = Number(draft)
@@ -178,51 +209,93 @@ export function NumberField({ node }: { node: UiElement }) {
 
 function UnitLabel({ unit }: { unit: string }) {
   const t = useTheme()
-  return <div style={{ display: 'flex', flexShrink: 0, pointerEvents: 'none' }}><Label color={t.textTertiary} size={12}>{unit}</Label></div>
+  return <div style={{ display: 'flex', flexShrink: 0, pointerEvents: 'none' }}><Label color={t.textSecondary} size={12}>{unit}</Label></div>
 }
 
 function Field({ node, label, children }: { node: UiElement; label?: string; children: React.ReactNode }) {
   const t = useTheme()
   return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
-    {label && <Label color={t.textSecondary} size={12} weight={500}>{label}</Label>}
+    {label && <Label color={t.textSecondary} size={CAPTION.size} lineHeight={CAPTION.lineHeight} weight={500}>{label}</Label>}
     {children}
   </div>
 }
 
+/** A choice's mark: an empty ring that says "pick one", then the accent disc with its check drawing in. */
+const MARK = 18
+const CHECK = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6"><path d="M7 12.6 10.4 16 17 8.6"/></svg>'
+function Mark({ on, quiet, draw }: { on: boolean; quiet: boolean; draw: boolean }) {
+  const c = useControls()
+  const move = { duration: REDUCED_MOTION ? 0 : DURATION.quick, ease: [...EASE.out] as [number, number, number, number] }
+  const stroke = on && draw ? strokeDraw(24, 60) : undefined
+  return <div style={{ position: 'relative', width: MARK, height: MARK, flexShrink: 0, pointerEvents: 'none' }}>
+    <div paintTransform={PATCHED_NATIVE ? { initial: false, animate: { opacity: quiet || on ? 0 : 1 }, transition: move } : undefined}
+      style={{ position: 'absolute', left: 0, top: 0, width: MARK, height: MARK, borderRadius: MARK / 2, borderWidth: 1.5, borderColor: c.check.edge }} />
+    {on && <div paintTransform={PATCHED_NATIVE && draw ? { initial: { opacity: 0, ...(REDUCED_MOTION ? {} : { scale: 0.8 }) }, animate: { opacity: 1, ...(REDUCED_MOTION ? {} : { scale: 1 }) }, transition: { ...move, duration: DURATION.quick } } : undefined}
+      style={{ position: 'absolute', left: 0, top: 0, width: MARK, height: MARK, borderRadius: MARK / 2, backgroundColor: c.check.on }}>
+      <svg source={CHECK} {...(stroke ? { paintAnimation: stroke } : {})} style={{ width: MARK, height: MARK, color: c.check.tick }} />
+    </div>}
+  </div>
+}
+
 /**
- * One tap answers: each option is a row; choosing it calls `onChoose` with the option's value, or, with no handler,
- * replies in the thread as the reader ("Chose Portland", the value as JSON for the agent). The chosen row keeps its
- * mark and the others step back, so the block reads as answered.
+ * One tap answers: the options are rows of one surface, each led by a ring. Choosing one calls `onChoose` with the option's
+ * value, or, with no handler, replies in the thread as the reader ("Portland", the value as JSON for the agent). The chosen row
+ * keeps its check and the others step back, so the block reads as answered: now, and whenever the transcript says it was
+ * (`UiRenderContext.answered`). ↑ and ↓ move between rows, Enter or Space chooses.
  */
 export function Choice({ node }: { node: UiElement }) {
   const t = useTheme()
-  const { act, interactive, dispatch } = useUi()
+  const flat = useInset()
+  const { act, interactive, dispatch, answered } = useUi()
+  const renderer = useGpuix()?.renderer
   const name = handler(node.props, 'onChoose')
   const list = options(node.props).slice(0, 12)
-  const [chosen, setChosen] = useState<string | null>(() => keyOfValue(list, json(node.props, 'value')) || null)
+  const rows = useRef(new Map<number, PublicInstance>())
+  const [picked, setPicked] = useKept<string | null>(`${node.id}:chosen`, () => keyOfValue(list, json(node.props, 'value')) || null)
+  const [draw, setDraw] = useState(false)
+  const chosen = picked ?? (answered === undefined ? null : keyOfValue(list, answered) || null)
+  // An answer that was sent cannot be taken back, whether this row sent it or the block's own `kybern.reply` did. A block that only
+  // listens lets the reader change their mind.
+  const [sent, setSent] = useKept(`${node.id}:sent`, () => false)
+  const pressed = useActed('reply', () => setSent(true))
+  const done = chosen !== null && (!name || sent || answered !== undefined)
   const choose = (option: Option) => {
-    if (!interactive || (chosen && !name)) return
-    setChosen(option.key)
+    if (!interactive || done || chosen === option.key) return
+    setDraw(true)
+    setPicked(option.key)
+    pressed()
     if (name) dispatch(name, [option.value])
     else act({ kind: 'reply', text: option.label, label: option.label, value: option.value })
   }
-  return <div testId={`ui-${node.id}`} role="radiogroup" style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
-    {str(node.props, 'label') && <Label color={t.textSecondary} size={13} style={{ whiteSpace: 'normal' }}>{str(node.props, 'label')!}</Label>}
-    {!onlyText(node.children) || textOf(node.children).trim() ? <UiChildren nodes={node.children} /> : null}
-    {list.map(option => {
-      const on = chosen === option.key
-      const quiet = chosen !== null && !on
-      return <div key={option.key} testId={`ui-${node.id}-option-${option.key}`} role="radio" aria-checked={on} tabIndex={0}
-        onClick={() => choose(option)} onKeyDown={e => { if (e.key === 'enter' || e.key === 'space') choose(option) }}
-        style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 40, paddingLeft: 12, paddingRight: 12, paddingTop: 8, paddingBottom: 8, borderRadius: 9, borderWidth: 1,
-          borderColor: on ? t.link : t.cardEdge, backgroundColor: on ? ink(t, 0.04) : 'transparent', opacity: quiet ? 0.55 : 1,
-          ...(chosen && !name ? {} : { cursor: 'pointer', hover: { backgroundColor: ink(t, 0.04) } }), focusVisible: { outlineWidth: 2, outlineColor: t.link, outlineOffset: 1 } }}>
-        <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+  const focus = (i: number) => { const row = rows.current.get((i + list.length) % list.length); if (row) renderer?.focusElement?.(row.id) }
+  const states = useRowStates(!done)
+  const label = str(node.props, 'label')
+  const at = Math.max(0, list.findIndex(o => o.key === chosen))
+  const body = list.map((option, i) => {
+    const on = chosen === option.key
+    const quiet = chosen !== null && !on
+    return <div key={option.key} style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+      {i > 0 && <RowLine inset={(flat ? 0 : SURFACE.padX) + MARK + 10} />}
+      <div ref={(row: PublicInstance | null) => { if (row) rows.current.set(i, row); else rows.current.delete(i) }}
+        testId={`ui-${node.id}-option-${option.key}`} role="radio" aria-checked={on} aria-label={option.label} aria-disabled={done || undefined} tabIndex={i === at && !done ? 0 : -1}
+        onClick={() => choose(option)}
+        onKeyDown={e => {
+          if (e.key === 'enter' || e.key === 'space') { e.preventDefault?.(); choose(option) }
+          else if (e.key === 'down' || e.key === 'up') { e.preventDefault?.(); focus(i + (e.key === 'down' ? 1 : -1)) }
+        }}
+        style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: option.detail ? 54 : 42, paddingLeft: flat ? 0 : SURFACE.padX, paddingRight: SURFACE.padX, paddingTop: 8, paddingBottom: 8, ...(flat ? { borderRadius: 8 } : rowCorners(i === 0, i === list.length - 1)), ...states }}>
+        <Mark on={on} quiet={quiet} draw={draw} />
+        <div paintTransform={PATCHED_NATIVE ? { initial: false, animate: { opacity: quiet ? 0.5 : 1 }, transition: { duration: DURATION.quick, ease: [...EASE.out] } } : undefined}
+          style={{ display: 'flex', flexDirection: 'column', gap: 1, flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
           <text style={{ color: t.text, fontSize: 14, lineHeight: 20, fontWeight: 500, fontFamily: UI_FONT }}>{option.label}</text>
           {option.detail && <text style={{ color: t.textSecondary, fontSize: 12, lineHeight: 17, fontFamily: UI_FONT }}>{option.detail}</text>}
         </div>
-        {on && <svg source={N.check} style={{ width: 16, height: 16, flexShrink: 0, color: t.link }} />}
       </div>
-    })}
+    </div>
+  })
+  return <div testId={`ui-${node.id}`} role="radiogroup" aria-label={label} style={{ display: 'flex', flexDirection: 'column', gap: 8, flexGrow: 1, minWidth: 0 }}>
+    {label && <text style={{ color: t.text, fontSize: 14, lineHeight: 20, fontWeight: 600, fontFamily: UI_FONT }}>{label}</text>}
+    {textOf(node.children).trim() ? <Flow nodes={node.children} /> : null}
+    {list.length > 0 && (flat ? <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>{body}</div> : <Surface>{body}</Surface>)}
   </div>
 }

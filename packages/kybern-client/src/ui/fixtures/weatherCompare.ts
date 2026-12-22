@@ -1,4 +1,4 @@
-// OpenAI-style: compare the weekend weather in three cities and recommend one (a helper component and a Choice).
+// OpenAI-style: compare the weekend weather in three cities, the recommendation first (a helper component and a Choice).
 export default `<script>
   const cities = [
     { name: "Portland", high: 14, low: 7, rain: 70, wind: 18 },
@@ -10,16 +10,18 @@ export default `<script>
   function CityCard({ city }) {
     return (
       <Card title={city.name} tone={city === best ? "success" : "neutral"}>
-        <Stat label="High / low" value={\`\${city.high}° / \${city.low}°\`} />
-        <Text size="sm" muted>Rain {city.rain}% · wind {city.wind} km/h</Text>
+        <Stat label="High" value={\`\${city.high}°\`} hint={\`Low \${city.low}°\`} />
+        <Text size="sm" muted>Wind {city.wind} km/h</Text>
       </Card>
     )
   }
 </script>
+<Heading level={2}>{best.name} has the best weekend</Heading>
+<Text>Warmest and driest of the three, with the lightest wind.</Text>
 <Grid columns={3}>
   {cities.map(c => <CityCard key={c.name} city={c} />)}
 </Grid>
-<Chart kind="bar" data={cities} x="name" y={["high", "rain"]} height={160} />
-<Callout tone="info" title={\`Go to \${best.name}\`}>Warmest and driest of the three, with the lightest wind.</Callout>
-<Choice label="Plan the trip to" options={cities.map(c => ({ label: c.name, value: c.name, hint: \`\${c.high}°, rain \${c.rain}%\` }))} />
+<Heading level={3}>Chance of rain</Heading>
+<Chart kind="bar" data={cities} x="name" y="rain" unit="%" height={140} />
+<Choice label="Where should I plan the trip?" options={cities.map(c => c.name)} />
 `;

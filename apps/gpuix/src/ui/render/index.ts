@@ -1,11 +1,13 @@
 // Every catalog component's GPUIX renderer, registered with the node dispatcher (`Node.tsx`).
 import { Chart } from './chart.tsx'
 import { Badge, Callout, Code, Heading, Icon, Kbd, Text } from './text.tsx'
-import { Image, Item, List, Meter, Progress, RowElement, Stat, Step, Steps, Table, Timeline } from './data.tsx'
+import { Image, Item, List, Meter, Progress, RowElement, Stat, Step, Steps, Timeline } from './data.tsx'
 import { Drawing, Shape } from './drawing.tsx'
 import { Button, Checkbox, Choice, NumberField, Segmented, Select, Slider, Switch, TextField } from './inputs.tsx'
-import { Card, Details, Divider, Grid, Spacer, Stack, Tab, Tabs } from './layout.tsx'
+import { asRow, Details } from './groups.tsx'
+import { Card, Divider, Grid, Spacer, Stack, Tab, Tabs } from './layout.tsx'
 import { registerUiComponents, type UiComponent } from './Node.tsx'
+import { Table } from './table.tsx'
 import { Commit, Diff, File, Note, Pr, Task, Terminal, Thread } from './project.tsx'
 
 export const UI_RENDERERS: Record<string, UiComponent> = {
@@ -14,7 +16,7 @@ export const UI_RENDERERS: Record<string, UiComponent> = {
   Stat, Table, Row: RowElement, Cell: RowElement, List, Item, Progress, Meter, Chart, Timeline, Event: RowElement, Steps, Step, Image,
   Drawing, Line: Shape, Rect: Shape, Circle: Shape, Path: Shape, Polyline: Shape, Polygon: Shape, Ellipse: Shape, Label: Shape, Group: Shape,
   Button, Slider, Switch, Checkbox, Segmented, Select, TextField, NumberField, Choice,
-  File, Diff, Commit, Pr, Task, Note, Thread, Terminal,
+  File: asRow(File), Diff: asRow(Diff), Commit: asRow(Commit), Pr: asRow(Pr), Task: asRow(Task), Note: asRow(Note), Thread: asRow(Thread), Terminal: asRow(Terminal),
 }
 registerUiComponents(UI_RENDERERS)
 

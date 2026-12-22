@@ -20,9 +20,10 @@ export default `<script>
     { test: "parser › every fixture", suite: "unit", s: 6.1 },
   ].filter(t => t.suite === suite)
   const first = runs[0][suite], last = runs[runs.length - 1][suite]
+  const slower = last - first
 </script>
 <Segmented options={["unit", "integration", "e2e"]} value={suite} onChange={setSuite} />
-<Chart kind="area" data={runs} x="run" y={suite} height={160} />
-<Stat label={\`\${suite} suite, last run\`} value={\`\${last} s\`} delta={last - first} better="down" hint={\`since \${runs[0].run}\`} />
-<Table columns={["Slowest test", "Seconds"]} rows={slow.map(t => [t.test, t.s])} />
+<Chart kind="area" data={runs} x="run" y={suite} unit="s" height={160} />
+<Stat label={\`Since \${runs[0].run}\`} value={\`+\${slower} s\`} hint={\`\${Math.round((slower / first) * 100)}% slower\`} />
+<Table columns={["Slowest tests", "Time"]} rows={slow.map(t => [t.test, \`\${t.s.toFixed(1)} s\`])} />
 `;

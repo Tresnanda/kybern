@@ -1,23 +1,14 @@
-// Coding: compare two libraries and let the reader pick (a handler that replies).
+// Coding: compare two libraries and let the reader pick (a handler that replies with more than the label).
 export default `<script>
   const libs = [
-    { name: "zod", size: 13.2, weekly: "28M", types: "inferred", errors: "detailed" },
-    { name: "valibot", size: 1.4, weekly: "2.1M", types: "inferred", errors: "detailed" },
+    { name: "zod", size: "13.2 kB", weekly: "28M", style: "Method chains", why: "Nothing to migrate" },
+    { name: "valibot", size: "1.4 kB", weekly: "2.1M", style: "Composed functions", why: "11.8 kB less on every page" },
   ]
-  const [chosen, setChosen] = useState(null)
-  const choose = (value) => {
-    setChosen(value)
-    kybern.reply(\`Use \${value} for request validation.\`, { label: \`Chose \${value}\`, value: { library: value } })
-  }
+  const choose = (name) => kybern.reply(\`Use \${name} for request validation.\`, { label: \`Use \${name}\`, value: { library: name } })
 </script>
 <Table
-  columns={[{ key: "name", label: "Library" }, { key: "size", label: "Min+gz (kB)" }, { key: "weekly", label: "Weekly downloads" }, { key: "errors", label: "Errors" }]}
+  columns={[{ key: "name", label: "Library" }, { key: "style", label: "Style" }, { key: "size", label: "Min + gzip" }, { key: "weekly", label: "Downloads a week" }]}
   rows={libs}
 />
-<Grid columns={2}>
-  <Stat label="Bundle saved with valibot" value={\`\${(libs[0].size - libs[1].size).toFixed(1)} kB\`} better="down" delta={-(libs[0].size - libs[1].size)} />
-  <Stat label="Ecosystem" value="zod" hint="tRPC, react-hook-form adapters" />
-</Grid>
-<Choice label="Which one?" options={libs.map(l => l.name)} onChoose={choose} />
-{chosen && <Text muted>Sent: use {chosen}.</Text>}
+<Choice label="Which one should I use?" options={libs.map(l => ({ label: l.name, value: l.name, hint: l.why }))} onChoose={choose} />
 `;

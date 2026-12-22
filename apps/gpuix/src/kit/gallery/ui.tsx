@@ -1,5 +1,7 @@
 // Kybern UI blocks at the transcript's column width.
 //   KIT_SECTION=ui-examples UI_PAGE=1|2         the shared ```ui sources (`UI_FIXTURES`) run by the real engine, six a page
+//                                               (UI_WIDTH=<px> UI_ACROSS=<columns>)
+//   KIT_SECTION=ui-stress UI_PAGE=1|2|3         sources that push on the layout (`ui/stress.ts`)
 //   KIT_SECTION=ui-stream UI_EXAMPLE=<name>     one of them at four points of its source as it streams, side by side
 //   KIT_SECTION=ui-catalog                      one of each catalog component (a hand-built tree, `ui/examples.ts`)
 //   KIT_SECTION=ui-hand UI_PAGE=1|2             the ten hand-built trees (`fixtureSession`), five a page
@@ -11,6 +13,7 @@ import { useTheme, Label } from '../../ui.tsx'
 import { createGpuixUiSession } from '../../ui/engine/index.ts'
 import { catalogProgram, UI_EXAMPLES } from '../../ui/examples.ts'
 import { fixtureSession, type FixtureProgram } from '../../ui/fixture.ts'
+import { UI_STRESS } from '../../ui/stress.ts'
 import { UiBlockView } from '../../ui/UiBlock.tsx'
 
 const HOST: UiHost = { act() {}, environment: () => ({ dark: true, reducedMotion: true, width: 560 }) }
@@ -23,7 +26,7 @@ function RealBlock({ source, complete = true, width, title }: { source: string; 
   useEffect(() => () => session.dispose(), [session])
   return <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width, flexShrink: 0 }}>
     {title && <Label color={t.textTertiary} size={12}>{title}</Label>}
-    <UiBlockView session={session} width={width} source={source} threadId={null} />
+    <UiBlockView session={session} width={width} source={source} threadId={null} streaming={!complete} />
   </div>
 }
 
@@ -48,10 +51,23 @@ function Catalog() {
 function Examples() {
   const page = Number(process.env.UI_PAGE ?? 1)
   const shown = UI_FIXTURES.slice((page - 1) * 6, page * 6)
-  const columns = [shown.filter((_, i) => i % 2 === 0), shown.filter((_, i) => i % 2 === 1)]
+  const width = Number(process.env.UI_WIDTH ?? 560), across = Number(process.env.UI_ACROSS ?? 2)
+  const columns = Array.from({ length: across }, (_, c) => shown.filter((_, i) => i % across === c))
   return <div testId="ui-gallery" style={{ display: 'flex', flexDirection: 'row', justifyContent: 'center', alignItems: 'flex-start', gap: 48, padding: 32 }}>
     {columns.map((column, c) => <div key={c} style={{ display: 'flex', flexDirection: 'column', gap: 44 }}>
-      {column.map(f => <RealBlock key={f.name} source={f.source} width={560} title={f.name} />)}
+      {column.map(f => <RealBlock key={f.name} source={f.source} width={width} title={f.name} />)}
+    </div>)}
+  </div>
+}
+
+/** Sources that push on the layout: long words, empty and long tables, deep nesting, charts of every size. `UI_WIDTH` narrows them. */
+function Stress() {
+  const page = Number(process.env.UI_PAGE ?? 1), width = Number(process.env.UI_WIDTH ?? 360), across = Number(process.env.UI_ACROSS ?? 3)
+  const shown = UI_STRESS.filter(s => s.page === page)
+  const columns = Array.from({ length: across }, (_, c) => shown.filter((_, i) => i % across === c))
+  return <div testId="ui-gallery" style={{ display: 'flex', flexDirection: 'row', justifyContent: 'center', alignItems: 'flex-start', gap: 40, padding: 28 }}>
+    {columns.map((column, c) => <div key={c} style={{ display: 'flex', flexDirection: 'column', gap: 36 }}>
+      {column.map(s => <RealBlock key={s.name} source={s.source} width={width} title={s.name} />)}
     </div>)}
   </div>
 }
@@ -90,4 +106,4 @@ function HandStream() {
   </div>
 }
 
-export const sections: Record<string, ComponentType> = { 'ui-catalog': Catalog, 'ui-examples': Examples, 'ui-stream': Stream, 'ui-hand': Hand, 'ui-hand-stream': HandStream }
+export const sections: Record<string, ComponentType> = { 'ui-catalog': Catalog, 'ui-examples': Examples, 'ui-stress': Stress, 'ui-stream': Stream, 'ui-hand': Hand, 'ui-hand-stream': HandStream }

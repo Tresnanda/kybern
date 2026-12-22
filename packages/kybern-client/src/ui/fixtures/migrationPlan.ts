@@ -1,22 +1,17 @@
-// Coding: a database migration plan in steps, with a copy button per command.
+// Coding: a database migration plan in steps, a command each, with a warning only on the step that needs one.
 export default `<script>
   const steps = [
-    { title: "Add the nullable column", cmd: "ALTER TABLE orders ADD COLUMN region text;", risk: "low" },
-    { title: "Backfill in batches", cmd: "UPDATE orders SET region = 'eu' WHERE id BETWEEN $1 AND $2;", risk: "medium" },
-    { title: "Deploy readers", cmd: "kybern deploy api --canary 10", risk: "low" },
-    { title: "Make it NOT NULL", cmd: "ALTER TABLE orders ALTER COLUMN region SET NOT NULL;", risk: "high" },
+    { title: "Add the nullable column", why: "Safe to run any time: nothing reads it yet.", cmd: "ALTER TABLE orders ADD COLUMN region text;", lang: "sql" },
+    { title: "Backfill in batches", why: "10,000 rows at a time, so replicas keep up.", cmd: "UPDATE orders SET region = 'eu'\\nWHERE id BETWEEN $1 AND $2;", lang: "sql" },
+    { title: "Deploy the readers", why: "Watch the error rate for an hour before going on.", cmd: "kybern deploy api --canary 10", lang: "sh" },
+    { title: "Make it NOT NULL", lock: "Takes a lock on orders for about 2 s at 40M rows. Run it outside peak hours.", cmd: "ALTER TABLE orders ALTER COLUMN region SET NOT NULL;", lang: "sql" },
   ]
-  const tone = { low: "success", medium: "warning", high: "danger" }
 </script>
-<Callout tone="warning" title="Downtime">None expected; step 4 takes a brief lock on orders (≈2 s at 40M rows).</Callout>
 <Steps>
-  {steps.map((s, i) => (
-    <Step key={i} title={s.title}>
-      <Stack direction="row" gap="sm" align="center">
-        <Badge tone={tone[s.risk]}>{s.risk} risk</Badge>
-        <Button variant="ghost" icon="link" onClick={() => kybern.copy(s.cmd)}>Copy</Button>
-      </Stack>
-      <Code lang="sql">{s.cmd}</Code>
+  {steps.map(s => (
+    <Step key={s.title} title={s.title}>
+      {s.lock ? <Callout tone="warning" title="Short lock">{s.lock}</Callout> : <Text>{s.why}</Text>}
+      <Code lang={s.lang}>{s.cmd}</Code>
     </Step>
   ))}
 </Steps>

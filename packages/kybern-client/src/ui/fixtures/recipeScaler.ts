@@ -12,8 +12,8 @@ export default `<script>
   const scale = servings / base
   const fmt = (n) => n >= 10 ? Math.round(n) : Math.round(n * 4) / 4
 </script>
-<Heading level={2}>Carbonara for {servings}</Heading>
-<Slider label="Servings" min={1} max={12} step={1} value={servings} onChange={setServings} format="{value} people" />
+<Heading level={2}>Carbonara</Heading>
+<Slider label="Servings" min={1} max={12} step={1} value={servings} onChange={setServings} />
 <Table
   columns={["Ingredient", "Amount"]}
   rows={ingredients.map(i => [i.name, \`\${fmt(i.amount * scale)} \${i.unit}\`.trim()])}

@@ -50,6 +50,8 @@ export interface ButtonProps {
   label?: string
   /** A label that reports state ("Send" → "Sending…"): the old text leaves while the new one rises in. */
   swap?: boolean
+  /** The leading glyph cross-fades when it changes (copy → check, play → pause). */
+  swapIcon?: boolean
   /** After the label, before the chevron (a rotating `Chevron`). */
   trailing?: ReactNode
   /** Full width; a full-width button never squashes. */
@@ -58,7 +60,7 @@ export interface ButtonProps {
   style?: StyleDesc
 }
 
-export function Button({ children, variant = 'secondary', danger = false, accent = false, size = 'md', icon, iconAfter, chevron = false, kbd, busy = false, disabled = false, onClick, onKeyboard, label, swap = false, trailing, block = false, testId, style }: ButtonProps) {
+export function Button({ children, variant = 'secondary', danger = false, accent = false, size = 'md', icon, iconAfter, chevron = false, kbd, busy = false, disabled = false, onClick, onKeyboard, label, swap = false, swapIcon = false, trailing, block = false, testId, style }: ButtonProps) {
   const t = useTheme()
   const c = useControls()
   const g = CONTROL[size]
@@ -109,7 +111,7 @@ export function Button({ children, variant = 'secondary', danger = false, accent
         ...style,
       }}
     >
-      {busy ? <Spinner size={12} color={fg} /> : icon ? <Icon source={glyphSource(icon)} size={g.glyph} color={fg} style={{ pointerEvents: 'none' }} /> : null}
+      {busy ? <Spinner size={12} color={fg} /> : icon ? swapIcon ? <SwapOnChange kind="icon" active={icon}><Icon source={glyphSource(icon)} size={g.glyph} color={fg} style={{ pointerEvents: 'none' }} /></SwapOnChange> : <Icon source={glyphSource(icon)} size={g.glyph} color={fg} style={{ pointerEvents: 'none' }} /> : null}
       {labelNode}
       {kbd && <Label color={fg} size={g.font - 1} lineHeight={g.line} weight={500} style={{ opacity: 0.55, marginLeft: 2, pointerEvents: 'none' }}>{shortcutLabel(kbd)}</Label>}
       {trailing}

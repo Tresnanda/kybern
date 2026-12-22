@@ -1,4 +1,4 @@
-// OpenAI-style: a month of 5K runs; tap a point to compare it with the first run.
+// OpenAI-style: a month of 5K runs; pick a point to compare it with the first run.
 export default `<script>
   const runs = [
     { day: "Dec 2", min: 31.4 },
@@ -10,13 +10,14 @@ export default `<script>
   ]
   const [pick, setPick] = useState(runs.length - 1)
   const first = runs[0], run = runs[pick]
-  const best = Math.min(...runs.map(r => r.min))
+  const best = runs.reduce((a, b) => (b.min < a.min ? b : a))
+  const change = +(run.min - first.min).toFixed(1)
 </script>
-<Chart kind="line" data={runs} x="day" y="min" height={180} selected={pick} onSelect={setPick} />
+<Chart kind="line" data={runs} x="day" y="min" unit="min" height={180} selected={pick} onSelect={setPick} />
 <Stack direction="row">
-  <Stat label={run.day} value={\`\${run.min} min\`} delta={+(run.min - first.min).toFixed(1)} better="down" />
-  <Stat label="Best" value={\`\${best} min\`} hint="Dec 16" />
   <Stat label="Pace" value={\`\${(run.min / 5).toFixed(2)} min/km\`} />
+  <Stat label={\`Since \${first.day}\`} value={\`\${change > 0 ? "+" : change < 0 ? "−" : ""}\${Math.abs(change)} min\`} />
+  <Stat label="Best" value={\`\${best.min} min\`} hint={best.day} />
 </Stack>
-<Text muted>Tap a run to compare it with your first run of the month.</Text>
+<Text size="sm" muted>Pick a run to compare it with the first one.</Text>
 `;

@@ -15,19 +15,29 @@ const shots: { name: string; env: Record<string, string> }[] = [
   { name: 'examples-1', env: { KIT_SECTION: 'ui-examples', UI_PAGE: '1', KIT_SIZE: '1280x1600' } },
   { name: 'examples-2', env: { KIT_SECTION: 'ui-examples', UI_PAGE: '2', KIT_SIZE: '1280x1600' } },
   { name: 'stream', env: { KIT_SECTION: 'ui-stream', UI_EXAMPLE: 'test-durations', KIT_SIZE: '1280x760' } },
+  { name: 'examples-wide', env: { KIT_SECTION: 'ui-examples', UI_PAGE: '1', UI_WIDTH: '1152', UI_ACROSS: '1', KIT_SIZE: '1280x2100' } },
+  { name: 'examples-narrow-1', env: { KIT_SECTION: 'ui-examples', UI_PAGE: '1', UI_WIDTH: '360', UI_ACROSS: '3', KIT_SIZE: '1280x1300' } },
+  { name: 'examples-narrow-2', env: { KIT_SECTION: 'ui-examples', UI_PAGE: '2', UI_WIDTH: '360', UI_ACROSS: '3', KIT_SIZE: '1280x1300' } },
+  { name: 'stress-1', env: { KIT_SECTION: 'ui-stress', UI_PAGE: '1', KIT_SIZE: '1280x1500' } },
+  { name: 'stress-2', env: { KIT_SECTION: 'ui-stress', UI_PAGE: '2', KIT_SIZE: '1280x1500' } },
+  { name: 'stress-3', env: { KIT_SECTION: 'ui-stress', UI_PAGE: '3', UI_WIDTH: '560', UI_ACROSS: '2', KIT_SIZE: '1280x1700' } },
   { name: 'hand-1', env: { KIT_SECTION: 'ui-hand', UI_PAGE: '1', KIT_SIZE: '1280x1400' } },
   { name: 'hand-2', env: { KIT_SECTION: 'ui-hand', UI_PAGE: '2', KIT_SIZE: '1280x1400' } },
 ]
-const only = process.env.UI_SHOT
-for (const theme of which === 'both' ? ['dark', 'light'] : [which]) {
-  for (const shot of shots.filter(s => !only || s.name === only)) {
-    const f = await launchFixture(path.join(import.meta.dir, 'kit9-gallery-entry.tsx'), { ...scratch(out), ...shot.env, GPUIX_BACKGROUND: '1', KYBERN_APPEARANCE: theme, KYBERN_OPAQUE: '1', KYBERN_REDUCED_MOTION: '1' })
+const only = process.env.UI_SHOT?.split(',')
+const jobs = (which === 'both' ? ['dark', 'light'] : [which]).flatMap(theme => shots.filter(s => !only || only.includes(s.name)).map(shot => ({ theme, shot })))
+// Two windows at a time: each renders in software where there is no GPU.
+async function worker(n: number) {
+  for (let job = jobs.shift(); job; job = jobs.shift()) {
+    const { theme, shot } = job
+    const f = await launchFixture(path.join(import.meta.dir, 'kit9-gallery-entry.tsx'), { ...scratch(path.join(out, `.w${n}`)), ...shot.env, GPUIX_BACKGROUND: '1', KYBERN_APPEARANCE: theme, KYBERN_OPAQUE: '1', KYBERN_REDUCED_MOTION: '1' })
     try {
       await f.app.getByTestId('ui-gallery').waitFor({ timeoutMs: 60_000 })
-      await Bun.sleep(900)
+      await Bun.sleep(1400)
       await f.app.screenshot({ path: path.join(out, `ui-${shot.name}-${theme}.png`) })
       console.log('shot', shot.name, theme)
     } finally { await f.close() }
   }
 }
+await Promise.all([0, 1].map(worker))
 process.exit(0)

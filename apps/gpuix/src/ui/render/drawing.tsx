@@ -7,12 +7,12 @@
 // pixels (default 2) whatever the scale.
 import { memo, useMemo } from 'react'
 import type { UiElement, UiNode } from '../../../../../packages/kybern-client/src/ui/contract.ts'
-import { useBoxWidth } from '../../usage/useBoxWidth.ts'
 import { useTheme } from '../../ui.tsx'
 import { UI_FONT } from './context.tsx'
 import { apply, attr, IDENTITY, safePathData, safeTransform, svgDoc, transformMatrix, type Matrix } from './geometry.ts'
 import { bool, num, oneOf, str, textOf } from './props.ts'
-import { INKS, inkColor, type UiInk } from './tones.ts'
+import { drawColor, INKS, textColor, type UiInk } from './tones.ts'
+import { textWidth, useMeasuredWidth } from './width.tsx'
 
 const SHAPES = new Set(['Line', 'Rect', 'Circle', 'Path', 'Polyline', 'Polygon', 'Ellipse'])
 
@@ -46,7 +46,8 @@ export function drawingLayers(children: readonly UiNode[], scale: number): { lay
       const stroke = fill && tone === 'ink' ? null : tone
       // `width` is the stroke in screen points (Rect's `width` is its size, so its edge keeps the default).
       const points = node.type === 'Rect' ? 1 : num(node.props, 'width', 1)
-      const width = Math.max(1.5, points * 1.5) / scale
+      // A line left at the default is a hairline's neighbour; one the agent thickens is thick.
+      const width = (points <= 1 ? 1.25 : points * 1.5) / scale
       const dash = bool(node.props, 'dash') ? ` stroke-dasharray="${6 / scale} ${4 / scale}"` : ''
       if (fill) add(fill, wrap(`<${geometry} fill="#000"/>`))
       if (stroke && points > 0) add(stroke, wrap(`<${geometry} fill="none" stroke="#000" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"${dash}/>`))
@@ -75,31 +76,35 @@ function shapeGeometry(node: UiElement): string | null {
 }
 
 type PlacedLabel = { id: string; x: number; y: number; text: string; anchor: 'start' | 'middle' | 'end'; ink: UiInk; size: 'sm' | 'md' | 'lg'; weight: number }
-const LABEL_SIZE = { sm: 11, md: 13, lg: 15 } as const
+const LABEL_SIZE = { sm: 12, md: 13, lg: 16 } as const
 const LABEL_BOX = 240
+
+/** As wide as the block when it is a strip, never taller than `TALL`: a dial says what it has to say in 220 points. */
+const TALL = 220, MOST = 3
+export const drawingScale = (width: number, units: { width: number; height: number }) => Math.max(0.05, Math.min(width / units.width, TALL / units.height, MOST))
 
 export const Drawing = memo(function Drawing({ node }: { node: UiElement }) {
   const t = useTheme()
-  const [ref, box] = useBoxWidth()
+  const [ref, box] = useMeasuredWidth()
   const units = { width: Math.max(1, num(node.props, 'width', 320)), height: Math.max(1, num(node.props, 'height', 200)) }
-  // Scaled to the block's width, never past twice its own size (a small dial stays small) or 320 points tall (a square
-  // drawing in a wide reply would otherwise fill the window).
-  const scale = box > 0 ? Math.min(box / units.width, 2, Math.max(1, 320 / units.height)) : 1
+  const scale = box > 0 ? drawingScale(box, units) : 1
   const w = units.width * scale, h = units.height * scale
   const { layers, labels } = useMemo(() => drawingLayers(node.children, scale), [node.children, scale])
   const viewBox = `0 0 ${units.width} ${units.height}`
   return <div ref={ref} testId={`ui-${node.id}`} role="img" aria-label={str(node.props, 'label') ?? str(node.props, 'alt', 'Drawing')} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, alignItems: 'center' }}>
-    {box > 0 && <div style={{ position: 'relative', width: w, height: h, overflow: 'hidden' }}>
+    {box > 0 && <div style={{ position: 'relative', width: w, height: h }}>
       {[...layers].map(([key, body]) => {
         const ink = key as UiInk
-        return <svg key={key} source={svgDoc(w, h, body, viewBox)} style={{ position: 'absolute', left: 0, top: 0, width: w, height: h, color: inkColor(t, ink), pointerEvents: 'none' }} />
+        return <svg key={key} source={svgDoc(w, h, body, viewBox)} style={{ position: 'absolute', left: 0, top: 0, width: w, height: h, color: drawColor(t, ink), pointerEvents: 'none' }} />
       })}
       {labels.map(label => {
         const size = LABEL_SIZE[label.size], line = Math.round(size * 1.35)
-        const x = label.x * scale, y = label.y * scale
+        // A label keeps inside the drawing's box, so the first and the last hour of an axis are read whole.
+        const wide = Math.min(w, textWidth(label.text, size))
+        const x = label.anchor === 'middle' ? Math.min(w - wide / 2, Math.max(wide / 2, label.x * scale)) : label.x * scale, y = label.y * scale
         const left = label.anchor === 'start' ? x : label.anchor === 'middle' ? x - LABEL_BOX / 2 : x - LABEL_BOX
-        return <div key={label.id} style={{ position: 'absolute', left, top: y - line * 0.72, width: LABEL_BOX, height: line, display: 'flex', flexDirection: 'row', justifyContent: label.anchor === 'start' ? 'flex-start' : label.anchor === 'middle' ? 'center' : 'flex-end', pointerEvents: 'none' }}>
-          <text style={{ color: inkColor(t, label.ink), fontSize: size, lineHeight: line, fontWeight: label.weight, fontFamily: UI_FONT, whiteSpace: 'nowrap' }}>{label.text}</text>
+        return <div key={label.id} style={{ position: 'absolute', left, top: y - line * 0.76, width: LABEL_BOX, height: line, display: 'flex', flexDirection: 'row', justifyContent: label.anchor === 'start' ? 'flex-start' : label.anchor === 'middle' ? 'center' : 'flex-end', pointerEvents: 'none' }}>
+          <text style={{ color: textColor(t, label.ink), fontSize: size, lineHeight: line, fontWeight: label.size === 'lg' ? 600 : label.weight, fontFamily: UI_FONT, whiteSpace: 'nowrap' }}>{label.text}</text>
         </div>
       })}
     </div>}
