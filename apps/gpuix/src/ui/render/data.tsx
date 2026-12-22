@@ -31,15 +31,15 @@ export function Stat({ node }: { node: UiElement }) {
   const delta = deltaOf(json(node.props, 'delta'))
   const better = oneOf(node.props, 'better', ['up', 'down', 'none'], 'up')
   const good = delta && delta.sign !== 0 && better !== 'none' ? (delta.sign > 0) === (better === 'up') : null
+  const figure = <text style={{ color: t.text, fontSize: VALUE.size, lineHeight: VALUE.lineHeight, fontWeight: VALUE.weight, fontFamily: UI_FONT, userSelect: 'text', minWidth: 0 }}>{parts ? parts[0] : value || '—'}</text>
+  // Boxes only around what stands side by side: each is laid out and painted on every frame the reply is drawn.
+  const measure = parts ? <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'baseline', gap: 4, minWidth: 0 }}>
+    {figure}
+    <text style={{ color: t.textSecondary, fontSize: 14, lineHeight: 20, fontWeight: 500, fontFamily: UI_FONT, userSelect: 'text', flexShrink: 0 }}>{parts[1]}</text>
+  </div> : figure
   return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
     {label && <Label color={t.textSecondary} size={CAPTION.size} lineHeight={CAPTION.lineHeight} weight={500} style={{ whiteSpace: 'normal', marginBottom: 1 }}>{label}</Label>}
-    <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', columnGap: 8, rowGap: 4, flexWrap: 'wrap' }}>
-      <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'baseline', gap: 4, minWidth: 0 }}>
-        <text style={{ color: t.text, fontSize: VALUE.size, lineHeight: VALUE.lineHeight, fontWeight: VALUE.weight, fontFamily: UI_FONT, userSelect: 'text', minWidth: 0 }}>{parts ? parts[0] : value || '—'}</text>
-        {parts && <text style={{ color: t.textSecondary, fontSize: 14, lineHeight: 20, fontWeight: 500, fontFamily: UI_FONT, userSelect: 'text', flexShrink: 0 }}>{parts[1]}</text>}
-      </div>
-      {delta && !under && <Delta text={delta.text} good={good} />}
-    </div>
+    {delta && !under ? <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', columnGap: 8, rowGap: 4, flexWrap: 'wrap' }}>{measure}<Delta text={delta.text} good={good} /></div> : measure}
     {delta && under && <div style={{ display: 'flex', flexDirection: 'row', marginTop: 4 }}><Delta text={delta.text} good={good} /></div>}
     {hint && <Label color={t.textSecondary} size={CAPTION.size} lineHeight={CAPTION.lineHeight} style={{ whiteSpace: 'normal', marginTop: 2 }}>{hint}</Label>}
   </div>

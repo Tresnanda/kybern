@@ -488,3 +488,234 @@ test("whatever JSON a realm answers, the session stays up and draws only checked
   // The fuzzer reaches past the first check.
   assert.ok(drawn.nodes > 5000 && drawn.handlers > 500 && drawn.actions > 50, JSON.stringify(drawn));
 });
+
+test("whole-trip draw back-pressure collapses streaming versions while drawing and resting, caps rest, and always lands the final state", async () => {
+  let clock = 0;
+  let compiles = 0;
+  const timers = { ...fakeTimers(), now: () => clock };
+  const compiler = {
+    compile(code) {
+      compiles++;
+      return code;
+    },
+  };
+  const sandbox = vmSandbox();
+  const draws = [];
+  const commits = [];
+  const s = createUiBlockSession({
+    compiler,
+    sandbox,
+    host: fakeHost(),
+    timers,
+    onPublish(rev, done) {
+      draws.push({ rev, done });
+    },
+  });
+  s.subscribe((st) => commits.push({ rev: st.revision, status: st.status, text: uiPlainText(st.nodes) }));
+
+  const block = (n) => `<Text>{__ui_h(Badge, null, "<", ${n})}</Text>`;
+  // Chunk 1: runs and publishes rev 1; draw is now in flight.
+  s.update(block(1), false);
+  await settle(s, 10);
+  assert.equal(sandbox.runs, 1);
+  assert.equal(commits.length, 1);
+  assert.equal(compiles, 1);
+  assert.equal(draws.length, 1);
+
+  // 20 streaming chunks arrive while draw 1 is still in flight: all collapse with zero compiles or runs.
+  for (let i = 2; i <= 21; i++) s.update(block(i), false);
+  await settle(s, 10);
+  assert.equal(sandbox.runs, 1);
+  assert.equal(commits.length, 1);
+  assert.equal(compiles, 1);
+
+  // Draw 1 completes after 30 ms -> session rests 4 * 30 = 120 ms before starting the next streaming version.
+  clock += 30;
+  draws[0].done();
+  await settle(s, 10);
+  assert.equal(sandbox.runs, 1);
+  assert.equal(commits.length, 1);
+  const restTimers = [...timers.pending.values()].map((t) => t.ms);
+  assert.deepEqual(restTimers, [120]);
+
+  // More chunks arrive during rest: still collapsed into the newest source.
+  for (let i = 22; i <= 26; i++) s.update(block(i), false);
+  await settle(s, 10);
+  assert.equal(sandbox.runs, 1);
+  assert.equal(commits.length, 1);
+
+  // Rest expires -> compiles and runs only the newest version (26).
+  clock += 120;
+  timers.fireAll();
+  await settle(s, 10);
+  assert.equal(sandbox.runs, 2);
+  assert.equal(commits.length, 2);
+  assert.equal(compiles, 2);
+  assert.match(commits[1].text, /26/);
+
+  // A very slow draw (200 ms) caps rest so the block keeps growing steadily.
+  s.update(block(27), false);
+  clock += 200;
+  draws[1].done();
+  await settle(s, 10);
+  const cappedRest = [...timers.pending.values()].map((t) => t.ms);
+  assert.equal(cappedRest.length, 1);
+  assert.ok(cappedRest[0] <= 300, `expected capped rest <= 300 ms, got ${cappedRest[0]}`);
+
+  // Final complete update arrives during rest: bypasses rest immediately and lands exact final state.
+  s.update(block(99), true);
+  await settle(s, 10);
+  assert.equal(sandbox.runs, 3);
+  assert.equal(commits.length, 3);
+  assert.equal(s.state().status, "ready");
+  assert.match(uiPlainText(s.state().nodes), /99/);
+
+  // Re-sending the exact same final source (e.g. settled remount) does zero compiles, runs or commits.
+  s.update(block(99), true);
+  await settle(s, 10);
+  assert.equal(sandbox.runs, 3);
+  assert.equal(commits.length, 3);
+  assert.equal(compiles, 3);
+
+  // Late done() from an earlier revision is ignored.
+  draws[1].done();
+  await settle(s, 10);
+  assert.equal(sandbox.runs, 3);
+  s.dispose();
+  assert.equal(timers.pending.size, 0);
+});
+
+test("a complete update wakes a version already parked in the queue behind a draw or rest", async () => {
+  let clock = 0;
+  const timers = { ...fakeTimers(), now: () => clock };
+  const base = vmSandbox();
+  let releaseFirst;
+  let runCount = 0;
+  const sandbox = {
+    createRealm(limits, setup) {
+      const realm = base.createRealm(limits, setup);
+      return {
+        async run(code) {
+          runCount++;
+          if (runCount === 1) await new Promise((r) => (releaseFirst = r));
+          return realm.run(code);
+        },
+        dispose: () => realm.dispose(),
+      };
+    },
+  };
+  const draws = [];
+  const s = createUiBlockSession({
+    compiler: plainCompiler,
+    sandbox,
+    host: fakeHost(),
+    timers,
+    onPublish(rev, done) {
+      draws.push({ rev, done });
+    },
+  });
+  // Version 1 starts running in the sandbox; version 2 queues behind it while run 1 is still in flight.
+  s.update(`<Text>one</Text>`, false);
+  await settle(s, 5);
+  s.update(`<Text>two</Text>`, false);
+  // Run 1 finishes and publishes rev 1 -> drawing = true, so queued version 2 parks in the queue.
+  releaseFirst();
+  await settle(s, 10);
+  assert.equal(runCount, 1);
+  assert.equal(draws.length, 1);
+
+  // Final complete update arrives while version 2 is still parked in the queue and draw 1 never finished.
+  s.update(`<Text>final</Text>`, true);
+  await settle(s, 10);
+  assert.equal(runCount, 2);
+  assert.equal(s.state().status, "ready");
+  assert.equal(uiPlainText(s.state().nodes).trim(), "final");
+  s.dispose();
+  assert.equal(timers.pending.size, 0);
+});
+
+test("slider drag dispatches collapse while a draw is in flight, never build a backlog, and always land the last value", async () => {
+  let clock = 0;
+  const timers = { ...fakeTimers(), now: () => clock };
+  const sandbox = vmSandbox();
+  const draws = [];
+  const s = createUiBlockSession({
+    compiler: plainCompiler,
+    sandbox,
+    host: fakeHost(),
+    timers,
+    onPublish(rev, done) {
+      draws.push({ rev, done });
+    },
+  });
+
+  s.update(
+    `<script>
+      const [v, setV] = useState(0)
+      const [clicks, setClicks] = useState(0)
+      useInterval(() => {}, 100)
+    </script>
+    <Slider min={0} max={100} value={v} onChange={setV} />
+    <Button onClick={() => setClicks(clicks + 1)}>{clicks}</Button>`,
+    true,
+  );
+  await settle(s, 10);
+  draws.at(-1).done();
+  const slider = byType(s.state().nodes, "Slider");
+  const button = byType(s.state().nodes, "Button");
+  const baseRuns = sandbox.runs;
+
+  // First drag step runs immediately and starts drawing.
+  s.dispatch(slider.props.onChange.$handler, [10]);
+  await settle(s, 10);
+  assert.equal(sandbox.runs, baseRuns + 1);
+  assert.equal(byType(s.state().nodes, "Slider").props.value, 10);
+
+  // 25 drag steps arrive while that draw is still in flight (interleaved with the 100 ms interval tick): all collapse to 1 queued update.
+  for (let v = 11; v <= 35; v++) {
+    s.dispatch(slider.props.onChange.$handler, [v]);
+    if (v === 20) {
+      for (const [id, t] of [...timers.pending]) {
+        if (t.ms <= 100) {
+          timers.pending.delete(id);
+          t.fn();
+        }
+      }
+    }
+  }
+  await settle(s, 10);
+  assert.equal(sandbox.runs, baseRuns + 1, "no backlog runs while drawing");
+
+  // Draw finishes after 25 ms: collapsed drag value 35 runs immediately (no multi-100ms streaming rest).
+  clock += 25;
+  draws.at(-1).done();
+  await settle(s, 10);
+  assert.equal(sandbox.runs, baseRuns + 2);
+  assert.equal(byType(s.state().nodes, "Slider").props.value, 35);
+
+  // More steps up to release value 50 arrive while 35 is drawing; finishing draw runs the queued tick (no-op) and lands 50 in one slider run.
+  for (let v = 36; v <= 50; v++) s.dispatch(slider.props.onChange.$handler, [v]);
+  clock += 25;
+  draws.at(-1).done();
+  await settle(s, 10);
+  assert.equal(sandbox.runs, baseRuns + 4);
+  assert.equal(byType(s.state().nodes, "Slider").props.value, 50);
+
+  // A discrete click is never blocked behind a pending draw.
+  s.dispatch(button.props.onClick.$handler, []);
+  await settle(s, 10);
+  assert.equal(sandbox.runs, baseRuns + 5);
+  assert.equal(uiPlainText(s.state().nodes).includes("1"), true);
+
+  // If the client never calls done(), the draw safety timeout unblocks queued updates.
+  s.dispatch(slider.props.onChange.$handler, [75]);
+  await settle(s, 10);
+  assert.equal(sandbox.runs, baseRuns + 5);
+  timers.fireAll();
+  await settle(s, 10);
+  assert.equal(sandbox.runs, baseRuns + 6);
+  assert.equal(byType(s.state().nodes, "Slider").props.value, 75);
+
+  s.dispose();
+  assert.equal(timers.pending.size, 0);
+});

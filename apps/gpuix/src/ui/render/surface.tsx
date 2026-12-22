@@ -56,9 +56,9 @@ export function Sheet({ children, testId, pad = SHEET.pad }: { children: ReactNo
 /** What a sheet's section holds is flat: a group in it is told apart by space. */
 export const Section = ({ children }: { children: ReactNode }) => <Inset.Provider value={true}>{children}</Inset.Provider>
 
-export function Hairline({ vertical = false }: { vertical?: boolean }) {
+export function Hairline({ vertical = false, above, below }: { vertical?: boolean; /** The space it keeps to its neighbours. */ above?: number; below?: number }) {
   const t = useTheme()
-  return <div style={{ flexShrink: 0, alignSelf: 'stretch', backgroundColor: hairline(t), ...(vertical ? { width: 1 } : { height: 1 }) }} />
+  return <div style={{ flexShrink: 0, alignSelf: 'stretch', backgroundColor: hairline(t), ...(vertical ? { width: 1 } : { height: 1 }), ...(above ? { marginTop: above } : {}), ...(below ? { marginBottom: below } : {}) }} />
 }
 
 /** The line between two rows of a surface, starting at their text. */

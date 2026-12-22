@@ -96,3 +96,11 @@ jobs:
           store-host: ${{ secrets.WPE_STORE_HOST }}
           store-ssh-key: ${{ secrets.WPE_STORE_SSH_KEY }}
           store-known-hosts: ${{ secrets.WPE_STORE_KNOWN_HOSTS }}
+      # A dispatched run hands its addon back, to try a fork commit without building it locally.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: gpuix-native-${{ matrix.target }}
+          path: apps/gpuix/native/build/gpuix-native.*.node
+          if-no-files-found: error
+          retention-days: 3

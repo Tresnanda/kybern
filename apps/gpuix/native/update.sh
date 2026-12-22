@@ -169,6 +169,8 @@ fi
   fi
   rustc --edition 2021 --test "$native_src/focus_reveal.rs" -o native/build/focus-reveal-tests$exe
   native/build/focus-reveal-tests$exe
+  # Nested columns must not measure their leaves 2^depth times (the vendored taffy's cache).
+  CARGO_TARGET_DIR="$app/native/build/taffy-tests" cargo +1.97.1 test -q --manifest-path "$native_src/../vendor/taffy/Cargo.toml" --test nested_columns
   rustc --test "$native_src/spring.rs" -o native/build/spring-tests$exe
   native/build/spring-tests$exe
   rustc --test "$native_src/physical_spring.rs" -o native/build/physical-spring-tests$exe

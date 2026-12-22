@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { splitUiSource } from "../src/ui/stream.ts";
+import { createUiSplitter, splitUiSource } from "../src/ui/stream.ts";
 import { programParts } from "../src/ui/program.ts";
 import { UI_FIXTURES } from "../src/ui/fixtures/index.ts";
 
@@ -201,5 +201,29 @@ test("cut, spliced and garbled fixtures split without throwing, and a longer pre
     for (const [i, piece] of early.pieces.slice(0, -1).entries()) {
       assert.equal(late.pieces[i]?.start, piece.start, `round ${round}: piece ${i} moved`);
     }
+  }
+});
+
+test("incremental splitter matches full splitUiSource on every fixture prefix and reuses settled pieces", () => {
+  for (const { name, source } of UI_FIXTURES) {
+    const splitter = createUiSplitter();
+    let prev = null;
+    for (let i = 0; i <= source.length; i += 7) {
+      const prefix = source.slice(0, i);
+      const inc = splitter.split(prefix, false);
+      const full = splitUiSource(prefix, false);
+      assert.deepEqual(inc, full, `${name}@${i}`);
+      if (prev) {
+        // Every previously settled piece keeps its exact object identity.
+        for (let k = 0; k < prev.pieces.length && prev.pieces[k].start < prev.settled; k++) {
+          assert.equal(inc.pieces[k], prev.pieces[k], `${name}@${i} piece ${k} identity`);
+        }
+      }
+      prev = inc;
+    }
+    const done = splitter.split(source, true);
+    assert.deepEqual(done, splitUiSource(source, true), `${name} complete`);
+    // Exact repeat hits the cached split.
+    assert.equal(splitter.split(source, true), done, `${name} repeat`);
   }
 });
