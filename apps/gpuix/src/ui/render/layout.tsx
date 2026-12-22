@@ -68,6 +68,8 @@ export function Stack({ node }: { node: UiElement }) {
   return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'row', flexWrap: 'wrap', gap, alignItems: align, justifyContent: justify, minWidth: 0 }}>
     {children.map(child => {
       const grow = grows(child)
+      // A Spacer takes the room left over, which pushes what follows it to the far edge.
+      if (child.kind === 'element' && child.type === 'Spacer' && !str(child.props, 'size')) return <div key={child.id} style={{ flexGrow: 1, flexBasis: 0, minWidth: 0 }} />
       return <div key={child.id} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, maxWidth: width || undefined, flexShrink: 1, ...(grow ? { flexGrow: 1, flexBasis: Math.min(width || 200, wantedWidth(child)) } : {}) }}>
         <Available width={grow ? Math.max(120, (width - fixed) / Math.max(1, growing.length)) : width}><UiNodeView node={child} /></Available>
       </div>

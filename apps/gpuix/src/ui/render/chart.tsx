@@ -441,7 +441,7 @@ function Pie({ node, model, width }: { node: UiElement; model: ChartModel; width
     // Past six the rest is one part: more hues than that cannot be told apart.
     const cut = values.length > SLICES
     const head = values.slice(0, cut ? SLICES - 1 : SLICES).map((v, i) => ({ name: model.names[i]!, value: v }))
-    if (cut) head.push({ name: `Other (${values.length - SLICES + 1})`, value: values.slice(SLICES - 1).reduce((a, b) => a + b, 0) })
+    if (cut) head.push({ name: `${values.length - SLICES + 1} more`, value: values.slice(SLICES - 1).reduce((a, b) => a + b, 0) })
     let at = 0
     // A 2 px gap between neighbours, as between stacked fills.
     const gap = head.length > 1 ? 1 / (size / 2) : 0
