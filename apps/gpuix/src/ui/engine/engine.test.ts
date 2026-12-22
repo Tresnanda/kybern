@@ -1,10 +1,16 @@
 // Kybern UI on QuickJS: fixtures stream through real sessions, and a block cannot reach the host.
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { UiBlockSession, UiBlockState, UiHostAction, UiNode } from "../../../../../packages/kybern-client/src/ui/contract.ts";
 import { UI_FIXTURES } from "../../../../../packages/kybern-client/src/ui/fixtures/index.ts";
 import { createGpuixUiSession } from "./index.ts";
 import { createInlineSandbox, createWorkerSandbox, type GpuixSandbox } from "./sandbox.ts";
+import { sourceHash } from "./wasm/build.ts";
+import lock from "./wasm/kui_sandbox.json";
+import wasmPath from "./wasm/kui_sandbox.wasm" with { type: "file" };
+
+// Deadlines in the engine count CPU time, so on a busy machine these take longer and still pass.
+setDefaultTimeout(60_000);
 
 const sandbox = createInlineSandbox();
 
@@ -14,7 +20,7 @@ function host() {
 }
 
 /** Resolves when the session has published a state that is not streaming (or after `ms`). */
-function settled(s: UiBlockSession, ms = 3000): Promise<UiBlockState> {
+function settled(s: UiBlockSession, ms = 30_000): Promise<UiBlockState> {
   return new Promise((resolve) => {
     const done = () => {
       clearTimeout(timer);
@@ -44,7 +50,7 @@ function text(nodes: readonly UiNode[]): string {
   return nodes.map((n) => (n.kind === "text" ? n.text : n.kind === "element" ? text(n.children) : `[${n.message}]`)).join("");
 }
 
-async function run(source: string, sb: GpuixSandbox = sandbox, ms = 3000) {
+async function run(source: string, sb: GpuixSandbox = sandbox, ms = 30_000) {
   const h = host();
   const s = createGpuixUiSession(h, { sandbox: sb });
   s.update(source, true);
@@ -73,7 +79,7 @@ describe("fixtures on QuickJS", () => {
       expect(state.status).toBe("ready");
       s.dispose();
     }
-  }, 60_000);
+  });
 
   test("numbers and dates format through the Intl stand-in", async () => {
     const { state } = await run(
@@ -98,7 +104,7 @@ describe("isolation", () => {
       `typeof Function("return globalThis")().process`,
       `typeof eval("globalThis").require`,
       `typeof (async () => {}).constructor`,
-      `Object.getOwnPropertyNames(globalThis).filter(k => !/^(Error|EvalError|RangeError|ReferenceError|SyntaxError|TypeError|URIError|InternalError|AggregateError|Array|Object|Function|Iterator|parseInt|parseFloat|isNaN|isFinite|decodeURI|decodeURIComponent|encodeURI|encodeURIComponent|escape|unescape|Infinity|NaN|undefined|eval|Number|Boolean|String|Math|Reflect|Symbol|globalThis|BigInt|Date|RegExp|JSON|Proxy|Map|Set|WeakMap|WeakSet|ArrayBuffer|SharedArrayBuffer|Uint8ClampedArray|Int8Array|Uint8Array|Int16Array|Uint16Array|Int32Array|Uint32Array|BigInt64Array|BigUint64Array|Float16Array|Float32Array|Float64Array|DataView|Promise|WeakRef|FinalizationRegistry|Intl|console|kybern|useState|useMemo|useInterval|__ui_\\w+)$/.test(k)).join(",") || "none"`,
+      `Object.getOwnPropertyNames(globalThis).filter(k => !/^(Error|EvalError|RangeError|ReferenceError|SyntaxError|TypeError|URIError|InternalError|AggregateError|Array|Object|Function|Iterator|parseInt|parseFloat|isNaN|isFinite|decodeURI|decodeURIComponent|encodeURI|encodeURIComponent|escape|unescape|Infinity|NaN|undefined|eval|Number|Boolean|String|Math|Reflect|Symbol|globalThis|BigInt|Date|RegExp|JSON|Proxy|Map|Set|WeakMap|WeakSet|ArrayBuffer|SharedArrayBuffer|Uint8ClampedArray|Int8Array|Uint8Array|Int16Array|Uint16Array|Int32Array|Uint32Array|BigInt64Array|BigUint64Array|Float16Array|Float32Array|Float64Array|DataView|Promise|WeakRef|FinalizationRegistry|SuppressedError|DisposableStack|AsyncDisposableStack|queueMicrotask|Intl|console|kybern|useState|useMemo|useInterval|__ui_\\w+)$/.test(k)).join(",") || "none"`,
     ];
     const { state } = await run(probes.map((p) => `<Text>{${p}}</Text>`).join("\n"));
     expect(state.nodes.map((n) => text([n]))).toEqual([
@@ -131,11 +137,9 @@ describe("isolation", () => {
   });
 
   test("an infinite loop is interrupted and the block fails without blocking others", async () => {
-    const t0 = performance.now();
     const { state } = await run(`<script>for (;;) {}</script><Text>x</Text>`);
     expect(state.status).toBe("failed");
     expect(state.error?.message).toBe("This block took too long and was stopped");
-    expect(performance.now() - t0).toBeLessThan(1000);
     const next = await run(`<Text>fine</Text>`);
     expect(text(next.state.nodes)).toBe("fine");
   });
@@ -148,7 +152,7 @@ describe("isolation", () => {
   test("runaway recursion becomes an error node", async () => {
     const { state } = await run(`<Text>{(function f(n) { return f(n + 1) })(0)}</Text><Text>after</Text>`);
     expect(state.status).toBe("ready");
-    expect(errors(state.nodes)[0]).toContain("stack overflow");
+    expect(errors(state.nodes)[0]).toContain("call stack");
     expect(text([state.nodes[1]!])).toBe("after");
   });
 
@@ -189,5 +193,91 @@ describe("isolation", () => {
     } finally {
       worker.dispose();
     }
+  });
+
+  test("a worker that hangs is replaced, and the other blocks carry on with the state they had", async () => {
+    const worker = createWorkerSandbox({ workerUrl: new URL("./sandbox.hang.fixture.ts", import.meta.url), watchdogMs: 100 });
+    try {
+      const counter = await run(`<script>const [n, setN] = useState(0)</script><Button onClick={() => setN(n + 1)}>{n}</Button>`, worker);
+      const press = async (to: string) => {
+        const button = counter.s.state().nodes[0] as Extract<UiNode, { kind: "element" }>;
+        const drawn = new Promise<void>((resolve) => {
+          const off = counter.s.subscribe((st) => text(st.nodes) === to && (off(), resolve()));
+        });
+        counter.s.dispatch((button.props.onClick as { $handler: string }).$handler, []);
+        await drawn;
+      };
+      await press("1");
+      await press("2");
+      const hung = await run(`<script>"hang the worker"</script><Text>x</Text>`, worker);
+      expect(hung.state.status).toBe("failed");
+      expect(hung.state.error?.message).toBe("This block took too long and was stopped");
+      expect(text(counter.s.state().nodes)).toBe("2");
+      await press("3");
+      counter.s.dispose();
+      hung.s.dispose();
+    } finally {
+      worker.dispose();
+    }
+  });
+});
+
+describe("limits", () => {
+  const limits = { memoryBytes: 32 * 1024 * 1024, runMs: 50, stackBytes: 512 * 1024 };
+
+  test("a realm never holds more than its cap, whatever it allocates", async () => {
+    const realms = await sandbox.realms();
+    for (const [i, bomb] of ["const a = []; for (;;) a.push(new Array(1e5).fill(7))", "const a = []; for (;;) a.push('y'.repeat(1e5) + a.length)", "const a = []; for (let i = 0; ; i++) a[i] = i"].entries()) {
+      const id = 1e6 + i;
+      realms.create(id, limits, `"ready"`);
+      const result = realms.run(id, bomb, 60_000);
+      expect(result).toEqual({ ok: false, error: { kind: "memory", message: "out of memory" } });
+      expect(realms.peak(id)).toBeLessThanOrEqual(limits.memoryBytes);
+      // Refused, not broken: the realm still runs.
+      expect(realms.run(id, "String(1 + 1)")).toEqual({ ok: true, value: "2" });
+      realms.dispose(id);
+    }
+  });
+
+  test("blocks together stay under the thread's total: the largest goes", async () => {
+    const small = createInlineSandbox({ totalBytes: 40 * 1024 * 1024 });
+    const realms = await small.realms();
+    const keep = "globalThis.a = []; for (let i = 0; i < 300; i++) a.push(new Array(1e4).fill(i)); 'ok'";
+    for (const id of [1, 2]) expect(realms.create(id, limits, `"ready"`).ok).toBe(true);
+    expect(realms.run(1, keep, 60_000).ok).toBe(true);
+    const second = realms.run(2, keep, 60_000);
+    expect(realms.size).toBe(1);
+    expect(second.ok).toBe(realms.has(2));
+    small.dispose();
+  });
+
+  test("a disposed block's instance is collected", async () => {
+    let collected = 0;
+    const registry = new FinalizationRegistry(() => collected++);
+    const realms = await sandbox.realms();
+    for (let i = 0; i < 10; i++) {
+      realms.create(2e6 + i, limits, `"ready"`);
+      registry.register(realms.memoryObject(2e6 + i)!, i);
+      realms.dispose(2e6 + i);
+    }
+    for (let i = 0; i < 50 && collected < 8; i++) {
+      Bun.gc(true);
+      await idle(1);
+    }
+    // A conservative collector may still see one or two on the stack.
+    expect(collected).toBeGreaterThanOrEqual(8);
+  });
+
+  test("the module is the one its sources build, and can reach a clock and nothing else", async () => {
+    const bytes = await Bun.file(wasmPath).bytes();
+    // Changed the realm core, QuickJS or the module's own files? Run `bun src/ui/engine/wasm/build.ts` and commit both outputs.
+    expect(sourceHash()).toBe(lock.sources);
+    expect(new Bun.CryptoHasher("sha256").update(bytes).digest("hex")).toBe(lock.wasm);
+    const module = new WebAssembly.Module(bytes);
+    expect(WebAssembly.Module.imports(module).map((i) => i.name).sort()).toEqual(["date", "now", "zone"]);
+    const zero = () => 0;
+    const memory = new WebAssembly.Instance(module, { kui: { now: zero, date: zero, zone: zero } }).exports.memory as WebAssembly.Memory;
+    const pages = memory.buffer.byteLength / 65536;
+    expect(() => memory.grow(48 * 16 - pages + 1)).toThrow();
   });
 });

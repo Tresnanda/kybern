@@ -7,7 +7,8 @@
 //
 // Limits, from the inside out:
 // - the phone's counting allocator refuses anything past `memoryBytes` (QuickJS throws "out of memory");
-// - QuickJS's interrupt stops bytecode at the deadline, and the module's fuel traps native loops soon after it;
+// - QuickJS's interrupt stops bytecode at the deadline, and the module's fuel traps native loops soon after it. The
+//   deadline counts this thread's CPU time, so a busy machine makes a block slow, never wrong;
 // - the module's own memory maximum (48 MB) bounds the instance whatever the engine does;
 // - `TOTAL_BYTES` bounds all the instances of a thread together: past it the largest is dropped.
 
@@ -33,13 +34,21 @@ interface Exports {
 const LARGE_BYTES = 8 * 1024 * 1024;
 
 const KINDS: Record<number, UiRunErrorKind> = { 1: "thrown", 2: "timeout", 3: "memory", 4: "crashed" };
+/** Milliseconds this thread has worked. */
+const cpuNow: () => number = process.threadCpuUsage
+  ? () => {
+      const { user, system } = process.threadCpuUsage();
+      return (user + system) / 1000;
+    }
+  : () => performance.now();
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 /** Everything the module can call. */
 const IMPORTS = {
   kui: {
-    now: () => performance.now(),
+    now: cpuNow,
     date: () => Date.now(),
     zone: (seconds: number) => -new Date(seconds * 1000).getTimezoneOffset() || 0,
   },
@@ -70,8 +79,12 @@ class Realm {
     if (!this.exports.start(limits.memoryBytes, limits.stackBytes)) throw new Error("The block's engine did not start.");
   }
 
+  get memory(): WebAssembly.Memory {
+    return this.exports.memory;
+  }
+
   get bytes(): number {
-    return this.exports.memory.buffer.byteLength;
+    return this.memory.buffer.byteLength;
   }
 
   /** Bytes the realm's heap holds now, by its allocator's count. */
@@ -85,7 +98,7 @@ class Realm {
 
   /** Whether a run that began at `started` had used up its budget. */
   overran(started: number, budgetMs = this.runMs): boolean {
-    return performance.now() - started >= budgetMs;
+    return cpuNow() - started >= budgetMs;
   }
 
   /** Throws when the instance trapped: it must not be used again. */
@@ -131,7 +144,7 @@ export class QuickJsRealms {
   run(id: number, code: string, budgetMs?: number): UiRunResult {
     const realm = this.realms.get(id);
     if (!realm) return failure("crashed", "The realm is gone.");
-    const started = performance.now();
+    const started = cpuNow();
     try {
       const result = realm.run(code, budgetMs);
       return this.overTotal(id) ?? result;
@@ -165,6 +178,11 @@ export class QuickJsRealms {
   /** The most the realm's heap has held at once. */
   peak(id: number): number {
     return this.realms.get(id)?.peak ?? 0;
+  }
+
+  /** The realm's linear memory, for the test that it is let go. */
+  memoryObject(id: number): object | undefined {
+    return this.realms.get(id)?.memory;
   }
 
   dispose(id: number): void {

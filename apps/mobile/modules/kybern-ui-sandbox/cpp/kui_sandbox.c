@@ -29,9 +29,14 @@ struct kui_realm {
 // Every block carries its size in a header, so the realm counts exactly what it holds and frees.
 #define HEADER 16
 
+/** The time this thread has worked, not the time that has passed: a busy or slowed-down device must not stop good blocks. */
 static int64_t now_ns(void) {
   struct timespec ts;
+#ifdef CLOCK_THREAD_CPUTIME_ID
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+#else
   clock_gettime(CLOCK_MONOTONIC, &ts);
+#endif
   return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
 }
 

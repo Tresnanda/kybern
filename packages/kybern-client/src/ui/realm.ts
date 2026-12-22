@@ -73,6 +73,8 @@ try { defineProperty(ErrorCtor, "prepareStackTrace", { value: undefined, writabl
 
 function detailOf(e) {
   try {
+    // What QuickJS throws when there is no memory left to make the error in.
+    if (e === null) return "out of memory";
     if (e && typeof e === "object" && typeof e.message === "string") return StringCtor(e.name || "Error") + ": " + e.message.slice(0, 400);
     return StringCtor(e).slice(0, 400);
   } catch (_) { return "unknown error"; }

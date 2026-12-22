@@ -33,9 +33,15 @@ const SDK = {
 const MAX_MEMORY = 48 * 1024 * 1024;
 const STACK_BYTES = 1024 * 1024;
 /** The engine's own files. Every loop in them is metered; the C library's (its allocator, number formatting) are short. */
-const ENGINE = ["quickjs", "libregexp", "libunicode", "dtoa"];
+const ENGINE: Record<string, string[]> = {
+  // Inlining less than `-O2` does takes 270 KB off and costs nothing measurable; `-Os` and `-Oz` slow the interpreter.
+  quickjs: ["-O2", "-mllvm", "-inline-threshold=40"],
+  libregexp: ["-Oz"],
+  libunicode: ["-Oz"],
+  dtoa: ["-Oz"],
+};
 const FLAGS = [
-  "--target=wasm32-wasip1", "-O2", "-std=gnu11", "-funsigned-char", "-fvisibility=hidden", "-ffunction-sections", "-fdata-sections", "-w",
+  "--target=wasm32-wasip1", "-std=gnu11", "-funsigned-char", "-fvisibility=hidden", "-ffunction-sections", "-fdata-sections", "-w",
   "-DNDEBUG", "-D_GNU_SOURCE", "-DQUICKJS_NG_BUILD", "-Dfwrite=kui_fwrite",
 ];
 
@@ -126,22 +132,22 @@ async function build(sdkDir: string): Promise<void> {
   const dir = mkdtempSync(path.join(tmpdir(), "kui-wasm-"));
   try {
     // Without bulk memory the engine's copies are calls, which `kui_wasm.c` answers and charges for.
-    for (const name of ENGINE) {
+    for (const [name, optimize] of Object.entries(ENGINE)) {
       const assembly = path.join(dir, `${name}.s`);
-      await run(clang, [...FLAGS, "-mno-bulk-memory", "-mno-bulk-memory-opt", "-S", path.join(engine, `${name}.c`), "-o", assembly]);
+      await run(clang, [...FLAGS, ...optimize, "-mno-bulk-memory", "-mno-bulk-memory-opt", "-S", path.join(engine, `${name}.c`), "-o", assembly]);
       writeFileSync(assembly, meter(readFileSync(assembly, "utf8")));
       const object = path.join(dir, `${name}.o`);
       await run(clang, ["--target=wasm32-wasip1", "-c", assembly, "-o", object]);
       const loose = unmetered(await run(path.join(sdk, "bin/llvm-objdump"), ["-d", "--no-show-raw-insn", object]));
       if (loose.join() !== (name === "quickjs" ? DISPATCH : "")) throw new Error(`Loops without a meter in ${name}.c: ${loose.join(", ")}`);
     }
-    await run(clang, [...FLAGS, "-mbulk-memory", "-fno-builtin", "-c", path.join(here, "kui_wasm.c"), "-o", path.join(dir, "kui_wasm.o")]);
+    await run(clang, [...FLAGS, "-O2", "-mbulk-memory", "-fno-builtin", "-c", path.join(here, "kui_wasm.c"), "-o", path.join(dir, "kui_wasm.o")]);
     await run(clang, ["--target=wasm32-wasip1", "-c", path.join(here, "kui_fuel.s"), "-o", path.join(dir, "kui_fuel.o")]);
     const stripped = path.join(dir, "kui_sandbox.wasm");
     await run(clang, [
       "--target=wasm32-wasip1", "-O2", "-mexec-model=reactor",
       `-Wl,--gc-sections,--strip-all,--stack-first,-z,stack-size=${STACK_BYTES},--max-memory=${MAX_MEMORY}`,
-      ...["kui_wasm", "kui_fuel", ...ENGINE].map((name) => path.join(dir, `${name}.o`)), "-o", stripped,
+      ...["kui_wasm", "kui_fuel", ...Object.keys(ENGINE)].map((name) => path.join(dir, `${name}.o`)), "-o", stripped,
     ]);
     const bytes = readFileSync(stripped);
     const imports = WebAssembly.Module.imports(new WebAssembly.Module(bytes)).map((i) => `${i.module}.${i.name}`);

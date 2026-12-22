@@ -241,13 +241,13 @@ test("limits: source size, node count, depth, oversized props", async () => {
 });
 
 test("a block that never finishes a render fails; one that keeps failing stops running", async () => {
-  const { s } = session();
+  const { s } = session({ sandbox: vmSandbox({ timeoutMs: 20 }) });
   s.update(`<script>while (true) {}</script><Text>x</Text>`, true);
   const state = await settle(s, 200);
   assert.equal(state.status, "failed");
   assert.equal(state.error.message, "This block took too long and was stopped");
 
-  const { s: t, sandbox } = session();
+  const { s: t, sandbox } = session({ sandbox: vmSandbox({ timeoutMs: 200 }) });
   t.update(`<script>const [n, setN] = useState(0); if (n > 0) { while (true) {} }</script><Button onClick={() => setN(1)}>go</Button>`, true);
   const ok = await settle(t);
   for (let i = 0; i < 5; i++) {

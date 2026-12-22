@@ -39,6 +39,7 @@ export interface UiCompiler {
 
 export interface UiRealmLimits {
   memoryBytes: number;
+  /** Time a run may work, on the clock that counts only its own thread's work where the platform has one. */
   runMs: number;
   stackBytes: number;
 }
@@ -86,6 +87,11 @@ export interface UiBlockSessionOptions {
 const MAX_RESULT_CHARS = 2 * 1024 * 1024;
 /** Runs that fail as a whole (timeout, memory, crash) in a row before the block stops. */
 const MAX_FAILURES = 3;
+/**
+ * How much more time a block gets when a run hits its deadline, before that counts as a failure. A cold engine or a slow
+ * machine can take several times what a render usually needs; an endless loop only takes this once.
+ */
+const SECOND_TRY = 5;
 const STACK_BYTES = 512 * 1024;
 const MAX_ID_CHARS = 512;
 /** The most values the props of one block may hold together. */
@@ -525,6 +531,8 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
   /** `useState` values after the last good run, as the realm wrote them: what a new realm starts from. */
   let saved: string | null = null;
   let retried = false;
+  /** The deadline of the block's runs: `runMs`, or `SECOND_TRY` times that once a run has needed it. */
+  let runMs: number = limits.runMs;
   let lastRunMs = 0;
   let goodNodes: readonly UiNode[] = state.nodes;
   let problem: UiNode | null = null;
@@ -674,7 +682,7 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
 
   function ensureRealm(): UiRealm {
     if (!realm) {
-      realm = sandbox.createRealm({ memoryBytes: limits.memoryBytes, runMs: limits.runMs, stackBytes: STACK_BYTES }, realmPrelude(limits));
+      realm = sandbox.createRealm({ memoryBytes: limits.memoryBytes, runMs, stackBytes: STACK_BYTES }, realmPrelude(limits));
       loadedKey = null;
     }
     return realm;
@@ -728,11 +736,14 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
     lastRunMs = now() - started;
     if (!result.ok) {
       if (result.error.kind === "crashed" && !retried) {
-        // The realm went away under this block (the sandbox was replaced or let it go): not its doing. Once more, in a
-        // new realm with the state it had. No action was taken, so a reader event is safe to run again.
+        // The realm went away under this block (the sandbox was replaced or let it go): not its doing. Once more.
         retried = true;
-        dropRealm();
-        queue.unshift(task);
+        again(task);
+        return;
+      }
+      if (result.error.kind === "timeout" && runMs === limits.runMs) {
+        runMs = limits.runMs * SECOND_TRY;
+        again(task);
         return;
       }
       runFailed(task, result.error.kind, result.error.message);
@@ -809,6 +820,12 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
     }
     problem = errorNode("$run", kind === "timeout" ? "timeout" : kind === "memory" ? "memory" : "run", detail);
     publishCurrent();
+  }
+
+  /** Runs a task again next, in a new realm with the state the block had. It took no action, so an event is safe to repeat. */
+  function again(task: Task): void {
+    dropRealm();
+    queue.unshift(task);
   }
 
   function dropRealm(): void {

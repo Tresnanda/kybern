@@ -88,7 +88,7 @@ export function checkAction(action) {
 }
 
 /** Resolves once the block is drawn or failed. */
-export function settled(session, ms = 8000) {
+export function settled(session, ms = 50_000) {
   return new Promise((resolve, reject) => {
     let stop = () => {};
     const timer = setTimeout(() => (stop(), reject(new Error("the block did not settle"))), ms);
@@ -104,22 +104,35 @@ export function settled(session, ms = 8000) {
 }
 
 /** A lab over one sandbox: `run(case)` per hostile block. `decoy` is the local listener (`decoy.mjs`). */
-export function createLab({ sandbox, compiler, decoy }) {
-  function open(actions, timers) {
+export function createLab({ sandbox: inner, compiler, decoy }) {
+  let running = 0;
+  const sandbox = {
+    createRealm(limits, setup) {
+      const realm = inner.createRealm(limits, setup);
+      return {
+        async run(code) {
+          running++;
+          try {
+            return await realm.run(code);
+          } finally {
+            running--;
+          }
+        },
+        dispose: () => realm.dispose(),
+      };
+    },
+  };
+  function open(actions, limits) {
     return createUiBlockSession({
       compiler,
       sandbox,
-      ...(timers ? { timers } : {}),
+      ...(limits ? { limits } : {}),
       host: { act: (a) => actions.push(a), environment: () => ({ dark: true, reducedMotion: false, width: 640 }) },
     });
   }
-  /** Runs everything a session has queued: its realm answers in order, so a second session's answer comes after. */
+  /** Resolves once no realm has run anything for a few turns of the event loop: a session starts its next run in one. */
   async function idle() {
-    const probe = open([]);
-    probe.update("<Text>idle</Text>", true);
-    await settled(probe);
-    probe.dispose();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    for (let quiet = 0; quiet < 3; quiet = running === 0 ? quiet + 1 : 0) await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
   let neighbour = null;
@@ -148,7 +161,8 @@ export function createLab({ sandbox, compiler, decoy }) {
       const onRejection = (e) => rejections.push(e);
       process.on("unhandledRejection", onRejection);
       const actions = [];
-      const session = open(actions);
+      // A short deadline keeps the cases that run into it quick; it is the same mechanism.
+      const session = open(actions, test.group === "exhaustion" ? { runMs: 10 } : undefined);
       const source = test.source.replaceAll("DECOY", decoy.origin);
       try {
         if (test.stream) for (let i = test.stream; i < source.length; i += test.stream) session.update(source.slice(0, i), false);
@@ -182,6 +196,12 @@ export function createLab({ sandbox, compiler, decoy }) {
       assert.deepEqual(rejections, [], "no unhandled rejection");
       assert.equal(fingerprint(), before, "the host's globals and prototypes are untouched");
       assert.equal(decoy.requests.length, heard, "the decoy heard nothing");
+    },
+    /** The sandbox under it was started again by the test. */
+    forgetNeighbour() {
+      neighbour?.dispose();
+      neighbour = null;
+      count = 0;
     },
     dispose: () => neighbour?.dispose(),
   };

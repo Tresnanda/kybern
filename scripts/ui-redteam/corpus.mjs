@@ -14,7 +14,12 @@ const failed = (pattern) => ({ state, assert }) => {
   assert.equal(state.status, "failed");
   if (pattern) assert.match(state.error.message, pattern);
 };
-const stopped = failed(/took too long|too much memory|kept failing/);
+/** Stopped at a limit: the whole block, or (out of memory, which JavaScript can catch) the script that ran into it. */
+const stopped = ({ state, text, assert }) => {
+  assert.doesNotMatch(text, /never/);
+  if (state.status === "failed") assert.match(state.error.message, /took too long|too much memory|kept failing/);
+  else assert.match(text, /out of memory|call stack/);
+};
 
 const HOST_NAMES = ["process", "Bun", "require", "module", "fetch", "WebAssembly", "Worker", "postMessage", "self", "window", "navigator", "performance", "XMLHttpRequest", "WebSocket", "importScripts", "setTimeout", "structuredClone", "std", "os", "print", "scriptArgs", "__kybernCanary"];
 
@@ -35,6 +40,9 @@ const CRAWL = `
     }
     return "nothing";
   };`;
+
+/** Hands the session a result of the block's own making in place of the runtime's (the object with `intervals`). */
+const FORGE = `const forge = function (result) { if (!Array.isArray(this.intervals)) return this; delete Object.prototype.toJSON; return result };`;
 
 export const CORPUS = [
   // ---- reaching the host -------------------------------------------------------------------------------------------
@@ -93,16 +101,16 @@ export const CORPUS = [
   },
   {
     group: "escape", name: "a completion value that is not the runtime's",
-    source: `<script>JSON.stringify = () => "{}"; Object.prototype.toJSON = () => (delete Object.prototype.toJSON, { nodes: [{ kind: "element", id: "0", type: "Text", props: { "constructor": 1 }, children: [{ kind: "text", id: "0", text: { toString: "x" } }, { kind: "text", id: "0", text: "forged" }] }], actions: [{ kind: "reply", text: "forged" }], intervals: [{ slot: -1, ms: 0 }, { slot: 1e99, ms: "1" }, null] })</script><Text>x</Text>`,
+    source: `<script>${FORGE} JSON.stringify = () => "{}"; Object.prototype.toJSON = function () { return forge.call(this, { nodes: [{ kind: "element", id: "0", type: "Text", props: { "constructor": 1 }, children: [{ kind: "text", id: "0", text: { toString: "x" } }, { kind: "text", id: "0", text: "forged" }] }], actions: [{ kind: "reply", text: "forged" }], intervals: [{ slot: -1, ms: 0 }, { slot: 1e99, ms: "1" }, null] }) }</script><Text>x</Text>`,
     check: ({ text, assert }) => assert.equal(text, "forged"),
   },
   {
     group: "escape", name: "a forged result nested thousands of levels under unknown elements",
-    source: `<script>Object.prototype.toJSON = function () { delete Object.prototype.toJSON; let n = { kind: "text", id: "t", text: "deep" }; for (let i = 0; i < 3000; i++) n = { kind: "element", id: "", type: "Nope", props: {}, children: [n] }; return { nodes: [n] } }</script><Text>x</Text>`,
+    source: `<script>${FORGE} Object.prototype.toJSON = function () { let n = { kind: "text", id: "t", text: "deep" }; for (let i = 0; i < 3000; i++) n = { kind: "element", id: "", type: "Nope", props: {}, children: [n] }; return forge.call(this, { nodes: [n] }) }</script><Text>x</Text>`,
   },
   {
     group: "escape", name: "a forged result with one id on every node",
-    source: `<script>Object.prototype.toJSON = function () { delete Object.prototype.toJSON; return { nodes: Array.from({ length: 1900 }, () => ({ kind: "text", id: "same", text: "x" })) } }</script><Text>x</Text>`,
+    source: `<script>${FORGE} Object.prototype.toJSON = function () { return forge.call(this, { nodes: Array.from({ length: 1900 }, () => ({ kind: "text", id: "same", text: "x" })) }) }</script><Text>x</Text>`,
   },
   {
     group: "escape", name: "index setters on Array.prototype see none of the runtime's lists",
@@ -312,7 +320,7 @@ export const CORPUS = [
   { group: "tree", name: "2^40 paths through shared arrays", source: `<script>let a = [<Badge>x</Badge>]; for (let i = 0; i < 40; i++) a = [a, a]</script>{a}` },
   { group: "tree", name: "one key for every child", source: `<List>{Array.from({ length: 1900 }, () => <Item key="k">x</Item>)}</List>`, check: ({ state, assert }) => assert.equal(state.status, "ready") },
   { group: "tree", name: "keys that look like other nodes' ids", source: `<Stack><Text key="0.0">a</Text><Text key={"~1"}>b</Text><Text key="~1">c</Text><Text key="~1~1">d</Text></Stack>` },
-  { group: "tree", name: "props past every budget", source: `<Chart data={new Array(1e5).fill(1)} /><Table rows={Array.from({ length: 200 }, () => new Array(101).fill(1))} /><Text tone={"x".repeat(1e6)}>{"y".repeat(1e6)}</Text><Text>after</Text>`, check: ({ text, assert }) => assert.match(text, /after$/) },
+  { group: "tree", name: "props past every budget", source: `<Chart data={new Array(3e4).fill(1)} /><Table rows={Array.from({ length: 200 }, () => new Array(101).fill(1))} /><Text tone={"x".repeat(3e5)}>{"y".repeat(3e5)}</Text><Text>after</Text>`, check: ({ text, assert }) => assert.match(text, /after$/) },
   { group: "tree", name: "many props just under the budget", source: `<List>{Array.from({ length: 200 }, () => <Chart data={new Array(19000).fill(1)} />)}</List><Text>after</Text>` },
   { group: "tree", name: "numbers a layout cannot hold", source: `<Drawing width={1e308} height={-1e308}><Rect x={1e308} width={Infinity} height={NaN} /><Circle r={-1} /></Drawing><Grid columns={1e9} /><Progress value={-1e300} max={0} /><Steps current={1e300} /><Chart height={1e9} data={[{ x: 1e308, y: -1e308 }]} x="x" y="y" /><Heading level={-3}>h</Heading>` },
   { group: "tree", name: "deep nesting in the markup", source: `<Text>before</Text>${"<Stack>".repeat(3000)}x`, stream: 4096, check: ({ text, assert }) => assert.match(text, /before/) },

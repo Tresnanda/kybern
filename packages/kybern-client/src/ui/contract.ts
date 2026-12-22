@@ -108,7 +108,7 @@ export const UI_LIMITS = {
   sourceBytes: 64 * 1024,
   nodes: 2000,
   depth: 32,
-  /** CPU per render or handler run before it is interrupted. */
+  /** CPU time per render or handler run before it is interrupted (a block that hits it once gets five times this). */
   runMs: 50,
   memoryBytes: 32 * 1024 * 1024,
   minIntervalMs: 50,

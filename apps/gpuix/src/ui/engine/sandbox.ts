@@ -9,8 +9,11 @@
 import { UI_SETUP_MS, type UiRealm, type UiRealmLimits, type UiRunResult, type UiSandbox } from "../../../../../packages/kybern-client/src/ui/session.ts";
 import { loadQuickJs, QuickJsRealms } from "./quickjs.ts";
 
-/** How long past its own deadline the run at the head of the queue may take before the worker is presumed stuck. */
-const WATCHDOG_MS = 2_000;
+/**
+ * How long past its own deadline the run at the head of the queue may take before the worker is presumed stuck. The deadline
+ * counts CPU time and this counts the clock on the wall, so it leaves room for a machine that hardly runs the worker.
+ */
+const WATCHDOG_MS = 8_000;
 /** What the first answer of a fresh worker may take on top: it starts and compiles the engine first. */
 const COLD_MS = 5_000;
 

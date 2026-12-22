@@ -3,8 +3,11 @@
 import vm from "node:vm";
 import { createRequire } from "node:module";
 
-/** A sandbox whose realms are node:vm contexts. `runs` counts evaluations. */
-export function vmSandbox() {
+/**
+ * A sandbox whose realms are node:vm contexts. `runs` counts evaluations. node:vm can only time a run by the wall clock, so
+ * its deadline is far past any honest block's on a busy machine; a test about blocks that never finish passes a short one.
+ */
+export function vmSandbox({ timeoutMs = 30_000 } = {}) {
   const sandbox = {
     runs: 0,
     realms: 0,
@@ -13,14 +16,14 @@ export function vmSandbox() {
       let context = vm.createContext({});
       // Warm ICU: the first Intl call in a context takes ~75 ms in node.
       vm.runInContext("new Date(0).toLocaleDateString(\"en-GB\", { month: \"short\" })", context);
-      vm.runInContext(setup, context, { timeout: 1000 });
+      vm.runInContext(setup, context, { timeout: 30_000 });
       return {
         async run(code) {
           sandbox.runs++;
           await Promise.resolve();
           if (!context) return { ok: false, error: { kind: "crashed", message: "disposed" } };
           try {
-            const value = vm.runInContext(code, context, { timeout: limits.runMs });
+            const value = vm.runInContext(code, context, { timeout: timeoutMs });
             if (typeof value !== "string") return { ok: false, error: { kind: "thrown", message: "not a string" } };
             return { ok: true, value };
           } catch (e) {

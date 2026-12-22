@@ -24,7 +24,7 @@
 #define EXPORT(name) __attribute__((export_name(name)))
 #define IMPORT(name) __attribute__((import_module("kui"), import_name(name)))
 
-/** Milliseconds from any fixed point, monotonic. */
+/** Milliseconds this thread has worked, from any fixed point. */
 IMPORT("now") double kui_now(void);
 /** Milliseconds since 1970. */
 IMPORT("date") double kui_date(void);

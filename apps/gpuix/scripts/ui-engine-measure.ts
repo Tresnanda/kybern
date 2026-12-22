@@ -193,7 +193,7 @@ async function bundle() {
     if (!out.success) throw new AggregateError(out.logs);
     sizes[name] = (await Promise.all(out.outputs.filter((o) => o.kind === "entry-point").map((o) => o.arrayBuffer()))).reduce((a, b) => a + b.byteLength, 0);
   }
-  sizes["QuickJS WebAssembly"] = Bun.file(path.join(root, "node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.wasm")).size;
+  sizes["QuickJS WebAssembly"] = Bun.file(path.join(root, "src/ui/engine/wasm/kui_sandbox.wasm")).size;
   return sizes;
 }
 
