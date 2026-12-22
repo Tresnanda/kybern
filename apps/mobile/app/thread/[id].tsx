@@ -324,13 +324,14 @@ export default function ThreadScreen() {
   const question = waitingInBlock[0]?.approval ?? null;
   const questionNow = useRef(question);
   questionNow.current = question;
-  const listHeader = useRef(0);
+  const listEnds = useRef({ header: 0, footer: 0 });
   const { away: questionAway, look, reveal } = useQuestionAway({
     list,
     waiting: waitingInBlock,
     header: headerHeight,
     footer: footerHeight,
-    lead: () => headerHeight + TRANSCRIPT_INSET.top + listHeader.current,
+    lead: () => headerHeight + TRANSCRIPT_INSET.top + listEnds.current.header,
+    tail: () => listEnds.current.footer,
   });
   const touchDeadline = useCallback(() => {
     if (questionNow.current) touchQuestion(questionNow.current);
@@ -429,6 +430,7 @@ export default function ThreadScreen() {
     [reveal],
   );
   const jump = useCallback(() => {
+    arriving.current = true;
     setFollowing(true);
     userScrolled.current = false;
     setAway(false);
@@ -487,6 +489,17 @@ export default function ThreadScreen() {
   const answered = useRef("");
   const opening = useRef(true);
   opening.current = following && !holding && thread?.status !== "running";
+  // The same for what arrives at the end later: a question's block grows from nothing to a screenful in one step, which
+  // the list's own follow loses. The end holds until the reader touches the list.
+  const arriving = useRef(false);
+  const end = rows.length ? rowKey(rows[rows.length - 1]!) : "";
+  const endBefore = useRef(end);
+  if (endBefore.current !== end) {
+    endBefore.current = end;
+    arriving.current = true;
+  }
+  const follows = useRef(true);
+  follows.current = listFollows(following, holding);
   const onItemSizeChanged = useCallback(
     ({ itemKey }: { itemKey: string }) => {
       look();
@@ -496,10 +509,11 @@ export default function ThreadScreen() {
         requestAnimationFrame(() => list.current?.scrollToEnd({ animated: true }));
         return;
       }
-      if (touched.current || !opening.current || settling.current) return;
+      const holds = () => (!touched.current && opening.current) || (arriving.current && follows.current);
+      if (settling.current || !holds()) return;
       settling.current = requestAnimationFrame(() => {
         settling.current = 0;
-        if (!touched.current && opening.current) list.current?.scrollToEnd({ animated: false });
+        if (holds()) list.current?.scrollToEnd({ animated: false });
       });
     },
     [stepSend, look],
@@ -535,10 +549,9 @@ export default function ThreadScreen() {
   }, [saidKey]);
   // Rows can still arrive after that (the outside-change warning follows the turn's
   // end); keep a following reader on them instead of leaving them under the pills.
-  const lastRow = rows.length ? rowKey(rows[rows.length - 1]!) : "";
   useEffect(() => {
-    if (lastRow && following && !holding && !wasRunning.current && jumpsToNewRows(Platform.OS)) jump();
-  }, [lastRow]);
+    if (end && following && !holding && !wasRunning.current && jumpsToNewRows(Platform.OS)) jump();
+  }, [end]);
   // A held message arrived (or left) at the end: a following reader keeps seeing the end.
   useEffect(() => {
     if (following && !holding) requestAnimationFrame(() => list.current?.scrollToEnd({ animated: true }));
@@ -713,7 +726,10 @@ export default function ThreadScreen() {
               keyboardDismissMode="interactive"
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={listContentStyle}
-              onTouchStart={() => (touched.current = true)}
+              onTouchStart={() => {
+                touched.current = true;
+                arriving.current = false;
+              }}
               onScrollBeginDrag={() => {
                 userScrolled.current = true;
                 setFollowing(false);
@@ -742,7 +758,7 @@ export default function ThreadScreen() {
               }}
               scrollEventThrottle={16}
               onLayout={(event) => { scrollGeometry.current.height = event.nativeEvent.layout.height; look(); }}
-              onMetricsChange={({ headerSize }) => { listHeader.current = headerSize; look(); }}
+              onMetricsChange={({ headerSize, footerSize }) => { listEnds.current = { header: headerSize, footer: footerSize }; look(); }}
               onStartReached={({ distanceFromStart }) => {
                 scrollGeometry.current.distance = distanceFromStart;
                 prefetchEarlier();

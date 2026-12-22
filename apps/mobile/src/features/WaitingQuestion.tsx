@@ -63,11 +63,11 @@ export function QuestionWatch({ approval, focused }: { approval: ApprovalRequest
 const AWAY_MS = 300;
 
 /** The first waiting question the reader can't see. `look` checks again: on a scroll, a new size, another footer. */
-export function useQuestionAway({ list, waiting, header, footer, lead }: { list: RefObject<LegendListRef | null>; waiting: readonly AskedQuestion[]; header: number; footer: number; /** From the top of the list's content to its first row. */ lead: () => number }) {
+export function useQuestionAway({ list, waiting, header, footer, lead, tail }: { list: RefObject<LegendListRef | null>; waiting: readonly AskedQuestion[]; header: number; footer: number; /** From the top of the list's content to its first row. */ lead: () => number; /** The height of what follows its last row. */ tail: () => number }) {
   const reduced = useReducedMotion();
   const [awayId, setAwayId] = useState<string | null>(null);
-  const live = useRef({ waiting, header, footer, lead });
-  live.current = { waiting, header, footer, lead };
+  const live = useRef({ waiting, header, footer, lead, tail });
+  live.current = { waiting, header, footer, lead, tail };
   const found = useRef<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const frame = useRef(0);
@@ -81,7 +81,7 @@ export function useQuestionAway({ list, waiting, header, footer, lead }: { list:
     const top = state.positionAtIndex(index);
     const height = state.sizeAtIndex(index);
     const view: ListView = { scroll: state.scroll, height: state.scrollLength, header, footer };
-    return { index, view, row: Number.isFinite(top) && height ? { top: top + lead(), height } : null };
+    return { index, last: index === state.data.length - 1, view, measured: state.sizes.has(key), row: Number.isFinite(top) && height ? { top: top + lead(), height } : null };
   }, [list]);
 
   const check = useCallback(() => {
@@ -119,9 +119,14 @@ export function useQuestionAway({ list, waiting, header, footer, lead }: { list:
   /** Brings the block into the middle of what is free of the header and the composer; the screen reader goes with it. */
   const reveal = useCallback(
     async (key: string, id: string) => {
+      // A row that was never drawn has no height yet: its top goes under the header, which is right for any height.
       const go = (animated: boolean) => {
         const at = read(key);
-        return at ? list.current?.scrollToIndex({ index: at.index, animated, viewOffset: revealAt(at.row?.height ?? 0, at.view) }) : undefined;
+        if (!at) return;
+        const from = revealAt(at.measured && at.row ? at.row.height : Infinity, at.view);
+        // The list lines its last row, which a waiting question mostly is, up with its end: without `viewPosition` by the
+        // whole viewport, and with it still by its own footer.
+        return list.current?.scrollToIndex({ index: at.index, animated, viewPosition: 0, viewOffset: from + (at.last ? live.current.tail() : 0) });
       };
       await go(!reduced);
       // Rows on the way were estimates until they were drawn.
