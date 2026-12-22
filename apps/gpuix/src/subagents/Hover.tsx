@@ -1,3 +1,4 @@
+import { readableReply } from '../../../../packages/kybern-client/src/ui/text.ts'
 import { Icon } from '../icons.tsx'
 import { T } from '../transcript/glyphs.ts'
 import { useState, type ReactElement } from 'react'
@@ -25,7 +26,7 @@ export function SubagentHover({ thread, children }: { thread: Thread; children: 
     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}><ProviderMark kind={thread.provider.kind} size={12} /><Label color={muted(t)} size={12} truncate style={{ flexGrow: 1 }}>{[subagentTypeLabel(thread.subagent?.agent_type), thread.model, thread.effort].filter(Boolean).join(' · ')}</Label><Label color={muted(t)} size={12}>{subagentPhaseWord(thread).replace(/^./, c => c.toUpperCase())} ·</Label>{span && <Elapsed startedAt={span.startedAt} endedAt={span.endedAt} />}</div>
     {prompt && <Para color={t.textSecondary} size={12} style={{ lineClamp: 3, borderTopWidth: 1, borderColor: t.border, marginTop: 2, paddingTop: 8 }}>{prompt}</Para>}
     {(thread.subagent?.detail || thread.subagent?.last_tool_name) && <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}><Icon source={T.hammer} size={12} color={muted(t)} /><Label color={muted(t)} size={12} truncate style={{ flexGrow: 1 }}>{thread.subagent.detail || `Used ${thread.subagent.last_tool_name}`}</Label></div>}
-    {thread.subagent?.result && <Para color={t.textSecondary} size={12} style={{ lineClamp: 4 }}>{thread.subagent.result}</Para>}
+    {thread.subagent?.result && <Para color={t.textSecondary} size={12} style={{ lineClamp: 4 }}>{readableReply(thread.subagent.result)}</Para>}
     <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4 }}><Label color={t.textTertiary} size={11}>{[formatTokenCount(subagentTokenCount(thread)), thread.subagent?.stats?.tool_uses ? `${thread.subagent.stats.tool_uses} tool calls` : null].filter(Boolean).join(' · ')}</Label><Label color={t.textTertiary} size={11}>Click to open</Label></div>
   </HoverCard>
 }

@@ -35,6 +35,7 @@ import {
   Search01Icon,
   SidebarRightIcon,
   TextWrapIcon,
+  Image01Icon,
   Tick02Icon,
 } from '@hugeicons/core-free-icons'
 import { glyph } from '../icons.tsx'
@@ -68,6 +69,7 @@ export const T = {
   alert: glyph(AlertCircleIcon), // CircleAlertIcon
   brain: glyph(BrainIcon), // BrainIcon
   check: glyph(Tick02Icon), // CheckIcon
+  image: glyph(Image01Icon),
   copy: glyph(Copy01Icon), // CopyIcon
   chevronRight: glyph(ChevronRightIcon), // ChevronRightIcon (DisclosureChevron closed)
   chevronDown: glyph(ChevronDownIcon), // DisclosureChevron open (rotate-90)

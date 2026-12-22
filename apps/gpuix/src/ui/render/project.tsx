@@ -5,10 +5,10 @@
 // Reads go through the block's thread, on the machine that holds it (`threads.files.read`, `threads.diff`,
 // `threads.compare`, `threads.commit`, `tasks.items.get`, `notes.get`, `terminals.tail`, `github.pr.detail`) and are kept
 // in one small cache per reference, so a row scrolled back in, or the next streaming version of the block, draws at once.
-// A terminal's tail is read again each time its row mounts: it is the one reference whose content keeps changing.
+// A terminal's tail is the one reference whose content keeps changing (`terminalTail.ts`).
 import { memo, useEffect, useState, type ReactNode } from 'react'
 import type { UiElement } from '../../../../../packages/kybern-client/src/ui/contract.ts'
-import type { Diff as DiffResult, FileChange, FilesReadResult, Note as NoteRecord, PrDetailResult, TaskItem, TerminalsTailResult, ThreadsCommitResult, ThreadsCompareResult } from '../../../../../packages/kybern-client/src/types.ts'
+import type { Diff as DiffResult, FileChange, FilesReadResult, Note as NoteRecord, PrDetailResult, TaskItem, ThreadsCommitResult, ThreadsCompareResult } from '../../../../../packages/kybern-client/src/types.ts'
 import { asError } from '../../../../../packages/kybern-client/src/problem.ts'
 import { N } from '../../nav/glyphs.ts'
 import { problemSentence } from '../../problems/sentence.ts'
@@ -18,10 +18,13 @@ import { FONT_MONO } from '../../theme.ts'
 import { DiffChunk } from '../../transcript/DiffChunk.tsx'
 import { CopyAction } from '../../transcript/bubble.tsx'
 import { T } from '../../transcript/glyphs.ts'
+import { useRowOnScreen } from '../../transcript/Window.tsx'
 import { relativeTime } from '../../shared/lib/format.ts'
 import { Label, useTheme } from '../../ui.tsx'
 import { openTabFromPane } from '../../tabs/open.ts'
+import { useLoopRunning } from '../../native/loop-visibility.ts'
 import { openUiTarget, threadProject } from '../host.ts'
+import { useTerminalTail } from '../terminalTail.ts'
 import { useUi } from './context.tsx'
 import { Flow } from './flow.tsx'
 import { Remark, useRowSlot } from './groups.tsx'
@@ -39,19 +42,16 @@ function remember(key: string, entry: Entry<unknown>) {
   while (cache.size > KEPT) cache.delete(cache.keys().next().value!)
 }
 
-/** One read per reference while mounted; `null` key reads nothing (the gallery, a missing prop). `again`: draw what is
- *  cached at once and still read it anew. */
-function useRead<T>(key: string | null, read: () => Promise<T>, again = false): Entry<T> & { loading: boolean } {
+/** One read per reference while mounted; `null` key reads nothing (the gallery, a missing prop). */
+function useRead<T>(key: string | null, read: () => Promise<T>): Entry<T> & { loading: boolean } {
   const [entry, setEntry] = useState<Entry<T> | undefined>(() => (key ? cache.get(key) as Entry<T> | undefined : undefined))
   useEffect(() => {
     if (!key) return
     const known = cache.get(key) as Entry<T> | undefined
-    if (known?.value !== undefined) { setEntry(known); if (!again) return }
+    if (known?.value !== undefined) { setEntry(known); return }
     let live = true
     // A read that throws at once (the machine is offline) is a failed read like any other, never a render error.
     Promise.resolve().then(read).then(value => ({ value }), e => ({ error: asError(e) })).then(next => {
-      // A refresh that fails keeps what was drawn.
-      if (again && 'error' in next && known?.value !== undefined) return
       remember(key, next); if (live) setEntry(next)
     })
     return () => { live = false }
@@ -62,31 +62,41 @@ function useRead<T>(key: string | null, read: () => Promise<T>, again = false): 
 /**
  * The shared row: a glyph, a title, one line of detail, what it measures, and the open affordance. The list it stands in owns
  * the surface (`ProjectRows`). `detail: ''` keeps the line's place while the reference is read, so the row never grows.
+ * `action` is a control of its own: beside the part that opens, not inside it, because a click has no way to stop at it.
  */
-function ProjectRow({ testId, icon, title, mono = false, detail, trailing, onOpen, children, failed }: {
-  testId: string; icon: string; title: string; mono?: boolean; detail?: string; trailing?: ReactNode; onOpen?: () => void; children?: ReactNode; failed?: string
+function ProjectRow({ testId, icon, title, mono = false, detail, trailing, action, onOpen, children, failed }: {
+  testId: string; icon: string; title: string; mono?: boolean; detail?: string; trailing?: ReactNode; action?: ReactNode; onOpen?: () => void; children?: ReactNode; failed?: string
 }) {
   const t = useTheme()
   const { note, flat, first, last } = useRowSlot()
   const width = useAvailable()
-  const states = useRowStates(!!onOpen)
+  const { focusVisible, active, ...hover } = useRowStates(!!onOpen)
   const under = failed ?? detail
   const noted = !!note?.some(n => n.kind !== 'text' || n.text.trim())
   const padX = flat ? 0 : SURFACE.padX
+  const corners = flat ? { borderRadius: 8 } : rowCorners(first, last && !children && !noted)
   return <div testId={testId} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}>
-    <div role={onOpen ? 'button' : undefined} aria-label={onOpen ? title : undefined} tabIndex={onOpen ? 0 : undefined} onClick={onOpen} onKeyDown={onOpen ? e => { if (e.key === 'enter' || e.key === 'space') onOpen() } : undefined}
-      style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 10, flexGrow: children || noted ? 0 : 1, minHeight: under === undefined ? 44 : 54, paddingLeft: padX, paddingRight: Math.max(0, padX - 2), paddingTop: 7, paddingBottom: noted ? 4 : 7, ...(flat ? { borderRadius: 8 } : rowCorners(first, last && !children && !noted)), ...states }}>
-      <svg source={icon} style={{ width: 16, height: 16, flexShrink: 0, color: t.textSecondary }} />
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 1, flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
-        <Label color={t.text} size={mono ? 12.5 : 14} lineHeight={20} weight={500} font={mono ? FONT_MONO : undefined} style={ELLIPSIS[mono ? 'start' : 'end']}>{title}</Label>
-        {under !== undefined && <Label color={t.textSecondary} size={12} lineHeight={17} truncate>{under || ' '}</Label>}
+    <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'stretch', flexGrow: children || noted ? 0 : 1, minHeight: under === undefined ? 44 : 54, ...corners, ...hover, ...(action ? {} : { active }) }}>
+      <div testId={`${testId}-open`} role={onOpen ? 'button' : undefined} aria-label={onOpen ? title : undefined} tabIndex={onOpen ? 0 : undefined} onClick={onOpen} onKeyDown={onOpen ? e => { if (e.key === 'enter' || e.key === 'space') onOpen() } : undefined}
+        style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 10, flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, paddingLeft: padX, paddingRight: action ? 10 : Math.max(0, padX - 2), paddingTop: 7, paddingBottom: noted ? 4 : 7, ...corners, focusVisible }}>
+        <svg source={icon} style={{ width: 16, height: 16, flexShrink: 0, color: t.textSecondary }} />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 1, flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
+          <Label color={t.text} size={mono ? 12.5 : 14} lineHeight={20} weight={500} font={mono ? FONT_MONO : undefined} style={ELLIPSIS[mono ? 'start' : 'end']}>{title}</Label>
+          {under !== undefined && <Label color={t.textSecondary} size={12} lineHeight={17} truncate>{under || ' '}</Label>}
+        </div>
+        {trailing}
+        {onOpen && !action && <Chevron />}
       </div>
-      {trailing}
-      {onOpen && <svg source={N.chevronRight} style={{ width: 14, height: 14, flexShrink: 0, color: t.textTertiary }} />}
+      {action && <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0, ...(onOpen ? {} : { paddingRight: Math.max(0, padX - 2) }) }}>{action}</div>}
+      {action && onOpen && <div onClick={onOpen} style={{ display: 'flex', alignItems: 'center', flexShrink: 0, paddingLeft: 10, paddingRight: Math.max(0, padX - 2) }}><Chevron /></div>}
     </div>
     {noted && <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingLeft: padX + 26, paddingRight: SURFACE.padX, paddingBottom: 12 }}><Available width={width - padX - 26 - SURFACE.padX}><Remark><Flow nodes={note!} /></Remark></Available></div>}
     {children}
   </div>
+}
+function Chevron() {
+  const t = useTheme()
+  return <svg source={N.chevronRight} style={{ width: 14, height: 14, flexShrink: 0, color: t.textTertiary }} />
 }
 /** A path is known by its end, a sentence by its start: each is cut where it says least. */
 const ELLIPSIS = {
@@ -159,10 +169,9 @@ const WorktreeDiff = memo(function WorktreeDiff({ node }: { node: UiElement }) {
   </ProjectRow>
 })
 
-/** `base..head` (head: the thread's HEAD): the same row as the worktree diff, named by the two commits. The app has no
- *  view of a commit range, so the row opens nothing; its files and, for one `path`, the patch are the content. */
+/** `base..head` (head: the thread's HEAD): the same row as the worktree diff, named by the two commits. */
 const CommitRange = memo(function CommitRange({ node, base }: { node: UiElement; base: string }) {
-  const { threadId } = useOpen()
+  const { threadId, open } = useOpen()
   const path = str(node.props, 'path'), head = str(node.props, 'head')
   const read = useRead<ThreadsCompareResult>(threadId ? `compare:${threadId}:${base}..${head ?? 'HEAD'}:${path ?? '*'}` : null,
     () => client(threadId).call('threads.compare', { thread_id: threadId!, base, ...(head ? { head } : {}), ...(path ? { path } : {}) }))
@@ -170,6 +179,7 @@ const CommitRange = memo(function CommitRange({ node, base }: { node: UiElement;
   const span = range ? `${short(range.base)}..${short(range.head)}` : `${base}..${head ?? 'HEAD'}`
   const patch = path && range?.patch ? excerptOf(range.patch) : ''
   return <ProjectRow testId={`ui-${node.id}`} icon={T.changes} title={path ?? (range ? filesChanged(range.total_files) : 'Changes')} mono={!!path} detail={span}
+    onOpen={() => open({ kind: 'diff', base: range?.base ?? base, head: range?.head ?? head ?? 'HEAD', ...(path ? { path } : {}) })}
     failed={failure(read.error, 'compare the commits')}
     trailing={range && (range.additions || range.deletions) ? <DiffStat add={range.additions} del={range.deletions} /> : undefined}>
     {patch && <Well><DiffChunk text={patch} wrap bare first last={false} /><div style={{ height: 8 }} /></Well>}
@@ -202,10 +212,9 @@ function DiffStat({ add, del }: { add: number; del: number }) {
   </div>
 }
 
-/** A commit: its subject, short sha, author, when, and what it changed. The app has no commit view, so the row's button
- *  copies the full sha. */
+/** A commit: its subject, short sha, author, when, and what it changed; opens its diff. */
 export const Commit = memo(function Commit({ node }: { node: UiElement }) {
-  const { threadId } = useOpen()
+  const { threadId, open } = useOpen()
   const sha = str(node.props, 'sha', '').trim()
   const read = useRead<ThreadsCommitResult>(sha && threadId ? `commit:${threadId}:${sha}` : null, () => client(threadId).call('threads.commit', { thread_id: threadId!, sha }))
   const commit = read.value
@@ -217,10 +226,9 @@ export const Commit = memo(function Commit({ node }: { node: UiElement }) {
     : fallback ? short(sha) : read.loading ? '' : undefined
   return <ProjectRow testId={`ui-${node.id}`} icon={N.branch} title={commit?.subject || fallback || `Commit ${short(sha)}`} detail={detail}
     failed={failure(read.error, 'read the commit')}
-    trailing={<>
-      {commit && (commit.additions || commit.deletions) ? <DiffStat add={commit.additions} del={commit.deletions} /> : null}
-      {sha && <CopyAction testId={`ui-${node.id}-copy`} text={commit?.sha ?? sha} />}
-    </>} />
+    onOpen={sha ? () => open({ kind: 'commit', sha: commit?.sha ?? sha }) : undefined}
+    trailing={commit && (commit.additions || commit.deletions) ? <DiffStat add={commit.additions} del={commit.deletions} /> : null}
+    action={sha ? <CopyAction testId={`ui-${node.id}-copy`} text={commit?.sha ?? sha} /> : undefined} />
 })
 const filesWord = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'file' : 'files'}`
 
@@ -271,11 +279,13 @@ export const Terminal = memo(function Terminal({ node }: { node: UiElement }) {
   const { interactive } = useUi()
   const id = str(node.props, 'id', '')
   const lines = Math.round(num(node.props, 'lines') ?? 20)
-  const read = useRead<TerminalsTailResult>(id && threadId ? `tail:${threadId}:${id}:${lines}` : null, () => client(threadId).call('terminals.tail', { terminal_id: id, lines }), true)
+  const loop = useLoopRunning(!!id)
+  const onScreen = useRowOnScreen()
+  const read = useTerminalTail(threadId, id, lines, loop.running && onScreen)
   const info = read.value?.terminal
   const status = info ? (info.alive ? 'Running' : info.exit_code ? `Exited with code ${info.exit_code}` : 'Finished') : undefined
   const tail = read.value?.lines ?? []
-  return <ProjectRow testId={`ui-${node.id}`} icon={T.terminal} title={info?.title || str(node.props, 'title') || 'Terminal'} detail={status ?? (read.loading ? '' : undefined)}
+  return <div ref={loop.ref} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}><ProjectRow testId={`ui-${node.id}`} icon={T.terminal} title={info?.title || str(node.props, 'title') || 'Terminal'} detail={status ?? (id && !read.error ? '' : undefined)}
     failed={failure(read.error, 'read the terminal')}
     trailing={info?.alive ? <div style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: t.green, flexShrink: 0 }} /> : undefined}
     onOpen={id ? () => { if (interactive) openTabFromPane(pane.id, { kind: 'terminal', id }) } : undefined}>
@@ -283,5 +293,5 @@ export const Terminal = memo(function Terminal({ node }: { node: UiElement }) {
     {tail.some(line => line.trim()) && <Well><div testId={`ui-${node.id}-tail`} style={{ display: 'flex', flexDirection: 'column', paddingLeft: SURFACE.padX, paddingRight: SURFACE.padX, paddingTop: 8, paddingBottom: 10 }}>
       {tail.map((line, i) => <Label key={i} color={t.textSecondary} size={12} lineHeight={18} font={FONT_MONO} truncate>{line || ' '}</Label>)}
     </div></Well>}
-  </ProjectRow>
+  </ProjectRow></div>
 })

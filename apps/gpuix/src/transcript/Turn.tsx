@@ -26,6 +26,9 @@ import { AgentItemCard } from '../coordinator/AgentItem.tsx'
 // folded under "Worked for"), then its visuals, MCP apps and page rows, then
 // the answer with its error/stopped lines, the "Edited N files" card and the footer.
 import { SubagentDivider } from '../subagents/Page.tsx'
+import { readableAnswer } from '../ui/text.ts'
+import { hasUiFence } from '../../../../packages/kybern-client/src/ui/fence.ts'
+import { uiMessageKey } from '../../../../packages/kybern-client/src/ui/replies.ts'
 import { Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useFindInside, useFindMark, useFindTarget, useOpenForFind } from '../find/mark.ts'
 import { N } from '../nav/glyphs.ts'
@@ -314,6 +317,8 @@ export const TurnFooter = memo(function TurnFooter({ group, threadId, isLast }: 
   const projectId = useApp(s => s.open.thread?.project_id)
   const subagentThread = useApp(s => s.open.thread?.subagent ? s.open.thread : null)
   const answerText = group.answer?.text ?? ''
+  const answer = group.answer
+  const readAnswer = answer && hasUiFence(answer.text) ? () => readableAnswer(answer.text, uiMessageKey(answer)) : undefined
   const cards = useMemo(() => itemCards(group), [group.work, group.answer?.text])
   useEffect(() => {
     if (!group.end) return
@@ -337,8 +342,8 @@ export const TurnFooter = memo(function TurnFooter({ group, threadId, isLast }: 
           )}
           {answerText.trim() && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2, marginLeft: -5 }}>
-              <CopyAction text={answerText} testId="answer-copy" />
-              <SaveToNoteAction text={answerText} testId="answer-save-note" />
+              <CopyAction text={answerText} {...(readAnswer ? { read: readAnswer } : {})} testId="answer-copy" />
+              <SaveToNoteAction text={answerText} {...(readAnswer ? { read: readAnswer } : {})} testId="answer-save-note" />
               {group.end?.at && (
                 <Label color={muted(t)} size={META.size} lineHeight={META.lineHeight}>
                   {clockTime(group.end.at)}

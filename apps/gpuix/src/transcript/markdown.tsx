@@ -8,8 +8,8 @@ import { knownPullTarget } from '../pulls/OpenPullRequest.tsx'
 import { knownRunTarget, openRunTarget } from '../pulls/openRun.ts'
 import { knownIssueTarget, openIssueTarget } from '../pulls/openIssue.ts'
 import { openTabFromPane } from '../tabs/open.ts'
-import { resolveWorkspaceFile } from './fileLinks.ts'
-import { allowOutsideFile, useRefusedFileLinks } from './outsideFile.ts'
+import { openThreadFile } from './openFile.ts'
+import { useRefusedFileLinks } from './outsideFile.ts'
 import { useTranscriptRowLease } from './Window.tsx'
 // Native GFM keeps prose, tables and syntax highlighting in single bounded
 // nodes. Code expansion contributes rows to the OUTER transcript virtual list.
@@ -310,19 +310,9 @@ export const Prose = memo(function Prose({ text }: { text: string }) {
       if (link.kind === 'file') {
         const threadId = pane.get().selectedId
         if (!threadId) return
-        // The path as the workspace spells it (an agent writes from its shell's folder); one the daemon cannot place opens as written,
-        // and the tab says why.
-        let path = await resolveWorkspaceFile(client, threadId, link.path)
-        if (!path) {
-          // Outside the workspace: it opens read-only once the daemon (and, on this machine, the user) allows it.
-          const outside = await allowOutsideFile(client, threadId, link.path)
-          if (outside === 'cancelled') return
-          path = outside ?? link.path
-        }
-        if (/\.(?:pdf|mp4|mov|mkv|webm|avi|zip|docx?|xlsx?|pptx?)$/i.test(path)) { void actOnThreadFile(threadId, path, 'open'); return }
-        const header = await client.call('threads.files.read', { thread_id: threadId, path, max_bytes: 512 })
-        if (header.binary) { void actOnThreadFile(threadId, path, 'open'); return }
-        if (!openTabFromPane(pane.id, { kind: 'file', path, root: 'thread', ...(link.line ? { line: link.line } : {}) })) {
+        const path = await openThreadFile(pane.id, client, threadId, link)
+        // No tab could show it (the thread is off screen): a preview over the page.
+        if (path) {
           const file = await client.call('threads.files.read', { thread_id: threadId, path })
           setPreview({ title: link.line ? `${path}:${link.line}` : path, text: file.content, code: true, line: link.line, markdown: MARKDOWN_FILE.test(path) })
         }
@@ -451,7 +441,7 @@ function splitBoxStyle(style: MarkdownProps['style']): [Record<string, unknown>,
  *  just follows the tail) re-lays out all of it; pieces well outside the visible part are therefore spacers of their
  *  measured height, and a frame lays out what is on screen. Clamping is the caller's choice (`ClampedMarkdown` for
  *  agent-to-agent messages), never a cut here. */
-export const BoundedMarkdown = memo(function BoundedMarkdown({ text, tone = 'bright', stream, at, uiKey }: { text: string; tone?: 'bright' | 'muted'; stream?: MarkdownStream; at?: string; /** The message id: its ```ui fences draw as Kybern UI blocks (`ui/UiBlock.tsx`), keyed `<uiKey>:<fence index>`. */ uiKey?: string }) {
+export const BoundedMarkdown = memo(function BoundedMarkdown({ text, tone = 'bright', stream, at, uiKey }: { text: string; tone?: 'bright' | 'muted'; stream?: MarkdownStream; at?: string; /** The message (`uiMessageKey`): its ```ui fences draw as Kybern UI blocks (`ui/UiBlock.tsx`). */ uiKey?: string }) {
   const t = useTheme()
   const threadId = usePaneAccess().get().selectedId
   // Text pieces, the images that stand on their own lines between them and the reply's ui blocks, in order.
@@ -512,7 +502,7 @@ export const BoundedMarkdown = memo(function BoundedMarkdown({ text, tone = 'bri
       const body = piece.kind === 'image'
         ? <ThreadImage threadId={threadId} source={piece.source} alt={piece.alt} at={at} />
         : piece.kind === 'ui'
-        ? <UiBlock source={piece.source} complete={piece.complete || !stream} cacheKey={`${uiKey}:${piece.index}`} threadId={threadId} />
+        ? <UiBlock source={piece.source} complete={piece.complete || !stream} settled={!stream} messageKey={uiKey!} fence={piece.index} threadId={threadId} />
         : (stream && last ? <StreamMarkdown source={piece.text} theme={withStream(theme, stream)} style={style} /> : <FencedMarkdown source={piece.text} theme={last ? withStream(theme, stream) : theme} style={style} />)
       const flex = piece.kind === 'image' ? { display: 'flex' as const } : { display: 'flex' as const, flexDirection: 'column' as const }
       // A ui block is never culled to a spacer: it holds the reader's state and its own height changes with it.

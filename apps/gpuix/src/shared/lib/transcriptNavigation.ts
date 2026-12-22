@@ -1,4 +1,6 @@
 import { structuredMessageSummary } from "../../../../../packages/kybern-client/src/delegations.ts"
+import { readableReply } from "../../../../../packages/kybern-client/src/ui/text.ts"
+import { readerParts } from "../../../../../packages/kybern-client/src/userInput.ts"
 import type { TurnGroup } from "../state/transcript"
 
 export interface TranscriptNavigationItem {
@@ -31,13 +33,13 @@ export function createTranscriptNavigation() {
       let text = cache.get(group)
       if (!text) {
         let user = ""
-        for (const part of group.user?.message.parts ?? []) {
+        for (const part of readerParts(group.user?.message.parts ?? [])) {
           if (part.type === "text") user += part.text.slice(0, 512 - user.length)
           if (user.length >= 512) break
         }
         // A message from another thread or a batch of delegated results has no text of its own.
         if (!user && group.user) user = structuredMessageSummary(group.user.message) ?? ""
-        text = { user, answer: group.answer?.text.slice(0, 512) ?? "" }
+        text = { user, answer: readableReply(group.answer?.text.slice(0, 4096) ?? "").slice(0, 512) }
         cache.set(group, text)
       }
       if (group.user) next.push({

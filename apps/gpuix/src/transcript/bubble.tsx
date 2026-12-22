@@ -11,7 +11,7 @@ import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
 import { partToken } from '../../../../packages/kybern-client/src/composerTokens.ts'
 import { agentResultItems, threadMessagePart } from '../../../../packages/kybern-client/src/delegations.ts'
 import type { ContentPart } from '../../../../packages/kybern-client/src/types.ts'
-import { readerParts } from '../../../../packages/kybern-client/src/userInput.ts'
+import { readerParts, replyDetails, type ReplyDetails } from '../../../../packages/kybern-client/src/userInput.ts'
 import { clockTime } from './clock.ts'
 import { Icon } from '../icons.tsx'
 import { openSaveToNote } from '../notes/store.ts'
@@ -19,7 +19,10 @@ import { useApp } from '../state.ts'
 import { useTheme } from '../ui.tsx'
 import { Label } from '../ui.tsx'
 import { Button } from '../kit/Button.tsx'
+import { useControls } from '../kit/controls.ts'
 import { IconButton } from '../kit/IconButton.tsx'
+import { Chevron } from '../motion/Chevron.tsx'
+import { N } from '../nav/glyphs.ts'
 import { raisedFill, useGlass } from '../platform/glass.ts'
 import { T } from './glyphs.ts'
 import { ResponseImage } from './images.tsx'
@@ -37,7 +40,7 @@ import { TokenText, tokenSegments } from './InlineTokens.tsx'
 
 /** `MessageActionButton` + `CopyAction`: a 2em square, copy glyph swapping to a
  *  green check for 1.4s through `IconSwap` (here the kit's `Swap`, 250 ms). */
-export function CopyAction({ text, testId }: { text: string; testId?: string }) {
+export function CopyAction({ text, read, testId }: { text: string; /** The text to copy when it is not `text` itself (a reply with Kybern UI blocks). */ read?: () => Promise<string>; testId?: string }) {
   const t = useTheme()
   const [copied, setCopied] = useState(false)
   useTranscriptRowLease(copied)
@@ -49,7 +52,7 @@ export function CopyAction({ text, testId }: { text: string; testId?: string }) 
       size="sm"
       disabled={!text}
       onClick={() => {
-        copyText(text)
+        if (read) void read().then(copyText); else copyText(text)
         setCopied(true)
         setTimeout(() => setCopied(false), 1400)
       }}
@@ -62,11 +65,11 @@ export function CopyAction({ text, testId }: { text: string; testId?: string }) 
 }
 
 /** `SaveToNoteAction`: opens the shared "Save to note" picker (`notes/Overlays.tsx`) with this text. */
-export function SaveToNoteAction({ text, testId }: { text: string; testId?: string }) {
+export function SaveToNoteAction({ text, read, testId }: { text: string; /** As in `CopyAction`. */ read?: () => Promise<string>; testId?: string }) {
   const threadId = useApp((s) => s.selectedId)
   const title = useApp((s) => s.open.thread?.title ?? '')
   const enabled = !!text && !!threadId
-  return <IconButton testId={testId} label="Save to note" icon={T.note} glyph={13.5} size="sm" disabled={!enabled} onClick={() => openSaveToNote({ text, threadTitle: title, threadId: threadId! })} />
+  return <IconButton testId={testId} label="Save to note" icon={T.note} glyph={13.5} size="sm" disabled={!enabled} onClick={() => { const save = (text: string) => openSaveToNote({ text, threadTitle: title, threadId: threadId! }); if (read) void read().then(save); else save(text) }} />
 }
 
 /** An inline image part (older messages) or one stored outside the event log (#298). */
@@ -93,6 +96,7 @@ export const UserBubble = memo(function UserBubble({ parts: sent, at, id, pendin
   const g = useGlass()
   // A block's reply reads as its label ("Chose valibot"); the provider's copy carries the rest.
   const parts = useMemo(() => readerParts(sent), [sent])
+  const details = useMemo(() => replyDetails(sent), [sent])
   const [hover, setHover] = useState(false)
   const renderer = useGpuixRequired()
   const body = useRef<PublicInstance | null>(null)
@@ -212,6 +216,7 @@ export const UserBubble = memo(function UserBubble({ parts: sent, at, id, pendin
                     </div>
                   ) : <text ref={body} style={{ color: t.text, fontSize: TEXT.size, lineHeight: TEXT.lineHeight, fontFamily: FONT_UI, userSelect: 'text', ...(clampLines && !expanded ? { lineClamp: clampLines } : {}) }}>{text}</text>}
                 </div>
+                {details && <SentDetails details={details} rowKey={id ?? at} />}
               </div>
             )}
             {clampLines && (overflowing || expanded) && <Button variant="ghost" size="sm" testId="subagent-prompt-toggle" onClick={() => setExpanded(!expanded)} style={{ alignSelf: 'flex-start' }}>{expanded ? 'Show less' : 'Show full prompt'}</Button>}
@@ -247,6 +252,24 @@ export const UserBubble = memo(function UserBubble({ parts: sent, at, id, pendin
     </div>
   )
 })
+
+/** What a block's reply told the agent beyond its label: the block wrote it, so the reader can read it in full. */
+function SentDetails({ details, rowKey }: { details: ReplyDetails; rowKey: string }) {
+  const t = useTheme()
+  const c = useControls()
+  const [open, setOpen] = useRowState(`sent:${rowKey}`, false)
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+      <Button testId="reply-details" size="sm" variant="ghost" onClick={() => setOpen(!open)} trailing={<Chevron open={open} size={11} color={c.ghost.fg} source={N.chevronDown} turn={180} />} style={{ alignSelf: 'flex-start', marginLeft: -8 }}>
+        {open ? 'Hide what was sent' : 'Show what was sent'}
+      </Button>
+      {open && <div testId="reply-details-sent" style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, paddingBottom: 4 }}>
+        {details.text !== undefined && <text style={{ color: t.textSecondary, fontSize: 13, lineHeight: 19, fontFamily: FONT_UI, userSelect: 'text' }}>{details.text}</text>}
+        {details.value !== undefined && <text style={{ color: t.textSecondary, fontSize: 12, lineHeight: 18, fontFamily: FONT_MONO, userSelect: 'text' }}>{details.value}</text>}
+      </div>}
+    </div>
+  )
+}
 
 /** A non-image attachment above the bubble. */
 function FileChip({ name }: { name: string }) {

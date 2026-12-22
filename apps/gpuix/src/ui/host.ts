@@ -1,37 +1,66 @@
 // `UiHost` for a block in a thread's reply: what `kybern.reply`, `kybern.open` and `kybern.copy` do in GPUIX, through
 // the paths the app already has (the composer's send and queue, the tab openers, the clipboard helper).
 import type { UiHost, UiHostAction, UiOpenTarget } from '../../../../packages/kybern-client/src/ui/contract.ts'
-import type { UserMessage } from '../../../../packages/kybern-client/src/types.ts'
-import { replyParts } from '../../../../packages/kybern-client/src/userInput.ts'
+import type { ContentPart, Thread } from '../../../../packages/kybern-client/src/types.ts'
+import { safeUiTarget } from '../../../../packages/kybern-client/src/ui/open.ts'
+import { fixReplyParts, replyParts, type ReplySource } from '../../../../packages/kybern-client/src/userInput.ts'
 import { sendToThread } from '../composer/store.ts'
 import { goPage, openThread } from '../nav/history.ts'
 import { openNote } from '../notes/store.ts'
 import { openPullTab } from '../pulls/openTab.ts'
 import { openTarget as openExternal, writeClipboardText } from '../platform/os.ts'
+import { openThreadFile } from '../transcript/openFile.ts'
 import { reportError } from '../transcript/store.ts'
-import { getPaneState, getState } from '../state.ts'
+import { getPaneState, getState, requireThreadClient, threadClientOrNull } from '../state.ts'
 import { openTabFromPane } from '../tabs/open.ts'
 import { openTask } from '../tasks/store.ts'
 
-/**
- * The message a reply sends: a reply chip the reader sees as its label ("Chose valibot"), which the daemon expands into
- * the label, the text and the value as JSON in the provider's copy only (`crates/kybern-daemon/src/chips.rs`).
- */
-export function replyMessage(action: Extract<UiHostAction, { kind: 'reply' }>): UserMessage {
-  return { parts: replyParts(action) }
+/** The thread a block is in, from the pane that shows it or the list. */
+function threadOf(paneId: string, threadId: string | null): Thread | undefined {
+  if (!threadId) return undefined
+  const pane = getPaneState(paneId)
+  return pane.open.thread?.id === threadId ? pane.open.thread : getState().threads.find(t => t.id === threadId)
 }
+
+/** Whether a message can be sent to the thread at all; the same threads whose page has a composer (`App.tsx`). */
+export const takesMessages = (thread: Pick<Thread, 'status' | 'subagent' | 'inbound' | 'moved'> | null | undefined): boolean =>
+  !!thread && thread.status !== 'archived' && !thread.subagent && !thread.inbound && !thread.moved
 
 /** Running (or waiting on an approval): the reply waits in the queue like a message typed during the turn. */
-function delivery(threadId: string): 'send' | 'queue' {
-  const thread = getState().threads.find(t => t.id === threadId)
-  return thread?.status === 'running' || thread?.status === 'awaiting-approval' ? 'queue' : 'send'
+function send(threadId: string, parts: ContentPart[], failed: string) {
+  const status = getState().threads.find(t => t.id === threadId)?.status
+  sendToThread(threadId, { parts }, status === 'running' || status === 'awaiting-approval' ? 'queue' : 'send').catch(e => reportError(failed, e))
 }
 
+/** What the thread's own machine supports: a daemon that cannot expand a reply chip gets the reply as text. */
+const featuresFor = (threadId: string) => threadClientOrNull(threadId)?.info?.features ?? null
+
+/** "Ask to fix" on a block that cannot run. */
+export function askToFix(threadId: string, block: Parameters<typeof fixReplyParts>[0]) {
+  send(threadId, fixReplyParts(block, { features: featuresFor(threadId) }), 'Unable to ask for a fix')
+}
+
+/** Opens in quick succession from one gesture (a slider dragged across its handler) count as one. */
+const OPEN_GAP_MS = 250
+let openedAt = 0
+
 /** Open what a block names with the app's own openers: tabs beside the chat where there is one, pages otherwise. */
-export function openUiTarget(paneId: string, threadId: string | null, target: UiOpenTarget) {
+export function openUiTarget(paneId: string, threadId: string | null, requested: UiOpenTarget) {
+  const target = safeUiTarget(requested)
+  if (!target || Date.now() - openedAt < OPEN_GAP_MS) return
+  openedAt = Date.now()
   switch (target.kind) {
-    case 'file': openTabFromPane(paneId, { kind: 'file', path: target.path, root: 'thread', ...(target.line ? { line: target.line } : {}) }); return
-    case 'diff': openTabFromPane(paneId, target.path ? { kind: 'diff', path: target.path } : { kind: 'diff' }); return
+    case 'file': {
+      if (!threadId) return
+      Promise.resolve().then(() => openThreadFile(paneId, requireThreadClient(threadId), threadId, target)).catch(e => reportError('Unable to open the file', e))
+      return
+    }
+    case 'diff': {
+      const range = target.base ? { base: target.base, head: target.head ?? 'HEAD' } : target.head ? { head: target.head } : undefined
+      openTabFromPane(paneId, { kind: 'diff', ...(target.path ? { path: target.path } : {}), ...(range ? { range } : {}) })
+      return
+    }
+    case 'commit': openTabFromPane(paneId, { kind: 'diff', range: { head: target.sha } }); return
     case 'task': if (!openTabFromPane(paneId, { kind: 'task', id: target.id })) { goPage('tasks'); openTask(target.id) } return
     case 'note': if (!openTabFromPane(paneId, { kind: 'note', id: target.id })) openNote(target.id); return
     case 'thread': openThread(target.id); return
@@ -40,26 +69,25 @@ export function openUiTarget(paneId: string, threadId: string | null, target: Ui
       if (projectId) openPullTab({ projectId, number: target.number })
       return
     }
-    case 'commit': void writeClipboardText(target.sha).catch(e => reportError('Unable to copy the commit', e)); return
-    case 'url': if (/^https?:\/\//.test(target.url)) openExternal(target.url).catch(e => reportError('Unable to open link', e)); return
+    case 'url': openExternal(target.url).catch(e => reportError('Unable to open link', e)); return
   }
 }
 
 /** The project of the thread a block is in. */
-export function threadProject(paneId: string, threadId: string | null): string | null {
-  if (!threadId) return null
-  const pane = getPaneState(paneId)
-  const thread = pane.open.thread?.id === threadId ? pane.open.thread : getState().threads.find(t => t.id === threadId)
-  return thread?.project_id ?? null
-}
+export const threadProject = (paneId: string, threadId: string | null): string | null => threadOf(paneId, threadId)?.project_id ?? null
 
-export function threadHost(options: { paneId: string; threadId: string; environment: UiHost['environment'] }): UiHost {
+/** `node`: the control that replied by itself (a `Choice` without a handler), so its block shows the answer there. */
+export type UiAction = UiHostAction & { node?: string }
+
+export function threadHost(options: { paneId: string; threadId: string; source: ReplySource; environment: UiHost['environment'] }): Omit<UiHost, 'act'> & { act(action: UiAction): void } {
+  const { paneId, threadId, source } = options
   return {
     environment: options.environment,
     act(action) {
       if (action.kind === 'reply') {
-        sendToThread(options.threadId, replyMessage(action), delivery(options.threadId)).catch(e => reportError('Unable to send your answer', e))
-      } else if (action.kind === 'open') openUiTarget(options.paneId, options.threadId, action.target)
+        if (!takesMessages(threadOf(paneId, threadId))) return
+        send(threadId, replyParts(action, { source: { ...source, ...(action.node ? { node: action.node } : {}) }, features: featuresFor(threadId) }), 'Unable to send your answer')
+      } else if (action.kind === 'open') openUiTarget(paneId, threadId, action.target)
       else void writeClipboardText(action.text).catch(e => reportError('Unable to copy', e))
     },
   }

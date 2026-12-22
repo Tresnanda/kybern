@@ -1,6 +1,6 @@
 import { DOCK_ICONS } from './icons.ts'
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react'
-import type { Diff as ThreadDiff, FileChange, GitStatus, Thread } from '../../../../packages/kybern-client/src/types.ts'
+import type { Diff as ThreadDiff, FileChange, GitStatus, Thread, ThreadsCommitResult, ThreadsCompareResult } from '../../../../packages/kybern-client/src/types.ts'
 import { Icon } from '../icons.tsx'
 import { ISLAND } from '../MatrixLoader.tsx'
 import { errorMessage } from '../../../../packages/kybern-client/src/problem.ts'
@@ -15,6 +15,8 @@ import { NativeDiffHeader } from '../native/DiffView.tsx'
 import { Label, useTheme } from '../ui.tsx'
 import { Button } from '../kit/Button.tsx'
 import { openTab } from '../tabs/open.ts'
+import type { CommitRange } from '../tabs/model.ts'
+import { relativeTime } from '../shared/lib/format.ts'
 import { diffFileIcons } from '../native/diff-file-icons.ts'
 import { getFileIconName } from '../shared/lib/kit/fileIcons.ts'
 import { LoadingLines } from './loading.tsx'
@@ -147,7 +149,55 @@ export function DiffPane({ thread, onStats, mode = 'list', path }: { thread: Thr
   </>
 }
 
-export const FileDiff = memo(function FileDiff({ file, threadId, defaultOpen = false }: { file: FileChange; threadId: string; defaultOpen?: boolean }) {
+/**
+ * A commit (`range.head` alone) or the commits `base..head` of the thread's repository, read-only: what it is, then every file's
+ * diff as in the Changes tab. The daemon lists the first 200 files; each patch is read when its file is on screen.
+ */
+export function CommitPane({ threadId, range, path }: { threadId: string; range: CommitRange; path?: string }) {
+  const t = useTheme()
+  const live = useThreadLive(threadId)
+  const [read, setRead] = useState<{ changes: ThreadsCompareResult; commit: ThreadsCommitResult | null } | null>(null)
+  const [error, setError] = useState<unknown>(null)
+  const [reload, setReload] = useState(0)
+  useEffect(() => {
+    let current = true
+    setError(null)
+    void Promise.all([
+      callThread(threadId, 'threads.compare', { thread_id: threadId, head: range.head, ...(range.base ? { base: range.base } : {}), ...(path ? { path } : {}) }),
+      range.base ? null : callThread(threadId, 'threads.commit', { thread_id: threadId, sha: range.head }),
+    ]).then(([changes, commit]) => { if (current) setRead({ changes, commit }) }, e => { if (current) setError(e ?? new Error('Unknown failure')) })
+    return () => { current = false }
+  }, [threadId, range.base, range.head, path, reload, live])
+  if (error != null && !read) return <div style={{ padding: 12 }}><ProblemRow {...problemProps(describe(error, { action: range.base ? 'load these commits' : 'load this commit' }), { retry: () => setReload(n => n + 1) }, 'commit-problem')} /></div>
+  if (!read) return <LoadingLines testId="commit-loading" />
+  const { changes, commit } = read
+  const files = changes.files
+  const detail = commit ? [commit.sha.slice(0, 7), commit.author, commit.date ? relativeTime(commit.date) : ''].filter(Boolean).join(' · ') : null
+  // The resolved commits, so a branch that moves while the tab is open never mixes two versions. A commit stays without a
+  // base: a root commit's is no commit.
+  const resolved: CommitRange = range.base ? { base: changes.base, head: changes.head } : { head: changes.head }
+  return <>
+    <div testId="commit-header" style={{ display: 'flex', flexDirection: 'column', gap: 2, flexShrink: 0, paddingLeft: 14, paddingRight: 14, paddingTop: 10, paddingBottom: 10 }}>
+      <Label color={t.text} size={14} lineHeight={21} weight={500} truncate>{commit?.subject || `${changes.base.slice(0, 7)}..${changes.head.slice(0, 7)}`}</Label>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+        {detail && <Label color={t.textSecondary} size={12} truncate style={{ flexShrink: 1, minWidth: 0 }}>{detail}</Label>}
+        <Label color={t.textSecondary} size={12} style={{ flexShrink: 0 }}>{`${changes.total_files.toLocaleString('en-US')} ${changes.total_files === 1 ? 'file' : 'files'} changed`}</Label>
+        <Label color={t.green} size={12} style={{ flexShrink: 0 }}>{`+${changes.additions}`}</Label>
+        <Label color={t.red} size={12} style={{ flexShrink: 0 }}>{`−${changes.deletions}`}</Label>
+      </div>
+    </div>
+    {files.length === 0 && <Label color={t.textSecondary} size={12} style={{ padding: 14 }}>{path ? `${path} did not change here.` : 'No files changed.'}</Label>}
+    <virtual-list testId="commit-files" style={{ flexGrow: 1, minHeight: 0, width: '100%' }}>
+      {files.map(file => <FileDiff key={file.path} file={file} threadId={threadId} range={resolved} defaultOpen={files.length <= OPEN_FILES} />)}
+      {changes.total_files > files.length && <Label key="more" color={t.textSecondary} size={12} style={{ paddingLeft: 14, paddingTop: 6, paddingBottom: 14 }}>{`The first ${files.length} of ${changes.total_files.toLocaleString('en-US')} files are shown. Use git to read the rest.`}</Label>}
+    </virtual-list>
+  </>
+}
+/** Past this many files a commit opens as a list to pick from. */
+const OPEN_FILES = 40
+
+/** `range`: the file's diff between two commits instead of the thread's own changes. */
+export const FileDiff = memo(function FileDiff({ file, threadId, range, defaultOpen = false }: { file: FileChange; threadId: string; range?: CommitRange; defaultOpen?: boolean }) {
   const t = useTheme()
   const [open, setOpen] = useState(defaultOpen)
   const [patch, setPatch] = useState<string | null>(null)
@@ -158,18 +208,21 @@ export const FileDiff = memo(function FileDiff({ file, threadId, defaultOpen = f
     if (!open || patch !== null || file.binary) return
     let current = true
     setError(null)
-    void callThread(threadId, 'threads.diff', { thread_id: threadId, path: file.path, include_patch: true }).then((result) => {
+    const read: Promise<{ patch: string; patch_truncated?: boolean }> = range
+      ? callThread(threadId, 'threads.compare', { thread_id: threadId, ...range, path: file.path })
+      : callThread(threadId, 'threads.diff', { thread_id: threadId, path: file.path, include_patch: true })
+    void read.then((result) => {
       if (current) { setPatch(result.patch); setTruncated(!!result.patch_truncated) }
     }, (e) => { if (current) setError(e ?? new Error('Unknown failure')) })
     return () => { current = false }
-  }, [open, patch, file.path, file.binary, threadId, reload])
+  }, [open, patch, file.path, file.binary, threadId, range?.base, range?.head, reload])
   return <div style={{ paddingLeft: 8, paddingRight: 8, paddingBottom: 6 }}>
     <div style={{ display: 'flex', flexDirection: 'column', borderWidth: 1, borderColor: t.border, borderRadius: 6, overflow: 'hidden' }}>
       <NativeDiffHeader file={file} open={open} onToggle={() => setOpen(!open)} testId={`dock-file-diff-${file.path}`} />
       {open && <>
         {error != null && <div style={{ padding: 8 }}><ProblemRow {...problemProps(describe(error, { action: 'load this diff' }), { retry: () => setReload((n) => n + 1) }, `dock-diff-problem-${file.path}`)} /></div>}
         {file.binary ? <Label color={t.textSecondary} size={11} style={{ padding: 12 }}>Binary file changed</Label> : patch === null ? error == null && <LoadingLines lines={4} testId={`dock-diff-loading-${file.path}`} /> : patch ? <diff testId={`dock-native-diff-${file.path}`} patch={patch} scroll={file.additions + file.deletions > 200} style={{ userSelect: 'text', ...(file.additions + file.deletions > 200 ? { height: 360 } : {}) }} theme={desktopDiffTheme(t, false)} /> : <Label color={t.textSecondary} size={11} style={{ padding: 12 }}>No text changes</Label>}
-        {truncated && <Label color={t.textSecondary} size={11} style={{ padding: 12 }}>This diff is too large to show in full. Open the file in your editor to see the remaining changes.</Label>}
+        {truncated && <Label color={t.textSecondary} size={11} style={{ padding: 12 }}>{range ? 'This diff is too large to show in full. Use git to read the rest.' : 'This diff is too large to show in full. Open the file in your editor to see the remaining changes.'}</Label>}
       </>}
     </div>
   </div>

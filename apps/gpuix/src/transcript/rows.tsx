@@ -65,6 +65,7 @@ import { hydrateToolOutput, useRowState, usePacedAssistant, type ToolBlock } fro
 import { useFindInside, useFindMark, useFindTarget, useOpenForFind, type FindHighlight } from '../find/mark.ts'
 import { useFind } from '../find/store.ts'
 import { matchesBefore, nthMatch } from '../find/model.ts'
+import { uiMessageKey } from '../../../../packages/kybern-client/src/ui/replies.ts'
 import type { PublicInstance } from '@gpuix/react'
 
 export interface RowContext {
@@ -753,7 +754,7 @@ const AssistantWorkRow = memo(function AssistantWorkRow({ block, tone, live, thi
       )}
       {showText && (
         <div ref={proseRef} highlight={textMark.highlight} paintTransform={prose.rise} style={{ position: 'relative', display: 'flex', flexDirection: 'column', paddingLeft: 2, paddingRight: 2 }}>
-          <BoundedMarkdown text={text} tone={tone} stream={stream} at={block.at} uiKey={block.messageId} />
+          <BoundedMarkdown text={text} tone={tone} stream={stream} at={block.at} uiKey={uiMessageKey(block)} />
           {prose.lines}
         </div>
       )}

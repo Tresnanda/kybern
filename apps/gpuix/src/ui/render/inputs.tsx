@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useGpuix, type PublicInstance } from '@gpuix/react'
 import { UI_LIMITS, type UiElement, type UiJson } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import { UI_DRAW } from '../../../../../packages/kybern-client/src/ui/draw.ts'
+import { answeredOption } from '../../../../../packages/kybern-client/src/ui/replies.ts'
 import { Button as KitButton, type ButtonVariant } from '../../kit/Button.tsx'
 import { Checkbox as KitCheckbox } from '../../kit/Checkbox.tsx'
 import { useControls } from '../../kit/controls.ts'
@@ -249,29 +250,28 @@ function Mark({ on, quiet, draw }: { on: boolean; quiet: boolean; draw: boolean 
 export function Choice({ node }: { node: UiElement }) {
   const t = useTheme()
   const flat = useInset()
-  const { act, interactive, dispatch, answered } = useUi()
+  const { act, interactive, dispatch, replies, canReply = true } = useUi()
   const renderer = useGpuix()?.renderer
   const name = handler(node.props, 'onChoose')
   const list = options(node.props, UI_DRAW.choices)
   const rows = useRef(new Map<number, PublicInstance>())
   const [picked, setPicked] = useKept<string | null>(`${node.id}:chosen`, () => keyOfValue(list, json(node.props, 'value')) || null)
   const [draw, setDraw] = useState(false)
-  const chosen = picked ?? (answered === undefined ? null : keyOfValue(list, answered) || null)
-  // An answer that was sent cannot be taken back, whether this row sent it or the block's own `kybern.reply` did. A block that only
-  // listens lets the reader change their mind.
-  const [sent, setSent] = useKept(`${node.id}:sent`, () => false)
-  const pressed = useActed('reply', () => setSent(true))
-  const done = chosen !== null && (!name || sent || answered !== undefined)
+  // What the conversation says was chosen: it outlives this row, a restart and this device. Without a handler it is the only
+  // truth (an answer that could not be sent is not chosen); a handler's choice is the reader's own tap until then. The look is
+  // settled either way, and tapping another option answers again.
+  const answered = answeredOption(node.id, list, replies)?.key ?? null
+  const chosen = name ? picked ?? answered : answered ?? picked
+  const open = interactive && (!!name || canReply)
   const choose = (option: Option) => {
-    if (!interactive || done || chosen === option.key) return
+    if (!open || chosen === option.key) return
     setDraw(true)
-    setPicked(option.key)
-    pressed()
+    if (name || replies === undefined) setPicked(option.key)
     if (name) dispatch(name, [option.value])
-    else act({ kind: 'reply', text: option.label, label: option.label, value: option.value })
+    else act({ kind: 'reply', text: option.label, label: option.label, value: option.value, node: node.id })
   }
   const focus = (i: number) => { const row = rows.current.get((i + list.length) % list.length); if (row) renderer?.focusElement?.(row.id) }
-  const states = useRowStates(!done)
+  const states = useRowStates(open)
   const label = str(node.props, 'label')
   const at = Math.max(0, list.findIndex(o => o.key === chosen))
   const body = list.map((option, i) => {
@@ -280,7 +280,7 @@ export function Choice({ node }: { node: UiElement }) {
     return <div key={option.key} style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
       {i > 0 && <RowLine inset={(flat ? 0 : SURFACE.padX) + MARK + 10} />}
       <div ref={(row: PublicInstance | null) => { if (row) rows.current.set(i, row); else rows.current.delete(i) }}
-        testId={`ui-${node.id}-option-${option.key}`} role="radio" aria-checked={on} aria-label={option.label} aria-disabled={done || undefined} tabIndex={i === at && !done ? 0 : -1}
+        testId={`ui-${node.id}-option-${option.key}`} role="radio" aria-checked={on} aria-label={option.label} aria-disabled={!open || undefined} tabIndex={i === at && open ? 0 : -1}
         onClick={() => choose(option)}
         onKeyDown={e => {
           if (e.key === 'enter' || e.key === 'space') { e.preventDefault?.(); choose(option) }

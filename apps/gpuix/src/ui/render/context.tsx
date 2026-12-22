@@ -3,11 +3,13 @@
 // block's laid-out width. One provider per block (`UiBlockView`). The type and spacing scales live here too.
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { UiHostAction, UiJson } from '../../../../../packages/kybern-client/src/ui/contract.ts'
+import type { UiBlockReplies } from '../../../../../packages/kybern-client/src/ui/replies.ts'
+import type { UiAction } from '../host.ts'
 import { FONT_UI, type Theme } from '../../theme.ts'
 
 export interface UiRenderContext {
   dispatch(handler: string, args: UiJson[]): void
-  act(action: UiHostAction): void
+  act(action: UiAction): void
   /** The thread whose reply holds the block: `File`, `Diff`, `Pr`… read through it. Null in the gallery. */
   threadId: string | null
   machineId?: string
@@ -17,11 +19,17 @@ export interface UiRenderContext {
   interactive: boolean
   /** Calls back when the block's code acted (copied, replied), so the control that asked can say so. Returns the unsubscribe. */
   onActed?(listener: (kind: UiHostAction['kind']) => void): () => void
-  /** The answer this block already sent, when the transcript knows it: a `Choice` opens settled on it. */
-  answered?: UiJson
   /** What the reader set in this block's own widgets (the open step, tab, disclosure), kept with its session: it outlives the
    *  row, so a scroll away and back, or the live reply settling, changes nothing. */
   kept?: Map<string, unknown>
+  /** The fence's own text so far: `Image` loads by itself only what it names (`uiImageAccess`). A function, so a streaming
+   *  block does not re-render every node that reads this context. */
+  source?: () => string
+  /** The block's answers, from the conversation: a `Choice` opens settled on its own (`answeredOption`). Undefined where there
+   *  is no conversation to read (the gallery). */
+  replies?: UiBlockReplies | null
+  /** False when the thread takes no messages (archived, a subagent's): nothing here can reply. */
+  canReply?: boolean
 }
 
 const fallback: UiRenderContext = { dispatch() {}, act() {}, threadId: null, width: 0, interactive: false }

@@ -24,6 +24,9 @@ export function acquireUiSession(key: string, create: () => UiBlockSession): UiB
   return entry.session
 }
 
+/** The session of a block that ran lately, for reading what it shows. Never creates one. */
+export const warmUiSession = (key: string): UiBlockSession | null => sessions.get(key)?.session ?? null
+
 export function releaseUiSession(key: string, session: UiBlockSession) {
   const entry = sessions.get(key)
   if (!entry || entry.session !== session) return

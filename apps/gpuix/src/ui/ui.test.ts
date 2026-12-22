@@ -4,9 +4,10 @@ import { splitUiFences } from './fence.ts'
 import { assignIds, countElements, el, fixtureSession, revealPrefix, share } from './fixture.ts'
 import { niceTicks, safePathData, safeTransform } from './render/geometry.ts'
 import { drawingLayers } from './render/drawing.tsx'
-import { replyMessage } from './host.ts'
-import { parseReplyMention, readerParts } from '../../../../packages/kybern-client/src/userInput.ts'
-import type { ContentPart } from '../../../../packages/kybern-client/src/types.ts'
+import { takesMessages } from './host.ts'
+import { holdTerminalOutput } from '../terminal/output.ts'
+import type { KybernClient } from '../../../../packages/kybern-client/src/client.ts'
+import type { Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { UI_EXAMPLES, catalogProgram } from './examples.ts'
 
 describe('ui fences', () => {
@@ -74,14 +75,21 @@ describe('drawing and chart geometry', () => {
   })
 })
 
-test('a reply shows its label; the text and value travel in a chip the reader sees as the label', () => {
-  expect(replyMessage({ kind: 'reply', text: 'Portland', label: 'Portland', value: 'Portland' }).parts).toEqual([{ type: 'text', text: 'Portland' }])
-  const parts = replyMessage({ kind: 'reply', text: 'Use valibot for request validation.', label: 'Chose valibot', value: { library: 'valibot' } }).parts
-  expect(parts).toHaveLength(1)
-  const chip = parts[0] as Extract<ContentPart, { type: 'mention' }>
-  expect(chip).toMatchObject({ type: 'mention', name: 'Chose valibot', display_name: 'Chose valibot' })
-  expect(parseReplyMention(chip.path)).toEqual({ text: 'Use valibot for request validation.', value: { library: 'valibot' } })
-  expect(readerParts(parts)).toEqual([{ type: 'text', text: 'Chose valibot' }])
-  const plain: ContentPart[] = [{ type: 'text', text: 'hi' }]
-  expect(readerParts(plain)).toBe(plain)
+test('only a thread with a composer takes replies', () => {
+  const thread = { status: 'idle' } as Thread
+  expect(takesMessages(thread)).toBe(true)
+  expect(takesMessages({ ...thread, status: 'archived' })).toBe(false)
+  expect(takesMessages({ ...thread, subagent: {} } as Thread)).toBe(false)
+  expect(takesMessages(undefined)).toBe(false)
+})
+
+test('a terminal shared by its tab and a row is unsubscribed by the last to go', () => {
+  const calls: string[] = []
+  const client = { call: async (method: string) => { calls.push(method) } } as unknown as KybernClient
+  const tab = holdTerminalOutput(client, 't'), row = holdTerminalOutput(client, 't')
+  expect([tab.alone, row.alone]).toEqual([true, false])
+  tab.release(); tab.release()
+  expect(calls).toEqual([])
+  row.release()
+  expect(calls).toEqual(['terminals.unsubscribe'])
 })

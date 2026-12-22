@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'bun:test'
-import {transcriptWindowRange,transcriptWindowRangeBy} from './windowRange.ts'
+import {transcriptRowOnScreen,transcriptWindowRange,transcriptWindowRangeBy} from './windowRange.ts'
 describe('transcript mount window',()=>{
  it('bounds mounted bodies independently of history length',()=>{for(const count of [1000,3000,30000]){const r=transcriptWindowRange(Array(count).fill(100),500,0,800,200);expect(r).toEqual({start:498,end:510})}})
  it('includes the visible suffix of a tall partially scrolled row',()=>{expect(transcriptWindowRange([5000,100,100,100],0,4900,800,200).end).toBe(4)})
@@ -14,4 +14,11 @@ it('large histories read only the nearby height neighborhood', () => {
   expect(range.start).toBeLessThan(18000)
   expect(range.end).toBeGreaterThan(18000)
   expect(reads).toBeLessThan(40)
+})
+
+it('says which rows are on screen, at the end of the list too', () => {
+  const shown = (anchor: number, offset: number) => Array.from({ length: 20 }, (_, i) => i).filter(i => transcriptRowOnScreen(20, () => 100, i, anchor, offset, 300))
+  expect(shown(5, 0)).toEqual([5, 6, 7])
+  expect(shown(5, 40)).toEqual([5, 6, 7, 8])
+  expect(shown(21, 0)).toEqual([17, 18, 19])
 })
