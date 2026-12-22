@@ -68,7 +68,7 @@ pub(crate) fn offer_question_ui(tools: &mut [kybern_drivers::NativeToolDefinitio
     ask.description = ask.description.replace(ASK_RICHER, "ask with ui");
     ask.input_schema["properties"]["ui"] = json!({
         "type": ["string", "null"], "maxLength": MAX_QUESTION_UI_BYTES,
-        "description": "Ask with a Kybern UI block: the body of a ```ui fence. A Choice or kybern.reply(text, {label, value}) in it answers: {status: \"answered\", label, text?, value?}. Typing gives {status: \"replied\", reply}; \"skipped\" replaces \"declined\". questions must ask the same: they show where the block can't."
+        "description": "Ask with a Kybern UI block: the body of a ```ui fence. A Choice or kybern.reply(text, {label, value}) in it answers: {status: \"answered\", label, text?, value?}. Typing gives {status: \"replied\", reply}; \"skipped\" replaces \"declined\". questions asks the same in one sentence: it shows where the block can't."
     });
 }
 
