@@ -41,9 +41,10 @@ import type { ThreadRow, TreeRow } from "./workTreeModel";
 import { isThought } from "./workTreeModel";
 import { NarrationRow, RunRow, ThoughtRow, ToolChipRow, TreeRail, WorkedRow, memberAnchor } from "./WorkTree";
 import { turnFooterText } from "../state/format";
-import { workDuration } from "../state/turnRows";
+import { isAsked, workDuration } from "../state/turnRows";
 import { Markdown } from "../ui/Markdown";
 import { replyPlainText } from "../kui/plainText";
+import { AskBlock } from "../kui/AskBlock";
 import { ReplyMarkdown } from "../kui/ReplyMarkdown";
 import { uiMessageKey } from "../../../../packages/kybern-client/src/ui/replies.ts";
 import { Button, ErrorBanner, Icon, IconButton, T, Tap, styles } from "../ui/primitives";
@@ -552,17 +553,17 @@ export const TranscriptBlock = memo(function TranscriptBlock({
     case "approval": {
       // A summoned card whose turn ended unanswered reads as its record ("ended with the turn").
       const ended = !block.decision && !threadLive(threadId) && (!!requestRecord(block.approval, null, false) || !!scheduleProposalInput(block.approval) || !!mcpProposalInput(block.approval));
-      if (block.decision || ended)
-        return (
+      const plain =
+        block.decision || ended ? (
           <View style={{ paddingVertical: 8 }}>
             <SettledApproval approval={block.approval} decision={block.decision} auto={block.auto} answeredBy={block.answeredBy} threadId={threadId} />
           </View>
+        ) : (
+          <View style={{ marginVertical: 14 }}>
+            <ApprovalPanel approval={block.approval} />
+          </View>
         );
-      return (
-        <View style={{ marginVertical: 14 }}>
-          <ApprovalPanel approval={block.approval} />
-        </View>
-      );
+      return isAsked(block) ? <AskBlock block={block} threadId={threadId} active={active} plain={plain} /> : plain;
     }
     case "notice": {
       // Every hook of a call that gave no answer is one row: the cause in a sentence, each hook behind "Show details".

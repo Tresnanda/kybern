@@ -6,13 +6,14 @@
 //   └─ UiBlockView             a session's state: the tree in a UiContext, or the source with a note when it failed
 //      └─ Column → UiNodeView  one node → its renderer (`render/`)
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useWindowDimensions, View } from "react-native";
+import { useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
 import type { UiJson } from "../../../../packages/kybern-client/src/ui/contract.ts";
 import { uiBlockKey, unshownAnswer, type UiBlockReplies } from "../../../../packages/kybern-client/src/ui/replies.ts";
 import type { ReplySource } from "../../../../packages/kybern-client/src/userInput.ts";
 import { uiSandboxAvailable } from "../../modules/kybern-ui-sandbox";
-import { useApp } from "../state/runtime";
+import { useApp, useThreadValue } from "../state/runtime";
+import type { ThreadState } from "../state/transcript";
 import { Code } from "../ui/Markdown";
 import { Details } from "../ui/Problem";
 import { Button, Icon, T } from "../ui/primitives";
@@ -30,12 +31,8 @@ function useColumnWidth() {
   return Math.round(Math.min(CONTENT_MAX_WIDTH, width) - gutter(width) * 2);
 }
 
-/**
- * The block in the transcript. `messageKey` (`uiMessageKey`) and `fence` name it: the live row and the settled answer
- * share one session, and a reply says where it came from. `complete`: the fence closed; `settled`: the whole message
- * arrived. `active`: the row is on screen in the focused thread; timers stop otherwise.
- */
-export const UiBlock = memo(function UiBlock({ source, complete, settled, messageKey, fence, threadId, active = true }: { source: string; complete: boolean; settled: boolean; messageKey: string; fence: number; threadId: string; active?: boolean }) {
+/** Where a block is: its column's width (a good guess before the first layout) and what its host reads when it asks. */
+export function useBlockPlace() {
   const { dark } = useTheme();
   const reduced = useReducedMotion();
   const estimate = useColumnWidth();
@@ -43,18 +40,37 @@ export const UiBlock = memo(function UiBlock({ source, complete, settled, messag
   const width = measured || estimate;
   // Beside a sidebar, or indented in the work tree, the column is narrower than the window says: read it before the
   // first paint, so a block is never laid out twice.
-  const frame = useRef<View>(null);
+  const ref = useRef<View>(null);
   useLayoutEffect(() => {
-    const found = Math.round(frame.current?.getBoundingClientRect().width ?? 0);
+    const found = Math.round(ref.current?.getBoundingClientRect().width ?? 0);
     if (found) setMeasured(found);
   }, []);
+  const onLayout = useCallback((e: LayoutChangeEvent) => setMeasured(Math.round(e.nativeEvent.layout.width)), []);
   // The host reads the latest theme and width when the block asks, not the first ones.
   const live = useRef({ dark, reducedMotion: reduced, width });
   live.current = { dark, reducedMotion: reduced, width };
+  return { ref, onLayout, width, live };
+}
+
+/** Whether the thread a block is in takes messages, so whether the block can reply. The thread may be another machine's. */
+export function useTakesMessages(threadId: string) {
+  const listed = useApp().threads.find((t) => t.id === threadId);
+  const open = useThreadValue(threadId, threadOfSnapshot);
+  return takesMessages(listed ?? open);
+}
+const threadOfSnapshot = (snapshot: ThreadState) => snapshot.thread;
+
+/**
+ * The block in the transcript. `messageKey` (`uiMessageKey`) and `fence` name it: the live row and the settled answer
+ * share one session, and a reply says where it came from. `complete`: the fence closed; `settled`: the whole message
+ * arrived. `active`: the row is on screen in the focused thread; timers stop otherwise.
+ */
+export const UiBlock = memo(function UiBlock({ source, complete, settled, messageKey, fence, threadId, active = true }: { source: string; complete: boolean; settled: boolean; messageKey: string; fence: number; threadId: string; active?: boolean }) {
+  const { ref, onLayout, width, live } = useBlockPlace();
   const cacheKey = uiBlockKey(messageKey, fence);
   const from = useMemo<ReplySource>(() => ({ message_id: messageKey, fence }), [messageKey, fence]);
   const replies = useBlockReplies(threadId, from);
-  const canReply = takesMessages(useApp().threads.find((t) => t.id === threadId));
+  const canReply = useTakesMessages(threadId);
   const host = useMemo(() => threadHost(threadId, from, () => ({ ...live.current })), [threadId, from]);
   const [session, setSession] = useState<MobileUiSession | null>(null);
   useEffect(() => {
@@ -70,7 +86,7 @@ export const UiBlock = memo(function UiBlock({ source, complete, settled, messag
   }, [session, active]);
   const fix = useCallback((failure: Failure) => askToFix(threadId, { source: from, code: source, ...failure }), [threadId, from, source]);
   return (
-    <View ref={frame} onLayout={(e) => setMeasured(Math.round(e.nativeEvent.layout.width))} style={{ minWidth: 0 }}>
+    <View ref={ref} onLayout={onLayout} style={{ minWidth: 0 }}>
       {session ? <UiBlockView session={session} source={source} live={!complete} width={width} threadId={threadId} act={host.act} replies={replies} canReply={canReply} onFix={settled && canReply ? fix : undefined} /> : null}
     </View>
   );
@@ -92,6 +108,7 @@ export const UiBlockView = memo(function UiBlockView({
   replies,
   canReply = true,
   onFix,
+  outcomeBelow = false,
 }: {
   session: MobileUiSession;
   source: string;
@@ -104,6 +121,8 @@ export const UiBlockView = memo(function UiBlockView({
   replies?: UiBlockReplies | null;
   canReply?: boolean;
   onFix?: (failure: Failure) => void;
+  /** Something under the block says how it was answered. */
+  outcomeBelow?: boolean;
 }) {
   const store = useMemo(() => ({ subscribe: session.subscribe.bind(session), get: session.state.bind(session) }), [session]);
   const state = useSyncExternalStore(store.subscribe, store.get);
@@ -126,7 +145,7 @@ export const UiBlockView = memo(function UiBlockView({
   const arrival = useArrival(session, live);
   if (state.status === "failed") return <FailedBlock source={source} failure={state.error ?? { message: "This interface could not be drawn" }} asked={!!replies?.fixAsked} onFix={onFix} />;
   if (!state.nodes.length) return <Waiting on={live || state.status === "streaming"} />;
-  const answer = unshownAnswer(state.nodes, replies);
+  const answer = outcomeBelow ? null : unshownAnswer(state.nodes, replies);
   return (
     <UiContext.Provider value={context}>
       <Width value={width}>
@@ -156,7 +175,7 @@ function Waiting({ on }: { on: boolean }) {
 }
 
 /** An answer no `Choice` of the block shows (a button that replied): one quiet line under it. */
-function Answered({ label }: { label: string }) {
+export function Answered({ label }: { label: string }) {
   const { colors } = useTheme();
   return (
     <View accessible accessibilityLabel={`Answered: ${label}`} style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 10, minWidth: 0 }}>

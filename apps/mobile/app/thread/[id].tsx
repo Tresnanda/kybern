@@ -19,12 +19,16 @@ import { KeyboardAvoidingView, KeyboardController, KeyboardEvents } from "react-
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ApprovalPanel, AsyncQuestions } from "../../src/features/Approvals";
 import { Composer, ComposerBottomSpace, useKeyboardSettle } from "../../src/features/Composer";
-import Animated from "react-native-reanimated";
+import Animated, { useReducedMotion } from "react-native-reanimated";
 import { ArchivedBar } from "../../src/features/ArchivedBar";
 import { InboundBanner } from "../../src/features/InboundBanner";
 import { InspectorColumn } from "../../src/features/Inspector";
 import { TranscriptRow } from "../../src/features/Transcript";
 import { ThreadPanels } from "../../src/features/ThreadPanels";
+import { QuestionAway, QuestionWatch, useBlockQuestions, useQuestionAway } from "../../src/features/WaitingQuestion";
+import { replyToQuestion, touchQuestion } from "../../src/kui/questions";
+import { QUESTION_COPY } from "../../../../packages/kybern-client/src/ui/question.ts";
+import { glassEntering } from "../../src/ui/glass/motion";
 import { useToastClearance } from "../../src/ui/Toast";
 import { SubagentDivider, SubagentEndRow } from "../../src/features/SubagentDividers";
 import { onEditPending, sendWithPending, settlePending, usePendingSends, withPending } from "../../src/state/pendingSends";
@@ -315,6 +319,23 @@ export default function ThreadScreen() {
     if (outgoing && outgoingRows.received) sendMotion.received(outgoing.id);
   }, [outgoing?.id, outgoingRows.received, sendMotion.received]);
   const list = useRef<LegendListRef>(null);
+  // Questions asked with a block: they wait in the transcript, and the composer answers the first in words.
+  const { asked, waiting: waitingInBlock, inBlock } = useBlockQuestions(snapshot.pendingApprovals, rows);
+  const question = waitingInBlock[0]?.approval ?? null;
+  const questionNow = useRef(question);
+  questionNow.current = question;
+  const listHeader = useRef(0);
+  const { away: questionAway, look, reveal } = useQuestionAway({
+    list,
+    waiting: waitingInBlock,
+    header: headerHeight,
+    footer: footerHeight,
+    lead: () => headerHeight + TRANSCRIPT_INSET.top + listHeader.current,
+  });
+  const touchDeadline = useCallback(() => {
+    if (questionNow.current) touchQuestion(questionNow.current);
+  }, []);
+  const reducedMotion = useReducedMotion();
   // Notices stand clear of the composer and what is stacked on it.
   useToastClearance(footerHeight, focused);
   const userScrolled = useRef(false);
@@ -397,6 +418,16 @@ export default function ThreadScreen() {
     ),
     [id, focused, expansions, toggleWork],
   );
+  const showQuestion = useCallback(
+    (key: string, approvalId: string) => {
+      touched.current = true;
+      userScrolled.current = true;
+      setFollowing(false);
+      // The list has stopped following by the next frame.
+      requestAnimationFrame(() => void reveal(key, approvalId).then(() => setFollowing(nearEnd.current)));
+    },
+    [reveal],
+  );
   const jump = useCallback(() => {
     setFollowing(true);
     userScrolled.current = false;
@@ -458,6 +489,7 @@ export default function ThreadScreen() {
   opening.current = following && !holding && thread?.status !== "running";
   const onItemSizeChanged = useCallback(
     ({ itemKey }: { itemKey: string }) => {
+      look();
       stepSend({ type: "sized", key: itemKey });
       if (itemKey === answered.current) {
         answered.current = "";
@@ -470,7 +502,7 @@ export default function ThreadScreen() {
         if (!touched.current && opening.current) list.current?.scrollToEnd({ animated: false });
       });
     },
-    [stepSend],
+    [stepSend, look],
   );
   useEffect(() => {
     touched.current = false;
@@ -533,6 +565,13 @@ export default function ThreadScreen() {
   const subagentAttempt = useRef<{ signature: string; id: string } | null>(null);
   const send = useCallback(
     async (message: UserMessage) => {
+      // Words typed while a block waits are its answer; anything else is a message, as ever.
+      const answer = questionNow.current && replyToQuestion(questionNow.current, message);
+      if (answer) {
+        await answer;
+        jump();
+        return;
+      }
       // A provider subagent takes messages at its next tool call, not as a turn.
       if (subagent) {
         const signature = JSON.stringify([id, message]);
@@ -627,6 +666,9 @@ export default function ThreadScreen() {
     >
       <View style={{ flex: 1 }}>
         <View style={{ flex: 1 }}>
+          {asked.map(({ approval }) => (
+            <QuestionWatch key={approval.id} approval={approval} focused={focused} />
+          ))}
           {!snapshot.loaded ? (
             <View
               style={{ paddingTop: headerHeight + 50, paddingHorizontal: 24 }}
@@ -684,6 +726,7 @@ export default function ThreadScreen() {
                 setFollowing(nearEnd.current);
               }}
               onScroll={(e) => {
+                look();
                 const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
                 scrollGeometry.current = { distance: contentOffset.y, height: layoutMeasurement.height };
                 if (!userScrolled.current) return;
@@ -698,7 +741,8 @@ export default function ThreadScreen() {
                 setAway(!near);
               }}
               scrollEventThrottle={16}
-              onLayout={(event) => { scrollGeometry.current.height = event.nativeEvent.layout.height; }}
+              onLayout={(event) => { scrollGeometry.current.height = event.nativeEvent.layout.height; look(); }}
+              onMetricsChange={({ headerSize }) => { listHeader.current = headerSize; look(); }}
               onStartReached={({ distanceFromStart }) => {
                 scrollGeometry.current.distance = distanceFromStart;
                 prefetchEarlier();
@@ -753,7 +797,8 @@ export default function ThreadScreen() {
                   ))}
                   <HeldBubbles held={held} senderName={senderName} onResolved={heldResolved} />
                   {workingSlot && !subagent && (
-                    <WorkingSlot shown={running}>
+                    // A waiting block says so itself.
+                    <WorkingSlot shown={running && !inBlock}>
                       <Working
                         label={
                           chat?.state === "waiting"
@@ -835,6 +880,13 @@ export default function ThreadScreen() {
               </View>
             </FooterCard>
           )}
+          {questionAway && (
+            <Animated.View key={questionAway.approval.id} pointerEvents="box-none" entering={glassEntering({ from: "below", reduced: reducedMotion })}>
+              <FooterCard>
+                <QuestionAway approval={questionAway.approval} place={questionAway.place} onShow={() => showQuestion(questionAway.key, questionAway.approval.id)} />
+              </FooterCard>
+            </Animated.View>
+          )}
           {/* The dock: the composer card and the space under it. The bottom edge
               lives behind the card only: solid at the screen edge (and under the
               card's lower part), clear by the card's middle, so it never reaches
@@ -862,13 +914,15 @@ export default function ThreadScreen() {
                   thread?.status === "archived" ||
                   !!thread?.moved ||
                   !!thread?.inbound ||
-                  (subagent && !subagentWorking)
+                  (subagent && !subagentWorking && !question)
                 }
                 placeholder={
                   thread?.moved
                     ? "This thread is moving or has moved to another machine"
                     : thread?.inbound
                       ? "This thread takes no messages"
+                      : question
+                      ? QUESTION_COPY.placeholder
                       : subagent
                       ? subagentWorking
                         ? "Message this subagent…"
@@ -877,6 +931,8 @@ export default function ThreadScreen() {
                 }
                 onStop={subagent ? undefined : stop}
                 onSend={send}
+                answering={!!question}
+                onType={question ? touchDeadline : undefined}
                 prompt={editPrompt}
                 promptAttachments={editAttachments}
                 onPromptConsumed={() => { setEditPrompt(""); setEditAttachments(undefined); }}

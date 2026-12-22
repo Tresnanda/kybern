@@ -196,6 +196,8 @@ export const Composer = memo(function Composer({
   onSend,
   onSteer,
   onStop,
+  answering = false,
+  onType,
   disabled,
   prompt,
   promptAttachments,
@@ -208,6 +210,10 @@ export const Composer = memo(function Composer({
   onSend: (message: UserMessage) => Promise<SendReceipt | void>;
   onSteer?: (message: UserMessage) => Promise<SendReceipt | void>;
   onStop?: () => void;
+  /** An agent waits in the transcript: words sent now are its answer (`onSend` decides), not a follow-up. */
+  answering?: boolean;
+  /** The reader is writing. */
+  onType?: () => void;
   disabled?: boolean;
   prompt?: string;
   /** Attachments that come back with `prompt` (editing a message that was not sent). */
@@ -486,7 +492,9 @@ export const Composer = memo(function Composer({
   }, [promptAttachments]);
   const running =
     thread?.status === "running" || thread?.status === "awaiting-approval";
-  const steering = running && !!onSteer && promptMode === "steer";
+  // With something attached it goes as a message, so it is a follow-up again.
+  const answers = answering && running && !attachments.length;
+  const steering = running && !answering && !!onSteer && promptMode === "steer";
   async function send() {
     if (
       sendLock.current ||
@@ -625,7 +633,7 @@ export const Composer = memo(function Composer({
         setAttachments(sentAttachments);
         moveCaret(sentText.length);
       }
-      setError(problemFor(e, { action: "send your message", note: "Your message is still here." }, { params: thread ? { thread_id: thread.id } : { project_id: draft.projectId } }));
+      setError(problemFor(e, { action: answers ? "send your answer" : "send your message", note: answers ? "Your answer is still here." : "Your message is still here." }, { params: thread ? { thread_id: thread.id } : { project_id: draft.projectId } }));
     } finally {
       sendLock.current = false;
       setDeparted(false);
@@ -1175,7 +1183,7 @@ export const Composer = memo(function Composer({
           <TextInput
             underlineColorAndroid="transparent"
             ref={input}
-            accessibilityLabel={running ? "Follow-up message" : "Message"}
+            accessibilityLabel={answers ? "Your answer" : running ? "Follow-up message" : "Message"}
             placeholder={
               flying || (departed && sendTransition.flight)
                 ? ""
@@ -1198,6 +1206,7 @@ export const Composer = memo(function Composer({
               if (sendLock.current) return;
               setRequestedSelection(undefined);
               setText(value);
+              onType?.();
               setDismissed("");
             }}
             onSelectionChange={(event) => {
@@ -1303,7 +1312,7 @@ export const Composer = memo(function Composer({
           }
           trailing={
             <View style={[styles.line, { gap: 0 }]}>
-              {running && (
+              {running && !answers && (
                 <View ref={modeButton} collapsable={false}>
                   <Tap
                     label={`${steering ? "Steer now" : "Queue follow-up"}. Change send mode`}
@@ -1335,14 +1344,16 @@ export const Composer = memo(function Composer({
                 name={
                   stopping
                     ? "stop.fill"
-                    : running && !steering
+                    : running && !steering && !answers
                       ? "arrow.turn.down.right"
                       : "arrow.up"
                 }
                 label={
                   stopping
                     ? "Stop agent"
-                    : steering
+                    : answers
+                      ? "Send answer"
+                      : steering
                       ? "Steer now"
                       : running
                         ? "Queue follow-up"
@@ -1370,7 +1381,9 @@ export const Composer = memo(function Composer({
             ? "Attaching files…"
             : steering
               ? "Steering…"
-              : running
+              : answers
+                ? "Sending your answer…"
+                : running
                 ? "Queueing follow-up…"
                 : "Sending…"}
         </T>
