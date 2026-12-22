@@ -19,7 +19,7 @@ const RATE = Number(process.env.UI_PERF_RATE ?? 400), EVERY = 50
 const at = new Date().toISOString()
 const thread = { id: 'ui-perf', title: 'UI perf', project_id: 'fixture', provider: { kind: 'claude-code', instance: 'default' }, status: 'running', permission_mode: 'supervised', created_at: at, updated_at: at } as Thread
 const user: Block = { kind: 'user', id: 'u', turnId: 'turn', at, seq: 1, message: { parts: [{ type: 'text', text: 'Show me.' }] } }
-const answer: Block = { kind: 'assistant', id: 'a', messageId: 'a', segment: 0, turnId: 'turn', at, seq: 2, origin: { kind: 'root' }, text: '', thinking: '', complete: false }
+const answer: Extract<Block, { kind: 'assistant' }> = { kind: 'assistant', id: 'a', messageId: 'a', segment: 0, turnId: 'turn', at, seq: 2, origin: { kind: 'root' }, text: '', thinking: '', complete: false }
 set({ status: 'open', selectedId: thread.id, threads: [thread], open: { ...emptyThreadState(), loaded: true, thread, blocks: [user, answer] } })
 
 // How long the thread was busy past a 4 ms timer: what stops a click, a scroll and (on macOS) the cursor.
