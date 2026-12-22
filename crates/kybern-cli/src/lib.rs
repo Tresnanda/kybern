@@ -2843,7 +2843,8 @@ pub async fn run() -> Result<()> {
             }
         }
         Cmd::Compare { thread, base, head, path } => {
-            let d = client.call::<ThreadsCompare>(ThreadsCompareParams { thread_id: thread.parse()?, base, head, path }).await?;
+            let d =
+                client.call::<ThreadsCompare>(ThreadsCompareParams { thread_id: thread.parse()?, base: Some(base), head, path }).await?;
             if json {
                 print_json(&d)?
             } else {

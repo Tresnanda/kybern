@@ -2357,17 +2357,19 @@ pub struct ThreadsCommitResult {
 }
 method!(ThreadsCommit, "threads.commit", Some(Scope::OrchestrationRead), ThreadsCommitParams, ThreadsCommitResult);
 
-/// What changed between two commits of the thread's repository (`base..head`, a Kybern UI `Diff` with `base`), bounded
-/// for a compact row: at most 200 files with the totals over all of them, and a patch only for one `path`. Read-only.
+/// What changed between two commits of the thread's repository (`base..head`, a Kybern UI `Diff` with `base`) or in one
+/// commit (`head` alone), bounded: at most 200 files with the totals over all of them, and a patch only for one `path`.
+/// Read-only.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadsCompareParams {
     pub thread_id: ThreadId,
-    /// A sha or ref.
-    pub base: String,
+    /// A sha or ref. Omit for what `head` itself changed: against its first parent, or nothing for a root commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
     /// A sha or ref; the thread's `HEAD` when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
-    /// Limit to one path relative to the repository; the result then carries its patch (at most 64 KiB).
+    /// Limit to one path relative to the repository; the result then carries its patch (at most 256 KiB).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
 }

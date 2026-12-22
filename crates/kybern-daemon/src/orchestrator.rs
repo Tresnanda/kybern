@@ -4622,19 +4622,25 @@ impl Orchestrator {
         })
     }
 
-    /// `base..head` in the thread's repository (`threads.compare`), bounded for a compact row.
+    /// `base..head` in the thread's repository (`threads.compare`), bounded. Without `base`: what `head` itself changed.
     pub async fn compare(
         &self,
         thread_id: ThreadId,
-        base: &str,
+        base: Option<&str>,
         head: Option<&str>,
         path: Option<&str>,
     ) -> Result<methods::ThreadsCompareResult> {
         const MAX_FILES: usize = 200;
-        const MAX_PATCH: usize = 64 * 1024;
+        const MAX_PATCH: usize = 256 * 1024;
         let repo = self.thread_repo(thread_id).await?;
-        let (base, head) = tokio::try_join!(repo.resolve_commit(base), repo.resolve_commit(head.unwrap_or("HEAD")))?;
-        let mut diff = repo.diff_with_options(&base, &head, path.is_some(), path).await?;
+        let head = repo.resolve_commit(head.unwrap_or("HEAD")).await?;
+        let base = match base {
+            Some(base) => repo.resolve_commit(base).await?,
+            None => repo.commit_base(&head).await?,
+        };
+        // The listed files are named from the repository's root, so a path is read from there too, whatever the thread's folder.
+        let spec = path.map(|path| format!(":(top,literal){path}"));
+        let mut diff = repo.diff_with_options(&base, &head, spec.is_some(), spec.as_deref()).await?;
         let (additions, deletions) =
             diff.files.iter().fold((0u32, 0u32), |(a, d), f| (a.saturating_add(f.additions), d.saturating_add(f.deletions)));
         let total_files = u32::try_from(diff.files.len()).unwrap_or(u32::MAX);

@@ -940,6 +940,16 @@ impl Repo {
         self.rev_parse(revision).await
     }
 
+    /// What a commit's changes are read against: its first parent, or the empty tree for a root commit.
+    pub async fn commit_base(&self, sha: &str) -> Result<String> {
+        let parents = self.git(&["rev-list", "--parents", "-n", "1", sha]).await?;
+        match parents.split_whitespace().nth(1) {
+            Some(parent) => Ok(parent.to_string()),
+            // The empty tree's id depends on the repository's hash; stdin is empty.
+            None => self.git(&["hash-object", "-t", "tree", "--stdin"]).await,
+        }
+    }
+
     /// One commit: who wrote it and when, its subject, and what it changed against its first parent (a root commit
     /// against nothing).
     pub async fn commit_summary(&self, revision: &str) -> Result<(LogEntry, DiffStat)> {
@@ -1518,6 +1528,21 @@ mod tests {
         assert!(file.patch.contains("+two"));
         assert!(!file.patch.contains("b.txt"));
         assert!(!file.patch_truncated);
+    }
+
+    #[tokio::test]
+    async fn a_commit_reads_against_its_first_parent_and_a_root_commit_against_nothing() {
+        let (dir, repo) = init_repo().await;
+        std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        let root = repo.commit("root", None).await.unwrap();
+        std::fs::write(dir.path().join("a.txt"), "one\ntwo\n").unwrap();
+        let next = repo.commit("next", None).await.unwrap();
+
+        assert_eq!(repo.commit_base(&next).await.unwrap(), root);
+        let base = repo.commit_base(&root).await.unwrap();
+        let first = repo.diff_with_options(&base, &root, true, Some(":(top,literal)a.txt")).await.unwrap();
+        assert_eq!((first.files.len(), first.files[0].additions), (1, 1));
+        assert!(first.patch.contains("+one"));
     }
 
     #[tokio::test]

@@ -392,7 +392,7 @@ pub fn transcript(r: &ThreadsGetResult) {
                 if let Some(th) = thinking {
                     println!("  ⋯ {}", th.lines().next().unwrap_or(""));
                 }
-                println!("{text}");
+                println!("{}", kybern_protocol::readable_reply(text));
             }
             TranscriptEntry::ToolCall { call, is_error, .. } => {
                 println!("  ▸ {} {}", call.name, kybern_summary(&call.name, &call.input));
@@ -467,6 +467,8 @@ pub async fn follow_turn(client: &Client, subscription_id: SubscriptionId, threa
     let mut notes = client.notifications.lock().await;
     let mut stdout = std::io::stdout();
     let mut line_open = false;
+    // Kybern UI blocks print as their words once they close.
+    let mut reply = kybern_protocol::ReplyStream::default();
     while let Some(n) = notes.next().await {
         if n.method != EVENT_NOTIFICATION {
             continue;
@@ -478,9 +480,24 @@ pub async fn follow_turn(client: &Client, subscription_id: SubscriptionId, threa
         if json {
             println!("{}", serde_json::to_string(&en.event)?);
         }
+        // Text held back for a fence that never closed goes out before anything else is printed.
+        if !json
+            && matches!(
+                en.event.payload,
+                EventPayload::AssistantMessageCompleted { .. }
+                    | EventPayload::ToolCallStarted { .. }
+                    | EventPayload::ApprovalRequested { .. }
+                    | EventPayload::UserInputRequested { .. }
+                    | EventPayload::TurnCompleted { .. }
+                    | EventPayload::TurnFailed { .. }
+            )
+        {
+            print!("{}", reply.finish());
+            stdout.flush()?;
+        }
         match &en.event.payload {
             EventPayload::AssistantTextDelta { delta, .. } if !json => {
-                print!("{delta}");
+                print!("{}", reply.push(delta));
                 stdout.flush()?;
                 line_open = true;
             }

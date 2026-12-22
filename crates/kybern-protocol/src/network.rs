@@ -82,6 +82,9 @@ pub mod features {
     /// `network.relay_page.open`: this machine, as a relay member, serves ticket pages of another machine to a web
     /// view that cannot send `X-Kybern-Relay-Auth`, under `/relay/{machine_id}/page/{ticket}/…`.
     pub const RELAY_PAGE_V1: &str = "relay.page.v1";
+    /// Kybern UI: this daemon expands a block's reply chip (`kybern://reply/…`) for the provider and can teach agents
+    /// to write ```ui blocks. Without it a client sends the reply as plain text.
+    pub const KYBERN_UI_V1: &str = "kybern.ui.v1";
     /// This machine's `kybern_computer_*` tools are set up and ready, so another machine's agents may
     /// pass `machine` to use apps here. Listed in presence only while that is true, so it is not part
     /// of [`ALL`].

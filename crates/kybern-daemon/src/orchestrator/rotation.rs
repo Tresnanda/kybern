@@ -1207,7 +1207,7 @@ fn recent_exchanges(entries: &[TranscriptEntry]) -> (String, Option<EventSeq>) {
         match entry {
             TranscriptEntry::User { turn_id, seq, message, .. } => {
                 let index = exchange(&mut exchanges, *turn_id);
-                exchanges[index].users.push((*seq, speaker(message), message.plain_text()));
+                exchanges[index].users.push((*seq, speaker(message), crate::chips::history_text(message)));
             }
             TranscriptEntry::Assistant { id, turn_id, seq, origin: EventOrigin::Root, text, .. } if !text.trim().is_empty() => {
                 let index = exchange(&mut exchanges, *turn_id);

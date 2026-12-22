@@ -87,6 +87,7 @@ async fn dispatch_part_1(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
                     features.push(kybern_protocol::features::ACCOUNT_WAIT_CONTINUE_V1.to_string());
                     features.push(kybern_protocol::features::ACP_AGENTS_V1.to_string());
                     features.push(kybern_protocol::features::FILES_THREAD_ROOT_V1.to_string());
+                    features.push(kybern_protocol::features::KYBERN_UI_V1.to_string());
                     features
                 },
             };
@@ -842,7 +843,7 @@ async fn dispatch_part_9(state: &AppState, _ctx: &ConnectionCtx, method: &str, s
         }
         ThreadsCompare::NAME => {
             let p: ThreadsCompareParams = parse(params)?;
-            ok(state.orchestrator.compare(p.thread_id, &p.base, p.head.as_deref(), p.path.as_deref()).await.map_err(bad)?)
+            ok(state.orchestrator.compare(p.thread_id, p.base.as_deref(), p.head.as_deref(), p.path.as_deref()).await.map_err(bad)?)
         }
         ThreadsRevert::NAME => {
             let p: ThreadsRevertParams = parse(params)?;

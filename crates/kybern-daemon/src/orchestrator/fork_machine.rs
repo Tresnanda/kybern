@@ -323,12 +323,14 @@ impl Orchestrator {
                     }
                 }
                 TranscriptEntry::Assistant { turn_id, origin: EventOrigin::Root, text, .. } if !text.trim().is_empty() => {
+                    // The note is for people: a Kybern UI block reads as its words.
+                    let text = kybern_protocol::readable_reply(text);
                     match replies.last_mut() {
                         Some((last, existing)) if last == turn_id => {
                             existing.push_str("\n\n");
-                            existing.push_str(text);
+                            existing.push_str(&text);
                         }
-                        _ => replies.push((*turn_id, text.clone())),
+                        _ => replies.push((*turn_id, text.into_owned())),
                     }
                 }
                 TranscriptEntry::ToolCall { call, .. } if call.name.ends_with("TodoWrite") => {

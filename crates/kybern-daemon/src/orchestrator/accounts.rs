@@ -567,7 +567,9 @@ impl Orchestrator {
         let mut items = Vec::new();
         for entry in entries {
             let item = match entry {
-                TranscriptEntry::User { seq, turn_id, message, .. } if seq > after => Some((seq, turn_id, "User", message.plain_text())),
+                TranscriptEntry::User { seq, turn_id, message, .. } if seq > after => {
+                    Some((seq, turn_id, "User", crate::chips::history_text(&message)))
+                }
                 TranscriptEntry::Assistant { seq, turn_id, origin: EventOrigin::Root, text, .. } if seq > after && !text.is_empty() => {
                     Some((seq, turn_id, "Assistant", text))
                 }
