@@ -4,9 +4,12 @@
 // problem row; text between elements is a paragraph.
 import { memo, type ComponentType } from 'react'
 import type { UiElement, UiNode, UiNodeError } from '../../../../../packages/kybern-client/src/ui/contract.ts'
-import { ProblemRow } from '../../kit/Problem.tsx'
-import { useTheme } from '../../ui.tsx'
+import { useDetails } from '../../kit/Problem.tsx'
+import { N } from '../../nav/glyphs.ts'
+import { Label, useTheme } from '../../ui.tsx'
 import { TEXT_SIZE, UI_FONT } from './context.tsx'
+import { Surface, tintFill, useInset } from './surface.tsx'
+import { inkColor } from './tones.ts'
 
 export type UiComponent = ComponentType<{ node: UiElement }>
 const REGISTRY = new Map<string, UiComponent>()
@@ -35,6 +38,20 @@ function Paragraph({ text }: { text: string }) {
   return <text style={{ color: t.text, fontSize: TEXT_SIZE.md.size, lineHeight: TEXT_SIZE.md.lineHeight, fontFamily: UI_FONT, userSelect: 'text', minWidth: 0 }}>{text.trim()}</text>
 }
 
+/** A part that failed, set like a warning `Callout`: the block's own surface, flat inside another. */
 function NodeProblem({ node }: { node: UiNodeError }) {
-  return <ProblemRow flush tone="warning" title={node.message} {...(node.detail ? { detail: node.detail } : {})} testId={`ui-error-${node.id}`} />
+  const t = useTheme()
+  const inset = useInset()
+  const testId = `ui-error-${node.id}`
+  const details = useDetails(node.detail, testId)
+  const color = inkColor(t, 'warning')
+  const row = <div role="alert" testId={inset ? testId : undefined} style={{ display: 'flex', flexDirection: 'row', alignItems: 'flex-start', gap: 10, minWidth: 0 }}>
+    <svg source={N.alert} style={{ width: 16, height: 16, marginTop: 3, flexShrink: 0, color }} />
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
+      <Label color={t.text} size={TEXT_SIZE.md.size} lineHeight={TEXT_SIZE.md.lineHeight} style={{ whiteSpace: 'normal' }}>{node.message}</Label>
+      {details.toggle && <div style={{ display: 'flex', flexDirection: 'row', marginLeft: -8 }}>{details.toggle}</div>}
+      {details.box}
+    </div>
+  </div>
+  return inset ? row : <Surface testId={testId} fill={tintFill(t, color)} edge={color} padded style={{ paddingTop: 10, paddingBottom: 10 }}>{row}</Surface>
 }

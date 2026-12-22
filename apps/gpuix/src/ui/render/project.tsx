@@ -285,7 +285,7 @@ export const Terminal = memo(function Terminal({ node }: { node: UiElement }) {
   const info = read.value?.terminal
   const status = info ? (info.alive ? 'Running' : info.exit_code ? `Exited with code ${info.exit_code}` : 'Finished') : undefined
   const tail = read.value?.lines ?? []
-  return <div ref={loop.ref} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}><ProjectRow testId={`ui-${node.id}`} icon={T.terminal} title={info?.title || str(node.props, 'title') || 'Terminal'} detail={status ?? (id && !read.error ? '' : undefined)}
+  return <div ref={loop.ref} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}><ProjectRow testId={`ui-${node.id}`} icon={T.terminal} title={info?.title || str(node.props, 'title') || 'Terminal'} detail={status ?? (id && threadId && !read.error ? '' : undefined)}
     failed={failure(read.error, 'read the terminal')}
     trailing={info?.alive ? <div style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: t.green, flexShrink: 0 }} /> : undefined}
     onOpen={id ? () => { if (interactive) openTabFromPane(pane.id, { kind: 'terminal', id }) } : undefined}>

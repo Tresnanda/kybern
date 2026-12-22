@@ -62,6 +62,7 @@ const [at, setAt] = useState(1700)
 <Chart kind="line" unit="ms" data={wave} x="t" y="v" height={130} selected={at} onSelect={setAt} />
 <Chart kind="bar" data={wave.map(w => ({day: "d" + w.t, v: w.v}))} x="day" y="v" height={110} />` },
   { name: '5,000 rows', page: 4, source: `<Table columns={["File", "Lines"]} rows={Array.from({length:5000},(_, i)=>["src/module"+i+".ts", 120*i+7])} />` },
+  { name: '30 columns', page: 4, source: `<Table columns={Array.from({length:30},(_, i)=>"C"+(i+1))} rows={[Array.from({length:30},(_, i)=>i*3)]} />` },
   { name: '40 options', page: 4, source: `<Choice label="Which file?" options={Array.from({length:40},(_, i)=>"src/module"+i+".ts")} />` },
   { name: '20 segments', page: 4, source: `<Segmented options={Array.from({length:20},(_, i)=>"W"+(i+1))} value="W3" />` },
   { name: '40 rows', page: 3, source: `<Table columns={["File", "Language", "Lines", "Size", "Changed"]} rows={Array.from({length:40},(_, i)=>["src/module"+i+".ts", i%3?"TypeScript":"Rust", 120*i+7, (i*1.7+0.4).toFixed(1)+" kB", (i%9)+" d"])} />` },
