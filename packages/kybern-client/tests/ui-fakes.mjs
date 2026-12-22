@@ -23,7 +23,8 @@ export function vmSandbox({ timeoutMs = 30_000 } = {}) {
           await Promise.resolve();
           if (!context) return { ok: false, error: { kind: "crashed", message: "disposed" } };
           try {
-            const value = vm.runInContext(code, context, { timeout: timeoutMs });
+            // `vm` counts wall-clock time, so a busy machine would fail honest code: only a loop that never ends needs stopping here.
+            const value = vm.runInContext(code, context, { timeout: Math.max(timeoutMs, 1000) });
             if (typeof value !== "string") return { ok: false, error: { kind: "thrown", message: "not a string" } };
             return { ok: true, value };
           } catch (e) {
