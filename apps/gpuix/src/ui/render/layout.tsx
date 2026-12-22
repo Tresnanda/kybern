@@ -40,7 +40,8 @@ export function wantedWidth(node: UiNode): number {
     case 'Stat': return Math.min(260, Math.max(80, textWidth(str(node.props, 'label', ''), 12), figureWidth(display(json(node.props, 'value'))) + (json(node.props, 'delta') === undefined ? 0 : 52)))
     case 'Card': return Math.min(280, Math.max(132, inner(node.children), textWidth(str(node.props, 'title', ''), 14)) + SURFACE.padX * 2)
     case 'Text': case 'Heading': return Math.min(190, textWidth(textOf(node.children), str(node.props, 'size') === 'sm' ? 13 : 14))
-    case 'Drawing': return Math.min(240, Math.max(96, num(node.props, 'width') ?? 240))
+    // It scales: a fifth smaller still reads, and keeps a row of sketches side by side.
+    case 'Drawing': return Math.min(240, Math.max(96, (num(node.props, 'width') ?? 300) * 0.8))
     case 'Chart': case 'Table': case 'Code': case 'Choice': case 'Steps': return 240
     case 'Badge': case 'Icon': case 'Kbd': case 'Switch': case 'Checkbox': return 96
     case 'Stack': return str(node.props, 'direction') === 'row' ? Math.min(260, node.children.reduce((sum, child) => sum + (blank(child) ? 0 : wantedWidth(child) + 8), 0)) : Math.max(120, inner(node.children))
