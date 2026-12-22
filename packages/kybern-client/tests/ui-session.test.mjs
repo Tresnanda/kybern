@@ -309,3 +309,126 @@ test("the plain-text fallback keeps a fixture's content", needsCompiler, async (
   assert.match(text, /## Carbonara\nServings: 4/);
   assert.match(text, /Guanciale \| 150 g/);
 });
+
+test("a block whose timers do heavy work rests them, and hiding it drops the ticks still waiting", async () => {
+  let clock = 0;
+  const timers = { ...fakeTimers(), now: () => clock };
+  const realms = vmSandbox();
+  let gate = null;
+  const sandbox = {
+    createRealm(limits, setup) {
+      const realm = realms.createRealm(limits, setup);
+      return {
+        async run(code) {
+          if (code.includes("__ui_tick")) clock += 40;
+          await gate;
+          return realm.run(code);
+        },
+        dispose: () => realm.dispose(),
+      };
+    },
+  };
+  const { s } = session({ sandbox, timers });
+  s.update(`<script>const [n, setN] = useState(0); useInterval(() => setN((v) => v + 1), 50); useInterval(() => setN((v) => v + 100), 50)</script><Text>{n}</Text>`, true);
+  await settle(s);
+  const shown = () => s.state().nodes[0].children[0].text;
+  timers.fireAll();
+  await settle(s);
+  assert.equal(shown(), "101");
+  // Two ticks of 40 ms each: 400 ms from their start.
+  timers.fireAll();
+  await settle(s);
+  assert.equal(shown(), "101", "still resting");
+  assert.deepEqual([...timers.pending.values()].map((t) => t.ms), [320, 320]);
+  clock += 320;
+  let open;
+  gate = new Promise((resolve) => (open = resolve));
+  timers.fireAll();
+  s.setVisible(false);
+  open();
+  await settle(s);
+  assert.equal(shown(), "102", "the tick that was running finishes; the one behind it is dropped");
+  assert.equal(timers.pending.size, 0);
+});
+
+test("a block that is slow to compile is not compiled again for every token, and its last version always is", async () => {
+  let clock = 0;
+  let compiled = 0;
+  const timers = { ...fakeTimers(), now: () => clock };
+  const slow = {
+    compile(code) {
+      compiled++;
+      clock += 20;
+      return code;
+    },
+  };
+  const { s } = session({ compiler: slow, timers });
+  const text = (n) => `<Text>{__ui_h(Badge, null, "<", ${n})}</Text>`;
+  for (let i = 0; i < 50; i++) s.update(text(i), false);
+  assert.equal(compiled, 1);
+  clock += 200;
+  timers.fireAll();
+  assert.equal(compiled, 2);
+  for (let i = 50; i < 60; i++) s.update(text(i), false);
+  s.update(text(60), true);
+  assert.equal(compiled, 3);
+  const state = await settle(s);
+  assert.equal(state.status, "ready");
+  assert.equal(uiPlainText(state.nodes).includes("60"), true);
+  s.dispose();
+  assert.equal(timers.pending.size, 0);
+});
+
+test("whatever JSON a realm answers, the session stays up and draws only checked nodes", async () => {
+  // A block can make its realm answer anything (`Object.prototype.toJSON`), so this boundary is fuzzed without one.
+  let x = 20261222;
+  const below = (n) => {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    return (x >>> 0) % n;
+  };
+  const pick = (list) => list[below(list.length)];
+  const KEYS = ["nodes", "actions", "intervals", "load", "loop", "handlerError", "saved", "kind", "id", "type", "props", "children", "text", "code", "detail", "open", "slot", "ms", "$handler", "onClick", "options", "value", "label", "data", "src", "path", "target", "url", "__proto__", "constructor", "length", "toString", "message"];
+  const LEAVES = [null, true, false, 0, -1, 1e308, 1.5, "", "x", "element", "text", "error", "Button", "Choice", "Image", "reply", "open", "copy", "url", "file", "javascript:alert(1)", "../x", "0", "0#onClick", "$choose:0", "\ud800", "x".repeat(700), "__proto__"];
+  const json = (depth) => {
+    if (depth > 6 || below(4) === 0) return JSON.stringify(pick(LEAVES));
+    if (below(2)) return `[${Array.from({ length: below(5) }, () => json(depth + 1)).join()}]`;
+    return `{${Array.from({ length: below(7) }, () => `${JSON.stringify(pick(KEYS))}:${json(depth + 1)}`).join()}}`;
+  };
+  const node = (depth) => `{"kind":${JSON.stringify(pick(["element", "element", "text", "error"]))},"id":${JSON.stringify(pick(["0", "0.1", "", "z"]))},"type":${JSON.stringify(below(2) ? pick(["Button", "Choice", "Slider"]) : pick([...Object.keys(UI_CATALOG), "Nope"]))},"text":"t","props":${below(3) ? json(3) : '{"onClick":{"$handler":"h"},"onChange":{"$handler":"h"}}'},"children":[${depth > 4 ? "" : Array.from({ length: below(4) }, () => node(depth + 1)).join()}]}`;
+  const answer = () => (below(8) ? `{"nodes":[${node(0)},${node(0)}],"intervals":${json(4)},"actions":${below(2) ? json(3) : '[{"kind":"copy","text":"c"},{"kind":"copy","text":"d"}]'},"saved":${json(5)}}` : json(0));
+  const rejections = [];
+  const onRejection = (e) => rejections.push(e);
+  process.on("unhandledRejection", onRejection);
+  const drawn = { nodes: 0, handlers: 0, actions: 0 };
+  for (let round = 0; round < 1500; round++) {
+    const { s, host } = session({ sandbox: { createRealm: () => ({ run: async () => ({ ok: true, value: answer() }), dispose() {} }) }, timers: fakeTimers() });
+    s.update("<Text>x</Text>", true);
+    await settle(s, 2);
+    assert.deepEqual(host.actions, []);
+    const refs = [];
+    walk(s.state().nodes, (n) => {
+      drawn.nodes++;
+      assert.ok(Object.isFrozen(n) && typeof n.id === "string");
+      if (n.kind !== "element") return assert.equal(typeof (n.text ?? n.message), "string");
+      assert.ok(Object.hasOwn(UI_CATALOG, n.type));
+      for (const v of Object.values(n.props)) if (typeof v === "object" && v !== null && "$handler" in v) refs.push(v.$handler);
+    });
+    drawn.handlers += refs.length;
+    for (const ref of refs.slice(0, 3)) {
+      const before = host.actions.length;
+      s.dispatch(ref, ["x"]);
+      await settle(s, 2);
+      const done = host.actions.slice(before).map((a) => a.kind);
+      assert.equal(new Set(done).size, done.length, "one action of a kind per event");
+      drawn.actions += done.length;
+    }
+    s.dispose();
+  }
+  process.off("unhandledRejection", onRejection);
+  assert.deepEqual(rejections, []);
+  assert.equal({}.x, undefined);
+  // The fuzzer reaches past the first check.
+  assert.ok(drawn.nodes > 5000 && drawn.handlers > 500 && drawn.actions > 50, JSON.stringify(drawn));
+});

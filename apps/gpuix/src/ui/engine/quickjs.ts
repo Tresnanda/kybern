@@ -12,7 +12,7 @@
 // - the module's own memory maximum (48 MB) bounds the instance whatever the engine does;
 // - `TOTAL_BYTES` bounds all the instances of a thread together: past it the largest is dropped.
 
-import { UI_SETUP_MS, type UiRealmLimits, type UiRunErrorKind, type UiRunResult } from "../../../../../packages/kybern-client/src/ui/session.ts";
+import { MAX_RESULT_CHARS, UI_SETUP_MS, type UiRealmLimits, type UiRunErrorKind, type UiRunResult } from "../../../../../packages/kybern-client/src/ui/session.ts";
 import wasmPath from "./wasm/kui_sandbox.wasm" with { type: "file" };
 
 /** The most linear memory every block of a thread may hold together. */
@@ -111,6 +111,8 @@ class Realm {
     if (at === 0) return failure("memory", "out of memory");
     new Uint8Array(e.memory.buffer, at, bytes.length).set(bytes);
     const status = e.eval(at, bytes.length, budgetMs);
+    // The session refuses this much: do not carry it to the UI thread first.
+    if (e.out_len() > 3 * MAX_RESULT_CHARS) return failure("memory", "The block produced more output than a block may show.");
     const text = decoder.decode(new Uint8Array(e.memory.buffer, e.out(), e.out_len()));
     return status === 0 ? { ok: true, value: text } : failure(KINDS[status] ?? "crashed", text);
   }

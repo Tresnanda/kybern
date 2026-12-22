@@ -88,8 +88,8 @@ export interface UiBlockSessionOptions {
   limits?: Partial<typeof UI_LIMITS>;
 }
 
-/** The most text a realm may hand back from one run. */
-const MAX_RESULT_CHARS = 2 * 1024 * 1024;
+/** The most text a realm may hand back from one run: reading it takes the UI thread some 15 ms, where a real block needs under one. */
+export const MAX_RESULT_CHARS = 512 * 1024;
 /** Runs that fail as a whole (timeout, memory, crash) in a row before the block stops. */
 const MAX_FAILURES = 3;
 /**
@@ -101,8 +101,10 @@ const STACK_BYTES = 512 * 1024;
 const MAX_ID_CHARS = 512;
 /** The most values the props of one block may hold together. */
 const MAX_BLOCK_VALUES = 4 * UI_PROP_VALUES;
-/** A timer waits at least this many times as long as the block's last run took, so blocks cannot keep a core busy. */
-const TIMER_REST = 4;
+/** After a tick a block's timers rest this many times as long as it took, waiting for other blocks included, and so does the
+ *  next version of a block whose source takes `SLOW_UPDATE_MS` to compile: no block, or crowd of them, keeps a core busy. */
+const REST = 4;
+const SLOW_UPDATE_MS = 4;
 const BAD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 const ERROR_MESSAGES: Record<UiRealmErrorCode | "run" | "handler" | "timeout" | "memory", string> = {
@@ -419,6 +421,7 @@ function checkString(v: unknown, max: number): string | undefined {
 
 function openTarget(raw: unknown): UiOpenTarget | null {
   if (typeof raw === "string") {
+    if (raw.length > 4096) return null;
     const text = raw.trim();
     if (/^https?:/i.test(text)) return checkUrl(text) ? { kind: "url", url: text } : null;
     const m = /^(.*?)(?::(\d+)(?:-(\d+))?)?$/.exec(text);
@@ -538,7 +541,12 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
   let retried = false;
   /** The deadline of the block's runs: `runMs`, or `SECOND_TRY` times that once a run has needed it. */
   let runMs: number = limits.runMs;
-  let lastRunMs = 0;
+  /** Until when the block's timers rest. */
+  let quietUntil = 0;
+  /** When the next streaming version may be compiled, the newest one waiting for that, and its timer. */
+  let restUntil = 0;
+  let waiting: string | null = null;
+  let waitTimer: unknown = null;
   let goodNodes: readonly UiNode[] = state.nodes;
   let problem: UiNode | null = null;
   let complete = false;
@@ -612,6 +620,29 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
 
   function update(source: string, isComplete: boolean): void {
     if (disposed || failed) return;
+    const started = now();
+    if (!isComplete && !complete && started < restUntil) {
+      waiting = source;
+      waitTimer ??= timers.setTimeout(() => {
+        waitTimer = null;
+        if (waiting !== null) update(waiting, false);
+      }, Math.ceil(restUntil - started));
+      return;
+    }
+    stopWaiting();
+    read(source, isComplete);
+    const took = now() - started;
+    restUntil = took > SLOW_UPDATE_MS ? started + took * (1 + REST) : 0;
+  }
+
+  function stopWaiting(): void {
+    waiting = null;
+    if (waitTimer !== null) timers.clearTimeout(waitTimer);
+    waitTimer = null;
+  }
+
+  /** Splits, compiles and, when the program changed, runs one version of the source. */
+  function read(source: string, isComplete: boolean): void {
     if (byteLength(source) > limits.sourceBytes) {
       complete = true;
       fail("This block is too long to show", `The block is ${byteLength(source)} bytes; the limit is ${limits.sourceBytes}.`);
@@ -672,12 +703,15 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
     try {
       while (queue.length > 0 && !disposed && !failed) {
         const task = queue.shift()!;
+        const started = now();
         try {
           await execute(task);
         } catch (e) {
           // Nothing a realm returns should get here; if it does, it costs its own block and nothing else.
           fail(ERROR_MESSAGES.run, errorMessage(e));
         }
+        if (task.kind === "tick") quietUntil = Math.max(quietUntil, started) + (now() - started) * (1 + REST);
+        scheduleTimers();
       }
     } finally {
       running = false;
@@ -735,10 +769,8 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
             : `${UI_REALM.tick}(${task.slot}, ${env})`;
         break;
     }
-    const started = now();
     const result = await r.run(code);
     if (disposed) return;
-    lastRunMs = now() - started;
     if (!result.ok) {
       if (result.error.kind === "crashed" && !retried) {
         // The realm went away under this block (the sandbox was replaced or let it go): not its doing. Once more.
@@ -874,7 +906,6 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
       }
     }
     intervals = next;
-    scheduleTimers();
   }
 
   function clearTimers(): void {
@@ -906,12 +937,17 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
     for (const [slot, ms] of wanted) {
       if (timerHandles.has(slot)) continue;
       if (once && firedOnce.has(slot)) continue;
-      const handle = timers.setTimeout(() => {
-        timerHandles.delete(slot);
-        if (once) firedOnce.add(slot);
-        enqueue({ kind: "tick", slot });
-      }, Math.max(ms, Math.round(lastRunMs * TIMER_REST)));
-      timerHandles.set(slot, { ms, handle });
+      const wait = (delay: number) => {
+        const handle = timers.setTimeout(() => {
+          const rest = quietUntil - now();
+          if (rest > 0) return wait(rest);
+          timerHandles.delete(slot);
+          if (once) firedOnce.add(slot);
+          enqueue({ kind: "tick", slot });
+        }, delay);
+        timerHandles.set(slot, { ms, handle });
+      };
+      wait(ms);
     }
   }
 
@@ -926,6 +962,7 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
     setVisible(next: boolean): void {
       if (visible === next) return;
       visible = next;
+      if (!visible) for (let i = queue.length - 1; i >= 0; i--) if (queue[i]!.kind === "tick") queue.splice(i, 1);
       scheduleTimers();
     },
     state: () => state,
@@ -937,6 +974,7 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
       if (disposed) return;
       disposed = true;
       clearTimers();
+      stopWaiting();
       queue.length = 0;
       listeners.clear();
       realm?.dispose();
