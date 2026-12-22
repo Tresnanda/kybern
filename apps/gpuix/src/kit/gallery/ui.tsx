@@ -4,8 +4,10 @@
 //   KIT_SECTION=ui-stress UI_PAGE=1|2|3|4       sources that push on the layout (`ui/stress.ts`)
 //   KIT_SECTION=ui-stream UI_EXAMPLE=<name>     one of them at four points of its source as it streams, side by side
 //   KIT_SECTION=ui-catalog                      one of each catalog component (a hand-built tree, `ui/examples.ts`)
+//   KIT_SECTION=ui-sheet UI_SHEET=<file.json>    a contact sheet of blocks agents wrote (`scripts/ui-eval/gallery.mjs`)
 //   KIT_SECTION=ui-hand UI_PAGE=1|2             the ten hand-built trees (`fixtureSession`), five a page
 // `bun scripts/ui-gallery-shots.ts <out> [dark|light|both]` captures them.
+import { readFileSync } from 'node:fs'
 import { useEffect, useMemo, type ComponentType } from 'react'
 import type { UiHost } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import { UI_FIXTURES } from '../../../../../packages/kybern-client/src/ui/fixtures/index.ts'
@@ -72,6 +74,20 @@ function Stress() {
   </div>
 }
 
+/** Columns of blocks from a file, `{ width, columns: [{ caption, source }][] }`, each with its caption under it. */
+function Sheet() {
+  const t = useTheme()
+  const { width, columns } = useMemo(() => JSON.parse(readFileSync(process.env.UI_SHEET!, 'utf8')) as { width: number; columns: { caption: string; source: string }[][] }, [])
+  return <div testId="ui-gallery" style={{ display: 'flex', flexDirection: 'row', alignItems: 'flex-start', gap: 48, padding: 32 }}>
+    {columns.map((column, c) => <div key={c} style={{ display: 'flex', flexDirection: 'column', gap: 44 }}>
+      {column.map((block, i) => <div key={i} testId={`ui-sheet-${c}-${i}`} style={{ display: 'flex', flexDirection: 'column', gap: 8, width, flexShrink: 0 }}>
+        <RealBlock source={block.source} width={width} />
+        <Label color={t.textTertiary} size={12}>{block.caption}</Label>
+      </div>)}
+    </div>)}
+  </div>
+}
+
 function Hand() {
   const page = Number(process.env.UI_PAGE ?? 1)
   const names = Object.keys(UI_EXAMPLES).slice((page - 1) * 5, page * 5)
@@ -106,4 +122,4 @@ function HandStream() {
   </div>
 }
 
-export const sections: Record<string, ComponentType> = { 'ui-catalog': Catalog, 'ui-examples': Examples, 'ui-stress': Stress, 'ui-stream': Stream, 'ui-hand': Hand, 'ui-hand-stream': HandStream }
+export const sections: Record<string, ComponentType> = { 'ui-catalog': Catalog, 'ui-examples': Examples, 'ui-stress': Stress, 'ui-stream': Stream, 'ui-sheet': Sheet, 'ui-hand': Hand, 'ui-hand-stream': HandStream }

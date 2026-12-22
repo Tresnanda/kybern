@@ -11,7 +11,7 @@ import { blockAnswer } from "../../packages/kybern-client/src/ui/question.ts";
 import { catalogFindings, parseBlock } from "./static.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const engineFile = path.resolve(here, "../../apps/gpuix/src/ui/engine/index.ts");
+const engineDir = path.resolve(here, "../../apps/gpuix/src/ui/engine");
 
 /** The catalog the scorer checks names and props against: `{ components: { Name: [props] }, common }`. */
 export const catalog = {
@@ -23,7 +23,8 @@ export const catalog = {
 let engine;
 let engineProblem = null;
 
-async function loadEngine() {
+/** GPUIX's engine modules, or null where they cannot run (`runtimeProblem` says why). */
+export async function loadEngine() {
   if (engine !== undefined) return engine;
   engine = null;
   if (!globalThis.Bun) {
@@ -31,7 +32,8 @@ async function loadEngine() {
     return engine;
   }
   try {
-    engine = await import(pathToFileURL(engineFile).href);
+    const load = (file) => import(pathToFileURL(path.join(engineDir, file)).href);
+    engine = { ...(await load("index.ts")), ...(await load("quickjs.ts")), ...(await load("jsx.ts")) };
   } catch (error) {
     engineProblem = `the GPUIX engine did not load (pnpm install in apps/gpuix?): ${error.message}`;
   }

@@ -4,7 +4,8 @@
 //   bun scripts/ui-eval/score.mjs <passDir>... [--out <dir>]
 //   bun scripts/ui-eval/score.mjs --fixtures      (lane A's example blocks: all should score clean)
 //
-// Under bun the blocks run in the real Kybern UI runtime (adapter.mjs); under node only the static checks run.
+// Under bun every block runs in the real Kybern UI runtime (adapter.mjs), is used as a reader would (reader.mjs), streamed
+// again from its recorded deltas (stream.mjs) and read by a designer's eye (design.mjs); under node only the static checks run.
 //
 // Every block's source is kept as <passDir>/blocks/<harness>/<prompt>-<n>.ui with blocks/index.json beside it, so a
 // renderer can draw a gallery from them.
@@ -12,6 +13,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { openBlock } from "./block.mjs";
+import { designHints } from "./design.mjs";
+import { useBlock } from "./reader.mjs";
+import { evenFrames, framesOf, replay } from "./stream.mjs";
 import { catalog, closeRuntime, compileBlock, findings, runBlock, runtimeProblem } from "./adapter.mjs";
 import { approxTokens, strayUiFences, uiFences } from "./static.mjs";
 
@@ -30,9 +35,32 @@ function reachedAt(timeline, offset) {
   return null;
 }
 
+/** What a reader gets: the block used, streamed (from the recorded deltas, else in even pieces) and looked at. */
+async function experience(source, recorded, prose) {
+  const use = await useBlock(source);
+  if (!use) return { use: null, stream: null, hints: [] };
+  const whole = await openBlock(source);
+  const hints = whole.state().status === "ready" ? designHints(whole.nodes(), prose) : [];
+  whole.dispose();
+  return { use, stream: await replay(source, recorded.length ? recorded : evenFrames(source)), hints };
+}
+
+/** Everything a stream did that a reader would see as a glitch. */
+const glitches = (stream) =>
+  stream
+    ? [
+        ...stream.vanishedErrors.map((e) => `an error part came and went: ${e.message}${e.detail ? ` (${e.detail})` : ""}`),
+        ...stream.disappeared.map((name) => `${name} disappeared`),
+        ...stream.flickered.map((name) => `${name} went away and came back`),
+        ...stream.changedType,
+        ...stream.moved.filter((m) => !m.kept).map((m) => `${m.control}, moved midway to ${JSON.stringify(m.sent)}, ended at ${JSON.stringify(m.end)}`),
+      ]
+    : [];
+
 async function scoreRun(run) {
   const names = new Set(Object.keys(catalog.components));
   const blocks = [];
+  const outside = uiFences(run.final).reduce((text, f) => text.replace(run.final.slice(f.start, f.end), ""), run.final);
   // A question asked with a block is scored like the reply's own; it arrives whole, so it has no streaming times.
   const asked = (run.asks ?? []).filter((ask) => ask.ui).map((ask) => ({ body: ask.ui, closed: true, asked: ask.how }));
   for (const [index, fence] of [...uiFences(run.final), ...asked].entries()) {
@@ -44,6 +72,7 @@ async function scoreRun(run) {
     const openAt = streamed ? reachedAt(run.timeline, fence.bodyStart) : null;
     const firstAt = streamed && parsed?.firstElementAt != null ? reachedAt(run.timeline, fence.bodyStart + parsed.firstElementAt) : null;
     const closeAt = streamed ? reachedAt(run.timeline, fence.end) : null;
+    const recorded = streamed ? framesOf(run, index) : [];
     blocks.push({
       index,
       source: fence.body,
@@ -58,10 +87,10 @@ async function scoreRun(run) {
       scriptJsx: parsed?.scriptJsx ?? null,
       maxDepth: parsed?.maxDepth ?? null,
       ...found,
+      ...(await experience(fence.body, recorded, fence.asked ? "" : outside)),
       timing: { fenceOpenMs: openAt, firstElementMs: firstAt, fenceCloseMs: closeAt, openToFirstElementMs: openAt != null && firstAt != null ? firstAt - openAt : null },
     });
   }
-  const outside = uiFences(run.final).reduce((text, f) => text.replace(run.final.slice(f.start, f.end), ""), run.final);
   const html = run.toolCalls.some((c) => /(^|__)kybern_html_publish$/.test(c.name ?? ""));
   const used = blocks.some((b) => !b.asked);
   const waited = blocks.some((b) => b.asked);
@@ -89,6 +118,7 @@ async function scoreRun(run) {
     proseTokens: approxTokens(outside.trim()),
     outputTokens: outputTokens(run.usage),
     durationMs: run.durationMs ?? run.wallMs,
+    models: run.usage?.models ?? (run.model && run.model !== "default" ? [run.model] : []),
     streamed: run.streamed,
     failed: run.failed,
     timedOut: run.timedOut,
@@ -147,6 +177,20 @@ function aggregate(scored) {
     medianOutputTokens: median(done.map((s) => s.outputTokens)),
     medianDurationS: median(done.map((s) => s.durationMs / 1000)),
     streamedRuns: done.filter((s) => s.streamed).length,
+    tried: blocks.filter((b) => b.use).length,
+    usable: blocks.filter((b) => b.use && !b.use.findings.length).length,
+    controls: blocks.reduce((n, b) => n + (b.use?.controls ?? 0), 0),
+    readerFindings: blocks.flatMap((b) => b.use?.findings ?? []),
+    replies: blocks.flatMap((b) => b.use?.sends ?? []).filter((x) => x.kind === "reply").length,
+    repliesUnseen: blocks.flatMap((b) => b.use?.sends ?? []).filter((x) => x.unseen?.length).length,
+    steady: blocks.filter((b) => b.stream && !glitches(b.stream).length).length,
+    movedMidway: blocks.flatMap((b) => b.stream?.moved ?? []).length,
+    keptMidway: blocks.flatMap((b) => b.stream?.moved ?? []).filter((m) => m.kept).length,
+    medianOpenToDrawnMs: median(blocks.map((b) => b.stream?.openToDrawnMs)),
+    medianTagToDrawnMs: median(blocks.map((b) => (b.stream?.openToDrawnMs != null && b.stream.openToTagMs != null ? b.stream.openToDrawnMs - b.stream.openToTagMs : null))),
+    medianFirstDrawEngineMs: median(blocks.map((b) => b.stream?.firstDrawEngineMs)),
+    hinted: blocks.filter((b) => b.hints?.length).length,
+    hints: blocks.flatMap((b) => b.hints?.map((h) => h.kind) ?? []),
     medianOpenToFirstElementMs: median(blocks.map((b) => b.timing.openToFirstElementMs)),
     components: blocks.flatMap((b) => b.components).reduce((m, c) => ({ ...m, [c]: (m[c] ?? 0) + 1 }), {}),
   };
@@ -165,7 +209,7 @@ function cell(s) {
   const how = s.waited ? "waited with a block, " : s.askedPlain ? "plain question, " : "";
   const what = how + (s.used ? `block×${inReply}` : s.html ? "html page" : "prose");
   const bad = s.blocks.reduce(
-    (n, b) => n + b.compiled.errors.length + (b.ran.errorNodes?.length ?? 0) + b.unknownComponents.length + b.htmlTags.length + b.styling.length,
+    (n, b) => n + b.compiled.errors.length + (b.ran.errorNodes?.length ?? 0) + b.unknownComponents.length + b.htmlTags.length + b.styling.length + (b.use?.findings.length ?? 0) + glitches(b.stream).length,
     0,
   );
   return `${s.correct ? "✓" : "✗"} ${what}${bad ? ` (${bad} issues)` : ""}`;
@@ -178,6 +222,13 @@ function markdown(passes) {
   const lines = [];
   lines.push("# Kybern UI eval", "");
   lines.push(`Passes: ${passes.map((p) => `**${p.pass}** (${p.meta.at ?? "?"}, kybern_ui ${p.meta.ui ?? "on"})`).join(", ")}.`);
+  for (const p of passes) {
+    const v = p.meta.versions;
+    if (!v) continue;
+    const models = Object.entries(p.byHarness).map(([h, { runs }]) => `${h} ${v.harness?.[h] ?? "?"} with ${[...new Set(runs.flatMap((r) => r.models))].join(", ") || "an unreported model"}`);
+    lines.push(`**${p.pass}** ran ${models.join("; ")}; Kybern ${v.kybern ?? "?"} at ${v.commit ?? "?"}, guide ${p.meta.guide?.hash ?? "?"}${p.meta.guide?.file ? ` (from ${p.meta.guide.file})` : ""}, on ${v.os ?? "?"}.`);
+  }
+  if (new Set(passes.map((p) => p.meta.guide?.hash).filter(Boolean)).size > 1) lines.push("The passes had different guides, so their difference is not only the harness.");
   lines.push(
     `Blocks ran in: ${passes[0]?.engine === "runtime" ? "the Kybern UI runtime (GPUIX session: sucrase + QuickJS Worker)" : `static checks only (${passes[0]?.runtimeProblem})`}. Catalog: UI_CATALOG. Tokens are approximate (4 characters a token).`,
     "",
@@ -196,6 +247,15 @@ function markdown(passes) {
   lines.push(row("Blocks (per reply that used one)", (a) => `${a.blocks}${a.blocksPerUse ? ` (${a.blocksPerUse.toFixed(1)})` : ""}`));
   lines.push(row("Compiles and runs (status ready)", (a) => `${a.compiled}/${a.blocks} (${pct(a.compiled, a.blocks)})`));
   lines.push(row("Draws with no error node", (a) => `${a.drew}/${a.blocks} (${pct(a.drew, a.blocks)})`));
+  lines.push(row("Works when used (no finding)", (a) => `${a.usable}/${a.tried} (${pct(a.usable, a.tried)})`));
+  lines.push(row("…controls tried", (a) => String(a.controls)));
+  lines.push(row("…findings, the block's fault", (a) => count(a.readerFindings.filter((f) => f.fault === "block").map((f) => f.kind))));
+  lines.push(row("…findings, the runtime's or renderer's", (a) => count(a.readerFindings.filter((f) => f.fault !== "block").map((f) => `${f.kind} (${f.fault})`))));
+  lines.push(row("Replies whose label says less than the agent gets", (a) => `${a.repliesUnseen}/${a.replies}`));
+  lines.push(row("Streams without a glitch", (a) => `${a.steady}/${a.tried} (${pct(a.steady, a.tried)})`));
+  lines.push(row("Controls moved midway that kept their value", (a) => `${a.keptMidway}/${a.movedMidway}`));
+  lines.push(row("Blocks with a design hint", (a) => `${a.hinted}/${a.tried}`));
+  lines.push(row("Design hints", (a) => count(a.hints)));
   lines.push(row("Error nodes", (a) => count(a.errorNodes)));
   lines.push(row("Static parse clean", (a) => `${a.staticClean}/${a.blocks}`));
   lines.push(row("Static parse problems", (a) => count(Object.entries(a.errorKinds).flatMap(([k, v]) => Array(v).fill(k)))));
@@ -214,7 +274,11 @@ function markdown(passes) {
   lines.push(row("Median output tokens (harness)", (a) => String(a.medianOutputTokens ?? "–")));
   lines.push(row("Median turn time", (a) => (a.medianDurationS != null ? `${a.medianDurationS.toFixed(0)} s` : "–")));
   lines.push(row("Streamed runs", (a) => `${a.streamedRuns}/${a.completed}`));
-  lines.push(row("Median fence open → first element", (a) => (a.medianOpenToFirstElementMs != null ? `${a.medianOpenToFirstElementMs} ms` : "–")));
+  const ms = (v) => (v != null ? `${Math.round(v * 10) / 10} ms` : "–");
+  lines.push(row("Median fence open → first opening tag complete", (a) => ms(a.medianOpenToFirstElementMs)));
+  lines.push(row("Median fence open → first thing drawn", (a) => ms(a.medianOpenToDrawnMs)));
+  lines.push(row("Median first tag → first thing drawn", (a) => ms(a.medianTagToDrawnMs)));
+  lines.push(row("Median engine time for that first draw (this machine)", (a) => ms(a.medianFirstDrawEngineMs)));
   lines.push("");
   lines.push("## Per prompt", "");
   const ids = [...new Set(passes.flatMap((p) => Object.values(p.byHarness).flatMap((h) => h.runs.map((r) => r.id))))];
@@ -239,7 +303,21 @@ function markdown(passes) {
         for (const e of b.compiled.errors) lines.push(`- ${r.id}#${b.index}: ${e.kind}: ${e.message}${e.detail ? ` (${e.detail.slice(0, 160)})` : ""}`);
         for (const e of b.ran.errorNodes ?? []) lines.push(`- ${r.id}#${b.index}: error node ${e.id}: ${e.message}${e.detail ? ` (${e.detail.slice(0, 160)})` : ""}`);
         for (const e of b.staticErrors) lines.push(`- ${r.id}#${b.index}: static ${e.kind}: ${e.message}`);
+        for (const f of b.use?.findings ?? []) lines.push(`- ${r.id}#${b.index}: **${f.kind}** (${f.fault}) ${f.control}: ${f.message}`);
+        for (const g of glitches(b.stream)) lines.push(`- ${r.id}#${b.index}: while streaming${b.stream.recorded ? "" : " (even pieces)"}, ${g}`);
+        for (const h of b.hints ?? []) lines.push(`- ${r.id}#${b.index}: hint, ${h.kind}: ${h.message}`);
+        if (b.use?.capped) lines.push(`- ${r.id}#${b.index}: not every action was tried (${b.use.tries} blocks opened)`);
       }
+    const sent = runs.flatMap((r) => r.blocks.flatMap((b) => (b.use?.sends ?? []).map((x) => ({ ...x, at: `${r.id}#${b.index}` }))));
+    if (sent.length) {
+      const cellText = (v) => String(v ?? "").replace(/\|/g, "\\|").replace(/\s+/g, " ").slice(0, 160);
+      lines.push("", "What the controls send:", "", "| Block | Control | The reader sees | The agent gets | Not seen |", "| --- | --- | --- | --- | --- |");
+      for (const x of sent) {
+        const gets = x.kind === "reply" ? `${x.text}${x.value !== undefined && x.value !== x.text ? ` · value ${JSON.stringify(x.value)}` : ""}` : `${x.kind} ${x.kind === "open" ? JSON.stringify(x.target) : x.text}`;
+        lines.push(`| ${x.at} | ${cellText(`${x.control} ${x.when}`)} | ${cellText(x.label)} | ${cellText(gets)} | ${cellText(x.unseen?.join(", "))} |`);
+      }
+      lines.push("");
+    }
     if (a.failed.length) lines.push(`- Did not finish: ${a.failed.join(", ")}`);
     lines.push("");
   }
@@ -247,8 +325,9 @@ function markdown(passes) {
   if (passes[0]?.engine === "static") {
     lines.push(`- Blocks were not run (${passes[0]?.runtimeProblem}); compile and draw rates are static checks only.`);
   }
-  lines.push("- Blocks run once with the fence complete; reader events (handlers) and timers are not exercised.");
-  lines.push("- Fence open → first element uses the CLI's streamed deltas as received; a harness that sends its reply in one piece has no timing.", "");
+  lines.push("- Whether a block is right: its figures, its advice and its arithmetic are for a person to read (see the contact sheets, `gallery.mjs`).");
+  lines.push("- Stream times use the CLI's deltas as received, without the app's paced reveal; a harness that sends its reply in one piece, and a question's block, have none (they are streamed in even pieces for the glitch checks).");
+  lines.push("- The phone's engine (Hermes) and renderer, and what a control looks like while it moves.", "");
   return lines.join("\n");
 }
 
@@ -296,6 +375,7 @@ async function scoreFixtures() {
     const compiled = await compileBlock(source);
     const ran = await runBlock(source);
     const found = findings(source, compiled.parsed);
+    const seen = await experience(source, [], "");
     const issues = [
       ...compiled.errors.map((e) => `${e.kind}: ${e.message}`),
       ...(ran.errorNodes ?? []).map((e) => `error node ${e.id}: ${e.message}`),
@@ -305,9 +385,12 @@ async function scoreFixtures() {
       ...found.htmlTags.map((t) => `HTML tag ${t}`),
       ...found.styling.map((t) => `styling ${t}`),
       ...found.wrongValues.map((t) => `dropped value ${t}`),
+      ...(seen.use?.findings ?? []).map((f) => `${f.kind} (${f.fault}) ${f.control}: ${f.message}`),
+      ...glitches(seen.stream).map((g) => `while streaming, ${g}`),
+      ...seen.hints.map((h) => `hint, ${h.kind}: ${h.message}`),
     ];
     if (!issues.length) clean++;
-    console.log(`${issues.length ? "✗" : "✓"} ${name} (${ran.ran ? `${ran.status}, ${ran.elements} elements, ${ran.ms} ms` : ran.reason})${issues.map((i) => `\n    ${i}`).join("")}`);
+    console.log(`${issues.length ? "✗" : "✓"} ${name} (${ran.ran ? `${ran.status}, ${ran.elements} elements, ${ran.ms} ms, ${seen.use.controls} controls in ${seen.use.tries} tries` : ran.reason})${issues.map((i) => `\n    ${i}`).join("")}`);
   }
   console.log(`${clean}/${UI_FIXTURES.length} fixtures clean`);
   await closeRuntime();
