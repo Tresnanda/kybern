@@ -470,7 +470,7 @@ mod tests {
         let visuals = guide_for(&["kybern_html_preview", "kybern_html_publish"]);
         assert!(
             visuals.contains("## Presenting findings")
-                && visuals.contains("prefer an inline page")
+                && visuals.contains("prefer a Kybern UI block")
                 && visuals.contains("only when the user asks")
         );
         assert!(visuals.contains("above that reply"), "agents must know where the page lands");
@@ -513,7 +513,7 @@ mod tests {
     #[test]
     fn every_tool_the_guide_names_exists() {
         let names = all_names();
-        let guide = full_guide(true) + &full_guide(false);
+        let guide = full_guide();
         for word in guide.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
             if word.starts_with("kybern_") && !word.ends_with('_') {
                 assert!(names.iter().any(|name| name == word), "guide names unknown tool {word}");
