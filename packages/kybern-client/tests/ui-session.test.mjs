@@ -228,6 +228,11 @@ test("a table's rows may hold elements and `code`; plain rows stay data", needsC
   const plain = await draw(`<Table columns={["a"]} rows={[["x"], ["y"]]} />`);
   assert.deepEqual([plain.children.length, plain.props.rows], [0, [["x"], ["y"]]]);
 
+  const rows = await draw(`<Table columns={["", { label: "Jest", align: "end" }]}>{["a", "b"].map((n) => <Row><Cell>{n}</Cell><Cell>1</Cell></Row>)}</Table>`);
+  assert.deepEqual([rows.children[0].props.header, cells(rows)], [true, [["", "Jest"], ["a", "1"], ["b", "1"]]]);
+  const own = await draw(`<Table columns={["x"]}><Row header><Cell>Mine</Cell></Row><Row><Cell>1</Cell></Row></Table>`);
+  assert.deepEqual(cells(own), [["Mine"], ["1"]]);
+
   // Too many cells to draw one by one: the words are kept.
   const long = await draw(`<Table columns={["a", "b"]} rows={Array.from({ length: 600 }, (_, i) => [i, <Badge>Low</Badge>])} />`);
   assert.deepEqual([long.children.length, long.props.rows[599]], [0, [599, "Low"]]);

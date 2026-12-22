@@ -302,6 +302,8 @@ export function coerceProps(type: string, raw: Readonly<Record<string, unknown>>
     const final = value === undefined ? defaultOf(p) : value;
     if (final !== undefined) out[name] = final;
   }
+  // `tone="accent" fill="ink"` means "filled": a black shape with a coloured edge is never what was meant.
+  if (out.fill === "ink" && typeof out.tone === "string") out.fill = out.tone;
   return out;
 }
 

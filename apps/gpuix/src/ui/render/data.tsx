@@ -190,12 +190,14 @@ export function Steps({ node }: { node: UiElement }) {
   if (!steps.length) return <UiChildren nodes={node.children} />
   const at = Math.min(index, steps.length - 1)
   const step = steps[at]!
-  const title = str(step.props, 'title', '') || `Step ${at + 1}`
+  // "1. Prepare" under "Step 1 of 9" would count twice.
+  const named = (i: number) => str(steps[i]!.props, 'title', '').replace(/^(\d+)[.):]\s+(?=\S)/, (own, n: string) => (Number(n) === i + 1 ? '' : own))
+  const title = named(at) || `Step ${at + 1}`
   const go = (to: number) => { if (interactive) setIndex(Math.max(0, Math.min(steps.length - 1, to))) }
   return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
     <div style={{ display: 'flex', flexDirection: 'row', gap: 4 }}>
       {/* A thin line with a hand-sized target: press a segment to jump to its step. */}
-      {steps.map((s, i) => <div key={s.id} testId={`ui-${node.id}-step-${i}`} role="button" aria-label={`Step ${i + 1}: ${str(s.props, 'title', '')}`} onClick={() => go(i)}
+      {steps.map((s, i) => <div key={s.id} testId={`ui-${node.id}-step-${i}`} role="button" aria-label={`Step ${i + 1}: ${named(i)}`} onClick={() => go(i)}
         style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', flexGrow: 1, flexBasis: 0, minWidth: 0, height: 16, marginTop: -6, cursor: 'pointer' }}>
         <div style={{ height: 4, borderRadius: 2, overflow: 'hidden', backgroundColor: ink(t, t.variant === 'dark' ? 0.12 : 0.08) }}>
           <div paintTransform={fillTransform(i <= at)} style={{ height: 4, borderRadius: 2, backgroundColor: t.link, ...(PATCHED_NATIVE || i <= at ? {} : { opacity: 0 }) }} />

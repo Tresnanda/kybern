@@ -274,6 +274,21 @@ function cellParts(v) {
   }
   return parts;
 }
+function headerRow(columns) {
+  var head = [];
+  for (var k = 0; k < columns.length; k++) {
+    var c = columns[k], named = c && typeof c === "object" && c.$$k !== ELEMENT;
+    push(head, element("Cell", named && (c.align === "end" || c.align === "right") ? { align: "end" } : null, [named ? (c.label !== undefined ? c.label : c.key) : c]));
+  }
+  return element("Row", { header: true }, head);
+}
+function hasHeader(kids, depth) {
+  for (var k = 0; k < kids.length; k++) {
+    var kid = kids[k];
+    if (isArray(kid) ? depth < 8 && hasHeader(kid, depth + 1) : kid && kid.$$k === ELEMENT && kid.type === "Row" && kid.props && kid.props.header) return true;
+  }
+  return false;
+}
 /**
  * The \`Row\`s of a table whose \`rows\` hold more than text (a \`Badge\`, \`code\`): data cannot carry them, children can.
  * Null when text says it all, or when there are so many cells that only text fits a block.
@@ -371,6 +386,9 @@ function emit(raw, id, depth, list, nest) {
     // Too big to hold: the copy of the prop below says so.
     try { drawnRows = tableRows(src); } catch (_) {}
     if (drawnRows) kids = drawnRows;
+  } else if (raw.type === "Table" && src && isArray(src.columns) && src.columns.length && !hasHeader(kids, 0)) {
+    // Names in \`columns\`, rows written as elements: the names are the header row.
+    kids = [headerRow(src.columns)].concat(kids);
   }
   if (src) {
     var names = objectKeys(src);
