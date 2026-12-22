@@ -36,7 +36,7 @@ Icon name=icon tone=tone
 Stat label value delta:n better=up|down hint
 Progress value:n max:n label
 Meter value:n max:n label
-Chart kind=line|bar|area|scatter|pie data:[] x y height:n selected:n onSelect:fn
+Chart kind=line|bar|area|scatter|pie data:[] x y unit selected:n onSelect:fn
 Image src alt
 Table columns:[] rows:[]
 Row

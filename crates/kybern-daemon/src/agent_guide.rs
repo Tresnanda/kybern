@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 
 /// Bumped with every wording change so a changed guide is a deliberate act.
-pub(crate) const GUIDE_VERSION: u32 = 32;
+pub(crate) const GUIDE_VERSION: u32 = 33;
 
 /// Hard ceiling for the rendered guide (about 1.5k tokens at 4 bytes a token).
 #[cfg(test)]
@@ -122,7 +122,7 @@ Icon name=icon tone=tone
 Stat label value delta:n better=up|down hint
 Progress value:n max:n label
 Meter value:n max:n label
-Chart kind=line|bar|area|scatter|pie data:[] x y height:n selected:n onSelect:fn
+Chart kind=line|bar|area|scatter|pie data:[] x y unit selected:n onSelect:fn
 Image src alt
 Table columns:[] rows:[]
 Row
@@ -391,7 +391,7 @@ mod tests {
             concat!(env!("CARGO_MANIFEST_DIR"), "/src/agent_guide_ui.golden.txt"),
             include_str!("agent_guide_ui.golden.txt"),
         );
-        assert_eq!(GUIDE_VERSION, 32);
+        assert_eq!(GUIDE_VERSION, 33);
     }
 
     #[test]
