@@ -5,7 +5,8 @@
 //! else (no ids, paths, dates or settings), which keeps the provider's system
 //! prefix byte-identical across turns, idle releases and resumes and so keeps
 //! the prompt cache warm. Changing any wording is a prompt-cache event: bump
-//! [`GUIDE_VERSION`] and update the golden test.
+//! [`GUIDE_VERSION`] and update the golden test. (A debug build can be given
+//! another Kybern UI section to try, see [`trial_ui_section`].)
 
 use std::collections::BTreeSet;
 
@@ -172,6 +173,49 @@ Example:
 ```
 "#;
 
+/// The Kybern UI section, or `trial` in its place: a whole section, its `## Kybern UI` heading included.
+fn kybern_ui_section(tools: &GuideTools, trial: Option<&str>) -> String {
+    if let Some(trial) = trial {
+        return format!("\n{}\n", trial.trim());
+    }
+    let mut out = String::from(KYBERN_UI_INTRO);
+    if tools.has("kybern_ask_user") {
+        out.push_str(KYBERN_UI_ASK);
+    }
+    out.push_str(KYBERN_UI_RULES);
+    out.push_str(KYBERN_UI_CATALOG);
+    out.push_str(KYBERN_UI_EXAMPLES);
+    out
+}
+
+/// Another wording of the Kybern UI section, from the file `KYBERN_UI_GUIDE_FILE` names, so `scripts/ui-eval/run.mjs
+/// --guide` can try one without a build. It is read for each session. Debug builds only: a release never looks.
+#[cfg(debug_assertions)]
+fn trial_ui_section() -> Option<String> {
+    let path = std::env::var_os("KYBERN_UI_GUIDE_FILE").filter(|path| !path.is_empty())?;
+    let path = std::path::PathBuf::from(path);
+    match std::fs::read_to_string(&path) {
+        Ok(text) if text.trim_start().starts_with("## Kybern UI") => {
+            // The eval runner looks for this line: without it the pass would measure the wrong guide.
+            tracing::warn!(path = %path.display(), "the guide's Kybern UI section comes from a file");
+            Some(text)
+        }
+        Ok(_) => {
+            tracing::warn!(path = %path.display(), "KYBERN_UI_GUIDE_FILE does not start with \"## Kybern UI\"; using the built-in section");
+            None
+        }
+        Err(error) => {
+            tracing::warn!(path = %path.display(), %error, "could not read KYBERN_UI_GUIDE_FILE; using the built-in section");
+            None
+        }
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn trial_ui_section() -> Option<String> {
+    None
+}
+
 /// Render the guide for a session with `tools`. Sections whose tools are absent are omitted.
 pub(crate) fn render(tools: &GuideTools) -> String {
     let mut out = String::from(
@@ -187,13 +231,7 @@ pub(crate) fn render(tools: &GuideTools) -> String {
          - Link files with paths from your working folder's root, not your shell's folder: `[main.rs](src/main.rs)` or `[main.rs:42](src/main.rs#L42)`; Kybern shows them as clickable links that open the file.\n",
     );
     if tools.kybern_ui {
-        out.push_str(KYBERN_UI_INTRO);
-        if tools.has("kybern_ask_user") {
-            out.push_str(KYBERN_UI_ASK);
-        }
-        out.push_str(KYBERN_UI_RULES);
-        out.push_str(KYBERN_UI_CATALOG);
-        out.push_str(KYBERN_UI_EXAMPLES);
+        out.push_str(&kybern_ui_section(tools, trial_ui_section().as_deref()));
     }
     if tools.has("kybern_html_preview") && tools.has("kybern_html_publish") {
         out.push_str(if tools.kybern_ui {
@@ -424,6 +462,14 @@ mod tests {
                 && !off.contains("a block as `ui`")
                 && !bare.contains("kybern_ask_user")
         );
+    }
+
+    #[test]
+    fn a_trial_section_stands_exactly_where_the_built_in_one_does() {
+        let tools = GuideTools::from_names(["kybern_ask_user"]).with_kybern_ui(true);
+        let built_in = kybern_ui_section(&tools, None);
+        assert_eq!(kybern_ui_section(&tools, Some(&built_in)), built_in);
+        assert_eq!(kybern_ui_section(&tools, Some("## Kybern UI\nTry this.\n\n")), "\n## Kybern UI\nTry this.\n");
     }
 
     #[test]
