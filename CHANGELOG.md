@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.34.1
+
+<!-- kybern-release-title: Drawn answers without the freeze -->
+<!-- kybern-release-summary: Fixes the freezes and lag of 0.34.0 while an agent draws an answer and when you use it afterwards. -->
+
+- **No more freezing.** In 0.34.0 the app could stop responding, with a spinning cursor on Mac, while an agent drew an answer with charts, tables or cards. The cause is fixed in the layout engine.
+- **Lighter to use.** Hovering a chart, dragging a slider and switching a view redraw what changed instead of the whole reply.
+- **Steadier while it's written.** A drawn answer now grows at the pace your computer can draw it.
+- **Same look.** Nothing about how these answers look has changed.
+
 ## 0.34.0
 
 <!-- kybern-release-title: Answers that read like a page -->
