@@ -24,14 +24,16 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 
-/** Sends a block's reply; it counts as given until the thread holds it, or the send fails. */
-export async function sendReply(threadId: string, parts: ContentPart[]) {
+/** Sends a block's reply; it counts as given until the thread holds it, or the send fails. `accepted`: it was taken. */
+export async function sendReply(threadId: string, parts: ContentPart[], accepted?: () => void) {
   const message: Message = { parts };
   setSending(threadId, (list) => [...list, message]);
+  let read = true;
   try {
-    await sendFollowUp(threadId, parts);
+    read = await sendFollowUp(threadId, parts, accepted);
   } finally {
-    setSending(threadId, (list) => list.filter((item) => item !== message));
+    // Taken, but the conversation could not be read again: the reply stays given until its message arrives.
+    if (read) setSending(threadId, (list) => list.filter((item) => item !== message));
   }
 }
 
