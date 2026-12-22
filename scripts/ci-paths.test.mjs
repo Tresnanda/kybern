@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { affectedJobs, selectJobs, withoutWorkspaceVersion, workspaceVersion } from './ci-paths.mjs'
 
-const all = { rust: true, release: true, gpuix: true, full: false }
-// `full` adds the macOS test legs on top of every job.
-const everything = { ...all, full: true }
-const none = { rust: false, release: false, gpuix: false, full: false }
+const all = { rust: true, release: true, gpuix: true, engine: true, full: false }
+// `full` adds the macOS test legs on top of every job but the engine's rebuild, which follows its own files alone.
+const everything = { ...all, engine: false, full: true }
+const none = { rust: false, release: false, gpuix: false, engine: false, full: false }
 const manifest = version => `[workspace]\nmembers = []\n[workspace.package]\nversion = "${version}"\nedition = "2024"\n[workspace.dependencies]\n`
 
 test('ordinary changes run only affected jobs, including cache inputs', () => {
@@ -22,12 +22,15 @@ test('ordinary changes run only affected jobs, including cache inputs', () => {
   assert.deepEqual(affectedJobs(['.config/nextest.toml']), { ...none, rust: true })
   assert.deepEqual(affectedJobs(['scripts/report-flaky-tests.mjs']), { ...none, rust: true, release: true })
   assert.deepEqual(affectedJobs(['apps/gpuix/pnpm-lock.yaml']), { ...none, gpuix: true })
-  assert.deepEqual(affectedJobs(['apps/mobile/modules/kybern-ui-sandbox/cpp/kui_sandbox.c']), { ...none, gpuix: true })
+  assert.deepEqual(affectedJobs(['apps/mobile/modules/kybern-ui-sandbox/cpp/kui_sandbox.c']), { ...none, gpuix: true, engine: true })
+  // The module alone: only a rebuild can tell whether its sources made it.
+  assert.deepEqual(affectedJobs(['apps/gpuix/src/ui/engine/wasm/kui_sandbox.wasm']), { ...none, gpuix: true, engine: true })
+  assert.deepEqual(affectedJobs(['apps/gpuix/src/ui/engine/sandbox.ts']), { ...none, gpuix: true })
   assert.deepEqual(affectedJobs(['apps/mobile/app/index.tsx']), none)
   assert.deepEqual(affectedJobs(['scripts/release.sh']), { ...none, release: true })
   assert.deepEqual(affectedJobs(['crates/kybern-daemon/src/visuals/test.ts']), { ...none, rust: true, gpuix: true })
   for (const file of ['.github/workflows/ci.yml', '.github/actions/setup-pnpm-apps/action.yml', 'scripts/ci-paths.mjs', 'scripts/ci-paths.test.mjs']) {
-    assert.deepEqual(affectedJobs([file]), everything, file)
+    assert.deepEqual(affectedJobs([file]), { ...everything, engine: true }, file)
   }
 })
 
