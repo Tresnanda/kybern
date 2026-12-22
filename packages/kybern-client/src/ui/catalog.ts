@@ -131,7 +131,7 @@ const SPECS: UiComponentSpec[] = [
   ...spec("data", "none", {
     Stat: { label: s(""), value: val, delta: n(), better: e(["up", "down"], "up"), hint: s() },
     Progress: { value: n(0), max: n(100), label: s(), tone: rare(tone("accent")) },
-    Meter: { value: n(0), min: rare(n(0)), max: n(100), low: rare(n()), high: rare(n()), label: s() },
+    Meter: { value: n(0), min: rare(n(0)), max: n(100), low: rare(n()), high: rare(n()), label: s(), tone: rare(tone("accent")) },
     Chart: {
       kind: e(["line", "bar", "area", "scatter", "pie"], "line"),
       data: arr,

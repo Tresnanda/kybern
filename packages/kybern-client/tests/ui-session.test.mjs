@@ -198,6 +198,36 @@ test("a Choice without a handler replies with the option the reader picked", asy
   assert.deepEqual(host.actions, [{ kind: "reply", text: "Portland", label: "Portland", value: "pdx" }]);
 });
 
+test("a table's rows may hold elements and `code`; plain rows stay data", needsCompiler, async () => {
+  const draw = async (source) => {
+    const { s } = session({ compiler: sucraseCompiler });
+    s.update(source, true);
+    const { nodes, status } = await settle(s);
+    assert.equal(status, "ready");
+    assert.deepEqual(errors(nodes), []);
+    s.dispose();
+    return byType(nodes, "Table");
+  };
+  const cells = (table) => table.children.map((row) => row.children.map((cell) => cell.children.map((c) => (c.kind === "text" ? c.text : `<${c.type}>${uiPlainText(c.children)}`)).join("")));
+
+  const badge = await draw(`<Table columns={["Step", { label: "Files", align: "end" }, "Risk"]} rows={[["Zod", 1200, <Badge tone="success">Low</Badge>], ["Vite", null, "\`vite.config\` moves"], ["Odd \` mark", true, ""]]} />`);
+  assert.equal(badge.children[0].props.header, true);
+  assert.deepEqual(cells(badge), [["Step", "Files", "Risk"], ["Zod", "1,200", "<Badge>Low"], ["Vite", "", "<Code>vite.config moves"], ["Odd ` mark", "Yes", ""]]);
+  assert.equal(badge.children[1].children[2].children[0].props.tone, "success");
+  assert.equal(badge.children[1].children[1].props.align, "end");
+  assert.equal(badge.props.rows, undefined);
+
+  const named = await draw(`<Table columns={[{ key: "risk", label: "Risk" }, "name"]} rows={[{ name: "Zod", risk: <Badge>Low</Badge> }]} />`);
+  assert.deepEqual(cells(named), [["Risk", "name"], ["<Badge>Low", "Zod"]]);
+
+  const plain = await draw(`<Table columns={["a"]} rows={[["x"], ["y"]]} />`);
+  assert.deepEqual([plain.children.length, plain.props.rows], [0, [["x"], ["y"]]]);
+
+  // Too many cells to draw one by one: the words are kept.
+  const long = await draw(`<Table columns={["a", "b"]} rows={Array.from({ length: 600 }, (_, i) => [i, <Badge>Low</Badge>])} />`);
+  assert.deepEqual([long.children.length, long.props.rows[599]], [0, [599, "Low"]]);
+});
+
 test("nothing a block returns can pollute the host's prototypes", async () => {
   const { s, host } = session();
   s.update(

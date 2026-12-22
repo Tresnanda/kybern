@@ -225,7 +225,9 @@ function plain(v, depth) {
   if (t === "boolean") { budget += 5; return v; }
   if (t === "bigint") { budget += 8; return Number(v); }
   if (t !== "object" || depth > 24) return undefined;
-  if (v.$$k === ELEMENT || v.$$k === ERROR) return undefined;
+  // An element where a prop takes data (\`hint={<Badge>new</Badge>}\`) reads as its words.
+  if (v.$$k === ELEMENT) { var words = wordsOf(v, 0).trim(); return words ? plain(words, depth) : undefined; }
+  if (v.$$k === ERROR) return undefined;
   if (v instanceof DateCtor) { var ms = v.getTime(); return isFiniteNumber(ms) ? v.toISOString() : null; }
   budget += 2;
   if (budget > L.propChars) throw TOO_BIG;
@@ -245,6 +247,73 @@ function plain(v, depth) {
   return o;
 }
 var TOO_BIG = { tooBig: true };
+function wordsOf(v, depth) {
+  if (typeof v === "string" || typeof v === "number") return StringCtor(v);
+  if (!v || typeof v !== "object" || depth > 24) return "";
+  var list = isArray(v) ? v : v.$$k === ELEMENT ? v.children : [];
+  var text = "";
+  for (var k = 0; k < list.length && text.length < L.textChars; k++) text += wordsOf(list[k], depth + 1);
+  return text;
+}
+
+function element(type, props, children) { return { $$k: ELEMENT, type: type, props: props, children: children, open: false, key: undefined }; }
+/** What a cell says, with \`code\` written the Markdown way as code; null when it is plain text or a figure. */
+function cellParts(v) {
+  if (v && typeof v === "object" && (v.$$k === ELEMENT || (isArray(v) && v.some(function (part) { return part && part.$$k === ELEMENT; })))) return [v];
+  if (typeof v !== "string") return null;
+  var bits = v.split("\`");
+  // Only whole pairs, each around something: a lone mark is a character like any other.
+  if (bits.length < 3 || bits.length % 2 === 0) return null;
+  var parts = [];
+  for (var k = 0; k < bits.length; k++) {
+    if (k % 2 && (!bits[k].trim() || bits[k].indexOf("\\n") >= 0)) return null;
+    if (bits[k]) push(parts, k % 2 ? element("Code", null, [bits[k]]) : bits[k]);
+  }
+  return parts;
+}
+/**
+ * The \`Row\`s of a table whose \`rows\` hold more than text (a \`Badge\`, \`code\`): data cannot carry them, children can.
+ * Null when text says it all, or when there are so many cells that only text fits a block.
+ */
+function tableRows(src) {
+  var rows = src && src.rows, columns = src && isArray(src.columns) ? src.columns : [];
+  if (!isArray(rows)) return null;
+  var keys = [], labels = [], ends = [], k, r;
+  for (k = 0; k < columns.length; k++) {
+    var c = columns[k], named = c && typeof c === "object" && c.$$k !== ELEMENT;
+    push(keys, named ? (c.key !== undefined ? c.key : c.label !== undefined ? c.label : k) : c);
+    push(labels, named ? (c.label !== undefined ? c.label : c.key) : c);
+    push(ends, !!named && (c.align === "end" || c.align === "right"));
+  }
+  for (r = 0; r < rows.length && !keys.length; r++) {
+    if (rows[r] && typeof rows[r] === "object" && !isArray(rows[r]) && rows[r].$$k !== ELEMENT) { keys = objectKeys(rows[r]); labels = keys; }
+  }
+  var rich = false, cells = 0, made = [];
+  for (r = 0; r < rows.length; r++) {
+    var row = rows[r], list = [];
+    if (isArray(row)) list = row;
+    else if (row && typeof row === "object" && row.$$k !== ELEMENT) for (k = 0; k < keys.length; k++) push(list, row[keys[k]]);
+    else push(list, row);
+    cells += list.length;
+    if (cells * 4 > L.nodes) return null;
+    var drawn = [];
+    for (k = 0; k < list.length; k++) {
+      var parts = cellParts(list[k]);
+      if (parts) rich = true;
+      var words = parts ? "" : plain(list[k], 0);
+      if (words && typeof words === "object") words = stringify(words);
+      else if (typeof words === "number") words = words.toLocaleString("en-US", { maximumFractionDigits: 2 });
+      else if (typeof words === "boolean") words = words ? "Yes" : "No";
+      push(drawn, element("Cell", ends[k] ? { align: "end" } : null, parts || (words === null || words === undefined || words === "" ? [] : [StringCtor(words)])));
+    }
+    push(made, element("Row", null, drawn));
+  }
+  if (!rich) return null;
+  if (!labels.length) return made;
+  var head = [];
+  for (k = 0; k < labels.length; k++) push(head, element("Cell", ends[k] ? { align: "end" } : null, [labels[k]]));
+  return [element("Row", { header: true }, head)].concat(made);
+}
 
 function pushText(list, id, text) {
   if (text === "") return;
@@ -293,11 +362,19 @@ function emit(raw, id, depth, list, nest) {
   count++;
   var props = {};
   var src = raw.props;
+  var kids = raw.children, drawnRows = null;
+  if (raw.type === "Table" && !kids.length) {
+    budget = 0; values = 0;
+    // Too big to hold: the copy of the prop below says so.
+    try { drawnRows = tableRows(src); } catch (_) {}
+    if (drawnRows) kids = drawnRows;
+  }
   if (src) {
     var names = objectKeys(src);
     for (var j = 0; j < names.length; j++) {
       var name = names[j];
       if (name === "key" || name === "children" || BAD_KEYS[name]) continue;
+      if (drawnRows && (name === "rows" || name === "columns")) continue;
       var v = src[name];
       if (typeof v === "function") {
         var ref = id + "#" + name;
@@ -314,7 +391,6 @@ function emit(raw, id, depth, list, nest) {
   }
   var node = { kind: "element", id: id, type: raw.type, props: props, children: [] };
   if (raw.open) node.open = true;
-  var kids = raw.children;
   for (var i = 0; i < kids.length; i++) emit(kids[i], id + "." + segment(kids[i], i), depth + 1, node.children, 0);
   push(list, node);
 }
