@@ -1,50 +1,66 @@
-// Data: Stat, Table (Row/Cell), List/Item, Progress, Meter, Timeline/Event, Steps/Step, Image.
-import { useState, type ReactNode } from "react";
-import { Image as NativeImage, ScrollView, View } from "react-native";
+// Data: Stat, Table (Row/Cell), List/Item, Progress, Meter, Timeline/Event, Steps/Step.
+import { memo, useContext, useMemo } from "react";
+import { ScrollView, View } from "react-native";
+import Animated from "react-native-reanimated";
 import type { UiElement, UiJson, UiNode } from "../../../../../packages/kybern-client/src/ui/contract.ts";
-import { threadImageSource } from "../../state/machineRequests";
-import { AuthedImage } from "../../ui/AuthedImage";
+import { uiTableModel } from "../../../../../packages/kybern-client/src/ui/catalog.ts";
+import { UI_DRAW } from "../../../../../packages/kybern-client/src/ui/draw.ts";
+import { DURATION } from "../../components/liquid/motion";
 import { Button, T } from "../../ui/primitives";
-import { radius, useTheme } from "../../ui/theme";
-import { alpha, GAP, inkColor, INKS, TONES, useUi, type UiInk, type UiTone } from "./context";
-import { UiChildren, UiNodeView } from "./Node";
+import { useTheme } from "../../ui/theme";
+import { BLOCK_GAP, Body, CountedContext, GAP, INKS, inkColor, shapeColor, StatContext, TONES, useBody, useKept, useLeading, useLines, useTextFactor, useUi, useWidth, Width, type UiInk, type UiTone } from "./context";
+import { LeftOut } from "./leftOut";
+import { fitTable, rowWithNote, splitQuantity, STAT_SIZES, textWidth, unitSize, type TableFit } from "./metrics";
+import { Column, UiNodeView } from "./Node";
 import { bool, display, json, num, oneOf, onlyText, str, textOf, type Row } from "./props";
+import { isSentence, Sentence } from "./inline";
+import { LineMark, useTravel } from "./surface";
+import { ProjectList } from "./project";
 
-const TABULAR = { fontVariant: ["tabular-nums" as const] };
+export const TABULAR = { fontVariant: ["tabular-nums" as const] };
 
-export function Stat({ node }: { node: UiElement }) {
-  const { colors } = useTheme();
+/**
+ * A number worth a glance: its label, the number at display size with its unit small beside it, then what changed. One
+ * row of stats shares one size (`StatContext`), so none shrinks beside its neighbours.
+ */
+export const Stat = memo(function Stat({ node }: { node: UiElement }) {
+  const { colors, dark } = useTheme();
+  const row = useContext(StatContext);
+  const leading = useLeading();
   const label = str(node.props, "label") || str(node.props, "title");
-  const value = display(json(node.props, "value") ?? (textOf(node.children).trim() || undefined));
+  const value = display(json(node.props, "value") ?? (textOf(node.children).trim() || undefined)) || "—";
   const hint = str(node.props, "hint");
-  const delta = deltaOf(json(node.props, "delta"));
+  // No change is no news.
+  const change = deltaOf(json(node.props, "delta"));
+  const delta = change?.sign || (change && !/^0?$/.test(change.text)) ? change : null;
   const better = oneOf(node.props, "better", ["up", "down", "none"], "up");
   const good = delta && delta.sign !== 0 && better !== "none" ? delta.sign > 0 === (better === "up") : null;
+  const quantity = splitQuantity(value);
+  const size = row?.size ?? STAT_SIZES[0];
+  const end = row?.end ? ({ textAlign: "right" } as const) : null;
+  const line = Math.round(size * 1.22);
+  const spoken = [label, value, delta ? `${delta.sign < 0 ? "down" : delta.sign > 0 ? "up" : "unchanged"} ${delta.sign ? delta.text.replace(/^[+−]/, "") : ""}` : "", hint].filter(Boolean).join(", ");
   return (
-    <View style={{ gap: 2, minWidth: 0 }}>
+    <View accessible accessibilityLabel={spoken} style={{ minWidth: 0 }}>
       {label ? (
-        <T variant="footnote" tone="secondary" numberOfLines={1}>
+        <T variant="footnote" tone="secondary" numberOfLines={2} style={row && row.labelLines > 1 ? { minHeight: 38 } : end}>
           {label}
         </T>
       ) : null}
-      <View style={{ flexDirection: "row", alignItems: "baseline", columnGap: 6, flexWrap: "wrap" }}>
-        <T variant="headline" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[TABULAR, { fontSize: 22, lineHeight: 28, flexShrink: 1 }]}>
-          {value || "—"}
-        </T>
-        {delta ? (
-          <T variant="footnote" style={[TABULAR, { fontWeight: "500", color: good === null ? colors.secondary : good ? colors.positive : colors.negative }]}>
-            {delta.text}
-          </T>
-        ) : null}
-      </View>
-      {hint ? (
-        <T variant="caption" tone="muted">
-          {hint}
+      <T variant="headline" style={[TABULAR, end, { fontSize: size, lineHeight: line, letterSpacing: -0.4, fontWeight: "700" }, leading]}>
+        {quantity ? quantity.number : value}
+        {quantity?.unit ? <T variant="subhead" style={[{ fontSize: unitSize(size), lineHeight: line, fontWeight: "500", color: colors.secondary }, leading]}>{`\u00a0${quantity.unit}`}</T> : null}
+      </T>
+      {delta || hint ? (
+        <T variant="footnote" tone="secondary" style={[TABULAR, end]}>
+          {delta ? <T variant="footnote" style={{ fontWeight: "600", color: good === null ? colors.secondary : inkColor(colors, good ? "success" : "danger", dark) }}>{delta.text}</T> : null}
+          {delta && hint ? "  " : ""}
+          {hint ?? ""}
         </T>
       ) : null}
     </View>
   );
-}
+});
 
 /** A delta as written: numbers get a sign and a true minus; strings keep their own sign. */
 export function deltaOf(value: UiJson | undefined): { text: string; sign: number } | null {
@@ -59,260 +75,342 @@ export function deltaOf(value: UiJson | undefined): { text: string; sign: number
   return null;
 }
 
-type Column = { key: string; label: string; end: boolean };
-/** Columns narrower than this would wrap every cell: past it the table scrolls sideways inside the reply. */
-const COLUMN_MIN = 104;
+type Cell = { text: string; node?: UiElement };
+/** `total` and `width`: how many rows and columns the block gave; what is drawn stops at `UI_DRAW`. */
+type TableModel = { header: Cell[] | null; rows: Cell[][]; ends: boolean[]; total: number; width: number };
 
-export function Table({ node }: { node: UiElement }) {
+function modelOf(node: UiElement): TableModel {
   const childRows = node.children.filter((child): child is UiElement => child.kind === "element" && child.type === "Row");
-  if (childRows.length) return <ChildTable rows={childRows} />;
+  if (childRows.length) {
+    const all = childRows.slice(0, UI_DRAW.tableRows + 1).map((row) => row.children.flatMap((c): Cell[] => (c.kind === "element" ? [{ text: textOf(c.children).replace(/\s+/g, " ").trim(), node: c }] : [])));
+    const header = bool(childRows[0]!.props, "header") ? all[0]! : null;
+    const width = Math.max(1, ...all.map((r) => r.length));
+    const count = Math.min(width, UI_DRAW.tableColumns);
+    const rows = (header ? all.slice(1) : all).slice(0, UI_DRAW.tableRows).map((r) => r.slice(0, count));
+    const shape = uiTableModel({ columns: Array.from({ length: count }, (_, i) => String(i)), rows: rows.map((r) => r.map((c) => c.text)) });
+    const asked = (i: number) => all.map((r) => r[i]?.node?.props.align).find((a) => typeof a === "string");
+    return { header: header?.slice(0, count) ?? null, rows, ends: Array.from({ length: count }, (_, i) => (asked(i) ? asked(i) === "end" || asked(i) === "right" : (shape.columns[i]?.numeric ?? false))), total: childRows.length - (header ? 1 : 0), width };
+  }
   const raw = json(node.props, "rows");
-  const data = Array.isArray(raw) ? raw : [];
-  const columns = columnsOf(json(node.props, "columns"), data);
-  const cell = (row: UiJson, column: Column, i: number): UiJson | undefined =>
-    Array.isArray(row) ? row[i] : row && typeof row === "object" ? (row as Row)[column.key] : undefined;
-  // A column whose values are all numbers aligns to the end, with tabular figures.
-  for (const [i, column] of columns.entries()) {
-    const values = data.map((row) => cell(row, column, i)).filter((v) => v !== undefined && v !== null && v !== "");
-    if (values.length && values.every((v) => typeof v === "number")) column.end = true;
-  }
-  return (
-    <TableFrame columns={columns.length}>
-      {(width) => (
-        <>
-          <TableRow header>
-            {columns.map((c) => (
-              <TableCell key={c.key} width={width} end={c.end}>
-                <T variant="footnote" tone="secondary" style={{ fontWeight: "500" }} numberOfLines={2}>
-                  {c.label}
-                </T>
-              </TableCell>
-            ))}
-          </TableRow>
-          {data.map((row, r) => (
-            <TableRow key={r} last={r === data.length - 1}>
-              {columns.map((c, i) => (
-                <TableCell key={c.key} width={width} end={c.end}>
-                  <CellText value={display(cell(row, c, i))} end={c.end} />
-                </TableCell>
-              ))}
-            </TableRow>
-          ))}
-        </>
-      )}
-    </TableFrame>
-  );
+  const given = json(node.props, "columns");
+  const every = Array.isArray(raw) ? raw : [];
+  const data = every.slice(0, UI_DRAW.tableRows);
+  const asked = Array.isArray(given) ? given : [];
+  const shape = uiTableModel({ rows: data, ...(asked.length ? { columns: asked.slice(0, UI_DRAW.tableColumns) } : {}) });
+  const width = Math.max(shape.columns.length, asked.length);
+  const columns = shape.columns.slice(0, UI_DRAW.tableColumns);
+  const end = (i: number) => {
+    const c = asked[i];
+    return !!c && typeof c === "object" && !Array.isArray(c) && (c.align === "end" || c.align === "right");
+  };
+  const cell = (row: UiJson, i: number) => display(Array.isArray(row) ? row[i] : row && typeof row === "object" ? (row as Row)[columns[i]!.key] : i === 0 ? row : undefined);
+  return {
+    header: columns.some((c) => c.label) ? columns.map((c) => ({ text: c.label })) : null,
+    rows: data.map((row) => columns.map((_, i) => ({ text: cell(row, i) }))),
+    ends: columns.map((c, i) => c.numeric || end(i)),
+    total: every.length,
+    width,
+  };
 }
 
-function columnsOf(value: UiJson | undefined, data: UiJson[]): Column[] {
-  if (Array.isArray(value)) {
-    return value.flatMap((c, i): Column[] =>
-      typeof c === "string"
-        ? [{ key: c, label: c, end: false }]
-        : c && typeof c === "object" && !Array.isArray(c)
-          ? [{ key: typeof c.key === "string" ? c.key : String(i), label: typeof c.label === "string" ? c.label : typeof c.key === "string" ? c.key : "", end: c.align === "end" || c.align === "right" }]
-          : [],
-    );
-  }
-  const first = data.find((row) => row && typeof row === "object" && !Array.isArray(row)) as Row | undefined;
-  return first ? Object.keys(first).map((key) => ({ key, label: key, end: false })) : [];
-}
-
-function CellText({ value, end }: { value: string; end: boolean }) {
-  return (
-    <T variant="subhead" selectable style={end ? [TABULAR, { textAlign: "right" }] : undefined}>
-      {value}
-    </T>
-  );
-}
-
-function ChildTable({ rows }: { rows: UiElement[] }) {
-  const header = bool(rows[0]!.props, "header");
-  const count = Math.max(...rows.map((row) => row.children.filter((c) => c.kind === "element").length), 1);
-  return (
-    <TableFrame columns={count}>
-      {(width) =>
-        rows.map((row, r) => {
-          const head = r === 0 && header;
-          const cells = row.children.filter((c): c is UiElement => c.kind === "element");
-          return (
-            <TableRow key={row.id} header={head} last={r === rows.length - 1}>
-              {cells.map((cell) => {
-                const align = oneOf(cell.props, "align", ["start", "end", "right", "left", "center"], "start");
-                const end = align === "end" || align === "right";
-                return (
-                  <TableCell key={cell.id} width={width} end={end}>
-                    {head ? (
-                      <T variant="footnote" tone="secondary" style={{ fontWeight: "500" }}>
-                        {textOf(cell.children).trim()}
-                      </T>
-                    ) : onlyText(cell.children) ? (
-                      <CellText value={textOf(cell.children).trim()} end={end} />
-                    ) : (
-                      <UiChildren nodes={cell.children} />
-                    )}
-                  </TableCell>
-                );
-              })}
-            </TableRow>
-          );
-        })
-      }
-    </TableFrame>
-  );
-}
+/** A table longer than `LONG` opens at `FIRST` rows: the slack keeps "Show 1 more" from ever being the answer. */
+const FIRST = 12;
+const LONG = 16;
+const COLUMN_GAP = 20;
+const CELL = 15;
+const HEAD = 13;
+const HEAD_LINE = 19;
+const CELL_LINE = 21;
 
 /**
- * Fits the phone: columns share the width while each keeps `COLUMN_MIN`; a wider table scrolls sideways inside its own
- * frame (the reply never does), with the first column's edge on the reply's edge.
+ * Fits the phone: numbers take the width they need and line up at the end, words share the rest and wrap. A table that
+ * is wider than that scrolls sideways inside the reply with its first column in place, so a row never loses its name.
  */
-function TableFrame({ columns, children }: { columns: number; children: (width: number | null) => ReactNode }) {
-  const [width, setWidth] = useState(0);
-  const fits = width === 0 || columns * COLUMN_MIN + (columns - 1) * GAP.md <= width;
+export const Table = memo(function Table({ node }: { node: UiElement }) {
+  const room = useWidth();
+  const factor = useTextFactor();
+  const full = useMemo(() => modelOf(node), [node]);
+  // Rows that streamed in stay: a table never takes back what it showed.
+  const [all, setAll] = useKept(`${node.id}:all`, () => !!node.open);
+  const cut = !all && !node.open && full.rows.length > LONG;
+  const model = useMemo(() => (cut ? { ...full, rows: full.rows.slice(0, FIRST) } : full), [full, cut]);
+  const count = model.ends.length;
+  const fit = useMemo(() => {
+    const cells = (i: number) => model.rows.map((r) => r[i]?.text ?? "");
+    return fitTable(
+      model.ends.map((numeric, i) => {
+        const head = model.header?.[i]?.text ?? "";
+        const words = (texts: readonly string[], size: number, bold: boolean) => Math.max(0, ...texts.flatMap(pieces).map((w) => textWidth(w, size, bold)));
+        const strong = i === 0 && model.ends.length > 1 && !numeric;
+        const body = Math.max(...cells(i).map((t) => textWidth(t, CELL, strong)), 0) * factor + 2;
+        return { numeric, body, natural: Math.max(body, textWidth(head, HEAD) * factor + 2), word: Math.max(words([head], HEAD, false), words(cells(i), CELL, strong)) * factor + 2 };
+      }),
+      room,
+      COLUMN_GAP,
+      EDGE,
+    );
+  }, [model, room, factor]);
+  // Sentences in columns a word or two wide, or cut at the end of a line, read better one row under another.
+  const stacked = useMemo(
+    () =>
+      count > 1 &&
+      (!fit.scrolls || count <= RECORD_CELLS) &&
+      model.rows.some((r) => r.some((c, i) => !model.ends[i] && textWidth(c.text, CELL) * factor > fit.widths[i]! * (fit.scrolls ? 1.02 : fit.widths[i]! < NARROW * factor ? LINES : LINES * 2))),
+    [model, fit, count, factor],
+  );
+  if (!count || (!model.rows.length && !model.header)) return null;
+  const columns = model.ends.map((_, i) => i);
+  const table = stacked ? (
+    <Records model={model} />
+  ) : !fit.scrolls ? (
+    <TableRows model={model} fit={fit} columns={columns} />
+  ) : (
+    <View style={{ flexDirection: "row" }}>
+      <TableRows model={model} fit={fit} columns={[0]} after={fit.gap} />
+      <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false} style={{ flex: 1, marginEnd: -EDGE }} contentContainerStyle={{ paddingEnd: EDGE }}>
+        <View onStartShouldSetResponder={() => true} onResponderTerminationRequest={() => false}>
+          <TableRows model={model} fit={fit} columns={columns.slice(1)} />
+        </View>
+      </ScrollView>
+    </View>
+  );
   return (
-    <View accessibilityRole="list" onLayout={(e) => setWidth(Math.round(e.nativeEvent.layout.width))} style={{ minWidth: 0 }}>
-      {fits ? (
-        children(null)
+    <View style={{ minWidth: 0 }}>
+      {table}
+      {!model.rows.length && !node.open ? (
+        <T variant="subhead" tone="secondary" style={{ paddingVertical: 10 }}>
+          No rows
+        </T>
+      ) : null}
+      {cut ? (
+        <View style={{ flexDirection: "row", marginTop: 2 }}>
+          <Button role="plain" size="medium" onPress={() => setAll(true)}>
+            {full.total > full.rows.length ? `Show ${full.rows.length} of ${full.total.toLocaleString("en-US")} rows` : `Show all ${full.rows.length} rows`}
+          </Button>
+        </View>
       ) : (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          <View>{children(COLUMN_MIN + 16)}</View>
-        </ScrollView>
+        <LeftOut shown={full.rows.length} total={full.total} noun="rows" />
       )}
+      <LeftOut shown={count} total={full.width} noun="columns" />
     </View>
   );
-}
+});
+/** Lines a cell may take before the table turns into `Records`: a column wider than `NARROW` still reads as text beside
+ *  its neighbour, which is what a comparison is for, and may take twice as many. */
+const LINES = 5;
+const NARROW = 104;
+/** Past this many columns a row is data to scan across, and scrolls. */
+const RECORD_CELLS = 6;
 
-function TableRow({ children, header = false, last = false }: { children: ReactNode; header?: boolean; last?: boolean }) {
-  const { colors } = useTheme();
+/** Each row on its own: its name, then every other cell under the name of its column. */
+function Records({ model }: { model: TableModel }) {
+  const { hair } = useLines();
   return (
-    <View style={{ flexDirection: "row", gap: GAP.md, paddingTop: header ? 0 : 9, paddingBottom: header ? 7 : 9, borderBottomWidth: last ? 0 : 1, borderColor: colors.line, alignItems: "center" }}>
-      {children}
-    </View>
-  );
-}
-
-function TableCell({ children, width, end }: { children: ReactNode; width: number | null; end: boolean }) {
-  return <View style={[width ? { width } : { flex: 1, flexBasis: 0 }, { minWidth: 0, alignItems: end ? "flex-end" : "flex-start" }]}>{children}</View>;
-}
-
-/** `Row` and `Cell` outside a `Table` draw their content. */
-export const RowElement = ({ node }: { node: UiElement }) => (
-  <View style={{ flexDirection: "row", gap: GAP.md, flexWrap: "wrap" }}>
-    <UiChildren nodes={node.children} />
-  </View>
-);
-
-export function List({ node }: { node: UiElement }) {
-  const { colors } = useTheme();
-  const ordered = bool(node.props, "ordered");
-  const items = node.children.filter((c) => c.kind !== "text" || c.text.trim());
-  return (
-    <View accessibilityRole="list" style={{ gap: GAP.sm, minWidth: 0 }}>
-      {items.map((item, i) => (
-        <View key={item.id} style={{ flexDirection: "row", gap: 10, alignItems: "flex-start", minWidth: 0 }}>
-          <View style={{ width: ordered ? 22 : 14, alignItems: ordered ? "flex-end" : "center", paddingTop: ordered ? 0 : 11 }}>
-            {ordered ? (
-              <T variant="prose" tone="secondary" style={TABULAR}>
-                {`${i + 1}.`}
-              </T>
+    <View accessibilityRole="list">
+      {model.rows.map((cells, r) => (
+        <View key={r} style={{ paddingTop: r ? 14 : 0, paddingBottom: 14, gap: 10, borderBottomWidth: r === model.rows.length - 1 ? 0 : 1, borderColor: hair }}>
+          {cells.map((cell, i) => {
+            const label = model.header?.[i]?.text;
+            const own = cell.node && !onlyText(cell.node.children) ? cell.node : null;
+            if (!own && !cell.text) return null;
+            const value = own ? (
+              <Column nodes={own.children} gap={GAP.xs} />
             ) : (
-              <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: colors.secondary }} />
-            )}
-          </View>
-          <View style={{ flex: 1, minWidth: 0 }}>{item.kind === "element" && item.type === "Item" ? <Item node={item} /> : <UiNodeView node={item} />}</View>
+              <T variant={i ? "subhead" : "label"} selectable style={TABULAR}>
+                {cell.text}
+              </T>
+            );
+            if (!i || !label) return <View key={i}>{value}</View>;
+            return (
+              <View key={i} style={model.ends[i] ? { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: GAP.md } : null}>
+                <T variant="footnote" tone="secondary">
+                  {label}
+                </T>
+                {value}
+              </View>
+            );
+          })}
         </View>
       ))}
     </View>
   );
 }
 
-export function Item({ node }: { node: UiElement }) {
-  const title = str(node.props, "title");
-  const detail = str(node.props, "detail");
-  const text = textOf(node.children).trim();
+/** The scrolling columns run on under the page's margin, which says there are more. */
+const EDGE = 24;
+
+/** What a line can break between: words, and the parts of a long path. */
+const pieces = (text: string) => text.split(/\s+/).flatMap((w) => (w.length > 16 ? w.split(/(?<=\/)/) : [w]));
+
+function TableRows({ model, fit, columns, after = 0 }: { model: TableModel; fit: TableFit; columns: number[]; after?: number }) {
+  const { hair } = useLines();
+  const one = fit.scrolls;
+  const factor = useTextFactor();
+  // The pinned column and the rest are two views: a heading on two lines makes the row two lines high in both.
+  const tall = one && !!model.header?.some((c, i) => textWidth(c.text, HEAD) * factor > fit.widths[i]!);
+  const line = (cells: Cell[], header: boolean, key: string, last: boolean) => (
+    <View key={key} style={{ flexDirection: "row", gap: fit.gap, paddingEnd: after, alignItems: header ? "flex-end" : "center", minHeight: header ? (tall ? Math.ceil(HEAD_LINE * 2 * factor) + 11 : 0) : one ? Math.max(44, Math.ceil(CELL_LINE * factor) + 24) : 44, paddingTop: header ? 0 : 10, paddingBottom: header ? 8 : 10, borderBottomWidth: last ? 0 : 1, borderColor: hair }}>
+      {columns.map((i) => {
+        const cell = cells[i];
+        const end = model.ends[i]!;
+        return (
+          <View key={i} style={{ width: fit.widths[i], minWidth: 0, alignItems: end ? "flex-end" : "stretch" }}>
+            {cell?.node && !onlyText(cell.node.children) && !header ? (
+              <Width value={fit.widths[i]!}>
+                <Column nodes={cell.node.children} gap={GAP.xs} />
+              </Width>
+            ) : (
+              <T
+                variant={header ? "footnote" : "subhead"}
+                tone={header ? "secondary" : "ink"}
+                selectable={!header && !one}
+                numberOfLines={one ? (header ? 2 : 1) : undefined}
+                style={[TABULAR, { textAlign: end ? "right" : "left" }, !header && i === 0 && model.ends.length > 1 && !end ? { fontWeight: "500" } : null]}
+              >
+                {cell?.text ?? ""}
+              </T>
+            )}
+          </View>
+        );
+      })}
+    </View>
+  );
   return (
-    <View style={{ gap: 2, minWidth: 0 }}>
-      {title ? (
-        <T variant="prose" selectable style={{ fontWeight: "500" }}>
-          {title}
-        </T>
-      ) : null}
-      {onlyText(node.children) ? (
-        text ? (
-          <T variant="prose" tone={title ? "secondary" : "ink"} selectable>
-            {text}
-          </T>
-        ) : null
-      ) : (
-        <UiChildren nodes={node.children} />
-      )}
-      {detail ? (
-        <T variant="footnote" tone="secondary">
-          {detail}
-        </T>
-      ) : null}
+    <View accessibilityRole="grid">
+      {model.header ? line(model.header, true, "head", model.rows.length === 0) : null}
+      {model.rows.map((cells, r) => line(cells, false, String(r), r === model.rows.length - 1))}
     </View>
   );
 }
 
-function Bar({ ratio, color }: { ratio: number; color: string }) {
+/** `Row` and `Cell` outside a `Table` draw their content. */
+export const RowElement = ({ node }: { node: UiElement }) => <Column nodes={node.children} gap={GAP.sm} />;
+
+/**
+ * A list. When every item opens with a project row the rows are the list: one group, each note inside its own row, no
+ * markers. An item that opens with a card or a control has no marker either; the thing itself says where it starts.
+ */
+export const List = memo(function List({ node }: { node: UiElement }) {
   const { colors } = useTheme();
+  const body = useBody();
+  const width = useWidth();
+  const ordered = bool(node.props, "ordered");
+  const items = node.children.filter((c) => c.kind !== "text" || c.text.trim());
+  const rows = items.map(rowWithNote);
+  if (items.length && !ordered && rows.every((r) => r !== null)) return <ProjectList nodes={rows.map((r) => r!.row)} notes={rows.map((r) => r!.note)} />;
+  return (
+    <View accessibilityRole="list" style={{ gap: GAP.sm, minWidth: 0 }}>
+      {items.map((item, i) => {
+        const content = item.kind === "element" && item.type === "Item" ? <Item node={item} /> : <UiNodeView node={item} />;
+        if (!ordered && opensWithBlock(item)) return <View key={item.id} style={{ marginTop: i ? 4 : 0 }}>{content}</View>;
+        return (
+          <View key={item.id} style={{ flexDirection: "row", gap: ordered ? 8 : 12, alignItems: "flex-start", minWidth: 0 }}>
+            {ordered ? (
+              <T variant={body} tone="secondary" style={[TABULAR, { minWidth: items.length > 9 ? 28 : 18 }]}>
+                {`${i + 1}.`}
+              </T>
+            ) : (
+              <LineMark variant={body} width={5} style={{ marginStart: 4 }}>
+                <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: colors.muted }} />
+              </LineMark>
+            )}
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Width value={width - 26}>{content}</Width>
+            </View>
+          </View>
+        );
+      })}
+    </View>
+  );
+});
+
+const INLINE = new Set(["Text", "Badge", "Kbd", "Icon", "Heading"]);
+/** An item whose first content is a surface or a control of its own. */
+function opensWithBlock(item: UiNode): boolean {
+  if (item.kind !== "element") return false;
+  if (item.type !== "Item") return !INLINE.has(item.type);
+  const first = item.children.find((c) => c.kind !== "text" || c.text.trim());
+  return first?.kind === "element" && !INLINE.has(first.type) && !str(item.props, "title");
+}
+
+export function Item({ node }: { node: UiElement }) {
+  const body = useBody();
+  const text = textOf(node.children).replace(/\s+/g, " ").trim();
+  if (isSentence(node.children)) return <Sentence nodes={node.children} variant={body} />;
+  if (onlyText(node.children))
+    return text ? (
+      <T variant={body} selectable>
+        {text}
+      </T>
+    ) : null;
+  return <Column nodes={node.children} gap={GAP.xs} />;
+}
+
+/** A fill that grows from the leading edge with a transform; it moves only when the value changes. */
+function Bar({ ratio, color, height = 6 }: { ratio: number; color: string; height?: number }) {
+  const { track } = useLines();
+  const travel = useTravel(DURATION.enter);
   const clamped = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0));
   return (
-    <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.line, overflow: "hidden" }}>
-      <View style={{ width: `${clamped * 100}%`, height: 6, borderRadius: 3, backgroundColor: color }} />
+    <View style={{ height, borderRadius: height / 2, backgroundColor: track, overflow: "hidden" }}>
+      <Animated.View
+        style={{ width: "100%", height, borderRadius: height / 2, backgroundColor: color, transform: [{ translateX: `${(clamped - 1) * 100}%` }], ...travel }}
+      />
     </View>
   );
 }
 
-function BarLabel({ label, value }: { label?: string; value: string }) {
-  if (!label) return null;
+function BarLabel({ label, value }: { label: string; value: string }) {
   return (
-    <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
-      <T variant="subhead" numberOfLines={1} style={{ flexShrink: 1 }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", columnGap: 12 }}>
+      <T variant="label" style={{ flexShrink: 1 }}>
         {label}
       </T>
-      <T variant="subhead" tone="secondary" style={TABULAR}>
-        {value}
-      </T>
+      {value ? (
+        <T variant="subhead" tone="secondary" style={[TABULAR, { fontWeight: "500" }]}>
+          {value}
+        </T>
+      ) : null}
     </View>
   );
 }
 
-export function Progress({ node }: { node: UiElement }) {
-  const { colors } = useTheme();
+export const Progress = memo(function Progress({ node }: { node: UiElement }) {
+  const { colors, dark } = useTheme();
   const max = num(node.props, "max", 100) || 100;
   const value = num(node.props, "value", 0);
-  const tone = oneOf<UiTone>(node.props, "tone", TONES, "accent");
+  const label = str(node.props, "label");
   const ratio = value / max;
   const percent = `${Math.round(Math.max(0, Math.min(1, ratio)) * 100)}%`;
   return (
-    <View accessibilityRole="progressbar" accessibilityValue={{ min: 0, max, now: value }} style={{ gap: 8, minWidth: 0 }}>
-      <BarLabel label={str(node.props, "label")} value={percent} />
-      <Bar ratio={ratio} color={inkColor(colors, tone)} />
+    <View accessible accessibilityRole="progressbar" accessibilityLabel={label ?? "Progress"} accessibilityValue={{ min: 0, max: 100, now: Math.round(Math.max(0, Math.min(1, ratio)) * 100), text: percent }} style={{ gap: 8, minWidth: 0 }}>
+      {/* "3 of 6 done" already counts: a percentage beside it says it twice. */}
+      {label ? <BarLabel label={label} value={/\d/.test(label) ? "" : percent} /> : null}
+      <Bar ratio={ratio} color={shapeColor(colors, oneOf<UiTone>(node.props, "tone", TONES, "accent"), dark)} />
     </View>
   );
-}
+});
 
 /** A value on a scale (`min`–`max`); `low`/`high` turn it amber/red past them. */
-export function Meter({ node }: { node: UiElement }) {
-  const { colors } = useTheme();
+export const Meter = memo(function Meter({ node }: { node: UiElement }) {
+  const { colors, dark } = useTheme();
   const min = num(node.props, "min", 0);
   const max = num(node.props, "max", 100);
   const value = num(node.props, "value", min);
   const high = num(node.props, "high");
   const low = num(node.props, "low");
+  const label = str(node.props, "label");
   const asked = oneOf<UiInk>(node.props, "tone", INKS, "accent");
   const tone: UiInk = high !== undefined && value >= high ? "danger" : low !== undefined && value >= low ? "warning" : asked;
   return (
-    <View accessibilityRole="progressbar" accessibilityValue={{ min, max, now: value }} style={{ gap: 8, minWidth: 0 }}>
-      <BarLabel label={str(node.props, "label")} value={str(node.props, "valueLabel") ?? display(value)} />
-      <Bar ratio={(value - min) / (max - min || 1)} color={inkColor(colors, tone)} />
+    <View accessible accessibilityRole="progressbar" accessibilityLabel={label ?? "Level"} accessibilityValue={{ text: `${display(value)} of ${display(max)}` }} style={{ gap: 8, minWidth: 0 }}>
+      {label ? <BarLabel label={label} value={str(node.props, "valueLabel") ?? display(value)} /> : null}
+      <Bar ratio={(value - min) / (max - min || 1)} color={shapeColor(colors, tone, dark)} />
     </View>
   );
-}
+});
 
-export function Timeline({ node }: { node: UiElement }) {
+export const Timeline = memo(function Timeline({ node }: { node: UiElement }) {
   const events = node.children.filter((c): c is UiElement => c.kind === "element");
   return (
     <View style={{ minWidth: 0 }}>
@@ -321,114 +419,115 @@ export function Timeline({ node }: { node: UiElement }) {
       ))}
     </View>
   );
-}
+});
 
 function TimelineEvent({ node, last }: { node: UiElement; last: boolean }) {
-  const { colors } = useTheme();
+  const { colors, dark } = useTheme();
+  const { track } = useLines();
+  const width = useWidth();
   if (node.type !== "Event") return <UiNodeView node={node} />;
   const title = str(node.props, "title");
   const time = str(node.props, "time") ?? str(node.props, "date");
-  const tone = oneOf<UiInk>(node.props, "tone", INKS, "faint");
+  const tone = oneOf<UiInk>(node.props, "tone", INKS, "neutral");
   return (
-    <View style={{ flexDirection: "row", gap: 12, minWidth: 0 }}>
+    <View style={{ flexDirection: "row", gap: GAP.md, minWidth: 0 }}>
       <View style={{ alignItems: "center", width: 10 }}>
-        <View style={{ width: 9, height: 9, borderRadius: 5, marginTop: 9, backgroundColor: inkColor(colors, tone === "neutral" ? "faint" : tone) }} />
-        {!last ? <View style={{ width: 1.5, flexGrow: 1, marginTop: 4, backgroundColor: colors.line }} /> : null}
+        <LineMark variant="callout" width={10}>
+          <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: tone === "neutral" ? colors.muted : shapeColor(colors, tone, dark) }} />
+        </LineMark>
+        {!last ? <View style={{ width: 1.5, flexGrow: 1, marginTop: -2, marginBottom: -2, backgroundColor: track }} /> : null}
       </View>
-      <View style={{ flex: 1, gap: 2, minWidth: 0, paddingBottom: last ? 0 : GAP.lg }}>
-        <View style={{ flexDirection: "row", alignItems: "baseline", columnGap: 8, flexWrap: "wrap" }}>
+      <View style={{ flex: 1, minWidth: 0, paddingBottom: last ? 0 : GAP.lg }}>
+        <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", columnGap: 12, flexWrap: "wrap" }}>
           {title ? (
-            <T variant="prose" style={{ fontWeight: "500" }} selectable>
+            <T variant="callout" style={{ fontWeight: "600", flexShrink: 1 }} selectable>
               {title}
             </T>
           ) : null}
           {time ? (
-            <T variant="footnote" tone="muted" style={TABULAR}>
+            <T variant="footnote" tone="secondary" style={TABULAR}>
               {time}
             </T>
           ) : null}
         </View>
-        <UiChildren nodes={node.children} />
+        <Width value={width - 22}>
+          <Body value="callout">
+            <Column nodes={node.children} gap={GAP.sm} />
+          </Body>
+        </Width>
       </View>
     </View>
   );
 }
 
-/** One step at a time with Back and Next. The open step is the reader's, starting at `current`. */
-export function Steps({ node }: { node: UiElement }) {
-  const { colors } = useTheme();
+/** Back and Next with the gap before them. */
+const STEP_BUTTONS = 124;
+
+/**
+ * One step at a time. One bar says where you are; Back and Next stand beside the title and not under the content, so
+ * they stay under the thumb whatever a step holds. The open step is the reader's, starting at `current`.
+ */
+export const Steps = memo(function Steps({ node }: { node: UiElement }) {
+  const { colors, dark } = useTheme();
+  const { track } = useLines();
   const { interactive } = useUi();
+  const room = useWidth();
+  const factor = useTextFactor();
+  const counted = useContext(CountedContext);
+  const leading = useLeading();
   const steps = node.children.filter((c): c is UiElement => c.kind === "element" && c.type === "Step");
-  const [index, setIndex] = useState(() => Math.max(0, Math.round(num(node.props, "current", 0))));
-  if (!steps.length) return <UiChildren nodes={node.children} />;
+  const travel = useTravel(DURATION.enter);
+  const [index, setIndex] = useKept(node.id, () => Math.max(0, Math.round(num(node.props, "current", 0))));
+  if (!steps.length) return <Column nodes={node.children} />;
   const at = Math.min(index, steps.length - 1);
   const step = steps[at]!;
-  const title = str(step.props, "title", `Step ${at + 1}`);
+  // "1. Prepare" under "Step 1 of 10" would count twice.
+  const named = (i: number) => str(steps[i]?.props ?? {}, "title", "").replace(/^(\d+)[.):]\s+(?=\S)/, (own, n) => (Number(n) === i + 1 ? "" : own));
+  const title = named(at) || `Step ${at + 1}`;
+  const name = (i: number) => named(i) || `step ${i + 1}`;
+  const go = (to: number) => interactive && setIndex(to);
+  // One title too long for the space beside the buttons puts every title under them, so they never move between steps.
+  const under = steps.some((_, i) => textWidth(named(i), 20, true) * factor > room - STEP_BUTTONS * Math.min(factor, 1.4));
+  const heading = (
+    <T variant="headline" accessibilityRole="header" selectable style={[{ fontWeight: "700" }, leading]}>
+      {title}
+    </T>
+  );
   return (
-    <View style={{ gap: GAP.md, minWidth: 0 }}>
-      <View style={{ flexDirection: "row", gap: 4 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        {steps.map((s, i) => (
-          <View key={s.id} style={{ flex: 1, height: 3, borderRadius: 2, backgroundColor: i <= at ? colors.accent : colors.line }} />
-        ))}
+    <View style={{ gap: BLOCK_GAP - 4, minWidth: 0 }}>
+      <View style={{ gap: GAP.md }}>
+        {counted || steps.length < 2 ? null : (
+          <View style={{ flexDirection: "row", gap: 4 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            {steps.map((s, i) => (
+              <View key={s.id} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: track, overflow: "hidden" }}>
+                <Animated.View
+                  style={{ width: "100%", height: 4, borderRadius: 2, backgroundColor: shapeColor(colors, "accent", dark), transform: [{ translateX: i <= at ? "0%" : "-101%" }], ...travel }}
+                />
+              </View>
+            ))}
+          </View>
+        )}
+        <View style={{ flexDirection: "row", alignItems: under ? "center" : "flex-end", gap: GAP.md }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <T variant="footnote" tone="secondary" style={TABULAR}>{`Step ${at + 1} of ${steps.length}`}</T>
+            {under ? null : heading}
+          </View>
+          {steps.length > 1 ? (
+            <View style={{ flexDirection: "row", gap: GAP.xs, flexShrink: 0 }}>
+              <Button role="plain" size="medium" disabled={at === 0} label={at > 0 ? `Back: ${name(at - 1)}` : "Back"} onPress={() => go(at - 1)}>
+                Back
+              </Button>
+              <Button role="prominent" size="medium" disabled={at === steps.length - 1} label={at < steps.length - 1 ? `Next: ${name(at + 1)}` : "Next"} onPress={() => go(at + 1)}>
+                Next
+              </Button>
+            </View>
+          ) : null}
+        </View>
+        {under ? heading : null}
       </View>
-      <View style={{ gap: 2 }}>
-        <T variant="footnote" tone="muted" style={TABULAR}>{`${at + 1} of ${steps.length}`}</T>
-        <T variant="sectionHeader" accessibilityRole="header" selectable>
-          {title}
-        </T>
-      </View>
-      <View style={{ gap: GAP.md, minWidth: 0 }}>
-        <UiChildren nodes={step.children} />
-      </View>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <Button role="plain" size="medium" disabled={at === 0} onPress={() => interactive && setIndex(at - 1)}>
-          Back
-        </Button>
-        {at < steps.length - 1 ? (
-          <Button role="tinted" size="medium" onPress={() => interactive && setIndex(at + 1)}>
-            Next
-          </Button>
-        ) : null}
-      </View>
+      {step.children.some((c) => c.kind !== "text" || c.text.trim()) ? <Column key={step.id} nodes={step.children} gap={GAP.md} /> : null}
     </View>
   );
-}
+});
 
-export const Step = ({ node }: { node: UiElement }) => (
-  <View style={{ gap: GAP.md }}>
-    <UiChildren nodes={node.children} />
-  </View>
-);
-
-/** An `https:` picture or a workspace image (read through the thread's machine); anything else shows its alt text. */
-export function Image({ node }: { node: UiElement }) {
-  const { colors, dark } = useTheme();
-  const { threadId } = useUi();
-  const src = str(node.props, "src");
-  const alt = str(node.props, "alt", "");
-  const height = num(node.props, "height", 200);
-  const [failed, setFailed] = useState(false);
-  const remote = !!src && /^https:\/\//.test(src);
-  const local = !!src && !/^[a-z]+:/i.test(src);
-  const source = remote ? { uri: src } : local && threadId ? threadImageSource(threadId, src.replace(/^\.\//, "")) : undefined;
-  if (!source || failed) {
-    return (
-      <T variant="footnote" tone="secondary">
-        {alt || "Image"}
-      </T>
-    );
-  }
-  const frame = { width: "100%" as const, height, borderRadius: radius.sm, backgroundColor: colors.raised };
-  return (
-    <View style={{ borderRadius: radius.sm, overflow: "hidden", borderWidth: 1, borderColor: alpha(dark ? "#FFFFFF" : "#000000", 0.1) }}>
-      {remote ? (
-        <NativeImage source={source} accessibilityLabel={alt} resizeMode="cover" style={frame} onError={() => setFailed(true)} />
-      ) : (
-        <AuthedImage source={source} accessibilityLabel={alt} resizeMode="cover" style={frame} onError={() => setFailed(true)} />
-      )}
-    </View>
-  );
-}
-
-/** Plain text of nodes (copy, the failed-block note). */
-export const nodeText = (nodes: readonly UiNode[]): string => nodes.map((n) => (n.kind === "text" ? n.text : n.kind === "element" ? nodeText(n.children) : "")).join("");
+export const Step = ({ node }: { node: UiElement }) => <Column nodes={node.children} gap={GAP.md} />;

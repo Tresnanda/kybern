@@ -202,12 +202,21 @@ export const Code = memo(function Code({
   text,
   language = "",
   diff = false,
+  flush = false,
 }: {
   text: string;
   language?: string;
   diff?: boolean;
+  /** No space of its own above and below: the block around it spaces its parts. */
+  flush?: boolean;
 }) {
   const { colors } = useTheme();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
   const { textScale } = useTextScale();
   const codeStyle = {
     fontFamily: MONO,
@@ -221,17 +230,19 @@ export const Code = memo(function Code({
         backgroundColor: colors.code,
         borderRadius: 16,
         overflow: "hidden",
-        marginVertical: 8,
+        marginVertical: flush ? 0 : 8,
       }}
     >
-      <View style={[styles.spread, { paddingStart: 15, paddingEnd: 4 }]}>
+      <View style={[styles.spread, { paddingStart: 16, paddingEnd: 4 }]}>
         <T variant="caption" tone="secondary">
           {language || (diff ? "Changes" : "Code")}
         </T>
         <IconButton
-          name="doc.on.doc"
-          label="Copy code"
-          onPress={() => void Clipboard.setStringAsync(text)}
+          name={copied ? "checkmark" : "doc.on.doc"}
+          label={copied ? "Copied" : "Copy code"}
+          size={18}
+          color={colors.secondary}
+          onPress={() => void Clipboard.setStringAsync(text).then(() => setCopied(true), () => {})}
         />
       </View>
       <ScrollView

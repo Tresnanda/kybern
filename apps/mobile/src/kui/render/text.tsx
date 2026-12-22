@@ -1,82 +1,102 @@
 // Text: Text, Heading, Badge, Icon, Kbd, Code, Callout. Type comes from the Ink type scale at the reader's text size.
+import { memo } from "react";
 import { View } from "react-native";
 import type { UiElement } from "../../../../../packages/kybern-client/src/ui/contract.ts";
-import { Code as CodeBlock } from "../../ui/Markdown";
 import { Icon as InkIcon, T, type IconName } from "../../ui/primitives";
 import { MONO, radius, useTheme, type TypeRole } from "../../ui/theme";
-import { GAP, inkColor, INKS, softColor, TONES, type UiInk, type UiTone } from "./context";
-import { UiChildren } from "./Node";
+import { alpha, Body, Deeper, GAP, inkColor, INKS, softColor, TONES, useBody, useLeading, useWidth, Width, type UiInk, type UiTone } from "./context";
+import { CodeBox } from "./code";
+import { isSentence, Sentence } from "./inline";
+import { isClock } from "./metrics";
+import { Column, UiChildren } from "./Node";
 import { bool, num, oneOf, onlyText, str, textOf } from "./props";
+import { LEAD, LEAD_GAP, LineMark, ROW_PAD, useInset } from "./surface";
 
-/** `Text size`: the reply's prose is `md`, its secondary line `sm`. */
-const SIZE: Record<"sm" | "md" | "lg", { variant: TypeRole; style?: object }> = {
-  sm: { variant: "subhead" },
-  md: { variant: "prose" },
-  lg: { variant: "prose", style: { fontSize: 20, lineHeight: 28 } },
-};
 const WEIGHT = { regular: "400", medium: "500", semibold: "600", bold: "700" } as const;
+const oneLine = (node: UiElement) => textOf(node.children).replace(/\s+/g, " ").trim();
 
-export function Text({ node }: { node: UiElement }) {
-  const { colors } = useTheme();
-  const size = SIZE[oneOf(node.props, "size", ["sm", "md", "lg"], "md")];
+export const Text = memo(function Text({ node }: { node: UiElement }) {
+  const { colors, dark } = useTheme();
+  const body = useBody();
+  const size = oneOf(node.props, "size", ["sm", "md", "lg"], "md");
   const weight = WEIGHT[oneOf(node.props, "weight", Object.keys(WEIGHT) as (keyof typeof WEIGHT)[], "regular")];
   // `neutral` (the catalog's default) is the body ink: only a real tone colours text.
   const tone = oneOf<UiInk>(node.props, "tone", INKS, "ink");
   const ink: UiInk = bool(node.props, "muted") ? "muted" : tone === "neutral" ? "ink" : tone;
   const mono = bool(node.props, "mono");
-  // Text with elements inside (a `Badge` or `Kbd` in a sentence) flows as a wrapping row.
+  const variant: TypeRole = mono ? "mono" : size === "sm" ? "subhead" : body;
+  const style = [size === "lg" && !mono ? { fontSize: 20, lineHeight: 29 } : null, { fontWeight: weight, color: inkColor(colors, ink, dark) }, mono ? { fontFamily: MONO } : null];
   if (!onlyText(node.children)) {
+    if (isSentence(node.children)) return <Sentence nodes={node.children} variant={variant} style={style} />;
     return (
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: GAP.xs, minWidth: 0 }}>
         <UiChildren nodes={node.children} />
       </View>
     );
   }
+  const text = oneLine(node);
+  if (!text) return null;
   return (
-    <T
-      variant={mono ? "mono" : size.variant}
-      selectable
-      style={[size.style, { fontWeight: weight, color: inkColor(colors, ink) }, mono ? { fontFamily: MONO } : null]}
-    >
-      {textOf(node.children).trim()}
+    <T variant={variant} selectable style={style}>
+      {size === "sm" ? keepParts(text) : text}
     </T>
   );
-}
+});
 
-/** Sized against the 17 pt prose, so a block's heading never outshouts the screen's own titles. */
-const HEADING: Record<1 | 2 | 3, TypeRole> = { 1: "headline", 2: "sectionHeader", 3: "label" };
+/** "Rain 70% · wind 18 km/h" breaks at the dot, never inside a fact. */
+const keepParts = (text: string) => (text.length <= 60 && text.includes(" · ") ? text.split(" · ").map((part) => part.replace(/ /g, "\u00a0")).join("\u00a0· ") : text);
 
-export function Heading({ node }: { node: UiElement }) {
+/** Three steps by size, weight and leading together, against the 17 pt prose and under the screen's own titles. */
+const HEADING = {
+  1: { variant: "headline", style: { fontSize: 24, lineHeight: 30, letterSpacing: -0.4, fontWeight: "700" } },
+  2: { variant: "headline", style: { fontWeight: "700" } },
+  3: { variant: "sectionHeader", style: { fontWeight: "600" } },
+} as const;
+
+export const Heading = memo(function Heading({ node }: { node: UiElement }) {
   const level = Math.max(1, Math.min(3, Math.round(num(node.props, "level", 2)))) as 1 | 2 | 3;
+  const text = oneLine(node) || str(node.props, "title", "");
+  const leading = useLeading();
+  if (!text) return null;
+  // A clock is the reason the block is there: large tabular figures that hold still as they tick.
+  if (isClock(text)) {
+    return (
+      <T variant="largeTitle" accessibilityRole="timer" maxFontSizeMultiplier={1.4} numberOfLines={1} style={[{ fontSize: 56, lineHeight: 64, letterSpacing: -1.5, fontWeight: "600", fontVariant: ["tabular-nums"] }, leading]}>
+        {text}
+      </T>
+    );
+  }
   return (
-    <T variant={HEADING[level]} accessibilityRole="header" selectable style={level === 3 ? { fontWeight: "600" } : undefined}>
-      {textOf(node.children).trim() || str(node.props, "title", "")}
+    <T variant={HEADING[level].variant} accessibilityRole="header" selectable style={[HEADING[level].style, leading]}>
+      {text}
     </T>
   );
-}
+});
 
-export function Badge({ node }: { node: UiElement }) {
-  const { colors } = useTheme();
+export const Badge = memo(function Badge({ node }: { node: UiElement }) {
+  const { colors, dark } = useTheme();
   const tone = oneOf<UiTone>(node.props, "tone", TONES, "neutral");
   const icon = iconName(str(node.props, "icon"));
-  const ink = tone === "neutral" ? colors.secondary : inkColor(colors, tone);
+  const ink = tone === "neutral" ? colors.secondary : inkColor(colors, tone, dark);
   return (
     <View style={{ flexDirection: "row" }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 24, paddingHorizontal: 9, borderRadius: radius.full, backgroundColor: softColor(colors, tone) }}>
+      {/* The neutral fill is a wash of the ink, so the badge also shows on a card. */}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 5, minHeight: 26, paddingHorizontal: 10, paddingVertical: 3, borderRadius: radius.full, backgroundColor: tone === "neutral" ? alpha(colors.ink, dark ? 0.12 : 0.07) : softColor(colors, tone) }}>
         {icon ? <InkIcon name={icon} size={13} color={ink} /> : null}
-        <T variant="caption" style={{ fontWeight: "500", color: ink }} numberOfLines={1}>
-          {textOf(node.children).trim() || str(node.props, "label", "")}
+        <T variant="caption" style={{ fontWeight: "600", color: ink, flexShrink: 1, fontVariant: ["tabular-nums"] }} numberOfLines={1}>
+          {oneLine(node) || str(node.props, "label", "")}
         </T>
       </View>
     </View>
   );
-}
+});
 
 /** The catalog's icon words, each an SF Symbol with its Hugeicons pair (`ui/icons.ts`). A name with no picture draws nothing. */
 const ICONS: Record<string, IconName> = {
   check: "checkmark",
   x: "xmark",
   close: "xmark",
+  copy: "doc.on.doc",
   plus: "plus",
   minus: "minus",
   "arrow-up": "arrow.up",
@@ -123,49 +143,34 @@ export function iconName(name: string | undefined): IconName | undefined {
 const ICON_SIZE = { sm: 15, md: 19, lg: 23 } as const;
 
 export function Icon({ node }: { node: UiElement }) {
-  const { colors } = useTheme();
+  const { colors, dark } = useTheme();
   const name = iconName(str(node.props, "name"));
   if (!name) return null;
   const tone = oneOf<UiInk>(node.props, "tone", INKS, "muted");
-  return <InkIcon name={name} size={ICON_SIZE[oneOf(node.props, "size", ["sm", "md", "lg"], "md")]} color={inkColor(colors, tone === "neutral" ? "muted" : tone)} />;
+  return <InkIcon name={name} size={ICON_SIZE[oneOf(node.props, "size", ["sm", "md", "lg"], "md")]} color={inkColor(colors, tone === "neutral" ? "muted" : tone, dark)} />;
 }
 
 export function Kbd({ node }: { node: UiElement }) {
-  const { colors } = useTheme();
-  const text = textOf(node.children).trim() || str(node.props, "keys", "");
-  const keys = text.includes("+") ? text.split("+").map((k) => k.trim()).filter(Boolean) : text.split(/\s+/).filter(Boolean);
-  if (!keys.length) return null;
+  const { colors, dark } = useTheme();
+  const text = oneLine(node) || str(node.props, "keys", "");
+  // "⌘ K" and "Ctrl+K" are keys; "explain the build" is something to type.
+  const keys = /\+/.test(text) ? text.split("+").map((k) => k.trim()).filter(Boolean) : /^(\S{1,3}\s)+\S{1,5}$/.test(text) ? text.split(/\s+/) : [text];
+  if (!text) return null;
   return (
     <View style={{ flexDirection: "row", gap: 4 }}>
       {keys.map((key, i) => (
-        <View key={i} style={{ minWidth: 24, paddingHorizontal: 6, borderRadius: radius.xs, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.raised, alignItems: "center" }}>
-          <T variant="code" tone="secondary">
-            {key}
-          </T>
+        <View key={i} style={{ minWidth: 24, paddingHorizontal: 7, paddingVertical: 2, borderRadius: radius.xs, backgroundColor: alpha(colors.ink, dark ? 0.12 : 0.07), alignItems: "center" }}>
+          <T variant="code">{key}</T>
         </View>
       ))}
     </View>
   );
 }
 
-/** A code block with the reply's own code style and Copy (`ui/Markdown`'s `Code`). */
-export function Code({ node }: { node: UiElement }) {
+export const Code = memo(function Code({ node }: { node: UiElement }) {
   const text = (str(node.props, "code") ?? textOf(node.children)).replace(/^\n+|\s+$/g, "");
-  const language = str(node.props, "lang") ?? str(node.props, "language") ?? "";
-  if (bool(node.props, "inline")) return <InlineCode text={text} />;
-  return <CodeBlock text={text} language={language} />;
-}
-
-function InlineCode({ text }: { text: string }) {
-  const { colors } = useTheme();
-  return (
-    <View style={{ flexDirection: "row" }}>
-      <View style={{ paddingHorizontal: 5, borderRadius: radius.xs, backgroundColor: colors.code }}>
-        <T variant="code">{text}</T>
-      </View>
-    </View>
-  );
-}
+  return <CodeBox text={text} language={str(node.props, "lang") ?? str(node.props, "language") ?? ""} />;
+});
 
 const CALLOUT_ICON: Record<"info" | "success" | "warning" | "danger", IconName> = {
   info: "info.circle",
@@ -174,23 +179,34 @@ const CALLOUT_ICON: Record<"info" | "success" | "warning" | "danger", IconName> 
   danger: "exclamationmark.circle",
 };
 
-export function Callout({ node }: { node: UiElement }) {
-  const { colors } = useTheme();
+/** A remark set apart: a wash and one glyph in its tone. `info` is the everyday one, so it stays neutral and the colours
+ *  keep their meaning. Inside a card it drops the wash: the glyph is enough. */
+export const Callout = memo(function Callout({ node }: { node: UiElement }) {
+  const { colors, dark } = useTheme();
+  const width = useWidth();
+  const inset = useInset();
   const tone = oneOf(node.props, "tone", ["info", "success", "warning", "danger"] as const, "info");
   const title = str(node.props, "title");
+  const pad = inset ? 0 : ROW_PAD;
   return (
-    <View style={{ flexDirection: "row", gap: 12, alignItems: "flex-start", backgroundColor: softColor(colors, tone), borderRadius: radius.md, paddingVertical: 14, paddingHorizontal: 16 }}>
-      <View style={{ paddingTop: 3 }}>
-        <InkIcon name={CALLOUT_ICON[tone]} size={18} color={inkColor(colors, tone)} />
-      </View>
-      <View style={{ flex: 1, gap: GAP.xs, minWidth: 0 }}>
+    <View style={[{ flexDirection: "row", gap: LEAD_GAP, alignItems: "flex-start", minWidth: 0 }, inset ? null : { backgroundColor: tone === "info" ? colors.raised : softColor(colors, tone), borderRadius: radius.md, borderCurve: "continuous", paddingVertical: 12, paddingHorizontal: pad }]}>
+      <LineMark variant="callout" width={LEAD}>
+        <InkIcon name={CALLOUT_ICON[tone]} size={19} color={inkColor(colors, tone, dark)} />
+      </LineMark>
+      <View style={{ flex: 1, minWidth: 0 }}>
         {title ? (
           <T variant="callout" style={{ fontWeight: "600" }}>
             {title}
           </T>
         ) : null}
-        <UiChildren nodes={node.children} />
+        <Width value={width - LEAD - LEAD_GAP - pad * 2}>
+          <Body value="callout">
+            <Deeper>
+              <Column nodes={node.children} gap={GAP.sm} />
+            </Deeper>
+          </Body>
+        </Width>
       </View>
     </View>
   );
-}
+});

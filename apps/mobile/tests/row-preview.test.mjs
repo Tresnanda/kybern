@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 const { stripMarkdownPreview, pickPreview, prMarkText, prMarkSpoken, rowFactsFromBlocks, hasBranchMark, PREVIEW_MAX, cutText } = await import("../src/state/rowPreview.ts");
-const { RowFactsStore } = await import("../src/state/rowFacts.ts");
+const { RowFactsStore, setRowPlainText } = await import("../src/state/rowFacts.ts");
 
 test("stripMarkdownPreview keeps the words and drops the markup", () => {
   assert.equal(stripMarkdownPreview("## Done\n\nRemoving a bot is **now owner-only** on _both_ sides."), "Done Removing a bot is now owner-only on both sides.");
@@ -89,4 +89,21 @@ test("the row facts store derives once per change, keeps pull requests from earl
   assert.ok(box.writes >= 1);
   again.wipeMachine("m1");
   assert.equal(again.get("t1"), undefined);
+});
+
+test("a reply that is an interactive block is previewed by its words, and only while it is still the latest", async () => {
+  const store = new RowFactsStore(memoryStorage().storage, 0);
+  const waiting = [];
+  setRowPlainText((text) => new Promise((resolve) => waiting.push(() => resolve(text.includes("old") ? "Old words" : "4 servings, 480 g flour"))));
+  try {
+    store.note("t1", undefined, [assistant("a", "```ui\n<Text>old</Text>\n```")]);
+    assert.equal(store.get("t1").reply, null);
+    store.note("t1", undefined, [assistant("b", "```ui\n<Text>new</Text>\n```")]);
+    waiting[1]();
+    waiting[0]();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(store.get("t1").reply, "4 servings, 480 g flour");
+  } finally {
+    setRowPlainText(null);
+  }
 });

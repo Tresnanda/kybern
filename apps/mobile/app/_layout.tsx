@@ -17,6 +17,8 @@ import Animated, {
   withSpring,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
+import { replyPlainText } from "../src/kui/plainText";
+import { setRowPlainText } from "../src/state/rowFacts";
 import { boot } from "../src/state/runtime";
 import {
   hydrateLayout,
@@ -214,6 +216,7 @@ function Navigation() {
   // A thread's pull request: opens at half height (its header, status and actions) and grows to full.
   const prSheet = sheetOptions({ detents: width >= SPLIT_MIN_WIDTH ? [1] : [0.5, 1] });
   useEffect(() => {
+    setRowPlainText(replyPlainText);
     void boot();
     hydrateLayout();
   }, []);

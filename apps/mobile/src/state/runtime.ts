@@ -639,16 +639,21 @@ export function threadMachine(threadId: string | null | undefined): MachineId | 
 
 /** Whether the daemon a thread lives on lists `feature` in `daemon.info`, so a control an older daemon lacks can hide. */
 export function threadSupports(threadId: string, feature: string): boolean {
+  return !!threadFeatures(threadId)?.includes(feature);
+}
+
+/** `daemon.info.features` of the machine a thread lives on; null while it is out of reach. */
+export function threadFeatures(threadId: string): readonly string[] | null {
   const machineId = threadMachine(threadId);
   let target: KybernClient | null = client;
   if (machineId && hub && machineId !== hub.primaryMachineId) {
     try {
       target = hub.clientFor(machineId);
     } catch {
-      return false;
+      return null;
     }
   }
-  return !!target?.info?.features?.includes(feature);
+  return target?.info?.features ?? null;
 }
 
 /** How a machine's connection reads on a thread screen. */

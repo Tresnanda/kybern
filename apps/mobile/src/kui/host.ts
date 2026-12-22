@@ -4,22 +4,51 @@ import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { Linking } from "react-native";
 import type { UiHost, UiHostAction, UiOpenTarget } from "../../../../packages/kybern-client/src/ui/contract.ts";
-import { replyParts } from "../../../../packages/kybern-client/src/userInput";
-import { sendFollowUp } from "../state/followUp";
-import { getState } from "../state/runtime";
+import { safeUiTarget } from "../../../../packages/kybern-client/src/ui/open.ts";
+import { fixReplyParts, replyParts, type ReplySource } from "../../../../packages/kybern-client/src/userInput.ts";
+import type { ContentPart, Thread } from "../../../../packages/kybern-client/src/types.ts";
+import { getState, threadFeatures } from "../state/runtime";
 import { haptics } from "../ui/haptics";
 import { failedToast } from "../ui/failedToast";
 import { showToast } from "../ui/Toast";
+import { sendReply } from "./replies";
 
-/** A reply's message parts: the shared reply chip, which the reader sees as its label and the agent receives with the
- * text and the value as JSON (`replyParts`, as on the desktop). */
-export const replyMessageParts = (action: Extract<UiHostAction, { kind: "reply" }>) => replyParts(action);
+/** `node`: the control that replied by itself (a `Choice` without a handler), so its block shows the answer there. */
+export type UiAction = UiHostAction & { node?: string };
+/** `act` on a reply says whether the message got away. */
+export type ThreadUiHost = Omit<UiHost, "act"> & { act(action: UiAction): Promise<boolean> | void };
 
+const threadOf = (threadId: string | null) => (threadId ? getState().threads.find((t) => t.id === threadId) : undefined);
 /** The project of the thread a block is in. */
-const threadProject = (threadId: string | null) => (threadId ? getState().threads.find((t) => t.id === threadId)?.project_id ?? null : null);
+export const threadProject = (threadId: string | null) => threadOf(threadId)?.project_id ?? null;
+/** The threads whose page has a composer; in any other a block can't reply either. */
+export const takesMessages = (thread: Pick<Thread, "status" | "subagent" | "inbound" | "moved"> | null | undefined): boolean => !!thread && thread.status !== "archived" && !thread.subagent && !thread.inbound && !thread.moved;
 
-/** Open what a block names with the app's own screens. */
-export function openUiTarget(threadId: string | null, target: UiOpenTarget) {
+function send(threadId: string, parts: ContentPart[], action: string): Promise<boolean> {
+  haptics.success();
+  return sendReply(threadId, parts).then(
+    () => true,
+    (e) => {
+      failedToast(e, action, { params: { thread_id: threadId } });
+      return false;
+    },
+  );
+}
+
+/** "Ask to fix" on a block that cannot run. */
+export function askToFix(threadId: string, block: Parameters<typeof fixReplyParts>[0]) {
+  void send(threadId, fixReplyParts(block, { features: threadFeatures(threadId) }), "ask for a fix");
+}
+
+/** Opens in quick succession from one gesture count as one. */
+const OPEN_GAP_MS = 250;
+let openedAt = 0;
+
+/** Open what a block names with the app's own screens. `quiet`: the caller shows that an ID was copied itself. */
+export function openUiTarget(threadId: string | null, requested: UiOpenTarget, quiet = false) {
+  const target = safeUiTarget(requested);
+  if (!target || Date.now() - openedAt < OPEN_GAP_MS) return;
+  openedAt = Date.now();
   const projectId = threadProject(threadId);
   switch (target.kind) {
     case "file":
@@ -45,32 +74,31 @@ export function openUiTarget(threadId: string | null, target: UiOpenTarget) {
       if (projectId) router.push({ pathname: "/pull", params: { projectId, number: String(target.number) } });
       return;
     case "commit":
-      copyText(target.sha, "Commit id copied");
+      copyText(target.sha, quiet ? undefined : "Commit ID copied");
       return;
     case "url":
-      if (/^https?:\/\//i.test(target.url)) void Linking.openURL(target.url).catch(() => {});
+      void Linking.openURL(target.url).catch((e) => failedToast(e, "open the link"));
       return;
   }
 }
 
-function copyText(text: string, done = "Copied") {
+/** `done`: words for a copy whose control has no check of its own to show. */
+function copyText(text: string, done?: string) {
   void Clipboard.setStringAsync(text).then(
-    () => {
-      haptics.select();
-      showToast(done);
-    },
+    () => done && showToast(done),
     () => {},
   );
 }
 
-export function threadHost(threadId: string, environment: UiHost["environment"]): UiHost {
+export function threadHost(threadId: string, source: ReplySource, environment: UiHost["environment"]): ThreadUiHost {
   return {
     environment,
     act(action) {
       if (action.kind === "reply") {
-        haptics.success();
-        sendFollowUp(threadId, replyMessageParts(action)).catch((e) => failedToast(e, "send your answer", { params: { thread_id: threadId } }));
-      } else if (action.kind === "open") openUiTarget(threadId, action.target);
+        if (!takesMessages(threadOf(threadId))) return Promise.resolve(false);
+        return send(threadId, replyParts(action, { source: { ...source, ...(action.node ? { node: action.node } : {}) }, features: threadFeatures(threadId) }), "send your answer");
+      }
+      if (action.kind === "open") openUiTarget(threadId, action.target);
       else copyText(action.text);
     },
   };

@@ -4,50 +4,59 @@
 //   UiBlock                    one fence: owns the session (from the bounded cache), feeds it the fence text as it
 //   │                          streams, pauses it offscreen, implements UiHost with the thread's real paths
 //   └─ UiBlockView             a session's state: the tree in a UiContext, or the source with a note when it failed
-//      └─ UiNodeView (memo)    one node → its renderer (`render/`)
-import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { View } from "react-native";
+//      └─ Column → UiNodeView  one node → its renderer (`render/`)
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useWindowDimensions, View } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
-import type { UiBlockSession, UiHost, UiHostAction, UiJson } from "../../../../packages/kybern-client/src/ui/contract.ts";
+import type { UiJson } from "../../../../packages/kybern-client/src/ui/contract.ts";
+import { uiBlockKey, unshownAnswer, type UiBlockReplies } from "../../../../packages/kybern-client/src/ui/replies.ts";
+import type { ReplySource } from "../../../../packages/kybern-client/src/userInput.ts";
 import { uiSandboxAvailable } from "../../modules/kybern-ui-sandbox";
+import { useApp } from "../state/runtime";
 import { Code } from "../ui/Markdown";
 import { Details } from "../ui/Problem";
-import { T } from "../ui/primitives";
-import { useTheme } from "../ui/theme";
-import { createMobileUiSession } from "./engine";
-import { threadHost } from "./host";
-import { BLOCK_GAP, UiContext, type UiRenderContext } from "./render/context";
-import { UiChildren } from "./render";
+import { Button, Icon, T } from "../ui/primitives";
+import { CONTENT_MAX_WIDTH, gutter, useTheme } from "../ui/theme";
+import { createMobileUiSession, type MobileUiSession } from "./engine";
+import { askToFix, takesMessages, threadHost, type UiAction } from "./host";
+import { UiContext, Width, type UiRenderContext } from "./render/context";
+import { ArrivalContext, Column } from "./render";
+import { useBlockReplies } from "./replies";
 import { acquireUiSession, releaseUiSession } from "./sessions";
 
+/** The reply column's width before the first layout pass, so a block's first frame is already laid out for it. */
+function useColumnWidth() {
+  const { width } = useWindowDimensions();
+  return Math.round(Math.min(CONTENT_MAX_WIDTH, width) - gutter(width) * 2);
+}
+
 /**
- * The block in the transcript. `cacheKey` is `<message id>:<fence index>`, so the live row and the settled answer
- * share one session. `active`: the row is on screen in the focused thread; timers stop otherwise.
+ * The block in the transcript. `messageKey` (`uiMessageKey`) and `fence` name it: the live row and the settled answer
+ * share one session, and a reply says where it came from. `complete`: the fence closed; `settled`: the whole message
+ * arrived. `active`: the row is on screen in the focused thread; timers stop otherwise.
  */
-export const UiBlock = memo(function UiBlock({
-  source,
-  complete,
-  cacheKey,
-  threadId,
-  active = true,
-}: {
-  source: string;
-  complete: boolean;
-  cacheKey: string;
-  threadId: string | null;
-  active?: boolean;
-}) {
+export const UiBlock = memo(function UiBlock({ source, complete, settled, messageKey, fence, threadId, active = true }: { source: string; complete: boolean; settled: boolean; messageKey: string; fence: number; threadId: string; active?: boolean }) {
   const { dark } = useTheme();
   const reduced = useReducedMotion();
-  const [width, setWidth] = useState(0);
+  const estimate = useColumnWidth();
+  const [measured, setMeasured] = useState(0);
+  const width = measured || estimate;
+  // Beside a sidebar, or indented in the work tree, the column is narrower than the window says: read it before the
+  // first paint, so a block is never laid out twice.
+  const frame = useRef<View>(null);
+  useLayoutEffect(() => {
+    const found = Math.round(frame.current?.getBoundingClientRect().width ?? 0);
+    if (found) setMeasured(found);
+  }, []);
   // The host reads the latest theme and width when the block asks, not the first ones.
   const live = useRef({ dark, reducedMotion: reduced, width });
   live.current = { dark, reducedMotion: reduced, width };
-  const host = useMemo<UiHost>(() => {
-    const environment = () => ({ ...live.current });
-    return threadId ? threadHost(threadId, environment) : { environment, act() {} };
-  }, [threadId]);
-  const [session, setSession] = useState<UiBlockSession | null>(null);
+  const cacheKey = uiBlockKey(messageKey, fence);
+  const from = useMemo<ReplySource>(() => ({ message_id: messageKey, fence }), [messageKey, fence]);
+  const replies = useBlockReplies(threadId, from);
+  const canReply = takesMessages(useApp().threads.find((t) => t.id === threadId));
+  const host = useMemo(() => threadHost(threadId, from, () => ({ ...live.current })), [threadId, from]);
+  const [session, setSession] = useState<MobileUiSession | null>(null);
   useEffect(() => {
     const held = acquireUiSession(cacheKey, () => createMobileUiSession(host));
     setSession(held);
@@ -59,56 +68,140 @@ export const UiBlock = memo(function UiBlock({
   useEffect(() => {
     session?.setVisible(active);
   }, [session, active]);
+  const fix = useCallback((failure: Failure) => askToFix(threadId, { source: from, code: source, ...failure }), [threadId, from, source]);
   return (
-    <View onLayout={(e) => setWidth(Math.round(e.nativeEvent.layout.width))} style={{ minWidth: 0 }}>
-      {session ? <UiBlockView session={session} source={source} threadId={threadId} interactive={!!threadId} act={host.act} /> : null}
+    <View ref={frame} onLayout={(e) => setMeasured(Math.round(e.nativeEvent.layout.width))} style={{ minWidth: 0 }}>
+      {session ? <UiBlockView session={session} source={source} live={!complete} width={width} threadId={threadId} act={host.act} replies={replies} canReply={canReply} onFix={settled && canReply ? fix : undefined} /> : null}
     </View>
   );
 });
 
-/** A session drawn: the gallery uses it directly with its own sessions. */
-export function UiBlockView({
+const NOTHING = () => {};
+type Failure = { message: string; detail?: string };
+
+/** A session drawn: the gallery uses it directly with its own sessions. `live`: the reply was still streaming when the
+ *  block appeared; only then do its new parts fade in. */
+export const UiBlockView = memo(function UiBlockView({
   session,
   source,
+  live = false,
+  width,
   threadId,
   interactive = true,
-  act,
+  act = NOTHING,
+  replies,
+  canReply = true,
+  onFix,
 }: {
-  session: UiBlockSession;
-  source?: string;
+  session: MobileUiSession;
+  source: string;
+  live?: boolean;
+  width: number;
   threadId: string | null;
   interactive?: boolean;
-  act?: (action: UiHostAction) => void;
+  act?: (action: UiAction) => void;
+  /** What the conversation says about the block; undefined where there is none (the gallery). */
+  replies?: UiBlockReplies | null;
+  canReply?: boolean;
+  onFix?: (failure: Failure) => void;
 }) {
   const store = useMemo(() => ({ subscribe: session.subscribe.bind(session), get: session.state.bind(session) }), [session]);
   const state = useSyncExternalStore(store.subscribe, store.get);
+  const latest = useRef({ source, act });
+  latest.current = { source, act };
   const context = useMemo<UiRenderContext>(
-    () => ({ dispatch: (handler: string, args: UiJson[]) => session.dispatch(handler, args), act: act ?? (() => {}), threadId, interactive }),
-    [session, threadId, interactive, act],
+    () => ({
+      send: (handler: string, args: UiJson[]) => session.send(handler, args),
+      act: (action) => latest.current.act(action),
+      threadId,
+      interactive,
+      kept: session.kept,
+      replied: session.replied,
+      source: () => latest.current.source,
+      canReply,
+      ...(replies !== undefined ? { replies } : {}),
+    }),
+    [session, threadId, interactive, replies, canReply],
   );
-  if (state.status === "failed") return <FailedBlock source={source ?? ""} message={state.error?.message ?? "This interface could not be drawn"} detail={state.error?.detail} />;
+  const arrival = useArrival(session, live);
+  if (state.status === "failed") return <FailedBlock source={source} failure={state.error ?? { message: "This interface could not be drawn" }} asked={!!replies?.fixAsked} onFix={onFix} />;
+  if (!state.nodes.length) return <Waiting on={live || state.status === "streaming"} />;
+  const answer = unshownAnswer(state.nodes, replies);
   return (
     <UiContext.Provider value={context}>
-      <View style={{ gap: BLOCK_GAP, minWidth: 0 }}>
-        <UiChildren nodes={state.nodes} />
-      </View>
+      <Width value={width}>
+        <ArrivalContext.Provider value={arrival}>
+          <Column nodes={state.nodes} />
+        </ArrivalContext.Provider>
+        {answer ? <Answered label={answer.label} /> : null}
+      </Width>
     </UiContext.Provider>
+  );
+});
+
+/** A block's script arrives before anything it draws. Under this it is no wait; past it, one quiet line holds the place. */
+const WAIT_MS = 500;
+function Waiting({ on }: { on: boolean }) {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (!on) return setShown(false);
+    const timer = setTimeout(() => setShown(true), WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [on]);
+  return shown ? (
+    <T variant="footnote" tone="secondary" accessibilityLiveRegion="polite">
+      Preparing a view…
+    </T>
+  ) : null;
+}
+
+/** An answer no `Choice` of the block shows (a button that replied): one quiet line under it. */
+function Answered({ label }: { label: string }) {
+  const { colors } = useTheme();
+  return (
+    <View accessible accessibilityLabel={`Answered: ${label}`} style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 10, minWidth: 0 }}>
+      <Icon name="checkmark" size={15} color={colors.secondary} />
+      <T variant="footnote" tone="secondary" numberOfLines={2} style={{ flexShrink: 1 }}>
+        {`Answered: ${label}`}
+      </T>
+    </View>
   );
 }
 
-/** A block that cannot run: its source as code, a one-line note under it and the technical text behind Show details. */
-function FailedBlock({ source, message, detail }: { source: string; message: string; detail?: string }) {
+/** Parts fade in while the reply streams, up to the commit that completes the block. What was there when the row
+ *  mounted, and anything the block shows later in answer to the reader, is simply there. */
+function useArrival(session: MobileUiSession, live: boolean) {
+  return useMemo(() => {
+    const there = new Set(session.state().nodes.map((n) => n.id));
+    let open = live;
+    const stop = session.subscribe((state) => {
+      if (state.status === "streaming") return;
+      stop();
+      // After React has drawn this commit.
+      setTimeout(() => (open = false), 60);
+    });
+    return { fresh: (id: string) => open && !!id && !there.has(id) };
+  }, [session]);
+}
+
+/** A block that cannot run: its source as code, a one-line note and one way on; the technical text behind Show details. */
+function FailedBlock({ source, failure, asked, onFix }: { source: string; failure: Failure; asked: boolean; onFix?: (failure: Failure) => void }) {
   // Expo Go and builds from before the sandbox module have no runtime for blocks: say so instead of blaming the block.
-  const note = uiSandboxAvailable ? message : "Update the app to see this as an interactive block";
+  const note = uiSandboxAvailable ? failure.message : "Update the app to see this as an interactive block";
   return (
-    <View style={{ minWidth: 0 }}>
-      <Code text={source || " "} language="ui" />
-      <View style={{ gap: 2, alignItems: "flex-start" }}>
-        <T variant="footnote" tone="secondary">
-          {note}
-        </T>
-        {detail && uiSandboxAvailable ? <Details text={detail} /> : null}
-      </View>
+    <View style={{ minWidth: 0, gap: 10 }}>
+      <Code flush text={source || " "} language="ui" />
+      <T variant="subhead" tone="secondary">
+        {note}
+      </T>
+      {uiSandboxAvailable && (asked || onFix) ? (
+        <View style={{ flexDirection: "row" }}>
+          <Button size="medium" disabled={asked} onPress={() => onFix?.(failure)}>
+            {asked ? "Asked to fix" : "Ask to fix"}
+          </Button>
+        </View>
+      ) : null}
+      {failure.detail && uiSandboxAvailable ? <Details text={failure.detail} /> : null}
     </View>
   );
 }

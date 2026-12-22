@@ -446,7 +446,35 @@ export default function ThreadScreen() {
   }, [outgoing?.id]);
   const arriveSend = sendMotion.arrive;
   const onListLoad = useCallback(() => arriveSend(id), [arriveSend, id]);
-  const onItemSizeChanged = useCallback(({ itemKey }: { itemKey: string }) => stepSend({ type: "sized", key: itemKey }), [stepSend]);
+  // A thread opens at its end, and what is drawn a moment later (an interactive block, a picture) moves that end after
+  // the list has settled on it. Until the first touch the end is still where the reader is.
+  const touched = useRef(false);
+  const settling = useRef(0);
+  const answered = useRef("");
+  const opening = useRef(true);
+  opening.current = following && !holding && thread?.status !== "running";
+  const onItemSizeChanged = useCallback(
+    ({ itemKey }: { itemKey: string }) => {
+      stepSend({ type: "sized", key: itemKey });
+      if (itemKey === answered.current) {
+        answered.current = "";
+        requestAnimationFrame(() => list.current?.scrollToEnd({ animated: true }));
+        return;
+      }
+      if (touched.current || !opening.current || settling.current) return;
+      settling.current = requestAnimationFrame(() => {
+        settling.current = 0;
+        if (!touched.current && opening.current) list.current?.scrollToEnd({ animated: false });
+      });
+    },
+    [stepSend],
+  );
+  useEffect(() => {
+    touched.current = false;
+    saidBefore.current = null;
+    answered.current = "";
+    return () => cancelAnimationFrame(settling.current);
+  }, [id]);
   // When a turn ends, completed work folds into a single row and the iOS list can
   // strand its native scroll anchor at the top. If the reader was following the
   // output, re-pin them to the end so they land on the final answer, not row one.
@@ -457,6 +485,19 @@ export default function ThreadScreen() {
     if (wasRunning.current && !running && following && jumpsToNewRows(Platform.OS)) jump();
     wasRunning.current = running;
   }, [thread?.status, following, jump]);
+  // An answer given in the transcript (a choice, a question) is a message without a composer's flight: a following
+  // reader is taken to it once its row has a size, as after a send.
+  const lastSaid = useMemo(() => rows.findLast((row) => row.kind === "block" && row.block.kind === "user"), [rows]);
+  const saidKey = lastSaid ? rowKey(lastSaid) : "";
+  const saidBefore = useRef<string | null>(null);
+  useEffect(() => {
+    const before = saidBefore.current;
+    if (!saidKey) return;
+    saidBefore.current = saidKey;
+    if (!before || before === saidKey || !following || outgoing || !touched.current) return;
+    answered.current = saidKey;
+    requestAnimationFrame(() => list.current?.scrollToEnd({ animated: true }));
+  }, [saidKey]);
   // Rows can still arrive after that (the outside-change warning follows the turn's
   // end); keep a following reader on them instead of leaving them under the pills.
   const lastRow = rows.length ? rowKey(rows[rows.length - 1]!) : "";
@@ -627,6 +668,7 @@ export default function ThreadScreen() {
               keyboardDismissMode="interactive"
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={listContentStyle}
+              onTouchStart={() => (touched.current = true)}
               onScrollBeginDrag={() => {
                 userScrolled.current = true;
                 setFollowing(false);

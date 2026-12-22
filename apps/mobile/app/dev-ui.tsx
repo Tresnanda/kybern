@@ -1,14 +1,15 @@
 // Development-only gallery of Kybern UI blocks: the shared fixtures drawn by the mobile renderer through the native
 // sandbox, a block streamed in part by part, and the sandbox's numbers. Open it with `kybern://dev-ui` (optionally
-// `?fixture=runs-chart` for one block, `?stream=1` to start streaming). Release builds redirect home.
+// `?fixture=runs-chart` for one block, `&stream=1` to start streaming, `&bare=1` for the block alone, `&w=320` for a
+// column of that width). `DEV_BLOCKS` adds what the shared fixtures leave out. Release builds redirect home.
 import { Redirect, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, View } from "react-native";
-import type { UiBlockSession, UiHostAction } from "../../../packages/kybern-client/src/ui/contract.ts";
+import { ScrollView, useWindowDimensions, View } from "react-native";
+import type { UiHostAction } from "../../../packages/kybern-client/src/ui/contract.ts";
 import { UI_FIXTURES } from "../../../packages/kybern-client/src/ui/fixtures/index.ts";
 import { mobileUiSandbox, uiSandboxEngine } from "../modules/kybern-ui-sandbox";
-import { createMobileUiSession } from "../src/kui/engine";
-
+import { DEV_BLOCKS } from "../src/kui/devBlocks";
+import { createMobileUiSession, type MobileUiSession } from "../src/kui/engine";
 import { UiBlockView } from "../src/kui/UiBlock";
 import { Button, T } from "../src/ui/primitives";
 import { Segmented } from "../src/ui/Segmented";
@@ -24,9 +25,9 @@ function galleryAct(action: UiHostAction) {
   else showToast(`Open ${action.target.kind}`);
 }
 
-function useGallerySession(source: string, onReady: (ms: number) => void, dark: boolean): UiBlockSession {
-  const env = useRef({ dark, reducedMotion: false, width: 360 });
-  env.current.dark = dark;
+function useGallerySession(source: string, onReady: (ms: number) => void, dark: boolean, width: number): MobileUiSession {
+  const env = useRef({ dark, reducedMotion: false, width });
+  env.current = { dark, reducedMotion: false, width };
   const session = useMemo(() => createMobileUiSession({ act: galleryAct, environment: () => env.current }), []);
   useEffect(() => {
     const started = Date.now();
@@ -46,23 +47,25 @@ function useGallerySession(source: string, onReady: (ms: number) => void, dark: 
   return session;
 }
 
-function FixtureBlock({ name, source, onReady }: { name: string; source: string; onReady: (t: Timing) => void }) {
+function FixtureBlock({ name, source, width, bare, onReady }: { name: string; source: string; width: number; bare: boolean; onReady: (t: Timing) => void }) {
   const { dark } = useTheme();
-  const session = useGallerySession(source, (ms) => onReady({ name, ms }), dark);
+  const session = useGallerySession(source, (ms) => onReady({ name, ms }), dark, width);
   return (
-    <View style={{ gap: 12 }}>
-      <T variant="footnote" tone="muted">
-        {name}
-      </T>
-      <UiBlockView session={session} source={source} threadId={null} interactive act={galleryAct} />
+    <View style={{ gap: 12, width }}>
+      {bare ? null : (
+        <T variant="footnote" tone="muted">
+          {name}
+        </T>
+      )}
+      <UiBlockView session={session} source={source} width={width} threadId={null} interactive act={galleryAct} />
     </View>
   );
 }
 
 /** A fixture fed to its session a few characters at a time, as a reply streams. */
-function StreamedBlock({ source, autostart }: { source: string; autostart: boolean }) {
+function StreamedBlock({ source, width, autostart }: { source: string; width: number; autostart: boolean }) {
   const { dark } = useTheme();
-  const env = useRef({ dark, reducedMotion: false, width: 360 });
+  const env = useRef({ dark, reducedMotion: false, width });
   const [run, setRun] = useState(autostart ? 1 : 0);
   const [shown, setShown] = useState(0);
   const session = useMemo(() => createMobileUiSession({ act: galleryAct, environment: () => env.current }), [run]);
@@ -86,7 +89,7 @@ function StreamedBlock({ source, autostart }: { source: string; autostart: boole
           Stream again
         </Button>
       </View>
-      <UiBlockView session={session} source={source.slice(0, shown)} threadId={null} interactive act={galleryAct} />
+      <UiBlockView key={run} live session={session} source={source.slice(0, shown)} width={width} threadId={null} interactive act={galleryAct} />
     </View>
   );
 }
@@ -126,14 +129,18 @@ async function measureOne(source: string): Promise<{ cold: number; event: number
 }
 
 export default function DevUi() {
-  const { fixture, stream } = useLocalSearchParams<{ fixture?: string; stream?: string }>();
+  const { fixture, stream, bare, w } = useLocalSearchParams<{ fixture?: string; stream?: string; bare?: string; w?: string }>();
+  const window = useWindowDimensions();
+  const [column, setColumn] = useState(0);
+  const width = Number(w) || Math.min(760, column || window.width) - 48;
   const { colors, appearance, setAppearance } = useTheme();
   const [timings, setTimings] = useState<Timing[]>([]);
   const [memory, setMemory] = useState("");
   const [one, setOne] = useState<{ cold: number; event: number } | null>(null);
-  const shown = UI_FIXTURES.filter((f) => !fixture || f.name === fixture);
+  const all = [...UI_FIXTURES, ...DEV_BLOCKS];
+  const shown = all.filter((f) => !fixture || f.name === fixture);
   useEffect(() => {
-    if (timings.length < shown.length) return;
+    if (bare || stream || timings.length < shown.length) return;
     void mobileUiSandbox()
       .memory()
       .then((list) => {
@@ -155,8 +162,8 @@ export default function DevUi() {
   return (
     <>
       <Stack.Screen options={{ title: "Kybern UI" }} />
-      <ScrollView style={{ backgroundColor: colors.background }} contentContainerStyle={{ padding: 24, gap: 36, paddingBottom: 80 }}>
-        <View style={{ gap: 12 }}>
+      <ScrollView onLayout={(e) => setColumn(Math.round(e.nativeEvent.layout.width))} style={{ backgroundColor: colors.background }} contentContainerStyle={{ padding: 24, gap: 36, paddingBottom: 80 }}>
+        {bare ? null : <View style={{ gap: 12 }}>
           <Segmented<Appearance>
             label="Appearance"
             value={appearance}
@@ -170,10 +177,10 @@ export default function DevUi() {
           <T variant="footnote" tone="secondary">
             {`${uiSandboxEngine() ?? "No sandbox in this build"}${timings.length ? ` · all ${shown.length} drawn in ${sorted.at(-1)!.ms} ms (median ${median})` : ""}${one ? ` · one block alone ${one.cold} ms, an event ${one.event} ms` : ""}${memory ? ` · ${memory}` : ""}`}
           </T>
-        </View>
-        {!fixture || stream ? <StreamedBlock source={(UI_FIXTURES.find((f) => f.name === (fixture ?? "weather-compare")) ?? UI_FIXTURES[0]!).source} autostart={!!stream} /> : null}
-        {shown.map((f) => (
-          <FixtureBlock key={f.name} name={f.name} source={f.source} onReady={(t) => setTimings((list) => [...list, t])} />
+        </View>}
+        {!fixture || stream ? <StreamedBlock width={width} source={(all.find((f) => f.name === (fixture ?? "weather-compare")) ?? all[0]!).source} autostart={!!stream} /> : null}
+        {stream ? null : shown.map((f) => (
+          <FixtureBlock key={f.name} name={f.name} source={f.source} width={width} bare={!!bare} onReady={(t) => setTimings((list) => [...list, t])} />
         ))}
       </ScrollView>
     </>

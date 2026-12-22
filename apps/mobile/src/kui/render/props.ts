@@ -66,10 +66,12 @@ export function keys(props: Props, key: string): string[] {
 
 /** `["Metric", "Imperial"]` or `[{ label, value }]`: options of a choice control. */
 export type Option = { label: string; value: UiJson; key: string; detail?: string }
-export function options(props: Props, key = 'options'): Option[] {
+/** At most `limit` of them (`UI_DRAW`); `optionCount` says how many the block gave. */
+export const optionCount = (props: Props, key = 'options') => { const value = props[key]; return Array.isArray(value) ? value.length : 0 }
+export function options(props: Props, limit: number, key = 'options'): Option[] {
   const value = props[key]
   if (!Array.isArray(value)) return []
-  return value.flatMap((item, i): Option[] => {
+  return value.slice(0, limit).flatMap((item, i): Option[] => {
     if (typeof item === 'string' || typeof item === 'number') return [{ label: String(item), value: item, key: String(item) }]
     if (isRow(item)) {
       const label = typeof item.label === 'string' ? item.label : typeof item.title === 'string' ? item.title : typeof item.value === 'string' ? item.value : null

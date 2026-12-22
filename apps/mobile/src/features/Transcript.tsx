@@ -43,7 +43,9 @@ import { NarrationRow, RunRow, ThoughtRow, ToolChipRow, TreeRail, WorkedRow, mem
 import { turnFooterText } from "../state/format";
 import { workDuration } from "../state/turnRows";
 import { Markdown } from "../ui/Markdown";
+import { replyPlainText } from "../kui/plainText";
 import { ReplyMarkdown } from "../kui/ReplyMarkdown";
+import { uiMessageKey } from "../../../../packages/kybern-client/src/ui/replies.ts";
 import { Button, ErrorBanner, Icon, IconButton, T, Tap, styles } from "../ui/primitives";
 import { failedToast } from "../ui/failedToast";
 import { showToast } from "../ui/Toast";
@@ -284,7 +286,7 @@ function TreeMember({
   let content: React.ReactNode;
   if (block.kind === "assistant" && isThought(row))
     content = <ThoughtRow block={block} thinking={row.thinking} expanded={expanded} onToggle={toggle} />;
-  else if (block.kind === "assistant" && row.part === "text") content = <NarrationRow text={block.text} />;
+  else if (block.kind === "assistant" && row.part === "text") content = <NarrationRow block={block} threadId={threadId} active={active} />;
   else if (block.kind === "tool")
     content = <ToolChipRow block={block} threadId={threadId} signIn={row.signIn} expanded={expanded} onToggle={toggle} status={row.depth === 0} />;
   else if (block.kind === "runtime_task") content = <TaskWorkRow task={block.task} />;
@@ -435,25 +437,27 @@ function Reasoning({ text, thinking, expanded, onToggle }: { text: string; think
   );
 }
 
-/** Copy, Share and Save to note under a finished answer: the September icon row. */
-function AnswerActions({ text, threadId }: { text: string; threadId: string }) {
+/** Copy, Share and Save to note under a finished answer: the September icon row. A block in the answer goes as its words. */
+function AnswerActions({ text, messageKey, threadId }: { text: string; messageKey: string; threadId: string }) {
   const [copied, setCopied] = useState(false);
+  const plain = () => replyPlainText(text, messageKey);
   return (
     <View style={{ flexDirection: "row", gap: 0, marginStart: -12 }}>
       <IconButton
         name={copied ? "checkmark" : "doc.on.doc"}
         label={copied ? "Copied response" : "Copy response"}
         onPress={() => {
-          void Clipboard.setStringAsync(text).then(() => setCopied(true));
+          void plain().then(Clipboard.setStringAsync).then(() => setCopied(true));
         }}
       />
-      <IconButton name="square.and.arrow.up" label="Share response" onPress={() => void Share.share({ message: text })} />
+      <IconButton name="square.and.arrow.up" label="Share response" onPress={() => void plain().then((message) => Share.share({ message }))} />
       <IconButton
         name="doc.badge.plus"
         label="Save response to a note"
         onPress={() => {
           const projectId = getState().threads.find((thread) => thread.id === threadId)?.project_id ?? null;
-          void createNote({ projectId, body: text })
+          void plain()
+            .then((body) => createNote({ projectId, body }))
             .then((note) =>
               showToast("Saved to a new note", {
                 title: "Open",
@@ -535,8 +539,8 @@ export const TranscriptBlock = memo(function TranscriptBlock({
       return (
         <View style={{ paddingBottom: 18, gap: 10 }}>
           {!!block.thinking && <Reasoning text={block.thinking} thinking={thinking} expanded={expanded} onToggle={setExpanded} />}
-          {!!block.text && <StreamedMarkdown text={block.text} complete={block.complete} active={active} messageId={block.id} threadId={threadId} />}
-          {block.complete && !grouped && !!block.text && <AnswerActions text={block.text} threadId={threadId} />}
+          {!!block.text && <StreamedMarkdown text={block.text} complete={block.complete} active={active} messageKey={uiMessageKey(block)} threadId={threadId} />}
+          {block.complete && !grouped && !!block.text && <AnswerActions text={block.text} messageKey={uiMessageKey(block)} threadId={threadId} />}
         </View>
       );
     case "tool":
@@ -672,16 +676,16 @@ const StreamedMarkdown = memo(function StreamedMarkdown({
   text,
   complete,
   active,
-  messageId,
+  messageKey,
   threadId,
 }: {
   text: string;
   complete: boolean;
   active: boolean;
-  messageId: string;
+  messageKey: string;
   threadId: string;
 }) {
   const shown = useStreamedText(text, complete, active);
   // ```ui fences become Kybern UI blocks (src/kui); everything else is the reply's Markdown.
-  return <ReplyMarkdown text={shown} complete={complete && shown === text} active={active} messageId={messageId} threadId={threadId} />;
+  return <ReplyMarkdown text={shown} complete={complete && shown === text} active={active} messageKey={messageKey} threadId={threadId} />;
 });

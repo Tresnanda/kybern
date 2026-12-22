@@ -18,14 +18,16 @@ export function niceTicks(min: number, max: number, count = 4): number[] {
   return out
 }
 
-/** The y domain of a chart: bars and areas start at zero, lines hug the data. */
-export function yDomain(values: number[], zero: boolean): [number, number] {
-  const finite = values.filter(Number.isFinite)
-  if (!finite.length) return [0, 1]
-  let lo = Math.min(...finite), hi = Math.max(...finite)
-  if (zero) { lo = Math.min(0, lo); hi = Math.max(0, hi) }
-  const ticks = niceTicks(lo, hi)
-  return [zero ? Math.min(0, ticks[0]!) : ticks[0]!, ticks[ticks.length - 1]!]
+/** The round ticks that waste the least of the plot: at most `most` intervals, fewest when two sets fit as well. */
+export function fittingTicks(min: number, max: number, most: number): number[] {
+  let best: number[] | null = null
+  const span = (t: number[]) => t[t.length - 1]! - t[0]!
+  for (let count = 2; count <= most; count++) {
+    const ticks = niceTicks(min, max, count)
+    if (ticks.length - 1 > most) continue
+    if (!best || span(ticks) < span(best) * 0.9) best = ticks
+  }
+  return best ?? niceTicks(min, max, most)
 }
 
 export function tickLabel(value: number): string {
