@@ -140,7 +140,7 @@ export const Segmented = memo(function Segmented({ node }: { node: UiElement }) 
   return (
     <Segments
       role="radio"
-      label={str(node.props, "label", "Options")}
+      label={str(node.props, "label") || list.map((o) => o.label).join(", ")}
       segments={list}
       index={list.findIndex((o) => o.key === key)}
       onChange={(i) => {

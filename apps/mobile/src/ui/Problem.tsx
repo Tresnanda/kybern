@@ -215,7 +215,7 @@ function ModelBanner({ problem, onRetry }: { problem: ProblemModel; onRetry?: ()
 export function showProblemToast(problem: ProblemModel, retry?: () => void) {
   const action = retry
     ? { title: "Try again", icon: "arrow.clockwise" as const, onPress: retry }
-    : problem.detail
+    : problem.detail && problem.kind !== "offline" && problem.kind !== "machine_offline" // nothing in it to pass on
       ? { title: "Copy details", icon: "doc.on.doc" as const, onPress: () => void Clipboard.setStringAsync(problem.detail).catch(() => {}) }
       : undefined;
   haptics.error();

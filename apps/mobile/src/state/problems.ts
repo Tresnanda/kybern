@@ -45,6 +45,9 @@ export interface PhoneContext {
   machine?: string;
   /** Said last when the person's work is safe: "Your message is saved." */
   note?: string;
+  /** For something the phone does not send by itself later: what happened while the computer was out of reach, and what to
+   *  do once it is back ("Choose again"). Reconnecting alone must not read as sending. */
+  unsent?: { title: string; again: string };
 }
 
 /** The tone and glyph a kind of problem wears. */
@@ -119,7 +122,9 @@ export function problemModel(rawError: unknown, context: PhoneContext): ProblemM
     case "update_needed":
       return make(view.title, `Update Kybern on ${where}, then try again.`, [{ id: "retry", label: "Try again" }]);
     case "offline":
-      if (!view.subject && !name) return make("Can't reach your computer", "Check your connection and that it is awake. Kybern keeps trying.", [...retryButton, MACHINES]);
+      if (context.unsent) return make(context.unsent.title, `Can't reach ${where}. ${context.unsent.again} once it is back.`, [...retryButton, MACHINES]);
+      if (!view.subject && !name) return make("Can't reach your computer", "Check your connection and that it is awake. Kybern reconnects by itself.", [...retryButton, MACHINES]);
+      if (!hinted) return make(view.title, "Make sure it is awake and online. Kybern reconnects by itself.", [...retryButton, MACHINES]);
       return make(view.title, view.body, [...retryButton, MACHINES]);
     // The MCP gateway is set up and signed in to on the computer (Settings → Tools there); the phone only checks again.
     case "mcp_sign_in_required":
@@ -133,6 +138,7 @@ export function problemModel(rawError: unknown, context: PhoneContext): ProblemM
     case "mcp_upstream_redirect":
       return make(view.title, `Kybern never follows a redirect with your sign-in. Check the server's address in Settings → Tools on ${where}.`, retryButton);
     case "machine_offline":
+      if (context.unsent) return make(context.unsent.title, `Can't reach ${where}. ${context.unsent.again} once it is back.`, [...retryButton, MACHINES]);
       return make(view.title, view.body, [...retryButton, MACHINES]);
     case "internal":
       if (view.subject === "clock") return make("Check this phone's clock", `This phone and ${where} disagree about the time. Turn on automatic time on both, then try again.`, retryButton);

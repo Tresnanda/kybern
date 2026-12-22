@@ -25,6 +25,7 @@ import { InboundBanner } from "../../src/features/InboundBanner";
 import { InspectorColumn } from "../../src/features/Inspector";
 import { TranscriptRow } from "../../src/features/Transcript";
 import { ThreadPanels } from "../../src/features/ThreadPanels";
+import { useToastClearance } from "../../src/ui/Toast";
 import { SubagentDivider, SubagentEndRow } from "../../src/features/SubagentDividers";
 import { onEditPending, sendWithPending, settlePending, usePendingSends, withPending } from "../../src/state/pendingSends";
 import { WorkspaceMenu, WorkspacePill } from "../../src/features/WorkspaceMenu";
@@ -314,6 +315,8 @@ export default function ThreadScreen() {
     if (outgoing && outgoingRows.received) sendMotion.received(outgoing.id);
   }, [outgoing?.id, outgoingRows.received, sendMotion.received]);
   const list = useRef<LegendListRef>(null);
+  // Notices stand clear of the composer and what is stacked on it.
+  useToastClearance(footerHeight, focused);
   const userScrolled = useRef(false);
   const historyGate = useMemo(() => createHistoryPagingGate(), [id]);
   const scrollGeometry = useRef({ distance: Infinity, height: 0 });
