@@ -66,7 +66,7 @@ for (const reply of args) {
     await one('slider-drag', /^ui-.*-slider$/, async b => {
       const y = b.y + b.height / 2, x = (at: number) => b.x + 8 + (b.width - 16) * at
       await f.app.mouse.move({ x: x(0.35), y }); await f.app.mouse.down({ x: x(0.35), y })
-      await steps(90, at => f.app.mouse.move({ x: x(0.35 + 0.5 * at), y }))
+      await steps(90, at => f.app.mouse.move({ x: x(0.35 + 0.5 * at), y }, { pressedButton: 0 }))
       await f.app.mouse.up({ x: x(0.85), y })
     })
     await one('segmented', /^ui-.*-(week|month)$/, async () => { for (const id of ['week', 'month', 'week', 'month']) { await f.app.getByTestId(found.find(x => x.startsWith('ui-') && x.endsWith(`-${id}`))!).click(); await Bun.sleep(300) } })
