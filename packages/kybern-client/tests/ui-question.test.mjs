@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chosenAnswers } from "../src/requestCards.ts";
 import { answeredOption, unshownAnswer } from "../src/ui/replies.ts";
-import { blockAnswer, lateReply, questionDrawing, questionOutcome, questionReplies, questionUi, typedAnswer } from "../src/ui/question.ts";
+import { asksWithBlock, blockAnswer, lateReply, questionDrawing, questionOutcome, questionReplies, questionUi, typedAnswer } from "../src/ui/question.ts";
 
 const card = (input = {}, extra = {}) => ({
   id: "a1",
@@ -83,4 +83,12 @@ test("the plain card stands in when the block cannot answer", () => {
   // The part that would have replied may be the one that failed.
   assert.equal(at("<Text>Hi</Text><Choice options={x} />", [node("Text"), error]), "both");
   assert.equal(at("<Choice options={['A']} /><Oops />", [node("Stack", {}, [choice]), error]), "block");
+});
+
+test("the call that asked is known by its block, in every harness's spelling", () => {
+  const ui = "<Choice options={['A']} />";
+  assert.equal(asksWithBlock({ name: "mcp__kybern__kybern_ask_user", input: { ui } }), true);
+  assert.equal(asksWithBlock({ name: "kybern_ask_user", input: { arguments: { ui } } }), true);
+  assert.equal(asksWithBlock({ name: "kybern_ask_user", input: { questions: [] } }), false);
+  assert.equal(asksWithBlock({ name: "kybern_html_publish", input: { ui } }), false);
 });

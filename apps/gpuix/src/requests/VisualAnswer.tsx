@@ -3,6 +3,7 @@
 // the one submit control: the answer bar under the figure. Typing a message instead answers as `replied`; Skip denies.
 // While the figure is out of view, a stub above the composer says what is waiting. Once answered, the bar becomes a
 // one-line receipt and the picture is redrawn in the page's answered look (`kybern-visual-lock`).
+import type { StyleDesc } from '@gpuix/react'
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { DashboardSquare01Icon, Hold04Icon, SlidersHorizontalIcon, ArrowTurnBackwardIcon, ArrowUp02Icon, Cancel01Icon } from '@hugeicons/core-free-icons'
 import type { ApprovalRequest, HtmlVisual, JsonValue, UserMessage, VisualAnswerRecord } from '../../../../packages/kybern-client/src/types.ts'
@@ -123,9 +124,24 @@ export function useVisualAnswer(visual: HtmlVisual, record: VisualAnswerRecord |
   }
 }
 
+/** The bar under something that waits for the reader (a figure, a block): its surface, and the tile that leads it. */
+export function useWaitingBar(): StyleDesc {
+  const t = useTheme(), c = useControls(), g = useGlass()
+  const light = t.variant === 'light'
+  return { display: 'flex', alignItems: 'center', gap: 10, paddingTop: 8, paddingBottom: 8, paddingLeft: 12, paddingRight: 8, borderRadius: 12,
+    backgroundColor: g.on ? 'rgba(51, 134, 214, 0.13)' : c.acc(light ? 0.055 : 0.09),
+    boxShadow: { offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 1, color: c.acc(light ? 0.18 : 0.24), inset: true } }
+}
+export function WaitingTile({ icon }: { icon: string }) {
+  const t = useTheme(), c = useControls()
+  return <div style={{ display: 'flex', width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: 7, flexShrink: 0, backgroundColor: c.acc(t.variant === 'light' ? 0.12 : 0.2) }}>
+    <Icon source={icon} size={14} color={c.accentFg} />
+  </div>
+}
+
 /** Under a waiting figure, in place of the caption: what is asked, the hint, the figure's `tools`, Skip and the one send button. */
 export function AnswerBar({ ask, live, tools, onReply }: { ask: VisualAsk; live: boolean; tools?: ReactNode; onReply?: () => void }) {
-  const t = useTheme(), c = useControls(), g = useGlass()
+  const t = useTheme(), c = useControls(), surface = useWaitingBar()
   // No embedded page to choose in: the bar says so, offers the composer to answer in words, and Skip. There is no send button.
   const words = !webHost.available
   const copy = answerBarCopy(webHost.available, ask.kind, ask.agent, ask.draftLabel)
@@ -135,13 +151,8 @@ export function AnswerBar({ ask, live, tools, onReply }: { ask: VisualAsk; live:
   const hint = ask.state === 'error' ? ANSWER_COPY.sendError : ask.late ? `${ask.agent} stopped waiting. Send ${ask.draftLabel} as a message.` : copy.hint
   return <div testId="visual-answer-bar" role="group" aria-label={answerTitle(ask.kind, ask.agent)} tabIndex={0}
     onKeyDown={e => { if (e.key === 'enter' && ready) ask.submit() }}
-    style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: live ? 16 : 10, paddingTop: 8, paddingBottom: 8, paddingLeft: 12, paddingRight: 8, borderRadius: 12,
-      backgroundColor: g.on ? 'rgba(51, 134, 214, 0.13)' : c.acc(light ? 0.055 : 0.09),
-      boxShadow: { offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 1, color: c.acc(light ? 0.18 : 0.24), inset: true },
-      focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 2 } }}>
-    <div style={{ display: 'flex', width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: 7, flexShrink: 0, backgroundColor: c.acc(light ? 0.12 : 0.2) }}>
-      <Icon source={GLYPH[ask.kind]} size={14} color={c.accentFg} />
-    </div>
+    style={{ ...surface, marginTop: live ? 16 : 10, focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 2 } }}>
+    <WaitingTile icon={GLYPH[ask.kind]} />
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
       <Label color={t.text} size={13} lineHeight={18} weight={600} truncate>{ask.late ? `${ask.agent} went on without your choice` : copy.title}</Label>
       <div testId="visual-answer-hint" style={{ display: 'flex', minWidth: 0 }}><Label color={ask.state === 'error' ? t.red : t.textSecondary} size={12} lineHeight={17} truncate={!words} style={words ? { whiteSpace: 'normal', lineClamp: 2 } : undefined}>{hint}</Label></div>
@@ -179,6 +190,12 @@ export function AnswerReceipt({ record, ask, title, tools }: { record: VisualAns
   </div>
 }
 
+/** Whether what `id` registered (`setAnswerOnScreen`) is in view. */
+export function useAnswerOnScreen(id: string | null): boolean {
+  useVersion()
+  return !!id && (onScreen.get(id) ?? false)
+}
+
 /** Whether the waiting visual's stub belongs above the composer: only while its figure is out of view. */
 export function useVisualAnswerStub(approval: ApprovalRequest | null): boolean {
   useVersion()
@@ -188,19 +205,22 @@ export function useVisualAnswerStub(approval: ApprovalRequest | null): boolean {
 
 /** Above the composer while the waiting figure is scrolled away (the StackedPanel slot). */
 export function VisualAnswerStub({ approval, count }: { approval: ApprovalRequest; count: number }) {
-  const t = useTheme(), c = useControls()
   const input = visualAnswerInput(approval)!
   const provider = useApp(s => s.open.thread?.provider.kind)
   const kind = answerKind(input.schema ?? null)
+  return <WaitingStub id={input.visual_id} icon={GLYPH[kind]} title={answerStubTitle(kind, agentName(provider), input.title)} hint={answerStubHint(webHost.available, ANSWER_COPY.stubHint)} count={count} />
+}
+
+/** What waits out of view, and Show. `id` is what registered `registerAnswerReveal`. */
+export function WaitingStub({ id, icon, title, hint, count }: { id: string; icon: string; title: string; hint: ReactNode; count: number }) {
+  const t = useTheme(), c = useControls()
   return <div testId="visual-answer-stub" style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingTop: 12, paddingBottom: 10, paddingLeft: 14, paddingRight: 10 }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-      <div style={{ display: 'flex', width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: 7, flexShrink: 0, backgroundColor: c.acc(t.variant === 'light' ? 0.12 : 0.2) }}>
-        <Icon source={GLYPH[kind]} size={14} color={c.accentFg} />
-      </div>
-      <Label color={t.text} size={14} lineHeight={20} weight={600} truncate style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{answerStubTitle(kind, agentName(provider), input.title)}</Label>
+      <WaitingTile icon={icon} />
+      <Label color={t.text} size={14} lineHeight={20} weight={600} truncate style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{title}</Label>
       {count > 1 && <Label color={c.accentFg} size={11.5} lineHeight={14} weight={600}>{`1 of ${count}`}</Label>}
-      <Button size="sm" variant="secondary" testId="visual-answer-show" icon={UP} style={{ height: 26 }} onClick={() => reveals.get(input.visual_id)?.()}>{ANSWER_COPY.show}</Button>
+      <Button size="sm" variant="secondary" testId="visual-answer-show" icon={UP} style={{ height: 26 }} onClick={() => reveals.get(id)?.()}>{ANSWER_COPY.show}</Button>
     </div>
-    <Label color={t.textTertiary} size={12} lineHeight={17} style={{ marginLeft: 34 }}>{answerStubHint(webHost.available, ANSWER_COPY.stubHint)}</Label>
+    <div style={{ display: 'flex', marginLeft: 34, minWidth: 0 }}>{typeof hint === 'string' ? <Label color={t.textTertiary} size={12} lineHeight={17}>{hint}</Label> : hint}</div>
   </div>
 }

@@ -5,6 +5,7 @@
 // Copy, choices and the RPCs (`approvals.respond`, `threads.answer`,
 // `threads.interrupt`) are the desktop's.
 import { useEffect, type ReactNode } from 'react'
+import { useAfter } from '../dock/loading.tsx'
 import { questionDeadline } from '../../../../packages/kybern-client/src/requestCards.ts'
 import { isUserInput, connectorApproval } from '../../../../packages/kybern-client/src/userInput.ts'
 import { isElementPick, pickRequestInput } from '../../../../packages/kybern-client/src/pickRequest.ts'
@@ -19,7 +20,12 @@ import { PanelEnter, PanelPresence } from '../requests/Panel.tsx'
 import { SecretRequestPanel } from '../requests/Secret.tsx'
 import { ProvisionRequestPanel } from '../requests/Provision.tsx'
 import { provisionCardInput } from '../../../../packages/kybern-client/src/provision.ts'
-import { isVisualAnswerCard, useVisualAnswerStub, VisualAnswerStub } from '../requests/VisualAnswer.tsx'
+import { isVisualAnswerCard, useAnswerOnScreen, useVisualAnswerStub, VisualAnswerStub, WaitingStub } from '../requests/VisualAnswer.tsx'
+import { answersInBlock, useQuestionDrawing, useQuestionProbe } from '../requests/uiQuestion.ts'
+import { QUESTION_COPY, type QuestionDrawing } from '../../../../packages/kybern-client/src/ui/question.ts'
+import { agentName } from '../requests/model.ts'
+import { Countdown } from '../ui/AskBlock.tsx'
+import { T } from './glyphs.ts'
 import { PickRequestPanel } from '../requests/Pick.tsx'
 import { ActivityPanels, useRequestActivity } from '../requests/Activity.tsx'
 import { ComposerTray, trayVisible } from '../requests/ComposerTray.tsx'
@@ -27,7 +33,7 @@ import { loadQueue, useComposer } from '../composer/store.ts'
 import { CoordinatorCard, TidyNotesCard } from '../coordinator/Cards.tsx'
 import { useTidyOffer } from '../coordinator/tidy.ts'
 import { ApprovalCard } from '../requests/ApprovalCard.tsx'
-import { AsyncQuestionPanel, UserInputPanel } from '../requests/Question.tsx'
+import { AsyncQuestionPanel, splitQuestion, UserInputPanel } from '../requests/Question.tsx'
 import { isRowCard } from '../requests/actions.ts'
 import { loginRequestInput, permissionRequestInput, promptRequestInput } from '../../../../packages/kybern-client/src/requestCards.ts'
 import { LoginRequestPanel } from '../requests/Login.tsx'
@@ -38,7 +44,7 @@ import { forgetCardHold, useCardHold } from '../requests/typingGuard.ts'
 import { TypingHint } from '../requests/TypingHint.tsx'
 import { threadProvider } from '../requests/actions.ts'
 import { useApp, usePaneAccess } from '../state.ts'
-import { ThemeScope, useTheme } from '../ui.tsx'
+import { Label, ThemeScope, useTheme } from '../ui.tsx'
 import { GlassEdge } from '../kit/GlassEdge.tsx'
 import { frostBackdrop, frostFill, frostQuietTheme, useGlass } from '../platform/glass.ts'
 
@@ -51,18 +57,22 @@ const RADIUS = 19.2
 export function useBlockingRequest(): boolean {
   const approval = useApp((s) => (s.selectedId ? s.open.pendingApprovals[0] ?? null : null))
   const phase = useRequestProgress(approval?.id ?? '')?.phase
-  const takes = !!approval && takesComposer(approval, phase)
+  const drawing = useQuestionDrawing(approval)
+  const takes = !!approval && takesComposer(approval, phase, drawing)
   const held = useCardHold(takes ? approval.id : null)
   return takes && !held
 }
 
-const takesComposer = (a: ApprovalRequest, phase?: string) => (isUserInput(a) && !connectorApproval(a)) || ownForm(a, phase)
+/** A question that waits in its block (`drawing`) leaves the composer to type an answer in. */
+const takesComposer = (a: ApprovalRequest, phase?: string, drawing: QuestionDrawing | null = null) => !answersInBlock(drawing) && ((isUserInput(a) && !connectorApproval(a)) || ownForm(a, phase))
 
 /** Cards that are their own closed form: the secret and password prompts, an agent's schedule proposal, a pick of a file, image or window (an element pick is
  *  a choice card and keeps the composer), the Coordinator's proposals, and the sign-in card while it takes a pasted code. */
 const closedPick = (a: ApprovalRequest) => { const pick = pickRequestInput(a); return !!pick && !isElementPick(pick.kind) }
 const ownForm = (a: ApprovalRequest, phase?: string) =>
   !!secretRequestInput(a) || !!scheduleProposalInput(a) || !!mcpProposalInput(a) || !!provisionCardInput(a) || !!promptRequestInput(a) || closedPick(a) || !!briefProposalInput(a) || !!settingsProposalInput(a) || !!noteChangesProposalInput(a) || (phase === 'paste_code' && !!loginRequestInput(a))
+
+const STUB_AFTER_MS = 250
 
 /** The open thread's pending approval or question, or nothing. */
 export function ThreadRequests() {
@@ -82,10 +92,17 @@ function RequestStack({ threadId }: { threadId: string }) {
   const first = pending[0] ?? null
   // A waiting visual is answered under its figure; it takes this slot only while the figure is out of view.
   const stub = useVisualAnswerStub(first)
-  const arrived = first && isVisualAnswerCard(first) && !stub ? null : first
+  // So is a question with a block, once the block draws and unless nothing in it can answer (`requests/uiQuestion.ts`).
+  useQuestionProbe(first)
+  const drawing = useQuestionDrawing(first)
+  const inBlock = answersInBlock(drawing)
+  const shown = useAnswerOnScreen(inBlock ? first!.id : null)
+  // The transcript scrolls a new block into view: the stub waits for that, so it is not up for the first frames.
+  const away = useAfter(drawing === 'block' && !shown, STUB_AFTER_MS)
+  const arrived = first && ((isVisualAnswerCard(first) && !stub) || (inBlock && !away)) ? null : first
   const phase = useRequestProgress(arrived?.id ?? '')?.phase
   // A card that would take the composer waits while the reader types: the hint stands in for it until they pause.
-  const takes = !!arrived && takesComposer(arrived, phase)
+  const takes = !!arrived && takesComposer(arrived, phase, drawing)
   const held = useCardHold(takes ? arrived.id : null)
   const approval = held ? null : arrived
   useCardHoldEffects(arrived, held)
@@ -99,7 +116,7 @@ function RequestStack({ threadId }: { threadId: string }) {
   const [tidy, setTidy] = useTidyOffer(projectId)
   const showTidy = !!projectId && !!tidy?.offer && !request && !held
   const visible = !!(request || held || activity.visible || showTray || showTidy)
-  const closed = !!approval && takesComposer(approval, phase)
+  const closed = !!approval && takesComposer(approval, phase, drawing)
   return (
     <PanelPresence show={visible}>{pending.length > 1 && <QueueSlivers count={pending.length} />}<StackedPanel closed={closed}>
       {/* `t-panel-enter`: each request rises into the stack as it arrives. */}
@@ -110,7 +127,7 @@ function RequestStack({ threadId }: { threadId: string }) {
       {/* A password prompt always rises in, even right after a keyboard answer: a private prompt must be seen arriving. */}
       {request && <PanelEnter key={approval ? approval.id : questions[0]!.id} always={!!approval && !!promptRequestInput(approval)}>
         {approval ? (
-          <ApprovalRequestCard threadId={threadId} approval={approval} count={pending.length} />
+          inBlock ? <QuestionStub approval={approval} count={pending.length} /> : <ApprovalRequestCard threadId={threadId} approval={approval} count={pending.length} />
         ) : (
           <AsyncQuestionPanel threadId={threadId} request={questions[0]!} count={questions.length} />
         )}
@@ -181,6 +198,14 @@ export function StackedPanel({ children, closed }: { children: ReactNode; closed
       <ThemeScope theme={frostQuietTheme(t, g, fill)}>{children}</ThemeScope>
     </div>
   )
+}
+
+/** A question whose block is out of view: the question itself, and what a deadline will do. */
+function QuestionStub({ approval, count }: { approval: ApprovalRequest; count: number }) {
+  const t = useTheme()
+  const provider = useApp((s) => s.open.thread?.provider.kind)
+  const hint = questionDeadline(approval) ? <Countdown approval={approval} /> : <Label color={t.textTertiary} size={12} lineHeight={17} truncate>{splitQuestion(approval.summary).title}</Label>
+  return <WaitingStub id={approval.id} icon={T.question} title={QUESTION_COPY.waiting(agentName(provider))} hint={hint} count={count} />
 }
 
 function ApprovalRequestCard({ threadId, approval, count }: { threadId: ThreadId; approval: ApprovalRequest; count: number }) {

@@ -7,7 +7,7 @@
 
 import { DAEMON_RESTARTED, questionsFor, replyLabel } from "../userInput.ts";
 import { autoAnswer, chosenAnswers, replyInChatMessage, TIMED_OUT, TURN_ENDED } from "../requestCards.ts";
-import type { ApprovalDecision, ApprovalRequest, RequestAnswerer, UserMessage } from "../types.ts";
+import type { ApprovalDecision, ApprovalRequest, RequestAnswerer, ToolCall, UserMessage } from "../types.ts";
 import type { UiBlockState, UiHostAction, UiNode } from "./contract.ts";
 import { isHandlerRef } from "./contract.ts";
 import type { UiAnswer, UiBlockReplies } from "./replies.ts";
@@ -22,6 +22,14 @@ export function questionUi(approval: Question | null | undefined): string | null
   const input = approval.input as Record<string, unknown> | null;
   const ui = input && typeof input === "object" ? input.ui : null;
   return typeof ui === "string" && ui.trim() ? ui : null;
+}
+
+/** Whether a tool call is the one that asked with a block: the block stands for it. Harnesses name Kybern's tools each their
+ *  own way ("mcp__kybern__kybern_ask_user"), and some wrap the arguments. */
+export function asksWithBlock(call: Pick<ToolCall, "name" | "input">): boolean {
+  if (!call.name.endsWith("kybern_ask_user")) return false;
+  const input = recordOf(call.input);
+  return typeof (input?.ui ?? recordOf(input?.arguments)?.ui) === "string";
 }
 
 /** Names the block where a fence would have its message (`ReplySource.message_id`, with fence 0). */

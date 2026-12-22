@@ -872,7 +872,7 @@ const LaunchGroupRow = memo(function LaunchGroupRow({ kind, blocks, ctx }: { kin
 export { isDelegationLaunchBlock }
 
 /** The agent that answered for the user, under its current name (titles change after the answer); the lead is "Coordinator". */
-function answererNow(by: RequestAnswerer): RequestAnswerer {
+export function answererNow(by: RequestAnswerer): RequestAnswerer {
   const thread = getState().threads.find((t) => t.id === by.thread_id) ?? getNav().children[by.thread_id]
   if (!thread) return by
   return { ...by, title: thread.coordinator_project_id ? 'Coordinator' : thread.title || by.title }

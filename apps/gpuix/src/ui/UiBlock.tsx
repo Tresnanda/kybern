@@ -49,10 +49,8 @@ function keptOf(session: UiBlockSession) {
   return kept
 }
 
-/** The block in the transcript. `messageKey` (`uiMessageKey`) and `fence` name it: the live row and the settled answer share
- *  one session (a slider moved while the reply streamed keeps its value after it settles), and a reply says where it came
- *  from. `complete`: the fence closed; `settled`: the whole message arrived. */
-export const UiBlock = memo(function UiBlock({ source, complete, settled, messageKey, fence, threadId }: { source: string; complete: boolean; settled: boolean; messageKey: string; fence: number; threadId: string | null }) {
+/** Where a block is: its measured width (a good guess before the first layout) and what its host reads when the block asks. */
+export function useBlockPlace() {
   const t = useTheme()
   const pane = usePaneAccess()
   const [ref, measured] = useBoxWidth()
@@ -61,6 +59,29 @@ export const UiBlock = memo(function UiBlock({ source, complete, settled, messag
   // The host reads the latest pane, width and theme when the block asks, not the first ones.
   const live = useRef({ paneId: pane.id, width, dark: t.variant === 'dark' })
   live.current = { paneId: pane.id, width, dark: t.variant === 'dark' }
+  return { ref, width, live }
+}
+
+/** A block's session while its row is mounted. Timers stop offscreen, in a hidden window and in an inactive pane. */
+export function useBlockSession(source: string, complete: boolean, hold: () => UiBlockSession, drop: (session: UiBlockSession) => void, deps: readonly unknown[]) {
+  const [session, setSession] = useState<UiBlockSession | null>(null)
+  useEffect(() => {
+    const held = hold()
+    setSession(held)
+    return () => drop(held)
+  }, deps)
+  useEffect(() => { session?.update(source, complete) }, [session, source, complete])
+  const loop = useLoopRunning(!!session)
+  const running = useRowOnScreen() && loop.running
+  useEffect(() => { session?.setVisible(running) }, [session, running])
+  return { session, ref: loop.ref }
+}
+
+/** The block in the transcript. `messageKey` (`uiMessageKey`) and `fence` name it: the live row and the settled answer share
+ *  one session (a slider moved while the reply streamed keeps its value after it settles), and a reply says where it came
+ *  from. `complete`: the fence closed; `settled`: the whole message arrived. */
+export const UiBlock = memo(function UiBlock({ source, complete, settled, messageKey, fence, threadId }: { source: string; complete: boolean; settled: boolean; messageKey: string; fence: number; threadId: string | null }) {
+  const { ref, width, live } = useBlockPlace()
   const cacheKey = uiBlockKey(messageKey, fence)
   const from = useMemo<ReplySource>(() => ({ message_id: messageKey, fence }), [messageKey, fence])
   const replies = useBlockReplies(threadId, from)
@@ -70,30 +91,22 @@ export const UiBlock = memo(function UiBlock({ source, complete, settled, messag
     if (!threadId) return { environment, act() {} }
     return { environment, act: action => { threadHost({ paneId: live.current.paneId, threadId, source: from, environment }).act(action); tellActed(cacheKey, action.kind) } }
   }, [threadId, from, cacheKey])
-  const [session, setSession] = useState<UiBlockSession | null>(null)
-  useEffect(() => {
-    const held = acquireUiSession(cacheKey, () => createUiSession(host))
-    setSession(held)
-    return () => releaseUiSession(cacheKey, held)
-  }, [cacheKey, host])
-  useEffect(() => { session?.update(source, complete) }, [session, source, complete])
-  // Timers stop offscreen, in a hidden window and in an inactive pane.
-  const loop = useLoopRunning(!!session)
-  const running = useRowOnScreen() && loop.running
-  useEffect(() => { session?.setVisible(running) }, [session, running])
+  const { session, ref: loop } = useBlockSession(source, complete, () => acquireUiSession(cacheKey, () => createUiSession(host)), held => releaseUiSession(cacheKey, held), [cacheKey, host])
   const acted = useMemo(() => (listener: Acted) => listenActed(cacheKey, listener), [cacheKey])
-  return <div ref={node => { ref.current = node; loop.ref.current = node }} testId="ui-block" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+  return <div ref={node => { ref.current = node; loop.current = node }} testId="ui-block" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
     {session && <UiBlockView session={session} width={width} source={source} threadId={threadId} interactive={!!threadId} act={host.act} onActed={acted} streaming={!complete} replies={replies} canReply={canReply}
       {...(threadId && settled && canReply ? { onFix: failure => askToFix(threadId, { source: from, code: source, ...failure }) } : {})} />}
   </div>
 })
 
 /** A session drawn: the gallery uses it directly with fixture sessions. `streaming`: the fence is still being written. */
-export function UiBlockView({ session, width, source, threadId, interactive = true, act, onActed, streaming = false, replies, canReply = true, onFix }: {
+export function UiBlockView({ session, width, source, threadId, interactive = true, act, onActed, streaming = false, replies, canReply = true, onFix, outcomeBelow = false }: {
   session: UiBlockSession; width: number; source?: string; threadId: string | null; interactive?: boolean; act?: (action: UiAction) => void; onActed?: (listener: Acted) => () => void; streaming?: boolean
   /** What the conversation says about the block; undefined where there is none (the gallery). */
   replies?: UiBlockReplies | null; canReply?: boolean
   onFix?: (failure: { message: string; detail?: string }) => void
+  /** Something under the block already says how it was answered. */
+  outcomeBelow?: boolean
 }) {
   const state = useSyncExternalStore(session.subscribe.bind(session), session.state.bind(session))
   const text = useRef(source)
@@ -121,7 +134,7 @@ export function UiBlockView({ session, width, source, threadId, interactive = tr
   const waiting = useAfter(streaming && empty, WAIT_MS)
   if (state.status === 'failed') return <FailedBlock source={source ?? ''} message={state.error?.message ?? 'This interface could not be drawn'} {...(state.error?.detail ? { detail: state.error.detail } : {})} asked={!!replies?.fixAsked} {...(onFix ? { onFix } : {})} />
   if (empty) return waiting ? <Waiting /> : null
-  const answer = unshownAnswer(state.nodes, replies)
+  const answer = outcomeBelow ? null : unshownAnswer(state.nodes, replies)
   return <UiContext.Provider value={context}>
     <Available width={width}>
       <div testId="ui-block-body" data-status={state.status} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingTop: 4, paddingBottom: 6 }}>

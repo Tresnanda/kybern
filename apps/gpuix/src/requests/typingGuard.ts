@@ -112,8 +112,11 @@ const guard = createGuard({
   clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 })
 
+const typists = new Set<() => void>()
 /** The composer received a key. Called on every edit that comes from the keyboard. */
-export const noteKeystroke = guard.keystroke
+export function noteKeystroke() { guard.keystroke(); for (const listener of typists) listener() }
+/** Hears every key that goes into a composer: a question answered by typing there stops its countdown. */
+export const onKeystroke = (listener: () => void) => { typists.add(listener); return () => { typists.delete(listener) } }
 export const isCardHeld = guard.isHeld
 export const releaseCard = guard.release
 export const forgetCardHold = guard.forget
