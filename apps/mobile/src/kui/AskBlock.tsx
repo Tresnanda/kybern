@@ -137,10 +137,12 @@ function useLineRoom(threadId: string, shown: boolean) {
   useLayoutEffect(() => {
     if (shown) left.current.steps = now;
   }, [shown, now]);
+  // Given up for good: the count of steps falls again when the turn folds its work, and the room would come back.
+  if (!shown && left.current.steps !== now) left.current = { height: 0, steps: -1 };
   const onLine = useCallback((height: number) => {
     left.current.height = height;
   }, []);
-  return { room: !shown && left.current.steps === now ? left.current.height : 0, onLine };
+  return { room: shown ? 0 : left.current.height, onLine };
 }
 
 function WaitingLine({ approval, onHeight }: { approval: ApprovalRequest; onHeight: (height: number) => void }) {
@@ -152,7 +154,7 @@ function WaitingLine({ approval, onHeight }: { approval: ApprovalRequest; onHeig
   useEffect(() => {
     if (failure) AccessibilityInfo.announceForAccessibility(failure);
   }, [failure]);
-  // The words change length as the countdown pauses; under a finger the line only ever grows.
+  // The words change length as the countdown pauses and go when it is held; under a finger the line only ever grows.
   const [tallest, setTallest] = useState(0);
   return (
     <View
@@ -161,7 +163,7 @@ function WaitingLine({ approval, onHeight }: { approval: ApprovalRequest; onHeig
         onHeight(height);
         if (counts && height > tallest) setTallest(height);
       }}
-      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 16, paddingTop: 8, minHeight: counts ? tallest : undefined }}
+      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 16, paddingTop: 8, minHeight: tallest || undefined }}
     >
       <View ref={line} accessible style={{ flexGrow: 1, flexShrink: 1, flexBasis: 200, gap: 2, paddingVertical: 6 }}>
         <T variant="footnote" tone="secondary">
@@ -173,7 +175,7 @@ function WaitingLine({ approval, onHeight }: { approval: ApprovalRequest; onHeig
           </T>
         ) : counts ? (
           <T variant="footnote" tone="secondary" style={{ fontVariant: ["tabular-nums"] }}>
-            {deadline.text}
+            {deadline.text.replace(/ (\S+)$/, "\u00a0$1")}
           </T>
         ) : null}
       </View>
@@ -187,7 +189,7 @@ function WaitingLine({ approval, onHeight }: { approval: ApprovalRequest; onHeig
 
 function LineAction({ label, spoken = label, disabled, onPress }: { label: string; spoken?: string; disabled?: boolean; onPress: () => void }) {
   return (
-    <Tap label={spoken} disabled={disabled} onPress={onPress} style={{ justifyContent: "center" }}>
+    <Tap label={spoken} disabled={disabled} onPress={onPress} style={{ justifyContent: "center", alignItems: "flex-end" }}>
       <T variant="footnote" tone="accent" style={{ fontWeight: "500" }}>
         {label}
       </T>
