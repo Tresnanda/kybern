@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.34.0
+
+<!-- kybern-release-title: Answers that read like a page -->
+<!-- kybern-release-summary: The answers agents draw got a new look: one clean page with a title, key numbers and sections, calmer charts and a touch of colour. -->
+
+- **One page per answer.** An answer with a title is laid out as a single page: the title, a row of key numbers, then sections split by thin lines. No more grey boxes stacked in the reply.
+- **Calmer charts.** Up to three series share one blue in different strengths, fills fade out, and line charts mark the latest point. Values are always written out too.
+- **A touch of colour.** Icons sit in small tinted tiles, each with a colour of its own, so a list is quicker to scan.
+- **Options you can press.** Agents can offer choices as cards that change what's below, by mouse, touch or keyboard.
+- **Tidier forms.** Fields line up, and a number field has its minus and plus inside.
+- **Agents compose better.** They now lead with the answer and build a small page around it, instead of a lone table.
+- **On your phone too.** Kybern 0.3.0 for Android gets the new look as an app update, with nothing to install.
+
 ## 0.33.0
 
 <!-- kybern-release-title: Answers you can use, not just read -->
