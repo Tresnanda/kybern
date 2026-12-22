@@ -256,14 +256,17 @@ function wordsOf(v, depth) {
   return text;
 }
 
+/** Elements whose text is a sentence, which can hold a piece of code. */
+var PROSE = { __proto__: null, Text: 1, Cell: 1, Item: 1, Step: 1, Event: 1, Callout: 1 };
 function element(type, props, children) { return { $$k: ELEMENT, type: type, props: props, children: children, open: false, key: undefined }; }
-/** What a cell says, with \`code\` written the Markdown way as code; null when it is plain text or a figure. */
+/** What a cell or a sentence says, with \`code\` written the Markdown way as code; null when it is plain text or a figure. */
 function cellParts(v) {
   if (v && typeof v === "object" && (v.$$k === ELEMENT || (isArray(v) && v.some(function (part) { return part && part.$$k === ELEMENT; })))) return [v];
   if (typeof v !== "string") return null;
   var bits = v.split("\`");
-  // Only whole pairs, each around something: a lone mark is a character like any other.
-  if (bits.length < 3 || bits.length % 2 === 0) return null;
+  // Whole pairs, each around something. A mark left over (the next pair, still being written) is a character like any other.
+  if (bits.length % 2 === 0) { var rest = bits.pop(); bits[bits.length - 1] += "\`" + rest; }
+  if (bits.length < 3) return null;
   var parts = [];
   for (var k = 0; k < bits.length; k++) {
     if (k % 2 && (!bits[k].trim() || bits[k].indexOf("\\n") >= 0)) return null;
@@ -391,7 +394,12 @@ function emit(raw, id, depth, list, nest) {
   }
   var node = { kind: "element", id: id, type: raw.type, props: props, children: [] };
   if (raw.open) node.open = true;
-  for (var i = 0; i < kids.length; i++) emit(kids[i], id + "." + segment(kids[i], i), depth + 1, node.children, 0);
+  for (var i = 0; i < kids.length; i++) {
+    var kid = kids[i];
+    // Agents write \`code\` in text as they do in Markdown.
+    if (typeof kid === "string" && PROSE[raw.type]) kid = cellParts(kid) || kid;
+    emit(kid, id + "." + segment(kid, i), depth + 1, node.children, 0);
+  }
   push(list, node);
 }
 

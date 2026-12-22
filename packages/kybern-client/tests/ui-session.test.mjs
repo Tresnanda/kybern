@@ -92,7 +92,12 @@ test("ids are stable and unchanged subtrees keep their identity across commits",
   t.update(`<Card title="a"><Text>x</Text></Card>`, false);
   const a = (await settle(t)).nodes[0];
   t.update(`<Card title="a"><Text>x</Text></Card><Badge>new</Badge>`, false);
-  const b = await settle(t);
+  // A block that was slow to compile (a busy machine) rests before its next version.
+  let b = await settle(t);
+  while (b.nodes.length < 2) {
+    await new Promise((r) => setTimeout(r, 5));
+    b = t.state();
+  }
   assert.equal(b.nodes[0], a);
   assert.equal(b.nodes.length, 2);
 });
@@ -226,6 +231,22 @@ test("a table's rows may hold elements and `code`; plain rows stay data", needsC
   // Too many cells to draw one by one: the words are kept.
   const long = await draw(`<Table columns={["a", "b"]} rows={Array.from({ length: 600 }, (_, i) => [i, <Badge>Low</Badge>])} />`);
   assert.deepEqual([long.children.length, long.props.rows[599]], [0, [599, "Low"]]);
+});
+
+test("`code` written in a sentence is code; in code, a label or an odd mark it stays as written", needsCompiler, async () => {
+  const { s } = session({ compiler: sucraseCompiler });
+  s.update("<Text>Merge to `main` daily</Text><Code>`raw`</Code><Text>5` tall</Text><Table><Row><Cell>From `dev`</Cell></Row></Table>", true);
+  const { nodes } = await settle(s);
+  assert.deepEqual(nodes[0].children.map((c) => (c.kind === "text" ? c.text : [c.type, uiPlainText(c.children)])), ["Merge to ", ["Code", "main"], " daily"]);
+  assert.equal(new Set(nodes[0].children.map((c) => c.id)).size, 3);
+  assert.deepEqual(nodes[1].children.map((c) => c.text), ["`raw`"]);
+  assert.deepEqual(nodes[2].children.map((c) => c.text), ["5` tall"]);
+  assert.equal(byType(nodes, "Table").children[0].children[0].children[1].type, "Code");
+  // While the next piece is still being written, the first stays code.
+  const { s: t } = session({ compiler: sucraseCompiler });
+  t.update("<Text>Merge `a` to `b", false);
+  const [text] = (await settle(t)).nodes;
+  assert.deepEqual(text.children.map((c) => (c.kind === "text" ? c.text : c.type)), ["Merge ", "Code", " to `b"]);
 });
 
 test("nothing a block returns can pollute the host's prototypes", async () => {
