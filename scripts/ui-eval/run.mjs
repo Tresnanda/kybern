@@ -3,7 +3,7 @@
 //
 //   bun scripts/ui-eval/run.mjs --pass <name> [--harness claude,codex] [--prompts quick|all|id,id]
 //     [--kybernd <file> --kybern <file> | --build] [--guide <section.md>] [--ui on|off] [--root <dir>] [--redo]
-//     [--codex-account-dir <CODEX_HOME>] [--timeout <seconds>]
+//     [--codex-account-dir <CODEX_HOME>] [--codex-model <id>] [--timeout <seconds>]
 //   bun scripts/ui-eval/run.mjs --preflight [--harness …]     says what is missing, in one line, and runs nothing
 //   bun scripts/ui-eval/run.mjs --print-guide                 the guide's Kybern UI section, to edit and pass to --guide
 //
@@ -34,9 +34,15 @@ const NEEDS_GB = 2;
 /** Failures in a row (a limit, an expired sign-in) after which a harness stops, so the rest of the pass is not burnt. */
 const GIVE_UP = 2;
 const FLAGS = new Set(["build", "redo", "preflight", "print-guide"]);
-const OPTIONS = new Set(["pass", "prompts", "harness", "ui", "root", "timeout", "kybernd", "kybern", "guide", "codex-account-dir"]);
+const OPTIONS = new Set(["pass", "prompts", "harness", "ui", "root", "timeout", "kybernd", "kybern", "guide", "codex-account-dir", "codex-model"]);
 
-const home = (file) => path.resolve(file.replace(/^~(?=$|\/)/, os.homedir()));
+const windows = process.platform === "win32";
+const home = (file) => path.resolve(file.replace(windows ? /^~(?=$|[\\/])/ : /^~(?=$|\/)/, () => os.homedir()));
+/** Windows writes one folder in several ways: any case, either slash, a \\?\ in front. */
+const samePath = (a, b) => {
+  const plain = (dir) => (windows ? dir.replace(/^\\\\\?\\/, "").replaceAll("/", "\\").toLowerCase() : dir);
+  return plain(a) === plain(b);
+};
 
 function parseArgs(argv) {
   const cache = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
@@ -77,10 +83,11 @@ function guideSection() {
 const codexHome = (args) => home(args["codex-account-dir"] ?? process.env.CODEX_HOME ?? "~/.codex");
 
 function binaries(args) {
-  const built = (name) => path.join(repo, "target/debug", name);
+  const exe = (name) => (windows ? `${name}.exe` : name);
+  const built = (name) => path.join(repo, "target/debug", exe(name));
   const kybernd = args.kybernd ? home(args.kybernd) : built("kybernd");
   // Released archives hold both side by side.
-  const beside = path.join(path.dirname(kybernd), "kybern");
+  const beside = path.join(path.dirname(kybernd), exe("kybern"));
   return { kybernd, kybern: args.kybern ? home(args.kybern) : args.kybernd && fs.existsSync(beside) ? beside : built("kybern") };
 }
 
@@ -170,10 +177,13 @@ async function startDaemon(bin, dataDir, { ui, codexAccountDir, guide }, started
   const settings = JSON.parse(shown.stdout);
   settings.kybern_ui = ui === "on";
   if (codexAccountDir) {
-    // Codex signs in per account folder (CODEX_HOME); a scratch daemon has none until it is pointed at one.
+    // Codex signs in per account folder (CODEX_HOME). Its own folder is every daemon's default account; only another one is
+    // named, for Kybern writes a setting into the config of a named account's folder.
     const codex = (settings.providers.codex ??= {});
-    codex.accounts = { ...(codex.accounts ?? {}), "ui-eval": { name: "ui-eval", directory: codexAccountDir } };
-    codex.default_account = "ui-eval";
+    const { "ui-eval": _, ...accounts } = codex.accounts ?? {};
+    const own = samePath(codexAccountDir, home("~/.codex"));
+    codex.accounts = own ? accounts : { ...accounts, "ui-eval": { name: "ui-eval", directory: codexAccountDir } };
+    codex.default_account = own ? "default" : "ui-eval";
   }
   const set = cli(bin, dataDir, ["settings", "set", "-"], JSON.stringify(settings));
   if (!set.ok) throw new Error(`could not turn kybern_ui ${ui}: ${set.stderr}`);
@@ -182,11 +192,16 @@ async function startDaemon(bin, dataDir, { ui, codexAccountDir, guide }, started
   console.log(`scratch daemon pid ${child.pid} on port ${port}, kybern_ui ${ui}`);
 }
 
-async function stopDaemon(child) {
+async function stopDaemon(bin, dataDir, child) {
   if (child.exitCode !== null) return;
-  child.kill("SIGTERM");
+  // Windows has no SIGTERM: a kill there gives the harnesses no time to save a sign-in they are refreshing, and leaves
+  // them running. The daemon is asked to stop instead.
+  if (windows) cli(bin, dataDir, ["stop-daemon"]);
+  else child.kill("SIGTERM");
   for (let i = 0; i < 40 && child.exitCode === null; i++) await sleep(250);
-  if (child.exitCode === null) child.kill("SIGKILL");
+  if (child.exitCode !== null) return;
+  if (windows) spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+  else child.kill("SIGKILL");
 }
 
 const payloadOf = (event) => event.payload ?? event;
@@ -326,17 +341,24 @@ function resetProject(dir) {
   spawnSync("git", ["clean", "-fdq"], { cwd: dir });
 }
 
+/** Where Codex's config notes `project` as trusted: `[projects."…"]`, or `[projects.'…']` for a Windows path, in lower case. */
+function trustedAt(text, project) {
+  for (const m of text.matchAll(/^\[projects\.(?:'([^'\r\n]*)'|("(?:[^"\\\r\n]|\\.)*"))\]/gm)) {
+    if (samePath(m[1] ?? JSON.parse(m[2]), project)) return { at: m.index, end: m.index + m[0].length };
+  }
+  return null;
+}
+
 /** Codex notes each folder it works in as trusted. Takes out the one this pass added, and nothing else. */
 function trustNote(configFile, project) {
-  const header = `[projects.${JSON.stringify(project)}]`;
   const read = () => (fs.existsSync(configFile) ? fs.readFileSync(configFile, "utf8") : "");
-  const before = read().includes(header);
+  const before = trustedAt(read(), project);
   return () => {
     const text = read();
-    const at = text.indexOf(header);
-    if (before || at < 0) return;
-    const next = text.indexOf("\n[", at + header.length);
-    fs.writeFileSync(configFile, `${text.slice(0, at).trimEnd()}\n${next < 0 ? "" : text.slice(next)}`);
+    const note = trustedAt(text, project);
+    if (before || !note) return;
+    const next = text.indexOf("\n[", note.end);
+    fs.writeFileSync(configFile, `${text.slice(0, note.at).trimEnd()}\n${next < 0 ? "" : text.slice(next)}`);
   };
 }
 
@@ -347,6 +369,8 @@ function writePass(passDir, args, prompts, harnesses, bin, guide) {
   if (old.guide && old.guide.hash !== guide.hash) throw new Error(`pass ${args.pass} began with another guide (${old.guide.hash}, now ${guide.hash}): give this one a new --pass`);
   if (old.ui && old.ui !== args.ui) throw new Error(`pass ${args.pass} began with --ui ${old.ui}: give this one a new --pass`);
   const union = (a = [], b) => [...new Set([...a, ...b])];
+  const codexModel = args["codex-model"] ?? "default";
+  if (old.harnesses?.includes("codex") && (old.codexModel ?? "default") !== codexModel) throw new Error(`pass ${args.pass} began with Codex's model ${old.codexModel ?? "default"}: give this one a new --pass`);
   const versions = {
     kybern: ask(bin.kybernd, ["--version"])?.replace(/^\S+ /, "") ?? null,
     commit: ask("git", ["-C", repo, "rev-parse", "--short", "HEAD"]),
@@ -356,7 +380,7 @@ function writePass(passDir, args, prompts, harnesses, bin, guide) {
   };
   fs.writeFileSync(
     file,
-    JSON.stringify({ pass: args.pass, ui: args.ui, prompts: union(old.prompts, prompts.map((p) => p.id)), harnesses: union(old.harnesses, harnesses), at: old.at ?? new Date().toISOString(), guide, versions }, null, 2),
+    JSON.stringify({ pass: args.pass, ui: args.ui, ...(harnesses.includes("codex") ? { codexModel } : old.codexModel ? { codexModel: old.codexModel } : {}), prompts: union(old.prompts, prompts.map((p) => p.id)), harnesses: union(old.harnesses, harnesses), at: old.at ?? new Date().toISOString(), guide, versions }, null, 2),
   );
 }
 
@@ -365,6 +389,7 @@ async function main() {
   if (args["print-guide"]) return console.log(guideSection());
   const harnesses = args.harness.split(",");
   for (const h of harnesses) if (!HARNESSES[h]) throw new Error(`unknown harness ${h}; use ${Object.keys(HARNESSES).join(", ")}`);
+  if (args["codex-model"]) HARNESSES.codex.model = args["codex-model"];
   const bin = binaries(args);
   const problems = missing(args, bin, harnesses);
   if (problems.length) throw new Error(`Not ready: ${problems.join("; ")}.`);
@@ -399,7 +424,7 @@ async function main() {
     guideSeen = true;
   };
   const stop = async () => {
-    if (daemon) await stopDaemon(daemon);
+    if (daemon) await stopDaemon(bin, dataDir, daemon);
     tidy();
   };
   for (const signal of ["SIGINT", "SIGTERM"])

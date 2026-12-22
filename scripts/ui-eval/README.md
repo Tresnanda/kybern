@@ -24,7 +24,7 @@ to the guide's wording on it.
 
 ## Run a pass
 
-Needs: Bun, pnpm, git, this repository, and the harness's CLI signed in (`claude`, `codex`). About 2 GB of
+Runs on Linux and Windows. Needs: Bun, pnpm, git, this repository, and the harness's CLI signed in (`claude`, `codex`). About 2 GB of
 free disk, no GPU and no display.
 
 1. Check out the commit to test and install what runs the blocks:
@@ -66,6 +66,10 @@ Options:
   project per harness (`project-*`) and `report/`. Nothing touches `~/.kybern`. Delete all but `report/` when done.
 - Codex uses `$CODEX_HOME`, or `~/.codex`; `--codex-account-dir <dir>` names another signed-in one. Codex notes the
   throwaway project as trusted in that folder's `config.toml`; the runner takes that note out again.
+- `--codex-model <id>` names Codex's model. Without it Codex uses the `model` in its `config.toml`, which fails when the
+  account can no longer use that one; then name the default of Codex's own list. `pass.json` keeps it, and its reasoning
+  effort is the `config.toml`'s, else the model's own.
+- On Windows the binaries are `kybernd.exe` and `kybern.exe`; `--root` can be on another drive.
 
 On the owner's `fedora`, put `~/dev/heavy` in front and pass a `--root` under `~/dev/tmp`. The runner uses that wrapper
 for `--build` only when it exists.
