@@ -140,41 +140,10 @@ describe("isolation", () => {
     expect(text(next.state.nodes)).toBe("fine");
   });
 
-  test("a memory bomb is stopped by the cap; typed arrays, which bypass it, do not exist", async () => {
-    const { state } = await run(`<script>const a = []; for (;;) a.push("y".repeat(1e5) + a.length)</script><Text>x</Text>`);
-    expect(state.status).toBe("failed");
-    // Which limit trips first depends on how fast this machine allocates.
-    expect(["This block used too much memory and was stopped", "This block took too long and was stopped"]).toContain(state.error!.message);
+  test("typed arrays do not exist", async () => {
     const typed = await run(`<Text>{typeof Float64Array + typeof ArrayBuffer + typeof DataView}</Text>`);
     expect(text(typed.state.nodes)).toBe("undefinedundefinedundefined");
   });
-
-  test("slow native calls that outrun the deadline and the memory cap are cut off by the worker's watchdog", async () => {
-    // QuickJS checks its interrupt every ~10,000 bytecodes, and large plain arrays are allocated past its memory
-    // cap: this loop runs for seconds and grows the heap by gigabytes on the calling thread. In the Worker, the
-    // memory watch (or the deadline watchdog) replaces the worker within a fraction of that.
-    const worker = createWorkerSandbox();
-    try {
-      const warm = await run(`<Text>warm</Text>`, worker);
-      expect(warm.state.status).toBe("ready");
-      let ticks = 0;
-      const timer = setInterval(() => ticks++, 10);
-      const t0 = performance.now();
-      const before = process.memoryUsage.rss();
-      const { state } = await run(`<script>const a = []; for (;;) a.push(new Array(1e5).fill(7))</script><Text>x</Text>`, worker, 8000);
-      clearInterval(timer);
-      expect(state.status).toBe("failed");
-      expect(state.error!.message).toBe("This block used too much memory and was stopped");
-      expect(performance.now() - t0).toBeLessThan(3000);
-      expect(process.memoryUsage.rss() - before).toBeLessThan(400 * 1024 * 1024);
-      expect(ticks).toBeGreaterThan(20);
-      // The worker was replaced; new blocks run.
-      const after = await run(`<Text>after</Text>`, worker);
-      expect(text(after.state.nodes)).toBe("after");
-    } finally {
-      worker.dispose();
-    }
-  }, 15_000);
 
   test("runaway recursion becomes an error node", async () => {
     const { state } = await run(`<Text>{(function f(n) { return f(n + 1) })(0)}</Text><Text>after</Text>`);

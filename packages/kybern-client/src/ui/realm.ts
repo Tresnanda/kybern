@@ -27,8 +27,10 @@ export type UiRealmErrorCode = "threw" | "syntax" | "too-many" | "too-deep" | "t
 export const UI_PROP_CHARS = 256 * 1024;
 /** The largest text node. */
 export const UI_TEXT_CHARS = 20_000;
-/** The most host actions one reader event may produce. */
-export const UI_ACTIONS_PER_EVENT = 4;
+/** The most values (numbers, words, objects…) one prop may hold: a renderer lays out each of them. */
+export const UI_PROP_VALUES = 20_000;
+/** The most `useState` text a block may have given back to it when its realm is replaced. */
+export const UI_SAVED_CHARS = 64 * 1024;
 
 export function realmPrelude(limits: { nodes: number; depth: number; intervals: number; minIntervalMs: number } = UI_LIMITS): string {
   const config = JSON.stringify({
@@ -38,17 +40,18 @@ export function realmPrelude(limits: { nodes: number; depth: number; intervals: 
     minIntervalMs: limits.minIntervalMs,
     propChars: UI_PROP_CHARS,
     textChars: UI_TEXT_CHARS,
-    actions: UI_ACTIONS_PER_EVENT,
+    propValues: UI_PROP_VALUES,
+    savedChars: UI_SAVED_CHARS,
   });
   return `${INTL_SHIM}
 (function (L) {
 "use strict";
 var G = globalThis;
 var stringify = JSON.stringify, parse = JSON.parse, isArray = Array.isArray, objectKeys = Object.keys;
-var defineProperty = Object.defineProperty, freeze = Object.freeze, is = Object.is, hasOwn = Object.prototype.hasOwnProperty;
+var defineProperty = Object.defineProperty, freeze = Object.freeze, protoOf = Object.getPrototypeOf, ObjectProto = Object.prototype, is = Object.is, hasOwn = Object.prototype.hasOwnProperty;
 var FunctionCtor = Function, StringCtor = String, isFiniteNumber = Number.isFinite, DateCtor = Date, ErrorCtor = Error;
 var ELEMENT = {}, ERROR = {}, FRAGMENT = freeze({});
-var BAD_KEYS = { "__proto__": 1, "constructor": 1, "prototype": 1 };
+var BAD_KEYS = { __proto__: null, ["__proto__"]: 1, "constructor": 1, "prototype": 1 };
 
 var program = null;
 var slots = [];
@@ -60,7 +63,13 @@ var phase = "idle";
 var actions = null;
 var stateChanged = false;
 var env = { dark: false, reducedMotion: false, width: 0 };
-var count = 0, budget = 0, tooMany = false;
+var count = 0, budget = 0, values = 0, tooMany = false;
+/** \`useState\` values from the realm this one replaces, by slot. */
+var restored = {};
+var saveDue = true;
+
+// Call sites hand out the functions on the stack, this runtime's own among them: a block has no use for them.
+try { defineProperty(ErrorCtor, "prepareStackTrace", { value: undefined, writable: false, configurable: false }); } catch (_) {}
 
 function detailOf(e) {
   try {
@@ -69,7 +78,8 @@ function detailOf(e) {
   } catch (_) { return "unknown error"; }
 }
 function marker(code, detail) { return { $$k: ERROR, code: code, detail: detail }; }
-function push(list, v) { list[list.length] = v; }
+/** Appends without running an index setter the block may have put on \`Array.prototype\`. */
+function push(list, v) { defineProperty(list, list.length, { __proto__: null, value: v, writable: true, enumerable: true, configurable: true }); }
 
 function useState(initial) {
   var i = cursor++;
@@ -77,13 +87,46 @@ function useState(initial) {
   if (!s || s.kind !== "state") {
     s = { kind: "state", value: undefined, set: null };
     slots[i] = s;
-    s.value = typeof initial === "function" ? initial() : initial;
+    if (hasOwn.call(restored, i)) { s.value = restored[i]; delete restored[i]; }
+    else s.value = typeof initial === "function" ? initial() : initial;
+    saveDue = true;
     s.set = function (next) {
       var v = typeof next === "function" ? next(s.value) : next;
-      if (!is(v, s.value)) { s.value = v; stateChanged = true; }
+      if (!is(v, s.value)) { s.value = v; stateChanged = true; saveDue = true; }
     };
   }
   return [s.value, s.set];
+}
+/** Whether \`v\` comes back from JSON as it went in (and fits what is left of \`budget\`). */
+function savable(v, depth) {
+  if (v === null || typeof v === "boolean") return (budget -= 5) >= 0;
+  if (typeof v === "string") return (budget -= v.length + 2) >= 0;
+  if (typeof v === "number") return isFiniteNumber(v) && (budget -= 8) >= 0;
+  if (typeof v !== "object" || depth > 16 || (budget -= 2) < 0) return false;
+  if (isArray(v)) {
+    for (var k = 0; k < v.length; k++) if (!savable(v[k], depth + 1)) return false;
+    return true;
+  }
+  if (protoOf(v) !== ObjectProto) return false;
+  var names = objectKeys(v);
+  for (var j = 0; j < names.length; j++) {
+    budget -= names[j].length + 3;
+    if (BAD_KEYS[names[j]] || !savable(v[names[j]], depth + 1)) return false;
+  }
+  return true;
+}
+/** The state the session keeps for a new realm, should this one be lost. Values JSON cannot hold start over. */
+function saveState() {
+  var kept = {};
+  budget = L.savedChars;
+  for (var i = 0; i < slots.length; i++) {
+    var s = slots[i];
+    if (!s || s.kind !== "state") continue;
+    var before = budget;
+    try { if (savable(s.value, 0)) { kept[i] = s.value; continue; } } catch (_) {}
+    budget = before;
+  }
+  return stringify(kept);
 }
 function sameDeps(a, b) {
   if (!isArray(a) || !isArray(b) || a.length !== b.length) return false;
@@ -148,7 +191,7 @@ function xs(f) { try { return f(); } catch (e) { return { $$err: marker("threw",
 
 function need(what) {
   if (phase !== "handler") throw new ErrorCtor("kybern." + what + " works only inside an event handler the reader triggered");
-  if (actions.length >= L.actions) throw new ErrorCtor("Too many kybern actions in one event");
+  for (var k = 0; k < actions.length; k++) if (actions[k].kind === what) throw new ErrorCtor("kybern." + what + " works once per event");
 }
 var kybern = {
   reply: function (text, options) {
@@ -156,22 +199,23 @@ var kybern = {
     var a = { kind: "reply", text: StringCtor(text) };
     if (options && typeof options === "object") {
       if (options.label !== undefined) a.label = StringCtor(options.label);
-      if (options.value !== undefined) { budget = 0; a.value = plain(options.value, 0); }
+      if (options.value !== undefined) a.value = copy(options.value);
     }
     push(actions, a);
   },
   open: function (target) {
     need("open");
-    budget = 0;
-    push(actions, { kind: "open", target: typeof target === "string" ? target : plain(target, 0) });
+    push(actions, { kind: "open", target: typeof target === "string" ? target : copy(target) });
   },
   copy: function (text) { need("copy"); push(actions, { kind: "copy", text: StringCtor(text) }); }
 };
 defineProperty(kybern, "theme", { enumerable: true, get: function () { return { dark: env.dark, reducedMotion: env.reducedMotion, width: env.width }; } });
 freeze(kybern);
 
-/** A JSON copy of an agent value. Functions, symbols and runtime markers are left out. */
+/** A JSON copy of an agent value, within the size of one prop. Functions, symbols and runtime markers are left out. */
+function copy(v) { budget = 0; values = 0; return plain(v, 0); }
 function plain(v, depth) {
+  if (++values > L.propValues) throw TOO_BIG;
   if (v === null) return null;
   var t = typeof v;
   if (t === "string") { budget += v.length + 2; if (budget > L.propChars) throw TOO_BIG; return v; }
@@ -222,14 +266,16 @@ function segment(raw, index) {
   }
   return StringCtor(index);
 }
-function emit(raw, id, depth, list) {
+/** \`nest\`: arrays inside arrays, which add no depth of their own but may hold themselves. */
+function emit(raw, id, depth, list, nest) {
   if (raw === null || raw === undefined || raw === true || raw === false) return;
   var t = typeof raw;
   if (t === "string") { pushText(list, id, raw); return; }
   if (t === "number" || t === "bigint") { pushText(list, id, StringCtor(raw)); return; }
   if (t !== "object") return;
   if (isArray(raw)) {
-    for (var k = 0; k < raw.length; k++) emit(raw[k], id + "." + segment(raw[k], k), depth, list);
+    if (nest >= L.depth) { if (count < L.nodes) { count++; push(list, { kind: "error", id: id, code: "too-deep" }); } else overflow(list, id); return; }
+    for (var k = 0; k < raw.length && !tooMany; k++) emit(raw[k], id + "." + segment(raw[k], k), depth, list, nest + 1);
     return;
   }
   if (count >= L.nodes) { overflow(list, id); return; }
@@ -237,7 +283,7 @@ function emit(raw, id, depth, list) {
   if (raw.$$k !== ELEMENT) {
     if (raw instanceof DateCtor) { pushText(list, id, isFiniteNumber(raw.getTime()) ? raw.toISOString() : ""); return; }
     // An object written as a child (\`{run}\`): show it as JSON rather than failing.
-    try { budget = 0; var shown = stringify(plain(raw, 0)); pushText(list, id, shown === undefined ? "" : shown); }
+    try { var shown = stringify(copy(raw)); pushText(list, id, shown === undefined ? "" : shown); }
     catch (e) { count++; push(list, { kind: "error", id: id, code: e === TOO_BIG ? "too-big" : "threw", detail: e === TOO_BIG ? "" : detailOf(e) }); }
     return;
   }
@@ -257,7 +303,7 @@ function emit(raw, id, depth, list) {
         props[name] = { $handler: ref };
         continue;
       }
-      try { budget = 0; var c = plain(v, 0); if (c !== undefined) props[name] = c; }
+      try { var c = copy(v); if (c !== undefined) props[name] = c; }
       catch (e) {
         push(list, e === TOO_BIG ? { kind: "error", id: id, code: "too-big" } : { kind: "error", id: id, code: "threw", detail: detailOf(e) });
         return;
@@ -267,7 +313,7 @@ function emit(raw, id, depth, list) {
   var node = { kind: "element", id: id, type: raw.type, props: props, children: [] };
   if (raw.open) node.open = true;
   var kids = raw.children;
-  for (var i = 0; i < kids.length; i++) emit(kids[i], id + "." + segment(kids[i], i), depth + 1, node.children);
+  for (var i = 0; i < kids.length; i++) emit(kids[i], id + "." + segment(kids[i], i), depth + 1, node.children, 0);
   push(list, node);
 }
 
@@ -287,9 +333,10 @@ function render() {
   handlers = {};
   count = 0; tooMany = false;
   var nodes = [];
-  for (var k = 0; k < out.length; k++) emit(out[k], StringCtor(k), 0, nodes);
+  for (var k = 0; k < out.length; k++) emit(out[k], StringCtor(k), 0, nodes, 0);
   var result = { nodes: nodes, intervals: intervals };
   if (stateChanged) result.loop = true;
+  if (saveDue) { result.saved = saveState(); saveDue = false; }
   return result;
 }
 
@@ -313,8 +360,9 @@ function load(json) {
   catch (e) { program = null; push(errors, { index: -1, kind: "program", detail: detailOf(e) }); }
   return errors;
 }
-def("__ui_render", function (envJson, partsJson) {
+def("__ui_render", function (envJson, partsJson, savedJson) {
   setEnv(envJson);
+  if (typeof savedJson === "string" && slots.length === 0) restored = parse(savedJson);
   var errors = typeof partsJson === "string" ? load(partsJson) : null;
   var result = render();
   if (errors) result.load = errors;

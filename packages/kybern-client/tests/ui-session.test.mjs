@@ -178,11 +178,10 @@ test("host actions come only from a reader event, as checked plain data", async 
     { kind: "reply", text: "Use Portland", label: "Chose Portland", value: { city: "Portland" } },
     { kind: "open", target: { kind: "file", path: "src/main.ts", line: 42 } },
   ]);
-  // Four copies at most from one event; the oversized reply and the javascript: URL never reach the host.
-  assert.equal(host.actions.filter((a) => a.kind === "copy").length, 4);
-  assert.equal(host.actions.length, 6);
+  // One action of a kind from one event; the oversized reply and the javascript: URL never reach the host.
+  assert.deepEqual(host.actions.slice(2), [{ kind: "copy", text: "c0" }]);
   state = s.state();
-  assert.ok(errors(state.nodes).some((e) => e.includes("That action did not work")), "the fifth copy throws in the handler");
+  assert.ok(errors(state.nodes).some((e) => e.includes("That action did not work")), "the second copy throws in the handler");
 });
 
 test("a Choice without a handler replies with the option the reader picked", async () => {

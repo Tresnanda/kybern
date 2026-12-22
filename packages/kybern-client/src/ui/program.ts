@@ -19,7 +19,15 @@ const F = UI_REALM.fragment;
 
 /** An expression with nothing but whitespace and comments (`{/* note *\/}`) renders nothing. */
 export function isEmptyExpression(code: string): boolean {
-  return code.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "").trim() === "";
+  let i = 0;
+  while (true) {
+    while (i < code.length && /\s/.test(code[i]!)) i++;
+    if (i >= code.length) return true;
+    const close = code.startsWith("//", i) ? code.indexOf("\n", i) : code.startsWith("/*", i) ? code.indexOf("*/", i + 2) : -2;
+    if (close === -2) return false;
+    if (close === -1) return true;
+    i = close + (code[i + 1] === "*" ? 2 : 1);
+  }
 }
 
 function typeExpression(name: string): string {

@@ -88,10 +88,30 @@ const NEED = (at: number): never => {
   throw new NeedMore(at);
 };
 
+/** The block nests past what the parser follows. */
+class TooDeep extends Error {}
+
+/** How deep elements, expressions and templates may sit inside each other: far past any real block (the tree itself
+ *  stops at 32), and shallow enough that no block can run the parser, or the compiler after it, out of stack. */
+const MAX_NESTING = 128;
+let nesting = 0;
+function nested<T>(parse: () => T): T {
+  if (nesting >= MAX_NESTING) throw new TooDeep();
+  nesting++;
+  try {
+    return parse();
+  } finally {
+    nesting--;
+  }
+}
+
 const ID_START = /[A-Za-z_$]/;
 const ID_PART = /[\w$]/;
 const TAG_NAME_PART = /[\w$.:-]/;
 const SPACE = /\s/;
+
+/** The most problems worth naming. */
+const MAX_PROBLEMS = 8;
 
 /** Words after which `/` starts a regular expression and `<` starts JSX. */
 const EXPR_KEYWORDS = new Set([
@@ -120,6 +140,10 @@ export function scanExpression(src: string, i: number): number {
 }
 
 function scanJs(src: string, i: number, untilBrace: boolean): number {
+  return nested(() => scanJsBody(src, i, untilBrace));
+}
+
+function scanJsBody(src: string, i: number, untilBrace: boolean): number {
   const stack: string[] = [];
   let exprStart = true;
   const n = src.length;
@@ -327,8 +351,12 @@ export function jsxText(raw: string): string {
   let out = "";
   for (let k = 0; k < lines.length; k++) {
     let line = lines[k]!.replace(/\t/g, " ");
-    if (k > 0) line = line.replace(/^ +/, "");
-    if (k < lines.length - 1) line = line.replace(/ +$/, "");
+    // Counted by hand: `/ +$/` takes quadratic time on a long run of spaces.
+    let from = 0;
+    let to = line.length;
+    if (k > 0) while (from < to && line[from] === " ") from++;
+    if (k < lines.length - 1) while (to > from && line[to - 1] === " ") to--;
+    line = line.slice(from, to);
     if (!line) continue;
     out = out ? `${out} ${line}` : line;
   }
@@ -354,6 +382,10 @@ class MarkupParser {
    * caller still has it when the source ends inside its children (NeedMore propagates; the node stays `open`).
    */
   parseElement(i: number, attach: (node: UiMarkupElement) => void, ancestors: string[] = []): { end: number; closedBy?: string } {
+    return nested(() => this.element(i, attach, ancestors));
+  }
+
+  private element(i: number, attach: (node: UiMarkupElement) => void, ancestors: string[]): { end: number; closedBy?: string } {
     const src = this.src;
     const start = i;
     i++; // <
@@ -523,8 +555,8 @@ function isScriptOpen(src: string, i: number): boolean {
 function parseScript(src: string, i: number): { piece: UiScriptPiece; end: number } {
   const open = src.indexOf(">", i);
   if (open < 0) NEED(i);
-  const lower = src.toLowerCase();
-  const close = lower.indexOf("</script", open + 1);
+  let close = src.indexOf("</", open + 1);
+  while (close >= 0 && src.slice(close + 2, close + 8).toLowerCase() !== "script") close = src.indexOf("</", close + 2);
   if (close < 0) NEED(i);
   const end = src.indexOf(">", close);
   if (end < 0) NEED(i);
@@ -614,6 +646,12 @@ export function splitUiSource(src: string, complete: boolean): UiSplit {
       i = j;
       if (j < n) settled = j;
     } catch (e) {
+      if (e instanceof TooDeep) {
+        // Nothing after this can be read; what came before it still draws.
+        while (pieces.at(-1)?.start === i) pieces.pop();
+        problems.push(`The block nests more than ${MAX_NESTING} levels deep.`);
+        break;
+      }
       if (!(e instanceof NeedMore)) throw e;
       pending = true;
       if (complete) finishIncomplete(src, i, e.at, pieces, problems);
@@ -625,7 +663,7 @@ export function splitUiSource(src: string, complete: boolean): UiSplit {
     pending = false;
     settled = n;
   }
-  return { pieces, settled, pending, problems };
+  return { pieces, settled, pending, problems: problems.slice(0, MAX_PROBLEMS) };
 }
 
 /** The source ended inside something: decide what a complete block makes of it. */

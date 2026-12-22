@@ -102,3 +102,104 @@ test("a complete block is lenient: mismatched closing tags close what they can, 
   const unfinished = splitUiSource(`<Text>{a +</Text>`, true);
   assert.equal(unfinished.problems.length, 1);
 });
+
+// ---- hostile and broken input ----------------------------------------------------------------------------------------
+
+/** A string that counts the characters read from it, so "takes quadratic time" is a number and not a stopwatch. */
+function counted(text) {
+  const cost = { chars: 0 };
+  const source = new Proxy(Object(text), {
+    get(_target, key) {
+      if (key === "length") return text.length;
+      if (typeof key === "string" && /^\d+$/.test(key)) {
+        cost.chars++;
+        return text[key];
+      }
+      const value = text[key];
+      if (typeof value !== "function") return value;
+      return (...args) => {
+        const result = value.apply(text, args);
+        if (key === "indexOf") cost.chars += (result < 0 ? text.length : result) - (args[1] ?? 0) + 1;
+        else if (key === "startsWith") cost.chars += args[0].length;
+        else cost.chars += typeof result === "string" ? result.length : text.length;
+        return result;
+      };
+    },
+  });
+  return { source, cost };
+}
+
+const HOSTILE = {
+  "one tag inside another": "<a>",
+  "expressions inside elements": "{<a>",
+  "templates inside templates": "`${",
+  "expression templates": "{`${",
+  "empty scripts": "<script></script>",
+  "scripts that never close": "<script>",
+  "almost closing scripts": "<script></scrip",
+  "stray closing tags": "</a>",
+  "closers that close nothing": "<a></b>",
+  "open comments": "<!--",
+  "open block comments": "{/*",
+  "quotes": `<a b="`,
+  "lone angles": "a < b ",
+  "attributes": "<a b=c ",
+  "slashes": "{/ / / ",
+  "brackets": "{[({",
+  "spaces": "        ",
+  "closing braces": "}}}}",
+};
+
+test("64 KB of anything reads in linear time and never throws", () => {
+  for (const [name, unit] of Object.entries(HOSTILE)) {
+    for (const lead of ["", "<Text>", "<script>x</script><Card>{"]) {
+      const text = lead + unit.repeat(Math.floor((64 * 1024) / unit.length));
+      for (const complete of [false, true]) {
+        const { source, cost } = counted(text);
+        const split = splitUiSource(source, complete);
+        programParts(split);
+        assert.ok(cost.chars < 64 * text.length, `${name} after "${lead}": ${Math.round(cost.chars / text.length)} reads per character`);
+        assert.ok(split.problems.length <= 8, name);
+      }
+    }
+  }
+});
+
+test("a block nested past the parser's limit keeps what came before it", () => {
+  const { pieces, problems } = splitUiSource(`<Text>first</Text>${"<Stack>".repeat(5000)}`, true);
+  assert.equal(pieces.length, 1);
+  assert.match(problems.join(" "), /levels deep/);
+});
+
+/** Repeatable randomness. */
+function random(seed) {
+  let x = seed >>> 0 || 1;
+  return (n) => {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    return (x >>> 0) % n;
+  };
+}
+
+test("cut, spliced and garbled fixtures split without throwing, and a longer prefix never moves a settled piece", () => {
+  const next = random(20261222);
+  const junk = ["<", ">", "{", "}", "`", "${", "/*", "*/", "//", '"', "'", "</", "/>", "<script>", "</script>", "\\", "\n", "&#x0;", "<!--", "=>"];
+  for (let round = 0; round < 600; round++) {
+    const a = UI_FIXTURES[next(UI_FIXTURES.length)].source;
+    const b = UI_FIXTURES[next(UI_FIXTURES.length)].source;
+    let text = a.slice(0, next(a.length)) + b.slice(next(b.length));
+    for (let k = next(6); k > 0; k--) {
+      const at = next(text.length + 1);
+      text = text.slice(0, at) + junk[next(junk.length)] + text.slice(at + next(3));
+    }
+    programParts(splitUiSource(text, true));
+    const cut = next(text.length + 1);
+    const early = splitUiSource(text.slice(0, cut), false);
+    const late = splitUiSource(text, false);
+    // Every piece but the last is final: its place in the block, and so every id under it, stays.
+    for (const [i, piece] of early.pieces.slice(0, -1).entries()) {
+      assert.equal(late.pieces[i]?.start, piece.start, `round ${round}: piece ${i} moved`);
+    }
+  }
+});

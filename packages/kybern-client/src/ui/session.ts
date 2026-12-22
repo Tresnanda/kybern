@@ -9,7 +9,11 @@
 // waits for the run before it, and versions that arrive meanwhile collapse into the newest. The realm returns plain
 // JSON; the session re-checks all of it (types, catalog coercion, ids, sizes), keeps the previous commit's objects
 // for subtrees that did not change, and only then publishes it. Host actions are accepted only from the result of a
-// reader event and only as plain data within limits.
+// reader event on a handler the tree on screen has, one of each kind per event, and only as plain data within limits.
+//
+// A realm can be lost: its own run hit a limit, or the whole sandbox was replaced because another block hung it. The
+// session keeps the block's `useState` values from its last good run and gives them to the next realm, so a block that
+// did nothing wrong carries on where it was.
 
 import {
   UI_LIMITS,
@@ -25,7 +29,7 @@ import {
 import { coerceProps } from "./catalog.ts";
 import { errorMessage } from "../problem.ts";
 import { programParts, resolveComponentRefs } from "./program.ts";
-import { UI_REALM, realmPrelude, type UiRealmErrorCode } from "./realm.ts";
+import { UI_PROP_VALUES, UI_REALM, UI_SAVED_CHARS, realmPrelude, type UiRealmErrorCode } from "./realm.ts";
 import { splitUiSource } from "./stream.ts";
 
 /** Turns JSX into calls. Throws on a syntax error. */
@@ -65,6 +69,8 @@ export const UI_SETUP_MS = 1_000;
 export interface UiTimers {
   setTimeout(fn: () => void, ms: number): unknown;
   clearTimeout(handle: unknown): void;
+  /** Milliseconds, monotonic. Defaults to `performance.now`. */
+  now?(): number;
 }
 
 export interface UiBlockSessionOptions {
@@ -82,6 +88,10 @@ const MAX_RESULT_CHARS = 2 * 1024 * 1024;
 const MAX_FAILURES = 3;
 const STACK_BYTES = 512 * 1024;
 const MAX_ID_CHARS = 512;
+/** The most values the props of one block may hold together. */
+const MAX_BLOCK_VALUES = 4 * UI_PROP_VALUES;
+/** A timer waits at least this many times as long as the block's last run took, so blocks cannot keep a core busy. */
+const TIMER_REST = 4;
 const BAD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 const ERROR_MESSAGES: Record<UiRealmErrorCode | "run" | "handler" | "timeout" | "memory", string> = {
@@ -106,6 +116,7 @@ interface RawResult {
   handlerError?: unknown;
   load?: unknown;
   loop?: unknown;
+  saved?: unknown;
 }
 
 interface CompiledPart {
@@ -123,8 +134,16 @@ function byteLength(text: string): number {
   return bytes;
 }
 
+/** What a JSON value may still hold: characters (roughly) and separate values. */
+export interface JsonBudget {
+  left: number;
+  values?: number;
+}
+
 /** A fresh JSON value with no prototype-sensitive keys, within a size budget; undefined if it is not JSON. */
-export function sanitizeJson(value: unknown, budget = { left: 256 * 1024 }, depth = 0): UiJson | undefined {
+export function sanitizeJson(value: unknown, budget: JsonBudget = { left: 256 * 1024 }, depth = 0): UiJson | undefined {
+  if (budget.values !== undefined && --budget.values < 0) budget.left = -1;
+  if (budget.left < 0) return undefined;
   if (value === null) return null;
   switch (typeof value) {
     case "string":
@@ -192,8 +211,12 @@ function errorNode(id: string, code: string, detail?: unknown): UiNode {
 /** Turns a realm's output into checked, coerced, structurally shared nodes. */
 class Committer {
   readonly next = new Map<string, UiNode>();
+  /** Every handler the tree shows, with the control it is on. */
+  readonly handlers = new Map<string, HandlerSite>();
   private count = 0;
-  private ids = new Set<string>();
+  private readonly budget: Required<JsonBudget> = { left: MAX_RESULT_CHARS, values: MAX_BLOCK_VALUES };
+  /** Ids in use, with the number the next node of the same id tries. */
+  private ids = new Map<string, number>();
   private stopped = false;
 
   private readonly prev: ReadonlyMap<string, UiNode>;
@@ -204,10 +227,11 @@ class Committer {
     this.limits = limits;
   }
 
-  list(raw: unknown, parentId: string, depth: number, prevList: readonly UiNode[] | undefined): readonly UiNode[] {
+  /** `depth` counts catalog elements; `nest` also counts unknown ones, whose children take their place. */
+  list(raw: unknown, parentId: string, depth: number, nest: number, prevList: readonly UiNode[] | undefined): readonly UiNode[] {
     const out: UiNode[] = [];
     if (Array.isArray(raw)) {
-      for (let i = 0; i < raw.length; i++) this.node(raw[i], parentId, i, depth, out);
+      for (let i = 0; i < raw.length; i++) this.node(raw[i], parentId, i, depth, nest, out);
     }
     if (prevList && prevList.length === out.length && out.every((node, i) => node === prevList[i])) return prevList;
     return Object.freeze(out);
@@ -216,15 +240,17 @@ class Committer {
   private uniqueId(raw: unknown, parentId: string, index: number): string {
     let id = typeof raw === "string" && raw.length > 0 && raw.length <= MAX_ID_CHARS ? raw : `${parentId}.~${index}`;
     if (this.ids.has(id)) {
-      let n = 1;
-      while (this.ids.has(`${id}~${n}`)) n++;
-      id = `${id}~${n}`;
+      const taken = id;
+      let n = this.ids.get(taken)!;
+      while (this.ids.has(`${taken}~${n}`)) n++;
+      this.ids.set(taken, n + 1);
+      id = `${taken}~${n}`;
     }
-    this.ids.add(id);
+    this.ids.set(id, 1);
     return id;
   }
 
-  private node(raw: unknown, parentId: string, index: number, depth: number, out: UiNode[]): void {
+  private node(raw: unknown, parentId: string, index: number, depth: number, nest: number, out: UiNode[]): void {
     if (this.stopped || !raw || typeof raw !== "object") return;
     const r = raw as Record<string, unknown>;
     if (this.count >= this.limits.nodes) {
@@ -255,7 +281,7 @@ class Committer {
     }
     if (r.kind !== "element" || typeof r.type !== "string" || r.type.length > 64) return;
     const id = this.uniqueId(r.id, parentId, index);
-    if (depth >= this.limits.depth) {
+    if (depth >= this.limits.depth || nest >= 2 * this.limits.depth) {
       this.count++;
       out.push(errorNode(id, "too-deep"));
       return;
@@ -265,15 +291,20 @@ class Committer {
     if (props === null) {
       // Not in the catalog: its children render in its place.
       if (Array.isArray(r.children)) {
-        for (let i = 0; i < r.children.length; i++) this.node(r.children[i], id, i, depth, out);
+        for (let i = 0; i < r.children.length; i++) this.node(r.children[i], id, i, depth, nest + 1, out);
       }
       return;
     }
+    checkReferences(r.type, props);
     if (r.type === "Choice" && !props.onChoose) props.onChoose = { $handler: `$choose:${id}` };
+    for (const prop of Object.keys(props)) {
+      const v = props[prop];
+      if (isHandlerRef(v)) this.handlers.set(v.$handler, { type: r.type, prop });
+    }
     this.count++;
     const prev = this.prev.get(id);
     const prevChildren = prev && prev.kind === "element" ? prev.children : undefined;
-    const children = this.list(r.children, id, depth + 1, prevChildren);
+    const children = this.list(r.children, id, depth + 1, nest + 1, prevChildren);
     const open = r.open === true;
     if (
       prev &&
@@ -303,11 +334,72 @@ class Committer {
         if (v.$handler.length <= MAX_ID_CHARS + 64) out[key] = { $handler: v.$handler };
         continue;
       }
-      const clean = sanitizeJson(v);
+      const clean = sanitizeJson(v, this.budget);
       if (clean !== undefined) out[key] = clean;
     }
     return out;
   }
+}
+
+/** Where a handler sits: what the reader does there decides what it may ask of the host. */
+interface HandlerSite {
+  type: string;
+  prop: string;
+}
+
+/** Controls whose `onChange` runs while a value is still moving (a drag, a keystroke): not a moment the reader chose. */
+const MOVING = new Set(["Slider", "TextField", "NumberField"]);
+const isMoving = (site: HandlerSite) => site.prop === "onChange" && MOVING.has(site.type);
+
+// Characters that change what text looks like without showing themselves: controls, and the ones that reorder or hide.
+const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+const HIDDEN_ALL = new RegExp(HIDDEN.source, "g");
+
+/**
+ * A path a block may name: relative to the project, or absolute (the host decides whether it may be read). Never one
+ * that climbs out (`..`), starts at a home folder, or names a scheme or another machine (`\\host\share` alone makes
+ * Windows sign in to that host).
+ */
+function checkPath(v: unknown): string | undefined {
+  const text = checkString(v, 1024);
+  if (!text) return undefined;
+  let decoded = text;
+  try {
+    decoded = decodeURIComponent(text);
+  } catch {
+    // Not percent-encoded: a file may have a `%` in its name.
+  }
+  for (const path of [text, decoded]) {
+    if (HIDDEN.test(path) || /^\s*(?:~|[\\/]{2})/.test(path) || path.split(/[\\/]/).includes("..")) return undefined;
+    if (/^\s*[a-z][a-z0-9+.-]*:/i.test(path) && !/^[a-z]:[\\/]/i.test(path)) return undefined;
+  }
+  return text;
+}
+
+/** An `http(s)` address whose host is where it looks to be: no sign-in part, spaces or backslashes. */
+function checkUrl(v: unknown): string | undefined {
+  const url = checkString(v, 4096);
+  return url && !HIDDEN.test(url) && /^https?:\/\/[^\s\\/?#@]+(?:[/?#][^\s\\]*)?$/i.test(url) ? url : undefined;
+}
+
+/** A Git revision, which can never read as an option (`--output=…`). */
+function checkRevision(v: unknown): string | undefined {
+  const text = checkString(v, 200);
+  return text && /^[\w@][\w@{}./~^+-]*$/.test(text) && !text.includes("..") ? text : undefined;
+}
+
+/** Drops references a renderer would follow by itself, before any tap, when a block may not name them. */
+function checkReferences(type: string, props: Record<string, unknown>): void {
+  const keep = (name: string, check: (v: unknown) => string | undefined) => {
+    if (props[name] !== undefined && props[name] !== "" && check(props[name]) === undefined) delete props[name];
+  };
+  if (type === "Image") keep("src", (v) => (typeof v === "string" && /^https:/i.test(v) ? checkUrl(v) : checkPath(v)));
+  if (type === "File" || type === "Diff") keep("path", checkPath);
+  if (type === "Diff") {
+    keep("base", checkRevision);
+    keep("head", checkRevision);
+  }
+  if (type === "Commit") keep("sha", checkRevision);
 }
 
 function checkString(v: unknown, max: number): string | undefined {
@@ -317,9 +409,9 @@ function checkString(v: unknown, max: number): string | undefined {
 function openTarget(raw: unknown): UiOpenTarget | null {
   if (typeof raw === "string") {
     const text = raw.trim();
-    if (/^https?:\/\//i.test(text)) return checkString(text, 4096) ? { kind: "url", url: text } : null;
+    if (/^https?:/i.test(text)) return checkUrl(text) ? { kind: "url", url: text } : null;
     const m = /^(.*?)(?::(\d+)(?:-(\d+))?)?$/.exec(text);
-    const path = checkString(m?.[1], 1024);
+    const path = checkPath(m?.[1]);
     if (!path) return null;
     const target: UiOpenTarget = { kind: "file", path };
     if (m?.[2]) target.line = Number(m[2]);
@@ -331,7 +423,7 @@ function openTarget(raw: unknown): UiOpenTarget | null {
   const line = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v > 0 ? v : undefined);
   switch (t.kind) {
     case "file": {
-      const path = checkString(t.path, 1024);
+      const path = checkPath(t.path);
       if (!path) return null;
       const target: UiOpenTarget = { kind: "file", path };
       if (line(t.line)) target.line = line(t.line);
@@ -341,8 +433,10 @@ function openTarget(raw: unknown): UiOpenTarget | null {
     case "diff": {
       const target: UiOpenTarget = { kind: "diff" };
       for (const key of ["path", "base", "head"] as const) {
-        const v = checkString(t[key], 1024);
-        if (v) target[key] = v;
+        if (t[key] === undefined) continue;
+        const v = key === "path" ? checkPath(t[key]) : checkRevision(t[key]);
+        if (!v) return null;
+        target[key] = v;
       }
       return target;
     }
@@ -356,11 +450,11 @@ function openTarget(raw: unknown): UiOpenTarget | null {
     case "note":
     case "thread": {
       const id = checkString(t.id, 200);
-      return id ? { kind: t.kind, id } : null;
+      return id && /^[\w.:-]+$/.test(id) ? { kind: t.kind, id } : null;
     }
     case "url": {
-      const url = checkString(t.url, 4096);
-      return url && /^https?:\/\//i.test(url) ? { kind: "url", url } : null;
+      const url = checkUrl(t.url);
+      return url ? { kind: "url", url } : null;
     }
     default:
       return null;
@@ -377,7 +471,8 @@ export function checkHostAction(raw: unknown): UiHostAction | null {
       if (!text) return null;
       const action: UiHostAction = { kind: "reply", text };
       if (a.label !== undefined) {
-        const label = checkString(a.label, 200);
+        // What the reader sees sent: one line, with nothing in it they cannot see.
+        const label = checkString(typeof a.label === "string" ? a.label.replace(/\s+/g, " ").replace(HIDDEN_ALL, "").trim() : undefined, 200);
         if (!label) return null;
         action.label = label;
       }
@@ -394,7 +489,8 @@ export function checkHostAction(raw: unknown): UiHostAction | null {
       return target ? { kind: "open", target } : null;
     }
     case "copy": {
-      const text = checkString(a.text, 100_000);
+      // Pasted into a terminal, an escape sequence or a last line break would act before the reader does.
+      const text = checkString(typeof a.text === "string" ? a.text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "").trimEnd() : undefined, 100_000);
       return text ? { kind: "copy", text } : null;
     }
     default:
@@ -414,14 +510,22 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
     clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
   };
 
+  const now = () => (timers.now ? timers.now() : performance.now());
+
   const listeners = new Set<(state: UiBlockState) => void>();
-  const compileCache = new Map<string, CompiledPart>();
+  /** The parts of the version compiled last: streaming mostly adds to the end, so the rest is found here. */
+  let compiled = new Map<string, CompiledPart>();
   const queue: Task[] = [];
   const timerHandles = new Map<number, { ms: number; handle: unknown }>();
   const firedOnce = new Set<number>();
 
   let state: UiBlockState = Object.freeze({ status: "streaming", revision: 0, nodes: Object.freeze([]), animating: false });
   let index: ReadonlyMap<string, UiNode> = new Map();
+  let handlers: ReadonlyMap<string, HandlerSite> = new Map();
+  /** `useState` values after the last good run, as the realm wrote them: what a new realm starts from. */
+  let saved: string | null = null;
+  let retried = false;
+  let lastRunMs = 0;
   let goodNodes: readonly UiNode[] = state.nodes;
   let problem: UiNode | null = null;
   let complete = false;
@@ -478,9 +582,6 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
   }
 
   function compilePart(kind: "script" | "markup", source: string): CompiledPart {
-    const key = `${kind}\u0000${source}`;
-    const cached = compileCache.get(key);
-    if (cached) return cached;
     let part: CompiledPart;
     if (!source.includes("<")) {
       // No JSX to compile; a hand-written `__ui_h(Name, …)` still resolves its name.
@@ -493,8 +594,6 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
         part = kind === "script" ? { kind, code: "", error: detail } : { kind, code: `__ui_push(__ui_err(${JSON.stringify(detail)}));`, error: detail };
       }
     }
-    if (compileCache.size > 512) compileCache.clear();
-    compileCache.set(key, part);
     return part;
   }
 
@@ -509,8 +608,11 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
     complete = complete || isComplete;
     const split = splitUiSource(source, complete);
     const next: CompiledPart[] = [];
+    const used = new Map<string, CompiledPart>();
     for (const piece of programParts(split)) {
-      const part = compilePart(piece.kind, piece.source);
+      const cacheKey = `${piece.kind}\u0000${piece.source}`;
+      const part = used.get(cacheKey) ?? compiled.get(cacheKey) ?? compilePart(piece.kind, piece.source);
+      used.set(cacheKey, part);
       if (part.error && part.kind === "script") {
         if (complete) {
           fail("This block could not be read", part.error);
@@ -521,6 +623,7 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
       }
       next.push(part);
     }
+    compiled = used;
     if (complete && split.problems.length > 0) {
       next.push({ kind: "markup", code: `__ui_push(__ui_err(${JSON.stringify(split.problems.join(" "))}));` });
     }
@@ -538,6 +641,12 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
 
   function enqueue(task: Task): void {
     if (disposed || failed) return;
+    const last = queue.at(-1);
+    if (task.kind === "dispatch" && last?.kind === "dispatch" && last.handler === task.handler && isMoving(handlers.get(task.handler)!)) {
+      // A drag faster than the realm: only its newest value matters.
+      last.args = task.args;
+      return;
+    }
     if (task.kind === "version" && queue.some((t) => t.kind === "version")) return;
     if (task.kind === "tick" && queue.some((t) => t.kind === "tick" && t.slot === task.slot)) return;
     queue.push(task);
@@ -550,7 +659,12 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
     try {
       while (queue.length > 0 && !disposed && !failed) {
         const task = queue.shift()!;
-        await execute(task);
+        try {
+          await execute(task);
+        } catch (e) {
+          // Nothing a realm returns should get here; if it does, it costs its own block and nothing else.
+          fail(ERROR_MESSAGES.run, errorMessage(e));
+        }
       }
     } finally {
       running = false;
@@ -576,6 +690,9 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
   }
 
   async function execute(task: Task): Promise<void> {
+    // The control may have left the tree while the event waited.
+    const site = task.kind === "dispatch" ? handlers.get(task.handler) : undefined;
+    if (task.kind === "dispatch" && !site) return;
     if (task.kind === "dispatch" && task.handler.startsWith("$choose:")) {
       builtinChoose(task.handler.slice("$choose:".length), task.args);
       return;
@@ -590,22 +707,34 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
     const key = programKey;
     const reload = key !== loadedKey;
     const partsJson = reload ? JSON.stringify(JSON.stringify(parts.map((p) => ({ kind: p.kind, code: p.code })))) : "";
+    // A realm that has loaded nothing yet starts from the state the last one had.
+    const load = `, ${partsJson}${loadedKey === null && saved !== null ? `, ${JSON.stringify(saved)}` : ""}`;
     switch (task.kind) {
       case "version":
-        code += `${UI_REALM.render}(${env}${reload ? `, ${partsJson}` : ""})`;
+        code += `${UI_REALM.render}(${env}${reload ? load : ""})`;
         break;
       case "dispatch":
       case "tick":
-        if (reload) code += `${UI_REALM.render}(${env}, ${partsJson});\n`;
+        if (reload) code += `${UI_REALM.render}(${env}${load});\n`;
         code +=
           task.kind === "dispatch"
             ? `${UI_REALM.dispatch}(${JSON.stringify(task.handler)}, ${JSON.stringify(JSON.stringify(task.args))}, ${env})`
             : `${UI_REALM.tick}(${task.slot}, ${env})`;
         break;
     }
+    const started = now();
     const result = await r.run(code);
     if (disposed) return;
+    lastRunMs = now() - started;
     if (!result.ok) {
+      if (result.error.kind === "crashed" && !retried) {
+        // The realm went away under this block (the sandbox was replaced or let it go): not its doing. Once more, in a
+        // new realm with the state it had. No action was taken, so a reader event is safe to run again.
+        retried = true;
+        dropRealm();
+        queue.unshift(task);
+        return;
+      }
       runFailed(task, result.error.kind, result.error.message);
       return;
     }
@@ -636,16 +765,21 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
       }
     }
     failures = 0;
+    retried = false;
+    if (typeof raw.saved === "string" && raw.saved.length <= 2 * UI_SAVED_CHARS) saved = raw.saved;
     pausedStreaming = false;
     commit(raw.nodes);
     problem = null;
     if (typeof raw.handlerError === "string") problem = errorNode("$event", "handler", raw.handlerError);
     if (raw.loop === true) problem = errorNode("$loop", "render-loop");
     setIntervals(raw.intervals);
-    if (task.kind === "dispatch" && Array.isArray(raw.actions)) {
-      for (const a of raw.actions.slice(0, 4)) {
+    if (task.kind === "dispatch" && Array.isArray(raw.actions) && raw.actions.length > 0) {
+      if (isMoving(site!)) problem = errorNode("$event", "handler", "kybern.reply, open and copy work from a button or a choice, not while a value is changing.");
+      const done = new Set<string>();
+      for (const a of isMoving(site!) ? [] : raw.actions.slice(0, 8)) {
         const action = checkHostAction(a);
-        if (action) {
+        if (action && !done.has(action.kind)) {
+          done.add(action.kind);
           try {
             host.act(action);
           } catch {
@@ -659,12 +793,8 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
 
   function runFailed(task: Task, kind: UiRunErrorKind, detail: string, message = errorKindMessage(kind)): void {
     failures++;
-    if (kind === "memory" || kind === "crashed") {
-      // The realm may be unusable: start over (block state is lost, the source is not).
-      realm?.dispose();
-      realm = null;
-      loadedKey = null;
-    }
+    // A run cut off half way leaves half-changed state behind: the next one starts from the last good state.
+    if (kind !== "thrown") dropRealm();
     if (failures >= MAX_FAILURES || (complete && task.kind === "version")) {
       if (!complete) {
         // Keep the last good tree while the rest streams; try once more when the block is complete.
@@ -681,10 +811,17 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
     publishCurrent();
   }
 
+  function dropRealm(): void {
+    realm?.dispose();
+    realm = null;
+    loadedKey = null;
+  }
+
   function commit(rawNodes: unknown): void {
     const committer = new Committer(index, limits);
-    const nodes = committer.list(rawNodes, "", 0, goodNodes);
+    const nodes = committer.list(rawNodes, "", 0, 0, goodNodes);
     index = committer.next;
+    handlers = committer.handlers;
     goodNodes = nodes;
     everCommitted = true;
   }
@@ -751,7 +888,7 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
         timerHandles.delete(slot);
         if (once) firedOnce.add(slot);
         enqueue({ kind: "tick", slot });
-      }, ms);
+      }, Math.max(ms, Math.round(lastRunMs * TIMER_REST)));
       timerHandles.set(slot, { ms, handle });
     }
   }
@@ -761,7 +898,7 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
     dispatch(handler: string, args: UiJson[]): void {
       if (disposed || failed || typeof handler !== "string" || handler.length > MAX_ID_CHARS + 80) return;
       const clean = sanitizeJson(Array.isArray(args) ? args : [], { left: 64 * 1024 });
-      if (!Array.isArray(clean)) return;
+      if (!Array.isArray(clean) || !handlers.has(handler)) return;
       enqueue({ kind: "dispatch", handler, args: clean });
     },
     setVisible(next: boolean): void {

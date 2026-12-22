@@ -24,6 +24,7 @@ export function gpuixUiSandbox(): GpuixSandbox {
 
 function unavailableSandbox(): GpuixSandbox {
   return {
+    warm() {},
     createRealm: () => ({
       run: async () => ({ ok: false, error: { kind: "crashed", message: "The block runtime could not start." } }),
       dispose() {},

@@ -85,6 +85,7 @@ export function fakeTimers() {
   const pending = new Map();
   return {
     pending,
+    now: () => 0,
     setTimeout(fn, ms) {
       const id = next++;
       pending.set(id, { fn, ms });

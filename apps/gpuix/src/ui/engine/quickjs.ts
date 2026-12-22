@@ -1,63 +1,128 @@
-// Kybern UI: block realms on QuickJS (WebAssembly), run in the calling thread.
+// Kybern UI: block realms on our own QuickJS-ng build (WebAssembly, `wasm/`), run in the calling thread.
 //
-// Each block gets its own QuickJS runtime and context: its own heap with its own memory cap, so one block running
-// out of memory cannot take another's state with it. No host function is ever added to a context; the only way in
-// is evaluating a string and the only way out is the string the evaluation returns.
+// Each block gets its own WebAssembly instance: its own linear memory, engine and heap, so nothing a block does to its
+// engine can touch another block's, and dropping the instance frees everything it held. The only way in is evaluating
+// a string and the only way out is the string the evaluation returns; the module's only imports are a clock and the
+// time zone.
 //
-// QuickJS's memory cap is not a hard bound in this build: typed arrays and the storage of large plain arrays are
-// allocated past `setMemoryLimit` (measured: +1.5 GB under a 32 MB cap), and the interrupt is only checked every
-// ~10,000 bytecodes, so a loop of slow native calls runs far past its deadline. Typed arrays are switched off here;
-// the Worker sandbox bounds the rest by watching the process's memory and time and replacing the worker.
+// Limits, from the inside out:
+// - the phone's counting allocator refuses anything past `memoryBytes` (QuickJS throws "out of memory");
+// - QuickJS's interrupt stops bytecode at the deadline, and the module's fuel traps native loops soon after it;
+// - the module's own memory maximum (48 MB) bounds the instance whatever the engine does;
+// - `TOTAL_BYTES` bounds all the instances of a thread together: past it the largest is dropped.
 
-import baseVariant from "@jitl/quickjs-wasmfile-release-sync";
-import wasmPath from "@jitl/quickjs-wasmfile-release-sync/wasm" with { type: "file" };
-import { DefaultIntrinsics, newQuickJSWASMModuleFromVariant, newVariant, type QuickJSContext, type QuickJSRuntime, type QuickJSWASMModule } from "quickjs-emscripten-core";
-import { errorMessage } from "../../../../../packages/kybern-client/src/problem.ts";
-import { UI_SETUP_MS, type UiRealmLimits, type UiRunResult } from "../../../../../packages/kybern-client/src/ui/session.ts";
+import { UI_SETUP_MS, type UiRealmLimits, type UiRunErrorKind, type UiRunResult } from "../../../../../packages/kybern-client/src/ui/session.ts";
+import wasmPath from "./wasm/kui_sandbox.wasm" with { type: "file" };
 
-let modulePromise: Promise<QuickJSWASMModule> | null = null;
+/** The most linear memory every block of a thread may hold together. */
+export const TOTAL_BYTES = 192 * 1024 * 1024;
 
-/** The QuickJS WebAssembly module, loaded once per thread. */
-export function loadQuickJs(): Promise<QuickJSWASMModule> {
-  modulePromise ??= (async () => {
-    const wasmBinary = await Bun.file(wasmPath).arrayBuffer();
-    return newQuickJSWASMModuleFromVariant(newVariant(baseVariant, { wasmBinary }));
-  })();
+interface Exports {
+  memory: WebAssembly.Memory;
+  _initialize(): void;
+  start(memoryBytes: number, stackBytes: number): number;
+  buffer(len: number): number;
+  eval(code: number, len: number, budgetMs: number): number;
+  out(): number;
+  out_len(): number;
+  used(): number;
+  peak(): number;
+}
+
+/** An instance this large asks for a collection when it is dropped. */
+const LARGE_BYTES = 8 * 1024 * 1024;
+
+const KINDS: Record<number, UiRunErrorKind> = { 1: "thrown", 2: "timeout", 3: "memory", 4: "crashed" };
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/** Everything the module can call. */
+const IMPORTS = {
+  kui: {
+    now: () => performance.now(),
+    date: () => Date.now(),
+    zone: (seconds: number) => -new Date(seconds * 1000).getTimezoneOffset() || 0,
+  },
+};
+
+let modulePromise: Promise<WebAssembly.Module> | null = null;
+
+/** The compiled engine, loaded once per thread. */
+export function loadQuickJs(): Promise<WebAssembly.Module> {
+  modulePromise ??= Bun.file(wasmPath)
+    .arrayBuffer()
+    .then((bytes) => WebAssembly.compile(bytes));
   return modulePromise;
 }
 
-interface Realm {
-  runtime: QuickJSRuntime;
-  context: QuickJSContext;
-  limits: UiRealmLimits;
+function failure(kind: UiRunErrorKind, message: string): UiRunResult {
+  return { ok: false, error: { kind, message: message.slice(0, 500) } };
 }
 
-/** A QuickJS exception (dumped to `{ name, message }`) as a run result; its text is only ever a detail. */
-function classify(dumped: unknown): UiRunResult {
-  const name = dumped && typeof dumped === "object" && typeof (dumped as { name?: unknown }).name === "string" ? (dumped as { name: string }).name : "Error";
-  const message = errorMessage(dumped);
-  if (name === "InternalError" && message === "interrupted") return { ok: false, error: { kind: "timeout", message } };
-  if (/out of memory/i.test(message)) return { ok: false, error: { kind: "memory", message } };
-  return { ok: false, error: { kind: "thrown", message: `${name}: ${message}`.slice(0, 500) } };
+class Realm {
+  private readonly exports: Exports;
+  private readonly runMs: number;
+
+  constructor(module: WebAssembly.Module, limits: UiRealmLimits) {
+    this.exports = new WebAssembly.Instance(module, IMPORTS).exports as unknown as Exports;
+    this.runMs = limits.runMs;
+    this.exports._initialize();
+    if (!this.exports.start(limits.memoryBytes, limits.stackBytes)) throw new Error("The block's engine did not start.");
+  }
+
+  get bytes(): number {
+    return this.exports.memory.buffer.byteLength;
+  }
+
+  /** Bytes the realm's heap holds now, by its allocator's count. */
+  get used(): number {
+    return this.exports.used();
+  }
+
+  get peak(): number {
+    return this.exports.peak();
+  }
+
+  /** Whether a run that began at `started` had used up its budget. */
+  overran(started: number, budgetMs = this.runMs): boolean {
+    return performance.now() - started >= budgetMs;
+  }
+
+  /** Throws when the instance trapped: it must not be used again. */
+  run(code: string, budgetMs = this.runMs): UiRunResult {
+    const e = this.exports;
+    const bytes = encoder.encode(code);
+    const at = e.buffer(bytes.length);
+    if (at === 0) return failure("memory", "out of memory");
+    new Uint8Array(e.memory.buffer, at, bytes.length).set(bytes);
+    const status = e.eval(at, bytes.length, budgetMs);
+    const text = decoder.decode(new Uint8Array(e.memory.buffer, e.out(), e.out_len()));
+    return status === 0 ? { ok: true, value: text } : failure(KINDS[status] ?? "crashed", text);
+  }
 }
 
-/** Realms by id on one QuickJS module. */
+/** Realms by id in one thread. */
 export class QuickJsRealms {
   private readonly realms = new Map<number, Realm>();
-  private readonly module: QuickJSWASMModule;
+  private readonly module: WebAssembly.Module;
+  private readonly totalBytes: number;
 
-  constructor(module: QuickJSWASMModule) {
+  constructor(module: WebAssembly.Module, totalBytes = TOTAL_BYTES) {
     this.module = module;
+    this.totalBytes = totalBytes;
+  }
+
+  has(id: number): boolean {
+    return this.realms.has(id);
   }
 
   /** A realm with `setup` evaluated in it; a setup that fails leaves no realm (runs report `crashed`). */
   create(id: number, limits: UiRealmLimits, setup: string): UiRunResult {
-    const runtime = this.module.newRuntime();
-    runtime.setMemoryLimit(limits.memoryBytes);
-    runtime.setMaxStackSize(limits.stackBytes);
-    // Blocks have no use for binary data, and typed arrays bypass the memory cap.
-    const context = runtime.newContext({ intrinsics: { ...DefaultIntrinsics, TypedArrays: false } });
-    this.realms.set(id, { runtime, context, limits });
+    try {
+      this.realms.set(id, new Realm(this.module, limits));
+    } catch (e) {
+      return failure("crashed", (e as Error).message);
+    }
     const result = this.run(id, setup, UI_SETUP_MS);
     if (!result.ok) this.dispose(id);
     return result;
@@ -65,50 +130,49 @@ export class QuickJsRealms {
 
   run(id: number, code: string, budgetMs?: number): UiRunResult {
     const realm = this.realms.get(id);
-    if (!realm) return { ok: false, error: { kind: "crashed", message: "The realm is gone." } };
-    const { runtime, context } = realm;
-    const deadline = performance.now() + (budgetMs ?? realm.limits.runMs);
-    runtime.setInterruptHandler(() => performance.now() > deadline);
+    if (!realm) return failure("crashed", "The realm is gone.");
+    const started = performance.now();
     try {
-      const result = context.evalCode(code, "block.js");
-      if (result.error) {
-        const dumped = context.dump(result.error);
-        result.error.dispose();
-        return classify(dumped);
-      }
-      const value = context.typeof(result.value) === "string" ? context.getString(result.value) : null;
-      result.value.dispose();
-      // Promise callbacks the block queued run now, under the same deadline; their results are not used.
-      runtime.executePendingJobs(64).dispose();
-      if (value === null) return { ok: false, error: { kind: "thrown", message: "The run did not return text." } };
-      return { ok: true, value };
+      const result = realm.run(code, budgetMs);
+      return this.overTotal(id) ?? result;
     } catch (e) {
-      // The WebAssembly instance itself failed (an abort): this realm cannot be trusted again.
+      // The instance trapped, and whatever it was doing is half done: drop it.
       this.dispose(id);
-      return { ok: false, error: { kind: "crashed", message: errorMessage(e) } };
-    } finally {
-      if (this.realms.has(id)) runtime.removeInterruptHandler();
+      const message = (e as Error).message;
+      if (e instanceof RangeError || /stack/i.test(message)) return failure("thrown", "RangeError: the block's code nests too deeply");
+      return realm.overran(started, budgetMs) ? failure("timeout", "interrupted") : failure("crashed", message);
     }
   }
 
-  /** Bytes the realm's heap uses (QuickJS's own accounting). */
+  /** Past the thread's total the largest realm goes: the result of this run when that is the one that just ran. */
+  private overTotal(id: number): UiRunResult | null {
+    let total = 0;
+    let largest = id;
+    for (const [other, realm] of this.realms) {
+      total += realm.bytes;
+      if (realm.bytes > (this.realms.get(largest)?.bytes ?? 0)) largest = other;
+    }
+    if (total <= this.totalBytes) return null;
+    this.dispose(largest);
+    return largest === id ? failure("memory", "The blocks on screen used too much memory together.") : null;
+  }
+
+  /** Bytes the realm's heap holds (the allocator's own count). */
   memory(id: number): number {
-    const realm = this.realms.get(id);
-    if (!realm) return 0;
-    const match = /memory used\s+\d+\s+(\d+)/.exec(realm.runtime.dumpMemoryUsage());
-    return match ? Number(match[1]) : 0;
+    return this.realms.get(id)?.used ?? 0;
+  }
+
+  /** The most the realm's heap has held at once. */
+  peak(id: number): number {
+    return this.realms.get(id)?.peak ?? 0;
   }
 
   dispose(id: number): void {
     const realm = this.realms.get(id);
     if (!realm) return;
     this.realms.delete(id);
-    try {
-      realm.context.dispose();
-      realm.runtime.dispose();
-    } catch {
-      // A crashed instance may refuse to free; the realm is gone either way.
-    }
+    // The instance's memory goes with the next collection. The collector does not see its size, so a large one asks.
+    if (realm.bytes > LARGE_BYTES) Bun.gc(false);
   }
 
   get size(): number {
