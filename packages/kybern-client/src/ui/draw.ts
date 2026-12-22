@@ -16,7 +16,13 @@ export const UI_DRAW = {
   segments: 8,
   menuOptions: 200,
   codeLines: 400,
+  /** How far past its own box a `Drawing` draws, in box sizes. Nothing further out can be seen, and a rasteriser still walks
+   *  every dash of a line a billion units long. A dashed outline longer than this many times that far is drawn solid. */
+  drawingReach: 8,
 } as const;
+
+/** The furthest coordinate worth drawing in a box of `size` units (its longer side), inside groups that magnify it `scale` times. */
+export const drawingLimit = (size: number, scale = 1): number => (size * UI_DRAW.drawingReach) / Math.max(1, scale);
 
 const count = (n: number) => n.toLocaleString("en-US");
 /** "Showing 200 of 5,000 rows", or null when nothing was left out. `noun` is plural. */

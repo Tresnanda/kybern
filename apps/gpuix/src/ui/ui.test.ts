@@ -8,6 +8,8 @@ import { takesMessages } from './host.ts'
 import { holdTerminalOutput } from '../terminal/output.ts'
 import type { KybernClient } from '../../../../packages/kybern-client/src/client.ts'
 import type { Thread } from '../../../../packages/kybern-client/src/types.ts'
+import type { UiNode } from '../../../../packages/kybern-client/src/ui/contract.ts'
+import { UI_DRAW } from '../../../../packages/kybern-client/src/ui/draw.ts'
 import { UI_EXAMPLES, catalogProgram } from './examples.ts'
 
 describe('ui fences', () => {
@@ -72,6 +74,24 @@ describe('drawing and chart geometry', () => {
     const { layers, labels } = drawingLayers(tree, 1)
     expect([...layers.keys()].sort()).toEqual(['accent', 'warning'])
     expect(labels[0]).toMatchObject({ x: 11, y: 2, text: 'N' })
+  })
+  test('nothing is drawn far outside the box, whatever says so', () => {
+    const far = 1e9
+    const numbers = (nodes: readonly UiNode[]) => [...drawingLayers(nodes, 1, 100).layers.values()].join('').replaceAll('#000', '').match(/-?\d+(\.\d+)?/g)!.map(Number)
+    const drawn = [
+      el('Line', { x1: 0, y1: 0, x2: far, y2: 0, dash: true }), el('Circle', { cx: far, cy: 0, r: far }), el('Path', { d: `M0 0L${far} -1e12h${far}` }),
+      el('Polyline', { points: [[0, 0], [far, -far]] }), el('Polyline', { points: `0,0 ${far},${far}` }), el('Rect', { x: -far, y: 0, width: far, height: 4 }),
+    ]
+    for (const node of drawn) expect(Math.max(...numbers(assignIds([node])).map(Math.abs))).toBeLessThanOrEqual(100 * UI_DRAW.drawingReach)
+    // A group cannot carry a shape there either.
+    const scaled = [...drawingLayers(assignIds([el('Group', { transform: 'scale(1000)' }, el('Line', { x1: 0, y1: 5, x2: far, y2: 5 }))]), 1, 100).layers.values()].join('')
+    expect(scaled).toContain('x2="0.8"')
+    expect(drawingLayers(assignIds([el('Group', { transform: `translate(${far} 0)` }, el('Circle', { r: 4 }))]), 1, 100).layers.size).toBe(0)
+  })
+  test('a dashed outline too long to have dashes anyone sees is solid', () => {
+    const dashed = (points: number[][]) => [...drawingLayers(assignIds([el('Polyline', { points, dash: true })]), 1, 100).layers.values()].join('').includes('dasharray')
+    expect(dashed(Array.from({ length: 200 }, (_, i) => [i / 2, 50 + 20 * Math.sin(i / 9)]))).toBe(true)
+    expect(dashed(Array.from({ length: 5000 }, (_, i) => [i % 2 ? 1e9 : -1e9, 0]))).toBe(false)
   })
 })
 
