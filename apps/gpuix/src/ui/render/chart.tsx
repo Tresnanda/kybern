@@ -17,6 +17,7 @@
 // the selection while it is scrubbed or moved with the arrows. Only a click moves the selected mark, from the old point to the new.
 import { memo, useMemo, useRef, useState } from 'react'
 import { useGpuix, type PublicInstance } from '@gpuix/react'
+import { uiWithUnit } from '../../../../../packages/kybern-client/src/ui/catalog.ts'
 import { UI_LIMITS, type UiElement, type UiJson } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import { thinned, UI_DRAW } from '../../../../../packages/kybern-client/src/ui/draw.ts'
 import { useControls } from '../../kit/controls.ts'
@@ -60,8 +61,6 @@ export function amount(v: UiJson | undefined): { value: number; unit: string } {
   const m = typeof v === 'string' ? AMOUNT.exec(v) : null
   return m ? { value: Number(m[2]!.replace(/,/g, '').replace('−', '-')), unit: m[1] || m[3] || '' } : { value: Number.NaN, unit: '' }
 }
-export const withUnit = (text: string, unit: string) => !unit ? text : /^[$€£¥]$/.test(unit) ? text.replace(/^(−?)/, `$1${unit}`) : /^[%°]/.test(unit) ? `${text}${unit}` : `${text} ${unit}`
-const figure = (v: number) => display(v).replace(/^-/, '−')
 
 /** The drawn point nearest to one that was thinned out. */
 const closest = (source: readonly number[], at: number) => source.reduce((best, index, i) => (Math.abs(index - at) < Math.abs(source[best]! - at) ? i : best), 0)
@@ -145,7 +144,7 @@ function useSelection(model: ChartModel) {
 function Readout({ model, index }: { model: ChartModel; index: number }) {
   const t = useTheme()
   const many = model.series.length > 1
-  const text = (s: Series, i: number) => { const v = s.values[i]; return v === undefined || !Number.isFinite(v) ? '—' : withUnit(figure(v), s.unit) }
+  const text = (s: Series, i: number) => { const v = s.values[i]; return v === undefined || !Number.isFinite(v) ? '—' : uiWithUnit(v, s.unit) }
   const name = <Label color={t.textSecondary} size={12} lineHeight={18} weight={500} truncate>{model.numericX && (model.xKey.length > 1 || model.kind === 'scatter') ? `${model.xKey} ${model.names[index]}` : model.names[index] ?? ''}</Label>
   if (!many) {
     const s = model.series[0]!
@@ -242,7 +241,7 @@ function Cartesian({ node, model, width }: { node: UiElement; model: ChartModel;
 }
 
 /** The short unit marks read on an axis too ("20%", "14°", "$40"); a word there would repeat on every line. */
-const tickText = (v: number, model: ChartModel) => { const unit = model.series.every(s => s.unit === model.series[0]!.unit) ? model.series[0]!.unit : ''; return withUnit(tickLabel(v).replace(/^-/, '−'), /^([%$€£¥]|°)/.test(unit) ? unit.replace(/^°.*/, '°') : '') }
+const tickText = (v: number, model: ChartModel) => { const unit = model.series.every(s => s.unit === model.series[0]!.unit) ? model.series[0]!.unit : ''; return uiWithUnit(tickLabel(v).replace(/^-/, '−'), /^(\p{Sc}$|[%°])/u.test(unit) ? unit.replace(/^°.*/, '°') : '') }
 
 interface PlotShape {
   plotW: number; height: number; lo: number; hi: number; ticks: number[]; band: number
@@ -407,7 +406,7 @@ function NamedBars({ node, model, width }: { node: UiElement; model: ChartModel;
   const c = useControls()
   const { selected, select, can } = useSelection(model)
   const s = model.series[0]!
-  const texts = s.values.map(v => (Number.isFinite(v) ? withUnit(figure(v), s.unit) : '—'))
+  const texts = s.values.map(v => (Number.isFinite(v) ? uiWithUnit(v, s.unit) : '—'))
   const nameW = Math.min(width * 0.46, Math.max(...model.names.map(name => textWidth(name, 13))) + 4)
   const valueW = Math.max(...texts.map(text => textWidth(text, 13) * 1.1)) + 4
   const barW = Math.max(24, width - nameW - valueW - 24)
@@ -470,7 +469,7 @@ function Pie({ node, model, width }: { node: UiElement; model: ChartModel; width
       style={{ position: 'relative', width: size, height: size, flexShrink: 0, alignSelf: 'center' }}>
       {parts.map((part, i) => part.source && <svg key={i} source={part.source} style={{ position: 'absolute', left: 0, top: 0, width: size, height: size, color: hue(i), opacity: active === null || active === i ? 1 : 0.35, pointerEvents: 'none' }} />)}
       <div style={{ position: 'absolute', left: 0, top: 0, width: size, height: size, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
-        <text style={{ color: t.text, fontSize: 19, lineHeight: 24, fontWeight: 600, fontFamily: UI_FONT }}>{shown ? `${shown.share}%` : s.unit === '%' ? '' : withUnit(figure(total), s.unit)}</text>
+        <text style={{ color: t.text, fontSize: 19, lineHeight: 24, fontWeight: 600, fontFamily: UI_FONT }}>{shown ? `${shown.share}%` : s.unit === '%' ? '' : uiWithUnit(total, s.unit)}</text>
       </div>
     </div>
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0, maxWidth: beside ? 300 : undefined }} onMouseLeave={() => setHover(null)}>
@@ -478,7 +477,7 @@ function Pie({ node, model, width }: { node: UiElement; model: ChartModel; width
         style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, height: 28, paddingLeft: 8, paddingRight: 8, marginLeft: -8, borderRadius: 8, backgroundColor: i === active ? ink(t, 0.05) : undefined, ...(can ? { cursor: 'pointer', focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: -2 } } : {}) }}>
         <div style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, backgroundColor: hue(i) }} />
         <div style={{ display: 'flex', flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}><Label color={t.text} size={13} lineHeight={18} truncate>{part.name}</Label></div>
-        {s.unit !== '%' && <Label color={t.textSecondary} size={13} lineHeight={18}>{withUnit(figure(part.value), s.unit)}</Label>}
+        {s.unit !== '%' && <Label color={t.textSecondary} size={13} lineHeight={18}>{uiWithUnit(part.value, s.unit)}</Label>}
         <div style={{ display: 'flex', width: 38, justifyContent: 'flex-end' }}><Label color={t.text} size={13} lineHeight={18} weight={500}>{`${part.share}%`}</Label></div>
       </div>)}
     </div>

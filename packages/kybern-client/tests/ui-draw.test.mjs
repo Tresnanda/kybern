@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { uiWithUnit } from "../src/ui/catalog.ts";
 import { leftOut, thinned } from "../src/ui/draw.ts";
 
 test("a thinned series keeps its ends, a one-point spike, a one-point dip and a gap", () => {
@@ -16,4 +17,14 @@ test("data that fits is drawn as it is", () => {
   assert.deepEqual(thinned([], 400), []);
   assert.equal(leftOut(12, 12, "rows"), null);
   assert.equal(leftOut(200, 5000, "rows"), "Showing 200 of 5,000 rows");
+});
+
+test("a chart's value reads with its unit", () => {
+  assert.equal(uiWithUnit(29.2, "min"), "29.2 min");
+  assert.equal(uiWithUnit(-6, "%"), "−6%");
+  assert.equal(uiWithUnit(14, "°C"), "14°C");
+  assert.equal(uiWithUnit(-1284.5, "$"), "−$1,284.50");
+  assert.equal(uiWithUnit(41, "$"), "$41");
+  assert.equal(uiWithUnit("2M", "€"), "€2M");
+  assert.equal(uiWithUnit(1200), "1,200");
 });

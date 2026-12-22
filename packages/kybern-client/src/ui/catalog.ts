@@ -327,6 +327,20 @@ function cellText(v: unknown): string {
   return String(v);
 }
 
+/** A chart's value with its `unit`, the same on every client: `29.2 min`, `70%`, `14°C`, `$41.20`. A symbol (% or °) attaches, a
+ *  currency sign goes in front, a word takes a space. No unit gives the bare number, never a guess from the series key. A string is
+ *  a figure already formatted (an axis's `2M`). */
+export function uiWithUnit(value: number | string, unit = ""): string {
+  const u = unit.trim();
+  const money = /^\p{Sc}$/u.test(u);
+  // An amount of money has cents or none: $41.20, $41.
+  const digits = { minimumFractionDigits: money && !Number.isInteger(value) ? 2 : 0, maximumFractionDigits: 2 };
+  const text = (typeof value === "number" ? value.toLocaleString("en-US", digits) : value).replace(/^-/, "−");
+  if (!u) return text;
+  if (money) return text.replace(/^−?/, (sign) => sign + u);
+  return /^[%°]/.test(u) ? text + u : `${text} ${u}`;
+}
+
 /** The table model for `columns`/`rows` props (Row/Cell children are read by the renderer as nodes). */
 export function uiTableModel(props: Readonly<Record<string, UiProp>>): UiTableModel {
   const rawRows = Array.isArray(props.rows) ? (props.rows as UiJson[]) : [];
