@@ -2,7 +2,7 @@
 // Runs the Kybern UI eval prompts through real harnesses on a scratch daemon and keeps every final message.
 //
 //   bun scripts/ui-eval/run.mjs --pass <name> [--harness claude,codex] [--prompts quick|all|id,id]
-//     [--kybernd <file> --kybern <file> | --build] [--guide <section.md>] [--ui on|off] [--root <dir>] [--redo]
+//     [--kybernd <file> --kybern <file> | --build] [--guide <section.md>] [--root <dir>] [--redo]
 //     [--codex-account-dir <CODEX_HOME>] [--codex-model <id>] [--timeout <seconds>]
 //   bun scripts/ui-eval/run.mjs --preflight [--harness …]     says what is missing, in one line, and runs nothing
 //   bun scripts/ui-eval/run.mjs --print-guide                 the guide's Kybern UI section, to edit and pass to --guide
@@ -23,7 +23,7 @@ import { scorePasses } from "./score.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");
-const goldenFile = path.join(repo, "crates/kybern-daemon/src/agent_guide_ui.golden.txt");
+const goldenFile = path.join(repo, "crates/kybern-daemon/src/agent_guide_full.golden.txt");
 
 const HARNESSES = {
   claude: { provider: "claude-code", model: "opus", bin: "claude", signIn: "claude auth login" },
@@ -34,7 +34,7 @@ const NEEDS_GB = 2;
 /** Failures in a row (a limit, an expired sign-in) after which a harness stops, so the rest of the pass is not burnt. */
 const GIVE_UP = 2;
 const FLAGS = new Set(["build", "redo", "preflight", "print-guide"]);
-const OPTIONS = new Set(["pass", "prompts", "harness", "ui", "root", "timeout", "kybernd", "kybern", "guide", "codex-account-dir", "codex-model"]);
+const OPTIONS = new Set(["pass", "prompts", "harness", "root", "timeout", "kybernd", "kybern", "guide", "codex-account-dir", "codex-model"]);
 
 const windows = process.platform === "win32";
 const home = (file) => path.resolve(file.replace(windows ? /^~(?=$|[\\/])/ : /^~(?=$|\/)/, () => os.homedir()));
@@ -46,7 +46,7 @@ const samePath = (a, b) => {
 
 function parseArgs(argv) {
   const cache = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
-  const args = { prompts: "quick", harness: "claude,codex", ui: "on", timeout: 600, root: path.join(cache, "kybern-ui-eval") };
+  const args = { prompts: "quick", harness: "claude,codex", timeout: 600, root: path.join(cache, "kybern-ui-eval") };
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i].replace(/^--/, "");
     if (FLAGS.has(key)) args[key] = true;
@@ -156,7 +156,7 @@ function cli(bin, dataDir, args, input) {
 }
 
 /** `started` gets the process at once, so whatever happens next can stop it. */
-async function startDaemon(bin, dataDir, { ui, codexAccountDir, guide }, started) {
+async function startDaemon(bin, dataDir, { codexAccountDir, guide }, started) {
   fs.mkdirSync(dataDir, { recursive: true });
   const settingsFile = path.join(dataDir, "settings.json");
   if (!fs.existsSync(settingsFile)) {
@@ -175,7 +175,6 @@ async function startDaemon(bin, dataDir, { ui, codexAccountDir, guide }, started
   const shown = cli(bin, dataDir, ["settings", "show"]);
   if (!shown.ok) throw new Error(`the scratch daemon did not answer: ${shown.stderr}`);
   const settings = JSON.parse(shown.stdout);
-  settings.kybern_ui = ui === "on";
   if (codexAccountDir) {
     // Codex signs in per account folder (CODEX_HOME). Its own folder is every daemon's default account; only another one is
     // named, for Kybern writes a setting into the config of a named account's folder.
@@ -186,10 +185,8 @@ async function startDaemon(bin, dataDir, { ui, codexAccountDir, guide }, started
     codex.default_account = own ? "default" : "ui-eval";
   }
   const set = cli(bin, dataDir, ["settings", "set", "-"], JSON.stringify(settings));
-  if (!set.ok) throw new Error(`could not turn kybern_ui ${ui}: ${set.stderr}`);
-  const check = JSON.parse(cli(bin, dataDir, ["settings", "show"]).stdout);
-  if (Boolean(check.kybern_ui) !== (ui === "on")) throw new Error("the daemon did not keep kybern_ui (is it built from this branch?)");
-  console.log(`scratch daemon pid ${child.pid} on port ${port}, kybern_ui ${ui}`);
+  if (!set.ok) throw new Error(`could not write the settings: ${set.stderr}`);
+  console.log(`scratch daemon pid ${child.pid} on port ${port}`);
 }
 
 async function stopDaemon(bin, dataDir, child) {
@@ -376,7 +373,6 @@ function writePass(passDir, args, prompts, harnesses, bin, guide) {
   const file = path.join(passDir, "pass.json");
   const old = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
   if (old.guide && old.guide.hash !== guide.hash) throw new Error(`pass ${args.pass} began with another guide (${old.guide.hash}, now ${guide.hash}): give this one a new --pass`);
-  if (old.ui && old.ui !== args.ui) throw new Error(`pass ${args.pass} began with --ui ${old.ui}: give this one a new --pass`);
   const union = (a = [], b) => [...new Set([...a, ...b])];
   const codexModel = args["codex-model"] ?? "default";
   if (old.harnesses?.includes("codex") && (old.codexModel ?? "default") !== codexModel) throw new Error(`pass ${args.pass} began with Codex's model ${old.codexModel ?? "default"}: give this one a new --pass`);
@@ -389,7 +385,7 @@ function writePass(passDir, args, prompts, harnesses, bin, guide) {
   };
   fs.writeFileSync(
     file,
-    JSON.stringify({ pass: args.pass, ui: args.ui, ...(harnesses.includes("codex") ? { codexModel } : old.codexModel ? { codexModel: old.codexModel } : {}), prompts: union(old.prompts, prompts.map((p) => p.id)), harnesses: union(old.harnesses, harnesses), at: old.at ?? new Date().toISOString(), guide, versions }, null, 2),
+    JSON.stringify({ pass: args.pass, ...(harnesses.includes("codex") ? { codexModel } : old.codexModel ? { codexModel: old.codexModel } : {}), prompts: union(old.prompts, prompts.map((p) => p.id)), harnesses: union(old.harnesses, harnesses), at: old.at ?? new Date().toISOString(), guide, versions }, null, 2),
   );
 }
 
@@ -416,7 +412,7 @@ async function main() {
   fs.mkdirSync(passDir, { recursive: true });
   // The guide the sessions get is the daemon's; keep its text with the results.
   const section = args.guide ? fs.readFileSync(home(args.guide), "utf8").replace(/\r\n/g, "\n").trim() : guideSection();
-  const guide = { hash: args.ui === "on" ? createHash("sha256").update(section).digest("hex").slice(0, 12) : "off", ...(args.guide ? { file: path.basename(args.guide) } : {}) };
+  const guide = { hash: createHash("sha256").update(section).digest("hex").slice(0, 12), ...(args.guide ? { file: path.basename(args.guide) } : {}) };
   writePass(passDir, args, prompts, harnesses, bin, guide);
   const guideFile = path.join(passDir, "guide-section.md");
   fs.writeFileSync(guideFile, `${section}\n`);
@@ -444,7 +440,7 @@ async function main() {
     });
   const stopped = [];
   try {
-    await startDaemon(bin, dataDir, { ui: args.ui, codexAccountDir: harnesses.includes("codex") ? codexHome(args) : null, guide: args.guide ? guideFile : null }, (child) => (daemon = child));
+    await startDaemon(bin, dataDir, { codexAccountDir: harnesses.includes("codex") ? codexHome(args) : null, guide: args.guide ? guideFile : null }, (child) => (daemon = child));
     // One lane per harness, each with its own copy of the fixture project.
     await Promise.all(
       harnesses.map(async (harness) => {

@@ -4933,7 +4933,8 @@ impl Orchestrator {
                     let mut tools = crate::app_tools::native_tool_definitions();
                     // Privacy permissions are a macOS thing.
                     tools.retain(|tool| cfg!(target_os = "macos") || tool.name != PERMISSION_REQUEST_TOOL);
-                    if self.inner.settings.get().kybern_ui {
+                    // The guide teaches the block language: without it the field only invites mistakes.
+                    if self.inner.settings.get().tell_agents_about_kybern {
                         request_tools::offer_question_ui(&mut tools);
                     }
                     // Provider subagents' and inbound threads have no schedules.
@@ -5215,7 +5216,7 @@ impl Orchestrator {
             return None;
         }
         let names = tools.iter().map(|tool| tool.name.as_str()).filter(|name| restrictions.permits(name));
-        let guide = crate::agent_guide::render(&crate::agent_guide::GuideTools::from_names(names).with_kybern_ui(settings.kybern_ui));
+        let guide = crate::agent_guide::render(&crate::agent_guide::GuideTools::from_names(names));
         tracing::debug!(version = crate::agent_guide::GUIDE_VERSION, bytes = guide.len(), "attaching the Kybern guide to a new session");
         Some(guide)
     }

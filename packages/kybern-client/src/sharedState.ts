@@ -133,7 +133,6 @@ export const SHARED_SETTINGS = [
   "update_track",
   "orchestration",
   "tell_agents_about_kybern",
-  "kybern_ui",
   "ask_deadlines",
   "older_after",
 ] as const;

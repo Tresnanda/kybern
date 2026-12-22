@@ -85,7 +85,6 @@ classify!(SETTINGS_FIELDS, every_settings_field_is_classified, Settings, {
     coordinator_mcp_servers => PerMachine,
     orchestration => Shared,
     tell_agents_about_kybern => Shared,
-    kybern_ui => Shared,
     ask_deadlines => Shared,
     preview_allowed_folders => PerMachine,
     network => PerMachine,

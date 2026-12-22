@@ -62,7 +62,7 @@ pub(crate) fn call_budget(name: &str, arguments: &Value) -> Option<Duration> {
     }
 }
 
-/// Adds `ui` to [`ASK_TOOL`], for a session with the `kybern_ui` setting on. Every such session pays for these words.
+/// Adds `ui` to [`ASK_TOOL`], for a session that has the guide. Every such session pays for these words.
 pub(crate) fn offer_question_ui(tools: &mut [kybern_drivers::NativeToolDefinition]) {
     let Some(ask) = tools.iter_mut().find(|tool| tool.name == ASK_TOOL) else { return };
     ask.description = ask.description.replace(ASK_RICHER, "ask with ui");
@@ -577,10 +577,8 @@ impl Orchestrator {
 
     async fn run_ask_user(&self, thread: &Thread, turn_id: TurnId, live: Arc<LiveSession>, arguments: Value) -> Result<Value> {
         let mut ask = parse_ask(arguments)?;
-        let settings = self.inner.settings.get();
-        // Turned off since the session began: the questions ask alone.
-        let ui = ask.ui.take().filter(|_| settings.kybern_ui);
-        let settings = settings.ask_deadlines;
+        let ui = ask.ui.take();
+        let settings = self.inner.settings.get().ask_deadlines;
         let cap = settings.max_seconds.clamp(60, 14_400);
         // Off in Settings, or no deadline asked: the question simply waits.
         let seconds = ask.deadline_seconds.filter(|_| settings.enabled).map(|seconds| seconds.min(cap));

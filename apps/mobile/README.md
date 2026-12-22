@@ -171,7 +171,7 @@ RPCs; an older daemon reports an unsupported-method error.
 
 A ```` ```ui ```` fence in a reply is drawn with native views (`src/kui`); its code runs in the QuickJS sandbox module
 (`modules/kybern-ui-sandbox`), never in Hermes. The catalog, session, limits and copy rules are shared with the desktop
-(`packages/kybern-client/src/ui`). Settings → Thread defaults → Interactive replies turns them on for new conversations.
+(`packages/kybern-client/src/ui`).
 
 - `UiBlock.tsx` owns a fence's session, `host.ts` is what a block may do (reply, open, copy) and `replies.ts` reads its
   answers from the conversation, so an answered block reads as answered after a restart and on another device.

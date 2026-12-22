@@ -1,7 +1,7 @@
 # Kybern UI eval
 
 Kybern cannot post-train the harnesses' models, so the agent guide's "Kybern UI" section
-(`crates/kybern-daemon/src/agent_guide.rs`, on with the `kybern_ui` setting) does that work.
+(`crates/kybern-daemon/src/agent_guide.rs`) does that work.
 This eval checks whether agents write ```ui blocks when they should and not when they should not, and
 what a reader then gets: it runs every block, uses it, streams it again and draws it. Judge every change
 to the guide's wording on it.
@@ -9,7 +9,7 @@ to the guide's wording on it.
 | File | What |
 | --- | --- |
 | `prompts.json` | 44 prompts. `expect: block` where a block explains better than prose, `prose` where one would be wrong, `ask` where the agent should stop and ask with a block (`kybern_ask_user` with `ui`), `plain` where a plain question or none is right; `quick` marks the 14-prompt pass. |
-| `run.mjs` | Checks the machine, starts a scratch daemon with `kybern_ui` on, runs each prompt through the `kybern` CLI on each harness in a throwaway git project, answers what the agent asks, keeps the final message, usage, timing and streamed timeline. |
+| `run.mjs` | Checks the machine, starts a scratch daemon, runs each prompt through the `kybern` CLI on each harness in a throwaway git project, answers what the agent asks, keeps the final message, usage, timing and streamed timeline. |
 | `score.mjs` | Scores one or more passes side by side into `report.md` and `report.json`, and keeps every block as `<pass>/blocks/<harness>/<prompt>-<n>.ui`. `--fixtures` scores the example blocks (`UI_FIXTURES`): all must be clean, hints included. |
 | `block.mjs` | One live block: the real session, GPUIX's compiler and QuickJS build, in this thread on a clock the caller moves. |
 | `reader.mjs` | Uses a block as a reader would and says what went wrong. |
@@ -60,7 +60,7 @@ Options:
 
 - `--harness claude|codex|claude,codex`. Claude Code runs Opus, Codex its default model; `pass.json` keeps the
   versions of the harness, Kybern and the commit, and each run the model that answered.
-- `--prompts quick|all|<id,id>`, `--ui off` for a baseline without the section, `--redo` to run kept prompts again,
+- `--prompts quick|all|<id,id>`, `--redo` to run kept prompts again,
   `--timeout <seconds>` per prompt (600).
 - `--root <dir>` is where everything goes (default `~/.cache/kybern-ui-eval`): the daemon's data (`kyb/`), one
   project per harness (`project-*`) and `report/`. Nothing touches `~/.kybern`. Delete all but `report/` when done.

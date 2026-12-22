@@ -221,7 +221,7 @@ function markdown(passes) {
   const row = (label, f) => `| ${label} | ${cols.map((c) => f(c.a)).join(" | ")} |`;
   const lines = [];
   lines.push("# Kybern UI eval", "");
-  lines.push(`Passes: ${passes.map((p) => `**${p.pass}** (${p.meta.at ?? "?"}, kybern_ui ${p.meta.ui ?? "on"})`).join(", ")}.`);
+  lines.push(`Passes: ${passes.map((p) => `**${p.pass}** (${p.meta.at ?? "?"})`).join(", ")}.`);
   for (const p of passes) {
     const v = p.meta.versions;
     if (!v) continue;

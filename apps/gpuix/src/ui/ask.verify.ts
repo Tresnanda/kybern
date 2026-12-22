@@ -18,7 +18,7 @@ const dir = (name: string) => { const at = path.join(scratch, name); mkdirSync(a
 const data = dir('data'), project = dir('project'), port = 4300 + Math.floor(Math.random() * 500)
 const agent = path.join(import.meta.dir, 'ask.agent.ts')
 chmodSync(agent, 0o755)
-writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ kybern_ui: true, default_permission_mode: 'full-access', network: { configured: true, enabled: false, keep_reachable: false }, providers: { 'claude-code': { binary: agent } } }))
+writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ default_permission_mode: 'full-access', network: { configured: true, enabled: false, keep_reachable: false }, providers: { 'claude-code': { binary: agent } } }))
 writeFileSync(path.join(scratch, 'ssh-config'), '')
 writeFileSync(path.join(scratch, 'tailnet.json'), JSON.stringify({ self: 'scratch', nodes: [] }))
 spawnSync('git', ['init', '-q'], { cwd: project })

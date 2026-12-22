@@ -96,16 +96,6 @@ function GeneralBody() {
           value={settings.tell_agents_about_kybern}
           onChange={(value) => set({ tell_agents_about_kybern: value })}
         />
-        {/* A computer from before Kybern UI leaves this out. The guide teaches it, so it needs the switch above. */}
-        {settings.kybern_ui !== undefined ? (
-          <ToggleRow
-            title="Interactive replies"
-            subtitle="Agents can answer with charts, steps and controls you can use."
-            value={settings.kybern_ui && settings.tell_agents_about_kybern}
-            disabled={!settings.tell_agents_about_kybern}
-            onChange={(value) => set({ kybern_ui: value })}
-          />
-        ) : null}
       </Section>
       <Section
         title="Questions"

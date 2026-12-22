@@ -100,17 +100,13 @@ async fn a_question_with_a_block_takes_the_blocks_answer_a_reply_or_an_ordinary_
     };
     let submit = |card, response| fixture.orchestrator.respond_approval(card, ApprovalDecision::Submit { response });
 
-    // Off in Settings: the questions ask alone.
-    let call = start_tool_call(&fixture, &thread, &live, "off", "kybern_ask_user", args());
+    // Without a block the questions ask alone.
+    let call = start_tool_call(&fixture, &thread, &live, "off", "kybern_ask_user", layout_question(json!({})));
     let card = secret_card(&live).await;
     assert!(fixture.store.approval_get(card).unwrap().unwrap().0.question_ui().is_none());
     assert!(submit(card, json!({"ui":{"label":"B"}})).await.is_err(), "a plain card takes no block answer");
     submit(card, json!({"answers":{"Which layout?":"A"}})).await.unwrap();
     call.await.unwrap().unwrap();
-
-    let mut settings = fixture.orchestrator.inner.settings.get();
-    settings.kybern_ui = true;
-    fixture.orchestrator.inner.settings.set(settings).unwrap();
 
     // A control answered. The agent can tell the label the user saw from what the block added.
     let call = start_tool_call(&fixture, &thread, &live, "block", "kybern_ask_user", args());
@@ -151,7 +147,7 @@ async fn a_question_with_a_block_takes_the_blocks_answer_a_reply_or_an_ordinary_
 }
 
 #[test]
-fn ui_is_offered_only_with_the_setting_and_refused_when_too_long() {
+fn ui_is_offered_with_the_guide_and_refused_when_too_long() {
     let mut tools = crate::app_tools::native_tool_definitions();
     let ask = |tools: &[kybern_drivers::NativeToolDefinition]| tools.iter().find(|tool| tool.name == "kybern_ask_user").unwrap().clone();
     let plain = ask(&tools);

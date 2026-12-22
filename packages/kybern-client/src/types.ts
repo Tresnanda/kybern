@@ -3321,8 +3321,6 @@ export interface Settings {
   orchestration: OrchestrationSettings;
   /** Give new agent sessions a short guide to Kybern. Defaults to on. */
   tell_agents_about_kybern: boolean;
-  /** Teach new agent sessions Kybern UI (```ui fences in replies). Off by default; absent from older daemons. */
-  kybern_ui?: boolean;
   /** Whether an agent's question may carry a default and a wait, and the longest wait. */
   ask_deadlines?: AskDeadlineSettings;
   /** Folders outside a project the user allowed Preview to serve files from. */
