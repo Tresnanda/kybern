@@ -11,7 +11,7 @@
 use std::collections::BTreeSet;
 
 /// Bumped with every wording change so a changed guide is a deliberate act.
-pub(crate) const GUIDE_VERSION: u32 = 34;
+pub(crate) const GUIDE_VERSION: u32 = 35;
 
 /// Hard ceiling for the rendered guide (about 1.5k tokens at 4 bytes a token).
 #[cfg(test)]
@@ -19,7 +19,7 @@ pub(crate) const MAX_GUIDE_BYTES: usize = 8900;
 
 /// The ceiling with the Kybern UI section (about 750 tokens) and its longer "Presenting findings".
 #[cfg(test)]
-pub(crate) const MAX_GUIDE_UI_BYTES: usize = MAX_GUIDE_BYTES + 3450;
+pub(crate) const MAX_GUIDE_UI_BYTES: usize = MAX_GUIDE_BYTES + 3550;
 
 /// Which groups of Kybern tools a session has.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -89,14 +89,14 @@ const NOTE_TASK_TOOLS: [&str; 9] = [
 /// Kybern UI (the `kybern_ui` setting): when to write a ```ui block and its rules. The catalog follows.
 const KYBERN_UI_INTRO: &str = r#"
 ## Kybern UI
-A ```ui fence in your reply is drawn as a native interface while it streams. Write one where you would reach for a Markdown table, a numbered plan or many numbers: options compared (`Table`, then `Choice`, which replies with the tapped option), numbers over time (`Chart`, `Stat`), a plan to work through (`Steps`), a change to explain (`Diff`, `File`, `Code`), something to try (`Slider`, `useInterval`). Never for a short answer, a yes or no, or one fact. Prose outside the fence gives the verdict and the why; never repeat the block's content as Markdown.
+A ```ui fence in your reply is drawn as a native interface while it streams. Never write a Markdown table: a `Table` takes its place, and its cells hold text, `` `code` `` or an element such as `Badge`. Write one for a numbered plan or many numbers too: options compared (`Table`, then `Choice`, which replies with the tapped option), numbers over time (`Chart`, `Stat`), a plan to work through (`Steps`), a change to explain (`Diff`, `File`, `Code`), something to try or time (`Slider`, `useInterval`). Never for a short answer, a yes or no, or one fact. Prose outside the fence gives the verdict and the why; never repeat the block's content as Markdown.
 - Write catalog elements as JSX with `{expression}`, and JavaScript in `<script>` tags just before the elements that use it. In text, `{` starts an expression: put code in `<Code>{"…"}</Code>`.
 - The block is one component, rerun on every change. Hooks: `useState`, `useMemo` and `useInterval(fn, ms)`, at the top of a script; no `useEffect` or `useRef`. Plain JavaScript: no imports, `fetch`, DOM or timers; `Intl` is a small English stand-in.
 - Handlers get the new value itself (an option's `value`) and may call `kybern.reply(text, { label, value })`, `kybern.open({ kind: "file", path })` and `kybern.copy(text)`.
 "#;
 
 /// Asking with a block. Only for sessions that have the tool.
-const KYBERN_UI_ASK: &str = "- To ask and wait, call `kybern_ask_user`; add a block as `ui` when seeing, comparing or tuning helps. Its `Choice` or `kybern.reply` answers.\n";
+const KYBERN_UI_ASK: &str = "- To ask and wait, call `kybern_ask_user`. When seeing, comparing or tuning helps, add a block as `ui` and keep the question short. Its `Choice` or `kybern.reply` answers.\n";
 
 const KYBERN_UI_RULES: &str = r#"- Components look right with no props: choose meaning (`tone`, `size`, `gap`), never pixels, colours, `style`, `className` or HTML tags. Controls show their value: leave it out of `label`. Use only these:
 "#;
@@ -429,7 +429,7 @@ mod tests {
             concat!(env!("CARGO_MANIFEST_DIR"), "/src/agent_guide_ui.golden.txt"),
             include_str!("agent_guide_ui.golden.txt"),
         );
-        assert_eq!(GUIDE_VERSION, 34);
+        assert_eq!(GUIDE_VERSION, 35);
     }
 
     #[test]

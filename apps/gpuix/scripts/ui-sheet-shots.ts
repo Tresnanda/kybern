@@ -37,10 +37,19 @@ async function sheet<T>(columns: Block[][], height: number, theme: string, use: 
   } finally { await f.close() }
 }
 
+/** The addon gives each call 2 seconds. A tall sheet drawn in software on a busy machine can miss that once or twice. */
+async function patient<T>(call: () => Promise<T>, tries = 6): Promise<T> {
+  try { return await call() } catch (error) {
+    if (tries <= 1) throw error
+    await Bun.sleep(1000)
+    return patient(call, tries - 1)
+  }
+}
+
 try {
   const heights = await sheet([blocks], 800, 'light', async app => {
     const all: number[] = []
-    for (let i = 0; i < blocks.length; i++) all.push((await app.getByTestId(`ui-sheet-0-${i}`).bounds()).height)
+    for (let i = 0; i < blocks.length; i++) all.push((await patient(() => app.getByTestId(`ui-sheet-0-${i}`).bounds())).height)
     return all
   })
   const sheets: { columns: Block[][]; tall: number[] }[] = []
@@ -57,7 +66,7 @@ try {
     const file = path.join(out, `sheet-${n + 1}-${theme}.png`)
     const columns = s.columns.filter(c => c.length)
     const height = Math.ceil(Math.max(...s.tall) - ROW + PAD * 2)
-    await sheet(columns, height, theme, app => app.screenshot({ path: file }))
+    await sheet(columns, height, theme, app => patient(() => app.screenshot({ path: file })))
     // A PNG's size is in its header. A screen smaller than the sheet cuts it, which must not pass for a short block.
     const png = readFileSync(file), drawn = png.readUInt32BE(20)
     if (drawn < height) { cut++; console.error(`${file} is cut: ${drawn} of ${height} px (the screen is too small)`) } else console.log(file)

@@ -17,7 +17,7 @@
 // the selection while it is scrubbed or moved with the arrows. Only a click moves the selected mark, from the old point to the new.
 import { memo, useMemo, useRef, useState } from 'react'
 import { useGpuix, type PublicInstance } from '@gpuix/react'
-import { uiWithUnit } from '../../../../../packages/kybern-client/src/ui/catalog.ts'
+import { uiNameIsUnit, uiWithUnit } from '../../../../../packages/kybern-client/src/ui/catalog.ts'
 import { UI_LIMITS, type UiElement, type UiJson } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import { thinned, UI_DRAW } from '../../../../../packages/kybern-client/src/ui/draw.ts'
 import { useControls } from '../../kit/controls.ts'
@@ -148,7 +148,7 @@ function Readout({ model, index }: { model: ChartModel; index: number }) {
   const name = <Label color={t.textSecondary} size={12} lineHeight={18} weight={500} truncate>{model.numericX && (model.xKey.length > 1 || model.kind === 'scatter') ? `${model.xKey} ${model.names[index]}` : model.names[index] ?? ''}</Label>
   if (!many) {
     const s = model.series[0]!
-    const named = s.key.length > 1 && s.unit.toLowerCase() !== s.key.toLowerCase() && s.key !== 'value'
+    const named = s.key.length > 1 && !uiNameIsUnit(s.key, s.unit) && s.key !== 'value'
     return <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'baseline', gap: 8, minHeight: 20, minWidth: 0 }}>
       <Figures text={text(s, index)} color={t.text} size={14} lineHeight={20} weight={600} />
       {named && <Label color={t.textSecondary} size={12} lineHeight={18} truncate>{s.key}</Label>}

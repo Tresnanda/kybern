@@ -327,6 +327,15 @@ function cellText(v: unknown): string {
   return String(v);
 }
 
+const UNIT_NAMES: Record<string, string> = { ms: "milliseconds", s: "seconds", min: "minutes", h: "hours", d: "days", km: "kilometres", kg: "kilograms", "%": "percent" };
+
+/** Whether a series' name only repeats its unit: `minutes` beside `29.2 min`, `seconds` beside `360 s`. */
+export function uiNameIsUnit(name: string, unit = ""): boolean {
+  const plain = (text: string) => text.trim().toLowerCase().replace(/(.)s$/, "$1");
+  const u = unit.trim().toLowerCase();
+  return u !== "" && (plain(name) === plain(u) || plain(name) === plain(UNIT_NAMES[u] ?? u));
+}
+
 /** A chart's value with its `unit`, the same on every client: `29.2 min`, `70%`, `14°C`, `$41.20`. A symbol (% or °) attaches, a
  *  currency sign goes in front, a word takes a space. No unit gives the bare number, never a guess from the series key. A string is
  *  a figure already formatted (an axis's `2M`). */
