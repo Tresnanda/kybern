@@ -64,6 +64,11 @@ export interface UiSandbox {
   createRealm(limits: UiRealmLimits, setup: string): UiRealm;
 }
 
+/** What a block with the usual limits asks its realm to be, for a sandbox that prepares one ahead. */
+export function usualRealm(): { limits: UiRealmLimits; setup: string } {
+  return { limits: { memoryBytes: UI_LIMITS.memoryBytes, runMs: UI_LIMITS.runMs, stackBytes: STACK_BYTES }, setup: realmPrelude() };
+}
+
 /** The CPU budget for a realm's setup script. */
 export const UI_SETUP_MS = 1_000;
 

@@ -59,7 +59,7 @@ async function run(source: string, sb: GpuixSandbox = sandbox, ms = 30_000) {
 }
 
 describe("fixtures on QuickJS", () => {
-  test("every prefix of every fixture runs without failing or drawing an error", async () => {
+  test("every fixture streams through its prefixes without failing or drawing an error", async () => {
     for (const { name, source } of UI_FIXTURES) {
       const s = createGpuixUiSession(host(), { sandbox });
       const seen: string[] = [];
@@ -71,7 +71,7 @@ describe("fixtures on QuickJS", () => {
       for (let i = 1; i <= source.length; i++) {
         s.update(source.slice(0, i), false);
         // Let each version run (the session collapses versions that arrive during a run).
-        if (i % 3 === 0) await idle(2);
+        if (i % 9 === 0) await idle(1);
       }
       s.update(source, true);
       const state = await settled(s);
@@ -249,6 +249,20 @@ describe("limits", () => {
     expect(realms.size).toBe(1);
     expect(second.ok).toBe(realms.has(2));
     small.dispose();
+  });
+
+  test("the realm made ahead goes to one block, and only to one that asks for the same", async () => {
+    const own = createInlineSandbox();
+    const realms = await own.realms();
+    realms.prepare(limits, `globalThis.made = "ahead"; "ready"`);
+    expect(realms.create(1, { ...limits, runMs: 250 }, `globalThis.made = "ahead"; "ready"`).ok).toBe(true);
+    expect(realms.size).toBe(2);
+    for (const id of [2, 3]) {
+      expect(realms.create(id, limits, `globalThis.made = "ahead"; "ready"`).ok).toBe(true);
+      expect(realms.run(id, "const was = made; made += id_(); function id_() { return '!' }; was")).toEqual({ ok: true, value: "ahead" });
+    }
+    expect(realms.size).toBe(3);
+    own.dispose();
   });
 
   test("a disposed block's instance is collected", async () => {

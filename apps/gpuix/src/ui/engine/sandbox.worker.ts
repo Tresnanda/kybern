@@ -22,6 +22,9 @@ self.onmessage = async (event: MessageEvent) => {
     case "memory":
       answer({ seq: msg.seq, memory: msg.ids.map((id) => realms.memory(id)) });
       break;
+    case "prepare":
+      realms.prepare(msg.limits, msg.setup);
+      break;
     case "dispose":
       realms.dispose(msg.id);
       break;

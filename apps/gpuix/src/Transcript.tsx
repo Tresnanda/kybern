@@ -27,6 +27,7 @@ import { AccountNoticeRow } from './transcript/AccountNotice.tsx'
 import { accountNotice } from '../../../packages/kybern-client/src/accountNotices.ts'
 import { MermaidBlock } from './transcript/MermaidBlock.tsx'
 import { UiBlock } from './ui/UiBlock.tsx'
+import { warmUiEngine } from './ui/engine/index.ts'
 import { UI_FENCE } from '../../../packages/kybern-client/src/ui/contract.ts'
 import { uiMessageKey } from '../../../packages/kybern-client/src/ui/replies.ts'
 import { MessageRail, type RailItem } from './transcript/rail.tsx'
@@ -226,6 +227,7 @@ export function Transcript() {
         } else if (part.kind === 'code' && part.language === UI_FENCE) {
           // A Kybern UI block: the session the live row started (`uiMessageKey` and the fence's index) carries on here.
           const index = uiIndex++
+          warmUiEngine()
           result.push({ key: partKey, turn, estimate: 240, node: <Row><UiBlock source={part.text} complete settled messageKey={turn.answer ? uiMessageKey(turn.answer) : key} fence={index} threadId={threadId!} /></Row> })
         } else if (part.kind === 'code' && part.language === 'mermaid') {
           // One row: the header (Preview/Source, expand, copy) and the diagram or its source.

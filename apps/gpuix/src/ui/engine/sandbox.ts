@@ -6,7 +6,7 @@
 // worker, the run that hung reports `timeout`, and every other realm reports `crashed`. Their sessions then build new
 // realms and give them the state they had (`session.ts`), so no other block on screen goes blank.
 
-import { UI_SETUP_MS, type UiRealm, type UiRealmLimits, type UiRunResult, type UiSandbox } from "../../../../../packages/kybern-client/src/ui/session.ts";
+import { UI_SETUP_MS, usualRealm, type UiRealm, type UiRealmLimits, type UiRunResult, type UiSandbox } from "../../../../../packages/kybern-client/src/ui/session.ts";
 import { loadQuickJs, QuickJsRealms } from "./quickjs.ts";
 
 /**
@@ -24,7 +24,7 @@ export interface UiSandboxStats {
 }
 
 export interface GpuixSandbox extends UiSandbox {
-  /** Starts the worker and compiles the engine, so the first block does not wait for them. */
+  /** Starts the worker and has it prepare a realm, so the first block waits for neither. */
   warm(): void;
   stats(): UiSandboxStats;
   dispose(): void;
@@ -34,6 +34,7 @@ export interface GpuixSandbox extends UiSandbox {
 export type WorkerRequest =
   | { op: "run"; seq: number; id: number; code: string; create?: { limits: UiRealmLimits; setup: string } }
   | { op: "memory"; seq: number; ids: number[] }
+  | { op: "prepare"; limits: UiRealmLimits; setup: string }
   | { op: "dispose"; id: number };
 export type WorkerAnswer = { seq: number; result: UiRunResult } | { seq: number; memory: number[] };
 
@@ -109,7 +110,7 @@ export function createWorkerSandbox({ workerUrl = WORKER_URL, watchdogMs = WATCH
     for (const p of rest) p.resolve({ seq: p.seq, result: GONE });
   }
 
-  function request(message: Exclude<WorkerRequest, { op: "dispose" }>, budgetMs: number): Promise<WorkerAnswer | null> {
+  function request(message: Extract<WorkerRequest, { seq: number }>, budgetMs: number): Promise<WorkerAnswer | null> {
     const w = start();
     return new Promise((resolve) => {
       queue.push({ seq: message.seq, budgetMs, resolve });
@@ -119,7 +120,9 @@ export function createWorkerSandbox({ workerUrl = WORKER_URL, watchdogMs = WATCH
   }
 
   return {
-    warm: () => void start(),
+    warm(): void {
+      if (!worker) start().postMessage({ op: "prepare", ...usualRealm() } satisfies WorkerRequest);
+    },
     createRealm(limits: UiRealmLimits, setup: string): UiRealm {
       const id = nextId++;
       let disposed = false;

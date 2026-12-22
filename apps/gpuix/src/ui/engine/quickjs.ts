@@ -30,6 +30,8 @@ interface Exports {
   peak(): number;
 }
 
+/** The id of the realm made ahead (blocks count from 1). */
+const SPARE = 0;
 /** An instance this large asks for a collection when it is dropped. */
 const LARGE_BYTES = 8 * 1024 * 1024;
 
@@ -119,6 +121,7 @@ export class QuickJsRealms {
   private readonly realms = new Map<number, Realm>();
   private readonly module: WebAssembly.Module;
   private readonly totalBytes: number;
+  private spare: { limits: UiRealmLimits; setup: string } | null = null;
 
   constructor(module: WebAssembly.Module, totalBytes = TOTAL_BYTES) {
     this.module = module;
@@ -129,8 +132,24 @@ export class QuickJsRealms {
     return this.realms.has(id);
   }
 
+  /** Makes the first block's realm before it asks: with a cold engine that takes longer than everything after it. */
+  prepare(limits: UiRealmLimits, setup: string): void {
+    this.create(SPARE, limits, setup);
+    this.spare = this.realms.has(SPARE) ? { limits, setup } : null;
+  }
+
+  private adopt(id: number, limits: UiRealmLimits, setup: string): boolean {
+    const { spare } = this;
+    if (!spare || spare.setup !== setup || spare.limits.memoryBytes !== limits.memoryBytes || spare.limits.stackBytes !== limits.stackBytes || spare.limits.runMs !== limits.runMs) return false;
+    this.realms.set(id, this.realms.get(SPARE)!);
+    this.realms.delete(SPARE);
+    this.spare = null;
+    return true;
+  }
+
   /** A realm with `setup` evaluated in it; a setup that fails leaves no realm (runs report `crashed`). */
   create(id: number, limits: UiRealmLimits, setup: string): UiRunResult {
+    if (id !== SPARE && this.adopt(id, limits, setup)) return { ok: true, value: "ready" };
     try {
       this.realms.set(id, new Realm(this.module, limits));
     } catch (e) {

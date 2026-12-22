@@ -34,8 +34,18 @@ function unavailableSandbox(): GpuixSandbox {
   };
 }
 
+/**
+ * Gets the engine ready, once, for a block that is about to show: call it as soon as a reply is known to hold a ```ui fence.
+ * It returns at once, and a thread that never shows a block never pays for it.
+ */
+export function warmUiEngine(): void {
+  gpuixUiSandbox().warm();
+}
+
 /** A session for one ```ui fence. Dispose it when the row that shows the fence goes away. */
 export function createGpuixUiSession(host: UiHost, options: { sandbox?: UiSandbox } = {}): UiBlockSession {
+  // A reply still being written gets here at its opening fence, long before its first element closes.
+  if (!options.sandbox) warmUiEngine();
   return createUiBlockSession({ compiler: sucraseCompiler, sandbox: options.sandbox ?? gpuixUiSandbox(), host });
 }
 
