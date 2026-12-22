@@ -38,6 +38,8 @@ import {
   useQuestionDrawing,
   useSendingAnswer,
 } from "./questions";
+import { useTextFactor } from "./render/context";
+import { textWidth } from "./render/metrics";
 import { useBlockReplies } from "./replies";
 import { Answered, UiBlockView, useBlockPlace, useTakesMessages } from "./UiBlock";
 
@@ -110,7 +112,7 @@ export function AskBlock({ block, threadId, active, plain }: { block: AskedBlock
           {session ? <UiBlockView session={session} source={source} live={waiting && state.status === "streaming"} width={width} threadId={threadId} act={act} replies={replies} canReply={waiting || takes} outcomeBelow /> : null}
           <View style={{ minHeight: room }}>
             {parts.bar ? (
-              <WaitingLine approval={approval} onHeight={onLine} />
+              <WaitingLine approval={approval} width={width} onHeight={onLine} />
             ) : record ? (
               <View style={{ marginTop: 6 }}>
                 <RequestRecordLine record={record} />
@@ -145,10 +147,18 @@ function useLineRoom(threadId: string, shown: boolean) {
   return { room: shown ? 0 : left.current.height, onLine };
 }
 
-function WaitingLine({ approval, onHeight }: { approval: ApprovalRequest; onHeight: (height: number) => void }) {
+const HOLD = "Wait for me";
+const LINE = 13;
+/** The least a sentence beside the buttons may have: the countdown's two lines, or who waits. */
+const WORDS = { long: 160, short: 100 };
+
+function WaitingLine({ approval, width, onHeight }: { approval: ApprovalRequest; width: number; onHeight: (height: number) => void }) {
   const failure = useAnswerFailure(approval.id);
   const deadline = useDeadline(approval);
   const counts = deadline && deadline.phase !== "held";
+  const factor = useTextFactor();
+  const buttons = Math.max(44, textWidth(QUESTION_COPY.skip, LINE) * factor) + (counts ? 16 + textWidth(HOLD, LINE) * factor : 0);
+  const beside = width - 16 - buttons >= WORDS[counts || failure ? "long" : "short"] * factor;
   const line = useRef<View>(null);
   useEffect(() => setQuestionLine(approval.id, line), [approval.id]);
   useEffect(() => {
@@ -163,9 +173,9 @@ function WaitingLine({ approval, onHeight }: { approval: ApprovalRequest; onHeig
         onHeight(height);
         if (counts && height > tallest) setTallest(height);
       }}
-      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 16, paddingTop: 8, minHeight: tallest || undefined }}
+      style={{ flexDirection: beside ? "row" : "column", alignItems: beside ? "center" : "stretch", columnGap: 16, paddingTop: 8, minHeight: tallest || undefined }}
     >
-      <View ref={line} accessible style={{ flexGrow: 1, flexShrink: 1, flexBasis: 200, gap: 2, paddingVertical: 6 }}>
+      <View ref={line} accessible style={[beside ? { flex: 1, minWidth: 0 } : null, { gap: 2, paddingVertical: 6 }]}>
         <T variant="footnote" tone="secondary">
           {QUESTION_COPY.waiting(agentFor(approval.thread_id))}
         </T>
@@ -180,7 +190,7 @@ function WaitingLine({ approval, onHeight }: { approval: ApprovalRequest; onHeig
         ) : null}
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 16 }}>
-        {counts ? <LineAction label="Wait for me" disabled={deadline.holding} onPress={deadline.hold} /> : null}
+        {counts ? <LineAction label={HOLD} disabled={deadline.holding} onPress={deadline.hold} /> : null}
         <LineAction label={QUESTION_COPY.skip} spoken="Skip the question" onPress={() => skipQuestion(approval)} />
       </View>
     </View>
