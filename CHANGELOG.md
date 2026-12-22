@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.33.0
+
+<!-- kybern-release-title: Answers you can use, not just read -->
+<!-- kybern-release-summary: Agents now answer with tables, charts, steps and choices that Kybern draws itself, right in the conversation, on your desktop and your phone. -->
+
+- **Kybern UI.** When a plain answer isn't enough, agents reply with real tables, charts, stats, steps, diffs and sliders. Kybern draws them with its own components while the answer streams, so they match your theme and work with the keyboard.
+- **Choices you can tap.** An agent comparing options can put the choice in the answer. Tap one and it goes back as your reply.
+- **Questions that show their options.** When an agent stops to ask you something, it can show what it's asking about, and it waits until you answer.
+- **Nothing to turn on.** Every agent knows how to use it. Interactive HTML pages stay for what it can't draw, like 3D or audio.
+- **Kept in a sandbox.** What an agent writes can't reach your files or the network, and nothing is sent or opened until you tap it.
+- **On your phone too.** Install [Kybern 0.3.0 for Android](https://github.com/Tresnanda/kybern/releases/download/mobile-android/kybern.apk) over your current app. Your paired computers carry over. Older versions show these answers as code.
+
 ## 0.32.0
 
 <!-- kybern-release-title: Usage and cost you can trust -->
