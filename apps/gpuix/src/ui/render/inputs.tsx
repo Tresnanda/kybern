@@ -148,7 +148,9 @@ export function Segmented({ node }: { node: UiElement }) {
   const send = useSend(node, 'onChange')
   const width = useAvailable()
   const list = options(node.props, UI_DRAW.menuOptions)
-  const [key, setKey] = useEcho(keyOfValue(list, json(node.props, 'value')) || list[0]?.key || '', owned(node, 'value'))
+  // A value none of the options has (a slider at 1 beside presets 2 and 4) marks nothing; only no value at all starts at the first.
+  const given = json(node.props, 'value')
+  const [key, setKey] = useEcho(given === undefined || given === null ? list[0]?.key ?? '' : keyOfValue(list, given), owned(node, 'value'))
   if (!list.length) return null
   const change = (next: string) => { setKey(next); send(list.find(o => o.key === next)?.value ?? next) }
   const need = segmentsWidth(list.map(o => o.label))

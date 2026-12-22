@@ -122,13 +122,17 @@ export function Segmented({ options, value, onChange, busy = false, 'aria-label'
   const slide = placed.current && !resized && !REDUCED_MOTION
   if (pill) placed.current = true
 
+  // The one segment Tab reaches: the selected one, or the first that can be picked when the value is none of them.
+  const reachable = (options.find((o) => o.value === value) ?? options.find((o) => !o.unavailable))?.value
   const choose = (next: string) => {
     if (busy || next === value || options.find((o) => o.value === next)?.unavailable) return
     onChange(next)
   }
   const step = (dir: number) => {
     if (busy) return
-    const index = options.findIndex((o) => o.value === value)
+    const at = options.findIndex((o) => o.value === value)
+    // Nothing selected: forward starts at the first segment, back at the last.
+    const index = at < 0 && dir < 0 ? 0 : at
     for (let offset = 1; offset <= options.length; offset++) {
       const next = options[(index + dir * offset + options.length * offset) % options.length]!
       if (next.unavailable || next.value === value) continue
@@ -185,7 +189,7 @@ export function Segmented({ options, value, onChange, busy = false, 'aria-label'
             aria-label={option.label}
             aria-checked={selected}
             aria-disabled={busy || blocked || undefined}
-            tabIndex={selected ? 0 : -1}
+            tabIndex={option.value === reachable ? 0 : -1}
             onMouseEnter={() => setHover(option.value)}
             onMouseLeave={() => setHover((h) => (h === option.value ? null : h))}
             onMouseDown={focus.handlers.onMouseDown}

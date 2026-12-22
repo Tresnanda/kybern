@@ -366,7 +366,9 @@ export function uiTableModel(props: Readonly<Record<string, UiProp>>): UiTableMo
   while (columns.length < width) columns.push({ key: String(columns.length), label: "" });
   const numeric = columns.map((_, ci) => {
     const cells = rows.map((r) => (r[ci] ?? "").trim()).filter((x) => x !== "" && !NO_VALUE.test(x));
-    return cells.length > 0 && cells.every((x) => QUANTITY.test(x));
+    // "a pinch" among 200 g, 2 and 1 tbsp does not make the column words.
+    const words = cells.filter((x) => !QUANTITY.test(x));
+    return cells.length > 0 && words.length * 4 <= cells.length && words.every((x) => x.length <= 12);
   });
   return { columns: columns.map((c, i) => ({ ...c, numeric: numeric[i]! })), rows };
 }
