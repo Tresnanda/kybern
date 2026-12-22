@@ -435,12 +435,7 @@ function splitBoxStyle(style: MarkdownProps['style']): [Record<string, unknown>,
   return [box, text as MarkdownProps['style']]
 }
 
-/** An agent's reply, always whole: `textChunks` pieces (whole blocks each) stacked with the margin the blocks would have
- *  between them in one document. Only the last piece streams, so a live reply re-parses its tail only. GPUIX lays out
- *  every mounted element each frame and native Markdown builds an element per block, so a long reply that grows (or
- *  just follows the tail) re-lays out all of it; pieces well outside the visible part are therefore spacers of their
- *  measured height, and a frame lays out what is on screen. Clamping is the caller's choice (`ClampedMarkdown` for
- *  agent-to-agent messages), never a cut here. */
+// One style object per shape: a new one every streamed render would update every piece's node.
 const PIECE_COL = { display: 'flex' as const, flexDirection: 'column' as const }
 const PIECE_ROW = { display: 'flex' as const }
 const pieceStyles = new Map<string, { display: 'flex'; flexDirection?: 'column'; marginTop?: number }>()
@@ -455,6 +450,12 @@ function pieceStyle(image: boolean, gap: number) {
   return style
 }
 
+/** An agent's reply, always whole: `textChunks` pieces (whole blocks each) stacked with the margin the blocks would have
+ *  between them in one document. Only the last piece streams, so a live reply re-parses its tail only. GPUIX lays out
+ *  every mounted element each frame and native Markdown builds an element per block, so a long reply that grows (or
+ *  just follows the tail) re-lays out all of it; pieces well outside the visible part are therefore spacers of their
+ *  measured height, and a frame lays out what is on screen. Clamping is the caller's choice (`ClampedMarkdown` for
+ *  agent-to-agent messages), never a cut here. */
 export const BoundedMarkdown = memo(function BoundedMarkdown({ text, tone = 'bright', stream, at, uiKey }: { text: string; tone?: 'bright' | 'muted'; stream?: MarkdownStream; at?: string; /** The message (`uiMessageKey`): its ```ui fences draw as Kybern UI blocks (`ui/UiBlock.tsx`). */ uiKey?: string }) {
   const t = useTheme()
   const threadId = usePaneAccess().get().selectedId

@@ -1,9 +1,8 @@
 // Where a block's session comes from (the runtime, `engine/`), and the bounded cache that keeps sessions warm.
 import type { UiBlockSession, UiHost } from '../../../../packages/kybern-client/src/ui/contract.ts'
-import { createUiBlockSession } from '../../../../packages/kybern-client/src/ui/session.ts'
 import { onFrame } from '../native/frame.ts'
 import { isWindowVisible } from '../native/visibility.ts'
-import { gpuixUiSandbox, sucraseCompiler, warmUiEngine } from './engine/index.ts'
+import { createGpuixUiSession } from './engine/index.ts'
 
 interface DrawTracker {
   views: number
@@ -13,12 +12,8 @@ interface DrawTracker {
 const trackers = new WeakMap<UiBlockSession, DrawTracker>()
 
 export function createUiSession(host: UiHost): UiBlockSession {
-  warmUiEngine()
   const tracker: DrawTracker = { views: 0, drawnRev: 0, pending: null }
-  const session = createUiBlockSession({
-    compiler: sucraseCompiler,
-    sandbox: gpuixUiSandbox(),
-    host,
+  const session = createGpuixUiSession(host, {
     onPublish(rev, done) {
       if (tracker.views === 0 || !isWindowVisible() || tracker.drawnRev >= rev) {
         done()

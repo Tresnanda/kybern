@@ -1,7 +1,7 @@
 // Kybern UI on GPUIX: the session factory the renderer calls, with GPUIX's compiler and sandbox injected.
 
 import type { UiBlockSession, UiHost } from "../../../../../packages/kybern-client/src/ui/contract.ts";
-import { createUiBlockSession, type UiSandbox } from "../../../../../packages/kybern-client/src/ui/session.ts";
+import { createUiBlockSession, type UiBlockSessionOptions, type UiSandbox } from "../../../../../packages/kybern-client/src/ui/session.ts";
 import { sucraseCompiler } from "./jsx.ts";
 import { createWorkerSandbox, type GpuixSandbox } from "./sandbox.ts";
 
@@ -43,10 +43,10 @@ export function warmUiEngine(): void {
 }
 
 /** A session for one ```ui fence. Dispose it when the row that shows the fence goes away. */
-export function createGpuixUiSession(host: UiHost, options: { sandbox?: UiSandbox } = {}): UiBlockSession {
+export function createGpuixUiSession(host: UiHost, options: { sandbox?: UiSandbox; onPublish?: UiBlockSessionOptions["onPublish"] } = {}): UiBlockSession {
   // A reply still being written gets here at its opening fence, long before its first element closes.
   if (!options.sandbox) warmUiEngine();
-  return createUiBlockSession({ compiler: sucraseCompiler, sandbox: options.sandbox ?? gpuixUiSandbox(), host });
+  return createUiBlockSession({ compiler: sucraseCompiler, sandbox: options.sandbox ?? gpuixUiSandbox(), host, ...(options.onPublish ? { onPublish: options.onPublish } : {}) });
 }
 
 export { sucraseCompiler } from "./jsx.ts";

@@ -699,9 +699,9 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
         const next = waiting;
         waiting = null;
         update(next, false);
-      } else if (queue.length > 0) {
-        void pump();
       }
+      // Newer text that changes nothing starts no run of its own; one parked before it still has to.
+      if (queue.length > 0) void pump();
     }, Math.max(0, Math.ceil(ms)));
   }
 
