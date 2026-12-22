@@ -60,15 +60,15 @@ const told = async (before: number, ms = 15_000) => until(async () => {
   return transcript.slice(before).map(entry => JSON.stringify(entry)).find(text => text.includes('The answer came back as'))
 }, 'the agent to get its answer', ms)
 
-const f = await launchFixture(path.join(import.meta.dir, '../main.tsx'), {
+const open = () => launchFixture(path.join(import.meta.dir, '../main.tsx'), {
   GPUIX_BACKGROUND: '1', KYBERN_OPAQUE: '1', KYBERN_APPEARANCE: theme, KYBERN_REDUCED_MOTION: '0', KYBERN_DATA_DIR: data, KYBERN_CLIENT_CONFIG_DIR: dir('client'), KYBERN_GPUIX_CREDENTIALS_DIR: dir('credentials'),
   KYBERN_GPUIX_ENVIRONMENT: 'local', KYBERN_SSH_CONFIG: path.join(scratch, 'ssh-config'), KYBERN_URL: '', KYBERN_TOKEN: '', KYBERN_GPUIX_THREAD: thread, KYBERN_OPEN_URL_LOG: path.join(scratch, 'urls.log'),
   ...(process.env.ASK_WINDOW ? { KYBERN_WINDOW_SIZE: process.env.ASK_WINDOW } : {}),
 })
-const a = f.app
+let f = await open()
+let a = f.app
 const id = (testId: string) => a.getByTestId(testId)
 const there = async (testId: string) => (await id(testId).all()).length > 0
-const shows = async (text: string) => (await a.call('getPaintedText', {}) as { text: string[] }).text.join('\n').includes(text)
 const shot = async (name: string) => { await Bun.sleep(700); await a.screenshot({ path: path.join(out, `${name}-${theme}.png`) }) }
 const type = async (text: string, enter = true) => { await id('composer').click(); await id('composer').fill(text); if (enter) await id('composer').press('enter') }
 
@@ -197,10 +197,18 @@ const cases: Record<string, () => Promise<void>> = {
     console.log('after a restart:', now.status, left.length, 'waiting')
     await Bun.sleep(2500); await shot('restart')
     if (!left.length) assert(!await there('ask-block-waiting'), 'no dead question')
-    await cases.kept!()
   },
-  // Answered blocks still show what was chosen after the restart.
-  async kept() { assert(await shows('The answer came back') || await shows('Which'), 'the transcript is there') },
+  // The app opened again: what was chosen comes from the transcript alone.
+  async reopen() {
+    const before = (await read()).transcript.length
+    await send('ask libraries'); await waiting(); await until(() => there('ask-block-waiting'), 'the waiting bar')
+    await a.getByText('JSON Schema, no inference').click()
+    assert.match(await told(before), /ajv/)
+    await f.close(); f = await open(); a = f.app
+    await until(() => there('ask-block'), 'the answered block', 40_000)
+    assert(!await there('ask-block-waiting'))
+    await Bun.sleep(1500); await shot('reopen')
+  },
 }
 let failed = 0
 try {
