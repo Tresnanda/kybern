@@ -29,6 +29,14 @@ pub const CURSOR_QUESTION_TOOL: &str = "cursor_ask_question";
 pub const NORMALIZED_ANSWERS_KEY: &str = "kybern_answers";
 /// Longest option preview Kybern keeps, in bytes.
 pub const MAX_OPTION_PREVIEW_BYTES: usize = 8 * 1024;
+/// Longest Kybern UI block a question may carry (`input.ui`), in bytes: what a client's block session takes.
+pub const MAX_QUESTION_UI_BYTES: usize = 64 * 1024;
+/// Bounds of a block's answer. The client's are tighter (`checkHostAction`: 200, 4,000 and 16,384 characters), so these only
+/// stop a client that does not check; JSON escapes can make 16,384 characters several times as many bytes.
+const MAX_BLOCK_VALUE_BYTES: usize = 128 * 1024;
+const MAX_BLOCK_LABEL_CHARS: usize = 200;
+const MAX_BLOCK_TEXT_CHARS: usize = 4000;
+const MAX_BLOCK_REPLY_BYTES: usize = 64 * 1024;
 /// Most attachments on one answer.
 pub const MAX_ANSWER_ATTACHMENTS: usize = 6;
 
@@ -250,6 +258,40 @@ impl ApprovalRequest {
     /// The questions, read from `input` when an older record has none.
     pub fn user_input_questions(&self) -> Vec<UserInputQuestion> {
         if self.questions.is_empty() { user_input_questions(&self.tool_name, &self.input) } else { self.questions.clone() }
+    }
+
+    /// The Kybern UI block a daemon question (`kybern_ask_user` with `ui`) is asked with. `questions` say the same in plain
+    /// words, for a client that cannot draw it. The daemon's own cards have no tool call: a harness's input never counts.
+    ///
+    /// Besides the ordinary answers, such a card takes `{"ui": {"label", "text"?, "value"?, "node"?}}` (a control of the
+    /// block answered; the reader saw the label) and `{"reply": "…"}` (the reader typed instead).
+    pub fn question_ui(&self) -> Option<&str> {
+        if self.tool_name != "AskUserQuestion" || self.tool_call_id.is_some() {
+            return None;
+        }
+        self.input.get("ui").and_then(Value::as_str).filter(|ui| !ui.trim().is_empty())
+    }
+
+    /// Checks a block's answer to [`Self::question_ui`]. `None` when `response` is an ordinary one.
+    pub(crate) fn validate_block_answer(&self, response: &Value) -> Option<Result<(), String>> {
+        self.question_ui()?;
+        if let Some(reply) = response.get("reply") {
+            let valid = reply.as_str().is_some_and(|reply| !reply.trim().is_empty() && reply.len() <= MAX_BLOCK_REPLY_BYTES);
+            return Some(if valid { Ok(()) } else { Err("Write a reply, or skip.".into()) });
+        }
+        let answer = response.get("ui")?;
+        let text = |key: &str, max: usize| match answer.get(key) {
+            None | Some(Value::Null) => true,
+            Some(value) => value.as_str().is_some_and(|text| text.chars().count() <= max),
+        };
+        let labelled = answer.get("label").and_then(Value::as_str).is_some_and(|label| !label.trim().is_empty());
+        let small = answer.get("value").is_none_or(|value| value.to_string().len() <= MAX_BLOCK_VALUE_BYTES);
+        let valid = labelled
+            && small
+            && text("label", MAX_BLOCK_LABEL_CHARS)
+            && text("text", MAX_BLOCK_TEXT_CHARS)
+            && text("node", MAX_BLOCK_TEXT_CHARS);
+        Some(if valid { Ok(()) } else { Err("That answer could not be read. Choose again, or type a reply.".into()) })
     }
 
     /// Codex tags per-app Computer Use consent as an elicitation with no form fields; it is an approval.

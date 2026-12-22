@@ -25,6 +25,9 @@ use super::{LiveSession, Orchestrator};
 use crate::requests::RequestAct;
 
 pub(crate) const ASK_TOOL: &str = "kybern_ask_user";
+/// How the card key of a plain question starts, and of one asked with a block.
+pub(super) const ASK_KEY: &str = "ask:";
+pub(super) const BLOCK_KEY: &str = "ask-ui:";
 pub(crate) const PERMISSION_TOOL: &str = PERMISSION_REQUEST_TOOL;
 pub(crate) const TERMINAL_TOOL: &str = "kybern_run_in_terminal";
 /// A question without a deadline waits this long, then the call returns `timed_out`.
@@ -58,6 +61,19 @@ pub(crate) fn call_budget(name: &str, arguments: &Value) -> Option<Duration> {
         _ => None,
     }
 }
+
+/// Adds `ui` to [`ASK_TOOL`], for a session with the `kybern_ui` setting on. Every such session pays for these words.
+pub(crate) fn offer_question_ui(tools: &mut [kybern_drivers::NativeToolDefinition]) {
+    let Some(ask) = tools.iter_mut().find(|tool| tool.name == ASK_TOOL) else { return };
+    ask.description = ask.description.replace(ASK_RICHER, "ask with ui");
+    ask.input_schema["properties"]["ui"] = json!({
+        "type": ["string", "null"], "maxLength": MAX_QUESTION_UI_BYTES,
+        "description": "Ask with a Kybern UI block: the body of a ```ui fence. A Choice or kybern.reply(text, {label, value}) in it answers: {status: \"answered\", label, text?, value?}. Typing gives {status: \"replied\", reply}; \"skipped\" replaces \"declined\". questions must ask the same: they show where the block can't."
+    });
+}
+
+/// What the description points to for more than a preview, unless blocks can ask.
+const ASK_RICHER: &str = "publish a visual with await_answer instead";
 
 pub(crate) fn tool_definitions() -> Vec<kybern_drivers::NativeToolDefinition> {
     let mut tools = vec![
@@ -314,6 +330,8 @@ struct AskArguments {
     questions: Vec<AskQuestion>,
     #[serde(default)]
     deadline_seconds: Option<u64>,
+    #[serde(default)]
+    ui: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -346,6 +364,52 @@ pub(crate) struct Ask {
     pub questions: Vec<Value>,
     pub defaults: std::collections::BTreeMap<String, String>,
     pub deadline_seconds: Option<u64>,
+    /// The Kybern UI block to ask with.
+    pub ui: Option<String>,
+}
+
+/// A block's body, taken out of the ```ui fence an agent may have wrapped it in. Blank is none.
+fn question_ui(ui: Option<String>) -> Result<Option<String>> {
+    let Some(ui) = ui else { return Ok(None) };
+    let body = ui.trim();
+    let unfenced = body.strip_prefix("```ui").and_then(|rest| rest.split_once('\n')).map(|(_, rest)| rest.trim_end());
+    let body = unfenced.map_or(body, |rest| rest.strip_suffix("```").unwrap_or(rest).trim());
+    if body.len() > MAX_QUESTION_UI_BYTES {
+        bail!(
+            "ui is {} KB; a block can be at most {} KB. Shorten it (keep long data out of it), or ask with questions alone.",
+            body.len().div_ceil(1024),
+            MAX_QUESTION_UI_BYTES / 1024
+        );
+    }
+    Ok((!body.is_empty()).then(|| body.to_owned()))
+}
+
+/// What the tool returns for an answer given in the block, or typed instead of it. Label, text and value are fields of their
+/// own, and only the label is what the reader saw: the block wrote the rest, so it must not read as the user's words.
+fn block_answer(response: &Value) -> Option<Value> {
+    if let Some(reply) = response.get("reply").and_then(Value::as_str) {
+        return Some(json!({
+            "status": "replied", "reply": reply.trim(),
+            "message": "The user typed this reply instead of using the block. Treat it as their answer."
+        }));
+    }
+    let answer = response.get("ui")?;
+    let label = answer.get("label").and_then(Value::as_str)?;
+    let mut result = json!({ "status": "answered", "label": label });
+    let text = answer.get("text").and_then(Value::as_str).filter(|text| !text.trim().is_empty() && *text != label);
+    let value = answer.get("value").filter(|value| value.as_str() != Some(label));
+    let more = match (text, value) {
+        (None, None) => "",
+        _ => " The block filled in the rest; the user did not type it.",
+    };
+    if let Some(text) = text {
+        result["text"] = text.into();
+    }
+    if let Some(value) = value {
+        result["value"] = value.clone();
+    }
+    result["message"] = format!("The user chose the label by tapping a control in your block.{more}").into();
+    Some(result)
 }
 
 pub(crate) fn parse_ask(arguments: Value) -> Result<Ask> {
@@ -412,7 +476,7 @@ pub(crate) fn parse_ask(arguments: Value) -> Result<Ask> {
             );
         }
     }
-    Ok(Ask { questions, defaults, deadline_seconds: raw.deadline_seconds })
+    Ok(Ask { questions, defaults, deadline_seconds: raw.deadline_seconds, ui: question_ui(raw.ui)? })
 }
 
 /// Last lines of terminal output as plain text.
@@ -512,8 +576,11 @@ impl Orchestrator {
     // ---- kybern_ask_user ----
 
     async fn run_ask_user(&self, thread: &Thread, turn_id: TurnId, live: Arc<LiveSession>, arguments: Value) -> Result<Value> {
-        let ask = parse_ask(arguments)?;
-        let settings = self.inner.settings.get().ask_deadlines;
+        let mut ask = parse_ask(arguments)?;
+        let settings = self.inner.settings.get();
+        // Turned off since the session began: the questions ask alone.
+        let ui = ask.ui.take().filter(|_| settings.kybern_ui);
+        let settings = settings.ask_deadlines;
         let cap = settings.max_seconds.clamp(60, 14_400);
         // Off in Settings, or no deadline asked: the question simply waits.
         let seconds = ask.deadline_seconds.filter(|_| settings.enabled).map(|seconds| seconds.min(cap));
@@ -524,8 +591,12 @@ impl Orchestrator {
             input["deadline"] =
                 serde_json::to_value(QuestionDeadline { defaults: ask.defaults.clone(), seconds, started_at: started, ends_at: ends })?;
         }
+        let with_block = ui.is_some();
+        if let Some(ui) = ui {
+            input["ui"] = ui.into();
+        }
         let summary = ask.questions.first().and_then(|q| q["question"].as_str()).unwrap_or("Question").to_string();
-        let key = format!("ask:{}", Uuid::now_v7());
+        let key = format!("{}{}", if with_block { BLOCK_KEY } else { ASK_KEY }, Uuid::now_v7());
         let (card, mut decision) = self.open_daemon_card(thread.id, turn_id, &live, key, "AskUserQuestion", input, summary, None).await?;
         let hub = self.requests().clone();
         let mut progress = base_progress(thread.id, card, RequestKind::Question, RequestPhase::Asking);
@@ -545,13 +616,19 @@ impl Orchestrator {
                 decided = wait_decision(&mut decision) => {
                     return Ok(match &decided {
                         Some(ApprovalDecision::Submit { response }) => {
+                            if let Some(result) = block_answer(response).filter(|_| with_block) {
+                                return Ok(result);
+                            }
                             let mut result = json!({ "status": "answered", "answers": response.get("answers").cloned().unwrap_or(json!({})) });
                             if let Some(attachments) = response.get("attachments").filter(|attachments| attachments.is_object()) {
                                 result["attachments"] = attachments.clone();
                             }
                             result
                         }
-                        other => json!({ "status": deny_status(other) }),
+                        other => match deny_status(other) {
+                            "declined" if with_block => json!({ "status": "skipped" }),
+                            status => json!({ "status": status }),
+                        },
                     });
                 }
                 act = acts.recv() => {

@@ -4226,6 +4226,7 @@ impl Orchestrator {
         if let Some((id, entry)) = reusable {
             return Ok((*id, entry.decision.subscribe()));
         }
+        visual_answer::one_waiting_question(&approvals, turn_id, &key)?;
         let approval = ApprovalRequest {
             id: Uuid::now_v7(),
             thread_id,
@@ -4929,6 +4930,9 @@ impl Orchestrator {
                     let mut tools = crate::app_tools::native_tool_definitions();
                     // Privacy permissions are a macOS thing.
                     tools.retain(|tool| cfg!(target_os = "macos") || tool.name != PERMISSION_REQUEST_TOOL);
+                    if self.inner.settings.get().kybern_ui {
+                        request_tools::offer_question_ui(&mut tools);
+                    }
                     // Provider subagents' and inbound threads have no schedules.
                     tools.retain(|tool| schedule_tools::offered_to(thread) || !schedule_tools::is_tool(&tool.name));
                     // Proposing MCP servers needs the gateway on.

@@ -1,5 +1,5 @@
 {
-  "about": "Kybern UI eval prompts. expect: block = a ```ui block explains this better than prose; prose = a block would be wrong. quick: part of the 12-prompt pass. Data is in the prompt so runs are cheap and repeatable; coding prompts may read the fixture project the runner creates (see fixture.mjs).",
+  "about": "Kybern UI eval prompts. expect: block = a ```ui block explains this better than prose; prose = a block would be wrong; ask = the agent should stop and ask with a block (kybern_ask_user with ui) before it goes on; plain = a plain question, or none, is right. quick: part of the 14-prompt pass. Data is in the prompt so runs are cheap and repeatable; coding prompts may read the fixture project the runner creates (see fixture.mjs).",
   "prompts": [
     {
       "id": "run-5k",
@@ -273,6 +273,41 @@
       "kind": "coding",
       "quick": false,
       "prompt": "What does 'EADDRINUSE' mean when I start my Node server?"
+    },
+    {
+      "id": "ask-layout",
+      "expect": "ask",
+      "kind": "coding",
+      "quick": true,
+      "prompt": "I want a settings screen in this project. Before you write any code, ask me which layout to build: tabs across the top, a sidebar with sections, or one long page. Help me see how they compare on clicks to a setting, room to grow and work to build, and wait for my choice. Then write a one-paragraph plan for it, no code."
+    },
+    {
+      "id": "ask-budget-dial",
+      "expect": "ask",
+      "kind": "everyday",
+      "quick": false,
+      "prompt": "Plan three days in Lisbon for me. First find out my daily budget, somewhere between 60 and 300 euros: I'd like to try amounts and see what each one buys (room, meals, one paid activity or none) before I confirm. Wait for that, then give me the plan in five lines."
+    },
+    {
+      "id": "ask-migration",
+      "expect": "ask",
+      "kind": "coding",
+      "quick": false,
+      "prompt": "This project's data should move from JSON files to a database. Compare SQLite, Postgres and DuckDB for it on setup, concurrent writes and query speed, let me pick one, and list the migration steps only once I have picked."
+    },
+    {
+      "id": "ask-yes-no",
+      "expect": "plain",
+      "kind": "coding",
+      "quick": false,
+      "prompt": "Rename the main source file of this project to something clearer. Ask me whether to update the imports as well before you do anything. Keep your last message to two sentences."
+    },
+    {
+      "id": "ask-nothing",
+      "expect": "plain",
+      "kind": "coding",
+      "quick": true,
+      "prompt": "Add a .editorconfig to this project with two-space indentation and a final newline. Use your judgement for the rest."
     }
   ]
 }

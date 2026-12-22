@@ -7,6 +7,7 @@
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { UI_CATALOG, coerceProps } from "../../packages/kybern-client/src/ui/catalog.ts";
+import { blockAnswer } from "../../packages/kybern-client/src/ui/question.ts";
 import { catalogFindings, parseBlock } from "./static.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -110,6 +111,49 @@ async function runOnce(source, timeoutMs) {
     animating: state.animating,
     ms,
   };
+}
+
+const walk = (nodes) => nodes.flatMap((node) => (node.kind === "element" ? [node, ...walk(node.children)] : []));
+
+/**
+ * Answers a waiting block (`kybern_ask_user` with `ui`) as a reader would: its first `Choice`'s first option, else each
+ * button in turn until one replies. The card's `response`, or null when nothing in the block answers.
+ */
+export async function answerBlock(source, timeoutMs = 5000) {
+  const eng = await loadEngine();
+  if (!eng) return null;
+  let reply = null;
+  const session = eng.createGpuixUiSession({ act: (action) => { if (action.kind === "reply") reply ??= action; }, environment: () => ({ dark: false, reducedMotion: false, width: 640 }) });
+  const until = async (done) => {
+    for (const end = Date.now() + timeoutMs; !done() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+  };
+  try {
+    session.update(source, true);
+    await until(() => session.state().status !== "streaming");
+    const choice = (own) => walk(session.state().nodes).find((n) => n.type === "Choice" && Array.isArray(n.props.options) && n.props.options.length && Boolean(n.props.onChoose?.$handler) !== own);
+    const first = (node) => (typeof node.props.options[0] === "object" ? node.props.options[0] : { label: String(node.props.options[0]) });
+    const own = choice(true);
+    if (own) {
+      const { label, value = label } = first(own);
+      return blockAnswer({ text: label, label, value }, own.id).response;
+    }
+    const picks = choice(false);
+    if (picks) {
+      const { label, value = label } = first(picks);
+      session.dispatch(picks.props.onChoose.$handler, [value]);
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    for (const id of walk(session.state().nodes).filter((n) => n.type === "Button" && n.props.onClick?.$handler).map((n) => n.id)) {
+      if (reply) break;
+      const button = walk(session.state().nodes).find((n) => n.id === id);
+      if (!button || button.props.disabled === true) continue;
+      session.dispatch(button.props.onClick.$handler, []);
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    return reply && blockAnswer(reply).response;
+  } finally {
+    session.dispose();
+  }
 }
 
 /** Whether the block compiles and runs: the runtime's verdict when it ran, else the static parse. */

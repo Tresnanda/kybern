@@ -2452,6 +2452,9 @@ impl ApprovalRequest {
                 Ok(())
             };
         };
+        if let Some(checked) = self.validate_block_answer(response) {
+            return checked;
+        }
         let invalid = || "The response does not match this request. Check the answers and try again.".to_string();
         match self.tool_name.as_str() {
             "AskUserQuestion" | "request_user_input" | "opencode_question" => {

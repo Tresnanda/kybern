@@ -282,13 +282,16 @@ const valueText = (value: unknown): string => typeof value === "string" || typeo
 /** Characters a reader cannot see: controls, zero-width marks, direction overrides and Unicode tags (joiners stay, emoji need them). */
 const UNSEEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]/gu
 
+/** What the reader sees of a block's reply: its label, else its text, on one line with nothing in it they cannot see. */
+export const replyLabel = (reply: { text: string; label?: string }): string => mentionLabel((reply.label ?? reply.text).replace(UNSEEN, ""), "Reply")
+
 /** The message parts of a block's reply: a chip the reader sees as its label, or plain text when there is nothing beyond it. */
 export function replyParts(reply: { text: string; label?: string; value?: unknown }, options: ReplyPartsOptions = {}): ContentPart[] {
   return chipParts({ text: reply.text, label: reply.label, value: reply.value }, options)
 }
 
 function chipParts(reply: { text: string; label?: string; value?: unknown; fix?: true }, options: ReplyPartsOptions): ContentPart[] {
-  const shown = mentionLabel((reply.label ?? reply.text).replace(UNSEEN, ""), "Reply")
+  const shown = replyLabel(reply)
   const text = reply.text.trim()
   const plainValue = reply.value === undefined || reply.value === shown || reply.value === text
   if (options.features !== undefined && !options.features?.includes(KYBERN_UI_FEATURE)) {

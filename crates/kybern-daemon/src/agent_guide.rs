@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 
 /// Bumped with every wording change so a changed guide is a deliberate act.
-pub(crate) const GUIDE_VERSION: u32 = 31;
+pub(crate) const GUIDE_VERSION: u32 = 32;
 
 /// Hard ceiling for the rendered guide (about 1.5k tokens at 4 bytes a token).
 #[cfg(test)]
@@ -92,7 +92,12 @@ A ```ui fence in your reply is drawn as a native interface while it streams. Wri
 - Write catalog elements as JSX with `{expression}`, and JavaScript in `<script>` tags just before the elements that use it. In text, `{` starts an expression: put code in `<Code>{"…"}</Code>`.
 - The block is one component, rerun on every change. Hooks: `useState`, `useMemo` and `useInterval(fn, ms)`, at the top of a script; no `useEffect` or `useRef`. Plain JavaScript: no imports, `fetch`, DOM or timers; `Intl` is a small English stand-in.
 - Handlers may call `kybern.reply(text, { label, value })`, `kybern.open({ kind: "file", path })` and `kybern.copy(text)`.
-- Components look right with no props: choose meaning (`tone`, `size`, `gap`), never pixels, colours, `style`, `className` or HTML tags. Use only these:
+"#;
+
+/// Asking with a block. Only for sessions that have the tool.
+const KYBERN_UI_ASK: &str = "- To ask and wait, call `kybern_ask_user`; add a block as `ui` when seeing, comparing or tuning helps. Its `Choice` or `kybern.reply` answers.\n";
+
+const KYBERN_UI_RULES: &str = r#"- Components look right with no props: choose meaning (`tone`, `size`, `gap`), never pixels, colours, `style`, `className` or HTML tags. Use only these:
 "#;
 
 // BEGIN generated: catalogSignatures() from packages/kybern-client/src/ui/catalog.ts (scripts/ui-eval/guide-catalog.mjs --write).
@@ -183,6 +188,10 @@ pub(crate) fn render(tools: &GuideTools) -> String {
     );
     if tools.kybern_ui {
         out.push_str(KYBERN_UI_INTRO);
+        if tools.has("kybern_ask_user") {
+            out.push_str(KYBERN_UI_ASK);
+        }
+        out.push_str(KYBERN_UI_RULES);
         out.push_str(KYBERN_UI_CATALOG);
         out.push_str(KYBERN_UI_EXAMPLES);
     }
@@ -200,9 +209,13 @@ pub(crate) fn render(tools: &GuideTools) -> String {
              ## Visual replies\n"
         });
         out.push_str(
-            "Write one self-contained HTML document; call `kybern_html_preview` for a screenshot and console diagnostics, then `kybern_html_publish` before your final written reply. The page appears above that reply, stored with its absolute local images embedded. Pages follow the reader’s theme through CSS variables. The page is live inline and fits its content: keep width fluid and height content-driven, never use `vh` units, and keep the main content out of inner scrolling boxes. Kybern captions the page with your title: add no title, page background or outer card. The reader sees the page: add only what it does not explain in the final reply.\n\
-             For a choice before you go on, publish with `await_answer` and `answer_schema`: the call waits, the page calls `kybern.answer.draft(value, {label})`, and Kybern draws the send button. You get answered, replied, skipped, cancelled or timed_out.\n",
+            "Write one self-contained HTML document; call `kybern_html_preview` for a screenshot and console diagnostics, then `kybern_html_publish` before your final written reply. The page appears above that reply, stored with its absolute local images embedded. Pages follow the reader’s theme through CSS variables. The page is live inline and fits its content: keep width fluid and height content-driven, never use `vh` units, and keep the main content out of inner scrolling boxes. Kybern captions the page with your title: add no title, page background or outer card. The reader sees the page: add only what it does not explain in the final reply.\n",
         );
+        out.push_str(if tools.kybern_ui && tools.has("kybern_ask_user") {
+            "If only a page can show a choice, publish it with `await_answer` and `answer_schema`, and call `kybern.answer.draft(value, {label})`.\n"
+        } else {
+            "For a choice before you go on, publish with `await_answer` and `answer_schema`: the call waits, the page calls `kybern.answer.draft(value, {label})`, and Kybern draws the send button. You get answered, replied, skipped, cancelled or timed_out.\n"
+        });
     }
     if tools.has("kybern_preview_open") {
         out.push_str("\n## Previews\nTo show the user a running web app or an HTML mockup beside the chat, call `kybern_preview_open` with its URL (`http://localhost:5173`) or file path. Use relative asset paths in mockups. Files outside your working folder ask the user first; pages outside localhost open in their browser.\n");
@@ -378,7 +391,7 @@ mod tests {
             concat!(env!("CARGO_MANIFEST_DIR"), "/src/agent_guide_ui.golden.txt"),
             include_str!("agent_guide_ui.golden.txt"),
         );
-        assert_eq!(GUIDE_VERSION, 31);
+        assert_eq!(GUIDE_VERSION, 32);
     }
 
     #[test]
@@ -405,6 +418,12 @@ mod tests {
         assert!(on.contains("escape hatch") && on.contains("`kybern_html_publish`"));
         let bare = render(&GuideTools::from_names([]).with_kybern_ui(true));
         assert!(bare.contains("## Kybern UI") && !bare.contains("kybern_html"), "blocks need no tool; pages do");
+        assert!(
+            on.contains("a block as `ui`")
+                && on.contains("only a page can show a choice")
+                && !off.contains("a block as `ui`")
+                && !bare.contains("kybern_ask_user")
+        );
     }
 
     #[test]

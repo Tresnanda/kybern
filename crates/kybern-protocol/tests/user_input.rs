@@ -110,6 +110,27 @@ fn visual_answers_match_the_schema_or_are_a_reply() {
     let free = request_without_schema();
     assert!(free.validate_decision(&ApprovalDecision::Submit { response: json!({"answer":[1,2,3]}) }).is_ok());
 }
+#[test]
+fn a_question_with_a_block_also_takes_the_blocks_answer_or_a_reply() {
+    let questions = json!([{"question":"Which layout?","options":[{"label":"A"},{"label":"B"}]}]);
+    let asked = request("AskUserQuestion", json!({"questions":questions,"ui":"<Choice options={[\"A\", \"B\"]} />"}));
+    let submit = |request: &ApprovalRequest, response: Value| request.validate_decision(&ApprovalDecision::Submit { response });
+    for good in [
+        json!({"answers":{"Which layout?":"A"}}),
+        json!({"ui":{"label":"B"}}),
+        json!({"ui":{"label":"B","text":"Layout B","value":{"layout":"b"},"node":"0"}}),
+        json!({"reply":"A, but denser"}),
+    ] {
+        assert!(submit(&asked, good.clone()).is_ok(), "{good}");
+    }
+    for bad in [json!({}), json!({"ui":{}}), json!({"ui":{"label":" "}}), json!({"ui":{"label":"x".repeat(201)}}), json!({"reply":" "})] {
+        assert!(submit(&asked, bad.clone()).is_err(), "{bad}");
+    }
+    // Only a card of the daemon's own is asked with a block: a harness would not know the answer.
+    let mut harness = asked;
+    harness.tool_call_id = Some("toolu_1".into());
+    assert!(harness.question_ui().is_none() && submit(&harness, json!({"ui":{"label":"B"}})).is_err());
+}
 fn request_without_schema() -> ApprovalRequest {
     request("kybern_visual_answer", json!({"visual_id":"00000000-0000-0000-0000-000000000004","title":"Tune"}))
 }

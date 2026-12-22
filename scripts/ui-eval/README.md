@@ -7,10 +7,10 @@ not, and write blocks the runtime can draw. Judge every change to the guide's wo
 
 | File | What |
 | --- | --- |
-| `prompts.json` | About 40 prompts. `expect: block` where a block explains better than prose, `prose` where one would be wrong; `quick` marks the 12-prompt pass. |
-| `run.mjs` | Builds `kybern` (optional), starts a scratch daemon with `kybern_ui` on, runs each prompt through the `kybern` CLI on each harness in a throwaway git project, keeps the final message, usage, timing and streamed timeline. |
+| `prompts.json` | About 45 prompts. `expect: block` where a block explains better than prose, `prose` where one would be wrong, `ask` where the agent should stop and ask with a block (`kybern_ask_user` with `ui`), `plain` where a plain question or none is right; `quick` marks the 14-prompt pass. |
+| `run.mjs` | Builds `kybern` (optional), starts a scratch daemon with `kybern_ui` on, runs each prompt through the `kybern` CLI on each harness in a throwaway git project, answers what the agent asks (a block's first choice or its button, run in the real runtime; a plain card's first option), keeps the final message, usage, timing and streamed timeline. |
 | `score.mjs` | Extracts the fences, runs and scores each block, and writes `report.md` and `report.json`, passes side by side. Keeps every block as `<pass>/blocks/<harness>/<prompt>-<n>.ui` with `blocks/index.json` for a gallery. `--fixtures` scores lane A's `UI_FIXTURES` (all should be clean). |
-| `adapter.mjs` | `compileBlock(source)` and `runBlock(source)`: the only seam to the Kybern UI runtime. Under Bun it runs GPUIX's session (sucrase + QuickJS in a Worker); under Node it falls back to the static checks. |
+| `adapter.mjs` | `compileBlock(source)`, `runBlock(source)` and `answerBlock(source)`: the only seam to the Kybern UI runtime. Under Bun it runs GPUIX's session (sucrase + QuickJS in a Worker); under Node it falls back to the static checks. |
 | `static.mjs` | The static checks: tag balance, script and expression syntax, first-element offset, catalog names and props (`UI_CATALOG`), literal values `coerceProps` drops, HTML tags, pixel or colour styling. |
 | `guide-catalog.mjs` | Copies `catalogSignatures()` into the guide (`--write`); without it, exits 1 when the copy drifted. `packages/kybern-client/tests/ui-guide-catalog.test.mjs` runs the check in CI. |
 
@@ -40,6 +40,8 @@ bun scripts/ui-eval/score.mjs --fixtures
 
 - **Decision**: a block when `expect: block` (an HTML page instead is counted apart), none when
   `expect: prose`.
+- **Waiting**: a block in the question when `expect: ask` (a plain question or an HTML page instead is counted apart), and
+  whether a control of that block could answer; without one the runner answers in words.
 - **Blocks**: status after one complete run (`ready` or `failed`), error nodes (`$run`, `$event`,
   `$loop` and per expression), static parse problems, fence closed, unknown components (rate over
   elements), unknown props, literal values the catalog drops, HTML tags, pixel or colour styling,

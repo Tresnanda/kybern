@@ -14,6 +14,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { answerBlock } from "./adapter.mjs";
 import { writeFixture } from "./fixture.mjs";
 import { scorePasses } from "./score.mjs";
 
@@ -109,6 +110,18 @@ async function stopDaemon(child) {
 const payloadOf = (event) => event.payload ?? event;
 const isRoot = (p) => !p.origin || p.origin.kind === "root";
 
+/** Answers a waiting question as a reader would, and says how: in its block, or as the plain card. */
+async function answerQuestion(approval) {
+  const input = approval.input ?? {};
+  const ui = typeof input.ui === "string" ? input.ui : null;
+  const questions = (input.questions ?? []).map((q) => q.question);
+  const inBlock = ui && (await answerBlock(ui).catch(() => null));
+  if (inBlock) return { ui, questions, how: "block", response: inBlock };
+  if (ui) return { ui, questions, how: "words", response: { reply: "Go with the one you recommend." } };
+  const pick = (q) => (q.multiSelect ? [q.options[0].label] : q.options[0].label);
+  return { ui, questions, how: "card", response: { answers: Object.fromEntries((input.questions ?? []).map((q) => [q.question, pick(q)])) } };
+}
+
 /** One prompt on one harness: the event stream, reduced to what the scorer needs. */
 function runOne(bin, dataDir, project, harness, prompt, timeoutS) {
   const { provider, model } = HARNESSES[harness];
@@ -117,7 +130,10 @@ function runOne(bin, dataDir, project, harness, prompt, timeoutS) {
   args.push(prompt.prompt);
   const started = Date.now();
   return new Promise((resolve) => {
-    const child = spawn(bin.kybern, args, { stdio: ["ignore", "pipe", "pipe"] });
+    // The CLI asks on its standard input: a question takes its answer as one line of JSON, anything else its default.
+    const child = spawn(bin.kybern, args, { stdio: ["pipe", "pipe", "pipe"] });
+    child.stdin.on("error", () => {});
+    const asks = [];
     const timeline = {}; // message id -> [[ms, cumulative length]]
     const deltas = {};
     const messages = [];
@@ -157,6 +173,20 @@ function runOne(bin, dataDir, project, harness, prompt, timeoutS) {
           case "tool_call_started":
             toolCalls.push({ name: p.call?.name, t });
             break;
+          case "approval_requested":
+          case "user_input_requested": {
+            if (p.approval?.tool_name !== "AskUserQuestion") {
+              child.stdin.write("\n");
+              break;
+            }
+            const ask = { t };
+            asks.push(ask);
+            void answerQuestion(p.approval).then((answer) => {
+              Object.assign(ask, answer);
+              child.stdin.write(`${JSON.stringify(answer.response)}\n`);
+            });
+            break;
+          }
           case "provider_notice":
             notices.push(p.text);
             break;
@@ -198,6 +228,7 @@ function runOne(bin, dataDir, project, harness, prompt, timeoutS) {
         durationMs: completed?.duration_ms ?? null,
         wallMs: Date.now() - started,
         toolCalls,
+        asks,
         notices,
         failed: failed ? (failed.problem?.kind ?? failed.error ?? "turn failed") : null,
         timedOut: !completed && !failed,
@@ -258,7 +289,8 @@ async function main() {
           resetProject(project);
           const result = await runOne(bin, dataDir, project, harness, prompt, Number(args.timeout));
           fs.writeFileSync(file, JSON.stringify(result, null, 2));
-          const fence = /```ui/.test(result.final) ? "block" : "prose";
+          const asked = result.asks.map((ask) => (ask.ui ? `asked with a block, answered in ${ask.how === "block" ? "it" : "words"}; ` : "asked a plain question; ")).join("");
+          const fence = `${asked}${/```ui/.test(result.final) ? "block" : "prose"}`;
           console.log(
             `${harness} ${prompt.id}: ${result.timedOut ? "TIMED OUT" : result.failed ? `failed (${result.failed})` : fence} in ${(result.wallMs / 1000).toFixed(0)}s`,
           );

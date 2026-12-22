@@ -14,6 +14,7 @@ A ```ui fence in your reply is drawn as a native interface while it streams. Wri
 - Write catalog elements as JSX with `{expression}`, and JavaScript in `<script>` tags just before the elements that use it. In text, `{` starts an expression: put code in `<Code>{"…"}</Code>`.
 - The block is one component, rerun on every change. Hooks: `useState`, `useMemo` and `useInterval(fn, ms)`, at the top of a script; no `useEffect` or `useRef`. Plain JavaScript: no imports, `fetch`, DOM or timers; `Intl` is a small English stand-in.
 - Handlers may call `kybern.reply(text, { label, value })`, `kybern.open({ kind: "file", path })` and `kybern.copy(text)`.
+- To ask and wait, call `kybern_ask_user`; add a block as `ui` when seeing, comparing or tuning helps. Its `Choice` or `kybern.reply` answers.
 - Components look right with no props: choose meaning (`tone`, `size`, `gap`), never pixels, colours, `style`, `className` or HTML tags. Use only these:
 Props: p text, p:n number, p? flag, p=a|b first is default, p:fn handler, p:[] list (options: strings or {label,value}).
 tone=neutral|accent|info|success|warning|danger gap=none|xs|sm|md|lg|xl ink=ink|muted|tone icon=check|x|info|warning|error|clock|calendar|file|branch|star|user|play|…
@@ -86,7 +87,7 @@ Put findings in the conversation. Answer ordinary questions in plain text. For a
 
 ## HTML pages
 The escape hatch for what Kybern UI cannot draw: 3D, audio, canvas-heavy simulations, a full document. Write one self-contained HTML document; call `kybern_html_preview` for a screenshot and console diagnostics, then `kybern_html_publish` before your final written reply. The page appears above that reply, stored with its absolute local images embedded. Pages follow the reader’s theme through CSS variables. The page is live inline and fits its content: keep width fluid and height content-driven, never use `vh` units, and keep the main content out of inner scrolling boxes. Kybern captions the page with your title: add no title, page background or outer card. The reader sees the page: add only what it does not explain in the final reply.
-For a choice before you go on, publish with `await_answer` and `answer_schema`: the call waits, the page calls `kybern.answer.draft(value, {label})`, and Kybern draws the send button. You get answered, replied, skipped, cancelled or timed_out.
+If only a page can show a choice, publish it with `await_answer` and `answer_schema`, and call `kybern.answer.draft(value, {label})`.
 
 ## Previews
 To show the user a running web app or an HTML mockup beside the chat, call `kybern_preview_open` with its URL (`http://localhost:5173`) or file path. Use relative asset paths in mockups. Files outside your working folder ask the user first; pages outside localhost open in their browser.

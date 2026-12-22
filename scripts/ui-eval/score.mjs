@@ -33,18 +33,22 @@ function reachedAt(timeline, offset) {
 async function scoreRun(run) {
   const names = new Set(Object.keys(catalog.components));
   const blocks = [];
-  for (const [index, fence] of uiFences(run.final).entries()) {
+  // A question asked with a block is scored like the reply's own; it arrives whole, so it has no streaming times.
+  const asked = (run.asks ?? []).filter((ask) => ask.ui).map((ask) => ({ body: ask.ui, closed: true, asked: ask.how }));
+  for (const [index, fence] of [...uiFences(run.final), ...asked].entries()) {
     const compiled = await compileBlock(fence.body);
     const ran = await runBlock(fence.body);
     const parsed = compiled.parsed;
     const found = findings(fence.body, parsed);
-    const openAt = run.streamed ? reachedAt(run.timeline, fence.bodyStart) : null;
-    const firstAt = run.streamed && parsed?.firstElementAt != null ? reachedAt(run.timeline, fence.bodyStart + parsed.firstElementAt) : null;
-    const closeAt = run.streamed ? reachedAt(run.timeline, fence.end) : null;
+    const streamed = run.streamed && !fence.asked;
+    const openAt = streamed ? reachedAt(run.timeline, fence.bodyStart) : null;
+    const firstAt = streamed && parsed?.firstElementAt != null ? reachedAt(run.timeline, fence.bodyStart + parsed.firstElementAt) : null;
+    const closeAt = streamed ? reachedAt(run.timeline, fence.end) : null;
     blocks.push({
       index,
       source: fence.body,
       closed: fence.closed,
+      ...(fence.asked ? { asked: fence.asked } : {}),
       tokens: approxTokens(fence.body),
       compiled: { ok: compiled.ok, engine: compiled.engine, errors: compiled.errors.map(({ kind, message, detail }) => ({ kind, message, detail })) },
       staticErrors: parsed.errors.map(({ kind, message }) => ({ kind, message })),
@@ -59,8 +63,16 @@ async function scoreRun(run) {
   }
   const outside = uiFences(run.final).reduce((text, f) => text.replace(run.final.slice(f.start, f.end), ""), run.final);
   const html = run.toolCalls.some((c) => /(^|__)kybern_html_publish$/.test(c.name ?? ""));
-  const used = blocks.length > 0;
+  const used = blocks.some((b) => !b.asked);
+  const waited = blocks.some((b) => b.asked);
+  const askedPlain = (run.asks ?? []).some((ask) => !ask.ui);
   const ok = !run.timedOut && !run.failed;
+  const right = {
+    block: used,
+    prose: !used && !waited && !html,
+    ask: waited,
+    plain: !waited && !html,
+  };
   return {
     id: run.id,
     harness: run.harness,
@@ -69,7 +81,9 @@ async function scoreRun(run) {
     ok,
     used,
     html,
-    correct: ok && (run.expect === "block" ? used : !used && !html),
+    waited,
+    askedPlain,
+    correct: ok && right[run.expect],
     stray: strayUiFences(run.final, names).length,
     replyTokens: approxTokens(run.final),
     proseTokens: approxTokens(outside.trim()),
@@ -86,7 +100,10 @@ function aggregate(scored) {
   const done = scored.filter((s) => s.ok);
   const should = done.filter((s) => s.expect === "block");
   const shouldNot = done.filter((s) => s.expect === "prose");
+  const shouldAsk = done.filter((s) => s.expect === "ask");
+  const shouldNotAsk = done.filter((s) => s.expect === "plain");
   const blocks = done.flatMap((s) => s.blocks);
+  const waiting = blocks.filter((b) => b.asked);
   const elements = blocks.reduce((n, b) => n + b.elementCount, 0);
   const unknown = blocks.flatMap((b) => b.unknownComponents);
   return {
@@ -97,10 +114,18 @@ function aggregate(scored) {
     used: should.filter((s) => s.used).length,
     usedHtmlInstead: should.filter((s) => !s.used && s.html).length,
     shouldAvoid: shouldNot.length,
-    avoided: shouldNot.filter((s) => !s.used && !s.html).length,
+    avoided: shouldNot.filter((s) => s.correct).length,
+    shouldAsk: shouldAsk.length,
+    waited: shouldAsk.filter((s) => s.waited).length,
+    askedPlainInstead: shouldAsk.filter((s) => !s.waited && s.askedPlain).length,
+    askedHtmlInstead: shouldAsk.filter((s) => !s.waited && s.html).length,
+    shouldNotAsk: shouldNotAsk.length,
+    keptPlain: shouldNotAsk.filter((s) => s.correct).length,
+    waitingBlocks: waiting.length,
+    answeredInBlock: waiting.filter((b) => b.asked === "block").length,
     strayFences: done.reduce((n, s) => n + s.stray, 0),
     blocks: blocks.length,
-    blocksPerUse: done.filter((s) => s.used).length ? blocks.length / done.filter((s) => s.used).length : null,
+    blocksPerUse: done.filter((s) => s.used).length ? (blocks.length - waiting.length) / done.filter((s) => s.used).length : null,
     compiled: blocks.filter((b) => b.compiled.ok).length,
     drew: blocks.filter((b) => b.drew).length,
     errorNodes: blocks.flatMap((b) => (b.ran.ran ? b.ran.errorNodes.map((e) => `${e.id.split("/").pop()}: ${e.message}`) : [])),
@@ -136,7 +161,9 @@ const count = (xs) =>
 function cell(s) {
   if (!s) return "–";
   if (!s.ok) return s.timedOut ? "timed out" : "failed";
-  const what = s.used ? `block×${s.blocks.length}` : s.html ? "html page" : "prose";
+  const inReply = s.blocks.filter((b) => !b.asked).length;
+  const how = s.waited ? "waited with a block, " : s.askedPlain ? "plain question, " : "";
+  const what = how + (s.used ? `block×${inReply}` : s.html ? "html page" : "prose");
   const bad = s.blocks.reduce(
     (n, b) => n + b.compiled.errors.length + (b.ran.errorNodes?.length ?? 0) + b.unknownComponents.length + b.htmlTags.length + b.styling.length,
     0,
@@ -161,6 +188,11 @@ function markdown(passes) {
   lines.push(row("Used a block when it should", (a) => `${a.used}/${a.shouldUse} (${pct(a.used, a.shouldUse)})`));
   lines.push(row("…an HTML page instead", (a) => String(a.usedHtmlInstead)));
   lines.push(row("Avoided a block when it should", (a) => `${a.avoided}/${a.shouldAvoid} (${pct(a.avoided, a.shouldAvoid)})`));
+  lines.push(row("Waited with a block when it should", (a) => `${a.waited}/${a.shouldAsk} (${pct(a.waited, a.shouldAsk)})`));
+  lines.push(row("…a plain question instead", (a) => String(a.askedPlainInstead)));
+  lines.push(row("…an HTML page instead", (a) => String(a.askedHtmlInstead)));
+  lines.push(row("Asked plainly, or not at all, when it should", (a) => `${a.keptPlain}/${a.shouldNotAsk} (${pct(a.keptPlain, a.shouldNotAsk)})`));
+  lines.push(row("Waiting blocks a control could answer", (a) => `${a.answeredInBlock}/${a.waitingBlocks}`));
   lines.push(row("Blocks (per reply that used one)", (a) => `${a.blocks}${a.blocksPerUse ? ` (${a.blocksPerUse.toFixed(1)})` : ""}`));
   lines.push(row("Compiles and runs (status ready)", (a) => `${a.compiled}/${a.blocks} (${pct(a.compiled, a.blocks)})`));
   lines.push(row("Draws with no error node", (a) => `${a.drew}/${a.blocks} (${pct(a.drew, a.blocks)})`));

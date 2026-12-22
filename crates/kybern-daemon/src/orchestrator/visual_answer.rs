@@ -3,6 +3,7 @@
 //! clients draw as an answer bar under the visual. The reader sends a value
 //! the page drafted, types a reply in the composer instead, or skips.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,26 +12,35 @@ use kybern_protocol::*;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{DaemonAnswer, LiveSession, Orchestrator};
+use super::request_tools::{ASK_KEY, BLOCK_KEY};
+use super::{DaemonAnswer, DaemonApproval, LiveSession, Orchestrator};
 
+const VISUAL_KEY: &str = "visual:";
 const TURN_ENDED: &str = "turn ended";
 const TIMED_OUT: &str = "timed out";
 
 fn card_key(visual_id: Uuid) -> String {
-    format!("visual:{visual_id}")
+    format!("{VISUAL_KEY}{visual_id}")
+}
+
+/// A turn has one question at a time that the reader answers in the transcript (a visual, a question with a block), and
+/// no other question beside it. Plain questions queue behind each other. `key` is the card about to open; any other kind
+/// of card passes.
+pub(super) fn one_waiting_question(cards: &HashMap<ApprovalId, DaemonApproval>, turn_id: TurnId, key: &str) -> Result<()> {
+    let in_transcript = |key: &str| key.starts_with(VISUAL_KEY) || key.starts_with(BLOCK_KEY);
+    let plain = |key: &str| key.starts_with(ASK_KEY);
+    let taken = cards
+        .values()
+        .filter(|card| card.turn_id == turn_id && card.decision.borrow().is_none())
+        .any(|card| (in_transcript(key) && (in_transcript(&card.key) || plain(&card.key))) || (plain(key) && in_transcript(&card.key)));
+    anyhow::ensure!(!taken, "A question in this turn is already waiting for an answer. Wait for it before asking another.");
+    Ok(())
 }
 
 impl Orchestrator {
-    /// Refuse a second waiting visual in the same turn before the first is published.
+    /// Refuse a second waiting visual before it is published; opening its card checks again.
     pub(super) async fn ensure_one_visual_question(&self, turn_id: TurnId, live: &LiveSession) -> Result<()> {
-        let waiting = live
-            .daemon_approvals
-            .lock()
-            .await
-            .values()
-            .any(|entry| entry.turn_id == turn_id && entry.key.starts_with("visual:") && entry.decision.borrow().is_none());
-        anyhow::ensure!(!waiting, "A visual in this turn is already waiting for an answer. Wait for it before asking another.");
-        Ok(())
+        one_waiting_question(&*live.daemon_approvals.lock().await, turn_id, &card_key(Uuid::nil()))
     }
 
     pub(super) async fn execute_visual_answer(
