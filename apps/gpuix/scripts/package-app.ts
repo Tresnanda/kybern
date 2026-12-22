@@ -11,6 +11,8 @@ import path from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { COMPANION_CFLAGS } from './companion-flags.ts'
 import { resourceUrlPlugin } from './resource-urls.ts'
+
+import { UI_SANDBOX_DEFINE, UI_SANDBOX_WORKER } from './ui-sandbox-entry.ts'
 const root = path.resolve(import.meta.dir, '..')
 // Windows has its own pipeline (compiled app + NSIS installer); `--windows` cross-builds it from another OS.
 if (process.platform === 'win32' || process.argv.includes('--windows')) { await import('./package-windows.ts'); process.exit(0) }
@@ -75,9 +77,10 @@ process.chdir(root)
 let result: Awaited<ReturnType<typeof Bun.build>>
 try {
 result = await Bun.build({
-  entrypoints: [path.join(root, 'packaging/entry.ts')], target: 'bun',
+  // The Kybern UI sandbox Worker is an entrypoint of its own, and the engine learns its embedded path (`ui-sandbox-entry.ts`).
+  entrypoints: [path.join(root, 'packaging/entry.ts'), UI_SANDBOX_WORKER], target: 'bun',
   // Production React: the development build records a performance entry per component render and never clears them.
-  define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+  define: { 'process.env.NODE_ENV': JSON.stringify('production'), ...UI_SANDBOX_DEFINE },
   compile: {target:`bun-darwin-${arch}`, outfile:path.join(macos, 'Kybern GPUIX'), autoloadDotenv:false, autoloadBunfig:false, autoloadTsconfig:false, autoloadPackageJson:false},
   external: ['@gpuix/native-*'],
   plugins: [resourceUrlPlugin(root)],

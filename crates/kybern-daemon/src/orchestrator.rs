@@ -404,11 +404,13 @@ impl Orchestrator {
                     &params.title,
                     params.height,
                     ask,
+                    |event| {
+                        let _ = self.inner.events.send(event.clone());
+                    },
                 )
                 .await?;
                 let EventPayload::HtmlPublished { visual } = &event.payload else { unreachable!() };
                 let visual = visual.clone();
-                let _ = self.inner.events.send(event);
                 if visual.ask.is_some() {
                     let wait = crate::visuals::answer_wait(params.timeout_seconds);
                     return self.execute_visual_answer(thread_id, turn_id, &live, visual, wait).await;
@@ -1658,14 +1660,15 @@ impl Orchestrator {
         // For a task run's thread the task lock spans the append and the task update,
         // so its events reach the task in the order they were stored.
         let task_order = self.task_event_guard(thread_id, &payload);
-        let ev = self.inner.store.event_append(thread_id, turn_id, payload)?;
+        let ev = self.inner.store.event_append_then(thread_id, turn_id, payload, |ev| {
+            let _ = self.inner.events.send(ev.clone());
+        })?;
         if matches!(
             ev.payload,
             EventPayload::MessageQueued { .. } | EventPayload::ThreadUpdated { .. } | EventPayload::RuntimeTaskCompleted { .. }
         ) {
             self.inner.queue_wakeup.notify_one();
         }
-        let _ = self.inner.events.send(ev.clone());
         // A move that waited for this thread's turn to end can go now.
         if let EventPayload::ThreadUpdated { thread } = &ev.payload {
             self.move_thread_idle(thread);
@@ -4226,6 +4229,7 @@ impl Orchestrator {
         if let Some((id, entry)) = reusable {
             return Ok((*id, entry.decision.subscribe()));
         }
+        visual_answer::one_waiting_question(&approvals, turn_id, &key)?;
         let approval = ApprovalRequest {
             id: Uuid::now_v7(),
             thread_id,
@@ -4607,6 +4611,74 @@ impl Orchestrator {
         repo.diff_with_options(&from, &to, include_patch, path).await
     }
 
+    /// One commit of the thread's repository (`threads.commit`).
+    pub async fn commit_summary(&self, thread_id: ThreadId, sha: &str) -> Result<methods::ThreadsCommitResult> {
+        let repo = self.thread_repo(thread_id).await?;
+        let (entry, stat) = repo.commit_summary(sha).await?;
+        Ok(methods::ThreadsCommitResult {
+            sha: entry.hash,
+            subject: entry.subject,
+            author: entry.author,
+            date: entry.date,
+            files: stat.files,
+            additions: stat.additions,
+            deletions: stat.deletions,
+        })
+    }
+
+    /// `base..head` in the thread's repository (`threads.compare`), bounded. Without `base`: what `head` itself changed.
+    pub async fn compare(
+        &self,
+        thread_id: ThreadId,
+        base: Option<&str>,
+        head: Option<&str>,
+        path: Option<&str>,
+    ) -> Result<methods::ThreadsCompareResult> {
+        const MAX_FILES: usize = 200;
+        const MAX_PATCH: usize = 256 * 1024;
+        let repo = self.thread_repo(thread_id).await?;
+        let head = repo.resolve_commit(head.unwrap_or("HEAD")).await?;
+        let base = match base {
+            Some(base) => repo.resolve_commit(base).await?,
+            None => repo.commit_base(&head).await?,
+        };
+        // The listed files are named from the repository's root, so a path is read from there too, whatever the thread's folder.
+        let spec = path.map(|path| format!(":(top,literal){path}"));
+        let mut diff = repo.diff_with_options(&base, &head, spec.is_some(), spec.as_deref()).await?;
+        let (additions, deletions) =
+            diff.files.iter().fold((0u32, 0u32), |(a, d), f| (a.saturating_add(f.additions), d.saturating_add(f.deletions)));
+        let total_files = u32::try_from(diff.files.len()).unwrap_or(u32::MAX);
+        diff.files.truncate(MAX_FILES);
+        let mut patch_truncated = diff.patch_truncated;
+        if diff.patch.len() > MAX_PATCH {
+            let mut end = MAX_PATCH;
+            while !diff.patch.is_char_boundary(end) {
+                end -= 1;
+            }
+            diff.patch.truncate(end);
+            patch_truncated = true;
+        }
+        Ok(methods::ThreadsCompareResult {
+            base,
+            head,
+            files: diff.files,
+            total_files,
+            additions,
+            deletions,
+            patch: diff.patch,
+            patch_truncated,
+        })
+    }
+
+    /// The git repository a single-folder thread works in. A group thread's folder holds several and is not one.
+    async fn thread_repo(&self, thread_id: ThreadId) -> Result<Repo> {
+        let thread = self.inner.store.thread_get(thread_id)?.ok_or_else(|| anyhow!("thread not found"))?;
+        if !Repo::check(std::path::Path::new(&thread.cwd)).await? {
+            return Err(anyhow!("project is not a git repository"));
+        }
+        Ok(Repo::new(&thread.cwd))
+    }
+
     /// Reset the working tree to the snapshot taken before `turn_id`.
     pub async fn revert(&self, thread_id: ThreadId, turn_id: TurnId) -> Result<(String, bool)> {
         self.ensure_not_subagent(thread_id)?;
@@ -4861,6 +4933,10 @@ impl Orchestrator {
                     let mut tools = crate::app_tools::native_tool_definitions();
                     // Privacy permissions are a macOS thing.
                     tools.retain(|tool| cfg!(target_os = "macos") || tool.name != PERMISSION_REQUEST_TOOL);
+                    // The guide teaches the block language: without it the field only invites mistakes.
+                    if self.inner.settings.get().tell_agents_about_kybern {
+                        request_tools::offer_question_ui(&mut tools);
+                    }
                     // Provider subagents' and inbound threads have no schedules.
                     tools.retain(|tool| schedule_tools::offered_to(thread) || !schedule_tools::is_tool(&tool.name));
                     // Proposing MCP servers needs the gateway on.
@@ -5135,7 +5211,8 @@ impl Orchestrator {
         tools: &[kybern_drivers::NativeToolDefinition],
         restrictions: &kybern_drivers::NativeToolRestrictions,
     ) -> Option<String> {
-        if !self.inner.settings.get().tell_agents_about_kybern {
+        let settings = self.inner.settings.get();
+        if !settings.tell_agents_about_kybern {
             return None;
         }
         let names = tools.iter().map(|tool| tool.name.as_str()).filter(|name| restrictions.permits(name));

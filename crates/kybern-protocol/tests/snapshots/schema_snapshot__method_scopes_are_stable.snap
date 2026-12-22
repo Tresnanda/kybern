@@ -280,11 +280,17 @@ expression: scopes
   - "orchestration:read"
 - - threads.diff
   - "orchestration:read"
+- - threads.commit
+  - "orchestration:read"
+- - threads.compare
+  - "orchestration:read"
 - - threads.revert
   - "orchestration:operate"
 - - terminals.create
   - "terminal:operate"
 - - terminals.list
+  - "terminal:operate"
+- - terminals.tail
   - "terminal:operate"
 - - terminals.input
   - "terminal:operate"

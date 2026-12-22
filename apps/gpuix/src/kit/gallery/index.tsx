@@ -12,4 +12,5 @@ import { sections as controlsBoard } from './controlsBoard.tsx'
 import { sections as problem } from './problem.tsx'
 import { sections as problemFamilies } from './problemFamilies.tsx'
 import { sections as usage } from './usage.tsx'
-export const gallery: Record<string, ComponentType> = { ...hello, ...menus, ...controls, ...feedback, ...overlays, ...pickers, ...controlsBoard, ...problem, ...problemFamilies, ...usage }
+import { sections as ui } from './ui.tsx'
+export const gallery: Record<string, ComponentType> = { ...hello, ...menus, ...controls, ...feedback, ...overlays, ...pickers, ...controlsBoard, ...problem, ...problemFamilies, ...usage, ...ui }

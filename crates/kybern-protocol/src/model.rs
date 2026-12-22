@@ -1425,8 +1425,11 @@ impl UserMessage {
                     out.push('$');
                     out.push_str(name);
                 }
-                ContentPart::Mention { name, display_name, .. } => {
-                    out.push('@');
+                ContentPart::Mention { name, display_name, path } => {
+                    // A Kybern UI reply reads as the label the reader chose, not as a mention.
+                    if !path.starts_with(crate::REPLY_MENTION_PREFIX) {
+                        out.push('@');
+                    }
                     out.push_str(display_name.as_deref().unwrap_or(name));
                 }
                 ContentPart::ThreadMessage { message_id, from_thread_id, from_title, purpose, reply_to, body } => {
@@ -2449,6 +2452,9 @@ impl ApprovalRequest {
                 Ok(())
             };
         };
+        if let Some(checked) = self.validate_block_answer(response) {
+            return checked;
+        }
         let invalid = || "The response does not match this request. Check the answers and try again.".to_string();
         match self.tool_name.as_str() {
             "AskUserQuestion" | "request_user_input" | "opencode_question" => {

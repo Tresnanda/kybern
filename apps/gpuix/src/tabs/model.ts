@@ -9,8 +9,9 @@ export type Tab =
   | { kind: 'chat' }
   /** `root: 'project'` reads through `files.read` (Explorer paths); `'thread'` through `threads.files.read` (chat links). */
   | { kind: 'file'; path: string; root: 'project' | 'thread'; line?: number }
-  /** One file's diff, or the whole change set without `path`. */
-  | { kind: 'diff'; path?: string }
+  /** One file's diff, or the whole change set without `path`: the thread's own changes, or read-only a commit (`range.head`
+   *  alone) or a range of commits. */
+  | { kind: 'diff'; path?: string; range?: CommitRange }
   /** `machineId`: a terminal on another machine of the network (absent: the thread's own machine). */
   | { kind: 'terminal'; id: string; title?: string; cli?: string; machineId?: string }
   | { kind: 'preview' }
@@ -26,6 +27,8 @@ export type Tab =
   | { kind: 'thread'; id: string; title?: string }
 
 export type TabKind = Tab['kind']
+/** Shas or refs. Without `base`: what the commit `head` itself changed. */
+export interface CommitRange { base?: string; head: string }
 export const CHAT = 'chat'
 export const CHAT_TAB: Tab = { kind: 'chat' }
 
@@ -69,7 +72,7 @@ export function tabKey(tab: Tab): string {
   switch (tab.kind) {
     case 'chat': case 'preview': case 'review': return tab.kind
     case 'file': return `file:${tab.root}:${tab.path}`
-    case 'diff': return `diff:${tab.path ?? '*'}`
+    case 'diff': return `diff:${tab.range ? `${tab.range.base ?? ''}..${tab.range.head}:` : ''}${tab.path ?? '*'}`
     case 'terminal': return `terminal:${tab.id}`
     case 'pr': return `pr:${tab.projectId}${tab.repo ? `/${tab.repo}` : ''}:${tab.number}`
     case 'note': case 'task': case 'visual': case 'thread': return `${tab.kind}:${tab.id}`
@@ -271,7 +274,7 @@ const KINDS: Record<TabKind, (t: Record<string, unknown>) => boolean> = {
   preview: () => true,
   review: () => true,
   file: (t) => typeof t.path === 'string' && (t.root === 'project' || t.root === 'thread') && (t.line === undefined || Number.isInteger(t.line)),
-  diff: (t) => t.path === undefined || typeof t.path === 'string',
+  diff: (t) => (t.path === undefined || typeof t.path === 'string') && (t.range === undefined || validRange(t.range)),
   terminal: (t) => typeof t.id === 'string' && (t.machineId === undefined || typeof t.machineId === 'string'),
   pr: (t) => typeof t.projectId === 'string' && Number.isInteger(t.number) && Number(t.number) > 0 && (t.repo === undefined || typeof t.repo === 'string'),
   note: (t) => typeof t.id === 'string',
@@ -281,6 +284,11 @@ const KINDS: Record<TabKind, (t: Record<string, unknown>) => boolean> = {
   artifact: (t) => typeof t.path === 'string',
   mermaid: (t) => typeof t.code === 'string' && t.code.length <= 64_000,
   image: (t) => typeof t.source === 'string',
+}
+
+const validRange = (value: unknown) => {
+  const range = value as Partial<CommitRange> | null
+  return !!range && typeof range.head === 'string' && (range.base === undefined || typeof range.base === 'string')
 }
 
 export function validTab(value: unknown): value is Tab {

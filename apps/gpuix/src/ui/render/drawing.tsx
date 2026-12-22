@@ -1,0 +1,151 @@
+// `Drawing`: a small SVG subset (Line, Rect, Circle, Path, Polyline, Label, Group) in its own units, scaled to the
+// block's width. Colours are ink and tone words: `tone` strokes, `fill` fills, `width` is the stroke, `dash` dashes it.
+//
+// GPUI paints an SVG document as one colour, so the shapes are sorted into one document per colour they use, stacked in
+// the same box (a document holds a shape's stroke, its fill, or both, in `#000` and tinted by the element). Text is not
+// drawn by the SVG raster: `Label`s are native text placed at their transformed point. Strokes are given in screen
+// pixels (default 2) whatever the scale.
+import { memo, useMemo } from 'react'
+import type { UiElement, UiNode } from '../../../../../packages/kybern-client/src/ui/contract.ts'
+import { drawingLimit, UI_DRAW } from '../../../../../packages/kybern-client/src/ui/draw.ts'
+import { useTheme } from '../../ui.tsx'
+import { UI_FONT } from './context.tsx'
+import { apply, attr, IDENTITY, safePathData, safeTransform, svgDoc, transformMatrix, type Matrix } from './geometry.ts'
+import { bool, num, oneOf, str, textOf } from './props.ts'
+import { drawColor, INKS, textColor, type UiInk } from './tones.ts'
+import { textWidth, useMeasuredWidth } from './width.tsx'
+
+const SHAPES = new Set(['Line', 'Rect', 'Circle', 'Path', 'Polyline', 'Polygon', 'Ellipse'])
+
+/** The colour layers a drawing needs, each as an SVG body in the drawing's units, plus its labels. `size`: its longer side. */
+export function drawingLayers(children: readonly UiNode[], scale: number, size = 320): { layers: Map<string, string>; labels: PlacedLabel[] } {
+  const layers = new Map<string, string>()
+  const labels: PlacedLabel[] = []
+  const add = (ink: UiInk, element: string) => layers.set(ink, (layers.get(ink) ?? '') + element)
+  const walk = (nodes: readonly UiNode[], matrix: Matrix, wrap: (s: string) => string) => {
+    // Coordinates stop where nothing can be seen any more; a group moved out of sight draws nothing.
+    const limit = drawingLimit(size, Math.max(Math.hypot(matrix[0], matrix[1]), Math.hypot(matrix[2], matrix[3])))
+    if (!matrix.every(Number.isFinite) || Math.max(Math.abs(matrix[4]), Math.abs(matrix[5])) > 2 * drawingLimit(size)) return
+    for (const node of nodes) {
+      if (node.kind !== 'element') continue
+      if (node.type === 'Group') {
+        const transform = safeTransform(str(node.props, 'transform', ''))
+        walk(node.children, transformMatrix(matrix, transform), s => wrap(transform ? `<g transform="${transform}">${s}</g>` : s))
+        continue
+      }
+      if (node.type === 'Label' || node.type === 'Text') {
+        const at = apply(matrix, { x: within(num(node.props, 'x', 0), limit), y: within(num(node.props, 'y', 0), limit) })
+        labels.push({ id: node.id, x: at.x, y: at.y, text: textOf(node.children).trim() || str(node.props, 'text', ''),
+          anchor: oneOf(node.props, 'anchor', ['start', 'middle', 'end'], 'start'), ink: oneOf<UiInk>(node.props, 'tone', INKS, 'ink'),
+          size: oneOf(node.props, 'size', ['sm', 'md', 'lg'], 'sm'), weight: 400 })
+        continue
+      }
+      if (!SHAPES.has(node.type)) { walk(node.children, matrix, wrap); continue }
+      const shape = shapeGeometry(node, limit, matrix === IDENTITY ? v => (Math.floor(v * scale) + 0.5) / scale : undefined)
+      if (!shape) continue
+      const { geometry } = shape
+      const open = node.type === 'Line'
+      const fill = node.props.fill === undefined || node.props.fill === 'none' || open ? null : oneOf<UiInk>(node.props, 'fill', INKS, 'ink')
+      const tone = oneOf<UiInk>(node.props, 'tone', INKS, 'ink')
+      // `tone` is the stroke. A filled shape left on the default ink has no edge: `<Circle fill="warning" />` is a dot.
+      const stroke = fill && tone === 'ink' ? null : tone
+      // `width` is the stroke in screen points (Rect's `width` is its size, so its edge keeps the default).
+      const points = node.type === 'Rect' ? 1 : num(node.props, 'width', 1)
+      // A line left at the default is a hairline, like a chart's grid; one the agent thickens is thick.
+      const width = (points <= 1 ? 1 : points * 1.5) / scale
+      const dash = bool(node.props, 'dash') && shape.length <= limit * UI_DRAW.drawingReach ? ` stroke-dasharray="${6 / scale} ${4 / scale}"` : ''
+      if (fill) add(fill, wrap(`<${geometry} fill="#000"/>`))
+      if (stroke && points > 0) add(stroke, wrap(`<${geometry} fill="none" stroke="#000" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"${dash}/>`))
+    }
+  }
+  walk(children, IDENTITY, s => s)
+  return { layers, labels }
+}
+
+const within = (v: number, limit: number) => Math.min(limit, Math.max(-limit, v))
+const NUMBER = /-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/gi
+/** Path data or a list of points with the numbers past `limit` brought back to it; the rest stays as written. */
+const withinAll = (text: string, limit: number) => text.replace(NUMBER, n => (Math.abs(Number(n)) <= limit ? n : ` ${within(Number(n), limit)}`))
+/** About how long the outline is: steps between coordinates, two apart, and a relative command's numbers as they are. */
+function pathLength(d: string): number {
+  let length = 0
+  for (const [, command, args] of d.matchAll(/([a-z])([^a-df-z]*)/gi)) {
+    const numbers = (args!.match(NUMBER) ?? []).map(Number)
+    numbers.forEach((n, i) => { length += Math.abs(command === command!.toLowerCase() ? n : n - (numbers[i - 2] ?? 0)) })
+  }
+  return length
+}
+
+/** A shape's element, its coordinates kept within `limit`, and about how long its outline is. `snap`: an upright or level
+ *  line stands on whole pixels, or a hairline smears over two. */
+function shapeGeometry(node: UiElement, limit: number, snap: (v: number) => number = v => v): { geometry: string; length: number } | null {
+  const n = (key: string, fallback = 0) => within(num(node.props, key, fallback), limit)
+  const size = (key: string, fallback = 0) => Math.max(0, n(key, fallback))
+  switch (node.type) {
+    case 'Line': {
+      const x = n('x1') === n('x2') ? snap : (v: number) => v, y = n('y1') === n('y2') ? snap : (v: number) => v
+      return { geometry: `line x1="${x(n('x1'))}" y1="${y(n('y1'))}" x2="${x(n('x2'))}" y2="${y(n('y2'))}"`, length: Math.hypot(n('x2') - n('x1'), n('y2') - n('y1')) }
+    }
+    case 'Rect': return { geometry: `rect x="${n('x')}" y="${n('y')}" width="${size('width')}" height="${size('height')}" rx="${size('rx', n('radius'))}"`, length: 2 * (size('width') + size('height')) }
+    case 'Circle': return { geometry: `circle cx="${n('cx', n('x'))}" cy="${n('cy', n('y'))}" r="${size('r', 4)}"`, length: 2 * Math.PI * size('r', 4) }
+    case 'Ellipse': return { geometry: `ellipse cx="${n('cx')}" cy="${n('cy')}" rx="${size('rx')}" ry="${size('ry')}"`, length: 2 * Math.PI * Math.max(size('rx'), size('ry')) }
+    case 'Path': {
+      const d = safePathData(str(node.props, 'd', ''))
+      if (!d) return null
+      const kept = withinAll(d, limit)
+      return { geometry: `path d="${attr(kept)}"`, length: pathLength(kept) }
+    }
+    case 'Polyline': case 'Polygon': {
+      const raw = node.props.points
+      const points = Array.isArray(raw) ? raw.flatMap(p => Array.isArray(p) && p.length >= 2 && typeof p[0] === 'number' && typeof p[1] === 'number' ? [`${within(p[0], limit)},${within(p[1], limit)}`] : []).join(' ')
+        : typeof raw === 'string' && /^[\d.,\s\-eE]*$/.test(raw) ? withinAll(raw, limit) : ''
+      return points ? { geometry: `${node.type === 'Polygon' ? 'polygon' : 'polyline'} points="${points}"`, length: pathLength(`M${points}`) } : null
+    }
+    default: return null
+  }
+}
+
+type PlacedLabel = { id: string; x: number; y: number; text: string; anchor: 'start' | 'middle' | 'end'; ink: UiInk; size: 'sm' | 'md' | 'lg'; weight: number }
+const LABEL_SIZE = { sm: 12, md: 13, lg: 16 } as const
+const LABEL_BOX = 240
+
+/** As wide as the block when it is a strip, never taller than `TALL`: a dial says what it has to say in 220 points. One
+ *  that would stop just short of the block's edges fills it: nearly aligned reads as a mistake. */
+const TALL = 220, MOST = 3
+/** Units a side past which even the smallest scale would raster a picture larger than the window. */
+const MOST_UNITS = 20_000
+export function drawingScale(width: number, units: { width: number; height: number }) {
+  const fill = width / units.width, scale = Math.min(fill, TALL / units.height, MOST)
+  return Math.max(0.05, scale > fill * 0.75 ? Math.min(fill, MOST) : scale)
+}
+
+export const Drawing = memo(function Drawing({ node }: { node: UiElement }) {
+  const t = useTheme()
+  const [ref, box] = useMeasuredWidth()
+  const units = { width: Math.min(MOST_UNITS, Math.max(1, num(node.props, 'width', 320))), height: Math.min(MOST_UNITS, Math.max(1, num(node.props, 'height', 200))) }
+  const scale = box > 0 ? drawingScale(box, units) : 1
+  const w = units.width * scale, h = units.height * scale
+  const { layers, labels } = useMemo(() => drawingLayers(node.children, scale, Math.max(units.width, units.height)), [node.children, scale, units.width, units.height])
+  const viewBox = `0 0 ${units.width} ${units.height}`
+  return <div ref={ref} testId={`ui-${node.id}`} role="img" aria-label={str(node.props, 'label') ?? str(node.props, 'alt', 'Drawing')} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, alignItems: 'center' }}>
+    {box > 0 && <div style={{ position: 'relative', width: w, height: h }}>
+      {[...layers].map(([key, body]) => {
+        const ink = key as UiInk
+        return <svg key={key} source={svgDoc(w, h, body, viewBox)} style={{ position: 'absolute', left: 0, top: 0, width: w, height: h, color: drawColor(t, ink), pointerEvents: 'none' }} />
+      })}
+      {labels.map(label => {
+        const size = LABEL_SIZE[label.size], line = Math.round(size * 1.35)
+        // A label keeps inside the drawing's box, so the first and the last hour of an axis are read whole.
+        const wide = Math.min(w, textWidth(label.text, size))
+        const x = label.anchor === 'middle' ? Math.min(w - wide / 2, Math.max(wide / 2, label.x * scale)) : label.x * scale, y = label.y * scale
+        const left = label.anchor === 'start' ? x : label.anchor === 'middle' ? x - LABEL_BOX / 2 : x - LABEL_BOX
+        return <div key={label.id} style={{ position: 'absolute', left, top: y - line * 0.76, width: LABEL_BOX, height: line, display: 'flex', flexDirection: 'row', justifyContent: label.anchor === 'start' ? 'flex-start' : label.anchor === 'middle' ? 'center' : 'flex-end', pointerEvents: 'none' }}>
+          <text style={{ color: textColor(t, label.ink), fontSize: size, lineHeight: line, fontWeight: label.size === 'lg' ? 600 : label.weight, fontFamily: UI_FONT, whiteSpace: 'nowrap' }}>{label.text}</text>
+        </div>
+      })}
+    </div>}
+  </div>
+})
+
+/** Shapes outside a `Drawing` draw nothing (they have no units to live in). */
+export const Shape = () => null

@@ -689,6 +689,17 @@ enum Cmd {
         #[arg(long)]
         stat: bool,
     },
+    /// Show one commit of a thread's repository: subject, author, date and lines changed.
+    ShowCommit { thread: String, sha: String },
+    /// Show what changed between two commits of a thread's repository (head defaults to HEAD).
+    Compare {
+        thread: String,
+        base: String,
+        head: Option<String>,
+        /// Only this path, with its patch.
+        #[arg(long)]
+        path: Option<String>,
+    },
     /// Restore the working tree to the state before a turn.
     Revert { thread: String, turn: String },
     /// Show or edit settings.
@@ -1724,6 +1735,12 @@ enum TerminalCmd {
         thread: Option<String>,
         #[arg(long)]
         cwd: Option<String>,
+    },
+    /// Print the last lines of a terminal's output as plain text.
+    Tail {
+        terminal: String,
+        #[arg(long, default_value_t = 12)]
+        lines: u16,
     },
     /// Send a line of input to a terminal.
     Send {
@@ -2805,6 +2822,38 @@ pub async fn run() -> Result<()> {
                     if d.patch_truncated {
                         eprintln!("\n(diff output truncated at 1 MiB; use git diff for the full patch)");
                     }
+                }
+            }
+        }
+        Cmd::ShowCommit { thread, sha } => {
+            let c = client.call::<ThreadsCommit>(ThreadsCommitParams { thread_id: thread.parse()?, sha }).await?;
+            if json {
+                print_json(&c)?
+            } else {
+                println!(
+                    "{}  {}\n{}  {}\n{} files  +{} -{}",
+                    &c.sha[..c.sha.len().min(10)],
+                    c.subject,
+                    c.author,
+                    c.date,
+                    c.files,
+                    c.additions,
+                    c.deletions
+                );
+            }
+        }
+        Cmd::Compare { thread, base, head, path } => {
+            let d =
+                client.call::<ThreadsCompare>(ThreadsCompareParams { thread_id: thread.parse()?, base: Some(base), head, path }).await?;
+            if json {
+                print_json(&d)?
+            } else {
+                for f in &d.files {
+                    println!("{:<10} +{:<5} -{:<5} {}", format!("{:?}", f.status).to_lowercase(), f.additions, f.deletions, f.path);
+                }
+                println!("{} files  +{} -{}", d.total_files, d.additions, d.deletions);
+                if !d.patch.is_empty() {
+                    println!("\n{}", d.patch);
                 }
             }
         }

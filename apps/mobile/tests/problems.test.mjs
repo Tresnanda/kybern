@@ -46,15 +46,26 @@ test("an older Kybern is updated on the computer", () => {
   assert.deepEqual(model.actions.map((action) => action.id), ["retry"]);
 });
 
-test("an offline machine is named and says it keeps trying", () => {
+test("an offline machine is named and says Kybern reconnects", () => {
   const model = problemModel(rpc(-32013, "SatyaMas is offline."), { action: "read notes", note: "Your notes are saved." });
   assert.equal(model.kind, "offline");
   assert.equal(model.title, "SatyaMas is offline");
-  assert.match(model.body, /Kybern keeps trying/);
+  assert.match(model.body, /Kybern reconnects by itself/);
   assert.match(model.body, /Your notes are saved\.$/);
   assert.deepEqual(model.actions.map((action) => action.id), ["retry", "open_machines"]);
   assert.equal(model.icon, "wifi.slash");
   assert.equal(model.tone, "neutral");
+});
+
+test("something that was not sent never reads as if it will be", () => {
+  const unsent = { title: "Your answer wasn't sent", again: "Choose again" };
+  for (const error of [rpc(-32013, "SatyaMas is offline."), new Error("Network request failed")]) {
+    const model = problemModel(error, { action: "send your answer", machine: "SatyaMas", unsent });
+    assert.equal(model.title, "Your answer wasn't sent");
+    assert.equal(model.body, "Can't reach SatyaMas. Choose again once it is back.");
+  }
+  // Any other failure says what went wrong.
+  assert.equal(problemModel(rpc(-32601, "method not found: queue.add"), { action: "send your answer", unsent }).kind, "update_needed");
 });
 
 test("an offline error with no name still points at your computer", () => {

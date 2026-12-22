@@ -1,3 +1,4 @@
+import { readableReply } from '../../../../packages/kybern-client/src/ui/text.ts'
 import { useTreeSlot } from '../tree/Tree.tsx'
 import { memo, useMemo, useState, type ReactNode } from 'react'
 import type { AgentResultItem, ThreadMessagePart } from '../../../../packages/kybern-client/src/types.ts'
@@ -43,7 +44,9 @@ function SenderChip({ part, kind }: { part: ThreadMessagePart; kind?: string }) 
  *  glass there is no opaque surface to fade into: with `edgeFade` the clamp fades out by alpha; without it the text stops between
  *  lines (seven) and "Show more" gets a hairline above it. */
 const GLASS_CLAMP_LINES = 7
-function ClampedMarkdown({ id, text, fade }: { id: string; text: string; fade: string }) {
+function ClampedMarkdown({ id, text: written, fade }: { id: string; text: string; fade: string }) {
+  // Another agent's Kybern UI block has no session here: it reads as its words.
+  const text = useMemo(() => readableReply(written), [written])
   const g = useGlass()
   const clamp = resultNeedsClamp(text)
   const [expanded, setExpanded] = useRowState(`clamp:${id}`, false)

@@ -27,9 +27,7 @@ import { ScheduleProposalCard } from "./ScheduleProposal";
 import { briefProposalInput, leadGitCardInput, settingsProposalInput } from "../../../../packages/kybern-client/src/coordinatorCards";
 import { BriefProposalCard, GitApprovalCard, SettingsProposalCard } from "./CoordinatorCards";
 import {
-  deadlineState,
   defaultOption,
-  formatCountdown,
   loginRequestInput,
   permissionRequestInput,
   promptRequestInput,
@@ -41,8 +39,8 @@ import { displayCommand } from "../../../../packages/kybern-client/src/displayCo
 import { commandOf } from "../../../../packages/kybern-client/src/signIn";
 import { toolLine, toolTarget, unwrapShellCommand } from "../../../../packages/kybern-client/src/toolActivity";
 import { approvalQuestion } from "./approvalHeadline";
-import type { QuestionDeadline } from "../state/protocol";
-import { actOnRequest, useRequestProgress } from "../state/requestProgress";
+import { useDeadline } from "./deadline";
+import { actOnRequest } from "../state/requestProgress";
 import {
   agentFor,
   LoginRequestCard,
@@ -181,10 +179,10 @@ function VisualAnswerStub({ approval }: { approval: ApprovalRequest }) {
 }
 
 /** Pause the daemon's countdown while the reader interacts; resume 5 s after the last touch. */
-function usePauseController(approvalId: string, enabled: boolean) {
+function usePauseController({ id: approvalId, thread_id: threadId }: ApprovalRequest, enabled: boolean) {
   const paused = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const send = (action: "pause" | "resume") => void actOnRequest(approvalId, action).catch(() => {});
+  const send = (action: "pause" | "resume") => void actOnRequest(approvalId, action, undefined, threadId).catch(() => {});
   const resume = () => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
@@ -209,41 +207,23 @@ function usePauseController(approvalId: string, enabled: boolean) {
 }
 
 /** "Going with “Option A” in 9:41 unless you pick", or paused, or held. Calm to the end: no red. */
-function DeadlineLine({ approvalId, deadline, chosen }: { approvalId: string; deadline: QuestionDeadline; chosen: string | null }) {
+function DeadlineLine({ approval }: { approval: ApprovalRequest }) {
   const { colors } = useTheme();
-  const progress = useRequestProgress(approvalId);
-  const [now, setNow] = useState(Date.now());
-  const [holding, setHolding] = useState(false);
-  useEffect(() => {
-    if (progress?.phase === "held") return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [progress?.phase]);
-  const state = deadlineState(deadline, progress, now);
-  if (state.phase === "held")
+  const deadline = useDeadline(approval);
+  if (!deadline) return null;
+  if (deadline.phase === "held")
     return (
       <T variant="footnote" tone="muted">
-        Kybern waits for your answer.
+        {deadline.text}
       </T>
     );
-  const time = formatCountdown(state.remainingMs);
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }} accessibilityRole="timer" accessibilityLiveRegion="none">
-      <Icon name={state.phase === "paused" ? "pause.circle" : "clock"} size={14} color={colors.secondary} />
+      <Icon name={deadline.phase === "paused" ? "pause.circle" : "clock"} size={14} color={colors.secondary} />
       <T variant="footnote" tone="secondary" style={{ flex: 1, fontVariant: ["tabular-nums"] }}>
-        {state.phase === "paused"
-          ? `Paused while you choose. ${time} left`
-          : `Going with ${chosen ? `“${chosen}”` : "the defaults"} in ${time} unless you pick`}
+        {deadline.text}
       </T>
-      <Tap
-        label="Wait for me"
-        disabled={holding}
-        onPress={() => {
-          setHolding(true);
-          void actOnRequest(approvalId, "hold").catch(() => setHolding(false));
-        }}
-        style={{ alignItems: "center", justifyContent: "center" }}
-      >
+      <Tap label="Wait for me" disabled={deadline.holding} onPress={deadline.hold} style={{ alignItems: "center", justifyContent: "center" }}>
         <T variant="footnote" tone="accent">
           Wait for me
         </T>
@@ -266,8 +246,7 @@ function DecisionPanel({ approval }: { approval: ApprovalRequest }) {
       }),
     ),
   );
-  const touch = usePauseController(approval.id, !!deadline);
-  const chosenDefault = deadline && questions.length === 1 ? (deadline.defaults[questions[0]!.title] ?? null) : null;
+  const touch = usePauseController(approval, !!deadline);
   const [custom, setCustom] = useState<Record<string, string>>({});
   const [value, setValue] = useState(string(input.prefill ?? input.value));
   const [fields, setFields] = useState<Record<string, string>>({});
@@ -351,7 +330,8 @@ function DecisionPanel({ approval }: { approval: ApprovalRequest }) {
   return (
     <RequestCardShell label={headline}>
       <RequestHeader dot title={headline} />
-      {!connector && approval.summary !== approval.tool_name && <T>{approval.summary}</T>}
+      {/* A question's summary is its own words, which its choices say already. */}
+      {!connector && approval.summary !== approval.tool_name && !questions.some((q) => q.title === approval.summary) && <T>{approval.summary}</T>}
       {connector?.subtitle && (
         <T variant="footnote" tone="secondary">
           {connector.subtitle}
@@ -380,7 +360,7 @@ function DecisionPanel({ approval }: { approval: ApprovalRequest }) {
               onSubmit={submit}
             />
           )}
-          {deadline && <DeadlineLine approvalId={approval.id} deadline={deadline} chosen={chosenDefault} />}
+          {deadline && <DeadlineLine approval={approval} />}
           {approval.tool_name === "ui_select" && (
             <QuestionChoices
               title="Choose an option"

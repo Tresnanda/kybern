@@ -22,7 +22,7 @@ import { useTasks } from '../tasks/store.ts'
 import { usePreview } from '../preview/store.ts'
 import { useFocusedPane, useGroup, useSplitRoot } from '../split/store.ts'
 import { ink, ProviderMark, useTheme } from '../ui.tsx'
-import { CHAT, tabKey, type Tab } from './model.ts'
+import { CHAT, tabKey, type CommitRange, type Tab } from './model.ts'
 import { closeTabAction, fileTabBuffer, keepTab, openTab, selectTab } from './open.ts'
 import { useDirtyKeys } from '../dock/fileBuffers.ts'
 import { TerminalOnMenu } from '../machines/TerminalOnMenu.tsx'
@@ -33,6 +33,9 @@ import { terminalTooltip } from '../../../../packages/kybern-client/src/machineU
 import { beginTabsDrag, endTabsPress, releaseStrip, stripRegistry, trackTabsPress, unregisterTab, useTabsDrop } from './drag.tsx'
 
 const ICONS = { browser: glyph(BrowserIcon), diagram: glyph(FlowchartIcon), image: glyph(Image01Icon) }
+/** A full sha shortened, a ref as written. */
+const revision = (name: string) => /^[0-9a-f]{12,64}$/i.test(name) ? name.slice(0, 7) : name
+const rangeName = (range: CommitRange) => range.base ? `${revision(range.base)}..${revision(range.head)}` : revision(range.head)
 const base = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path
 
 /** The thread a group shows, from the lists, the child threads, or the open transcript. */
@@ -64,7 +67,8 @@ export function useTabItems(threadId: string | null, tabs: Tab[], preview: strin
       // A dot on the chat while an approval waits there (it is hidden behind a document tab).
       case 'chat': return { ...common, pinned: true, label: thread?.title || 'Untitled', mark: thread?.provider.kind, testId: 'tab-chat', extra: remoteMachine ? <MachinePill machineId={remoteMachine} testId="header-machine" /> : undefined, dirty: tabs.length > 1 && thread?.status === 'awaiting-approval', tooltip: thread?.status === 'awaiting-approval' ? `${thread.title || 'Untitled'} · waiting for approval` : undefined }
       case 'file': { const unsaved = dirty.has(fileTabBuffer(threadId, tab) ?? ''); return { ...common, label: base(tab.path), icon: T.file, dirty: unsaved, tooltip: `${tab.line ? `${tab.path}:${tab.line}` : tab.path}${unsaved ? ' · unsaved' : ''}` } }
-      case 'diff': return tab.path ? { ...common, label: base(tab.path), icon: DOCK_ICONS.changes, tooltip: `Changes in ${tab.path}` } : { ...common, label: 'Changes', icon: DOCK_ICONS.changes }
+      case 'diff': if (tab.range) { const name = rangeName(tab.range); return { ...common, label: tab.path ? base(tab.path) : name, icon: tab.range.base ? DOCK_ICONS.changes : DOCK_ICONS.commit, tooltip: `${tab.path ? `${tab.path} in ` : ''}${tab.range.base ? name : `commit ${name}`}` } }
+        return tab.path ? { ...common, label: base(tab.path), icon: DOCK_ICONS.changes, tooltip: `Changes in ${tab.path}` } : { ...common, label: 'Changes', icon: DOCK_ICONS.changes }
       case 'terminal': if (tab.machineId) return { ...common, label: terminalTabLabel(tab.title, machineHub().set.connection(tab.machineId)?.record.name), iconNode: <MachineBadge glyph={glyphOfMachine(tab.machineId)} size={14} />, tooltip: terminalTooltip(machineHub().set.connection(tab.machineId)?.record.name ?? 'another machine', tab.title) }
         return tab.cli ? { ...common, label: tab.title || 'Terminal', mark: tab.cli } : { ...common, label: terminalTabLabel(tab.title), icon: DOCK_ICONS.terminal }
       case 'preview': return { ...common, label: page || 'Browser', icon: ICONS.browser, tooltip: page ? `Browser · ${page}` : 'Browser' }

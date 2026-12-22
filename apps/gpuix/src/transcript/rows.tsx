@@ -65,6 +65,7 @@ import { hydrateToolOutput, useRowState, usePacedAssistant, type ToolBlock } fro
 import { useFindInside, useFindMark, useFindTarget, useOpenForFind, type FindHighlight } from '../find/mark.ts'
 import { useFind } from '../find/store.ts'
 import { matchesBefore, nthMatch } from '../find/model.ts'
+import { uiMessageKey } from '../../../../packages/kybern-client/src/ui/replies.ts'
 import type { PublicInstance } from '@gpuix/react'
 
 export interface RowContext {
@@ -753,7 +754,7 @@ const AssistantWorkRow = memo(function AssistantWorkRow({ block, tone, live, thi
       )}
       {showText && (
         <div ref={proseRef} highlight={textMark.highlight} paintTransform={prose.rise} style={{ position: 'relative', display: 'flex', flexDirection: 'column', paddingLeft: 2, paddingRight: 2 }}>
-          <BoundedMarkdown text={text} tone={tone} stream={stream} at={block.at} />
+          <BoundedMarkdown text={text} tone={tone} stream={stream} at={block.at} uiKey={uiMessageKey(block)} />
           {prose.lines}
         </div>
       )}
@@ -871,7 +872,7 @@ const LaunchGroupRow = memo(function LaunchGroupRow({ kind, blocks, ctx }: { kin
 export { isDelegationLaunchBlock }
 
 /** The agent that answered for the user, under its current name (titles change after the answer); the lead is "Coordinator". */
-function answererNow(by: RequestAnswerer): RequestAnswerer {
+export function answererNow(by: RequestAnswerer): RequestAnswerer {
   const thread = getState().threads.find((t) => t.id === by.thread_id) ?? getNav().children[by.thread_id]
   if (!thread) return by
   return { ...by, title: thread.coordinator_project_id ? 'Coordinator' : thread.title || by.title }

@@ -1,4 +1,12 @@
 import type { IconSvgElement } from "@hugeicons/react-native";
+import CloudAngledRainIcon from "@hugeicons/core-free-icons/CloudAngledRainIcon";
+import CloudIcon from "@hugeicons/core-free-icons/CloudIcon";
+import FastWindIcon from "@hugeicons/core-free-icons/FastWindIcon";
+import GitCommitIcon from "@hugeicons/core-free-icons/GitCommitIcon";
+import InformationCircleIcon from "@hugeicons/core-free-icons/InformationCircleIcon";
+import Moon02Icon from "@hugeicons/core-free-icons/Moon02Icon";
+import SnowIcon from "@hugeicons/core-free-icons/SnowIcon";
+import Sun03Icon from "@hugeicons/core-free-icons/Sun03Icon";
 import AiBrain01Icon from "@hugeicons/core-free-icons/AiBrain01Icon";
 import Alert02Icon from "@hugeicons/core-free-icons/Alert02Icon";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
@@ -277,6 +285,15 @@ export const androidIcons = {
   "arrow.counterclockwise": Undo02Icon,
   shield: Shield01Icon,
   creditcard: CreditCardIcon,
+  // Kybern UI blocks' `Icon` names (src/kui/render/text.tsx).
+  "info.circle": InformationCircleIcon,
+  "sun.max": Sun03Icon,
+  moon: Moon02Icon,
+  cloud: CloudIcon,
+  "cloud.rain": CloudAngledRainIcon,
+  snowflake: SnowIcon,
+  wind: FastWindIcon,
+  "smallcircle.filled.circle": GitCommitIcon,
   // An agent, where no harness logo applies (SF Symbols has no robot; both draw a head with a mind).
   "brain.head.profile": AiBrain01Icon,
 } as const satisfies Record<string, IconSvgElement>;

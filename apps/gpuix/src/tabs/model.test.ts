@@ -160,3 +160,10 @@ test('PR tabs distinguish member repositories and preserve legacy single-reposit
   expect(readGroup(JSON.parse(JSON.stringify(group)))).toEqual(group)
   expect(readGroup({tabs:[{kind:'pr',projectId:'bad',repo:3,number:108}]})).toBeNull()
 })
+
+test('a commit, a range and the worktree are different tabs, and a stored range is checked', () => {
+  const commit: Tab = { kind: 'diff', range: { head: 'abc' } }, range: Tab = { kind: 'diff', range: { base: 'abc', head: 'def' }, path: 'a.ts' }
+  const tabs: Tab[] = [CHAT_TAB, { kind: 'diff' }, commit, range]
+  expect(new Set(tabs.map(tabKey)).size).toBe(4)
+  expect(readGroup({ tabs: [...tabs, { kind: 'diff', range: { base: 'abc' } }], active: tabKey(commit) })).toEqual({ tabs, active: tabKey(commit), preview: null })
+})

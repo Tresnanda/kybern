@@ -40,7 +40,7 @@ import { actOnRequest, refreshProgress, useRequestProgress } from './progress.ts
 import { isPrimary } from '../platform/keys.ts'
 
 /** "Wait for me": a quiet pill after the countdown; the question then waits with no deadline (`requests.act hold`). Gone once held. */
-function WaitForMe({ approvalId, disabled }: { approvalId: string; disabled: boolean }) {
+export function WaitForMe({ approvalId, disabled }: { approvalId: string; disabled: boolean }) {
   const k = useCardTokens()
   const phase = useRequestProgress(approvalId)?.phase
   const [busy, setBusy] = useState(false)

@@ -18,7 +18,35 @@ use uuid::Uuid;
 /// Bytes of scrollback kept per terminal for late subscribers.
 const SCROLLBACK_CAP: usize = 512 * 1024;
 
-/// How long an exited terminal stays listed so clients can read its exit.
+/// How much of the scrollback a tail reads: enough for 200 long lines.
+const TAIL_SCAN_BYTES: usize = 64 * 1024;
+/// Characters kept of one tail line.
+const TAIL_LINE_CHARS: usize = 400;
+
+/// Plain text of terminal output: escape sequences removed, a line redrawn with `\r` (a progress bar) kept as its last
+/// state, trailing blank lines dropped. Returns the last `max` lines and whether earlier ones were left out.
+pub(crate) fn tail_lines(bytes: &[u8], max: usize) -> (Vec<String>, bool) {
+    let text = kybern_drivers::account_auth::strip_ansi(&String::from_utf8_lossy(bytes));
+    let mut lines: Vec<String> = text
+        .split('\n')
+        .map(|line| {
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            let line = line.rsplit('\r').next().unwrap_or(line);
+            let line: String = line.chars().filter(|c| !c.is_control() || *c == '\t').collect::<String>().trim_end().to_owned();
+            match line.char_indices().nth(TAIL_LINE_CHARS) {
+                Some((end, _)) => format!("{}…", &line[..end]),
+                None => line,
+            }
+        })
+        .collect();
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    let start = lines.len().saturating_sub(max);
+    (lines.split_off(start), start > 0)
+}
+
+/// How long an exited terminal stays listed so clients can read its exit./// How long an exited terminal stays listed so clients can read its exit.
 pub const EXITED_RETENTION: Duration = Duration::from_secs(600);
 
 pub enum TerminalEvent {
@@ -303,6 +331,17 @@ impl Terminal {
         (receiver, bytes)
     }
 
+    /// The last `lines` lines of the retained output as plain text, and whether earlier output was left out. Reading
+    /// does not count as activity.
+    pub fn tail(&self, lines: usize) -> (Vec<String>, bool) {
+        let bytes: Vec<u8> = {
+            let scrollback = self.scrollback.lock().unwrap();
+            let skip = scrollback.len().saturating_sub(TAIL_SCAN_BYTES);
+            scrollback.iter().skip(skip).copied().collect()
+        };
+        tail_lines(&bytes, lines)
+    }
+
     pub fn write(&self, data: &[u8]) -> Result<()> {
         self.touch();
         let mut w = self.writer.lock().unwrap();
@@ -488,6 +527,18 @@ impl InitialCursorReport {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_tail_is_plain_bounded_lines() {
+        let output = b"old\r\n\x1b[32mok\x1b[0m build\r\nprogress 10%\rprogress 100%\r\n\x1b]0;title\x07done\r\n\r\n";
+        let (lines, truncated) = super::tail_lines(output, 3);
+        assert_eq!(lines, ["ok build", "progress 100%", "done"]);
+        assert!(truncated);
+        let (all, truncated) = super::tail_lines(output, 10);
+        assert_eq!((all.len(), truncated), (4, false));
+        let long = "x".repeat(1000);
+        assert_eq!(super::tail_lines(long.as_bytes(), 1).0[0].chars().count(), super::TAIL_LINE_CHARS + 1);
+    }
+
     #[test]
     fn the_initial_cursor_request_is_answered_once_even_across_reads() {
         for split in 0..=4 {

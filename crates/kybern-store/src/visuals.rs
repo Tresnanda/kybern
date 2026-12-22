@@ -1,7 +1,15 @@
 //! Atomic publication: source and receipt commit together, and cascade on deletion.
 use crate::*;
 impl Store {
-    pub fn visual_publish(&self, thread_id: ThreadId, turn_id: TurnId, visual: &HtmlVisual, html: &str) -> Result<ThreadEvent> {
+    /// `publish` as in [`Store::event_append_then`].
+    pub fn visual_publish(
+        &self,
+        thread_id: ThreadId,
+        turn_id: TurnId,
+        visual: &HtmlVisual,
+        html: &str,
+        publish: impl FnOnce(&ThreadEvent),
+    ) -> Result<ThreadEvent> {
         self.with(|c| {
             let tx = c.unchecked_transaction()?;
             tx.execute(
@@ -10,12 +18,21 @@ impl Store {
             )?;
             let event = append_event_in_transaction(&tx, thread_id, Some(turn_id), EventPayload::HtmlPublished { visual: visual.clone() })?;
             tx.commit()?;
+            publish(&event);
             Ok(event)
         })
     }
     /// An MCP App's snapshot and its receipt commit together; the snapshot cascades with the thread like a visual's.
     /// The receipt joins the turn of the tool call that opened the app.
-    pub fn mcp_app_attach(&self, thread_id: ThreadId, tool_call_id: &str, app: &McpApp, html: &str) -> Result<ThreadEvent> {
+    /// `publish` as in [`Store::event_append_then`].
+    pub fn mcp_app_attach(
+        &self,
+        thread_id: ThreadId,
+        tool_call_id: &str,
+        app: &McpApp,
+        html: &str,
+        publish: impl FnOnce(&ThreadEvent),
+    ) -> Result<ThreadEvent> {
         self.with(|c| {
             let tx = c.unchecked_transaction()?;
             let turn_id: Option<String> = tx
@@ -38,6 +55,7 @@ impl Store {
                 EventPayload::McpAppAttached { tool_call_id: tool_call_id.to_owned(), app: app.clone() },
             )?;
             tx.commit()?;
+            publish(&event);
             Ok(event)
         })
     }
@@ -107,7 +125,7 @@ mod tests {
             .unwrap();
         let visual = HtmlVisual { id: Uuid::now_v7(), title: "Usage chart".into(), height: 420, heights: vec![], ask: None };
         let source = "<button onclick='this.textContent=2'>1</button>";
-        let event = store.visual_publish(thread, turn, &visual, source).unwrap();
+        let event = store.visual_publish(thread, turn, &visual, source, |_| ()).unwrap();
         assert_eq!(store.visual_read(thread, visual.id).unwrap().as_deref(), Some(source));
         assert!(store.visual_read(Uuid::now_v7(), visual.id).unwrap().is_none());
         assert_eq!(store.visual_latest_turn(thread).unwrap(), Some(turn));
@@ -145,7 +163,7 @@ mod tests {
             prefers_border: Some(true),
         };
         let html = "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'\"><p>Sunny</p>";
-        let attached = store.mcp_app_attach(thread, "toolu_1", &app, html).unwrap();
+        let attached = store.mcp_app_attach(thread, "toolu_1", &app, html, |_| ()).unwrap();
         assert_eq!(attached.turn_id, Some(turn), "the receipt joins its tool call's turn");
         assert_eq!(store.mcp_app_for_call(thread, "toolu_1").unwrap(), Some(app.clone()));
         assert!(store.mcp_app_for_call(thread, "toolu_2").unwrap().is_none());
@@ -177,7 +195,7 @@ mod tests {
                 permissions: None,
                 prefers_border: None,
             };
-            store.mcp_app_attach(thread, "call", &app, "<p>kept</p>").unwrap();
+            store.mcp_app_attach(thread, "call", &app, "<p>kept</p>", |_| ()).unwrap();
             (thread, app)
         };
         let reopened = Store::open(&path).unwrap();
@@ -190,7 +208,7 @@ mod tests {
     fn failed_publication_rolls_back_source_and_event() {
         let (store, _, thread) = fixture();
         let visual = HtmlVisual { id: Uuid::now_v7(), title: "Chart".into(), height: 300, heights: vec![], ask: None };
-        assert!(store.visual_publish(Uuid::now_v7(), Uuid::now_v7(), &visual, "<p>orphan</p>").is_err());
+        assert!(store.visual_publish(Uuid::now_v7(), Uuid::now_v7(), &visual, "<p>orphan</p>", |_| ()).is_err());
         assert!(store.visual_read(thread, visual.id).unwrap().is_none());
     }
     #[test]
@@ -243,8 +261,9 @@ mod tests {
             .unwrap();
         assert_eq!(store.visual_latest_turn(thread).unwrap(), Some(newer));
         let visual = HtmlVisual { id: Uuid::now_v7(), title: "New visual".into(), height: 300, heights: vec![], ask: None };
-        let event =
-            store.visual_publish(thread, store.visual_latest_turn(thread).unwrap().unwrap(), &visual, "<p>New turn chart</p>").unwrap();
+        let event = store
+            .visual_publish(thread, store.visual_latest_turn(thread).unwrap().unwrap(), &visual, "<p>New turn chart</p>", |_| ())
+            .unwrap();
         assert_eq!(event.turn_id, Some(newer));
     }
 }

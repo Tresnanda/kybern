@@ -41,6 +41,8 @@ jobs:
     #   gpuix    the GPUIX app, the shared TypeScript client (its tests run
     #            here), the branded background GPUIX bundles, and the fixtures
     #            and daemon visuals script the client tests load
+    #   engine   the sources, build script and committed module of the engine
+    #            Kybern UI blocks run in
     name: changes
     runs-on: ubuntu-24.04
     permissions:
@@ -51,6 +53,7 @@ jobs:
       rust: ${{ steps.paths.outputs.rust }}
       release: ${{ steps.paths.outputs.release }}
       gpuix: ${{ steps.paths.outputs.gpuix }}
+      engine: ${{ steps.paths.outputs.engine }}
       full: ${{ steps.paths.outputs.full }}
       # The runners the test job uses: Linux always, macOS on full runs.
       test-os: ${{ steps.paths.outputs.full == 'true' && '["ubuntu-24.04","macos-15"]' || '["ubuntu-24.04"]' }}
@@ -284,13 +287,38 @@ jobs:
       - name: Rebuild the helper and compare it with the committed one
         run: apps/gpuix/packaging/keychain/reproduce.sh
 
+  ui-engine:
+    # The committed WebAssembly module every Kybern UI block runs in must be
+    # the build of its sources, so a pull request cannot swap the file alone.
+    # The pinned wasi-sdk (190 MB, checked by its SHA-256) is kept in the
+    # Actions cache; the build itself takes about 15 seconds.
+    name: ui engine (reproduce)
+    needs: changes
+    if: needs.changes.outputs.engine == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.3
+          no-cache: true
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/wasi-sdk
+          # The script pins the SDK's version and hash.
+          key: wasi-sdk-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/gpuix/src/ui/engine/wasm/build.ts') }}
+      - name: Rebuild the module and compare it with the committed one
+        working-directory: apps/gpuix
+        run: bun src/ui/engine/wasm/build.ts --check --sdk "$RUNNER_TEMP/wasi-sdk"
+
   ci:
     # One check that is red when any job failed or was cancelled, and green when
     # the jobs a change does not need were skipped. A branch protection
     # rule needs only this name.
     name: CI
     if: always()
-    needs: [changes, fmt, clippy, test, windows-check, release, gpuix, keychain-helper]
+    needs: [changes, fmt, clippy, test, windows-check, release, gpuix, keychain-helper, ui-engine]
     runs-on: ubuntu-24.04
     steps:
       - env:

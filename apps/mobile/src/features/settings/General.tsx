@@ -89,12 +89,10 @@ function GeneralBody() {
           />
         </Section>
       ) : null}
-      <Section
-        title="Agents"
-        footer="Adds a short guide to new agent sessions: how to show images, link notes and tasks, and reach other threads."
-      >
+      <Section title="Agents" footer="Changes apply to new conversations.">
         <ToggleRow
           title="Tell agents about Kybern"
+          subtitle="Adds a short guide: how to show images, link notes and tasks, and reach other threads."
           value={settings.tell_agents_about_kybern}
           onChange={(value) => set({ tell_agents_about_kybern: value })}
         />

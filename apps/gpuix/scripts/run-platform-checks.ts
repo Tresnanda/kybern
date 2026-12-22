@@ -117,6 +117,10 @@ const CHECKS: Record<string, Check> = {
     description: 'WP8: kit weights (450/550/650) on the wght axis, line boxes and baselines vs macOS, the code face advance, kszl inline code, emoji and CJK',
     runs: () => [{ name: 'text', args: [native('text-check.ts')], minutes: 5 }],
   },
+  'ui-compile': {
+    description: 'Kybern UI in a packaged build: a `--compile` binary draws a ```ui block in its sandbox Worker, and stops one that loops in JavaScript and one that hangs in native code (no window)',
+    runs: ({ scratch }) => [{ name: 'ui-compile', args: [script('ui-compile-check.ts'), path.join(scratch, 'ui-compile')], minutes: 5 }],
+  },
   smoke: {
     description: 'The app on a seeded daemon (sidebar, Markdown + code transcript, composer; a key and a sidebar scroll across a 4.5 s UI-thread stall) and the clip lab, rounded clip on and off',
     // Without captures the clip switch cannot be told apart, so one run is enough.
@@ -213,7 +217,7 @@ const SECONDS: Record<string, number> = {
   'markdown-document': 54, 'webview-app': 44, 'visual-send': 40, webview: 40, picker: 36, clip: 33, backdrop: 29, 'diff-wrap': 29,
   problem: 26, conversation: 24, 'window-chrome': 21, 'smoke-clip-0': 20, editor: 18, 'link-underline': 15,
   'frame-wake': 10, 'frame-wake-full': 10, rounded: 8, text: 7, 'skill-token': 7, zoom: 6, pinch: 6, focus: 5,
-  notify: 5, 'webview-sandbox': 4, 'occluded-link': 4, 'focus-reveal': 3,
+  notify: 5, 'webview-sandbox': 4, 'ui-compile': 6, 'occluded-link': 4, 'focus-reveal': 3,
 }
 
 /** The k-th of n shares of the runs `names`: longest first onto the least loaded share, then back in the given order. */

@@ -69,10 +69,22 @@ export class RowFactsStore {
     this.seen.set(threadId, { raw, length: blocks.length });
     const known = this.load().get(threadId);
     if (known && last && raw === last.raw && !grew) return;
-    const reply = raw === last?.raw && known ? known.reply : raw ? stripMarkdownPreview(raw) || null : null;
+    const read = raw && raw !== last?.raw && raw.includes("```ui") ? plainText : null;
+    // After a restart the saved words of an interactive reply stay until they are read again.
+    const keep = known && (raw === last?.raw || (read && !last));
+    const reply = keep ? known.reply : raw ? stripMarkdownPreview(raw) || null : null;
     const prs = grew ? merged(known?.prs, linkedPullRequests(blocks)) : (known?.prs ?? []);
-    if (known && known.reply === reply && known.prs === prs) return;
-    this.set(threadId, { reply, prs, machineId, at: this.now() });
+    if (!known || known.reply !== reply || known.prs !== prs) this.set(threadId, { reply, prs, machineId, at: this.now() });
+    if (raw && read) void this.nameBlocks(threadId, raw, read);
+  }
+
+  /** The row first shows the prose around an interactive block; then the block's own words join it. */
+  private async nameBlocks(threadId: string, raw: string, read: (text: string) => Promise<string>) {
+    const text = await read(raw).catch(() => null);
+    const entry = this.load().get(threadId);
+    if (!text || !entry || this.seen.get(threadId)?.raw !== raw) return;
+    const reply = stripMarkdownPreview(text) || null;
+    if (reply !== entry.reply) this.set(threadId, { ...entry, reply });
   }
 
   private set(threadId: string, entry: Entry) {
@@ -134,6 +146,12 @@ function merged(known: number[] | undefined, found: number[]): number[] {
   if (!known?.length) return found.length || !known ? found : known;
   const extra = found.filter((n) => !known.includes(n));
   return extra.length ? [...known, ...extra] : known;
+}
+
+/** Says a reply's interactive blocks in words (`src/kui/plainText.ts`), set at boot: this module stays free of the sandbox. */
+let plainText: ((text: string) => Promise<string>) | null = null;
+export function setRowPlainText(read: typeof plainText) {
+  plainText = read;
 }
 
 let storage: ListCacheStorage = { read: () => null, write: () => {} };

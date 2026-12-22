@@ -392,7 +392,7 @@ pub fn transcript(r: &ThreadsGetResult) {
                 if let Some(th) = thinking {
                     println!("  ⋯ {}", th.lines().next().unwrap_or(""));
                 }
-                println!("{text}");
+                println!("{}", kybern_protocol::readable_reply(text));
             }
             TranscriptEntry::ToolCall { call, is_error, .. } => {
                 println!("  ▸ {} {}", call.name, kybern_summary(&call.name, &call.input));
@@ -467,6 +467,8 @@ pub async fn follow_turn(client: &Client, subscription_id: SubscriptionId, threa
     let mut notes = client.notifications.lock().await;
     let mut stdout = std::io::stdout();
     let mut line_open = false;
+    // Kybern UI blocks print as their words once they close.
+    let mut reply = kybern_protocol::ReplyStream::default();
     while let Some(n) = notes.next().await {
         if n.method != EVENT_NOTIFICATION {
             continue;
@@ -478,9 +480,24 @@ pub async fn follow_turn(client: &Client, subscription_id: SubscriptionId, threa
         if json {
             println!("{}", serde_json::to_string(&en.event)?);
         }
+        // Text held back for a fence that never closed goes out before anything else is printed.
+        if !json
+            && matches!(
+                en.event.payload,
+                EventPayload::AssistantMessageCompleted { .. }
+                    | EventPayload::ToolCallStarted { .. }
+                    | EventPayload::ApprovalRequested { .. }
+                    | EventPayload::UserInputRequested { .. }
+                    | EventPayload::TurnCompleted { .. }
+                    | EventPayload::TurnFailed { .. }
+            )
+        {
+            print!("{}", reply.finish());
+            stdout.flush()?;
+        }
         match &en.event.payload {
             EventPayload::AssistantTextDelta { delta, .. } if !json => {
-                print!("{delta}");
+                print!("{}", reply.push(delta));
                 stdout.flush()?;
                 line_open = true;
             }
@@ -542,7 +559,54 @@ pub async fn follow_turn(client: &Client, subscription_id: SubscriptionId, threa
     Ok(())
 }
 
+/// A question in plain words, whatever block it was asked with: its options by number, or the user's own answer.
+fn prompt_questions(questions: &[UserInputQuestion]) -> Result<ApprovalDecision> {
+    let mut answers = Vec::new();
+    for question in questions {
+        eprintln!("\n  ? {}", question.question);
+        for (index, option) in question.options.iter().enumerate() {
+            let description = option.description.as_deref().map(|text| format!("  {text}")).unwrap_or_default();
+            eprintln!("      {}. {}{description}", index + 1, option.label);
+        }
+        let how = match (question.options.is_empty(), question.multi_select, question.allow_custom) {
+            (true, ..) => "Your answer",
+            (_, true, _) => "Numbers, separated by commas",
+            (_, _, true) => "A number, or your own answer",
+            _ => "A number",
+        };
+        eprint!("    {how} (blank to decline): ");
+        std::io::stderr().flush()?;
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        let line = line.trim();
+        if line.is_empty() {
+            return Ok(ApprovalDecision::Deny { reason: None });
+        }
+        // The harness's own answer, as scripts have always given it.
+        if line.starts_with('{') {
+            return Ok(ApprovalDecision::Submit { response: serde_json::from_str(line)? });
+        }
+        answers.push(UserInputAnswer { id: question.id.clone(), answers: chosen(question, line), attachments: Vec::new() });
+    }
+    Ok(ApprovalDecision::Submit { response: serde_json::json!({ NORMALIZED_ANSWERS_KEY: answers }) })
+}
+
+/// What a typed line answers: the options it numbers, else its own words.
+fn chosen(question: &UserInputQuestion, line: &str) -> Vec<String> {
+    let label = |text: &str| {
+        let number = text.trim().parse::<usize>().ok()?;
+        Some(question.options.get(number.checked_sub(1)?)?.label.clone())
+    };
+    let picked =
+        if question.multi_select { line.split(',').map(label).collect::<Option<Vec<_>>>() } else { label(line).map(|label| vec![label]) };
+    picked.unwrap_or_else(|| vec![line.to_owned()])
+}
+
 fn prompt_approval(a: &ApprovalRequest) -> Result<ApprovalDecision> {
+    let questions = a.user_input_questions();
+    if !questions.is_empty() && questions.iter().all(|question| !question.secret) {
+        return prompt_questions(&questions);
+    }
     if a.is_user_input() {
         eprintln!("\n  ? {}", a.summary);
         eprintln!("{}", serde_json::to_string_pretty(&a.input)?);
@@ -738,6 +802,16 @@ pub async fn terminal(client: &Client, cmd: crate::TerminalCommand, json: bool) 
             } else {
                 for t in r.terminals {
                     println!("{}  {:<6} {}x{:<4} {}  {}", t.id, if t.alive { "alive" } else { "exited" }, t.cols, t.rows, t.title, t.cwd);
+                }
+            }
+        }
+        T::Tail { terminal, lines } => {
+            let r = client.call::<TerminalsTail>(TerminalsTailParams { terminal_id: terminal.parse()?, lines: Some(lines) }).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r)?)
+            } else {
+                for line in r.lines {
+                    println!("{line}");
                 }
             }
         }

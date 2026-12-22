@@ -1,8 +1,8 @@
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
 import { observeElementBounds } from '../native/layout.ts'
 import { SparseRetention } from '../kit/sparseList.tsx'
-import { transcriptWindowRange, transcriptWindowRangeBy } from './windowRange.ts'
+import { transcriptRowOnScreen, transcriptWindowRange, transcriptWindowRangeBy } from './windowRange.ts'
 import { listScrollTop } from '../native/listScroll.ts'
 
 /** Off macOS, take the list anchor from the observation (WP1: no UI-thread round trip per scrolled frame). */
@@ -28,6 +28,17 @@ export function useTranscriptEntranceLease(milliseconds: number) {
     const release = acquire(), timer = setTimeout(release, milliseconds)
     return () => { clearTimeout(timer); release() }
   }, [acquire, milliseconds])
+}
+
+/** Which rows are in the viewport, for the few that ask. Work happens only while one is subscribed. */
+interface RowsOnScreen { has(key: string): boolean; subscribe(listener: () => void): () => void }
+const RowOnScreen = createContext<{ subscribe(listener: () => void): () => void; now(): boolean } | null>(null)
+const always = () => true, never = () => () => {}
+/** Whether this content's transcript row is in the viewport. Paint observers alone cannot tell: a row in the mounted buffer that
+ *  a scroll takes out of view stops painting, so its last observation still says visible. True outside a transcript. */
+export function useRowOnScreen(): boolean {
+  const row = useContext(RowOnScreen)
+  return useSyncExternalStore(row?.subscribe ?? never, row?.now ?? always)
 }
 
 /** Mount ownership is separate from GPUI List's stable logical slots/heights.
@@ -56,6 +67,16 @@ export function useTranscriptWindow(keys: readonly string[], list: React.RefObje
     selected.current.clear()
   }
   const lastFrame = useRef(-1)
+  const position = useRef<{ index: number; offset: number; identity: string | null } | null>(null)
+  const watchers = useRef(new Set<() => void>())
+  const screen = useMemo<RowsOnScreen>(() => ({
+    has(key) {
+      const at = position.current, { keys, estimates, viewport, identity } = live.current
+      if (!at || at.identity !== identity) return true
+      return transcriptRowOnScreen(keys.length, i => heights.current.get(keys[i]!) ?? estimates[i] ?? 160, keys.indexOf(key), at.index, at.offset, viewport || 820)
+    },
+    subscribe(listener) { watchers.current.add(listener); return () => { watchers.current.delete(listener) } },
+  }), [])
   const [rangeHint, setRangeHint] = useState<{start:number;end:number} | null>(null)
   const rangeRef = useRef({start:0,end:0})
   const sync = useCallback((frame?: number, observed?: readonly number[] | null) => {
@@ -66,6 +87,8 @@ export function useTranscriptWindow(keys: readonly string[], list: React.RefObje
     const scroll = (OBSERVED_ANCHOR && (observed ?? observedAnchor.current)) || listScrollTop(renderer, list.current.id)
     if (!scroll) return
     const index = Math.max(0, (scroll[0] ?? 0) - 1), key = live.current.keys[index] ?? '', offset = scroll[1] ?? 0
+    position.current = { index, offset, identity: live.current.identity }
+    for (const listener of watchers.current) listener()
     // The native range callback may stay unchanged across programmatic jumps
     // and reused geometry. Derive the rail's reading position from the actual
     // logical anchor, sharing this frame-coalesced observation with windowing.
@@ -154,18 +177,19 @@ export function useTranscriptWindow(keys: readonly string[], list: React.RefObje
     range.end = Math.max(range.end, rangeHint.end)
   }
   rangeRef.current = range
-  return { range, onRange, sync, measure, reveal: (index: number) => { setRangeHint(null); setAnchor({key:keys[index] ?? '',index,offset:0}) }, height: (key: string, estimate = 160) => heights.current.get(key) ?? estimate, selected: selected.current }
+  return { range, onRange, sync, measure, screen, reveal: (index: number) => { setRangeHint(null); setAnchor({key:keys[index] ?? '',index,offset:0}) }, height: (key: string, estimate = 160) => heights.current.get(key) ?? estimate, selected: selected.current }
 }
 
 /** Mounted bodies own bounds subscriptions and active row leases. Native
  * semantic metadata preserves identity and height after the whole slot leaves. */
-export const TranscriptSlot = memo(function TranscriptSlot({ rowKey, mounted, height, children, measure, sync }: {
+export const TranscriptSlot = memo(function TranscriptSlot({ rowKey, mounted, height, children, measure, sync, screen }: {
   rowKey: string; mounted: boolean; height: number; children: ReactNode
-  measure: (key: string, height: number) => void; sync: (frame?: number) => void
+  measure: (key: string, height: number) => void; sync: (frame?: number) => void; screen?: RowsOnScreen
 }) {
   const renderer = useGpuixRequired()
   const retention = useContext(SparseRetention)
   const node = useRef<PublicInstance | null>(null)
+  const onScreen = useMemo(() => screen ? { subscribe: screen.subscribe, now: () => screen.has(rowKey) } : null, [screen, rowKey])
   const [focused, setFocused] = useState(false)
   const [leases, setLeases] = useState(0)
   const acquire = useCallback(() => {
@@ -199,5 +223,5 @@ export const TranscriptSlot = memo(function TranscriptSlot({ rowKey, mounted, he
       sync(frame)
     })
   }, [renderer,keep,rowKey,measure,sync])
-  return <div ref={node} testId={`transcript-slot:${rowKey}`} onFocus={keep ? () => setFocused(true) : undefined} onBlur={keep ? () => setFocused(false) : undefined} style={{display:'flex',flexDirection:'column',width:'100%',...(!keep ? {height} : {})}}>{keep ? <RowLease.Provider value={acquire}><FirstBodyMount.Provider value={lifetime.current.count === 1}>{children}</FirstBodyMount.Provider></RowLease.Provider> : null}</div>
+  return <div ref={node} testId={`transcript-slot:${rowKey}`} onFocus={keep ? () => setFocused(true) : undefined} onBlur={keep ? () => setFocused(false) : undefined} style={{display:'flex',flexDirection:'column',width:'100%',...(!keep ? {height} : {})}}>{keep ? <RowOnScreen.Provider value={onScreen}><RowLease.Provider value={acquire}><FirstBodyMount.Provider value={lifetime.current.count === 1}>{children}</FirstBodyMount.Provider></RowLease.Provider></RowOnScreen.Provider> : null}</div>
 })

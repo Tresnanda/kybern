@@ -17,6 +17,8 @@ import Animated, {
   withSpring,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
+import { replyPlainText } from "../src/kui/plainText";
+import { setRowPlainText } from "../src/state/rowFacts";
 import { boot } from "../src/state/runtime";
 import {
   hydrateLayout,
@@ -214,6 +216,7 @@ function Navigation() {
   // A thread's pull request: opens at half height (its header, status and actions) and grows to full.
   const prSheet = sheetOptions({ detents: width >= SPLIT_MIN_WIDTH ? [1] : [0.5, 1] });
   useEffect(() => {
+    setRowPlainText(replyPlainText);
     void boot();
     hydrateLayout();
   }, []);
@@ -418,6 +421,7 @@ function Navigation() {
         <Stack.Screen name="sessions" options={page({ title: "Resume a session" })} />
         <Stack.Screen name="pair" options={page({ headerShown: false })} />
         <Stack.Screen name="dev-kit" options={page({ title: "Design kit" }, withHeader)} />
+        <Stack.Screen name="dev-ui" options={page({ title: "Kybern UI" }, withHeader)} />
         <Stack.Screen name="dev-sheet" options={{ title: "Sheet", ...sheet }} />
       </RootStack>
       </Shell>

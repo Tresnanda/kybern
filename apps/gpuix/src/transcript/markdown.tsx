@@ -8,8 +8,8 @@ import { knownPullTarget } from '../pulls/OpenPullRequest.tsx'
 import { knownRunTarget, openRunTarget } from '../pulls/openRun.ts'
 import { knownIssueTarget, openIssueTarget } from '../pulls/openIssue.ts'
 import { openTabFromPane } from '../tabs/open.ts'
-import { resolveWorkspaceFile } from './fileLinks.ts'
-import { allowOutsideFile, useRefusedFileLinks } from './outsideFile.ts'
+import { openThreadFile } from './openFile.ts'
+import { useRefusedFileLinks } from './outsideFile.ts'
 import { useTranscriptRowLease } from './Window.tsx'
 // Native GFM keeps prose, tables and syntax highlighting in single bounded
 // nodes. Code expansion contributes rows to the OUTER transcript virtual list.
@@ -45,6 +45,8 @@ import { localImageLink } from '../../../../packages/kybern-client/src/responseI
 import { observeElementBounds, type ElementBoundsEvent } from '../native/layout.ts'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { openTarget } from '../platform/os.ts'
+import { splitUiFences } from '../ui/fence.ts'
+import { UiBlock } from '../ui/UiBlock.tsx'
 
 /** `image`: a Markdown image on a line of its own (`text` is its source as written, `alt` its caption). */
 export type MarkdownPart = { kind: 'prose' | 'code' | 'image'; text: string; language?: string; alt?: string; key: string }
@@ -308,19 +310,9 @@ export const Prose = memo(function Prose({ text }: { text: string }) {
       if (link.kind === 'file') {
         const threadId = pane.get().selectedId
         if (!threadId) return
-        // The path as the workspace spells it (an agent writes from its shell's folder); one the daemon cannot place opens as written,
-        // and the tab says why.
-        let path = await resolveWorkspaceFile(client, threadId, link.path)
-        if (!path) {
-          // Outside the workspace: it opens read-only once the daemon (and, on this machine, the user) allows it.
-          const outside = await allowOutsideFile(client, threadId, link.path)
-          if (outside === 'cancelled') return
-          path = outside ?? link.path
-        }
-        if (/\.(?:pdf|mp4|mov|mkv|webm|avi|zip|docx?|xlsx?|pptx?)$/i.test(path)) { void actOnThreadFile(threadId, path, 'open'); return }
-        const header = await client.call('threads.files.read', { thread_id: threadId, path, max_bytes: 512 })
-        if (header.binary) { void actOnThreadFile(threadId, path, 'open'); return }
-        if (!openTabFromPane(pane.id, { kind: 'file', path, root: 'thread', ...(link.line ? { line: link.line } : {}) })) {
+        const path = await openThreadFile(pane.id, client, threadId, link)
+        // No tab could show it (the thread is off screen): a preview over the page.
+        if (path) {
           const file = await client.call('threads.files.read', { thread_id: threadId, path })
           setPreview({ title: link.line ? `${path}:${link.line}` : path, text: file.content, code: true, line: link.line, markdown: MARKDOWN_FILE.test(path) })
         }
@@ -380,7 +372,7 @@ const REPLY_CULL = PATCHED_NATIVE && process.env.KYBERN_REPLY_CULL !== '0'
 /** Pieces stay mounted this far above and below the visible part of a reply, so a scroll finds them painted. */
 const OVERSCAN = Number(process.env.KYBERN_REPLY_OVERSCAN ?? 600)
 
-type Piece = { kind: 'text'; text: string } | { kind: 'image'; source: string; alt: string }
+type Piece = { kind: 'text'; text: string } | { kind: 'image'; source: string; alt: string } | { kind: 'ui'; source: string; complete: boolean; index: number }
 type Measured = { piece: Piece; width: number; height: number }
 
 /**
@@ -449,12 +441,13 @@ function splitBoxStyle(style: MarkdownProps['style']): [Record<string, unknown>,
  *  just follows the tail) re-lays out all of it; pieces well outside the visible part are therefore spacers of their
  *  measured height, and a frame lays out what is on screen. Clamping is the caller's choice (`ClampedMarkdown` for
  *  agent-to-agent messages), never a cut here. */
-export const BoundedMarkdown = memo(function BoundedMarkdown({ text, tone = 'bright', stream, at }: { text: string; tone?: 'bright' | 'muted'; stream?: MarkdownStream; at?: string }) {
+export const BoundedMarkdown = memo(function BoundedMarkdown({ text, tone = 'bright', stream, at, uiKey }: { text: string; tone?: 'bright' | 'muted'; stream?: MarkdownStream; at?: string; /** The message (`uiMessageKey`): its ```ui fences draw as Kybern UI blocks (`ui/UiBlock.tsx`). */ uiKey?: string }) {
   const t = useTheme()
   const threadId = usePaneAccess().get().selectedId
-  // Text pieces and the images that stand on their own lines between them, in order.
-  const pieces = useMemo(() => splitImages(text).flatMap((segment): Piece[] =>
-    segment.kind === 'image' ? [segment] : textChunks(segment.text).map(chunk => ({ kind: 'text', text: chunk }))), [text])
+  // Text pieces, the images that stand on their own lines between them and the reply's ui blocks, in order.
+  const pieces = useMemo(() => (uiKey ? splitUiFences(text) : [{ kind: 'text' as const, text }]).flatMap((part): Piece[] => part.kind === 'ui' ? [part]
+    : splitImages(part.text).flatMap((segment): Piece[] =>
+      segment.kind === 'image' ? [segment] : textChunks(segment.text).map(chunk => ({ kind: 'text', text: chunk })))), [text, uiKey])
   const gaps = useMemo(() => pieces.map((piece, i) => {
     const before = pieces[i - 1]
     return !before ? 0 : before.kind === 'text' && piece.kind === 'text' ? chunkGap(before.text, piece.text) : BLOCK_MARGIN
@@ -508,15 +501,20 @@ export const BoundedMarkdown = memo(function BoundedMarkdown({ text, tone = 'bri
       if (spacer) return <div key={i} style={{ height: spacer.height, flexShrink: 0, ...(gap ? { marginTop: gap } : {}) }} />
       const body = piece.kind === 'image'
         ? <ThreadImage threadId={threadId} source={piece.source} alt={piece.alt} at={at} />
+        : piece.kind === 'ui'
+        ? <UiBlock source={piece.source} complete={piece.complete || !stream} settled={!stream} messageKey={uiKey!} fence={piece.index} threadId={threadId} />
         : (stream && last ? <StreamMarkdown source={piece.text} theme={withStream(theme, stream)} style={style} /> : <FencedMarkdown source={piece.text} theme={last ? withStream(theme, stream) : theme} style={style} />)
       const flex = piece.kind === 'image' ? { display: 'flex' as const } : { display: 'flex' as const, flexDirection: 'column' as const }
-      if (!cull || last) return <div key={i} style={{ ...flex, ...(gap ? { marginTop: gap } : {}) }}>{body}</div>
+      // A ui block is never culled to a spacer: it holds the reader's state and its own height changes with it.
+      if (!cull || last || piece.kind === 'ui') return <div key={i} style={{ ...flex, ...(gap ? { marginTop: gap } : {}) }}>{body}</div>
       return <MeasuredPiece key={i} index={i} piece={piece} gap={gap} flex={flex} onMeasure={measure}>{body}</MeasuredPiece>
     })}
   </div>
 })
 
-const samePiece = (a: Piece, b: Piece) => a.kind === 'text' ? b.kind === 'text' && a.text === b.text : b.kind === 'image' && a.source === b.source && a.alt === b.alt
+const samePiece = (a: Piece, b: Piece) => a.kind === 'text' ? b.kind === 'text' && a.text === b.text
+  : a.kind === 'image' ? b.kind === 'image' && a.source === b.source && a.alt === b.alt
+  : b.kind === 'ui' && a.source === b.source && a.complete === b.complete
 
 /** A mounted piece that reports its painted height whenever it changes (a first paint can still be short). */
 function MeasuredPiece({ index, piece, gap, flex, onMeasure, children }: { index: number; piece: Piece; gap: number; flex: { display: 'flex'; flexDirection?: 'column' }; onMeasure: (index: number, piece: Piece, width: number, height: number) => void; children: ReactNode }) {

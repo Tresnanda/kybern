@@ -1,6 +1,6 @@
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ScrollView,
   View,
@@ -18,7 +18,7 @@ import {
 } from "../state/sendTransition";
 import type { Block } from "../state/transcript";
 import { useTextScale, useTheme } from "../ui/theme";
-import { T, Tap } from "../ui/primitives";
+import { Icon, T, Tap } from "../ui/primitives";
 import { ContextMenu, type MenuItem } from "../ui/ActionMenu";
 import { showToast } from "../ui/Toast";
 import { groupInlineParts, inlineTextRuns } from "../state/inlineMessage";
@@ -27,6 +27,7 @@ import { errorText, getState, useThreadValue } from "../state/runtime";
 import { editPending, retryPending, usePendingSend } from "../state/pendingSends";
 import { machineName } from "../state/outbox";
 import { harnessWaitLabel, waitingLabel } from "../../../../packages/kybern-client/src/pendingSends";
+import { readerParts, replyDetails, type ReplyDetails } from "../../../../packages/kybern-client/src/userInput";
 import { AuthedImage } from "../ui/AuthedImage";
 import { Lightbox } from "./Lightbox";
 import { LongPressArea } from "./LongPressArea";
@@ -131,10 +132,13 @@ export function UserMessageBubble({
     if (!matching) return;
     void measure();
   }, [matching, measure]);
-  const images = block.message.parts
+  // A block's reply reads as its label ("Chose valibot"); the provider's copy carries the rest.
+  const shown = useMemo(() => readerParts(block.message.parts), [block.message.parts]);
+  const details = useMemo(() => replyDetails(block.message.parts), [block.message.parts]);
+  const images = shown
     .map((part, index) => ({ part, index }))
     .filter(({ part }) => isImagePart(part));
-  const body = block.message.parts
+  const body = shown
     .map((part, index) => ({ part, index }))
     .filter(({ index }) => !images.some((image) => image.index === index));
   const tileSize = Math.min(220, (width - 48) * 0.72);
@@ -210,7 +214,7 @@ export function UserMessageBubble({
           </ScrollView>
         )}
         {body.length > 0 && (
-          <ContextMenu items={bubbleMenu(messageText(block.message.parts), threadId)} title="Your message" surface="transparent" radius={22} style={{ alignSelf: "flex-end", maxWidth: "100%" }}>
+          <ContextMenu items={bubbleMenu(messageText(shown), threadId)} title="Your message" surface="transparent" radius={22} style={{ alignSelf: "flex-end", maxWidth: "100%" }}>
             {({ onLongPress }) => (
           <LongPressArea onLongPress={onLongPress} hint="Long-press for Copy and Save to note">
           <View
@@ -237,7 +241,7 @@ export function UserMessageBubble({
               >
                 {inline ? (
                   <T key={`${fontScale}:${textScale}`} selectable>
-                    {inlineTextRuns(entries.map(({ part }) => part), { attachments: images.length > 0 || block.message.parts.some((part) => part.type === "attachment") }).map(
+                    {inlineTextRuns(entries.map(({ part }) => part), { attachments: images.length > 0 || shown.some((part) => part.type === "attachment") }).map(
                       (run, index) =>
                         run.highlighted ? (
                           <InlineToken key={index} text={run.text} part={run.part} />
@@ -255,6 +259,7 @@ export function UserMessageBubble({
                 )}
               </View>
             ))}
+            {details && <SentDetails details={details} />}
           </View>
           </LongPressArea>
             )}
@@ -304,5 +309,31 @@ export function UserMessageBubble({
         />
       )}
     </>
+  );
+}
+
+/** What a block's reply told the agent beyond its label: the block wrote it, so the reader can read it in full. */
+function SentDetails({ details }: { details: ReplyDetails }) {
+  const { colors } = useTheme();
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ gap: 6 }}>
+      <Tap static label={open ? "Hide what was sent" : "Show what was sent"} expanded={open} onPress={() => setOpen(!open)} style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, marginVertical: -8 }}>
+        <T variant="footnote" tone="secondary" style={{ fontWeight: "500" }}>
+          {open ? "Hide what was sent" : "Show what was sent"}
+        </T>
+        <Icon name={open ? "chevron.up" : "chevron.down"} size={12} color={colors.secondary} />
+      </Tap>
+      {open && details.text !== undefined && (
+        <T variant="subhead" tone="secondary" selectable>
+          {details.text}
+        </T>
+      )}
+      {open && details.value !== undefined && (
+        <T variant="code" tone="secondary" selectable>
+          {details.value}
+        </T>
+      )}
+    </View>
   );
 }

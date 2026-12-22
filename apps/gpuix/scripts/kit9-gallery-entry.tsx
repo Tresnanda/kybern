@@ -2,17 +2,26 @@
 // the desktop's `bg-background`, like `visual/kit/gallery.tsx` renders it.
 import '../src/native/local-build.ts'
 import { render, useGpuixRequired } from '@gpuix/react'
+import { readFileSync } from 'node:fs'
 import { useEffect, useState, type ReactNode } from 'react'
 import { gallery } from '../src/kit/gallery/index.tsx'
 import { installFrameSource } from '../src/native/frame.ts'
+import { installUiFont } from '../src/platform/fonts.ts'
 import { setOsHost } from '../src/platform/os.ts'
 import { ThemeProvider, useMaterial, useTheme } from '../src/ui.tsx'
 
 function Ready({ children }: { children: ReactNode }) {
   const renderer = useGpuixRequired()
   const [ready, setReady] = useState(false)
-  // The addon's OS bindings as `main.tsx` registers them, so a section's Copy reaches the clipboard the way the app's does.
-  useEffect(() => { setOsHost(renderer); installFrameSource(renderer); setReady(true) }, [renderer])
+  // The addon's OS bindings and the bundled faces as `main.tsx` registers them, so a section's Copy reaches the clipboard the way
+  // the app's does and its text has the app's weights (off macOS a system sans often has no medium or semibold).
+  useEffect(() => {
+    setOsHost(renderer)
+    installFrameSource(renderer)
+    if (process.platform !== 'darwin') for (const file of ['JetBrainsMono-Regular.ttf', 'JetBrainsMono-Medium.ttf']) renderer.registerFont?.(readFileSync(new URL(`../src/assets/fonts/${file}`, import.meta.url)))
+    installUiFont(renderer)
+    setReady(true)
+  }, [renderer])
   return ready ? children : null
 }
 

@@ -15,6 +15,8 @@ use super::{Store, THREAD_SELECT, parse_time, parse_uuid, row_to_thread};
 const MAX_SEARCH_LIMIT: u32 = 100;
 const MAX_READ_LIMIT: u32 = 200;
 const MAX_SNIPPET_BYTES: usize = 500;
+/// What a snippet is made from: a Kybern UI block's code is much longer than its words.
+const SNIPPET_SOURCE_BYTES: usize = 8 * 1024;
 const MAX_TEXT_CHUNK_BYTES: usize = 24 * 1024;
 const MAX_PAGE_JSON_BYTES: usize = 192 * 1024;
 const MESSAGE_JSON_OVERHEAD: usize = 512;
@@ -300,14 +302,15 @@ fn user_text_sql(payload: &str, include_thread_id: bool) -> String {
           WHEN 'file_mention' THEN '@'||COALESCE(json_extract(part.value,'$.path'),'')
           WHEN 'thread_reference' THEN {thread_reference}
           WHEN 'skill' THEN '$'||COALESCE(json_extract(part.value,'$.name'),'')
-          WHEN 'mention' THEN '@'||COALESCE(json_extract(part.value,'$.display_name'),json_extract(part.value,'$.name'),'')
+          WHEN 'mention' THEN CASE WHEN json_extract(part.value,'$.path') LIKE '{reply}%' THEN '' ELSE '@' END||COALESCE(json_extract(part.value,'$.display_name'),json_extract(part.value,'$.name'),'')
           WHEN 'thread_message' THEN COALESCE(json_extract(part.value,'$.body'),'')
           WHEN 'agent_results' THEN COALESCE((SELECT group_concat(COALESCE(json_extract(item.value,'$.title'),'')||' '||
             COALESCE(json_extract(item.value,'$.result'),json_extract(item.value,'$.error'),''),' ')
             FROM json_each(json_extract(part.value,'$.items')) item),'')
           WHEN 'image' THEN '[image]'
           WHEN 'attachment' THEN '['||COALESCE(json_extract(part.value,'$.name'),'')||']'
-          ELSE '' END,'') FROM json_each(json_extract({payload},'$.message.parts')) part),'')"
+          ELSE '' END,'') FROM json_each(json_extract({payload},'$.message.parts')) part),'')",
+        reply = kybern_protocol::REPLY_MENTION_PREFIX,
     )
 }
 
@@ -329,13 +332,15 @@ fn message_snippet(
     let row: Option<(Vec<u8>, i64, String)> = connection
         .query_row(
             &sql,
-            named_params! { ":thread_id": thread_id.to_string(), ":bytes": MAX_SNIPPET_BYTES as i64 + 4, ":require_match": require_match, ":query": query },
+            named_params! { ":thread_id": thread_id.to_string(), ":bytes": SNIPPET_SOURCE_BYTES as i64 + 4, ":require_match": require_match, ":query": query },
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
     let Some((bytes, total, at)) = row else { return Ok((None, None)) };
-    let mut snippet = valid_utf8_prefix(&bytes, MAX_SNIPPET_BYTES)?.to_owned();
-    if snippet.len() < usize::try_from(total.max(0)).unwrap_or(usize::MAX) {
+    // A Kybern UI block reads as its words here; `threads.read` keeps the exact text.
+    let source = valid_utf8_prefix(&bytes, SNIPPET_SOURCE_BYTES)?;
+    let mut snippet = kybern_protocol::readable_reply(source).into_owned();
+    if snippet.len() > MAX_SNIPPET_BYTES || source.len() < usize::try_from(total.max(0)).unwrap_or(usize::MAX) {
         while snippet.len() + '…'.len_utf8() > MAX_SNIPPET_BYTES {
             snippet.pop();
         }

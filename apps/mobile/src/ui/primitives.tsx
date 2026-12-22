@@ -333,7 +333,7 @@ export function Button({
       label={label ?? (typeof children === "string" ? children : "Continue")}
       onPress={onPress}
       disabled={disabled || busy}
-      hitSlop={size === "small" ? { top: 6, bottom: 6 } : undefined}
+      hitSlop={size === "small" ? { top: 6, bottom: 6 } : size === "medium" ? { top: 4, bottom: 4 } : undefined}
       style={{
         minHeight: large ? 52 : size === "small" ? 32 : 40,
         borderRadius: large ? 18 : size === "small" ? 12 : 14,

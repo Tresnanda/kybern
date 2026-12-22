@@ -1249,7 +1249,19 @@ impl Store {
     // ---- events ----
 
     /// Append an event, assigning its `seq`. Also bumps the thread's `last_seq`.
-    pub fn event_append(&self, thread_id: ThreadId, turn_id: Option<TurnId>, mut payload: EventPayload) -> Result<ThreadEvent> {
+    pub fn event_append(&self, thread_id: ThreadId, turn_id: Option<TurnId>, payload: EventPayload) -> Result<ThreadEvent> {
+        self.event_append_then(thread_id, turn_id, payload, |_| ())
+    }
+
+    /// [`Self::event_append`], calling `publish` before another event can take the next `seq`. A client skips an event
+    /// whose `seq` it has passed, so events must go out in the order they were numbered. `publish` must not read the store.
+    pub fn event_append_then(
+        &self,
+        thread_id: ThreadId,
+        turn_id: Option<TurnId>,
+        mut payload: EventPayload,
+        publish: impl FnOnce(&ThreadEvent),
+    ) -> Result<ThreadEvent> {
         // Large media goes to `assets/` before the connection is taken: hashing
         // and flushing a 14 MB PDF must not hold up every other read and write.
         self.externalize(&mut payload)?;
@@ -1257,6 +1269,7 @@ impl Store {
             let tx = c.unchecked_transaction()?;
             let event = append_event_in_transaction(&tx, thread_id, turn_id, payload)?;
             tx.commit()?;
+            publish(&event);
             Ok(event)
         })
     }
@@ -2968,6 +2981,17 @@ mod tests {
         assert!(saved.delivered);
         assert!(store.latest_workspace_transition_after(thread.id, checkout).unwrap().is_none());
         assert!(store.latest_workspace_transition_after(Uuid::now_v7(), 0).unwrap().is_none());
+    }
+
+    /// A client skips an event that arrives after a later one, so nothing may take the next `seq` before this one is out.
+    #[test]
+    fn an_event_is_published_before_the_next_can_be_numbered() {
+        let (store, thread) = thread_fixture();
+        let held = || store.conn.try_lock().is_err();
+        let mut published = None;
+        let ev = store.event_append_then(thread.id, None, EventPayload::TurnResumed, |ev| published = Some((ev.seq, held()))).unwrap();
+        assert_eq!(published, Some((ev.seq, true)));
+        assert!(!held());
     }
 
     #[test]

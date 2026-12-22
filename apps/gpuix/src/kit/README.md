@@ -39,7 +39,7 @@ the alternative is `secondary danger` on the leading edge, Cancel + primary trai
 
 | Component | Props | Replaced |
 | --- | --- | --- |
-| `Button` | `variant` primary/secondary/ghost/destructive, `danger`, `accent` (ghost only), `size` sm/md/lg, `icon`, `iconAfter`, `chevron`, `kbd`, `busy`, `disabled`, `swap`, `trailing`, `block`, `onKeyboard`, `label` | `transcript/kit` Button, `settings/controls` Button, `usage/controls` Button, `KitButton`, `EnvButton`, `GuardButton`, `PaneButton`, tray `HeaderButton`, Notes `HeaderButton`, and the one-off pills |
+| `Button` | `variant` primary/secondary/ghost/destructive, `danger`, `accent` (ghost only), `size` sm/md/lg, `icon`, `iconAfter`, `chevron`, `kbd`, `busy`, `disabled`, `swap`, `swapIcon` (the glyph cross-fades when it changes), `trailing`, `block`, `onKeyboard`, `label` | `transcript/kit` Button, `settings/controls` Button, `usage/controls` Button, `KitButton`, `EnvButton`, `GuardButton`, `PaneButton`, tray `HeaderButton`, Notes `HeaderButton`, and the one-off pills |
 | `IconButton` | `icon`, `label` (required), `size`, `active`, `secondary`, `glyph`, `color`, `disabled`, `tabIndex`; mouse handlers compose with its hover, so a `Tip` can wrap it directly | sidebar `IconButton`, title-bar `ChromeIcon`, `ChromeButton`, editor toolbar, terminal toolbar, `AddButton`, `Toggle` (deleted) |
 | `SplitButton` | `variant` primary/secondary, `size`, `onClick`, `menu` (the `MenuItem`s), `menuAlign` | the PR Merge pair, Notes compose + chevron |
 | `PickerChip` | `icon`/`mark`/`dot`/`lead`, `secondary`, `chevron`, `open`, `selected`, `neutral`, `quiet`, `muted`, `size` sm/md, `square` (the size's rounded rectangle, for a toolbar row), `truncate`, `maxWidth` | `FooterChip`, `TrayChip`, Notes `Chip`, the Tasks scope chip, the model trigger, "Queue ⌄", the dock empty-state chips |
@@ -51,7 +51,7 @@ the alternative is `secondary danger` on the leading edge, Cancel + primary trai
 | `SelectTrigger` | the display name as children, `mark`, `size`, `open`, `placeholder` | the `settings/controls` Select trigger, `kit/Select`'s trigger, the usage period button |
 | `Kbd` | `keys` | `nav/overlay` Kbd (18 high, one chip per key, a 1 px ink edge) |
 
-`Slider` (Settings only; the model-picker effort slider is unchanged) draws the 4 px track, the accent fill and the 16 px thumb; `Switch`
+`Slider` (Settings only; the model-picker effort slider is unchanged) draws the 4 px track, the accent fill and the 16 px thumb (`width` gives a `fill` track its length before it is measured, `bare` leaves out the value beside it); `Switch`
 keeps its 32 × 20 geometry with no off-track border, the new thumb shadow and a native focus ring. The nav rail is unchanged by design.
 Tasks and Notes keep their quiet look: `PickerChip quiet` (transparent at rest, a neutral ink fill and the chevron on hover) for the
 property pickers and `neutral` for selected filters, and `Checkbox`/`Segmented` take `tone="neutral"` (ink fill, spec §3.3), so their
@@ -145,7 +145,7 @@ All take `testId` and (except the popups) `style`.
 
 ## Feedback
 
-`Badge` (`variant`, `size` sm/default/lg, `icon`, `onClick`), `Skeleton` (`width`, `height`, `radius`, `still`; the light band moves
+`Badge` (`variant`, `size` sm/default/lg, `icon`, `color`, `onClick`), `Skeleton` (`width`, `height`, `radius`, `still`; the light band moves
 on one native tween, attached to the window like `background-attachment: fixed`), `Spinner` (`size` 24, `color`, `spinning`),
 `Empty` + `EmptyHeader`, `EmptyMedia` (`variant` default/icon, `icon`), `EmptyTitle`, `EmptyDescription`, `EmptyContent`
 (the header children rise in together, 12 px, 500 ms; `play={false}` for none).

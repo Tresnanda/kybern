@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["KybernUiSandboxModule"],
+    "podspecPath": "KybernUiSandbox.podspec"
+  },
+  "android": {
+    "modules": ["expo.modules.kybernuisandbox.KybernUiSandboxModule"]
+  }
+}

@@ -30,6 +30,7 @@ pub mod shared_state;
 pub mod skill_sync;
 pub mod space_sync;
 pub mod thread_read;
+pub mod ui_text;
 pub mod user_input;
 pub mod utilities;
 
@@ -52,6 +53,7 @@ pub use shared_state::*;
 pub use skill_sync::*;
 pub use space_sync::*;
 pub use thread_read::*;
+pub use ui_text::*;
 pub use user_input::*;
 pub use utilities::*;
 

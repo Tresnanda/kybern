@@ -9,6 +9,7 @@ import { toolLine } from "../../../../packages/kybern-client/src/toolActivity.ts
 import { orchestrationTool } from "../../../../packages/kybern-client/src/orchestrationTools.ts";
 import type { LoginRecipe } from "../../../../packages/kybern-client/src/loginRecipes.ts";
 import { visualAnswerInput } from "../../../../packages/kybern-client/src/visualAnswer.ts";
+import { asksWithBlock, questionUi } from "../../../../packages/kybern-client/src/ui/question.ts";
 import { plural } from "./format.ts";
 
 type RuntimeTaskBlock = Extract<Block, { kind: "runtime_task" }>;
@@ -95,6 +96,9 @@ export const agentLaunch = (block: Block) =>
   (block.kind === "runtime_task" && block.task.kind === "agent") ||
   (block.kind === "tool" && orchestrationTool(block.call.name) === "agent_delegate");
 
+/** A question asked with a block (`kui/AskBlock.tsx`): it stands where the agent asked, before and after its answer. */
+export const isAsked = (block: Block): block is Extract<Block, { kind: "approval" }> => block.kind === "approval" && !block.auto && !!questionUi(block.approval);
+
 /** Settled work that folds into the step group. Agents, unanswered requests, errors and live output stay in the transcript. */
 function folds(block: Block) {
   switch (block.kind) {
@@ -105,7 +109,7 @@ function folds(block: Block) {
     case "assistant":
       return block.complete;
     case "approval":
-      return !!block.decision;
+      return !!block.decision && !isAsked(block);
     case "notice":
       return block.level !== "error";
     default:
@@ -161,7 +165,10 @@ export function createTurnRows(threadId: string) {
       }
       // A context refresh follows its turn, so it closes the turn's rows instead of folding into its work.
       const rotations = grouped.work.filter((block) => block.kind === "rotation");
-      const group = rotations.length ? { ...grouped, work: grouped.work.filter((block) => block.kind !== "rotation") } : grouped;
+      // The call that asked is the block itself.
+      const asks = grouped.work.filter(isAsked);
+      const asked = (block: Block) => asks.length > 0 && block.kind === "tool" && !block.isError && asksWithBlock(block.call);
+      const group = rotations.length || asks.length ? { ...grouped, work: grouped.work.filter((block) => block.kind !== "rotation" && !asked(block)) } : grouped;
       const rows: TurnRow[] = [];
       const chips = signInRows(group.work);
       // A Sign in card someone dismissed leaves no row.
@@ -254,7 +261,7 @@ export function createTurnRows(threadId: string) {
         const folded = (block: Block) => folds(block) && !(block.kind === "notice" && !group.answer);
         const work = group.work.filter((block) => folded(block) && !runningProcess(block));
         group.work
-          .filter((block) => !folded(block) && !runningProcess(block) && !shadowed(block))
+          .filter((block) => !folded(block) && !isAsked(block) && !runningProcess(block) && !shadowed(block))
           .forEach((block) => (agentLaunch(block) ? addLaunch(block) : add(block)));
         if (work.length) {
           const summary = runSummary(work);
@@ -269,6 +276,8 @@ export function createTurnRows(threadId: string) {
           if (expandedTurns.has(group.turnId)) work.forEach((block) => add(block, true));
         }
         addProcesses();
+        // Under the work it interrupted, as on the desktop; the row is the live turn's, so it stays mounted.
+        asks.forEach((block) => add(block));
         group.visuals?.forEach((block) => add(block));
         // Pages a command asked to open stay in view: they wait for Open or Dismiss.
         group.pages?.forEach((block) => add(block));

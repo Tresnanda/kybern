@@ -35,6 +35,7 @@ import { createComposerMentionReference, nextAttachmentLabel, type AttachmentRef
 import { findModel, modelQualifier, selectedVariant, selectorEffort, triggerTraits, variantSelector } from '../../../packages/kybern-client/src/models.ts'
 import { promptText } from '../../../packages/kybern-client/src/prompts.ts'
 import {
+  ApprovalRequest,
   FREE_CHAT_PROJECT_ID,
   isFreeChatProject,
   type ContentPart,
@@ -63,6 +64,8 @@ import { keyboardAnswer } from './requests/Panel.tsx'
 import { isUserInput, connectorApproval } from '../../../packages/kybern-client/src/userInput.ts'
 import { ANSWER_COPY } from '../../../packages/kybern-client/src/visualAnswer.ts'
 import { isVisualAnswerCard, pendingVisualAnswer, replyToVisual } from './requests/VisualAnswer.tsx'
+import { QUESTION_COPY } from '../../../packages/kybern-client/src/ui/question.ts'
+import { answersInBlock, pendingBlockQuestion, replyToQuestion, useQuestionDrawing } from './requests/uiQuestion.ts'
 import { registerThreadModelPicker, setThreadComposerFocus } from './composer/focus.ts'
 import { markLaunchEnter } from './draft/store.ts'
 import { handleCardKey, isRowCard } from './requests/actions.ts'
@@ -175,6 +178,7 @@ function ThreadComposer({ thread, placeholderEnter }: { thread: StateThread; pla
   const catalogLoading = useComposer((d) => d.catalogLoading)
   const catalogEpoch = useComposer((d) => d.catalogEpoch)
   const approval = useApp((s) => (s.open.thread?.id === threadId ? s.open.pendingApprovals[0] : null))
+  const drawing = useQuestionDrawing(approval ?? null)
   const projectName = useApp(s => s.projects.find(p => p.id === thread.coordinator_project_id)?.name)
 
   useEffect(() => {
@@ -227,6 +231,7 @@ function ThreadComposer({ thread, placeholderEnter }: { thread: StateThread; pla
       placeholder={
         approval
           ? isVisualAnswerCard(approval) ? ANSWER_COPY.placeholder
+          : answersInBlock(drawing) ? QUESTION_COPY.placeholder
           : isUserInput(approval) && !connectorApproval(approval) ? 'Answer the questions above'
           : isSummonedCard(approval) ? 'Choose above to continue' : 'Resolve this approval request to continue'
           : running
@@ -239,9 +244,9 @@ function ThreadComposer({ thread, placeholderEnter }: { thread: StateThread; pla
       starting={starting && thread.status !== 'running' && thread.status !== 'awaiting-approval'}
       onStop={() => void interruptThread(threadId).catch(() => {})}
       onSend={(message, delivery) => {
-        // A message typed while a visual waits for an answer answers it in words.
-        const waiting = pendingVisualAnswer(threadId)
-        return (waiting && replyToVisual(waiting, message)) || sendToThread(threadId, message, delivery)
+        // A message typed while a visual or a question's block waits for an answer answers it in words.
+        const waiting = pendingVisualAnswer(threadId), asked = pendingBlockQuestion(threadId)
+        return (waiting && replyToVisual(waiting, message)) || (asked && replyToQuestion(asked, message)) || sendToThread(threadId, message, delivery)
       }}
       sendDisabled={waitingChat}
       sendDisabledReason={waitingChat ? `Waiting for ${machineName(thread.machineId)}. You can send again once it has the chat.` : undefined}
@@ -800,22 +805,35 @@ export function ComposerView(input: ComposerViewProps) {
     ],
   })
 
+  /** The keys of the request on screen (a summoned card, the rows of an approval, a question's block), or null. The password
+   *  prompt registers none, so typing stays typing. */
+  const cardRoute = (approval: ApprovalRequest | undefined) => {
+    const custom = approval && approval.thread_id === props.currentThreadId ? cardKeyHandler(approval.id) : undefined
+    if (custom) return custom
+    return approval && isRowCard(approval) ? (key: string) => handleCardKey(approval, props.currentThreadId!, key) : null
+  }
+  /** ↑ ↓ in the empty composer hand the keyboard to the card. The editor takes the arrows, so they never reach the window. */
+  const arrowToCard = (key: string): boolean => {
+    if (!empty || sending || !props.currentThreadId) return false
+    const route = cardRoute(pane.get().open.pendingApprovals[0])
+    if (!route) return false
+    focusCard()
+    return route(key)
+  }
+
   // Scope approval shortcuts strictly to this editor. Native events cannot
   // prevent text insertion, so consume only the exact digit below.
   useEffect(() => addWindowKeyHandler((e) => {
     const m = e.modifiers
     if (m?.cmd || m?.alt || m?.ctrl || m?.shift) return false
-    if (!empty || sending || !props.currentThreadId || !/^([1-9]|escape|up|down)$/.test(e.key ?? '')) return false
+    if (!empty || sending || !props.currentThreadId || !/^([1-9]|escape)$/.test(e.key ?? '')) return false
     const approval = pane.get().open.pendingApprovals[0]
     if (!approval) return false
     // Last: off macOS the focus query waits on the UI thread, and this runs for every key typed anywhere.
     if (pane.frozen || !editor.current || renderer.getFocusedElementId?.() !== editor.current.id) return false
-    // A summoned card (sign-in, permission) routes its own keys; the password prompt registers none, so typing stays typing.
-    const custom = approval.thread_id === props.currentThreadId ? cardKeyHandler(approval.id) : undefined
-    if (!custom && !isRowCard(approval)) return false
-    const route = (key: string) => custom ? custom(key) : handleCardKey(approval, props.currentThreadId!, key)
-    // Return is never taken from the composer, so a stray Enter cannot approve anything; ↑ ↓ hand the keyboard to the card.
-    if (e.key === 'up' || e.key === 'down') { focusCard(); return route(e.key) }
+    const route = cardRoute(approval)
+    if (!route) return false
+    // Return is never taken from the composer, so a stray Enter cannot approve anything.
     keyboardAnswer()
     if (!route(e.key!)) return false
     if (!/^[1-9]$/.test(e.key!)) return true
@@ -1164,6 +1182,10 @@ export function ComposerView(input: ComposerViewProps) {
                 }
                 if ((e.key === 'up' || e.key === 'down') && (e.modifiers?.cmd || e.modifiers?.alt || e.modifiers?.ctrl || e.modifiers?.shift)) return
                 if (completion.onKey(e.key ?? '', !!e.modifiers?.shift, !!e.modifiers?.ctrl, !!(e.modifiers?.alt || e.modifiers?.cmd))) {
+                  e.preventDefault()
+                  return
+                }
+                if ((e.key === 'up' || e.key === 'down') && arrowToCard(e.key)) {
                   e.preventDefault()
                   return
                 }

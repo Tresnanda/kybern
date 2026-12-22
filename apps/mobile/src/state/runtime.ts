@@ -639,16 +639,21 @@ export function threadMachine(threadId: string | null | undefined): MachineId | 
 
 /** Whether the daemon a thread lives on lists `feature` in `daemon.info`, so a control an older daemon lacks can hide. */
 export function threadSupports(threadId: string, feature: string): boolean {
+  return !!threadFeatures(threadId)?.includes(feature);
+}
+
+/** `daemon.info.features` of the machine a thread lives on; null while it is out of reach. */
+export function threadFeatures(threadId: string): readonly string[] | null {
   const machineId = threadMachine(threadId);
   let target: KybernClient | null = client;
   if (machineId && hub && machineId !== hub.primaryMachineId) {
     try {
       target = hub.clientFor(machineId);
     } catch {
-      return false;
+      return null;
     }
   }
-  return !!target?.info?.features?.includes(feature);
+  return target?.info?.features ?? null;
 }
 
 /** How a machine's connection reads on a thread screen. */
@@ -755,14 +760,25 @@ function threadReady(threadId: string): boolean {
   return owner ? machineConnection(owner).open : subscriptionReady;
 }
 
+/** A thread as the phone knows it: any machine's list, else its open copy (a thread no list has). */
+export function knownThread(id: string): Thread | undefined {
+  return listedThread(id) ?? snapshots.get(id)?.thread ?? undefined;
+}
+/** Whether a request still waits, by the thread's own copy. */
+export function approvalWaits({ id, thread_id }: Pick<ApprovalRequest, "id" | "thread_id">): boolean {
+  const open = snapshots.get(thread_id);
+  return (open?.loaded ? open.pendingApprovals : state.approvals).some((approval) => approval.id === id);
+}
+
 /**
  * Answer an approval on the machine whose thread raised it: an approval of another machine's thread
- * never goes through the computer the phone is at (#245).
+ * never goes through the computer the phone is at (#245). Resolves once the machine took the answer; `read` once
+ * the lists and the thread have been read again, which can fail without the answer being lost.
  */
-export async function respondApproval(
+export async function decideApproval(
   approval: Pick<ApprovalRequest, "id" | "thread_id">,
   decision: ApprovalDecision,
-) {
+): Promise<{ read: Promise<void> }> {
   const owner = threadMachine(approval.thread_id);
   await rpc("approvals.respond", { approval_id: approval.id, ...decision }, owner ?? hub?.primaryMachineId);
   const entry = owner && remoteApprovals.get(owner);
@@ -770,7 +786,14 @@ export async function respondApproval(
     remoteApprovals.set(owner, { key: entry.key, approvals: entry.approvals.filter((a) => a.id !== approval.id) });
     publishApprovals();
   }
-  await Promise.all([refresh(owner), loadThread(approval.thread_id)]);
+  const read = Promise.all([refresh(owner), loadThread(approval.thread_id)]).then(
+    () => {},
+    () => {},
+  );
+  return { read };
+}
+export async function respondApproval(approval: Pick<ApprovalRequest, "id" | "thread_id">, decision: ApprovalDecision) {
+  await (await decideApproval(approval, decision)).read;
 }
 
 // ---- data every machine shares (spaces) ----

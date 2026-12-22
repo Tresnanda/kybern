@@ -27,5 +27,6 @@
 /apps/mobile/android/
 /apps/mobile/expo-env.d.ts
 **/.DS_Store
-**/.env.local
-**/.env.*.local
+# Secrets: this file replaces .gitignore and .git/info/exclude here, so every env file is named.
+**/.env
+**/.env.*

@@ -141,9 +141,12 @@ expression: names
 - threads.regenerateTitle
 - threads.checkpoints
 - threads.diff
+- threads.commit
+- threads.compare
 - threads.revert
 - terminals.create
 - terminals.list
+- terminals.tail
 - terminals.input
 - terminals.resize
 - terminals.close

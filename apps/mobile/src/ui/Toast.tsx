@@ -8,8 +8,9 @@
 // Use `showToast()` from anywhere; screens with their own toast state render
 // `<Toast>` directly. The capsule's layout lives in `toastSurface`.
 import { useEffect, useSyncExternalStore } from "react";
-import { View, type ViewStyle } from "react-native";
-import Animated, { useReducedMotion } from "react-native-reanimated";
+import type { ViewStyle } from "react-native";
+import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import Animated, { useAnimatedStyle, useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GlassSurface } from "./glass/GlassSurface";
 import { glassEntering, glassExiting } from "./glass/motion";
@@ -25,6 +26,8 @@ export type ToastAction = {
   onPress: () => void;
 };
 
+/** Half the resting height: a pill on one line, a card on more. */
+const TOAST_RADIUS = 26;
 /** The toast capsule's layout; the material is the kit's GlassSurface. */
 const toastSurface = (action: boolean): ViewStyle => ({
   width: "100%",
@@ -34,9 +37,13 @@ const toastSurface = (action: boolean): ViewStyle => ({
   alignItems: "center",
   justifyContent: "space-between",
   gap: 12,
+  paddingVertical: 6,
   paddingStart: 20,
   paddingEnd: action ? 6 : 20,
 });
+
+/** Between the safe area and a toast with nothing under it. */
+const EDGE_GAP = 12;
 
 /** The toast surface. It leaves on its own, or when its action runs. */
 export function Toast({
@@ -64,19 +71,20 @@ export function Toast({
         position: "absolute",
         start: 16,
         end: 16,
-        bottom: insets.bottom + 12 + bottom,
+        bottom: insets.bottom + EDGE_GAP + bottom,
         alignItems: "center",
       }}
     >
       <GlassSurface
+        radius={TOAST_RADIUS}
         accessibilityLiveRegion="polite"
         accessibilityRole="alert"
         style={toastSurface(!!action)}
       >
         <T
           variant="label"
-          numberOfLines={2}
-          style={{ flex: 1, fontVariant: ["tabular-nums"] }}
+          numberOfLines={6}
+          style={{ flex: 1, paddingVertical: 4, fontVariant: ["tabular-nums"] }}
         >
           {text}
         </T>
@@ -126,8 +134,36 @@ export function dismissToast() {
   emit();
 }
 
+/** The bars a page floats at its bottom edge (the composer and what is stacked on it), the page in front last. */
+const bars: { height: number }[] = [];
+const barListeners = new Set<() => void>();
+const barHeight = () => bars.at(-1)?.height ?? 0;
+/** While `on`, app-wide toasts stand above a bottom bar of this height, on the keyboard too. */
+export function useToastClearance(height: number, on: boolean) {
+  useEffect(() => {
+    if (!on) return;
+    const bar = { height };
+    bars.push(bar);
+    barListeners.forEach((listener) => listener());
+    return () => {
+      bars.splice(bars.indexOf(bar), 1);
+      barListeners.forEach((listener) => listener());
+    };
+  }, [height, on]);
+}
+const subscribeBars = (listener: () => void) => {
+  barListeners.add(listener);
+  return () => void barListeners.delete(listener);
+};
+/** Between a bar and the toast above it. */
+const BAR_GAP = 8;
+
 /** Mount once at the root. */
 export function ToastHost() {
+  const insets = useSafeAreaInsets();
+  const bar = useSyncExternalStore(subscribeBars, barHeight);
+  const keyboard = useReanimatedKeyboardAnimation();
+  const ride = useAnimatedStyle(() => ({ transform: [{ translateY: bar ? keyboard.height.get() : 0 }] }), [bar]);
   const notice = useSyncExternalStore(
     (listener) => {
       listeners.add(listener);
@@ -138,10 +174,11 @@ export function ToastHost() {
   useEffect(() => () => clearTimeout(timer), []);
   if (!notice) return null;
   return (
-    <View pointerEvents="box-none" style={{ position: "absolute", top: 0, bottom: 0, start: 0, end: 0 }}>
+    <Animated.View pointerEvents="box-none" style={[{ position: "absolute", top: 0, bottom: 0, start: 0, end: 0 }, ride]}>
       <Toast
         key={notice.id}
         text={notice.text}
+        bottom={bar ? Math.max(0, bar + BAR_GAP - insets.bottom - EDGE_GAP) : 0}
         action={
           notice.action && {
             ...notice.action,
@@ -153,6 +190,6 @@ export function ToastHost() {
         }
         onDismiss={dismissToast}
       />
-    </View>
+    </Animated.View>
   );
 }

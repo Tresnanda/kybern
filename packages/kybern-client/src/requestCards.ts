@@ -329,6 +329,9 @@ export function chosenAnswers(approval: Pick<ApprovalRequest, "tool_name" | "que
   const answers = response?.answers
   const strings = (value: unknown): string[] => (Array.isArray(value) ? value.flatMap(strings) : typeof value === "string" ? [value] : [])
   let out: string[]
+  // A question asked with a block (`ui/question.ts`): the control's label, or what the reader typed instead.
+  const block = record(response?.ui)
+  if (block || typeof response?.reply === "string") return [block ? text(block.label) : text(response?.reply)].filter(Boolean)
   if (approval.tool_name === CURSOR_QUESTION_TOOL) {
     const options = (approval.questions ?? []).flatMap((q) => q.options)
     out = (Array.isArray(answers) ? answers : []).flatMap((a) => strings(record(a)?.selectedOptionIds).map((id) => options.find((o) => (o.value ?? o.label) === id)?.label ?? id))

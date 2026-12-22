@@ -42,7 +42,7 @@ import type {
   PickRequestInput,
   PromptRequestInput,
 } from "../state/protocol";
-import { errorText, getState, respondApproval as answerApproval, rpc, useThreadConnection } from "../state/runtime";
+import { errorText, getState, knownThread, respondApproval as answerApproval, rpc, useThreadConnection } from "../state/runtime";
 import { actOnRequest, followThreadRequestProgress, refreshRequestProgress, useRequestProgress } from "../state/requestProgress";
 import { problemLook, type ProblemModel } from "../state/problems";
 import { ProblemRow } from "../ui/Problem";
@@ -55,7 +55,7 @@ import { Text, TextInput } from "../ui/Text";
 /** The harness's short name in card copy ("Decline and tell Claude …"). */
 const AGENT_NAMES: Record<string, string> = { "claude-code": "Claude", codex: "Codex", opencode: "OpenCode", pi: "Pi", omp: "Pi", cursor: "Cursor" };
 export function agentFor(threadId: string) {
-  const provider = getState().threads.find((thread) => thread.id === threadId)?.provider.kind;
+  const provider = knownThread(threadId)?.provider.kind;
   return AGENT_NAMES[provider ?? ""] ?? "The agent";
 }
 

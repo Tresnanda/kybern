@@ -38,10 +38,11 @@ impl Store {
     }
 }
 
-/// Markdown to a one-paragraph plain-text preview: no heading, list, quote or emphasis marks, no backticks, link
+/// Markdown (its Kybern UI blocks as their words) to a one-paragraph plain-text preview: no heading, list, quote or emphasis marks, no backticks, link
 /// labels without their targets, code fences dropped (a reply that is only code reads "Code"), whitespace
 /// collapsed, cut to [`REPLY_PREVIEW_CHARS`] on a word with "…". `None` when nothing readable is left.
 fn reply_preview(markdown: &str) -> Option<String> {
+    let markdown = kybern_protocol::readable_reply(markdown);
     let mut lines = Vec::new();
     let mut fence: Option<(char, usize)> = None;
     let mut had_code = false;
@@ -264,6 +265,9 @@ mod tests {
         let reply = "Run this:\n\n```rust\nfn main() { println!(\"*hi*\") }\n```\n\nThen check snake_case_names, 2 \\* 3 and a < b.";
         assert_eq!(reply_preview(reply).unwrap(), "Run this: Then check snake_case_names, 2 * 3 and a < b.");
         assert_eq!(reply_preview("```\nonly code\n```").unwrap(), "Code");
+        let block = "```ui\n<script>const a = 1</script>\n<Heading>Two *plans*</Heading>\n<Choice options={[\"Keep\", \"Drop\"]} />\n```";
+        assert_eq!(reply_preview(block).unwrap(), "Two plans Keep Drop");
+        assert_eq!(reply_preview("```ui\n<Chart data={rows} />").unwrap(), "Interactive reply");
         assert_eq!(reply_preview("  \n\n---\n"), None);
     }
 

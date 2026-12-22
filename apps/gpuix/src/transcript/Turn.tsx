@@ -26,6 +26,9 @@ import { AgentItemCard } from '../coordinator/AgentItem.tsx'
 // folded under "Worked for"), then its visuals, MCP apps and page rows, then
 // the answer with its error/stopped lines, the "Edited N files" card and the footer.
 import { SubagentDivider } from '../subagents/Page.tsx'
+import { readableAnswer } from '../ui/text.ts'
+import { hasUiFence } from '../../../../packages/kybern-client/src/ui/fence.ts'
+import { uiMessageKey } from '../../../../packages/kybern-client/src/ui/replies.ts'
 import { Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useFindInside, useFindMark, useFindTarget, useOpenForFind } from '../find/mark.ts'
 import { N } from '../nav/glyphs.ts'
@@ -55,6 +58,8 @@ import { IconButton } from '../kit/IconButton.tsx'
 import { CopyAction, messageText, SaveToNoteAction, UserBubble } from './bubble.tsx'
 import { T } from './glyphs.ts'
 import { ThreadImage } from './ThreadImage.tsx'
+import { AskBlock, isAsked, type AskedBlock } from '../ui/AskBlock.tsx'
+import { asksWithBlock } from '../../../../packages/kybern-client/src/ui/question.ts'
 import { alpha, cachedMarkdownTheme, Chevron, fg, META, muted, Para, ROW_LINE, RowIcon, TEXT } from './kit.tsx'
 import { over } from '../theme.ts'
 import { Collapse, Rise } from '../motion/kit.tsx'
@@ -157,6 +162,18 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
   // A context refresh lands in the turn it followed but is its own row below the turn (`Transcript.tsx`), not part of its work;
   // once the turn settles, so are its account switches and waits, with their Undo and Cancel.
   const roots = useMemo(() => hierarchy.roots.filter((block) => block.kind !== 'rotation' && (running || block.kind !== 'notice' || !accountNotice(block.data))), [hierarchy, running])
+  // A question asked with a block stands where the agent asked it: the live work before it above, what follows below. It is never
+  // folded away, and it keeps its place in this row when the turn settles, so an answer moves nothing.
+  const asks = useMemo(() => roots.filter((block): block is AskedBlock => isAsked(block)), [roots])
+  const stretches = useMemo(() => {
+    const out: Block[][] = [[]]
+    for (const block of roots) {
+      if (isAsked(block)) out.push([])
+      // The call that asked is the block itself, and its row could land on either side of it.
+      else if (!(asks.length && block.kind === 'tool' && !block.isError && asksWithBlock(block.call))) out.at(-1)!.push(block)
+    }
+    return out
+  }, [roots, asks])
   // Launch rows open the child thread they started; look the children up only when there are launches.
   const launches = useMemo(
     () => group.work.some((b) => (b.kind === 'tool' && (isAgentLaunchBlock(b, tasksByToolCall.get(b.call.id)) || isDelegationLaunchBlock(b))) || (b.kind === 'runtime_task' && b.task.kind === 'agent')),
@@ -170,6 +187,7 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
     const agentBlocks: Block[] = []
     const disclosureBlocks: Block[] = []
     for (const block of roots) {
+      if (isAsked(block)) continue
       if (
         (block.kind === 'tool' && isAgentLaunchBlock(block, tasksByToolCall.get(block.call.id))) ||
         (block.kind === 'runtime_task' && block.task.kind === 'agent') ||
@@ -216,7 +234,24 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
       (b.kind === 'approval' && !b.decision),
   )
   // Between calls the newest run says "thinking" in its tail, instead of a separate row blinking in under it.
-  const endsInRun = useMemo(() => running && !hasLiveWork && chunkRuns(roots, tasksByToolCall).at(-1)?.kind === 'run', [running, hasLiveWork, roots, tasksByToolCall])
+  const endsInRun = useMemo(() => running && !hasLiveWork && chunkRuns(stretches.at(-1)!, tasksByToolCall).at(-1)?.kind === 'run', [running, hasLiveWork, stretches, tasksByToolCall])
+  /** The live work after the `i`th question (0: before the first one). The newest stretch ends with "Thinking". */
+  const liveWork = (i: number) => {
+    const last = i === stretches.length - 1
+    return <>
+      {stretches[i]!.length > 0 && (
+        <div style={{ marginTop: 4 }}>
+          <WorkRows compact blocks={stretches[i]!} ctx={ctx} tone="bright" liveTextId={group.liveTextId} liveThinkingId={group.liveThinkingId} waiting={last && endsInRun} />
+        </div>
+      )}
+      {/* `thinkingRow`: `t-row-enter` each time it mounts. */}
+      {last && !hasLiveWork && !endsInRun && (
+        <Rise kind="row" style={{ marginTop: 6 }}>
+          <Shimmer text={waiting ?? (preparing ? (progress ? workspaceProgressLabel(progress) : PREPARING_WORKTREE) : 'Thinking')} color={muted(t)} lineHeight={TEXT.lineHeight} />
+        </Rise>
+      )}
+    </>
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -232,17 +267,7 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
       {running && (
         <div testId="live-work" style={{ display: 'flex', flexDirection: 'column', paddingBottom: 8 }}>
           <WorkingHeader since={group.user?.at ?? group.work[0]?.at ?? ''} lastAt={lastActivityAt(group)} quiet={!hasLiveWork} threadId={threadId} />
-          {roots.length > 0 && (
-            <div style={{ marginTop: 4 }}>
-              <WorkRows compact blocks={roots} ctx={ctx} tone="bright" liveTextId={group.liveTextId} liveThinkingId={group.liveThinkingId} waiting={endsInRun} />
-            </div>
-          )}
-          {/* `thinkingRow`: `t-row-enter` each time it mounts. */}
-          {!hasLiveWork && !endsInRun && (
-            <Rise kind="row" style={{ marginTop: 6 }}>
-              <Shimmer text={waiting ?? (preparing ? (progress ? workspaceProgressLabel(progress) : PREPARING_WORKTREE) : 'Thinking')} color={muted(t)} lineHeight={TEXT.lineHeight} />
-            </Rise>
-          )}
+          {liveWork(0)}
         </div>
       )}
 
@@ -271,6 +296,13 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
           <div style={{ height: 1, marginTop: 4, backgroundColor: t.border }} />
         </div>
       )}
+
+      {asks.map((block, i) => (
+        <Fragment key={block.id}>
+          <AskBlock block={block} ctx={ctx} />
+          {running && <div style={{ display: 'flex', flexDirection: 'column', paddingBottom: i === asks.length - 1 ? 8 : 0 }}>{liveWork(i + 1)}</div>}
+        </Fragment>
+      ))}
 
       {/* Visuals, MCP apps, pages a command asked to open and MCP gateway sign-ins: one slot after the work, live or settled. A card that waits
           on the reader is the newest thing in the turn, right above the composer, and the list's tail follow brings it
@@ -314,6 +346,8 @@ export const TurnFooter = memo(function TurnFooter({ group, threadId, isLast }: 
   const projectId = useApp(s => s.open.thread?.project_id)
   const subagentThread = useApp(s => s.open.thread?.subagent ? s.open.thread : null)
   const answerText = group.answer?.text ?? ''
+  const answer = group.answer
+  const readAnswer = answer && hasUiFence(answer.text) ? () => readableAnswer(answer.text, uiMessageKey(answer)) : undefined
   const cards = useMemo(() => itemCards(group), [group.work, group.answer?.text])
   useEffect(() => {
     if (!group.end) return
@@ -337,8 +371,8 @@ export const TurnFooter = memo(function TurnFooter({ group, threadId, isLast }: 
           )}
           {answerText.trim() && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2, marginLeft: -5 }}>
-              <CopyAction text={answerText} testId="answer-copy" />
-              <SaveToNoteAction text={answerText} testId="answer-save-note" />
+              <CopyAction text={answerText} {...(readAnswer ? { read: readAnswer } : {})} testId="answer-copy" />
+              <SaveToNoteAction text={answerText} {...(readAnswer ? { read: readAnswer } : {})} testId="answer-save-note" />
               {group.end?.at && (
                 <Label color={muted(t)} size={META.size} lineHeight={META.lineHeight}>
                   {clockTime(group.end.at)}

@@ -89,6 +89,79 @@ async fn the_user_can_answer_pause_or_hold_a_deadline() {
     assert_eq!(call.await.unwrap().unwrap()["status"], "declined");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_question_with_a_block_takes_the_blocks_answer_a_reply_or_an_ordinary_one() {
+    let fixture = Fixture::new();
+    let (thread, live) = fixture.tool_thread(PermissionMode::Supervised).await;
+    let args = || {
+        let mut args = layout_question(json!({}));
+        args["ui"] = json!("```ui\n<Choice options={[\"A\", \"B\"]} />\n```");
+        args
+    };
+    let submit = |card, response| fixture.orchestrator.respond_approval(card, ApprovalDecision::Submit { response });
+
+    // Without a block the questions ask alone.
+    let call = start_tool_call(&fixture, &thread, &live, "off", "kybern_ask_user", layout_question(json!({})));
+    let card = secret_card(&live).await;
+    assert!(fixture.store.approval_get(card).unwrap().unwrap().0.question_ui().is_none());
+    assert!(submit(card, json!({"ui":{"label":"B"}})).await.is_err(), "a plain card takes no block answer");
+    submit(card, json!({"answers":{"Which layout?":"A"}})).await.unwrap();
+    call.await.unwrap().unwrap();
+
+    // A control answered. The agent can tell the label the user saw from what the block added.
+    let call = start_tool_call(&fixture, &thread, &live, "block", "kybern_ask_user", args());
+    let card = secret_card(&live).await;
+    let (request, _) = fixture.store.approval_get(card).unwrap().unwrap();
+    assert_eq!(request.question_ui(), Some("<Choice options={[\"A\", \"B\"]} />"), "a wrapping fence is dropped");
+    assert_eq!((request.summary.as_str(), request.questions.len()), ("Which layout?", 1), "the plain question stays beside it");
+    // One such question at a time, and nothing else is asked meanwhile.
+    for args in [args(), layout_question(json!({}))] {
+        let error = start_tool_call(&fixture, &thread, &live, "second", "kybern_ask_user", args).await.unwrap().unwrap_err();
+        assert!(error.to_string().contains("already waiting"), "{error}");
+    }
+    submit(card, json!({"ui":{"label":"Layout B","text":"Use B","value":{"layout":"b"},"node":"0"}})).await.unwrap();
+    let result = call.await.unwrap().unwrap();
+    assert_eq!((&result["status"], &result["label"], &result["text"], &result["value"]), (&json!("answered"), &json!("Layout B"), &json!("Use B"), &json!({"layout":"b"})));
+    assert!(result["message"].as_str().unwrap().contains("the user did not type it") && result.get("answers").is_none());
+
+    let call = start_tool_call(&fixture, &thread, &live, "typed", "kybern_ask_user", args());
+    let card = secret_card(&live).await;
+    submit(card, json!({"reply":" A, but denser "})).await.unwrap();
+    let result = call.await.unwrap().unwrap();
+    assert_eq!((&result["status"], &result["reply"]), (&json!("replied"), &json!("A, but denser")));
+
+    // The plain card, on a client that cannot draw the block.
+    let call = start_tool_call(&fixture, &thread, &live, "plain", "kybern_ask_user", args());
+    let card = secret_card(&live).await;
+    submit(card, json!({"answers":{"Which layout?":"A"}})).await.unwrap();
+    assert_eq!(call.await.unwrap().unwrap(), json!({"status":"answered","answers":{"Which layout?":"A"}}));
+
+    let call = start_tool_call(&fixture, &thread, &live, "skip", "kybern_ask_user", args());
+    let card = secret_card(&live).await;
+    fixture.orchestrator.respond_approval(card, ApprovalDecision::Deny { reason: None }).await.unwrap();
+    assert_eq!(call.await.unwrap().unwrap(), json!({"status":"skipped"}));
+
+    // The deadline is the plain question's.
+    let call = start_tool_call(&fixture, &thread, &live, "deadline", "kybern_ask_user", args());
+    assert_eq!(call.await.unwrap().unwrap()["status"], "auto_answered");
+}
+
+#[test]
+fn ui_is_offered_with_the_guide_and_refused_when_too_long() {
+    let mut tools = crate::app_tools::native_tool_definitions();
+    let ask = |tools: &[kybern_drivers::NativeToolDefinition]| tools.iter().find(|tool| tool.name == "kybern_ask_user").unwrap().clone();
+    let plain = ask(&tools);
+    assert!(plain.input_schema["properties"].get("ui").is_none() && plain.description.contains("await_answer"));
+    super::request_tools::offer_question_ui(&mut tools);
+    let offered = ask(&tools);
+    assert!(offered.input_schema["properties"].get("ui").is_some() && !offered.description.contains("await_answer"));
+    assert_eq!(offered.input_schema["required"], json!(["questions"]));
+    let mut args = layout_question(json!({}));
+    args["ui"] = json!("x".repeat(70 * 1024));
+    let error = super::request_tools::parse_ask(args).unwrap_err().to_string();
+    assert!(error.contains("70 KB") && error.contains("at most 64 KB"), "{error}");
+}
+
 #[tokio::test]
 async fn a_deadline_is_ignored_when_the_user_turned_deadlines_off_and_capped_otherwise() {
     let fixture = Fixture::new();

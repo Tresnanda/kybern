@@ -6,17 +6,21 @@ import { fileURLToPath } from 'node:url'
 // `full` adds the macOS test legs, which pull requests and ordinary main pushes skip (macOS still runs
 // clippy there): the nightly schedule, manual runs, stable version bumps (the release gate,
 // scripts/check-release-ci.mjs, requires them) and changes to CI itself run them.
-const all = { rust: true, release: true, gpuix: true, full: false }
-const everything = { ...all, full: true }
+// `engine` rebuilds the desktop's block engine with a 190 MB toolchain, so it runs only when the module or what it is
+// built from changed (or when the changes are unknown), never for its own sake on a full run.
+const all = { rust: true, release: true, gpuix: true, engine: true, full: false }
+const everything = { ...all, engine: false, full: true }
 const self = /^(\.github\/(workflows\/ci\.yml|actions\/setup-pnpm-apps\/)|scripts\/ci-paths\.(mjs|test\.mjs)$)/
 const paths = {
   rust: /^(crates\/|fixtures\/|Cargo\.(toml|lock)$|rust(-toolchain|fmt)\.toml$|\.cargo\/|\.config\/nextest\.toml$|scripts\/report-flaky-tests\.mjs$)/,
   release: /^(scripts\/|\.github\/|dist-workspace\.toml$|Cargo\.toml$|crates\/kybern\/dist\.toml$|crates\/kybern-drivers\/src\/cursor\/sdk\/)/,
-  gpuix: /^(apps\/gpuix\/|packages\/|assets\/release-background\.png$|fixtures\/|crates\/kybern-daemon\/src\/visuals\/)/,
+  engine: /^(apps\/gpuix\/src\/ui\/engine\/wasm\/|apps\/mobile\/modules\/kybern-ui-sandbox\/(cpp|vendor)\/)/,
+  // The desktop's block engine is built from the phone's sandbox core: its tests fail when the two drift apart.
+  gpuix: /^(apps\/gpuix\/|apps\/mobile\/modules\/kybern-ui-sandbox\/|packages\/|scripts\/ui-redteam\/|assets\/release-background\.png$|fixtures\/|crates\/kybern-daemon\/src\/visuals\/)/,
 }
 
 export function affectedJobs(files) {
-  if (files.some(file => self.test(file))) return { ...everything }
+  if (files.some(file => self.test(file))) return { ...everything, engine: true }
   return { ...Object.fromEntries(Object.entries(paths).map(([job, pattern]) => [job, files.some(file => pattern.test(file))])), full: false }
 }
 
@@ -90,10 +94,11 @@ export function selectJobs(eventName, event, repository, run = command) {
     const newVersion = workspaceVersion(run('git', ['show', `${after}:Cargo.toml`]))
     // A stable version needs the full suite on its commit (`scripts/check-release-ci.mjs`); a dev release
     // (`X.Y.Z-dev.N`) only needs main's CI on its commit to pass, so its bump runs the jobs its files affect.
-    if (oldVersion !== newVersion && !/^\d+\.\d+\.\d+-dev\.\d+$/.test(newVersion)) return { ...everything }
+    const stable = oldVersion !== newVersion && !/^\d+\.\d+\.\d+-dev\.\d+$/.test(newVersion)
     // Include both names of a rename as deletion + addition. NUL separators
     // preserve filenames with whitespace; compare the whole push, not HEAD^.
-    return affectedJobs(run('git', ['diff', '--name-only', '--no-renames', '-z', before, after, '--']).split('\0').filter(Boolean))
+    const affected = affectedJobs(run('git', ['diff', '--name-only', '--no-renames', '-z', before, after, '--']).split('\0').filter(Boolean))
+    return stable ? { ...everything, engine: affected.engine } : affected
   } catch {
     console.warn('Could not determine all changed inputs; running the full CI suite.')
     return { ...all }

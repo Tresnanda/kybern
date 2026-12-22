@@ -239,9 +239,12 @@ fn main() {
     method::<ThreadsRegenerateTitle>(&mut methods);
     method::<ThreadsCheckpoints>(&mut methods);
     method::<ThreadsDiff>(&mut methods);
+    method::<ThreadsCommit>(&mut methods);
+    method::<ThreadsCompare>(&mut methods);
     method::<ThreadsRevert>(&mut methods);
     method::<TerminalsCreate>(&mut methods);
     method::<TerminalsList>(&mut methods);
+    method::<TerminalsTail>(&mut methods);
     method::<TerminalsInput>(&mut methods);
     method::<TerminalsResize>(&mut methods);
     method::<TerminalsClose>(&mut methods);

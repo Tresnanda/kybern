@@ -20,7 +20,7 @@ export const BADGE_SIZE = {
 const COUNT = /^[+\-−]?\d[\d.,]*[kKmM]?$/
 export type BadgeVariant = 'default' | 'secondary' | 'outline' | 'destructive' | 'error' | 'info' | 'success' | 'warning'
 
-export function Badge({ children, variant = 'default', size = 'default', icon, onClick, testId, style }: { children?: string; variant?: BadgeVariant; size?: keyof typeof BADGE_SIZE; /** Leading glyph source (`N.*`). */ icon?: string; onClick?: () => void; testId?: string; style?: StyleDesc }) {
+export function Badge({ children, variant = 'default', size = 'default', icon, color, onClick, testId, style }: { children?: string; variant?: BadgeVariant; size?: keyof typeof BADGE_SIZE; /** Leading glyph source (`N.*`). */ icon?: string; /** The text and glyph, where the variant's own ink is too quiet to read. */ color?: string; onClick?: () => void; testId?: string; style?: StyleDesc }) {
   const t = useTheme()
   const [hover, setHover] = useState(false)
   const g = BADGE_SIZE[size]
@@ -38,7 +38,7 @@ export function Badge({ children, variant = 'default', size = 'default', icon, o
     success: { bg: tint('--success'), fg: t.v('--success') },
     warning: { bg: tint('--warning'), fg: t.v('--warning') },
   }
-  const l = look[variant]
+  const l = color ? { ...look[variant], fg: color } : look[variant]
   const bg = onClick && hover && l.hover ? l.hover : l.bg
   return (
     <div

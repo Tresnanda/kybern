@@ -141,6 +141,8 @@ const SLOW: &[&str] = &[
     "git.branches",
     "git.commit",
     "threads.diff",
+    "threads.commit",
+    "threads.compare",
     "threads.checkpoints",
     "threads.revert",
     "threads.worktree.inspect",

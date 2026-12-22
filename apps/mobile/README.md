@@ -167,6 +167,36 @@ still appear here. Requests run as regular Claude turns, with approvals visible
 in the conversation. These controls require a daemon with the integrations/artifacts
 RPCs; an older daemon reports an unsupported-method error.
 
+## Interactive replies (Kybern UI)
+
+A ```` ```ui ```` fence in a reply is drawn with native views (`src/kui`); its code runs in the QuickJS sandbox module
+(`modules/kybern-ui-sandbox`), never in Hermes. The catalog, session, limits and copy rules are shared with the desktop
+(`packages/kybern-client/src/ui`).
+
+- `UiBlock.tsx` owns a fence's session, `host.ts` is what a block may do (reply, open, copy) and `replies.ts` reads its
+  answers from the conversation, so an answered block reads as answered after a restart and on another device.
+  A choice whose answer could not be sent opens again.
+- A question asked with a block (`kybern_ask_user` with `ui`) waits in the transcript, in place of the call that asked.
+  `AskBlock.tsx` draws it with one quiet line under it: who waits, the countdown, **Skip**. A control that replies answers
+  it, and so do words typed in the composer; with an attachment they go as a message. `questionModel.ts` holds the rules,
+  `questions.ts` the state: one answer at a time, open again when it could not be sent, a message once nobody waits.
+  `features/WaitingQuestion.tsx` runs the block from the moment the question arrives, wherever the reader is, and puts a
+  small card with **Show** above the composer while the block is out of sight. The plain question card stands in when the
+  block can't be drawn or draws nothing within 4 seconds, and beside a block with nothing to answer with. Activity always
+  shows the plain card. To raise one by hand, run a scratch daemon with `apps/gpuix/src/ui/ask.agent.ts` as its Claude
+  Code (`providers.claude-code.binary`) and send `ask libraries`; `ask.questions.ts` lists the others.
+- The success tap comes when the computer has taken an answer, not at the touch.
+- `render/` draws the nodes. Layout is decided before the first frame from estimated text widths (`metrics.ts`); nothing
+  measures itself and then jumps. One surface at a time: rows, choices and disclosures share `GroupSurface`, which is
+  flat inside a card.
+- Gestures (`gesture.ts`) follow the finger on the UI thread and never wait for the block. A drag starts after 6 points
+  sideways and gives way after 10 up or down; a second finger never moves a value. Each control shows the reader's value
+  until the block has answered the last change (`optimistic.ts`, `settle.ts`), then the block's stands.
+- Motion: parts fade in only while a reply streams. A chart's marker travels only when the block moves it. Only a step
+  crossed, a segment changed and a reply sent use haptics.
+- `kybern://dev-ui` (development builds) is the gallery: `?fixture=<name>` for one block, `&bare=1` without the header,
+  `&stream=1` streamed in, `&w=320` at a width. `src/kui/devBlocks.ts` adds the stress cases.
+
 ## Notes
 
 **Notes** opens from the Threads screen, the iPad sidebar, the home header, and a

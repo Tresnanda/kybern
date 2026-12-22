@@ -26,6 +26,10 @@ import { ThreadImage } from './transcript/ThreadImage.tsx'
 import { AccountNoticeRow } from './transcript/AccountNotice.tsx'
 import { accountNotice } from '../../../packages/kybern-client/src/accountNotices.ts'
 import { MermaidBlock } from './transcript/MermaidBlock.tsx'
+import { UiBlock } from './ui/UiBlock.tsx'
+import { warmUiEngine } from './ui/engine/index.ts'
+import { UI_FENCE } from '../../../packages/kybern-client/src/ui/contract.ts'
+import { uiMessageKey } from '../../../packages/kybern-client/src/ui/replies.ts'
 import { MessageRail, type RailItem } from './transcript/rail.tsx'
 import { createTranscriptNavigation } from './shared/lib/transcriptNavigation.ts'
 import { T } from './transcript/glyphs.ts'
@@ -209,7 +213,7 @@ export function Transcript() {
       const answerSeq = turn.answer?.seq ?? -1
       const parts = markdownParts(answerText)
       // Where each piece sits in the answer's text, so find can tell which row holds a match (`find/jump.ts`).
-      let cursor = 0
+      let cursor = 0, uiIndex = 0
       const locate = (text: string, from: number) => { const at = text ? answerText.indexOf(text, from) : -1; return at < 0 ? from : at }
       for (const [partIndex, part] of parts.entries()) {
         const partKey = `${key}:answer:${part.key}`
@@ -220,6 +224,11 @@ export function Transcript() {
         if (part.kind === 'image') {
           // A Markdown image on its own line (`splitImages`): the image itself, or why it cannot show.
           result.push({ key: partKey, turn, estimate: 234, node: <Row><ThreadImage threadId={threadId!} source={part.text} alt={part.alt ?? ''} at={turn.answer?.at} /></Row> })
+        } else if (part.kind === 'code' && part.language === UI_FENCE) {
+          // A Kybern UI block: the session the live row started (`uiMessageKey` and the fence's index) carries on here.
+          const index = uiIndex++
+          warmUiEngine()
+          result.push({ key: partKey, turn, estimate: 240, node: <Row><UiBlock source={part.text} complete settled messageKey={turn.answer ? uiMessageKey(turn.answer) : key} fence={index} threadId={threadId!} /></Row> })
         } else if (part.kind === 'code' && part.language === 'mermaid') {
           // One row: the header (Preview/Source, expand, copy) and the diagram or its source.
           const state = codeState[partKey] ?? { expanded: false, wrap: false }
@@ -518,7 +527,7 @@ export function Transcript() {
             const mounted = sparse || !windowed || ((freshUntil.get(row.turn) ?? 0) > now && (freshUntil.get(row.turn) ?? 0) < now + 6000) || mountWindow.selected.has(row.key) || row.turn.running || (threadRunning && row.turn === turns.at(-1)) || (index >= mountWindow.range.start && index < mountWindow.range.end)
             const cached = cacheSlots ? slotCache.get(row.key) : undefined
             if(cached?.mounted === mounted && cached.height === height && cached.node === row.node) return cached.element
-            const element = <TranscriptSlot key={row.key} rowKey={row.key} height={height} mounted={mounted} measure={mountWindow.measure} sync={mountWindow.sync}>{row.node}</TranscriptSlot>
+            const element = <TranscriptSlot key={row.key} rowKey={row.key} height={height} mounted={mounted} measure={mountWindow.measure} sync={mountWindow.sync} screen={mountWindow.screen}>{row.node}</TranscriptSlot>
             if(cacheSlots) slotCache.set(row.key, {mounted, height, node:row.node, element})
             return element
           }),

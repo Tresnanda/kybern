@@ -35,6 +35,7 @@ import { terminalCommand, terminalKey, terminalPaste, terminalMouse, terminalVie
 import { SHORTCUT } from '../platform/keys.ts'
 import { Utf8ToUtf32 } from './utf8.ts'
 import { fitTerminal, PANE_BOTTOM, PANE_X, XTERM_X, XTERM_Y } from './fit.ts'
+import { holdTerminalOutput } from './output.ts'
 import { blend, indexedColor, parseCss, terminalColors, terminalPalette, type TerminalPalette } from './palette.ts'
 
 // xterm.js on the desktop: JetBrains Mono 12px, line height 1.35. Its cell is 7 x 21.5 CSS px
@@ -329,8 +330,9 @@ export function Screen({ info, threadId, machineId, width, onTitle, onExit }: { 
     let dropped = false
     const status = client.onStatus(s => { if (s !== 'open') dropped = true; else if (dropped) { dropped = false; model.write('\x1bc'); void attach() } })
     const visibility = onWindowVisibility(shown => { if (shown) { update(v => v + 1); fit() } else { clearTimeout(timer); timer = undefined } })
+    const hold = holdTerminalOutput(client, info.id)
     void attach()
-    return () => { live = false; clearTimeout(timer); clearTimeout(syncGuard); clearTimeout(closing); output(); exited(); lagged(); status(); visibility(); void client.call('terminals.unsubscribe', { terminal_id: info.id }).catch(() => {}) }
+    return () => { live = false; clearTimeout(timer); clearTimeout(syncGuard); clearTimeout(closing); output(); exited(); lagged(); status(); visibility(); hold.release() }
   }, [info.id, model])
   useEffect(() => {
     if (!renderer || !host.current) return

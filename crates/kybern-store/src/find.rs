@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use kybern_protocol::methods::{ThreadFindHit, ThreadFindPart};
-use kybern_protocol::{ContentPart, EventPayload, EventSeq, ThreadId, TranscriptEntry, TurnId};
+use kybern_protocol::{ContentPart, EventPayload, EventSeq, REPLY_MENTION_PREFIX, ThreadId, TranscriptEntry, TurnId};
 use rusqlite::params;
 use serde_json::{Map, Value};
 
@@ -187,16 +187,21 @@ fn snippet(text: &str, start: usize, end: usize) -> String {
     out
 }
 
-/// A prompt's text: its text parts, one line each so no match spans a mention between them.
+/// A prompt's text: its text parts and a Kybern UI reply's label, one line each so no match spans a mention between them.
 fn user_text(parts: &[ContentPart]) -> String {
     let mut out = String::new();
     for part in parts {
-        if let ContentPart::Text { text } = part {
-            if !out.is_empty() {
-                out.push('\n');
+        let text = match part {
+            ContentPart::Text { text } => text,
+            ContentPart::Mention { path, name, display_name } if path.starts_with(REPLY_MENTION_PREFIX) => {
+                display_name.as_ref().unwrap_or(name)
             }
-            out.push_str(text);
+            _ => continue,
+        };
+        if !out.is_empty() {
+            out.push('\n');
         }
+        out.push_str(text);
     }
     out
 }

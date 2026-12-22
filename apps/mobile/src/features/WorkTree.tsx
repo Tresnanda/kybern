@@ -26,7 +26,8 @@ import { basename } from "../../../../packages/kybern-client/src/workRun";
 import { displayCommand } from "../../../../packages/kybern-client/src/displayCommand";
 import { DURATION, EASE_OUT } from "../components/liquid/motion";
 import type { Block } from "../state/transcript";
-import { Markdown } from "../ui/Markdown";
+import { ReplyMarkdown } from "../kui/ReplyMarkdown";
+import { uiMessageKey } from "../../../../packages/kybern-client/src/ui/replies.ts";
 import { Icon, T, Tap } from "../ui/primitives";
 import { radius, useTheme } from "../ui/theme";
 import { SignInButton, ToolDetails } from "./WorkRow";
@@ -315,11 +316,11 @@ export const ThoughtRow = memo(function ThoughtRow({
   );
 });
 
-/** Narration between runs, as prose on the tree. */
-export const NarrationRow = memo(function NarrationRow({ text }: { text: string }) {
+/** Narration between runs, as prose on the tree, with the blocks the agent drew in it. */
+export const NarrationRow = memo(function NarrationRow({ block, threadId, active }: { block: AssistantBlock; threadId: string; active: boolean }) {
   return (
     <View style={{ paddingVertical: 6 }}>
-      <Markdown chat text={text} />
+      <ReplyMarkdown text={block.text} complete={block.complete} active={active} messageKey={uiMessageKey(block)} threadId={threadId} />
     </View>
   );
 });
