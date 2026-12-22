@@ -86,12 +86,16 @@ function pathLength(d: string): number {
 /** A shape's element, its coordinates kept within `limit`, and about how long its outline is. `snap`: an upright or level
  *  line stands on whole pixels, or a hairline smears over two. */
 function shapeGeometry(node: UiElement, limit: number, snap: (v: number) => number = v => v): { geometry: string; length: number } | null {
-  const n = (key: string, fallback = 0) => within(num(node.props, key, fallback), limit)
+  // resvg stores f32 coordinates. Ignore smaller changes in the mask key, but snap lines at full precision first.
+  const coordinate = (value: number) => within(Math.fround(value), limit)
+  const n = (key: string, fallback = 0) => coordinate(num(node.props, key, fallback))
   const size = (key: string, fallback = 0) => Math.max(0, n(key, fallback))
   switch (node.type) {
     case 'Line': {
-      const x = n('x1') === n('x2') ? snap : (v: number) => v, y = n('y1') === n('y2') ? snap : (v: number) => v
-      return { geometry: `line x1="${x(n('x1'))}" y1="${y(n('y1'))}" x2="${x(n('x2'))}" y2="${y(n('y2'))}"`, length: Math.hypot(n('x2') - n('x1'), n('y2') - n('y1')) }
+      const at = (key: string) => within(num(node.props, key, 0), limit)
+      const x1 = at('x1'), x2 = at('x2'), y1 = at('y1'), y2 = at('y2')
+      const x = x1 === x2 ? snap : coordinate, y = y1 === y2 ? snap : coordinate
+      return { geometry: `line x1="${x(x1)}" y1="${y(y1)}" x2="${x(x2)}" y2="${y(y2)}"`, length: Math.hypot(x2 - x1, y2 - y1) }
     }
     case 'Rect': return { geometry: `rect x="${n('x')}" y="${n('y')}" width="${size('width')}" height="${size('height')}" rx="${size('rx', n('radius'))}"`, length: 2 * (size('width') + size('height')) }
     case 'Circle': return { geometry: `circle cx="${n('cx', n('x'))}" cy="${n('cy', n('y'))}" r="${size('r', 4)}"`, length: 2 * Math.PI * size('r', 4) }
@@ -104,7 +108,7 @@ function shapeGeometry(node: UiElement, limit: number, snap: (v: number) => numb
     }
     case 'Polyline': case 'Polygon': {
       const raw = node.props.points
-      const points = Array.isArray(raw) ? raw.flatMap(p => Array.isArray(p) && p.length >= 2 && typeof p[0] === 'number' && typeof p[1] === 'number' ? [`${within(p[0], limit)},${within(p[1], limit)}`] : []).join(' ')
+      const points = Array.isArray(raw) ? raw.flatMap(p => Array.isArray(p) && p.length >= 2 && typeof p[0] === 'number' && typeof p[1] === 'number' ? [`${coordinate(p[0])},${coordinate(p[1])}`] : []).join(' ')
         : typeof raw === 'string' && /^[\d.,\s\-eE]*$/.test(raw) ? withinAll(raw, limit) : ''
       return points ? { geometry: `${node.type === 'Polygon' ? 'polygon' : 'polyline'} points="${points}"`, length: pathLength(`M${points}`) } : null
     }

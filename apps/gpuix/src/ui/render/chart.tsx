@@ -15,13 +15,15 @@
 //
 // Motion. Data the reader is looking at does not ease: the hover point and the readout follow the pointer at once, and so does
 // the selection while it is scrubbed or moved with the arrows. Only a click moves the selected mark, from the old point to the new.
-import { memo, useMemo, useRef, useState } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useGpuix, type PublicInstance } from '@gpuix/react'
 import { uiNameIsUnit, uiWithUnit } from '../../../../../packages/kybern-client/src/ui/catalog.ts'
 import { UI_LIMITS, type UiElement, type UiJson } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import { thinned, UI_DRAW } from '../../../../../packages/kybern-client/src/ui/draw.ts'
 import { useControls } from '../../kit/controls.ts'
 import { DURATION, EASE } from '../../motion/kit.tsx'
+import { onFrame } from '../../native/frame.ts'
+import { observeElementBounds, type LayoutRect } from '../../native/layout.ts'
 import { PATCHED_NATIVE } from '../../native/local-build.ts'
 import { alpha } from '../../transcript/kit.tsx'
 import { ink, Label, REDUCED_MOTION, useTheme } from '../../ui.tsx'
@@ -33,19 +35,29 @@ import { arcPath, areaPath, bandPath, fittingTicks, linePath, niceTicks, smoothP
 import { LeftOut } from './leftOut.tsx'
 import { bool, display, handler, keys, num, oneOf, rows, str, type Row } from './props.ts'
 import { surfaceFill } from './surface.tsx'
-import { textWidth, useMeasuredWidth } from './width.tsx'
+import { textWidth, useAvailable } from './width.tsx'
 
 const KINDS = ['line', 'bar', 'area', 'scatter', 'pie'] as const
 type Kind = (typeof KINDS)[number]
 
 export const Chart = memo(function Chart({ node }: { node: UiElement }) {
   const model = useMemo(() => chartModel(node), [node])
-  const [ref, width] = useMeasuredWidth()
-  const body = !model.data.length || !model.series.length ? <ChartEmpty height={model.height} open={!!node.open} />
+  // Size changes arrive after paint. A synchronous bounds read on mount can wait behind the whole transcript.
+  const given = useAvailable()
+  const [measured, measure] = useState(0)
+  const width = measured || given
+  const empty = !model.data.length || !model.series.length
+  const named = useMemo(() => !empty && namesTooLong(model, width), [model, width])
+  // One series has one readout line. A legend can wrap, and the notice under thinned bars can too.
+  // A fractional grid column rounds differently inside an island. Let its parent place the labels inline.
+  const fixed = given > 0 && Number.isInteger(given) && !empty && !named && model.kind !== 'pie' && model.series.length === 1
+    && (model.kind !== 'bar' || model.total === model.data.length)
+  const body = empty ? <ChartEmpty height={model.height} open={!!node.open} />
     : model.kind === 'pie' ? <Pie node={node} model={model} width={width} />
-    : namesTooLong(model, width) ? <NamedBars node={node} model={model} width={width} />
+    : named ? <NamedBars node={node} model={model} width={width} />
     : <Cartesian node={node} model={model} width={width} />
-  return <div ref={ref} testId={`ui-${node.id}`} role="img" aria-label={`${model.kind} chart of ${model.series.map(s => s.key).join(', ')} by ${model.xKey}`} style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>{body}</div>
+  return <div cache={fixed} onLayout={({ width }) => { if (width && width > 0 && Math.abs(width - measured) >= 0.5) measure(width) }}
+    testId={`ui-${node.id}`} role="img" aria-label={`${model.kind} chart of ${model.series.map(s => s.key).join(', ')} by ${model.xKey}`} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, ...(fixed ? { width: '100%', height: READOUT.height + READOUT.gap + model.height + AXIS.gap + AXIS.lineHeight } : {}) }}>{body}</div>
 })
 
 // ─── The model ────────────────────────────────────────────────────────────
@@ -147,11 +159,17 @@ function Readout({ model, index }: { model: ChartModel; index: number }) {
   const t = useTheme()
   const many = model.series.length > 1
   const text = (s: Series, i: number) => { const v = s.values[i]; return v === undefined || !Number.isFinite(v) ? '—' : uiWithUnit(v, s.unit) }
+  const slots = useMemo(() => many ? model.series.map(s => {
+    const stride = Math.ceil(s.values.length / 60)
+    let width = 0
+    for (let j = 0; j < s.values.length; j += stride) width = Math.max(width, textWidth(text(s, j), 12))
+    return Math.ceil(width * 1.12)
+  }) : [], [model])
   const name = <Label color={t.textSecondary} size={12} lineHeight={18} weight={500} truncate>{model.numericX && (model.xKey.length > 1 || model.kind === 'scatter') ? `${model.xKey} ${model.names[index]}` : model.names[index] ?? ''}</Label>
   if (!many) {
     const s = model.series[0]!
     const named = s.key.length > 1 && !uiNameIsUnit(s.key, s.unit) && s.key !== 'value'
-    return <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'baseline', gap: 8, minHeight: 20, minWidth: 0 }}>
+    return <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'baseline', gap: 8, height: READOUT.height, minWidth: 0 }}>
       <Figures text={text(s, index)} color={t.text} size={14} lineHeight={20} weight={600} />
       {named && <Label color={t.textSecondary} size={12} lineHeight={18} truncate>{s.key}</Label>}
       {name}
@@ -159,11 +177,10 @@ function Readout({ model, index }: { model: ChartModel; index: number }) {
   }
   return <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', columnGap: 16, rowGap: 2, flexWrap: 'wrap', minHeight: 20, minWidth: 0 }}>
     {model.series.map((s, i) => {
-      const slot = Math.max(...s.values.map((_, j) => (j % Math.ceil(s.values.length / 60) ? 0 : textWidth(text(s, j), 12) * 1.12)))
       return <div key={s.key} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 }}>
         <div style={{ width: 8, height: 8, borderRadius: model.kind === 'bar' ? 2 : 4, flexShrink: 0, backgroundColor: chartColor(t, i, model.series.length) }} />
         <Label color={t.textSecondary} size={12} lineHeight={18} truncate>{s.key}</Label>
-        <div style={{ display: 'flex', minWidth: Math.ceil(slot) }}><Figures text={text(s, index)} color={t.text} size={12} lineHeight={18} weight={600} /></div>
+        <div style={{ display: 'flex', minWidth: slots[i] }}><Figures text={text(s, index)} color={t.text} size={12} lineHeight={18} weight={600} /></div>
       </div>
     })}
     {name}
@@ -172,45 +189,95 @@ function Readout({ model, index }: { model: ChartModel; index: number }) {
 
 // ─── Lines, areas, points and columns ─────────────────────────────────────
 
-const AXIS = { size: 11, lineHeight: 14 } as const
+const AXIS = { size: 11, lineHeight: 14, gap: 8 } as const
+const READOUT = { height: 20, gap: 12 } as const
 const COLUMN = { one: 28, many: 14 } as const
+
+/** Moves carry window coordinates. Keep the painted origin while the pointer is here, including across scrolls and resizes.
+ *  Land the first change immediately. If a mouse sends several points in one frame, take only its last one at the next tick. */
+function useChartHover() {
+  const renderer = useGpuix()?.renderer
+  const ref = useRef<PublicInstance | null>(null)
+  const [hover, setHover] = useState<number | null>(null)
+  const latest = useRef<number | null>(null)
+  const frame = useRef<(() => void) | undefined>(undefined)
+  const origin = useRef<LayoutRect | null>(null)
+  const stop = useRef<(() => void) | undefined>(undefined)
+  function bounds() {
+    if (!ref.current || !renderer) return null
+    if (!PATCHED_NATIVE) return renderer.getElementBounds?.(ref.current.id)
+    if (!stop.current) stop.current = observeElementBounds(renderer, ref.current, ({ rect }) => { origin.current = rect })
+    return origin.current ??= renderer.getElementBounds?.(ref.current.id) ?? null
+  }
+  function reset() {
+    stop.current?.()
+    stop.current = undefined
+    origin.current = null
+    frame.current?.()
+    frame.current = undefined
+    latest.current = null
+  }
+  useLayoutEffect(() => reset, [])
+  function move(i: number | null) {
+    if (latest.current === i) return
+    latest.current = i
+    if (frame.current) return
+    setHover(i)
+    frame.current = onFrame(() => {
+      if (latest.current !== i) {
+        i = latest.current
+        setHover(i)
+      } else {
+        frame.current?.()
+        frame.current = undefined
+      }
+    })
+  }
+  return { ref, bounds, hover, latest, move, leave() { reset(); setHover(null) } }
+}
 
 function Cartesian({ node, model, width }: { node: UiElement; model: ChartModel; width: number }) {
   const t = useTheme()
   const c = useControls()
-  const renderer = useGpuix()?.renderer
   const { interactive } = useUi()
   const { selected, select, travel, can } = useSelection(model)
-  const [hover, setHover] = useState<number | null>(null)
-  const plot = useRef<PublicInstance | null>(null)
+  const { ref, bounds, hover: point, move, leave } = useChartHover()
   const pressed = useRef(false)
   const shape = useMemo(() => plotShape(model, width), [model, width])
   const { plotW, height, ticks, xAt, yAt, top } = shape
+  const grid = useMemo(() => ticks.map(v => <div key={v} style={{ position: 'absolute', left: 0, right: 0, top: Math.round(yAt(v)), height: 1, backgroundColor: ink(t, v === 0 ? (t.contrast ? 0.3 : 0.12) : t.contrast ? 0.16 : 0.06), pointerEvents: 'none' }} />), [shape, t])
+  const scale = useMemo(() => <div style={{ position: 'relative', flexGrow: 1, height, minWidth: 0 }}>
+    {ticks.map(v => <div key={v} style={{ position: 'absolute', left: 8, top: yAt(v) - AXIS.lineHeight / 2, height: AXIS.lineHeight, display: 'flex' }}>
+      <Label color={t.textSecondary} size={AXIS.size} lineHeight={AXIS.lineHeight} style={{ whiteSpace: 'nowrap' }}>{tickText(v, model)}</Label>
+    </div>)}
+  </div>, [shape, t, model])
   const n = model.data.length
+  const hover = point !== null && point < n ? point : null
   const shown = hover ?? selected ?? n - 1
+  const columns = model.kind === 'bar'
+  const guide = !columns && hover !== null && hover !== selected ? place(Math.round(xAt(hover)), 0, false) : null
 
   const at = (x: number | undefined): number | null => {
-    const bounds = plot.current ? renderer?.getElementBounds?.(plot.current.id) : null
-    return bounds && x !== undefined ? shape.nearest(x - bounds.x) : null
+    const b = bounds()
+    return b && x !== undefined ? shape.nearest(x - b.x) : null
   }
   const follow = (e: { x?: number }) => {
     const i = at(e.x)
     if (i === null) return
-    if (i !== hover) setHover(i)
+    move(i)
     if (pressed.current) select(i)
   }
-  const columns = model.kind === 'bar'
   const mark = selected !== undefined ? selected : null
   return <>
     <Readout model={model} index={shown} />
-    <div style={{ display: 'flex', flexDirection: 'row', minWidth: 0, marginTop: 12 }}>
-      <div ref={(el: PublicInstance | null) => { plot.current = el }} testId={`ui-${node.id}-plot`}
+    <div style={{ display: 'flex', flexDirection: 'row', minWidth: 0, marginTop: READOUT.gap }}>
+      <div ref={ref} testId={`ui-${node.id}-plot`}
         style={{ position: 'relative', width: plotW, height, flexShrink: 0, borderRadius: 4, ...(can ? { cursor: 'pointer', focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 4 } } : {}) }}
         {...(interactive ? {
           onMouseMove: (e: { x?: number; pressedButton?: number }) => { if (pressed.current && e.pressedButton !== 0) pressed.current = false; follow(e) },
           onMouseDown: (e: { x?: number }) => { const i = at(e.x); if (i !== null) { pressed.current = true; select(i) } },
           onMouseUp: () => { pressed.current = false },
-          onMouseLeave: () => { pressed.current = false; setHover(null) },
+          onMouseLeave: () => { pressed.current = false; leave() },
         } : {})}
         {...(can ? { tabIndex: 0, role: 'slider', 'aria-label': model.xKey || 'Point', 'aria-valuetext': model.names[shown], onKeyDown: (e: { key?: string; preventDefault?: () => void }) => {
           // The arrows move the selection a point at a time, as they would a slider's thumb.
@@ -220,9 +287,9 @@ function Cartesian({ node, model, width }: { node: UiElement; model: ChartModel;
           e.preventDefault?.()
           select(Math.max(0, Math.min(n - 1, to)))
         } } : {})}>
-        {ticks.map(v => <div key={v} style={{ position: 'absolute', left: 0, right: 0, top: Math.round(yAt(v)), height: 1, backgroundColor: ink(t, v === 0 ? (t.contrast ? 0.3 : 0.12) : t.contrast ? 0.16 : 0.06), pointerEvents: 'none' }} />)}
+        {grid}
         {columns && hover !== null && <div style={{ position: 'absolute', top: 0, height, left: shape.band * hover, width: shape.band, borderRadius: 6, backgroundColor: ink(t, 0.045), pointerEvents: 'none' }} />}
-        {!columns && hover !== null && hover !== mark && <div style={{ position: 'absolute', top: 0, height, left: Math.round(xAt(hover)), width: 1, backgroundColor: ink(t, 0.16), pointerEvents: 'none' }} />}
+        {guide && <div paintTransform={guide.paintTransform} style={{ position: 'absolute', ...guide.at, height, width: 1, backgroundColor: ink(t, 0.16), pointerEvents: 'none' }} />}
         {!columns && mark !== null && <Rule x={xAt(mark)} height={height} travel={travel} />}
         <Marks model={model} shape={shape} active={columns ? mark : null} />
         {/* The newest point is the one the readout names until the reader looks at another. */}
@@ -232,11 +299,7 @@ function Cartesian({ node, model, width }: { node: UiElement; model: ChartModel;
           return Number.isFinite(v) ? <Dot key={`${k}:${s.key}`} x={xAt(i)} y={yAt(v)} color={chartColor(t, j, model.series.length)} travel={k === 1 && travel} big={k === 1} /> : null
         }))}
       </div>
-      <div style={{ position: 'relative', flexGrow: 1, height, minWidth: 0 }}>
-        {ticks.map(v => <div key={v} style={{ position: 'absolute', left: 8, top: yAt(v) - AXIS.lineHeight / 2, height: AXIS.lineHeight, display: 'flex' }}>
-          <Label color={t.textSecondary} size={AXIS.size} lineHeight={AXIS.lineHeight} style={{ whiteSpace: 'nowrap' }}>{tickText(v, model)}</Label>
-        </div>)}
-      </div>
+      {scale}
     </div>
     <Names model={model} shape={shape} active={hover ?? mark} />
     {/* A thinned line still has its shape and every peak; a missing column is a value nobody sees. */}
@@ -306,7 +369,9 @@ function Lines({ model, shape, dark }: { model: ChartModel; shape: PlotShape; da
   const over = 4
   const layers = useMemo(() => series.map((s, k) => {
     const points = s.values.map((_, i): Point | null => { const v = top(i, k); return Number.isFinite(v) ? { x: xAt(i) + over, y: yAt(v) + over } : null })
-    const dots = (r: number, which: (p: Point | null, i: number) => boolean) => points.map((p, i) => (p && which(p, i) ? `<circle cx="${p.x}" cy="${p.y}" r="${r}" fill="#000"/>` : '')).join('')
+    if (!points.some(Boolean)) return null
+    // Match the renderer's f32 coordinates: two numerically different inputs can be the same sprite.
+    const dots = (r: number, which: (p: Point | null, i: number) => boolean) => points.map((p, i) => (p && which(p, i) ? `<circle cx="${Math.fround(p.x)}" cy="${Math.fround(p.y)}" r="${r}" fill="#000"/>` : '')).join('')
     // A point between two gaps has no line to be on; it still happened.
     const lonely = (_: Point | null, i: number) => !points[i - 1] && !points[i + 1]
     const zero = yAt(Math.max(lo, Math.min(0, hi))) + over
@@ -317,8 +382,12 @@ function Lines({ model, shape, dark }: { model: ChartModel; shape: PlotShape; da
       const smooth = !stacked && n <= SMOOTH
       line = `<path d="${smooth ? smoothPath(points) : linePath(points)}" ${LINE}/>` + dots(3, lonely)
       // One line alone gets a faint ground under it, down to the plot's floor.
-      if (kind === 'line' && series.length === 1) fill = `<path d="${areaPath(points, height + over, smooth)}" fill="url(#f)"/>`
-      if (kind === 'area') fill = `<path d="${stacked ? bandPath(points, points.map((_, i) => ({ x: xAt(i) + over, y: yAt(base(i, k)) + over }))) : areaPath(points, zero, smooth)}" fill="${stacked ? '#000' : 'url(#f)'}"/>`
+      const area = kind === 'line' && series.length === 1 ? areaPath(points, height + over, smooth)
+        : kind !== 'area' ? ''
+        : stacked ? bandPath(points, points.map((_, i) => ({ x: xAt(i) + over, y: yAt(base(i, k)) + over })))
+        : areaPath(points, zero, smooth)
+      // A lone point or a run of gaps has no area. Even an empty path costs a full plot-sized mask.
+      if (area) fill = `<path d="${area}" fill="${stacked ? '#000' : 'url(#f)'}"/>`
     }
     const w = plotW + over * 2, h = height + over * 2
     if (fill && !stacked) fill = FADE + fill
@@ -328,8 +397,8 @@ function Lines({ model, shape, dark }: { model: ChartModel; shape: PlotShape; da
   const wash = (stacked ? 0.22 : kind === 'line' ? 0.16 : 0.24) * (dark ? 1.3 : 1)
   const box = { position: 'absolute', left: -over, top: -over, width: plotW + over * 2, height: height + over * 2, pointerEvents: 'none' } as const
   return <>
-    {layers.map((layer, i) => layer.fill && <svg key={`${layer.key}:fill`} source={layer.fill} style={{ ...box, color: chartColor(t, i, series.length), opacity: wash }} />)}
-    {layers.map((layer, i) => <svg key={layer.key} source={layer.line} style={{ ...box, color: chartColor(t, i, series.length), ...(kind === 'scatter' ? { opacity: 0.85 } : {}) }} />)}
+    {layers.map((layer, i) => layer?.fill && <svg key={`${layer.key}:fill`} source={layer.fill} style={{ ...box, color: chartColor(t, i, series.length), opacity: wash }} />)}
+    {layers.map((layer, i) => layer && <svg key={layer.key} source={layer.line} style={{ ...box, color: chartColor(t, i, series.length), ...(kind === 'scatter' ? { opacity: 0.85 } : {}) }} />)}
   </>
 }
 
@@ -400,11 +469,15 @@ function Names({ model, shape, active }: { model: ChartModel; shape: PlotShape; 
     return model.names.map((text, i) => ({ key: i, text, x: xAt(i), index: i }))
       .filter(({ index: i, x }) => i === n - 1 || (i! % every === 0 && (every === 1 || xAt(n - 1) - x >= wide * 1.4)))
   }, [model, shape])
-  return <div style={{ position: 'relative', height: AXIS.lineHeight, marginTop: 8, width: plotW }}>
-    {plotW > 0 && labels.map(label => {
-      const box = model.kind === 'bar' && n <= 12 ? Math.max(28, band - 4) : Math.min(140, textWidth(label.text, AXIS.size) * 1.08 + 4)
-      // The first and the last stay inside the plot, on its edges.
-      const left = Math.max(0, Math.min(plotW - box, label.x - box / 2))
+  const placed = useMemo(() => labels.map(label => {
+    const box = model.kind === 'bar' && n <= 12 ? Math.max(28, band - 4) : Math.min(140, textWidth(label.text, AXIS.size) * 1.08 + 4)
+    // The first and the last stay inside the plot, on its edges.
+    const left = Math.max(0, Math.min(plotW - box, label.x - box / 2))
+    return { ...label, box, left }
+  }), [labels, shape])
+  return <div style={{ position: 'relative', height: AXIS.lineHeight, marginTop: AXIS.gap, width: plotW }}>
+    {plotW > 0 && placed.map(label => {
+      const { box, left } = label
       return <div key={label.key} style={{ position: 'absolute', top: 0, height: AXIS.lineHeight, width: box, left, display: 'flex', flexDirection: 'row', justifyContent: left <= 0 ? 'flex-start' : left >= plotW - box ? 'flex-end' : 'center' }}>
         <Label color={label.index !== null && label.index === active ? t.text : t.textSecondary} size={AXIS.size} lineHeight={AXIS.lineHeight} truncate>{label.text}</Label>
       </div>
@@ -447,13 +520,15 @@ function NamedBars({ node, model, width }: { node: UiElement; model: ChartModel;
 // ─── Pie ──────────────────────────────────────────────────────────────────
 
 const SLICES = 6
+const Slice = memo(function Slice({ source, size, color, dim }: { source: string; size: number; color: string; dim: boolean }) {
+  return <svg source={source} style={{ position: 'absolute', left: 0, top: 0, width: size, height: size, color, opacity: dim ? 0.35 : 1, pointerEvents: 'none' }} />
+})
+
 function Pie({ node, model, width }: { node: UiElement; model: ChartModel; width: number }) {
   const t = useTheme()
   const c = useControls()
-  const renderer = useGpuix()?.renderer
   const { selected, select, can } = useSelection(model)
-  const [hover, setHover] = useState<number | null>(null)
-  const ring = useRef<PublicInstance | null>(null)
+  const { ref, bounds, hover, latest, move, leave } = useChartHover()
   const s = model.series[0]!
   const size = Math.min(model.height, 200, width)
   const { parts, total, cut } = useMemo(() => {
@@ -472,9 +547,9 @@ function Pie({ node, model, width }: { node: UiElement; model: ChartModel; width
       return { ...part, end, share: Math.round((part.value / total) * 100), source: part.value > 0 ? svgDoc(size, size, `<path d="${arcPath(size / 2, size / 2, size / 2, size * 0.395, start + gap, Math.max(start + gap, end - gap))}" fill="#000"/>`) : null }
     }) }
   }, [model, size])
-  const active = hover ?? (selected !== undefined && selected < parts.length ? selected : null)
+  const active = hover !== null && hover < parts.length ? hover : selected !== undefined && selected < parts.length ? selected : null
   const over = (e: { x?: number; y?: number }): number | null => {
-    const b = ring.current ? renderer?.getElementBounds?.(ring.current.id) : null
+    const b = bounds()
     if (!b || e.x === undefined || e.y === undefined) return null
     const x = e.x - b.x - size / 2, y = e.y - b.y - size / 2, r = Math.hypot(x, y)
     if (r > size / 2 || r < size * 0.36) return null
@@ -486,16 +561,16 @@ function Pie({ node, model, width }: { node: UiElement; model: ChartModel; width
   const beside = width >= size + 24 + 180
   const shown = active === null ? null : parts[active]
   return <div style={{ display: 'flex', flexDirection: beside ? 'row' : 'column', alignItems: beside ? 'center' : 'stretch', gap: beside ? 28 : 16, minWidth: 0 }}>
-    <div ref={(el: PublicInstance | null) => { ring.current = el }} onMouseMove={(e: { x?: number; y?: number }) => { const i = over(e); if (i !== hover) setHover(i) }} onMouseLeave={() => setHover(null)} onClick={() => { if (hover !== null) select(hover) }}
+    <div cache ref={ref} onMouseMove={(e: { x?: number; y?: number }) => move(over(e))} onMouseLeave={leave} onClick={() => { if (latest.current !== null && latest.current < parts.length) select(latest.current) }}
       style={{ position: 'relative', width: size, height: size, flexShrink: 0, alignSelf: 'center' }}>
-      {parts.map((part, i) => part.source && <svg key={i} source={part.source} style={{ position: 'absolute', left: 0, top: 0, width: size, height: size, color: hue(i), opacity: active === null || active === i ? 1 : 0.35, pointerEvents: 'none' }} />)}
+      {parts.map((part, i) => part.source && <Slice key={i} source={part.source} size={size} color={hue(i)} dim={active !== null && active !== i} />)}
       <div style={{ position: 'absolute', left: 0, top: 0, width: size, height: size, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
         <text style={{ color: t.text, fontSize: 22, lineHeight: 28, fontWeight: 600, fontFamily: UI_FONT }}>{shown ? `${shown.share}%` : s.unit === '%' ? '' : uiWithUnit(total, s.unit)}</text>
         {(shown || s.unit !== '%') && <div style={{ display: 'flex', maxWidth: size * 0.62 }}><Label color={t.textSecondary} size={12} lineHeight={16} truncate>{shown ? shown.name : 'Total'}</Label></div>}
       </div>
     </div>
-    <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0, maxWidth: beside ? 300 : undefined }} onMouseLeave={() => setHover(null)}>
-      {parts.map((part, i) => <div key={i} testId={`ui-${node.id}-slice-${i}`} onMouseEnter={() => setHover(i)} aria-label={`${part.name}: ${part.share}%`} {...(can ? { role: 'button', tabIndex: 0, onClick: () => select(i), onKeyDown: (e: { key?: string }) => { if (e.key === 'enter' || e.key === 'space') select(i) } } : {})}
+    <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0, maxWidth: beside ? 300 : undefined }} onMouseLeave={leave}>
+      {parts.map((part, i) => <div key={i} testId={`ui-${node.id}-slice-${i}`} onMouseEnter={() => move(i)} aria-label={`${part.name}: ${part.share}%`} {...(can ? { role: 'button', tabIndex: 0, onClick: () => select(i), onKeyDown: (e: { key?: string }) => { if (e.key === 'enter' || e.key === 'space') select(i) } } : {})}
         style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, height: 28, paddingLeft: 8, paddingRight: 8, marginLeft: -8, marginRight: -8, borderRadius: 8, backgroundColor: i === active ? ink(t, 0.05) : undefined, ...(can ? { cursor: 'pointer', focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: -2 } } : {}) }}>
         <div style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, backgroundColor: hue(i) }} />
         <div style={{ display: 'flex', flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}><Label color={t.text} size={13} lineHeight={18} truncate>{part.name}</Label></div>
