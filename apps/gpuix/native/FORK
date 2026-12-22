@@ -70,7 +70,9 @@ repo=https://github.com/Tresnanda/gpuix.git
 # gpuix `clip-text` (#451): one commit on 848621a: the renderer's writeClipboardText and readClipboardText (GPUI
 # write_to_clipboard / read_from_clipboard text), which platform/os.ts uses on Windows instead of a PowerShell child per
 # copy. No zed or shader change. Fast-forwarded into gpuix `next` and `kybern` (27f53ff, 2026-12-10).
-commit=27f53ff5f3d0a4b86705120ef1e37a72aba5aba1
+# gpuix `taffy-cache`: one commit on 27f53ff: taffy 0.13.0 vendored (packages/native/vendor/taffy, KYBERN.md there) with a two-way
+# measurement cache, so nested flex columns no longer cost 2^depth (a ```ui block took 3.5 s a layout). No zed or shader change.
+commit=0413742be6bd1c8618b6378c4fae9c69901a0aae
 # The zed submodule commit `commit` records; update.sh refuses a checkout that differs.
 zed=87404afbd96468f1e69a73dbd8952fed8a4c45ce
 # The upstream tag `commit` is based on. It must be `@gpuix/native@<VERSION>`.
