@@ -23,14 +23,15 @@ import { SELECT } from "../../components/liquid/motion";
 import { T } from "../../ui/primitives";
 import { radius, useTheme } from "../../ui/theme";
 import { chartModel, closest, type ChartModel, type Series } from "./chartModel";
-import { alpha, seriesColor, useKept, useLeading, useLines, useTextFactor, useUi, useWidth } from "./context";
-import { arcPath, areaPath, bandPath, fittingTicks, linePath, niceTicks, tickLabel, type Point } from "./geometry";
+import { UI_RING_REST, uiRingStep } from "../../../../../packages/kybern-client/src/ui/hues.ts";
+import { alpha, chartColor, useKept, useLeading, useLines, useTextFactor, useUi, useWidth } from "./context";
+import { arcPath, areaPath, bandPath, fittingTicks, linePath, niceTicks, smoothPath, tickLabel, type Point } from "./geometry";
 import { fingerPan, useFinger, useLatest, type Finger } from "./gesture";
 import { LeftOut } from "./leftOut";
 import { textWidth } from "./metrics";
 import { useOptimistic, useSend, useThrottled } from "./optimistic";
 import { tick } from "./slider";
-import { Hairline, LEAD_GAP, PressRow, TARGET } from "./surface";
+import { LEAD_GAP, PressRow, TARGET } from "./surface";
 
 const TABULAR = { fontVariant: ["tabular-nums" as const] };
 /** Above and below the plot's own lines, so a marker on the edge is whole. */
@@ -271,7 +272,7 @@ function Cartesian(props: ChartProps) {
               <>
                 <Rule at={at} travel={travel} first={shown} xs={xs} height={height} />
                 {series.map((s, k) => (
-                  <Dot key={s.key} at={at} travel={travel} first={shown} xs={xs} ys={g.ys[k]!} color={seriesColor(dark, k)} />
+                  <Dot key={s.key} at={at} travel={travel} first={shown} xs={xs} ys={g.ys[k]!} color={chartColor(dark, k, series.length)} />
                 ))}
               </>
             ) : null}
@@ -314,9 +315,8 @@ function AxisText({ children }: { children: string }) {
   );
 }
 
-function Swatch({ index }: { index: number }) {
-  const { dark } = useTheme();
-  return <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: seriesColor(dark, index) }} />;
+function Swatch({ color }: { color: string }) {
+  return <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }} />;
 }
 
 /** Follows `at` to a point's position: at once while the finger scrubs, on the selection spring after a tap. */
@@ -340,7 +340,7 @@ function useAt(at: SharedValue<number>, travel: SharedValue<boolean>, first: num
  * covers it. Two and more are their own legend: each name keeps its place beside its colour and only the values change.
  */
 function Readout({ model, index, at, travel, first, xs, room }: { model: ChartModel; index: number; at: SharedValue<number>; travel: SharedValue<boolean>; first: number; xs: number[]; room: number }) {
-  const { colors } = useTheme();
+  const { colors, dark } = useTheme();
   const x = useAt(at, travel, first, xs);
   const width = useSharedValue(0);
   const place = useAnimatedStyle(() => ({ opacity: width.get() ? 1 : 0, transform: [{ translateX: Math.max(0, Math.min(room - width.get(), x.get() - width.get() / 2)) }] }));
@@ -361,7 +361,7 @@ function Readout({ model, index, at, travel, first, xs, room }: { model: ChartMo
         </T>
         {series.map((s, i) => (
           <View key={s.key} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Swatch index={i} />
+            <Swatch color={chartColor(dark, i, series.length)} />
             <T variant="footnote" tone="secondary">
               {s.key}
             </T>
@@ -424,26 +424,29 @@ const Plot = memo(function Plot({ model, g }: { model: ChartModel; g: Geometry }
       <Defs>
         {series.map((s, k) => (
           <LinearGradient key={s.key} id={`fill${k}`} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor={seriesColor(dark, k)} stopOpacity={dark ? 0.26 : 0.16} />
-            <Stop offset="1" stopColor={seriesColor(dark, k)} stopOpacity={0.02} />
+            <Stop offset="0" stopColor={chartColor(dark, k, series.length)} stopOpacity={(dark ? 1.3 : 1) * (kind === "line" ? 0.16 : 0.24)} />
+            <Stop offset="1" stopColor={chartColor(dark, k, series.length)} stopOpacity={0} />
           </LinearGradient>
         ))}
       </Defs>
       {g.ticks.map(({ v, y }) => (
-        <Line key={v} x1={0} x2={plot} y1={y} y2={y} stroke={alpha(colors.ink, v === 0 ? 0.18 : 0.08)} strokeWidth={1} />
+        <Line key={v} x1={0} x2={plot} y1={y} y2={y} stroke={alpha(colors.ink, v === 0 ? 0.14 : 0.07)} strokeWidth={1} />
       ))}
       {kind === "bar" ? (
         <Bars model={model} g={g} />
       ) : (
         series.map((s, k) => {
-          const color = seriesColor(dark, k);
+          const color = chartColor(dark, k, series.length);
           const points = xs.map((x, i): Point | null => (Number.isFinite(ys[k]![i]!) ? { x, y: ys[k]![i]! } : null));
-          const fill = kind !== "area" ? "" : stacked ? bandPath(points, xs.map((x, i) => ({ x, y: yAt(base(i, k)) }))) : areaPath(points, yAt(Math.max(g.lo, 0)));
+          // A stacked band is bounded by straight lines, and so many points draw their own curve.
+          const smooth = !stacked && n <= 80;
+          const alone = kind === "line" && series.length === 1;
+          const fill = alone ? areaPath(points, yAt(g.lo), smooth) : kind !== "area" ? "" : stacked ? bandPath(points, xs.map((x, i) => ({ x, y: yAt(base(i, k)) }))) : areaPath(points, yAt(Math.max(g.lo, 0)), smooth);
           return (
             <G key={s.key}>
               {fill ? <Path d={fill} fill={stacked ? color : `url(#fill${k})`} fillOpacity={stacked ? 0.28 : 1} /> : null}
-              {kind !== "scatter" ? <Path d={linePath(points)} stroke={color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" fill="none" /> : null}
-              {kind === "scatter" || (kind === "line" && n <= 12)
+              {kind !== "scatter" ? <Path d={smooth ? smoothPath(points) : linePath(points)} stroke={color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" fill="none" /> : null}
+              {kind === "scatter"
                 ? points.map((p, i) => (p ? <Circle key={i} cx={p.x} cy={p.y} r={kind === "scatter" ? 4 : 2.5} fill={color} fillOpacity={kind === "scatter" ? 0.8 : 1} /> : null))
                 : null}
             </G>
@@ -459,8 +462,8 @@ function Bars({ model: { series, stacked, names }, g }: { model: ChartModel; g: 
   const { band, yAt, zero, top, base, value } = g;
   const side = series.length > 1 && !stacked;
   // Bars keep a finger's width at most: two bars across a phone are not two slabs.
-  const group = Math.min(band * (side ? 0.72 : 0.56), side ? 34 * series.length : 44);
-  const gap = side ? 2 : 0;
+  const group = Math.min(band * (side ? 0.7 : 0.54), side ? 20 * series.length : 32);
+  const gap = side ? (band / series.length > 14 ? 4 : 2) : 0;
   const bar = Math.max(1, side ? (group - gap * (series.length - 1)) / series.length : group);
   return (
     <>
@@ -475,7 +478,7 @@ function Bars({ model: { series, stacked, names }, g }: { model: ChartModel; g: 
           const x = band * i + (band - group) / 2 + (side ? k * (bar + gap) : 0);
           const r = last ? Math.min(4, bar / 2, h / 2) : 0;
           // Round at the value, square on the baseline it grows from.
-          return <Path key={`${i}:${s.key}`} d={barPath(x, Math.min(y, from), bar, h, r, v < 0 && !stacked)} fill={seriesColor(dark, k)} />;
+          return <Path key={`${i}:${s.key}`} d={barPath(x, Math.min(y, from), bar, h, r, v < 0 && !stacked)} fill={chartColor(dark, k, series.length)} />;
         }),
       )}
     </>
@@ -570,7 +573,7 @@ function NamedBars(props: ChartProps) {
               {valueText(s, i)}
             </T>
           </View>
-          <View style={{ width: `${Math.max(1, ((s.values[i] || 0) / max) * 100)}%`, height: 8, borderTopRightRadius: 4, borderBottomRightRadius: 4, backgroundColor: seriesColor(dark, 0), opacity: active < 0 || active === i ? 1 : 0.35 }} />
+          <View style={{ width: `${Math.max(1, ((s.values[i] || 0) / max) * 100)}%`, height: 8, borderRadius: 3, backgroundColor: chartColor(dark, 0, 1), opacity: active < 0 || active === i ? 1 : 0.35 }} />
         </PressRow>
       ))}
     </View>
@@ -605,13 +608,13 @@ function Pie(props: ChartProps) {
         const start = at;
         const end = at + (part.value / total) * Math.PI * 2;
         at = end;
-        return { ...part, end, share: `${Math.round((part.value / total) * 100)}%`, d: arcPath(size / 2, size / 2, size / 2, size * 0.34, start + gap, Math.max(start + gap, end - gap)) };
+        return { ...part, end, share: `${Math.round((part.value / total) * 100)}%`, d: arcPath(size / 2, size / 2, size / 2, size * 0.395, start + gap, Math.max(start + gap, end - gap)) };
       }),
     };
   }, [s, names, size]);
   const active = picked < parts.length ? picked : -1;
   // What is folded together is nobody's: it takes the grey.
-  const hue = (i: number) => (cut && i === parts.length - 1 ? 6 : i);
+  const hue = (i: number) => (cut && i === parts.length - 1 ? UI_RING_REST[dark ? "dark" : "light"] : uiRingStep(dark ? "dark" : "light", i));
   const choose = (i: number) => {
     if (i === active || i < 0) return;
     point(i);
@@ -636,20 +639,20 @@ function Pie(props: ChartProps) {
         <View accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={{ width: size, height: size, alignSelf: "center" }}>
           <Svg width={size} height={size} pointerEvents="none">
             {parts.map((part, i) => (
-              <Path key={i} d={part.d} fill={seriesColor(dark, hue(i))} opacity={active < 0 || active === i ? 1 : 0.35} />
+              <Path key={i} d={part.d} fill={hue(i)} opacity={active < 0 || active === i ? 1 : 0.35} />
             ))}
           </Svg>
           <View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, width: size, height: size, alignItems: "center", justifyContent: "center" }}>
             <T variant="headline" maxFontSizeMultiplier={1.3} style={[TABULAR, leading]}>
               {middle}
             </T>
+            {middle ? <T variant="caption" tone="secondary" numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ maxWidth: size * 0.62 }}>{active >= 0 ? parts[active]!.name : "Total"}</T> : null}
           </View>
         </View>
       </GestureDetector>
       <View accessibilityLabel={`${s.key} by ${xKey}, shares of ${uiWithUnit(total, s.unit)}`} style={beside ? { flex: 1, minWidth: 0 } : undefined}>
         {parts.map((part, i) => (
           <View key={i}>
-            {i > 0 ? <Hairline inset={8 + LEAD_GAP} /> : null}
             <PressRow
               bleed={8}
               disabled={!interactive}
@@ -659,7 +662,7 @@ function Pie(props: ChartProps) {
               onPress={() => choose(i)}
               style={{ flexDirection: "row", alignItems: "center", gap: LEAD_GAP, minHeight: TARGET - 4 }}
             >
-              <Swatch index={hue(i)} />
+              <Swatch color={hue(i)} />
               <T variant="subhead" numberOfLines={2} style={{ flex: 1, fontWeight: i === active ? "600" : "400" }}>
                 {part.name}
               </T>

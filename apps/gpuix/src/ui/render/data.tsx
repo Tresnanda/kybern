@@ -1,5 +1,5 @@
 // Data: Stat, List/Item, Progress, Meter, Timeline/Event, Steps/Step, Image. (`Table` is in `table.tsx`.)
-import { useMemo, type ReactNode } from 'react'
+import { useContext, useMemo, type ReactNode } from 'react'
 import type { PaintTransformProps } from '@gpuix/native/host'
 import type { UiElement, UiJson, UiNode } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import { Button } from '../../kit/Button.tsx'
@@ -10,10 +10,12 @@ import { alpha } from '../../transcript/kit.tsx'
 import { RemoteImageGate } from '../remoteImage.tsx'
 import { ThreadImage } from '../../transcript/ThreadImage.tsx'
 import { ink, Label, REDUCED_MOTION, useTheme } from '../../ui.tsx'
-import { CAPTION, GAP, HEADING, UI_FONT, useKept, useUi, VALUE } from './context.tsx'
+import { CAPTION, DeltaUnder, GAP, HEADING, UI_FONT, useKept, useUi, VALUE } from './context.tsx'
 import { Figures, splitUnit } from './figures.tsx'
 import { Flow } from './flow.tsx'
 import { PROJECT, ProjectRows, type GroupRow } from './groups.tsx'
+import { IconTile } from './layout.tsx'
+import { iconSource } from './text.tsx'
 import { UiChildren, UiNodeView } from './Node.tsx'
 import { bool, display, json, num, oneOf, str, textOf } from './props.ts'
 import { INKS, inkColor, textColor, TONES, type UiInk, type UiTone } from './tones.ts'
@@ -25,19 +27,30 @@ export function Stat({ node }: { node: UiElement }) {
   const value = display(json(node.props, 'value') ?? (textOf(node.children).trim() || undefined))
   const hint = str(node.props, 'hint')
   const parts = splitUnit(value)
+  const under = useContext(DeltaUnder)
   const delta = deltaOf(json(node.props, 'delta'))
   const better = oneOf(node.props, 'better', ['up', 'down', 'none'], 'up')
   const good = delta && delta.sign !== 0 && better !== 'none' ? (delta.sign > 0) === (better === 'up') : null
   return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
     {label && <Label color={t.textSecondary} size={CAPTION.size} lineHeight={CAPTION.lineHeight} weight={500} style={{ whiteSpace: 'normal', marginBottom: 1 }}>{label}</Label>}
-    <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'baseline', columnGap: 8, flexWrap: 'wrap' }}>
+    <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', columnGap: 8, rowGap: 4, flexWrap: 'wrap' }}>
       <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'baseline', gap: 4, minWidth: 0 }}>
         <text style={{ color: t.text, fontSize: VALUE.size, lineHeight: VALUE.lineHeight, fontWeight: VALUE.weight, fontFamily: UI_FONT, userSelect: 'text', minWidth: 0 }}>{parts ? parts[0] : value || '—'}</text>
         {parts && <text style={{ color: t.textSecondary, fontSize: 14, lineHeight: 20, fontWeight: 500, fontFamily: UI_FONT, userSelect: 'text', flexShrink: 0 }}>{parts[1]}</text>}
       </div>
-      {delta && <Label color={good === null ? t.textSecondary : textColor(t, good ? 'success' : 'danger')} size={13} lineHeight={18} weight={500}>{delta.text}</Label>}
+      {delta && !under && <Delta text={delta.text} good={good} />}
     </div>
-    {hint && <Label color={t.textSecondary} size={CAPTION.size} lineHeight={CAPTION.lineHeight} style={{ whiteSpace: 'normal' }}>{hint}</Label>}
+    {delta && under && <div style={{ display: 'flex', flexDirection: 'row', marginTop: 4 }}><Delta text={delta.text} good={good} /></div>}
+    {hint && <Label color={t.textSecondary} size={CAPTION.size} lineHeight={CAPTION.lineHeight} style={{ whiteSpace: 'normal', marginTop: 2 }}>{hint}</Label>}
+  </div>
+}
+
+/** A change, as a small pill in the colour of what it means. */
+function Delta({ text, good }: { text: string; good: boolean | null }) {
+  const t = useTheme()
+  const color = good === null ? t.textSecondary : textColor(t, good ? 'success' : 'danger')
+  return <div style={{ display: 'flex', alignItems: 'center', height: 20, paddingLeft: 7, paddingRight: 7, borderRadius: 10, backgroundColor: good === null ? ink(t, 0.06) : alpha(color, t.variant === 'dark' ? 0.16 : 0.1) }}>
+    <Label color={color} size={12} lineHeight={16} weight={500} style={{ whiteSpace: 'nowrap' }}>{text}</Label>
   </div>
 }
 
@@ -74,18 +87,28 @@ export function List({ node }: { node: UiElement }) {
     return out.length && out.every(r => r !== null) ? (out as GroupRow[]) : null
   }, [items])
   if (rows) return <ProjectRows testId={`ui-${node.id}`} rows={rows} />
-  const marker = ordered ? 22 : 18
+  const iconOf = (item: UiNode) => (item.kind === 'element' && item.type === 'Item' ? iconSource(str(item.props, 'icon')) : undefined)
+  const pictured = !ordered && items.some(iconOf)
+  const marker = pictured ? 40 : ordered ? 30 : 18
   const edged = (item: UiNode) => { const lead = item.kind === 'element' && item.type === 'Item' ? item.children.find(c => !blank(c)) : item; return !!lead && lead.kind === 'element' && (EDGED.has(lead.type) || PROJECT.has(lead.type)) }
   const plain = items.every(edged)
-  return <div testId={`ui-${node.id}`} role="list" style={{ display: 'flex', flexDirection: 'column', gap: plain ? 12 : 6, minWidth: 0 }}>
+  return <div testId={`ui-${node.id}`} role="list" style={{ display: 'flex', flexDirection: 'column', gap: plain ? 12 : pictured ? 12 : ordered ? 8 : 6, minWidth: 0 }}>
     {items.map((item, i) => <div key={item.id} role="listitem" style={{ display: 'flex', flexDirection: 'row', alignItems: 'flex-start', minWidth: 0 }}>
-      {!plain && <div style={{ width: marker, flexShrink: 0, display: 'flex', flexDirection: 'row', paddingTop: ordered ? 0 : 9 }}>
-        {ordered ? <Label color={t.textSecondary} size={14} lineHeight={22}>{`${i + 1}.`}</Label> : edged(item) ? null : <div style={{ width: 4, height: 4, marginLeft: 3, borderRadius: 2, backgroundColor: t.textSecondary }} />}
+      {!plain && <div style={{ width: marker, flexShrink: 0, display: 'flex', flexDirection: 'row', paddingTop: ordered || iconOf(item) ? 0 : 9 }}>
+        {ordered ? <Count n={i + 1} /> : iconOf(item) ? <IconTile icon={iconOf(item)!} name={str((item as UiElement).props, 'icon')} tone="neutral" size={28} /> : edged(item) ? null : <div style={{ width: 4, height: 4, marginLeft: 3, borderRadius: 2, backgroundColor: t.textSecondary }} />}
       </div>}
-      <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, ...(iconOf(item) ? { paddingTop: 3 } : {}) }}>
         <Available width={plain ? width : width - marker}>{item.kind === 'element' && item.type === 'Item' ? <Item node={item} /> : <UiNodeView node={item} />}</Available>
       </div>
     </div>)}
+  </div>
+}
+
+/** An ordered item's number, in a disc as high as its first line. */
+function Count({ n }: { n: number }) {
+  const t = useTheme()
+  return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: 20, minWidth: 20, paddingLeft: n > 9 ? 5 : 0, paddingRight: n > 9 ? 5 : 0, marginTop: 1, borderRadius: 10, backgroundColor: ink(t, t.variant === 'dark' ? 0.09 : 0.06) }}>
+    <Label color={t.textSecondary} size={11} lineHeight={14} weight={600}>{`${n}`}</Label>
   </div>
 }
 
@@ -93,10 +116,11 @@ export function Item({ node }: { node: UiElement }) {
   const t = useTheme()
   const title = str(node.props, 'title')
   const detail = str(node.props, 'detail')
+  const more = node.children.some(c => !blank(c))
   return <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-    {title && <text style={{ color: t.text, fontSize: 14, lineHeight: 22, fontWeight: 500, fontFamily: UI_FONT, userSelect: 'text' }}>{title}</text>}
-    <Flow nodes={node.children} />
-    {detail && <Label color={t.textSecondary} size={12} lineHeight={17} style={{ whiteSpace: 'normal' }}>{detail}</Label>}
+    {title && <text style={{ color: t.text, fontSize: 14, lineHeight: 22, fontWeight: 600, fontFamily: UI_FONT, userSelect: 'text' }}>{title}</text>}
+    {detail && <text style={{ color: t.textSecondary, fontSize: 13, lineHeight: 19, fontFamily: UI_FONT, userSelect: 'text', ...(title ? { marginTop: 1 } : {}) }}>{detail}</text>}
+    {more && <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, ...(title || detail ? { marginTop: 6 } : {}) }}><Flow nodes={node.children} /></div>}
   </div>
 }
 
@@ -104,7 +128,7 @@ export function Item({ node }: { node: UiElement }) {
 function Bar({ ratio, color, height = 6 }: { ratio: number; color: string; height?: number }) {
   const t = useTheme()
   const [ref, width] = useMeasuredWidth()
-  return <div ref={ref} style={{ display: 'flex', height, borderRadius: height / 2, overflow: 'hidden', backgroundColor: ink(t, t.variant === 'dark' ? 0.12 : 0.08) }}>
+  return <div ref={ref} style={{ display: 'flex', height, borderRadius: height / 2, overflow: 'hidden', backgroundColor: alpha(color, t.variant === 'dark' ? 0.24 : 0.16) }}>
     <MeterFill value={ratio} length={width} thickness={height} radius={height / 2} color={color} />
   </div>
 }

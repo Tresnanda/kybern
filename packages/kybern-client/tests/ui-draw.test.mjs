@@ -27,5 +27,7 @@ test("a chart's value reads with its unit", () => {
   assert.equal(uiWithUnit(-1284.5, "$"), "−$1,284.50");
   assert.equal(uiWithUnit(41, "$"), "$41");
   assert.equal(uiWithUnit("2M", "€"), "€2M");
+  assert.equal(uiWithUnit(7.3, "M"), "7.3M");
+  assert.equal(uiWithUnit(5, "MB"), "5 MB");
   assert.equal(uiWithUnit(1200), "1,200");
 });

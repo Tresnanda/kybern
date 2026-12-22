@@ -21,7 +21,9 @@ import { CONTENT_MAX_WIDTH, gutter, useTheme } from "../ui/theme";
 import { createMobileUiSession, type MobileUiSession } from "./engine";
 import { askToFix, takesMessages, threadHost, type UiAction } from "./host";
 import { UiContext, Width, type UiRenderContext } from "./render/context";
+import { uiOpensWithTitle } from "../../../../packages/kybern-client/src/ui/sheet.ts";
 import { ArrivalContext, Column } from "./render";
+import { Sheet } from "./render/surface";
 import { useBlockReplies } from "./replies";
 import { acquireUiSession, releaseUiSession } from "./sessions";
 
@@ -150,7 +152,7 @@ export const UiBlockView = memo(function UiBlockView({
     <UiContext.Provider value={context}>
       <Width value={width}>
         <ArrivalContext.Provider value={arrival}>
-          <Column nodes={state.nodes} />
+          {uiOpensWithTitle(state.nodes) ? <Sheet><Column nodes={state.nodes} /></Sheet> : <Column nodes={state.nodes} />}
         </ArrivalContext.Provider>
         {answer ? <Answered label={answer.label} /> : null}
       </Width>

@@ -7,10 +7,11 @@ import { Platform, View } from "react-native";
 import Svg, { Circle, Ellipse, G, Line, Path, Polygon, Polyline, Rect, Text as SvgText } from "react-native-svg";
 import type { UiElement, UiNode } from "../../../../../packages/kybern-client/src/ui/contract.ts";
 import { interFamily } from "../../ui/fontFamily";
-import { useTheme, type Colors } from "../../ui/theme";
-import { inkColor, INKS, shapeColor, useTextFactor, useWidth, type UiInk } from "./context";
+import { radius, useTheme, type Colors } from "../../ui/theme";
+import { alpha, inkColor, INKS, shapeColor, useTextFactor, useWidth, type UiInk } from "./context";
 import { safePathData, safeTransform } from "./geometry";
 import { bool, num, oneOf, str, textOf } from "./props";
+import { useInset } from "./surface";
 
 const LABEL_SIZE = { sm: 12, md: 14, lg: 16 } as const;
 /** Android's app type is Inter; iOS draws the system's own. */
@@ -25,7 +26,11 @@ const BLEED = 10;
 
 export const Drawing = memo(function Drawing({ node }: { node: UiElement }) {
   const { colors, dark } = useTheme();
-  const box = useWidth();
+  // A drawing stands on a stage of its own, so its thin lines have a ground.
+  const inset = useInset();
+  const room = useWidth();
+  const pad = room < 220 ? 10 : 16;
+  const box = Math.max(1, room - pad * 2);
   const units = { width: Math.max(1, num(node.props, "width", 320)), height: Math.max(1, num(node.props, "height", 200)) };
   // Never past twice its own size (a small dial stays small).
   const most = units.height > units.width * 1.2 ? MAX_HEIGHT.tall : MAX_HEIGHT.wide;
@@ -33,7 +38,7 @@ export const Drawing = memo(function Drawing({ node }: { node: UiElement }) {
   const text = Math.min(1.3, useTextFactor()) / scale;
   const past = BLEED / scale;
   return (
-    <View accessible accessibilityRole="image" accessibilityLabel={str(node.props, "label") ?? str(node.props, "alt") ?? spokenLabels(node)} style={{ alignItems: "center", minWidth: 0 }}>
+    <View accessible accessibilityRole="image" accessibilityLabel={str(node.props, "label") ?? str(node.props, "alt") ?? spokenLabels(node)} style={{ alignItems: "center", minWidth: 0, padding: pad, borderRadius: inset ? radius.sm : radius.md, borderCurve: "continuous", backgroundColor: inset ? alpha(colors.ink, dark ? 0.06 : 0.04) : colors.raised }}>
       <Svg
         width={units.width * scale + BLEED * 2}
         height={units.height * scale + BLEED * 2}
@@ -109,7 +114,8 @@ function shape_(node: UiElement, pen: Pen, reach: number): ReactNode {
   // `width` is the stroke in screen points (a Rect's `width` is its size, so its edge keeps the default).
   const points = node.type === "Rect" ? 1 : n("width", 1);
   const paint = {
-    fill: fillWord ? shapeColor(colors, fillWord, dark) : "none",
+    // A closed shape that names no fill gets a faint body: an outline alone reads as a wireframe.
+    fill: fillWord ? shapeColor(colors, fillWord, dark) : tone === "ink" && (node.type === "Rect" || node.type === "Circle") ? alpha(colors.ink, dark ? 0.08 : 0.05) : "none",
     ...(strokeWord && points > 0
       ? {
           stroke: shapeColor(colors, strokeWord, dark),

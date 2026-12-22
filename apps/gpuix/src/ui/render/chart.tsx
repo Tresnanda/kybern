@@ -1,4 +1,4 @@
-// `Chart`: line, area, scatter, bar and pie, in the series colours (`seriesColor`), under a readout that names the point being
+// `Chart`: line, area, scatter, bar and pie, in one hue up to three series (`chartColor`), under a readout that names the point being
 // looked at (the one under the pointer, else the selected one, else the last): values are always text, never colour alone.
 //
 //   Chart ── chartModel (pure: series, scale, ticks, geometry inputs)
@@ -23,11 +23,13 @@ import { thinned, UI_DRAW } from '../../../../../packages/kybern-client/src/ui/d
 import { useControls } from '../../kit/controls.ts'
 import { DURATION, EASE } from '../../motion/kit.tsx'
 import { PATCHED_NATIVE } from '../../native/local-build.ts'
+import { alpha } from '../../transcript/kit.tsx'
 import { ink, Label, REDUCED_MOTION, useTheme } from '../../ui.tsx'
-import { seriesColor, UI_FONT, useUi } from './context.tsx'
+import { chartColor, seriesColor, UI_FONT, useUi } from './context.tsx'
+import { UI_RING_REST, uiRingStep } from '../../../../../packages/kybern-client/src/ui/hues.ts'
 import { useEcho } from './echo.ts'
 import { Figures } from './figures.tsx'
-import { arcPath, areaPath, bandPath, fittingTicks, linePath, niceTicks, svgDoc, tickLabel, type Point } from './geometry.ts'
+import { arcPath, areaPath, bandPath, fittingTicks, linePath, niceTicks, smoothPath, svgDoc, tickLabel, type Point } from './geometry.ts'
 import { LeftOut } from './leftOut.tsx'
 import { bool, display, handler, keys, num, oneOf, rows, str, type Row } from './props.ts'
 import { surfaceFill } from './surface.tsx'
@@ -159,7 +161,7 @@ function Readout({ model, index }: { model: ChartModel; index: number }) {
     {model.series.map((s, i) => {
       const slot = Math.max(...s.values.map((_, j) => (j % Math.ceil(s.values.length / 60) ? 0 : textWidth(text(s, j), 12) * 1.12)))
       return <div key={s.key} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 }}>
-        <div style={{ width: 8, height: 8, borderRadius: model.kind === 'bar' ? 2 : 4, flexShrink: 0, backgroundColor: seriesColor(t, i) }} />
+        <div style={{ width: 8, height: 8, borderRadius: model.kind === 'bar' ? 2 : 4, flexShrink: 0, backgroundColor: chartColor(t, i, model.series.length) }} />
         <Label color={t.textSecondary} size={12} lineHeight={18} truncate>{s.key}</Label>
         <div style={{ display: 'flex', minWidth: Math.ceil(slot) }}><Figures text={text(s, index)} color={t.text} size={12} lineHeight={18} weight={600} /></div>
       </div>
@@ -171,7 +173,7 @@ function Readout({ model, index }: { model: ChartModel; index: number }) {
 // ─── Lines, areas, points and columns ─────────────────────────────────────
 
 const AXIS = { size: 11, lineHeight: 14 } as const
-const COLUMN = { one: 36, many: 22 } as const
+const COLUMN = { one: 28, many: 14 } as const
 
 function Cartesian({ node, model, width }: { node: UiElement; model: ChartModel; width: number }) {
   const t = useTheme()
@@ -218,14 +220,16 @@ function Cartesian({ node, model, width }: { node: UiElement; model: ChartModel;
           e.preventDefault?.()
           select(Math.max(0, Math.min(n - 1, to)))
         } } : {})}>
-        {ticks.map(v => <div key={v} style={{ position: 'absolute', left: 0, right: 0, top: Math.round(yAt(v)), height: 1, backgroundColor: ink(t, v === 0 ? 0.18 : t.contrast ? 0.16 : 0.07), pointerEvents: 'none' }} />)}
+        {ticks.map(v => <div key={v} style={{ position: 'absolute', left: 0, right: 0, top: Math.round(yAt(v)), height: 1, backgroundColor: ink(t, v === 0 ? (t.contrast ? 0.3 : 0.12) : t.contrast ? 0.16 : 0.06), pointerEvents: 'none' }} />)}
         {columns && hover !== null && <div style={{ position: 'absolute', top: 0, height, left: shape.band * hover, width: shape.band, borderRadius: 6, backgroundColor: ink(t, 0.045), pointerEvents: 'none' }} />}
         {!columns && hover !== null && hover !== mark && <div style={{ position: 'absolute', top: 0, height, left: Math.round(xAt(hover)), width: 1, backgroundColor: ink(t, 0.16), pointerEvents: 'none' }} />}
         {!columns && mark !== null && <Rule x={xAt(mark)} height={height} travel={travel} />}
         <Marks model={model} shape={shape} active={columns ? mark : null} />
+        {/* The newest point is the one the readout names until the reader looks at another. */}
+        {(model.kind === 'line' || model.kind === 'area') && mark === null && hover === null && n > 1 && (() => { const v = top(n - 1, 0); return Number.isFinite(v) ? <End x={xAt(n - 1)} y={yAt(v)} color={chartColor(t, 0, model.series.length)} /> : null })()}
         {!columns && [hover !== null && hover !== mark ? hover : null, mark].map((i, k) => i === null ? null : model.series.map((s, j) => {
           const v = top(i, j)
-          return Number.isFinite(v) ? <Dot key={`${k}:${s.key}`} x={xAt(i)} y={yAt(v)} color={seriesColor(t, j)} travel={k === 1 && travel} big={k === 1} /> : null
+          return Number.isFinite(v) ? <Dot key={`${k}:${s.key}`} x={xAt(i)} y={yAt(v)} color={chartColor(t, j, model.series.length)} travel={k === 1 && travel} big={k === 1} /> : null
         }))}
       </div>
       <div style={{ position: 'relative', flexGrow: 1, height, minWidth: 0 }}>
@@ -288,7 +292,11 @@ const Marks = memo(function Marks({ model, shape, active }: { model: ChartModel;
   return <Lines model={model} shape={shape} dark={t.variant === 'dark'} />
 })
 
+/** Up to this many points a line is drawn as a curve. */
+const SMOOTH = 80
 const LINE = 'stroke="#000" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"'
+/** Full at the line's highest point, gone at the floor. The colour is the tint's: only its alpha is read. */
+const FADE = '<defs><linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="1"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient></defs>'
 function Lines({ model, shape, dark }: { model: ChartModel; shape: PlotShape; dark: boolean }) {
   const t = useTheme()
   const { kind, series, stacked } = model
@@ -305,18 +313,23 @@ function Lines({ model, shape, dark }: { model: ChartModel; shape: PlotShape; da
     let fill = '', line = ''
     if (kind === 'scatter') line = dots(4, () => true)
     else {
-      line = `<path d="${linePath(points)}" ${LINE}/>` + dots(3, kind === 'line' && series.length === 1 && n <= 16 ? () => true : lonely)
-      if (kind === 'area') fill = `<path d="${stacked ? bandPath(points, points.map((_, i) => ({ x: xAt(i) + over, y: yAt(base(i, k)) + over }))) : areaPath(points, zero)}" fill="#000"/>`
+      // A stacked band is bounded by straight lines, and so many points draw their own curve.
+      const smooth = !stacked && n <= SMOOTH
+      line = `<path d="${smooth ? smoothPath(points) : linePath(points)}" ${LINE}/>` + dots(3, lonely)
+      // One line alone gets a faint ground under it, down to the plot's floor.
+      if (kind === 'line' && series.length === 1) fill = `<path d="${areaPath(points, height + over, smooth)}" fill="url(#f)"/>`
+      if (kind === 'area') fill = `<path d="${stacked ? bandPath(points, points.map((_, i) => ({ x: xAt(i) + over, y: yAt(base(i, k)) + over }))) : areaPath(points, zero, smooth)}" fill="${stacked ? '#000' : 'url(#f)'}"/>`
     }
     const w = plotW + over * 2, h = height + over * 2
+    if (fill && !stacked) fill = FADE + fill
     return { key: s.key, line: svgDoc(w, h, line), fill: fill ? svgDoc(w, h, fill) : null }
   }), [model, shape])
-  // The wash says where, the line says how much: one series washes at 10%, stacked bands need a little more to part.
-  const wash = (stacked ? 0.22 : 0.1) * (dark ? 1.5 : 1)
+  // The wash says where, the line says how much: it fades to nothing at the floor. Stacked bands stay even, so they part.
+  const wash = (stacked ? 0.22 : kind === 'line' ? 0.16 : 0.24) * (dark ? 1.3 : 1)
   const box = { position: 'absolute', left: -over, top: -over, width: plotW + over * 2, height: height + over * 2, pointerEvents: 'none' } as const
   return <>
-    {layers.map((layer, i) => layer.fill && <svg key={`${layer.key}:fill`} source={layer.fill} style={{ ...box, color: seriesColor(t, i), opacity: wash }} />)}
-    {layers.map((layer, i) => <svg key={layer.key} source={layer.line} style={{ ...box, color: seriesColor(t, i), ...(kind === 'scatter' ? { opacity: 0.85 } : {}) }} />)}
+    {layers.map((layer, i) => layer.fill && <svg key={`${layer.key}:fill`} source={layer.fill} style={{ ...box, color: chartColor(t, i, series.length), opacity: wash }} />)}
+    {layers.map((layer, i) => <svg key={layer.key} source={layer.line} style={{ ...box, color: chartColor(t, i, series.length), ...(kind === 'scatter' ? { opacity: 0.85 } : {}) }} />)}
   </>
 }
 
@@ -325,9 +338,9 @@ function Bars({ model, shape, active }: { model: ChartModel; shape: PlotShape; a
   const { series, stacked } = model
   const { band, yAt, top, base, lo, hi } = shape
   const side = series.length > 1 && !stacked
-  const gap = side ? 2 : 0
+  const gap = side ? (band / series.length > 14 ? 4 : 2) : 0
   // Thin marks: a column is never wider than it needs to be read, and what is left of its band is air.
-  const column = Math.max(1, side ? Math.min(COLUMN.many, (band * 0.76 - gap * (series.length - 1)) / series.length) : Math.min(COLUMN.one, band * (band < 8 ? 0.8 : 0.62)))
+  const column = Math.max(1, side ? Math.min(COLUMN.many, (band * 0.7 - gap * (series.length - 1)) / series.length) : Math.min(COLUMN.one, band * (band < 8 ? 0.8 : 0.56)))
   const group = side ? column * series.length + gap * (series.length - 1) : column
   const zero = Math.round(yAt(Math.max(lo, Math.min(0, hi))))
   return <>{model.data.map((_, i) => series.map((s, k) => {
@@ -341,7 +354,7 @@ function Bars({ model, shape, active }: { model: ChartModel; shape: PlotShape; a
     const r = last ? Math.min(4, column / 2, h) : 0
     const up = y <= zero
     return <div key={`${i}:${s.key}`} style={{ position: 'absolute', left: band * i + (band - group) / 2 + (side ? k * (column + gap) : 0), width: column, top: start, height: h,
-      backgroundColor: seriesColor(t, k), opacity: active === null || active === i ? 1 : 0.35, pointerEvents: 'none',
+      backgroundColor: chartColor(t, k, series.length), opacity: active === null || active === i ? 1 : 0.35, pointerEvents: 'none',
       ...(up ? { borderTopLeftRadius: r, borderTopRightRadius: r } : { borderBottomLeftRadius: r, borderBottomRightRadius: r }) }} />
   }))}</>
 }
@@ -360,6 +373,14 @@ function Dot({ x, y, color, travel, big }: { x: number; y: number; color: string
   const size = big ? 13 : 10
   const p = place(x - size / 2, y - size / 2, travel)
   return <div paintTransform={p.paintTransform} style={{ position: 'absolute', ...p.at, width: size, height: size, borderRadius: size / 2, borderWidth: 2, borderColor: t.surface, backgroundColor: color, pointerEvents: 'none' }} />
+}
+
+/** Where a line ends: its point in a faint halo. */
+function End({ x, y, color }: { x: number; y: number; color: string }) {
+  return <>
+    <div style={{ position: 'absolute', left: x - 9, top: y - 9, width: 18, height: 18, borderRadius: 9, backgroundColor: alpha(color, 0.18), pointerEvents: 'none' }} />
+    <Dot x={x} y={y} color={color} travel={false} big={false} />
+  </>
 }
 
 /** The names under the plot: a scale for numbers, else as many of the points' own names as fit, always the first and the last. */
@@ -415,8 +436,8 @@ function NamedBars({ node, model, width }: { node: UiElement; model: ChartModel;
     {model.names.map((name, i) => <div key={i} testId={`ui-${node.id}-point-${i}`} aria-label={`${name}: ${texts[i]}`} {...(can ? { role: 'button', tabIndex: 0, onClick: () => select(i), onKeyDown: (e: { key?: string }) => { if (e.key === 'enter' || e.key === 'space') select(i) } } : {})}
       style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 30, paddingTop: 3, paddingBottom: 3, borderRadius: 6, ...(can ? { cursor: 'pointer', hover: { backgroundColor: ink(t, 0.04) }, focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 0 } } : {}) }}>
       <div style={{ width: nameW, flexShrink: 0, display: 'flex' }}><text style={{ color: t.text, fontSize: 13, lineHeight: 18, fontFamily: UI_FONT, lineClamp: 2, minWidth: 0 }}>{name}</text></div>
-      <div style={{ width: barW, flexShrink: 0, height: 14, display: 'flex' }}>
-        <div style={{ width: Math.max(Number.isFinite(s.values[i]) && s.values[i] ? 2 : 0, ((s.values[i] || 0) / max) * barW), height: 14, borderTopRightRadius: 4, borderBottomRightRadius: 4, backgroundColor: seriesColor(t, 0), opacity: selected === undefined || selected === i ? 1 : 0.35 }} />
+      <div style={{ width: barW, flexShrink: 0, height: 10, display: 'flex' }}>
+        <div style={{ width: Math.max(Number.isFinite(s.values[i]) && s.values[i] ? 2 : 0, ((s.values[i] || 0) / max) * barW), height: 10, borderRadius: 3, backgroundColor: chartColor(t, 0, 1), opacity: selected === undefined || selected === i ? 1 : 0.35 }} />
       </div>
       <div style={{ flexGrow: 1, display: 'flex', justifyContent: 'flex-end' }}><Label color={t.text} size={13} lineHeight={18} weight={500} style={{ whiteSpace: 'nowrap' }}>{texts[i]!}</Label></div>
     </div>)}
@@ -448,7 +469,7 @@ function Pie({ node, model, width }: { node: UiElement; model: ChartModel; width
     return { total, cut, parts: head.map(part => {
       const start = at, end = at + (part.value / total) * Math.PI * 2
       at = end
-      return { ...part, end, share: Math.round((part.value / total) * 100), source: part.value > 0 ? svgDoc(size, size, `<path d="${arcPath(size / 2, size / 2, size / 2, size * 0.33, start + gap, Math.max(start + gap, end - gap))}" fill="#000"/>`) : null }
+      return { ...part, end, share: Math.round((part.value / total) * 100), source: part.value > 0 ? svgDoc(size, size, `<path d="${arcPath(size / 2, size / 2, size / 2, size * 0.395, start + gap, Math.max(start + gap, end - gap))}" fill="#000"/>`) : null }
     }) }
   }, [model, size])
   const active = hover ?? (selected !== undefined && selected < parts.length ? selected : null)
@@ -456,12 +477,12 @@ function Pie({ node, model, width }: { node: UiElement; model: ChartModel; width
     const b = ring.current ? renderer?.getElementBounds?.(ring.current.id) : null
     if (!b || e.x === undefined || e.y === undefined) return null
     const x = e.x - b.x - size / 2, y = e.y - b.y - size / 2, r = Math.hypot(x, y)
-    if (r > size / 2 || r < size * 0.3) return null
+    if (r > size / 2 || r < size * 0.36) return null
     const angle = (Math.atan2(x, -y) + Math.PI * 2) % (Math.PI * 2)
     return parts.findIndex(p => angle <= p.end)
   }
   // What is folded together is nobody's: it takes the grey.
-  const hue = (i: number) => seriesColor(t, cut && i === parts.length - 1 ? 6 : i)
+  const hue = (i: number) => (cut && i === parts.length - 1 ? (t.contrast ? seriesColor(t, 6) : UI_RING_REST[t.variant]) : t.contrast ? seriesColor(t, i) : uiRingStep(t.variant, i))
   const beside = width >= size + 24 + 180
   const shown = active === null ? null : parts[active]
   return <div style={{ display: 'flex', flexDirection: beside ? 'row' : 'column', alignItems: beside ? 'center' : 'stretch', gap: beside ? 28 : 16, minWidth: 0 }}>
@@ -469,12 +490,13 @@ function Pie({ node, model, width }: { node: UiElement; model: ChartModel; width
       style={{ position: 'relative', width: size, height: size, flexShrink: 0, alignSelf: 'center' }}>
       {parts.map((part, i) => part.source && <svg key={i} source={part.source} style={{ position: 'absolute', left: 0, top: 0, width: size, height: size, color: hue(i), opacity: active === null || active === i ? 1 : 0.35, pointerEvents: 'none' }} />)}
       <div style={{ position: 'absolute', left: 0, top: 0, width: size, height: size, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
-        <text style={{ color: t.text, fontSize: 19, lineHeight: 24, fontWeight: 600, fontFamily: UI_FONT }}>{shown ? `${shown.share}%` : s.unit === '%' ? '' : uiWithUnit(total, s.unit)}</text>
+        <text style={{ color: t.text, fontSize: 22, lineHeight: 28, fontWeight: 600, fontFamily: UI_FONT }}>{shown ? `${shown.share}%` : s.unit === '%' ? '' : uiWithUnit(total, s.unit)}</text>
+        {(shown || s.unit !== '%') && <div style={{ display: 'flex', maxWidth: size * 0.62 }}><Label color={t.textSecondary} size={12} lineHeight={16} truncate>{shown ? shown.name : 'Total'}</Label></div>}
       </div>
     </div>
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0, maxWidth: beside ? 300 : undefined }} onMouseLeave={() => setHover(null)}>
       {parts.map((part, i) => <div key={i} testId={`ui-${node.id}-slice-${i}`} onMouseEnter={() => setHover(i)} aria-label={`${part.name}: ${part.share}%`} {...(can ? { role: 'button', tabIndex: 0, onClick: () => select(i), onKeyDown: (e: { key?: string }) => { if (e.key === 'enter' || e.key === 'space') select(i) } } : {})}
-        style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, height: 28, paddingLeft: 8, paddingRight: 8, marginLeft: -8, borderRadius: 8, backgroundColor: i === active ? ink(t, 0.05) : undefined, ...(can ? { cursor: 'pointer', focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: -2 } } : {}) }}>
+        style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, height: 28, paddingLeft: 8, paddingRight: 8, marginLeft: -8, marginRight: -8, borderRadius: 8, backgroundColor: i === active ? ink(t, 0.05) : undefined, ...(can ? { cursor: 'pointer', focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: -2 } } : {}) }}>
         <div style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, backgroundColor: hue(i) }} />
         <div style={{ display: 'flex', flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}><Label color={t.text} size={13} lineHeight={18} truncate>{part.name}</Label></div>
         {s.unit !== '%' && <Label color={t.textSecondary} size={13} lineHeight={18}>{uiWithUnit(part.value, s.unit)}</Label>}

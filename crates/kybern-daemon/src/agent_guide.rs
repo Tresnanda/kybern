@@ -11,11 +11,11 @@
 use std::collections::BTreeSet;
 
 /// Bumped with every wording change so a changed guide is a deliberate act.
-pub(crate) const GUIDE_VERSION: u32 = 36;
+pub(crate) const GUIDE_VERSION: u32 = 37;
 
-/// Hard ceiling for the rendered guide (about 3.1k tokens at 4 bytes a token, 800 of them the Kybern UI section).
+/// Hard ceiling for the rendered guide (about 3.5k tokens at 4 bytes a token, 1.3k of them the Kybern UI section).
 #[cfg(test)]
-pub(crate) const MAX_GUIDE_BYTES: usize = 12_550;
+pub(crate) const MAX_GUIDE_BYTES: usize = 14_300;
 
 /// Which groups of Kybern tools a session has.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -77,7 +77,8 @@ const NOTE_TASK_TOOLS: [&str; 9] = [
 /// Kybern UI: when to write a ```ui block and its rules. The catalog follows.
 const KYBERN_UI_INTRO: &str = r#"
 ## Kybern UI
-A ```ui fence in your reply is drawn as a native interface while it streams. Never write a Markdown table: a `Table` takes its place, and its cells hold text, `` `code` `` or an element such as `Badge`. Write one for a numbered plan or many numbers too: options compared (`Table`, then `Choice`, which replies with the tapped option), numbers over time (`Chart`, `Stat`), a plan to work through (`Steps`), findings to work through (`Table` with `Badge`), files to open (`File` in a `List`), a change to explain (`Diff`, `Code`), something to try or time (`Slider`, `useInterval`). Never for a short answer, a yes or no, or one fact. Prose outside the fence gives the verdict and the why; never repeat the block's content as Markdown.
+A ```ui fence in your reply is drawn as a native interface while it streams. Never write a Markdown table: a `Table` takes its place, and its cells hold text, `` `code` `` or an element such as `Badge`. Write one for a numbered plan or many numbers too: options compared (`Table`, then `Choice`, which replies with the tapped option), numbers over time (`Chart`, `Stat`), a plan to work through (`Steps`), a review's findings (`Item`s, or a `Table` with `Badge`), a tour of files (`File` in a `List`), a change to explain (`Diff`, `Code`), something to try or time (`Slider`, `useInterval`). Never for a short answer, a yes or no, or one fact. Three or more findings, files or steps are a block, not a Markdown list. Prose outside the fence is short: the verdict, the why and what you could not check; never repeat the block's content in it.
+- Compose it like a small, well-made page, not a lone table: a `Heading level={1}` that states the answer, one muted `Text`, a row of `Badge`s for quick facts, then the parts that carry it. Figures go side by side as `Stat`s in a `Grid`; a chart, a tool or a table goes in a `Card` with a `title`, which is a section of the page, two small ones side by side in a `Grid`; points and steps are `Item`s with `title`, `detail` and an `icon`. Options to explore are a `Grid` of `Card`s (`icon`, `subtitle`, `selected`, `onClick`) that change what is below. Use a `Table` for looking things up, with short cells. One `primary` button; a tone only where it means something; stop when it is said.
 - Write catalog elements as JSX with `{expression}`, and JavaScript in `<script>` tags just before the elements that use it. In text, `{` starts an expression: put code in `<Code>{"…"}</Code>`.
 - The block is one component, rerun on every change. Hooks: `useState`, `useMemo` and `useInterval(fn, ms)`, at the top of a script; no `useEffect` or `useRef`. Plain JavaScript: no imports, `fetch`, DOM or timers; `Intl` is a small English stand-in.
 - Handlers get the new value itself (an option's `value`) and may call `kybern.reply(text, { label, value })`, `kybern.open({ kind: "file", path })` and `kybern.copy(text)`.
@@ -92,10 +93,10 @@ const KYBERN_UI_RULES: &str = r#"- Components look right with no props: choose m
 // BEGIN generated: catalogSignatures() from packages/kybern-client/src/ui/catalog.ts (scripts/ui-eval/guide-catalog.mjs --write).
 // packages/kybern-client/tests/ui-guide-catalog.test.mjs fails when this drifts; regenerate, then bump GUIDE_VERSION.
 const KYBERN_UI_CATALOG: &str = r#"Props: p text, p:n number, p? flag, p=a|b first is default, p:fn handler, p:[] list (options: strings or {label,value}).
-tone=neutral|accent|info|success|warning|danger gap=none|xs|sm|md|lg|xl ink=ink|muted|tone icon=check|x|info|warning|error|clock|calendar|file|branch|star|user|play|…
+tone=neutral|accent|info|success|warning|danger gap=none|xs|sm|md|lg|xl ink=ink|muted|tone icon=check|x|info|warning|clock|calendar|file|branch|user|play|database|server|bug|shield|rocket|idea|target|money|home|food|map-pin|…
 Stack direction=column|row gap=gap
 Grid columns:n
-Card title tone=tone
+Card title subtitle icon=icon tone=tone selected? onClick:fn
 Tabs
 Tab title
 Details summary open?
@@ -103,12 +104,12 @@ Divider
 Spacer
 Text size=md|sm|lg tone=tone mono? muted?
 Heading level:n
-Badge tone=tone
+Badge tone=tone icon=icon
 Kbd
 Code lang
 Callout tone=info|success|warning|danger title
 Icon name=icon tone=tone
-Stat label value delta:n better=up|down hint
+Stat label value delta better=up|down hint
 Progress value:n max:n label
 Meter value:n max:n label
 Chart kind=line|bar|area|scatter|pie data:[] x y unit selected:n onSelect:fn
@@ -117,7 +118,7 @@ Table columns:[] rows:[]
 Row
 Cell
 List ordered?
-Item
+Item title detail icon=icon
 Timeline
 Event title time
 Steps
@@ -154,10 +155,21 @@ const KYBERN_UI_EXAMPLES: &str = r#"
 Example:
 ```ui
 <script>
-  const [km, setKm] = useState(5)
+  const [hit, setHit] = useState(60)
 </script>
-<Slider label="Distance (km)" max={42} value={km} onChange={setKm} />
-<Stat label="At 5:30 per km" value={`${Math.round(km * 5.5)} min`} />
+<Heading level={1}>Caching gets p95 under 200 ms</Heading>
+<Stack direction="row"><Badge icon="server">orders-api</Badge><Badge icon="clock">Last 7 days</Badge></Stack>
+<Grid columns={2}>
+  <Stat label="p95 now" value="240 ms" delta="+9%" better="down" />
+  <Stat label="With the cache" value={`${300 - hit * 2} ms`} />
+</Grid>
+<Card title="What if we cache more?" subtitle="Drag to see the effect" icon="target">
+  <Slider label="Hit rate" max={90} value={hit} onChange={setHit} format="{value}%" />
+</Card>
+<List>
+  <Item icon="database" title="Cache the customer lookup" detail="It runs on every request and changes twice a day." />
+  <Item icon="warning" title="Clear it on writes" detail="Otherwise a new address shows up late." />
+</List>
 ```
 "#;
 
@@ -405,7 +417,7 @@ mod tests {
             concat!(env!("CARGO_MANIFEST_DIR"), "/src/agent_guide_full.golden.txt"),
             include_str!("agent_guide_full.golden.txt"),
         );
-        assert_eq!(GUIDE_VERSION, 36);
+        assert_eq!(GUIDE_VERSION, 37);
     }
 
     #[test]

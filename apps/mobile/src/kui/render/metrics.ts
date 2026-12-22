@@ -148,22 +148,24 @@ export interface CellLayout {
  * equal: a few cards take only columns that fill every row (three are one row or one column), so none is left alone or
  * drawn wider than the others. Figures have no surface to leave a hole in; their last row may end early.
  */
-export function fitColumns(cells: readonly UiNode[], width: number, gap: number, asked: number, factor: number): CellLayout {
+export function fitColumns(cells: readonly UiNode[], width: number, gap: number, asked: number, factor: number, pad = 0, least = GAP_LEAST): CellLayout {
   const stats = cells.flatMap((c) => (c.kind === "element" && c.type === "Stat" ? [String(c.props.value ?? "")] : []));
   const onlyStats = stats.length === cells.length && stats.length > 0;
   const cards = cells.length <= FEW && cells.every((c) => c.kind === "element" && c.type === "Card");
   const at = (columns: number, by = gap) => Math.floor((width - by * (columns - 1)) / columns);
   for (let columns = Math.max(1, Math.min(asked, cells.length || 1)); columns > 1; columns--) {
     if (cards && cells.length % columns) continue;
+    // Four figures are two and two, never three and a stray.
+    if (onlyStats && columns > 2 && cells.length % columns === 1) continue;
     const cell = at(columns);
     if (onlyStats) {
-      const fits = (cell: number) => STAT_SIZES.find((s) => stats.every((v) => statValueWidth(v, s, factor) * SNUG <= cell));
+      const fits = (cell: number) => STAT_SIZES.find((s) => stats.every((v) => statValueWidth(v, s, factor) * SNUG <= cell - pad));
       const size = fits(cell);
       if (size) return { columns, width: cell, gap, statSize: size };
       // Figures side by side compare better than figures far apart.
-      const near = at(columns, GAP_LEAST);
-      const smaller = gap > GAP_LEAST ? fits(near) : undefined;
-      if (smaller) return { columns, width: near, gap: GAP_LEAST, statSize: smaller };
+      const near = at(columns, least);
+      const smaller = gap > least ? fits(near) : undefined;
+      if (smaller) return { columns, width: near, gap: least, statSize: smaller };
       continue;
     }
     if (cells.every((c) => minWidthOf(c, factor) <= cell)) return { columns, width: cell, gap, statSize: STAT_SIZES[1] };
@@ -271,6 +273,13 @@ export function arrange(nodes: readonly UiNode[]): Arranged[] {
 const PROSE = new Set(["Text", "List", "rows"]);
 const CONTROL_ROW = new Set(["Switch", "Checkbox", "Select"]);
 const typeOf = (item: Arranged | undefined) => (item?.kind === "node" && item.node.kind === "element" ? item.node.type : item?.kind);
+const elementOf = (item: Arranged | undefined) => (item?.kind === "node" && item.node.kind === "element" ? item.node : null);
+const isLead = (item: Arranged | undefined) => { const el = elementOf(item); return el?.type === "Text" && el.props.muted !== true && ["medium", "semibold", "bold"].includes(String(el.props.weight)); };
+const each = (el: UiElement, type: string) => { const drawn = el.children.filter((c) => c.kind !== "text" || c.text.trim()); return drawn.length > 0 && drawn.every((c) => c.kind === "element" && c.type === type) ? drawn.length : 0; };
+/** A row of badges. */
+export const isFactsNode = (el: UiElement) => el.type === "Stack" && el.props.direction === "row" && each(el, "Badge") > 0;
+const isFacts = (item: Arranged | undefined) => { const el = elementOf(item); return !!el && isFactsNode(el); };
+const isBox = (item: Arranged | undefined) => { const el = elementOf(item); return !!el && (el.type === "Card" || el.type === "Callout" || ((el.type === "Grid" || (el.type === "Stack" && el.props.direction === "row")) && each(el, "Stat") > 1)); };
 /** The space above an item: a heading keeps to what it introduces, a caption to what it explains. */
 export function spaceAbove(prev: Arranged | undefined, item: Arranged, gap: number): number {
   if (!prev) return 0;
@@ -278,6 +287,11 @@ export function spaceAbove(prev: Arranged | undefined, item: Arranged, gap: numb
   const type = typeOf(item);
   if (type === "Heading") return Math.max(gap, Math.round(gap * 1.6));
   if (before === "Heading") return Math.min(gap, PROSE.has(type ?? "") ? 6 : 12);
+  // A line set heavier than the rest names what follows it.
+  if (isLead(prev) && type === "Text") return 2;
+  // A row of facts belongs to the words above it; figures and cards stand together.
+  if (isFacts(item) || isFacts(prev)) return Math.min(gap, 14);
+  if (isBox(prev) && isBox(item)) return Math.min(gap, 12);
   if (CONTROL_ROW.has(type ?? "")) return CONTROL_ROW.has(before ?? "") ? 0 : Math.min(gap, 12);
   if (item.kind === "node" && item.node.kind === "element" && type === "Text" && item.node.props.muted === true && before !== "Text") return Math.min(gap, 10);
   return gap;

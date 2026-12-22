@@ -1,16 +1,22 @@
 // Layout: Stack, Grid, Card, Divider, Spacer, Tabs/Tab. A column spaces its parts by their roles (`Flow`) unless the agent asks
 // for one gap; a row or a grid gives up columns before its content breaks badly. (`Details` is in `groups.tsx`.)
-import { useMemo } from 'react'
+import { Fragment, useMemo } from 'react'
 import type { UiElement, UiNode } from '../../../../../packages/kybern-client/src/ui/contract.ts'
+import { uiIsPlainCard } from '../../../../../packages/kybern-client/src/ui/sheet.ts'
 import { Segmented } from '../../kit/Segmented.tsx'
-import { useTheme } from '../../ui.tsx'
-import { GAP, GAP_WORDS, HEADING, UI_FONT, useKept, VALUE, type GapWord } from './context.tsx'
+import { useControls } from '../../kit/controls.ts'
+import { N } from '../../nav/glyphs.ts'
+import { alpha } from '../../transcript/kit.tsx'
+import { UI_HUES, UI_HUE_TILE, UI_HUE_WASH, uiIconHue } from '../../../../../packages/kybern-client/src/ui/hues.ts'
+import { ink as alphaInk, useTheme } from '../../ui.tsx'
+import { DeltaUnder, GAP, GAP_WORDS, HEADING, UI_FONT, useKept, useUi, VALUE, type GapWord } from './context.tsx'
 import { splitUnit } from './figures.tsx'
-import { Flow } from './flow.tsx'
+import { Flow, isFacts } from './flow.tsx'
 import { INLINE } from './inline.tsx'
 import { UiChildren, UiNodeView } from './Node.tsx'
-import { bool, display, json, num, oneOf, str, textOf } from './props.ts'
-import { hairline, Surface, SURFACE, surfaceFill, tintFill, useInset } from './surface.tsx'
+import { bool, display, handler, json, num, oneOf, str, textOf } from './props.ts'
+import { Hairline, outline, Section, Sheet, SHEET, Surface, SURFACE, tintFill, useInset, useRowStates, useSheet } from './surface.tsx'
+import { iconSource } from './text.tsx'
 import { inkColor, TONES, type UiTone } from './tones.ts'
 import { Available, columnsFor, textWidth, useAvailable } from './width.tsx'
 
@@ -32,12 +38,14 @@ const BOXES = new Set(['Card', 'File', 'Diff', 'Commit', 'Pr', 'Task', 'Note', '
 const figureWidth = (value: string) => { const parts = splitUnit(value); return parts ? textWidth(parts[0], VALUE.size, 600) + 4 + textWidth(parts[1], 14, 500) : textWidth(value, VALUE.size, 600) }
 
 /** The width a part wants before its words break in a bad place. An estimate: it picks a column count, nothing else. */
+/** What a change adds beside its value. */
+const deltaWidth = (node: UiElement) => { const delta = json(node.props, 'delta'); return delta === undefined ? 0 : 23 + textWidth(typeof delta === 'number' ? `+${delta}` : String(delta), 12, 500) }
 export function wantedWidth(node: UiNode): number {
   if (node.kind === 'text') return Math.min(160, textWidth(node.text.trim(), 14))
   if (node.kind === 'error') return 200
   const inner = (list: readonly UiNode[]) => Math.max(0, ...list.map(wantedWidth))
   switch (node.type) {
-    case 'Stat': return Math.min(260, Math.max(80, textWidth(str(node.props, 'label', ''), 12), figureWidth(display(json(node.props, 'value'))) + (json(node.props, 'delta') === undefined ? 0 : 52)))
+    case 'Stat': return Math.min(260, Math.max(80, textWidth(str(node.props, 'label', ''), 12), figureWidth(display(json(node.props, 'value')))) + deltaWidth(node))
     case 'Card': return Math.min(280, Math.max(132, inner(node.children), textWidth(str(node.props, 'title', ''), 14)) + SURFACE.padX * 2)
     case 'Text': case 'Heading': return Math.min(190, textWidth(textOf(node.children), str(node.props, 'size') === 'sm' ? 13 : 14))
     // It scales: a fifth smaller still reads, and keeps a row of sketches side by side.
@@ -61,7 +69,7 @@ export function Stack({ node }: { node: UiElement }) {
     </div>
   }
   const growing = children.filter(grows)
-  const gap = GAP[gapWord(node)]
+  const gap = askedGap(node) ?? (isFacts(node) ? 6 : row && children.every(child => !grows(child)) ? GAP.sm : GAP.md)
   // Parts that all share the width are a grid of one row, and wrap like one.
   if (growing.length > (node.open ? 0 : 1) && growing.length === children.length) return <Columns id={node.id} nodes={children} gap={gap} align={asked} open={!!node.open} />
   const align = asked ? ALIGN[asked] : growing.length ? 'flex-start' : 'center'
@@ -88,21 +96,49 @@ export function Grid({ node }: { node: UiElement }) {
   return <Columns id={node.id} nodes={cells} open={!!node.open} gap={GAP[gapWord(node)]} {...(asked ? { columns: Math.round(asked) } : {})} {...(min !== 'sm' ? { min: MIN[min] } : {})} />
 }
 
+/** The room either side of the line between two columns. */
+const SPLIT = { figures: 16, close: 11, cards: 20 } as const
+
 /** Equal columns, as many as fit without squeezing the widest cell; rows share a height. */
 function Columns({ id, nodes, gap, columns: asked, min, align, open }: { id: string; nodes: readonly UiNode[]; gap: number; columns?: number; min?: number; align?: keyof typeof ALIGN; open: boolean }) {
   const width = useAvailable()
-  const wanted = useMemo(() => min ?? Math.max(80, ...nodes.map(wantedWidth)), [nodes, min])
-  // Figures stand apart by space alone, so their columns need more of it than boxes do.
-  const apart = nodes.every(n => n.kind === 'element' && BOXES.has(n.type)) ? gap : Math.max(gap, 20)
+  const inset = useInset()
+  const sheet = useSheet()
+  // Figures side by side are one strip, and plain cards side by side on a sheet are its columns: a hairline between them, no
+  // boxes. A strip that is on nothing yet brings its own sheet.
+  const figures = nodes.length > 1 && nodes.every(n => n.kind === 'element' && n.type === 'Stat')
+  const cards = !figures && sheet && nodes.length > 1 && nodes.every(uiIsPlainCard)
+  // A strip needs room for its values alone: a change that does not fit beside one goes under it.
+  const wanted = useMemo(() => (min ?? Math.max(80, ...nodes.map(n => wantedWidth(n) - (figures && n.kind === 'element' ? deltaWidth(n) : 0)))) - (cards ? SURFACE.padX * 2 : 0), [nodes, min, cards, figures])
+  // Four figures that miss one row by a few points stand a little closer rather than two by two.
+  const split = figures ? (width >= (wanted + SPLIT.figures * 2 + 1) * nodes.length - SPLIT.figures * 2 - 1 ? SPLIT.figures : SPLIT.close) : cards ? SPLIT.cards : 0
+  // Parts with no edge stand apart by space alone, so their columns need more of it than boxes do.
+  const apart = split ? split * 2 + 1 : nodes.every(n => n.kind === 'element' && BOXES.has(n.type)) ? gap : Math.max(gap, 20)
   // Three figures that miss their row by a few points close up rather than stack three deep.
-  const tight = apart > 12 && nodes.length <= 3 && width >= wanted * nodes.length + 12 * (nodes.length - 1)
+  const tight = !split && apart > 12 && nodes.length <= 3 && width >= wanted * nodes.length + 12 * (nodes.length - 1)
   const between = tight ? Math.min(apart, Math.floor((width - wanted * nodes.length) / Math.max(1, nodes.length - 1))) : apart
   // A row still being written keeps room for the usual three, so a part that arrives finds its place instead of making it.
   const columns = columnsFor(open ? Math.max(nodes.length, asked ?? 3) : nodes.length || 1, Math.floor((width + between) / (wanted + between)), asked)
   const cell = (width - between * (columns - 1)) / columns
-  const boxes = nodes.some(n => n.kind === 'element' && BOXES.has(n.type))
+  // Changes stand beside their values or under them, the same in the whole strip.
+  const under = useMemo(() => figures && nodes.some(n => n.kind === 'element' && deltaWidth(n) > 0 && figureWidth(display(json(n.props, 'value'))) + deltaWidth(n) > cell), [figures, nodes, cell])
+  const boxes = !split && nodes.some(n => n.kind === 'element' && BOXES.has(n.type))
   const rows: UiNode[][] = []
   for (let i = 0; i < nodes.length; i += columns) rows.push(nodes.slice(i, i + columns))
+  if (figures && !sheet && !inset) return <Sheet pad={16}><Columns id={id} nodes={nodes} gap={gap} open={open} {...(asked ? { columns: asked } : {})} {...(min ? { min } : {})} {...(align ? { align } : {})} /></Sheet>
+  if (split) return <DeltaUnder.Provider value={under}><div testId={`ui-${id}`} style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+    <Available width={cell}>
+      {rows.map((row, r) => <div key={r} style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+        {r > 0 && <div style={{ display: 'flex', flexDirection: 'column', paddingTop: split, paddingBottom: split }}><Hairline /></div>}
+        <div style={{ display: 'flex', flexDirection: 'row', gap: split, alignItems: 'stretch' }}>
+          {Array.from({ length: columns }, (_, c) => <Fragment key={row[c]?.id ?? `empty-${c}`}>
+            {c > 0 && (row[c] ? <Hairline vertical /> : <div style={{ width: 1, flexShrink: 0 }} />)}
+            <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexBasis: 0, minWidth: 0 }}>{row[c] && <UiNodeView node={row[c]!} />}</div>
+          </Fragment>)}
+        </div>
+      </div>)}
+    </Available>
+  </div></DeltaUnder.Provider>
   return <div testId={`ui-${id}`} style={{ display: 'flex', flexDirection: 'column', gap: boxes ? gap : Math.max(gap, 16), minWidth: 0 }}>
     <Available width={cell}>
       {rows.map((row, r) => <div key={r} style={{ display: 'flex', flexDirection: 'row', gap: between, alignItems: boxes ? 'stretch' : align ? ALIGN[align] : 'stretch' }}>
@@ -114,25 +150,68 @@ function Columns({ id, nodes, gap, columns: asked, min, align, open }: { id: str
   </div>
 }
 
-/** A group with a surface. Inside another surface it is the group alone: a title and space, never a box in a box. */
+/** A group: an optional header (an icon in its own small tile, a title, a line under it), then its parts. With
+ *  `onClick` the whole card is the target, and `selected` marks it. On a sheet a plain one is a section between hairlines, and
+ *  inside another surface it is the group alone: a title and space, never a box in a box. Only a card on nothing, one to press
+ *  and one with a tone draw an edge. */
 export function Card({ node }: { node: UiElement }) {
   const t = useTheme()
+  const c = useControls()
   const inset = useInset()
+  const sheet = useSheet()
+  const { dispatch, interactive } = useUi()
+  const states = useRowStates(interactive)
   const tone = oneOf<UiTone>(node.props, 'tone', TONES, 'neutral')
-  const title = str(node.props, 'title')
+  const title = str(node.props, 'title'), subtitle = str(node.props, 'subtitle')
+  const named = str(node.props, 'icon')
+  const icon = iconSource(named)
   const color = inkColor(t, tone)
-  const body = <>
-    {title && <text style={{ color: t.text, fontSize: HEADING[3].size, lineHeight: HEADING[3].lineHeight, fontWeight: HEADING[3].weight, fontFamily: UI_FONT, userSelect: 'text', ...(node.children.some(c => !blank(c)) ? { marginBottom: 8 } : {}) }}>{title}</text>}
-    <Flow nodes={node.children} />
-  </>
-  if (inset) return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>{body}</div>
-  return <Surface testId={`ui-${node.id}`} padded fill={tone === 'neutral' ? surfaceFill(t) : tintFill(t, color)} edge={tone === 'neutral' ? t.border : color}>{body}</Surface>
+  const press = handler(node.props, 'onClick')
+  const selected = bool(node.props, 'selected')
+  const filled = node.children.some(child => !blank(child))
+  const head = (title || subtitle || icon) && <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0, ...(filled ? { marginBottom: subtitle || icon ? 14 : 12 } : {}) }}>
+    {icon && <IconTile icon={icon} name={named} tone={tone} />}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 1, flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
+      {title && <text style={{ color: t.text, fontSize: HEADING[3].size, lineHeight: HEADING[3].lineHeight, fontWeight: HEADING[3].weight, fontFamily: UI_FONT, userSelect: press ? 'none' : 'text' }}>{title}</text>}
+      {subtitle && <text style={{ color: t.textSecondary, fontSize: 13, lineHeight: 18, fontFamily: UI_FONT, userSelect: press ? 'none' : 'text' }}>{subtitle}</text>}
+    </div>
+    {press && selected && <CheckDisc />}
+  </div>
+  const body = <>{head}<Flow nodes={node.children} /></>
+  const run = () => { if (interactive && press) dispatch(press, []) }
+  const target = press ? {
+    role: 'button', tabIndex: interactive ? 0 : -1, 'aria-label': title ?? textOf(node.children).trim(), 'aria-pressed': selected, onClick: run,
+    onKeyDown: (e: { key?: string; preventDefault?: () => void }) => { if (e.key === 'enter' || e.key === 'space') { e.preventDefault?.(); run() } },
+  } : {}
+  if (inset) return <div testId={`ui-${node.id}`} {...target} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, ...(press ? { borderRadius: 8, ...states } : {}) }}>{body}</div>
+  if (sheet && uiIsPlainCard(node)) return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}><Section>{body}</Section></div>
+  const tinted = tone !== 'neutral' && !icon
+  if (!press && !tinted && !selected) return <Sheet testId={`ui-${node.id}`} pad={SHEET.pad - 4}><Section>{body}</Section></Sheet>
+  const fill = tinted ? tintFill(t, color) : 'transparent'
+  if (!press) return <Surface testId={`ui-${node.id}`} padded fill={fill} edge={color}>{body}</Surface>
+  // The wash of a hover lies over the card's own fill, and the edge of the chosen one takes no room.
+  return <div testId={`ui-${node.id}`} {...target} style={{ display: 'flex', flexDirection: 'column', position: 'relative', flexGrow: 1, minWidth: 0, borderRadius: SURFACE.radius, ...states }}>
+    <Surface padded fill={selected ? alpha(c.accent, t.variant === 'dark' ? 0.12 : 0.05) : fill}>{body}</Surface>
+    <div style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, borderRadius: SURFACE.radius, borderWidth: selected ? 1.5 : 1, borderColor: selected ? c.accent : outline(t), pointerEvents: 'none' }} />
+  </div>
 }
 
-export function Divider() {
+/** An icon with a home: a small rounded tile in the tone asked for, else in the icon's own hue (`hues.ts`). */
+export function IconTile({ icon, name, tone, size = 32 }: { icon: string; name?: string; tone: UiTone; size?: number }) {
   const t = useTheme()
-  return <div style={{ height: 1, flexShrink: 0, backgroundColor: hairline(t), alignSelf: 'stretch' }} />
+  const hue = tone === 'neutral' ? uiIconHue(name) : undefined
+  const color = hue ? UI_HUES[t.variant][hue] : tone === 'neutral' ? t.text : inkColor(t, tone)
+  return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: size, height: size, flexShrink: 0, borderRadius: Math.round(size * 0.28), backgroundColor: tone === 'neutral' && !hue ? alphaInk(t, t.variant === 'dark' ? 0.09 : 0.06) : alpha(hue ? UI_HUE_TILE[hue] : color, UI_HUE_WASH[t.variant]) }}>
+    <svg source={icon} style={{ width: Math.round(size * 0.54), height: Math.round(size * 0.54), color, flexShrink: 0 }} />
+  </div>
 }
+
+function CheckDisc() {
+  const c = useControls()
+  return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 18, height: 18, borderRadius: 9, flexShrink: 0, backgroundColor: c.check.on }}><svg source={N.check} style={{ width: 11, height: 11, color: c.check.tick }} /></div>
+}
+
+export const Divider = () => <Hairline />
 
 export function Spacer({ node }: { node: UiElement }) {
   const size = str(node.props, 'size')
@@ -150,7 +229,7 @@ export function Tabs({ node }: { node: UiElement }) {
   if (!tabs.length) return <UiChildren nodes={node.children} />
   const titles = tabs.map((tab, i) => str(tab.props, 'title', '') || `Tab ${i + 1}`)
   return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
-    <Segmented size="md" testId={`ui-${node.id}-tabs`} aria-label={str(node.props, 'label', 'Tabs')} fill={segmentsWidth(titles) > width}
+    <Segmented size="md" tone="neutral" testId={`ui-${node.id}-tabs`} aria-label={str(node.props, 'label', 'Tabs')} fill={segmentsWidth(titles) > width}
       value={String(index)} onChange={value => setPicked(Number(value))} options={titles.map((label, i) => ({ value: String(i), label }))} />
     {current && <Tab key={current.id} node={current} />}
   </div>

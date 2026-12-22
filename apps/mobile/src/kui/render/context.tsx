@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useMemo, useState, type PropsWithChildren } from "react";
 import { useWindowDimensions } from "react-native";
 import type { UiJson } from "../../../../../packages/kybern-client/src/ui/contract.ts";
+import { uiSeriesStep } from "../../../../../packages/kybern-client/src/ui/hues.ts";
 import { useTextScale, useTheme, type Colors } from "../../ui/theme";
 import type { UiBlockReplies } from "../../../../../packages/kybern-client/src/ui/replies.ts";
 import type { Acted } from "../engine";
@@ -189,4 +190,6 @@ const SERIES = {
   light: ["#257de0", "#f47230", "#00a383", "#d99500", "#d9609a", "#6a4ce2", "#7a7a7a", "#008a17"],
   dark: ["#4a9bf0", "#e76624", "#14b896", "#d28e05", "#e66aa3", "#9887ef", "#9c9c9c", "#2fb544"],
 } as const;
+/** A series among `count`: up to three are steps of one hue (`hues.ts`). */
+export const chartColor = (dark: boolean, index: number, count: number) => uiSeriesStep(dark ? "dark" : "light", index, count) ?? seriesColor(dark, index);
 export const seriesColor = (dark: boolean, index: number) => SERIES[dark ? "dark" : "light"][index % 8]!;

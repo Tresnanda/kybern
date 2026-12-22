@@ -2,6 +2,7 @@
 import { memo } from "react";
 import { View } from "react-native";
 import type { UiElement } from "../../../../../packages/kybern-client/src/ui/contract.ts";
+import { UI_HUES, UI_HUE_TILE, UI_HUE_WASH, type UiHue } from "../../../../../packages/kybern-client/src/ui/hues.ts";
 import { Icon as InkIcon, T, type IconName } from "../../ui/primitives";
 import { MONO, radius, useTheme, type TypeRole } from "../../ui/theme";
 import { alpha, Body, Deeper, figures, GAP, inkColor, INKS, softColor, TONES, useBody, useLeading, useWidth, Width, type UiInk, type UiTone } from "./context";
@@ -136,10 +137,69 @@ const ICONS: Record<string, IconName> = {
   settings: "gearshape",
   play: "play.circle",
   pause: "pause.circle",
+  "map-pin": "mappin",
+  location: "mappin",
+  home: "house",
+  users: "person.2",
+  car: "car",
+  plane: "airplane",
+  train: "tram.fill",
+  bed: "bed.double",
+  food: "fork.knife",
+  coffee: "cup.and.saucer",
+  book: "book",
+  music: "music.note",
+  camera: "camera",
+  globe: "globe",
+  mail: "envelope",
+  phone: "phone",
+  key: "key",
+  shield: "shield",
+  database: "cylinder.split.1x2",
+  server: "server.rack",
+  cpu: "cpu",
+  bug: "ladybug",
+  rocket: "flag.checkered",
+  package: "shippingbox",
+  gift: "gift",
+  trophy: "trophy",
+  // The set has no star of its own: a medal says "the good one" as well.
+  star: "trophy",
+  flag: "flag",
+  tag: "tag",
+  money: "dollarsign.circle",
+  cart: "cart",
+  code: "chevron.left.forwardslash.chevron.right",
+  idea: "lightbulb",
+  target: "target",
+  leaf: "leaf",
+  fire: "flame",
+  flask: "flask",
+  school: "graduationcap",
+  work: "briefcase",
+  tool: "wrench.adjustable",
+  wallet: "wallet.pass",
+  fitness: "dumbbell",
+  layers: "square.stack.3d.up",
+  gauge: "gauge.medium",
+  paint: "paintbrush",
 };
 
 export function iconName(name: string | undefined): IconName | undefined {
   return name ? ICONS[name.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase()] : undefined;
+}
+
+/** An icon with a home: a small rounded tile in the tone asked for, else in the icon's own hue (`hues.ts`). */
+export function IconTile({ name, tone = "neutral", hue: own, size = 36 }: { name: IconName; tone?: UiTone; hue?: UiHue; size?: number }) {
+  const { colors, dark } = useTheme();
+  const hue = tone === "neutral" ? own : undefined;
+  const mode = dark ? "dark" : "light";
+  const ink = hue ? UI_HUES[mode][hue] : tone === "neutral" ? colors.ink : inkColor(colors, tone, dark);
+  return (
+    <View style={{ width: size, height: size, flexShrink: 0, alignItems: "center", justifyContent: "center", borderRadius: Math.round(size * 0.28), borderCurve: "continuous", backgroundColor: hue ? alpha(UI_HUE_TILE[hue], UI_HUE_WASH[mode]) : alpha(ink, tone === "neutral" ? (dark ? 0.1 : 0.06) : dark ? 0.2 : 0.12) }}>
+      <InkIcon name={name} size={Math.round(size * 0.52)} color={ink} />
+    </View>
+  );
 }
 
 const ICON_SIZE = { sm: 15, md: 19, lg: 23 } as const;

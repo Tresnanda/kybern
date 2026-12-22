@@ -8,20 +8,25 @@
 import { memo, useMemo } from 'react'
 import type { UiElement, UiNode } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import { drawingLimit, UI_DRAW } from '../../../../../packages/kybern-client/src/ui/draw.ts'
-import { useTheme } from '../../ui.tsx'
+import { ink as alphaInk, useTheme } from '../../ui.tsx'
 import { UI_FONT } from './context.tsx'
 import { apply, attr, IDENTITY, safePathData, safeTransform, svgDoc, transformMatrix, type Matrix } from './geometry.ts'
 import { bool, num, oneOf, str, textOf } from './props.ts'
 import { drawColor, INKS, textColor, type UiInk } from './tones.ts'
+import { SURFACE, surfaceFill, useInset, WELL_RADIUS } from './surface.tsx'
 import { textWidth, useMeasuredWidth } from './width.tsx'
 
 const SHAPES = new Set(['Line', 'Rect', 'Circle', 'Path', 'Polyline', 'Polygon', 'Ellipse'])
 
 /** The colour layers a drawing needs, each as an SVG body in the drawing's units, plus its labels. `size`: its longer side. */
+/** The faint body of a closed shape that names no fill: an outline alone reads as a wireframe. */
+export const BODY = 'body'
+
 export function drawingLayers(children: readonly UiNode[], scale: number, size = 320): { layers: Map<string, string>; labels: PlacedLabel[] } {
   const layers = new Map<string, string>()
   const labels: PlacedLabel[] = []
-  const add = (ink: UiInk, element: string) => layers.set(ink, (layers.get(ink) ?? '') + element)
+  layers.set(BODY, '')
+  const add = (ink: UiInk | typeof BODY, element: string) => layers.set(ink, (layers.get(ink) ?? '') + element)
   const walk = (nodes: readonly UiNode[], matrix: Matrix, wrap: (s: string) => string) => {
     // Coordinates stop where nothing can be seen any more; a group moved out of sight draws nothing.
     const limit = drawingLimit(size, Math.max(Math.hypot(matrix[0], matrix[1]), Math.hypot(matrix[2], matrix[3])))
@@ -52,13 +57,15 @@ export function drawingLayers(children: readonly UiNode[], scale: number, size =
       // `width` is the stroke in screen points (Rect's `width` is its size, so its edge keeps the default).
       const points = node.type === 'Rect' ? 1 : num(node.props, 'width', 1)
       // A line left at the default is a hairline, like a chart's grid; one the agent thickens is thick.
-      const width = (points <= 1 ? 1 : points * 1.5) / scale
+      const width = (points <= 1 ? (open ? 1 : 1.5) : points * 1.5) / scale
       const dash = bool(node.props, 'dash') && shape.length <= limit * UI_DRAW.drawingReach ? ` stroke-dasharray="${6 / scale} ${4 / scale}"` : ''
+      if (!fill && tone === 'ink' && (node.type === 'Rect' || node.type === 'Circle')) add(BODY, wrap(`<${geometry} fill="#000"/>`))
       if (fill) add(fill, wrap(`<${geometry} fill="#000"/>`))
       if (stroke && points > 0) add(stroke, wrap(`<${geometry} fill="none" stroke="#000" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"${dash}/>`))
     }
   }
   walk(children, IDENTITY, s => s)
+  if (!layers.get(BODY)) layers.delete(BODY)
   return { layers, labels }
 }
 
@@ -123,15 +130,18 @@ export const Drawing = memo(function Drawing({ node }: { node: UiElement }) {
   const t = useTheme()
   const [ref, box] = useMeasuredWidth()
   const units = { width: Math.min(MOST_UNITS, Math.max(1, num(node.props, 'width', 320))), height: Math.min(MOST_UNITS, Math.max(1, num(node.props, 'height', 200))) }
-  const scale = box > 0 ? drawingScale(box, units) : 1
+  // A drawing stands on a stage of its own, so its thin lines have a ground; a small one, on a smaller stage.
+  const inset = useInset()
+  const pad = box > 0 && box < 220 ? 12 : 20
+  const scale = box > 0 ? drawingScale(Math.max(1, box - pad * 2), units) : 1
   const w = units.width * scale, h = units.height * scale
   const { layers, labels } = useMemo(() => drawingLayers(node.children, scale, Math.max(units.width, units.height)), [node.children, scale, units.width, units.height])
   const viewBox = `0 0 ${units.width} ${units.height}`
-  return <div ref={ref} testId={`ui-${node.id}`} role="img" aria-label={str(node.props, 'label') ?? str(node.props, 'alt', 'Drawing')} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, alignItems: 'center' }}>
+  return <div ref={ref} testId={`ui-${node.id}`} role="img" aria-label={str(node.props, 'label') ?? str(node.props, 'alt', 'Drawing')} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, justifyContent: 'center', minWidth: 0, alignItems: 'center', paddingTop: pad, paddingBottom: pad, borderRadius: inset ? WELL_RADIUS : SURFACE.radius, backgroundColor: surfaceFill(t), ...(t.contrast ? { borderWidth: 1, borderColor: t.border } : {}) }}>
     {box > 0 && <div style={{ position: 'relative', width: w, height: h }}>
       {[...layers].map(([key, body]) => {
-        const ink = key as UiInk
-        return <svg key={key} source={svgDoc(w, h, body, viewBox)} style={{ position: 'absolute', left: 0, top: 0, width: w, height: h, color: drawColor(t, ink), pointerEvents: 'none' }} />
+        const color = key === BODY ? alphaInk(t, t.variant === 'dark' ? 0.08 : 0.05) : drawColor(t, key as UiInk)
+        return <svg key={key} source={svgDoc(w, h, body, viewBox)} style={{ position: 'absolute', left: 0, top: 0, width: w, height: h, color, pointerEvents: 'none' }} />
       })}
       {labels.map(label => {
         const size = LABEL_SIZE[label.size], line = Math.round(size * 1.35)

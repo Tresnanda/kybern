@@ -35,7 +35,7 @@ export const Table = memo(function Table({ node }: { node: UiElement }) {
   const table = <div role="table" style={{ display: 'flex', flexDirection: 'column', minWidth: 0, ...(wide ? { width: need, flexShrink: 0 } : {}) }}>
     {model.columns.some(c => c.label) && <TableRow header>{columns.map((c, i) => <Box key={i} column={c} header><HeaderText column={c} /></Box>)}</TableRow>}
     {rows.map((row, r) => <TableRow key={r} last={r === rows.length - 1 && !cut}>
-      {columns.map((c, i) => <Box key={i} column={c}>{row[i]?.nodes ? <Available width={c.width}><CellNodes nodes={row[i]!.nodes!} /></Available> : <CellText text={row[i]?.text ?? ''} column={c} />}</Box>)}
+      {columns.map((c, i) => <Box key={i} column={c}>{row[i]?.nodes ? <Available width={c.width}><CellNodes nodes={row[i]!.nodes!} /></Available> : <CellText text={row[i]?.text ?? ''} column={c} lead={i === 0 && !c.numeric && columns.length > 1} />}</Box>)}
     </TableRow>)}
     {!model.rows.length && !node.open && <Empty />}
   </div>
@@ -137,15 +137,17 @@ function CellNodes({ nodes }: { nodes: readonly UiNode[] }) {
   const files = filesOf(nodes)
   if (files.length) return <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>{files.map(file => <FileLink key={file.id} node={file} />)}</div>
   const line = nodes.every(n => n.kind === 'text' || isInlineCode(n) || (n.kind === 'element' && INLINE.has(n.type)))
+  // A badge is a little taller than its line: it borrows the row's padding, so its words sit level with the cells beside it.
+  if (line && nodes.some(n => n.kind === 'element' && n.type === 'Badge')) return <div style={{ display: 'flex', flexDirection: 'column', marginTop: -2, marginBottom: -2, minWidth: 0 }}><InlineRun nodes={nodes} style={{ color: t.text, size: 13, lineHeight: 19, weight: 400 }} /></div>
   return line ? <InlineRun nodes={nodes} style={{ color: t.text, size: 13, lineHeight: 19, weight: 400 }} /> : <Flow nodes={nodes} />
 }
-function CellText({ text, column }: { text: string; column: Column }) {
+function CellText({ text, column, lead = false }: { text: string; column: Column; lead?: boolean }) {
   const t = useTheme()
-  return <text style={{ color: t.text, fontSize: 13, lineHeight: 19, fontFamily: UI_FONT, userSelect: 'text', minWidth: 0, textAlign: column.numeric ? 'right' : 'left' }}>{text}</text>
+  return <text style={{ color: t.text, fontSize: 13, lineHeight: 19, fontWeight: lead ? 500 : 400, fontFamily: UI_FONT, userSelect: 'text', minWidth: 0, textAlign: column.numeric ? 'right' : 'left' }}>{text}</text>
 }
 function TableRow({ children, header = false, last = false }: { children: ReactNode; header?: boolean; last?: boolean }) {
   const t = useTheme()
-  return <div role="row" style={{ display: 'flex', flexDirection: 'row', gap: GUTTER, paddingTop: header ? 0 : 8, paddingBottom: header ? 6 : 8, alignItems: header ? 'flex-end' : 'flex-start', ...(last ? {} : { borderBottomWidth: 1, borderColor: hairline(t) }) }}>{children}</div>
+  return <div role="row" style={{ display: 'flex', flexDirection: 'row', gap: GUTTER, paddingTop: header ? 0 : 10, paddingBottom: header ? 8 : 10, alignItems: header ? 'flex-end' : 'flex-start', ...(last ? {} : { borderBottomWidth: 1, borderColor: hairline(t) }) }}>{children}</div>
 }
 function Box({ children, column, header = false }: { children: ReactNode; column: Column; header?: boolean }) {
   return <div role={header ? 'columnheader' : 'cell'} style={{ display: 'flex', flexDirection: 'column', width: column.width, flexShrink: 0, minWidth: 0, alignItems: column.numeric ? 'flex-end' : 'stretch' }}>{children}</div>

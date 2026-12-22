@@ -4,8 +4,8 @@
 // The block owns the value and hears about changes through its handler. Each control shows the reader's change at once
 // and takes the block's value when the block has answered (`useOptimistic`). Nothing buzzes but a step crossed, a
 // segment changed and a choice sent.
-import { memo, useEffect, useState } from "react";
-import { View } from "react-native";
+import { memo, useEffect, useState, type ReactNode } from "react";
+import { Pressable, View } from "react-native";
 import Animated from "react-native-reanimated";
 import type { UiElement, UiJson } from "../../../../../packages/kybern-client/src/ui/contract.ts";
 import { UI_DRAW } from "../../../../../packages/kybern-client/src/ui/draw.ts";
@@ -22,6 +22,7 @@ import { useOptimistic, useSend } from "./optimistic";
 import { bool, handler, json, num, optionCount, options, str, textOf, type Option } from "./props";
 import { Segments } from "./segments";
 import { LeftOut } from "./leftOut";
+import { tick } from "./slider";
 import { GroupLine, GroupSurface, LEAD_GAP, Mark, PressRow, RowLine, TARGET, useInset } from "./surface";
 import { iconName } from "./text";
 
@@ -235,19 +236,48 @@ export const NumberField = memo(function NumberField({ node }: { node: UiElement
     show(String(bounded));
     until(bounded !== value ? send(bounded) : Promise.resolve());
   };
+  const step = num(node.props, "step", 1) || 1;
+  const now = Number(draft) || 0;
+  const move = (by: number) => {
+    const next = Math.min(max, Math.max(min, Number((now + by * step).toFixed(6))));
+    if (next === now) return;
+    tick();
+    show(String(next));
+    until(send(next));
+  };
   return (
+    <Stepper label={label} name={label ?? "Number"} canLess={now > min} canMore={now < max} onLess={() => move(-1)} onMore={() => move(1)}>
     <Field
       label={label ?? "Number"}
-      hideLabel={!label}
+      hideLabel
       value={draft}
       keyboardType="decimal-pad"
       onChangeText={show}
       onBlur={commit}
       onSubmitEditing={commit}
-      style={{ fontVariant: ["tabular-nums"] }}
+      style={{ fontVariant: ["tabular-nums"], textAlign: "center" }}
     />
+    </Stepper>
   );
 });
+
+/** A number with a step either side of it: one tap for the next one, or type it. */
+function Stepper({ label, name, canLess, canMore, onLess, onMore, children }: { label?: string; name: string; canLess: boolean; canMore: boolean; onLess: () => void; onMore: () => void; children: ReactNode }) {
+  const { colors, dark } = useTheme();
+  const step = (icon: "minus" | "plus", can: boolean, press: () => void) => (
+    <Pressable accessibilityRole="button" accessibilityLabel={`${icon === "minus" ? "Less" : "More"}: ${name}`} accessibilityState={{ disabled: !can }} disabled={!can} onPress={press} hitSlop={4} style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: alpha(colors.ink, (dark ? 0.12 : 0.07) + (pressed ? 0.06 : 0)), opacity: can ? 1 : 0.4 })}>
+      <Icon name={icon} size={18} color={colors.ink} />
+    </Pressable>
+  );
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 48 }}>
+      <T variant="callout" style={{ flex: 1, minWidth: 0, fontWeight: "500" }}>{label ?? ""}</T>
+      {step("minus", canLess, onLess)}
+      <View style={{ width: 72 }}>{children}</View>
+      {step("plus", canMore, onMore)}
+    </View>
+  );
+}
 
 /**
  * One tap answers: the options are one grouped list, each with an empty ring that says it can be picked. Choosing calls

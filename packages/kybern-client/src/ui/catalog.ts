@@ -20,7 +20,9 @@ type PropType =
   | { t: "json" }
   | { t: "options" }
   | { t: "keys" }
-  | { t: "value" };
+  | { t: "value" }
+  /** A change: a number, or one written with its unit (`"+33%"`). */
+  | { t: "delta" };
 
 export type UiCatalogGroup = "layout" | "text" | "data" | "drawing" | "input" | "project";
 
@@ -75,6 +77,49 @@ export const UI_ICONS = [
   "settings",
   "play",
   "pause",
+  "map-pin",
+  "home",
+  "users",
+  "car",
+  "plane",
+  "train",
+  "bed",
+  "food",
+  "coffee",
+  "book",
+  "music",
+  "camera",
+  "globe",
+  "mail",
+  "phone",
+  "key",
+  "shield",
+  "database",
+  "server",
+  "cpu",
+  "bug",
+  "rocket",
+  "package",
+  "gift",
+  "trophy",
+  "flag",
+  "tag",
+  "money",
+  "cart",
+  "code",
+  "idea",
+  "target",
+  "leaf",
+  "fire",
+  "flask",
+  "school",
+  "work",
+  "tool",
+  "wallet",
+  "fitness",
+  "layers",
+  "gauge",
+  "paint",
 ] as const;
 
 const s = (d?: string): PropSpec => ({ t: "string", d });
@@ -107,7 +152,7 @@ const SPECS: UiComponentSpec[] = [
       wrap: rare(b()),
     },
     Grid: { columns: n(undefined, 1, 12), min: rare(e(["xs", "sm", "md", "lg"], "sm")), gap: rare(e(UI_GAPS, "md")) },
-    Card: { title: s(), tone: tone() },
+    Card: { title: s(), subtitle: s(), icon: e(UI_ICONS), tone: tone(), selected: b(), onClick: fn },
     Tabs: {},
     Tab: { title: s("") },
     Details: { summary: s(""), open: b() },
@@ -122,14 +167,14 @@ const SPECS: UiComponentSpec[] = [
       muted: b(),
     },
     Heading: { level: n(2, 1, 3) },
-    Badge: { tone: tone() },
+    Badge: { tone: tone(), icon: e(UI_ICONS) },
     Kbd: {},
     Code: { lang: s() },
     Callout: { tone: e(["info", "success", "warning", "danger"], "info"), title: s() },
   }),
   ...spec("text", "none", { Icon: { name: e(UI_ICONS, "info"), tone: tone(), size: rare(e(UI_SIZES, "md")) } }),
   ...spec("data", "none", {
-    Stat: { label: s(""), value: val, delta: n(), better: e(["up", "down"], "up"), hint: s() },
+    Stat: { label: s(""), value: val, delta: { t: "delta" }, better: e(["up", "down"], "up"), hint: s() },
     Progress: { value: n(0), max: n(100), label: s(), tone: rare(tone("accent")) },
     Meter: { value: n(0), min: rare(n(0)), max: n(100), low: rare(n()), high: rare(n()), label: s(), tone: rare(tone("accent")) },
     Chart: {
@@ -150,7 +195,7 @@ const SPECS: UiComponentSpec[] = [
     Row: { header: rare(b()) },
     Cell: { align: rare(e(["start", "center", "end"])) },
     List: { ordered: b() },
-    Item: {},
+    Item: { title: s(), detail: s(), icon: e(UI_ICONS) },
     Timeline: {},
     Event: { title: s(""), time: s(), tone: rare(tone()) },
     Steps: { current: rare(n(0, 0)) },
@@ -276,6 +321,8 @@ function coerceProp(p: PropSpec, v: unknown): UiProp | undefined {
       if (typeof v === "string") return v;
       if (Array.isArray(v) && v.every((k) => typeof k === "string")) return v as string[];
       return undefined;
+    case "delta":
+      return coerceNumber(v) ?? (typeof v === "string" && v.trim() ? v.trim() : undefined);
     case "value":
       if (typeof v === "string") return v;
       if (typeof v === "number" && Number.isFinite(v)) return v;
@@ -338,7 +385,7 @@ export function uiNameIsUnit(name: string, unit = ""): boolean {
   return u !== "" && (plain(name) === plain(u) || plain(name) === plain(UNIT_NAMES[u] ?? u));
 }
 
-/** A chart's value with its `unit`, the same on every client: `29.2 min`, `70%`, `14°C`, `$41.20`. A symbol (% or °) attaches, a
+/** A chart's value with its `unit`, the same on every client: `29.2 min`, `70%`, `14°C`, `$41.20`. A symbol (% or °) or a magnitude (K, M) attaches, a
  *  currency sign goes in front, a word takes a space. No unit gives the bare number, never a guess from the series key. A string is
  *  a figure already formatted (an axis's `2M`). */
 export function uiWithUnit(value: number | string, unit = ""): string {
@@ -349,7 +396,8 @@ export function uiWithUnit(value: number | string, unit = ""): string {
   const text = (typeof value === "number" ? value.toLocaleString("en-US", digits) : value).replace(/^-/, "−");
   if (!u) return text;
   if (money) return text.replace(/^−?/, (sign) => sign + u);
-  return /^[%°]/.test(u) ? text + u : `${text} ${u}`;
+  // So does the short form of a thousand, a million or a billion: 7.3M.
+  return /^([%°]|(K|M|B|bn)$)/.test(u) ? text + u : `${text} ${u}`;
 }
 
 /** The table model for `columns`/`rows` props (Row/Cell children are read by the renderer as nodes). */
@@ -417,7 +465,7 @@ function signatureOf(c: UiComponentSpec): string {
 }
 
 /** The icons the guide names (the rest of `UI_ICONS` works too); the full list costs ~60 tokens in every session. */
-const GUIDE_ICONS = ["check", "x", "info", "warning", "error", "clock", "calendar", "file", "branch", "star", "user", "play"] as const;
+const GUIDE_ICONS = ["check", "x", "info", "warning", "clock", "calendar", "file", "branch", "user", "play", "database", "server", "bug", "shield", "rocket", "idea", "target", "money", "home", "food", "map-pin"] as const;
 
 /**
  * The catalog as compact text for the agent guide: a legend, then one line per component. `p` is a string, `p:n` a

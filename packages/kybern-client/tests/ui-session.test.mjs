@@ -354,7 +354,7 @@ test("the catalog coerces props and its signatures stay small and complete", () 
   assert.equal(coerceProps("Button", { onClick: "alert()" }).onClick, undefined);
   const sig = catalogSignatures();
   for (const name of Object.keys(UI_CATALOG)) assert.match(sig, new RegExp(`^${name}\\b`, "m"));
-  assert.ok(sig.length < 2400, `${sig.length} chars`);
+  assert.ok(sig.length < 2700, `${sig.length} chars`);
 });
 
 test("the plain-text fallback keeps a fixture's content", needsCompiler, async () => {

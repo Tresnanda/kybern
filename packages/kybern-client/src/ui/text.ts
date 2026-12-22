@@ -97,7 +97,7 @@ function elementText(el: UiElement, depth: number): string {
     case "Callout":
       return `> ${p.title ? `${str(p.title)}: ` : ""}${blocks(el.children, depth).replace(/\n/g, "\n> ")}`;
     case "Card":
-      return [p.title ? str(p.title) : "", kids()].filter(Boolean).join("\n");
+      return [[p.title, p.subtitle].filter(Boolean).map(str).join(": "), kids()].filter(Boolean).join("\n");
     case "Tab":
       return [`${str(p.title)}:`, kids()].join("\n");
     case "Details":
@@ -108,7 +108,7 @@ function elementText(el: UiElement, depth: number): string {
     case "Icon":
       return "";
     case "Stat": {
-      const delta = typeof p.delta === "number" ? ` (${p.delta > 0 ? "+" : ""}${p.delta})` : "";
+      const delta = typeof p.delta === "number" ? ` (${p.delta > 0 ? "+" : ""}${p.delta})` : p.delta ? ` (${str(p.delta)})` : "";
       return `${str(p.label)}: ${str(p.value)}${delta}${p.hint ? ` — ${str(p.hint)}` : ""}`;
     }
     case "Progress":
@@ -131,7 +131,7 @@ function elementText(el: UiElement, depth: number): string {
         .map((c, i) => `${p.ordered ? `${i + 1}.` : "-"} ${elementText(c as UiElement, depth + 1).replace(/\n/g, "\n  ")}`)
         .join("\n");
     case "Item":
-      return kids();
+      return [[p.title, p.detail].filter(Boolean).map(str).join(": "), kids()].filter(Boolean).join("\n");
     case "Timeline":
     case "Steps":
       return el.children

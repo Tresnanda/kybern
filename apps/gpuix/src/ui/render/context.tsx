@@ -4,6 +4,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { UiHostAction, UiJson } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import type { UiBlockReplies } from '../../../../../packages/kybern-client/src/ui/replies.ts'
+import { uiSeriesStep } from '../../../../../packages/kybern-client/src/ui/hues.ts'
 import type { UiAction } from '../host.ts'
 import { FONT_UI, type Theme } from '../../theme.ts'
 
@@ -71,12 +72,14 @@ export const TEXT_SIZE = {
 export const CAPTION = { size: 12, lineHeight: 17 } as const
 /** Sizes step by a clear ratio from the 14 px prose, and stay under the reply's own H1 (24.5) and H2 (21.7). */
 export const HEADING = {
-  1: { size: 21, lineHeight: 27, weight: 650 },
+  1: { size: 22, lineHeight: 28, weight: 650 },
   2: { size: 17, lineHeight: 23, weight: 600 },
   3: { size: 14, lineHeight: 20, weight: 600 },
 } as const
 /** A heading that is only a figure (a timer): the block's hero. */
 export const HERO = { size: 44, lineHeight: 52, weight: 600 } as const
+/** Set by a strip of figures too narrow to hold every change beside its value. */
+export const DeltaUnder = createContext(false)
 export const VALUE = { size: 24, lineHeight: 30, weight: 600 } as const
 
 export const UI_FONT = FONT_UI
@@ -88,4 +91,6 @@ const SERIES = {
   light: ['#257de0', '#f47230', '#00a383', '#d99500', '#d9609a', '#6a4ce2', '#7a7a7a', '#008a17'],
   dark: ['#4a9bf0', '#e76624', '#14b896', '#d28e05', '#e66aa3', '#9887ef', '#9c9c9c', '#2fb544'],
 } as const
+/** A series among `count`: up to three are steps of one hue (`hues.ts`), unless Increase contrast asks for more than lightness. */
+export const chartColor = (t: Theme, index: number, count: number) => (t.contrast ? undefined : uiSeriesStep(t.variant, index, count)) ?? seriesColor(t, index)
 export const seriesColor = (t: Theme, index: number) => SERIES[t.variant === 'dark' ? 'dark' : 'light'][index % 8]!

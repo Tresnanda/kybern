@@ -52,12 +52,38 @@ export function linePath(points: (Point | null)[]): string {
   return d
 }
 
+/** The curve from the first point of a run on: cubic, through every point and never past one (monotone, Fritsch and Carlson), so
+ *  it shows no peak that was not measured. Points must run left to right; two of them make a straight line. */
+export function curveTo(run: readonly Point[]): string {
+  const n = run.length
+  if (n < 3 || run.some((p, i) => i > 0 && p.x <= run[i - 1]!.x)) return run.slice(1).map(p => `L${f(p.x)} ${f(p.y)}`).join('')
+  const slope = run.slice(1).map((p, i) => (p.y - run[i]!.y) / (p.x - run[i]!.x))
+  const at = run.map((_, i) => {
+    if (i === 0) return slope[0]!
+    if (i === n - 1) return slope[n - 2]!
+    const a = slope[i - 1]!, b = slope[i]!
+    if (a * b <= 0) return 0
+    const h0 = run[i]!.x - run[i - 1]!.x, h1 = run[i + 1]!.x - run[i]!.x
+    return (3 * (h0 + h1)) / ((2 * h1 + h0) / a + (h1 + 2 * h0) / b)
+  })
+  return run.slice(1).map((p, i) => { const q = run[i]!, h = (p.x - q.x) / 3; return `C${f(q.x + h)} ${f(q.y + at[i]! * h)} ${f(p.x - h)} ${f(p.y - at[i + 1]! * h)} ${f(p.x)} ${f(p.y)}` }).join('')
+}
+
+/** `linePath` as a curve. */
+export function smoothPath(points: (Point | null)[]): string {
+  let d = '', run: Point[] = []
+  const close = () => { if (run.length) d += `M${f(run[0]!.x)} ${f(run[0]!.y)}${curveTo(run)}`; run = [] }
+  for (const p of points) { if (p) run.push(p); else close() }
+  close()
+  return d
+}
+
 /** The area under each unbroken run of points, down to `base`. */
-export function areaPath(points: (Point | null)[], base: number): string {
+export function areaPath(points: (Point | null)[], base: number, smooth = false): string {
   let d = ''
   let run: Point[] = []
   const close = () => {
-    if (run.length > 1) d += `M${f(run[0]!.x)} ${f(base)}` + run.map(p => `L${f(p.x)} ${f(p.y)}`).join('') + `L${f(run[run.length - 1]!.x)} ${f(base)}Z`
+    if (run.length > 1) d += `M${f(run[0]!.x)} ${f(base)}` + (smooth ? `L${f(run[0]!.x)} ${f(run[0]!.y)}${curveTo(run)}` : run.map(p => `L${f(p.x)} ${f(p.y)}`).join('')) + `L${f(run[run.length - 1]!.x)} ${f(base)}Z`
     run = []
   }
   for (const p of points) { if (p) run.push(p); else close() }
