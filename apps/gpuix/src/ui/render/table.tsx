@@ -2,6 +2,7 @@
 // align left, and each column is as wide as what it holds: the words share what is left over. A long table shows its first rows
 // and says how many more there are.
 import { memo, useMemo, type ReactNode } from 'react'
+import type { StyleDesc } from '@gpuix/react'
 import { uiTableModel } from '../../../../../packages/kybern-client/src/ui/catalog.ts'
 import type { UiElement, UiJson, UiNode } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import { UI_DRAW } from '../../../../../packages/kybern-client/src/ui/draw.ts'
@@ -128,7 +129,13 @@ function squeeze(model: Model, wants: number[], least: number[], room: number): 
 
 function HeaderText({ column }: { column: Column }) {
   const t = useTheme()
-  return <text role="columnheader" style={{ width: column.width, flexShrink: 0, color: t.textSecondary, fontSize: CAPTION.size, lineHeight: CAPTION.lineHeight, fontWeight: 500, fontFamily: UI_FONT, minWidth: 0, textAlign: column.numeric ? 'right' : 'left' }}>{column.label}</text>
+  return <Words column={column} role="columnheader" style={{ color: t.textSecondary, fontSize: CAPTION.size, lineHeight: CAPTION.lineHeight, fontWeight: 500 }}>{column.label}</Words>
+}
+/** A cell of text. Words are the cell themselves (a box around each is laid out and painted every frame); a figure stands at the
+ *  end of one, because a selection is drawn from the left of its text whatever `textAlign` says. */
+function Words({ column, role, style, children }: { column: Column; role: 'cell' | 'columnheader'; style: StyleDesc; children: string }) {
+  if (!column.numeric) return <text role={role} style={{ ...style, fontFamily: UI_FONT, width: column.width, flexShrink: 0, minWidth: 0 }}>{children}</text>
+  return <Box column={column} role={role}><text style={{ ...style, fontFamily: UI_FONT, minWidth: 0, textAlign: 'right' }}>{children}</text></Box>
 }
 /** A badge is a little taller than its line: it borrows the row's padding, so its words sit level with the cells beside it. */
 const BORROW = { marginTop: -2, marginBottom: -2 } as const
@@ -149,13 +156,12 @@ function CellNodes({ nodes }: { nodes: readonly UiNode[] }) {
 }
 function CellText({ text, column, lead = false }: { text: string; column: Column; lead?: boolean }) {
   const t = useTheme()
-  return <text role="cell" style={{ width: column.width, flexShrink: 0, color: t.text, fontSize: 13, lineHeight: 19, fontWeight: lead ? 500 : 400, fontFamily: UI_FONT, userSelect: 'text', minWidth: 0, textAlign: column.numeric ? 'right' : 'left' }}>{text}</text>
+  return <Words column={column} role="cell" style={{ color: t.text, fontSize: 13, lineHeight: 19, fontWeight: lead ? 500 : 400, userSelect: 'text' }}>{text}</Words>
 }
 function TableRow({ children, header = false, last = false }: { children: ReactNode; header?: boolean; last?: boolean }) {
   const t = useTheme()
   return <div role="row" style={{ display: 'flex', flexDirection: 'row', gap: GUTTER, paddingTop: header ? 0 : 10, paddingBottom: header ? 8 : 10, alignItems: header ? 'flex-end' : 'flex-start', ...(last ? {} : { borderBottomWidth: 1, borderColor: hairline(t) }) }}>{children}</div>
 }
-/** A cell that holds elements; one of text is the text itself (a box around each would be a fifth of a table's nodes). */
-function Box({ children, column, badge }: { children: ReactNode; column: Column; badge: boolean }) {
-  return <div role="cell" style={{ display: 'flex', flexDirection: 'column', width: column.width, flexShrink: 0, minWidth: 0, alignItems: column.numeric ? 'flex-end' : 'stretch', ...(badge ? BORROW : {}) }}>{children}</div>
+function Box({ children, column, role = 'cell', badge = false }: { children: ReactNode; column: Column; role?: 'cell' | 'columnheader'; badge?: boolean }) {
+  return <div role={role} style={{ display: 'flex', flexDirection: 'column', width: column.width, flexShrink: 0, minWidth: 0, alignItems: column.numeric ? 'flex-end' : 'stretch', ...(badge ? BORROW : {}) }}>{children}</div>
 }
