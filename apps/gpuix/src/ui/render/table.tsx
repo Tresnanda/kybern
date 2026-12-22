@@ -4,10 +4,12 @@
 import { memo, useMemo, type ReactNode } from 'react'
 import { uiTableModel } from '../../../../../packages/kybern-client/src/ui/catalog.ts'
 import type { UiElement, UiJson, UiNode } from '../../../../../packages/kybern-client/src/ui/contract.ts'
+import { UI_DRAW } from '../../../../../packages/kybern-client/src/ui/draw.ts'
 import { Button } from '../../kit/Button.tsx'
 import { useTheme } from '../../ui.tsx'
 import { CAPTION, UI_FONT, useKept } from './context.tsx'
 import { Flow } from './flow.tsx'
+import { LeftOut } from './leftOut.tsx'
 import { bool, display, json, onlyText, str, textOf, type Row } from './props.ts'
 import { hairline } from './surface.tsx'
 import { Available, textWidth, useMeasuredWidth } from './width.tsx'
@@ -39,8 +41,9 @@ export const Table = memo(function Table({ node }: { node: UiElement }) {
     {/* Too many columns for the pane: the table keeps its shape and scrolls sideways, cut mid-column so it shows there is more. */}
     {wide ? <div style={{ display: 'flex', flexDirection: 'row', overflowX: 'scroll', minWidth: 0 }}>{table}</div> : table}
     {cut && <div style={{ display: 'flex', flexDirection: 'row', marginTop: 6, marginLeft: -8 }}>
-      <Button variant="ghost" size="sm" testId={`ui-${node.id}-more`} onClick={() => setAll(true)}>{`Show all ${model.rows.length} rows`}</Button>
+      <Button variant="ghost" size="sm" testId={`ui-${node.id}-more`} onClick={() => setAll(true)}>{model.total > model.rows.length ? `Show ${model.rows.length} of ${model.total.toLocaleString('en-US')} rows` : `Show all ${model.rows.length} rows`}</Button>
     </div>}
+    {!cut && model.total > model.rows.length && <div style={{ display: 'flex', flexDirection: 'row', marginTop: 10 }}><LeftOut shown={model.rows.length} total={model.total} noun="rows" /></div>}
   </div>
 })
 
@@ -49,7 +52,8 @@ function Empty() {
   return <text style={{ color: t.textSecondary, fontSize: 13, lineHeight: 19, fontFamily: UI_FONT, paddingTop: 8 } as never}>No rows</text>
 }
 
-interface Model { columns: { label: string; numeric: boolean }[]; rows: Cell[][] }
+/** `total`: how many rows the block gave; `rows` stops at `UI_DRAW.tableRows`. */
+interface Model { columns: { label: string; numeric: boolean }[]; rows: Cell[][]; total: number }
 
 function modelOf(node: UiElement): Model {
   const childRows = node.children.filter((child): child is UiElement => child.kind === 'element' && child.type === 'Row')
@@ -62,18 +66,22 @@ function modelOf(node: UiElement): Model {
     const shape = uiTableModel({ columns: Array.from({ length: count }, (_, i) => String(i)), rows: body.map(row => row.map(c => (c.nodes ? '' : c.text))) })
     return {
       columns: Array.from({ length: count }, (_, i) => ({ label: header ? cells[0]![i]?.text ?? '' : '', numeric: cells.some(row => row[i]?.align === 'end') || (shape.columns[i]?.numeric ?? false) })),
-      rows: body,
+      rows: body.slice(0, UI_DRAW.tableRows),
+      total: body.length,
     }
   }
   const raw = json(node.props, 'rows'), given = json(node.props, 'columns')
-  const data = Array.isArray(raw) ? raw : []
-  const shape = uiTableModel({ rows: data, ...(Array.isArray(given) ? { columns: given } : {}) })
+  const every = Array.isArray(raw) ? raw : []
+  const data = every.slice(0, UI_DRAW.tableRows)
+  const shape = uiTableModel({ rows: data, ...(Array.isArray(given) ? { columns: given.slice(0, UI_DRAW.tableColumns) } : {}) })
+  shape.columns.length = Math.min(shape.columns.length, UI_DRAW.tableColumns)
   const asked = Array.isArray(given) ? given : []
   const aligned = (i: number) => { const c = asked[i]; return !!c && typeof c === 'object' && !Array.isArray(c) && (c.align === 'end' || c.align === 'right') }
   const value = (row: UiJson, i: number): UiJson | undefined => Array.isArray(row) ? row[i] : row && typeof row === 'object' ? (row as Row)[shape.columns[i]!.key] : i === 0 ? row : undefined
   return {
     columns: shape.columns.map((c, i) => ({ label: c.label, numeric: c.numeric || aligned(i) })),
     rows: data.map(row => shape.columns.map((_, i) => ({ text: display(value(row, i)) }))),
+    total: every.length,
   }
 }
 

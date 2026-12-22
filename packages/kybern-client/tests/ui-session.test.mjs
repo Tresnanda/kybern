@@ -307,6 +307,6 @@ test("the plain-text fallback keeps a fixture's content", needsCompiler, async (
   const { s } = session({ compiler: sucraseCompiler });
   s.update(fixture.source, true);
   const text = uiPlainText((await settle(s)).nodes);
-  assert.match(text, /## Carbonara for 4/);
+  assert.match(text, /## Carbonara\nServings: 4/);
   assert.match(text, /Guanciale \| 150 g/);
 });

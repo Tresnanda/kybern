@@ -18,6 +18,7 @@
 import { memo, useMemo, useRef, useState } from 'react'
 import { useGpuix, type PublicInstance } from '@gpuix/react'
 import { UI_LIMITS, type UiElement, type UiJson } from '../../../../../packages/kybern-client/src/ui/contract.ts'
+import { thinned, UI_DRAW } from '../../../../../packages/kybern-client/src/ui/draw.ts'
 import { useControls } from '../../kit/controls.ts'
 import { DURATION, EASE } from '../../motion/kit.tsx'
 import { PATCHED_NATIVE } from '../../native/local-build.ts'
@@ -26,6 +27,7 @@ import { seriesColor, UI_FONT, useUi } from './context.tsx'
 import { useEcho } from './echo.ts'
 import { Figures } from './figures.tsx'
 import { arcPath, areaPath, bandPath, fittingTicks, linePath, niceTicks, svgDoc, tickLabel, type Point } from './geometry.ts'
+import { LeftOut } from './leftOut.tsx'
 import { bool, display, handler, keys, num, oneOf, rows, str, type Row } from './props.ts'
 import { surfaceFill } from './surface.tsx'
 import { textWidth, useMeasuredWidth } from './width.tsx'
@@ -46,7 +48,9 @@ export const Chart = memo(function Chart({ node }: { node: UiElement }) {
 // ─── The model ────────────────────────────────────────────────────────────
 
 interface Series { key: string; unit: string; values: number[] }
-export interface ChartModel { kind: Kind; data: Row[]; xKey: string; names: string[]; numericX: number[] | null; series: Series[]; height: number; selected?: number; onSelect?: string; stacked: boolean }
+export interface ChartModel { kind: Kind; data: Row[]; xKey: string; names: string[]; numericX: number[] | null; series: Series[]; height: number; selected?: number; onSelect?: string; stacked: boolean
+  /** Where each drawn point stands in the block's own data: a long series is thinned (`thinned`), and the block speaks its own indexes. */
+  source: readonly number[]; total: number }
 
 const AMOUNT = /^\s*([$€£¥]?)\s*([-+−]?[\d,]*\.?\d+)\s*([a-zA-Z%°µ][a-zA-Z°µ/²³]{0,7})?\s*$/
 /** `29.2`, `"29.2"` or `"29.2 min"` as a number and the unit it was written with; NaN for anything else (a gap). A unit is the
@@ -59,27 +63,37 @@ export function amount(v: UiJson | undefined): { value: number; unit: string } {
 export const withUnit = (text: string, unit: string) => !unit ? text : /^[$€£¥]$/.test(unit) ? text.replace(/^(−?)/, `$1${unit}`) : /^[%°]/.test(unit) ? `${text}${unit}` : `${text} ${unit}`
 const figure = (v: number) => display(v).replace(/^-/, '−')
 
+/** The drawn point nearest to one that was thinned out. */
+const closest = (source: readonly number[], at: number) => source.reduce((best, index, i) => (Math.abs(index - at) < Math.abs(source[best]! - at) ? i : best), 0)
+
 export function chartModel(node: UiElement): ChartModel {
   const kind = oneOf<Kind>(node.props, 'kind', KINDS, 'line')
-  const data = rows(node.props, 'data').slice(0, 500)
-  const first = data[0]
+  const every = rows(node.props, 'data')
+  const first = every[0]
   const keyOf = (test: (v: UiJson) => boolean) => (first ? Object.keys(first).find(k => test(first[k]!)) : undefined)
   const xKey = str(node.props, 'x') ?? keyOf(v => typeof v === 'string') ?? keyOf(() => true) ?? ''
   const asked = keys(node.props, 'y')
-  const yKeys = (asked.length ? asked : Object.keys(first ?? {}).filter(k => k !== xKey && data.some(row => Number.isFinite(amount(row[k]).value)))).slice(0, 8)
+  const yKeys = (asked.length ? asked : Object.keys(first ?? {}).filter(k => k !== xKey && every.some(row => Number.isFinite(amount(row[k]).value)))).slice(0, UI_DRAW.chartSeries)
   const unit = str(node.props, 'unit', '')
-  const series = yKeys.map((key): Series => {
-    const cells = data.map(row => amount(row[key]))
+  const full = yKeys.map((key): Series => {
+    const cells = every.map(row => amount(row[key]))
     return { key, unit: unit || cells.find(c => c.unit)?.unit || '', values: cells.map(c => c.value) }
   })
+  // A pie folds what it has no room for into one part, so it needs every value; the rest draw what the eye can part.
+  const at = Math.round(num(node.props, 'selected', -1))
+  const kept = kind === 'pie' ? every.map((_, i) => i) : thinned(full.map(s => s.values), kind === 'bar' ? Math.max(24, Math.floor(UI_DRAW.chartBars / Math.max(1, full.length))) : UI_DRAW.chartPoints)
+  // The chosen point is always one of them: the chart never names another than the block does.
+  const source = kept.length < every.length && at >= 0 && at < every.length && !kept.includes(at) ? [...kept, at].sort((a, b) => a - b) : kept
+  const cut = source.length < every.length
+  const data = cut ? source.map(i => every[i]!) : every
+  const series = cut ? full.map(s => ({ ...s, values: source.map(i => s.values[i]!) })) : full
   const numericX = kind !== 'bar' && data.length > 1 && data.every(row => typeof row[xKey] === 'number') ? data.map(row => row[xKey] as number) : null
-  const selected = num(node.props, 'selected')
   return {
-    kind, data, xKey, series, numericX,
+    kind, data, xKey, series, numericX, source, total: every.length,
     // A year is a name, not a quantity: no grouping.
     names: data.map(row => { const v = row[xKey]; return typeof v === 'number' ? String(Number(v.toFixed(4))) : display(v) }),
     height: Math.max(80, Math.min(400, num(node.props, 'height', kind === 'pie' ? 160 : 180))),
-    ...(selected === undefined || selected < 0 || selected >= data.length ? {} : { selected: Math.round(selected) }),
+    ...(at < 0 || at >= every.length ? {} : { selected: at }),
     ...(handler(node.props, 'onSelect') ? { onSelect: handler(node.props, 'onSelect')! } : {}),
     // `stacked` piles the series of a bar or area chart on each other (the readout still names each value).
     stacked: bool(node.props, 'stacked') && (kind === 'bar' || kind === 'area') && yKeys.length > 1,
@@ -95,24 +109,33 @@ function ChartEmpty({ height, open }: { height: number; open: boolean }) {
 
 // ─── The selection ────────────────────────────────────────────────────────
 
-/** The chosen point, shown before the block answers, and how its mark should get there. */
+/** The chosen point, shown before the block answers. Its mark is under the pointer (or the arrow key) already, so a reader's own
+ *  choice lands at once. It travels when the block moves it, and only to the next point: there the straight way is the line itself,
+ *  and a mark never floats over a value nobody measured. */
 function useSelection(model: ChartModel) {
   const { dispatch, interactive } = useUi()
-  const [selected, setSelected] = useEcho<number | undefined>(model.selected, model.selected !== undefined && !!model.onSelect)
-  const [travel, setTravel] = useState(false)
+  // Held in the block's own indexes: which points are drawn may change under it.
+  const [picked, setPicked] = useEcho<number | undefined>(model.selected, model.selected !== undefined && !!model.onSelect)
+  const selected = picked === undefined ? undefined : model.total === model.source.length ? picked : closest(model.source, picked)
+  const shown = useRef({ at: selected, mine: false, travel: false })
+  if (shown.current.at !== selected) {
+    const { at, mine } = shown.current
+    shown.current = { at: selected, mine: false, travel: !mine && at !== undefined && selected !== undefined && Math.abs(at - selected) === 1 }
+  }
   const last = useRef(0), pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const can = interactive && !!model.onSelect
-  /** `travels`: the mark moves there (a click). A scrub sends at most one point per `minIntervalMs`, and always the last. */
-  const select = (i: number, travels: boolean) => {
+  /** A scrub sends at most one point per `minIntervalMs`, and always the last. */
+  const select = (i: number) => {
     if (!can || i === selected) return
-    setTravel(travels)
-    setSelected(i)
+    shown.current.mine = true
+    const at = model.source[i] ?? i
+    setPicked(at)
     clearTimeout(pending.current)
-    const send = () => { last.current = Date.now(); dispatch(model.onSelect!, [i]) }
+    const send = () => { last.current = Date.now(); dispatch(model.onSelect!, [at]) }
     const wait = UI_LIMITS.minIntervalMs - (Date.now() - last.current)
     if (wait <= 0) send(); else pending.current = setTimeout(send, wait)
   }
-  return { selected, select, travel, can }
+  return { selected, select, travel: shown.current.travel, can }
 }
 
 // ─── The readout ──────────────────────────────────────────────────────────
@@ -123,7 +146,7 @@ function Readout({ model, index }: { model: ChartModel; index: number }) {
   const t = useTheme()
   const many = model.series.length > 1
   const text = (s: Series, i: number) => { const v = s.values[i]; return v === undefined || !Number.isFinite(v) ? '—' : withUnit(figure(v), s.unit) }
-  const name = <Label color={t.textSecondary} size={12} lineHeight={18} weight={500} truncate>{model.numericX ? `${model.xKey} ${model.names[index]}` : model.names[index] ?? ''}</Label>
+  const name = <Label color={t.textSecondary} size={12} lineHeight={18} weight={500} truncate>{model.numericX && (model.xKey.length > 1 || model.kind === 'scatter') ? `${model.xKey} ${model.names[index]}` : model.names[index] ?? ''}</Label>
   if (!many) {
     const s = model.series[0]!
     const named = s.key.length > 1 && s.unit.toLowerCase() !== s.key.toLowerCase() && s.key !== 'value'
@@ -173,7 +196,7 @@ function Cartesian({ node, model, width }: { node: UiElement; model: ChartModel;
     const i = at(e.x)
     if (i === null) return
     if (i !== hover) setHover(i)
-    if (pressed.current) select(i, false)
+    if (pressed.current) select(i)
   }
   const columns = model.kind === 'bar'
   const mark = selected !== undefined ? selected : null
@@ -184,7 +207,7 @@ function Cartesian({ node, model, width }: { node: UiElement; model: ChartModel;
         style={{ position: 'relative', width: plotW, height, flexShrink: 0, borderRadius: 4, ...(can ? { cursor: 'pointer', focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 4 } } : {}) }}
         {...(interactive ? {
           onMouseMove: (e: { x?: number; pressedButton?: number }) => { if (pressed.current && e.pressedButton !== 0) pressed.current = false; follow(e) },
-          onMouseDown: (e: { x?: number }) => { const i = at(e.x); if (i !== null) { pressed.current = true; select(i, true) } },
+          onMouseDown: (e: { x?: number }) => { const i = at(e.x); if (i !== null) { pressed.current = true; select(i) } },
           onMouseUp: () => { pressed.current = false },
           onMouseLeave: () => { pressed.current = false; setHover(null) },
         } : {})}
@@ -194,7 +217,7 @@ function Cartesian({ node, model, width }: { node: UiElement; model: ChartModel;
           const to = e.key === 'right' || e.key === 'up' ? from + 1 : e.key === 'left' || e.key === 'down' ? from - 1 : e.key === 'home' ? 0 : e.key === 'end' ? n - 1 : null
           if (to === null) return
           e.preventDefault?.()
-          select(Math.max(0, Math.min(n - 1, to)), false)
+          select(Math.max(0, Math.min(n - 1, to)))
         } } : {})}>
         {ticks.map(v => <div key={v} style={{ position: 'absolute', left: 0, right: 0, top: Math.round(yAt(v)), height: 1, backgroundColor: ink(t, v === 0 ? 0.18 : t.contrast ? 0.16 : 0.07), pointerEvents: 'none' }} />)}
         {columns && hover !== null && <div style={{ position: 'absolute', top: 0, height, left: shape.band * hover, width: shape.band, borderRadius: 6, backgroundColor: ink(t, 0.045), pointerEvents: 'none' }} />}
@@ -213,6 +236,8 @@ function Cartesian({ node, model, width }: { node: UiElement; model: ChartModel;
       </div>
     </div>
     <Names model={model} shape={shape} active={hover ?? mark} />
+    {/* A thinned line still has its shape and every peak; a missing column is a value nobody sees. */}
+    {columns && n < model.total && <div style={{ display: 'flex', marginTop: 8 }}><LeftOut shown={n} total={model.total} noun="bars" /></div>}
   </>
 }
 
@@ -351,7 +376,7 @@ function Names({ model, shape, active }: { model: ChartModel; shape: PlotShape; 
         .map(v => ({ key: v, text: String(v).replace(/^-/, '−'), x: from + ((v - lo) / ((hi - lo) || 1)) * (to - from), index: null }))
     }
     const wide = Math.min(140, Math.max(24, ...model.names.map(name => textWidth(name, AXIS.size)))) + 16
-    const every = model.kind === 'bar' && n <= 12 ? 1 : Math.max(1, Math.ceil((n * wide) / Math.max(1, plotW)))
+    const every = model.kind === 'bar' && n <= 12 ? 1 : Math.max(1, Math.ceil((n * wide * 1.15) / Math.max(1, plotW)))
     return model.names.map((text, i) => ({ key: i, text, x: xAt(i), index: i }))
       .filter(({ index: i, x }) => i === n - 1 || (i! % every === 0 && (every === 1 || xAt(n - 1) - x >= wide * 1.4)))
   }, [model, shape])
@@ -388,7 +413,7 @@ function NamedBars({ node, model, width }: { node: UiElement; model: ChartModel;
   const barW = Math.max(24, width - nameW - valueW - 24)
   const max = Math.max(1e-9, ...s.values.filter(Number.isFinite))
   return <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-    {model.names.map((name, i) => <div key={i} testId={`ui-${node.id}-point-${i}`} aria-label={`${name}: ${texts[i]}`} {...(can ? { role: 'button', tabIndex: 0, onClick: () => select(i, true), onKeyDown: (e: { key?: string }) => { if (e.key === 'enter' || e.key === 'space') select(i, false) } } : {})}
+    {model.names.map((name, i) => <div key={i} testId={`ui-${node.id}-point-${i}`} aria-label={`${name}: ${texts[i]}`} {...(can ? { role: 'button', tabIndex: 0, onClick: () => select(i), onKeyDown: (e: { key?: string }) => { if (e.key === 'enter' || e.key === 'space') select(i) } } : {})}
       style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 30, paddingTop: 3, paddingBottom: 3, borderRadius: 6, ...(can ? { cursor: 'pointer', hover: { backgroundColor: ink(t, 0.04) }, focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 0 } } : {}) }}>
       <div style={{ width: nameW, flexShrink: 0, display: 'flex' }}><text style={{ color: t.text, fontSize: 13, lineHeight: 18, fontFamily: UI_FONT, lineClamp: 2, minWidth: 0 }}>{name}</text></div>
       <div style={{ width: barW, flexShrink: 0, height: 14, display: 'flex' }}>
@@ -441,7 +466,7 @@ function Pie({ node, model, width }: { node: UiElement; model: ChartModel; width
   const beside = width >= size + 24 + 180
   const shown = active === null ? null : parts[active]
   return <div style={{ display: 'flex', flexDirection: beside ? 'row' : 'column', alignItems: beside ? 'center' : 'stretch', gap: beside ? 28 : 16, minWidth: 0 }}>
-    <div ref={(el: PublicInstance | null) => { ring.current = el }} onMouseMove={(e: { x?: number; y?: number }) => { const i = over(e); if (i !== hover) setHover(i) }} onMouseLeave={() => setHover(null)} onClick={() => { if (hover !== null) select(hover, true) }}
+    <div ref={(el: PublicInstance | null) => { ring.current = el }} onMouseMove={(e: { x?: number; y?: number }) => { const i = over(e); if (i !== hover) setHover(i) }} onMouseLeave={() => setHover(null)} onClick={() => { if (hover !== null) select(hover) }}
       style={{ position: 'relative', width: size, height: size, flexShrink: 0, alignSelf: 'center' }}>
       {parts.map((part, i) => part.source && <svg key={i} source={part.source} style={{ position: 'absolute', left: 0, top: 0, width: size, height: size, color: hue(i), opacity: active === null || active === i ? 1 : 0.35, pointerEvents: 'none' }} />)}
       <div style={{ position: 'absolute', left: 0, top: 0, width: size, height: size, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
@@ -449,7 +474,7 @@ function Pie({ node, model, width }: { node: UiElement; model: ChartModel; width
       </div>
     </div>
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0, maxWidth: beside ? 300 : undefined }} onMouseLeave={() => setHover(null)}>
-      {parts.map((part, i) => <div key={i} testId={`ui-${node.id}-slice-${i}`} onMouseEnter={() => setHover(i)} aria-label={`${part.name}: ${part.share}%`} {...(can ? { role: 'button', tabIndex: 0, onClick: () => select(i, true), onKeyDown: (e: { key?: string }) => { if (e.key === 'enter' || e.key === 'space') select(i, false) } } : {})}
+      {parts.map((part, i) => <div key={i} testId={`ui-${node.id}-slice-${i}`} onMouseEnter={() => setHover(i)} aria-label={`${part.name}: ${part.share}%`} {...(can ? { role: 'button', tabIndex: 0, onClick: () => select(i), onKeyDown: (e: { key?: string }) => { if (e.key === 'enter' || e.key === 'space') select(i) } } : {})}
         style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, height: 28, paddingLeft: 8, paddingRight: 8, marginLeft: -8, borderRadius: 8, backgroundColor: i === active ? ink(t, 0.05) : undefined, ...(can ? { cursor: 'pointer', focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: -2 } } : {}) }}>
         <div style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, backgroundColor: hue(i) }} />
         <div style={{ display: 'flex', flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}><Label color={t.text} size={13} lineHeight={18} truncate>{part.name}</Label></div>

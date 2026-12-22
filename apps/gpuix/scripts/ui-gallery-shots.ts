@@ -21,16 +21,17 @@ const shots: { name: string; env: Record<string, string> }[] = [
   { name: 'stress-1', env: { KIT_SECTION: 'ui-stress', UI_PAGE: '1', KIT_SIZE: '1280x1500' } },
   { name: 'stress-2', env: { KIT_SECTION: 'ui-stress', UI_PAGE: '2', KIT_SIZE: '1280x1500' } },
   { name: 'stress-3', env: { KIT_SECTION: 'ui-stress', UI_PAGE: '3', UI_WIDTH: '560', UI_ACROSS: '2', KIT_SIZE: '1280x1700' } },
+  { name: 'stress-4', env: { KIT_SECTION: 'ui-stress', UI_PAGE: '4', UI_WIDTH: '560', UI_ACROSS: '2', KIT_SIZE: '1280x1300' } },
   { name: 'hand-1', env: { KIT_SECTION: 'ui-hand', UI_PAGE: '1', KIT_SIZE: '1280x1400' } },
   { name: 'hand-2', env: { KIT_SECTION: 'ui-hand', UI_PAGE: '2', KIT_SIZE: '1280x1400' } },
 ]
 const only = process.env.UI_SHOT?.split(',')
 const jobs = (which === 'both' ? ['dark', 'light'] : [which]).flatMap(theme => shots.filter(s => !only || only.includes(s.name)).map(shot => ({ theme, shot })))
-// Two windows at a time: each renders in software where there is no GPU.
+// One window at a time (`UI_WINDOWS` for more): each renders in software where there is no GPU.
 async function worker(n: number) {
   for (let job = jobs.shift(); job; job = jobs.shift()) {
     const { theme, shot } = job
-    const f = await launchFixture(path.join(import.meta.dir, 'kit9-gallery-entry.tsx'), { ...scratch(path.join(out, `.w${n}`)), ...shot.env, GPUIX_BACKGROUND: '1', KYBERN_APPEARANCE: theme, KYBERN_OPAQUE: '1', KYBERN_REDUCED_MOTION: '1' })
+    const f = await launchFixture(path.join(import.meta.dir, 'kit9-gallery-entry.tsx'), { ...scratch(path.join(out, `.w${n}`)), ...shot.env, GPUIX_BACKGROUND: '1', KYBERN_APPEARANCE: theme, KYBERN_OPAQUE: process.env.KYBERN_OPAQUE ?? '1', KYBERN_REDUCED_MOTION: '1' })
     try {
       await f.app.getByTestId('ui-gallery').waitFor({ timeoutMs: 60_000 })
       await Bun.sleep(1400)
@@ -39,5 +40,5 @@ async function worker(n: number) {
     } finally { await f.close() }
   }
 }
-await Promise.all([0, 1].map(worker))
+await Promise.all(Array.from({ length: Number(process.env.UI_WINDOWS ?? 1) }, (_, i) => worker(i)))
 process.exit(0)

@@ -7,6 +7,24 @@ export interface UiStress { name: string; page: number; source: string }
 const LONG = 'Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauunterbeamtengesellschaft'
 
 export const UI_STRESS: readonly UiStress[] = [
+  // Every control that moves, for `motion.verify.ts`: one slider the block clamps at 5, one whose change it refuses.
+  { name: 'controls', page: 0, source: `<script>
+const [day, setDay] = useState(0)
+const [view, setView] = useState("Day")
+const [few, setFew] = useState(2)
+const [fixed] = useState(3)
+const runs = [{d:"Mon",v:4},{d:"Tue",v:9},{d:"Wed",v:6},{d:"Thu",v:12},{d:"Fri",v:7}]
+</script>
+<Steps><Step title="First"><Text>One.</Text></Step><Step title="Second"><Text>Two.</Text></Step><Step title="Third"><Text>Three.</Text></Step></Steps>
+<Segmented options={["Day","Week","Month"]} value={view} onChange={setView} />
+<Chart kind="line" data={runs} x="d" y="v" unit="km" height={120} selected={day} onSelect={setDay} />
+<Slider label="Clamped" min={0} max={10} value={few} onChange={v => setFew(Math.min(5, v))} />
+<Slider label="Refused" min={0} max={10} value={fixed} onChange={() => {}} />
+<Text size="sm">{"Block says " + few + " and " + view + " and " + day}</Text>
+<Code lang="sh">pnpm install</Code>
+<Button onClick={() => setDay(Math.min(4, day + 1))}>Next day</Button>
+<Choice label="Heard by the block" options={["zod", "valibot"]} onChoose={() => {}} />
+<Choice label="Answered" options={["Portland", "Seattle"]} />` },
   { name: 'long words', page: 1, source: `<Heading level={2}>${LONG}</Heading>
 <Text>See https://example.com/a/very/long/path/that/never/breaks/because/it/has/no/spaces/at/all.html for more.</Text>
 <Stack direction="row"><Stat label="A label that needs two lines to fit" value="1,284,993 requests" delta={-1200} /><Stat label="p95" value="12 ms" /></Stack>
@@ -36,6 +54,16 @@ export const UI_STRESS: readonly UiStress[] = [
   { name: 'long names', page: 2, source: `<Chart kind="bar" unit="s" data={[{t:"network::relay::reconnects_after_sleep",s:41},{t:"session_import::imports_all_harnesses",s:28},{t:"mcp_gateway::pool::restarts_once",s:19},{t:"storage::vacuum_into",s:12}]} x="t" y="s" />` },
   { name: '30 bars', page: 2, source: `<Chart kind="bar" data={Array.from({length:30},(_, i)=>({d:"Dec "+(i+1), v: Math.round(1200+900*Math.sin(i/4))}))} x="d" y="v" height={130} />` },
   { name: 'big numbers', page: 2, source: `<Chart kind="line" unit="$" data={[{y:2021,v:1200000},{y:2022,v:3400000},{y:2023,v:2900000},{y:2024,v:5100000}]} x="y" y="v" height={120} />` },
+  { name: '2,000 values', page: 4, source: `<script>
+const wave = Array.from({length:2000},(_, i)=>({t:i, v: i===1210 ? 400 : i>500&&i<700 ? null : 100+i%37}))
+const [at, setAt] = useState(1700)
+</script>
+<Text>{"Point " + at}</Text>
+<Chart kind="line" unit="ms" data={wave} x="t" y="v" height={130} selected={at} onSelect={setAt} />
+<Chart kind="bar" data={wave.map(w => ({day: "d" + w.t, v: w.v}))} x="day" y="v" height={110} />` },
+  { name: '5,000 rows', page: 4, source: `<Table columns={["File", "Lines"]} rows={Array.from({length:5000},(_, i)=>["src/module"+i+".ts", 120*i+7])} />` },
+  { name: '40 options', page: 4, source: `<Choice label="Which file?" options={Array.from({length:40},(_, i)=>"src/module"+i+".ts")} />` },
+  { name: '20 segments', page: 4, source: `<Segmented options={Array.from({length:20},(_, i)=>"W"+(i+1))} value="W3" />` },
   { name: '40 rows', page: 3, source: `<Table columns={["File", "Language", "Lines", "Size", "Changed"]} rows={Array.from({length:40},(_, i)=>["src/module"+i+".ts", i%3?"TypeScript":"Rust", 120*i+7, (i*1.7+0.4).toFixed(1)+" kB", (i%9)+" d"])} />` },
   { name: 'wide table', page: 3, source: `<Table columns={["Service","Region","Owner","Requests","p50","p95","p99","Errors","Cost","Last deploy","Status"]} rows={[["checkout-api","eu-west-1","Payments","1.2M","12 ms","48 ms","210 ms","0.02%","$412","2 d","Healthy and serving traffic"],["search-indexer","us-east-1","Discovery","840k","8 ms","31 ms","96 ms","0.4%","$188","5 h","Degraded"]]} />` },
   { name: 'words table', page: 3, source: `<Table columns={["Approach", "What it does", "When it hurts"]} rows={[["Optimistic lock", "Writes check a version and retry when someone else got there first.", "Many writers on one row retry each other to a standstill."],["Queue", "One worker applies every write in order.", "The queue is one more thing to run and watch."]]} />` },

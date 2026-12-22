@@ -20,10 +20,12 @@ const f = await launchFixture(path.join(import.meta.dir, 'stream.fixture.tsx'), 
   KYBERN_GPUIX_ENVIRONMENT: 'local', KYBERN_URL: '', KYBERN_TOKEN: '', STREAM_STOP: String(stop), STREAM_HOLD_MS: '7000', STREAM_COMPLETE: '1', STREAM_CHUNK: String(CHUNK),
 })
 try {
-  await f.app.getByTestId('ui-0-point-2').waitFor({ timeoutMs: 30_000 })
+  const plot = f.app.getByTestId('ui-0-plot')
+  await plot.waitFor({ timeoutMs: 30_000 })
   await Bun.sleep(600)
   await f.app.screenshot({ path: path.join(out, `transcript-streaming-${theme}.png`) })
-  await f.app.getByTestId('ui-0-point-2').click()
+  const box = await plot.bounds()
+  await f.app.mouse.click({ x: box.x + 5 + (box.width - 10) * 0.4, y: box.y + box.height / 2 }) // the third of six points
   await Bun.sleep(400)
   await f.app.screenshot({ path: path.join(out, `transcript-streaming-picked-${theme}.png`) })
   // The rest of the reply streams, then the turn settles (Copy and the footer appear under the settled answer).

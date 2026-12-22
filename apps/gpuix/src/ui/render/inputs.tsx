@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useGpuix, type PublicInstance } from '@gpuix/react'
 import { UI_LIMITS, type UiElement, type UiJson } from '../../../../../packages/kybern-client/src/ui/contract.ts'
+import { UI_DRAW } from '../../../../../packages/kybern-client/src/ui/draw.ts'
 import { Button as KitButton, type ButtonVariant } from '../../kit/Button.tsx'
 import { Checkbox as KitCheckbox } from '../../kit/Checkbox.tsx'
 import { useControls } from '../../kit/controls.ts'
@@ -26,7 +27,8 @@ import { useEcho } from './echo.ts'
 import { Figures } from './figures.tsx'
 import { Flow } from './flow.tsx'
 import { segmentsWidth } from './layout.tsx'
-import { bool, handler, json, num, oneOf, options, str, textOf, type Option } from './props.ts'
+import { bool, handler, json, num, oneOf, optionCount, options, str, textOf, type Option } from './props.ts'
+import { LeftOut } from './leftOut.tsx'
 import { rowCorners, RowLine, Surface, SURFACE, useInset, useRowStates } from './surface.tsx'
 import { iconSource } from './text.tsx'
 import { textWidth, useAvailable } from './width.tsx'
@@ -144,13 +146,13 @@ const keyOfValue = (list: Option[], value: UiJson | undefined) => list.find(o =>
 export function Segmented({ node }: { node: UiElement }) {
   const send = useSend(node, 'onChange')
   const width = useAvailable()
-  const list = options(node.props).slice(0, 8)
+  const list = options(node.props, UI_DRAW.menuOptions)
   const [key, setKey] = useEcho(keyOfValue(list, json(node.props, 'value')) || list[0]?.key || '', owned(node, 'value'))
   if (!list.length) return null
   const change = (next: string) => { setKey(next); send(list.find(o => o.key === next)?.value ?? next) }
   const need = segmentsWidth(list.map(o => o.label))
   // Labels that would be cut to a syllable are better read whole in a menu.
-  if (need > width * 1.25) return <div style={{ display: 'flex', flexDirection: 'row' }}><KitSelect testId={`ui-${node.id}`} label={str(node.props, 'label', 'Options')} value={key} options={list.map(o => ({ value: o.key, label: o.label }))} onValueChange={change} /></div>
+  if (list.length > UI_DRAW.segments || need > width * 1.25) return <div style={{ display: 'flex', flexDirection: 'row' }}><KitSelect testId={`ui-${node.id}`} label={str(node.props, 'label', 'Options')} value={key} width={Math.min(FIELD_WIDTH, width || FIELD_WIDTH)} options={list.map(o => ({ value: o.key, label: o.label }))} onValueChange={change} /></div>
   return <KitSegmented testId={`ui-${node.id}`} size="md" fill={need > width} aria-label={str(node.props, 'label', 'Options')} value={key}
     options={list.map(o => ({ value: o.key, label: o.label }))} onChange={change} />
 }
@@ -160,13 +162,14 @@ const FIELD_WIDTH = 320
 export function Select({ node }: { node: UiElement }) {
   const send = useSend(node, 'onChange')
   const width = useAvailable()
-  const list = options(node.props).slice(0, 200)
+  const list = options(node.props, UI_DRAW.menuOptions)
   const [key, setKey] = useEcho<string | null>(keyOfValue(list, json(node.props, 'value')) || null, owned(node, 'value'))
   const label = str(node.props, 'label')
   return <Field node={node} label={label}>
     <KitSelect testId={`ui-${node.id}-select`} label={label ?? 'Choose'} placeholder={str(node.props, 'placeholder', 'Choose…')} value={key} width={Math.min(FIELD_WIDTH, width || FIELD_WIDTH)}
       options={list.map(o => ({ value: o.key, label: o.label }))}
       onValueChange={next => { setKey(next); send(list.find(o => o.key === next)?.value ?? next) }} />
+    <LeftOut shown={list.length} total={optionCount(node.props)} noun="options" />
   </Field>
 }
 
@@ -249,7 +252,7 @@ export function Choice({ node }: { node: UiElement }) {
   const { act, interactive, dispatch, answered } = useUi()
   const renderer = useGpuix()?.renderer
   const name = handler(node.props, 'onChoose')
-  const list = options(node.props).slice(0, 12)
+  const list = options(node.props, UI_DRAW.choices)
   const rows = useRef(new Map<number, PublicInstance>())
   const [picked, setPicked] = useKept<string | null>(`${node.id}:chosen`, () => keyOfValue(list, json(node.props, 'value')) || null)
   const [draw, setDraw] = useState(false)
@@ -297,5 +300,6 @@ export function Choice({ node }: { node: UiElement }) {
     {label && <text style={{ color: t.text, fontSize: 14, lineHeight: 20, fontWeight: 600, fontFamily: UI_FONT }}>{label}</text>}
     {textOf(node.children).trim() ? <Flow nodes={node.children} /> : null}
     {list.length > 0 && (flat ? <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>{body}</div> : <Surface>{body}</Surface>)}
+    <LeftOut shown={list.length} total={optionCount(node.props)} noun="options" />
   </div>
 }

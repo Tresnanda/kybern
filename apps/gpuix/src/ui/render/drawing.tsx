@@ -37,7 +37,7 @@ export function drawingLayers(children: readonly UiNode[], scale: number): { lay
         continue
       }
       if (!SHAPES.has(node.type)) { walk(node.children, matrix, wrap); continue }
-      const geometry = shapeGeometry(node)
+      const geometry = shapeGeometry(node, matrix === IDENTITY ? v => (Math.floor(v * scale) + 0.5) / scale : undefined)
       if (!geometry) continue
       const open = node.type === 'Line'
       const fill = node.props.fill === undefined || node.props.fill === 'none' || open ? null : oneOf<UiInk>(node.props, 'fill', INKS, 'ink')
@@ -46,8 +46,8 @@ export function drawingLayers(children: readonly UiNode[], scale: number): { lay
       const stroke = fill && tone === 'ink' ? null : tone
       // `width` is the stroke in screen points (Rect's `width` is its size, so its edge keeps the default).
       const points = node.type === 'Rect' ? 1 : num(node.props, 'width', 1)
-      // A line left at the default is a hairline's neighbour; one the agent thickens is thick.
-      const width = (points <= 1 ? 1.25 : points * 1.5) / scale
+      // A line left at the default is a hairline, like a chart's grid; one the agent thickens is thick.
+      const width = (points <= 1 ? 1 : points * 1.5) / scale
       const dash = bool(node.props, 'dash') ? ` stroke-dasharray="${6 / scale} ${4 / scale}"` : ''
       if (fill) add(fill, wrap(`<${geometry} fill="#000"/>`))
       if (stroke && points > 0) add(stroke, wrap(`<${geometry} fill="none" stroke="#000" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"${dash}/>`))
@@ -57,10 +57,14 @@ export function drawingLayers(children: readonly UiNode[], scale: number): { lay
   return { layers, labels }
 }
 
-function shapeGeometry(node: UiElement): string | null {
+/** `snap`: an upright or level line stands on whole pixels, or a hairline smears over two. */
+function shapeGeometry(node: UiElement, snap: (v: number) => number = v => v): string | null {
   const n = (key: string, fallback = 0) => num(node.props, key, fallback)
   switch (node.type) {
-    case 'Line': return `line x1="${n('x1')}" y1="${n('y1')}" x2="${n('x2')}" y2="${n('y2')}"`
+    case 'Line': {
+      const x = n('x1') === n('x2') ? snap : (v: number) => v, y = n('y1') === n('y2') ? snap : (v: number) => v
+      return `line x1="${x(n('x1'))}" y1="${y(n('y1'))}" x2="${x(n('x2'))}" y2="${y(n('y2'))}"`
+    }
     case 'Rect': return `rect x="${n('x')}" y="${n('y')}" width="${Math.max(0, n('width'))}" height="${Math.max(0, n('height'))}" rx="${Math.max(0, n('rx', n('radius')))}"`
     case 'Circle': return `circle cx="${n('cx', n('x'))}" cy="${n('cy', n('y'))}" r="${Math.max(0, n('r', 4))}"`
     case 'Ellipse': return `ellipse cx="${n('cx')}" cy="${n('cy')}" rx="${Math.max(0, n('rx'))}" ry="${Math.max(0, n('ry'))}"`
@@ -79,9 +83,13 @@ type PlacedLabel = { id: string; x: number; y: number; text: string; anchor: 'st
 const LABEL_SIZE = { sm: 12, md: 13, lg: 16 } as const
 const LABEL_BOX = 240
 
-/** As wide as the block when it is a strip, never taller than `TALL`: a dial says what it has to say in 220 points. */
+/** As wide as the block when it is a strip, never taller than `TALL`: a dial says what it has to say in 220 points. One
+ *  that would stop just short of the block's edges fills it: nearly aligned reads as a mistake. */
 const TALL = 220, MOST = 3
-export const drawingScale = (width: number, units: { width: number; height: number }) => Math.max(0.05, Math.min(width / units.width, TALL / units.height, MOST))
+export function drawingScale(width: number, units: { width: number; height: number }) {
+  const fill = width / units.width, scale = Math.min(fill, TALL / units.height, MOST)
+  return Math.max(0.05, scale > fill * 0.75 ? Math.min(fill, MOST) : scale)
+}
 
 export const Drawing = memo(function Drawing({ node }: { node: UiElement }) {
   const t = useTheme()

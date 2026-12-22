@@ -1,0 +1,19 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { leftOut, thinned } from "../src/ui/draw.ts";
+
+test("a thinned series keeps its ends, a one-point spike, a one-point dip and a gap", () => {
+  const values = Array.from({ length: 20_000 }, (_, i) => (i === 7_331 ? 900 : i === 12_002 ? -900 : i > 15_000 && i < 16_000 ? NaN : Math.sin(i / 50)));
+  const kept = thinned([values, values.map((v) => v / 2)], 400);
+  assert.ok(kept.length <= 400 && kept.length > 100, `${kept.length} points`);
+  for (const i of [0, 7_331, 12_002, 19_999]) assert.ok(kept.includes(i), `lost ${i}`);
+  assert.ok(kept.some((i) => Number.isNaN(values[i])), "the gap closed");
+  assert.deepEqual(kept, [...kept].sort((a, b) => a - b));
+});
+
+test("data that fits is drawn as it is", () => {
+  assert.deepEqual(thinned([[3, 1, 2]], 400), [0, 1, 2]);
+  assert.deepEqual(thinned([], 400), []);
+  assert.equal(leftOut(12, 12, "rows"), null);
+  assert.equal(leftOut(200, 5000, "rows"), "Showing 200 of 5,000 rows");
+});

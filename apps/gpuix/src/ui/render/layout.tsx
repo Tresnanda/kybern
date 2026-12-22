@@ -5,6 +5,7 @@ import type { UiElement, UiNode } from '../../../../../packages/kybern-client/sr
 import { Segmented } from '../../kit/Segmented.tsx'
 import { useTheme } from '../../ui.tsx'
 import { GAP, GAP_WORDS, HEADING, UI_FONT, useKept, VALUE, type GapWord } from './context.tsx'
+import { splitUnit } from './figures.tsx'
 import { Flow } from './flow.tsx'
 import { INLINE } from './inline.tsx'
 import { UiChildren, UiNodeView } from './Node.tsx'
@@ -27,13 +28,16 @@ const grows = (node: UiNode): boolean => node.kind === 'element' && GROWS.has(no
 /** Surfaces side by side share a height, whatever the row says. */
 const BOXES = new Set(['Card', 'File', 'Diff', 'Commit', 'Pr', 'Task', 'Note', 'Thread', 'Terminal', 'Callout', 'Choice'])
 
+/** A stat's value, its unit in the small size it is set in. */
+const figureWidth = (value: string) => { const parts = splitUnit(value); return parts ? textWidth(parts[0], VALUE.size, 600) + 4 + textWidth(parts[1], 14, 500) : textWidth(value, VALUE.size, 600) }
+
 /** The width a part wants before its words break in a bad place. An estimate: it picks a column count, nothing else. */
 export function wantedWidth(node: UiNode): number {
   if (node.kind === 'text') return Math.min(160, textWidth(node.text.trim(), 14))
   if (node.kind === 'error') return 200
   const inner = (list: readonly UiNode[]) => Math.max(0, ...list.map(wantedWidth))
   switch (node.type) {
-    case 'Stat': return Math.min(260, Math.max(80, textWidth(str(node.props, 'label', ''), 12), textWidth(display(json(node.props, 'value')), VALUE.size - 1) + (json(node.props, 'delta') === undefined ? 0 : 52)))
+    case 'Stat': return Math.min(260, Math.max(80, textWidth(str(node.props, 'label', ''), 12), figureWidth(display(json(node.props, 'value'))) + (json(node.props, 'delta') === undefined ? 0 : 52)))
     case 'Card': return Math.min(280, Math.max(132, inner(node.children), textWidth(str(node.props, 'title', ''), 14)) + SURFACE.padX * 2)
     case 'Text': case 'Heading': return Math.min(190, textWidth(textOf(node.children), str(node.props, 'size') === 'sm' ? 13 : 14))
     case 'Chart': case 'Table': case 'Drawing': case 'Code': case 'Choice': case 'Steps': return 240
@@ -57,7 +61,7 @@ export function Stack({ node }: { node: UiElement }) {
   const growing = children.filter(grows)
   const gap = GAP[gapWord(node)]
   // Parts that all share the width are a grid of one row, and wrap like one.
-  if (growing.length > 1 && growing.length === children.length) return <Columns id={node.id} nodes={children} gap={gap} align={asked} />
+  if (growing.length > (node.open ? 0 : 1) && growing.length === children.length) return <Columns id={node.id} nodes={children} gap={gap} align={asked} open={!!node.open} />
   const align = asked ? ALIGN[asked] : growing.length ? 'flex-start' : 'center'
   const fixed = children.filter(child => !grows(child)).reduce((sum, child) => sum + wantedWidth(child) + gap, 0)
   return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'row', flexWrap: 'wrap', gap, alignItems: align, justifyContent: justify, minWidth: 0 }}>
@@ -77,16 +81,20 @@ export function Grid({ node }: { node: UiElement }) {
   const cells = useMemo(() => node.children.filter(child => !blank(child)), [node.children])
   const min = oneOf(node.props, 'min', Object.keys(MIN) as (keyof typeof MIN)[], 'sm')
   const asked = num(node.props, 'columns')
-  return <Columns id={node.id} nodes={cells} gap={GAP[gapWord(node)]} {...(asked ? { columns: Math.round(asked) } : {})} {...(min !== 'sm' ? { min: MIN[min] } : {})} />
+  return <Columns id={node.id} nodes={cells} open={!!node.open} gap={GAP[gapWord(node)]} {...(asked ? { columns: Math.round(asked) } : {})} {...(min !== 'sm' ? { min: MIN[min] } : {})} />
 }
 
 /** Equal columns, as many as fit without squeezing the widest cell; rows share a height. */
-function Columns({ id, nodes, gap, columns: asked, min, align }: { id: string; nodes: readonly UiNode[]; gap: number; columns?: number; min?: number; align?: keyof typeof ALIGN }) {
+function Columns({ id, nodes, gap, columns: asked, min, align, open }: { id: string; nodes: readonly UiNode[]; gap: number; columns?: number; min?: number; align?: keyof typeof ALIGN; open: boolean }) {
   const width = useAvailable()
   const wanted = useMemo(() => min ?? Math.max(80, ...nodes.map(wantedWidth)), [nodes, min])
   // Figures stand apart by space alone, so their columns need more of it than boxes do.
-  const between = nodes.every(n => n.kind === 'element' && BOXES.has(n.type)) ? gap : Math.max(gap, 20)
-  const columns = columnsFor(nodes.length || 1, Math.floor((width + between) / (wanted + between)), asked)
+  const apart = nodes.every(n => n.kind === 'element' && BOXES.has(n.type)) ? gap : Math.max(gap, 20)
+  // Three figures that miss their row by a few points close up rather than stack three deep.
+  const tight = apart > 12 && nodes.length <= 3 && width >= wanted * nodes.length + 12 * (nodes.length - 1)
+  const between = tight ? Math.min(apart, Math.floor((width - wanted * nodes.length) / Math.max(1, nodes.length - 1))) : apart
+  // A row still being written keeps room for the usual three, so a part that arrives finds its place instead of making it.
+  const columns = columnsFor(open ? Math.max(nodes.length, asked ?? 3) : nodes.length || 1, Math.floor((width + between) / (wanted + between)), asked)
   const cell = (width - between * (columns - 1)) / columns
   const boxes = nodes.some(n => n.kind === 'element' && BOXES.has(n.type))
   const rows: UiNode[][] = []

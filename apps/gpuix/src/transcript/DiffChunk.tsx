@@ -29,14 +29,14 @@ export function diffRunTheme(t: Theme, kind: DiffKind) {
   return (byKind[kind] ??= ink ? { ...base, text: ink, codeText: ink } : base)
 }
 
-export const DiffChunk = memo(function DiffChunk({ text, wrap, first = true, last = true }: { text: string; wrap: boolean; first?: boolean; last?: boolean }) {
+export const DiffChunk = memo(function DiffChunk({ text, wrap, first = true, last = true, bare = false }: { text: string; wrap: boolean; first?: boolean; last?: boolean; /** No surface of its own, and the inset of the row it stands in. */ bare?: boolean }) {
   const t = useTheme()
   const runs = useMemo(() => diffRuns(text.replace(/\n$/, '')), [text])
-  return <div testId="code-body" style={{ display: 'flex', flexDirection: 'column', paddingTop: first ? 8 : 0, paddingBottom: last ? 8 : 0, backgroundColor: t.codeSurface, minWidth: 0, borderBottomLeftRadius: last ? CODE.radius : 0, borderBottomRightRadius: last ? CODE.radius : 0, overflow: 'hidden' }}>
+  return <div testId="code-body" style={{ display: 'flex', flexDirection: 'column', paddingTop: first ? 8 : 0, paddingBottom: last ? 8 : 0, backgroundColor: bare ? undefined : t.codeSurface, minWidth: 0, borderBottomLeftRadius: last ? CODE.radius : 0, borderBottomRightRadius: last ? CODE.radius : 0, overflow: 'hidden' }}>
     {runs.map((run, i) => {
       const tint = diffTint(t, run.kind)
       // An empty run (a blank line between two changes) keeps its one line of height.
-      return <div key={i} testId={`diff-${run.kind}`} style={{ display: 'flex', flexDirection: 'column', paddingLeft: 9.6, paddingRight: 9.6, minWidth: 0, ...(tint ? { backgroundColor: tint } : {}) }}>
+      return <div key={i} testId={`diff-${run.kind}`} style={{ display: 'flex', flexDirection: 'column', paddingLeft: bare ? 14 : 9.6, paddingRight: bare ? 14 : 9.6, minWidth: 0, ...(tint ? { backgroundColor: tint } : {}) }}>
         <code softWrap={wrap} code={run.text || ' '} theme={diffRunTheme(t, run.kind)} style={{ minWidth: 0, userSelect: 'text' }} />
       </div>
     })}

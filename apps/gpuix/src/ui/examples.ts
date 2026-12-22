@@ -2,6 +2,7 @@
 // every component. They test layout without the runtime: the gallery's catalog and streaming strip, and the unit tests.
 // The real ```ui sources (run through the engine) are `UI_FIXTURES` in packages/kybern-client.
 import { UI_FIXTURES } from '../../../../packages/kybern-client/src/ui/fixtures/index.ts'
+import { UI_STRESS } from './stress.ts'
 import { el, fail, type Draft, type FixtureProgram } from './fixture.ts'
 
 export interface UiExample { title: string; program: FixtureProgram }
@@ -233,7 +234,7 @@ export const catalogProgram: FixtureProgram = ({ state, on }) => {
 
 /** The transcript demo's reply: a sentence, a real ```ui source from the shared fixtures, and a closing line. */
 export function demoReply(name = 'runs-chart'): string {
-  const source = UI_FIXTURES.find(f => f.name === name)?.source ?? UI_FIXTURES[0]!.source
+  const source = [...UI_FIXTURES, ...UI_STRESS].find(f => f.name === name)?.source ?? UI_FIXTURES[0]!.source
   return `Here are your 5K runs this month. Pick a run to compare it with the first.\n\n\`\`\`ui\n${source.trim()}\n\`\`\`\n\nThe Dec 16 run was your best by more than two minutes. Keep the long run on Sundays and the gains should hold.`
 }
 export type { Draft }

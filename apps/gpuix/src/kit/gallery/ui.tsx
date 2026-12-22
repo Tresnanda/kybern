@@ -1,7 +1,7 @@
 // Kybern UI blocks at the transcript's column width.
 //   KIT_SECTION=ui-examples UI_PAGE=1|2         the shared ```ui sources (`UI_FIXTURES`) run by the real engine, six a page
 //                                               (UI_WIDTH=<px> UI_ACROSS=<columns>)
-//   KIT_SECTION=ui-stress UI_PAGE=1|2|3         sources that push on the layout (`ui/stress.ts`)
+//   KIT_SECTION=ui-stress UI_PAGE=1|2|3|4       sources that push on the layout (`ui/stress.ts`)
 //   KIT_SECTION=ui-stream UI_EXAMPLE=<name>     one of them at four points of its source as it streams, side by side
 //   KIT_SECTION=ui-catalog                      one of each catalog component (a hand-built tree, `ui/examples.ts`)
 //   KIT_SECTION=ui-hand UI_PAGE=1|2             the ten hand-built trees (`fixtureSession`), five a page

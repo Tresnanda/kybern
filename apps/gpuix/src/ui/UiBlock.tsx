@@ -102,7 +102,7 @@ export function UiBlockView({ session, width, source, threadId, interactive = tr
   if (empty) return waiting ? <Waiting /> : null
   return <UiContext.Provider value={context}>
     <Available width={width}>
-      <div testId="ui-block-body" data-status={state.status} style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+      <div testId="ui-block-body" data-status={state.status} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingTop: 4, paddingBottom: 6 }}>
         <Flow nodes={state.nodes} arriving={arriving} />
       </div>
     </Available>

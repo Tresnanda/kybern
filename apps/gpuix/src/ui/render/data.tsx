@@ -10,20 +10,13 @@ import { alpha } from '../../transcript/kit.tsx'
 import { ThreadImage } from '../../transcript/ThreadImage.tsx'
 import { ink, Label, REDUCED_MOTION, useTheme } from '../../ui.tsx'
 import { CAPTION, GAP, HEADING, UI_FONT, useKept, useUi, VALUE } from './context.tsx'
-import { Figures } from './figures.tsx'
+import { Figures, splitUnit } from './figures.tsx'
 import { Flow } from './flow.tsx'
 import { PROJECT, ProjectRows, type GroupRow } from './groups.tsx'
 import { UiChildren, UiNodeView } from './Node.tsx'
 import { bool, display, json, num, oneOf, str, textOf } from './props.ts'
 import { INKS, inkColor, textColor, TONES, type UiInk, type UiTone } from './tones.ts'
 import { Available, useAvailable, useMeasuredWidth } from './width.tsx'
-
-/** A figure split from its unit: "29.2 min" reads as the number first. Anything else is one run. */
-export function splitUnit(value: string): [string, string] | null {
-  const m = /^([-+−]?[$€£¥]?\d[\d,.: ]*)\s?(%|[a-zA-Z°µ][a-zA-Z°µ/²³]{0,9})$/.exec(value.trim())
-  // A percent or degree sign belongs to its figure.
-  return m && !/^[%°]/.test(m[2]!) ? [m[1]!.trim(), m[2]!] : null
-}
 
 export function Stat({ node }: { node: UiElement }) {
   const t = useTheme()

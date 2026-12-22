@@ -1,7 +1,7 @@
 // The real transcript with a reply that streams a ```ui block through the real runtime (`transcript/stream.fixture.tsx`,
 // with Kybern UI): prose, the block (a shared `UI_FIXTURES` source), more prose, then the turn settles and the block moves
 // from the live row to the settled answer on the same session.
-//   UI_EXAMPLE=<name>    the block (`UI_FIXTURES`; default runs-chart)
+//   UI_EXAMPLE=<name>    the block (`UI_FIXTURES` or `UI_STRESS`; default runs-chart)
 //   STREAM_STOP=<n>      stop after n steps (default: the whole reply); STREAM_COMPLETE=1 then settles the turn
 //   STREAM_HOLD_MS=<ms>  with STREAM_STOP: hold there that long, then stream the rest (a check acts in the pause)
 //   UI_LONG=<n>          n settled turns with a block each above the live one (long-thread perf)
@@ -15,6 +15,7 @@ import { Transcript } from '../Transcript.tsx'
 import { ThemeProvider, useTheme } from '../ui.tsx'
 import { UI_FIXTURES } from '../../../../packages/kybern-client/src/ui/fixtures/index.ts'
 import { demoReply } from './examples.ts'
+import { WithFonts } from './fixtureFonts.tsx'
 
 const at = new Date().toISOString()
 const thread = { id: 'ui-stream-fixture', title: 'Kybern UI', project_id: 'fixture', provider: { kind: 'claude-code', instance: 'default' }, status: 'running', permission_mode: 'supervised', created_at: at, updated_at: at } as Thread
@@ -59,5 +60,5 @@ const timer = setInterval(() => {
   set({ open: { ...getState().open, blocks: [...history, user, { ...answer, text: reply.slice(0, n * CHUNK) }] } })
 }, Number(process.env.STREAM_INTERVAL ?? 120))
 function Fixture() { const t = useTheme(); return <div testId="stream-ready" style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', backgroundColor: t.surface }}><Transcript /></div> }
-render(<ThemeProvider><Fixture /></ThemeProvider>, { title: 'Kybern UI stream', width: 1100, height: 900, focus: false })
+render(<ThemeProvider><WithFonts><Fixture /></WithFonts></ThemeProvider>, { title: 'Kybern UI stream', width: 1100, height: Number(process.env.UI_WINDOW_HEIGHT ?? 900), focus: false })
 process.stdin.on('end', () => { clearInterval(timer); process.exit(0) })

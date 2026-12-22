@@ -1,6 +1,8 @@
 // Text: Text, Heading, Badge, Icon, Kbd, Code, Callout.
 import { Analytics01Icon, AlertCircleIcon, Calendar03Icon, CloudAngledRainIcon, CloudIcon, FastWindIcon, FavouriteIcon, FlashIcon, GitCommitIcon, Link01Icon, LockIcon, MinusSignIcon, PauseIcon, PlayIcon, SnowIcon, StarIcon } from '@hugeicons/core-free-icons'
+import { useMemo } from 'react'
 import type { UiElement } from '../../../../../packages/kybern-client/src/ui/contract.ts'
+import { UI_DRAW } from '../../../../../packages/kybern-client/src/ui/draw.ts'
 import { glyph } from '../../icons.tsx'
 import { Badge as KitBadge, type BadgeVariant } from '../../kit/Badge.tsx'
 import { Kbd as KitKbd } from '../../kit/Kbd.tsx'
@@ -16,6 +18,7 @@ import { HEADING, HERO, TEXT_SIZE, UI_FONT } from './context.tsx'
 import { Figures } from './figures.tsx'
 import { Flow } from './flow.tsx'
 import { InlineRun } from './inline.tsx'
+import { LeftOut } from './leftOut.tsx'
 import { bool, num, oneOf, onlyText, str, textOf } from './props.ts'
 import { Surface, SURFACE, surfaceFill, tintFill, useInset, WELL_RADIUS } from './surface.tsx'
 import { INKS, inkColor, textColor, TONES, type UiInk, type UiTone } from './tones.ts'
@@ -50,8 +53,9 @@ export function Heading({ node }: { node: UiElement }) {
 const BADGE: Record<UiTone, BadgeVariant> = { neutral: 'secondary', info: 'info', accent: 'info', success: 'success', warning: 'warning', danger: 'error' }
 export function Badge({ node }: { node: UiElement }) {
   const tone = oneOf<UiTone>(node.props, 'tone', TONES, 'neutral')
+  const t = useTheme()
   const icon = iconSource(str(node.props, 'icon'))
-  return <div style={{ display: 'flex', flexDirection: 'row' }}><KitBadge testId={`ui-${node.id}`} variant={BADGE[tone]} {...(icon ? { icon } : {})} style={{ height: 20, paddingLeft: icon ? 5 : 7, paddingRight: 7 }}>{textOf(node.children).trim() || str(node.props, 'label', '')}</KitBadge></div>
+  return <div style={{ display: 'flex', flexDirection: 'row' }}><KitBadge testId={`ui-${node.id}`} variant={BADGE[tone]} color={tone === 'info' || tone === 'accent' ? inkColor(t, tone) : textColor(t, tone)} {...(icon ? { icon } : {})} style={{ height: 20, paddingLeft: icon ? 5 : 7, paddingRight: 7 }}>{textOf(node.children).trim() || str(node.props, 'label', '')}</KitBadge></div>
 }
 
 /** The names an agent may use for `Icon`; anything else draws nothing. */
@@ -94,11 +98,15 @@ export function Code({ node }: { node: UiElement }) {
   const inset = useInset()
   const text = (str(node.props, 'code') ?? textOf(node.children)).replace(/^\n+|\s+$/g, '')
   const language = str(node.props, 'lang') ?? str(node.props, 'language')
-  const one = !text.includes('\n')
+  // Copy takes the whole of it; the page draws a screenful or ten.
+  const lines = useMemo(() => text.split('\n'), [text])
+  const shown = lines.length > UI_DRAW.codeLines ? lines.slice(0, UI_DRAW.codeLines).join('\n') : text
+  const one = lines.length === 1
   return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'row', alignItems: one ? 'center' : 'flex-start', minWidth: 0, borderRadius: inset ? WELL_RADIUS : SURFACE.radius - 2, overflow: 'hidden', backgroundColor: t.codeSurface, ...(t.contrast ? { borderWidth: 1, borderColor: t.border } : {}) }}>
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
-      {isDiffLanguage(language) ? <DiffChunk text={text} wrap first last />
-        : <CodeText text={text} {...(language ? { language } : {})} style={{ paddingTop: 7, paddingBottom: 7, paddingLeft: 12 }} />}
+      {isDiffLanguage(language) ? <DiffChunk text={shown} wrap first last />
+        : <CodeText text={shown} {...(language ? { language } : {})} style={{ paddingTop: 7, paddingBottom: 7, paddingLeft: 12 }} />}
+      {shown !== text && <div style={{ display: 'flex', paddingLeft: 12, paddingBottom: 9 }}><LeftOut shown={UI_DRAW.codeLines} total={lines.length} noun="lines" /></div>}
     </div>
     <div style={{ display: 'flex', flexShrink: 0, padding: 5 }}><CopyAction testId={`ui-${node.id}-copy`} text={text} /></div>
   </div>

@@ -24,3 +24,10 @@ export function Figures({ text, color, size, lineHeight, weight = 400, testId }:
       : <div key={i} style={{ display: 'flex', flexShrink: 0 }}>{label(part.text.replace(/^ | $/g, ' '))}</div>)}
   </div>
 }
+
+/** A figure split from its unit: "29.2 min" reads as the number first. Anything else is one run. */
+export function splitUnit(value: string): [string, string] | null {
+  const m = /^([-+−]?[$€£¥]?\d[\d,.: ]*)\s?(%|[a-zA-Z°µ][a-zA-Z°µ/²³]{0,9})$/.exec(value.trim())
+  // A percent or degree sign belongs to its figure.
+  return m && !/^[%°]/.test(m[2]!) ? [m[1]!.trim(), m[2]!] : null
+}

@@ -133,8 +133,8 @@ export const File = memo(function File({ node }: { node: UiElement }) {
 })
 
 const DIFF_LINES = 40
-/** Patch lines without the file headers, cut to the row's excerpt. */
-const excerptOf = (patch: string) => patch.split('\n').filter(l => !/^(diff --git|index |--- |\+\+\+ )/.test(l)).slice(0, DIFF_LINES).join('\n')
+/** Patch lines without the file headers, cut to the row's excerpt. A `@@` line parts two hunks; before the first it says nothing. */
+const excerptOf = (patch: string) => patch.split('\n').filter(l => !/^(diff --git|index |--- |\+\+\+ )/.test(l)).filter((l, i) => i > 0 || !l.startsWith('@@')).slice(0, DIFF_LINES).join('\n')
 const short = (sha: string) => sha.slice(0, 7)
 
 /** The thread's worktree diff (every file, or one `path` with its patch), or with `base` the commits `base..head`. */
@@ -154,7 +154,7 @@ const WorktreeDiff = memo(function WorktreeDiff({ node }: { node: UiElement }) {
   return <ProjectRow testId={`ui-${node.id}`} icon={T.changes} title={title} mono={!!path} onOpen={() => open({ kind: 'diff', ...(path ? { path } : {}) })}
     failed={failure(read.error, 'read the changes')}
     trailing={read.value && (add || del) ? <DiffStat add={add} del={del} /> : undefined}>
-    {patch && <Well><DiffChunk text={patch} wrap={true} first last={false} /><div style={{ height: 8 }} /></Well>}
+    {patch && <Well><DiffChunk text={patch} wrap bare first last={false} /><div style={{ height: 8 }} /></Well>}
     {!path && <FileList files={files} total={files.length} />}
   </ProjectRow>
 })
@@ -172,7 +172,7 @@ const CommitRange = memo(function CommitRange({ node, base }: { node: UiElement;
   return <ProjectRow testId={`ui-${node.id}`} icon={T.changes} title={path ?? (range ? filesChanged(range.total_files) : 'Changes')} mono={!!path} detail={span}
     failed={failure(read.error, 'compare the commits')}
     trailing={range && (range.additions || range.deletions) ? <DiffStat add={range.additions} del={range.deletions} /> : undefined}>
-    {patch && <Well><DiffChunk text={patch} wrap={true} first last={false} /><div style={{ height: 8 }} /></Well>}
+    {patch && <Well><DiffChunk text={patch} wrap bare first last={false} /><div style={{ height: 8 }} /></Well>}
     {!path && range && <FileList files={range.files} total={range.total_files} />}
   </ProjectRow>
 })

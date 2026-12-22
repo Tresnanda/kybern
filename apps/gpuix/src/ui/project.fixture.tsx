@@ -11,6 +11,7 @@ import { emptyThreadState, type Block } from '../../../../packages/kybern-client
 import type { Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { replyParts } from '../../../../packages/kybern-client/src/userInput.ts'
 import { connect, getState, set, subscribe } from '../state.ts'
+import { WithFonts } from './fixtureFonts.tsx'
 import { Transcript } from '../Transcript.tsx'
 import { ThemeProvider, useTheme } from '../ui.tsx'
 
@@ -50,5 +51,5 @@ subscribe(() => {
 void connect()
 
 function Fixture() { const t = useTheme(); return <div testId="project-ready" style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', backgroundColor: t.surface }}><Transcript /></div> }
-render(<ThemeProvider><Fixture /></ThemeProvider>, { title: 'Kybern UI project rows', width: 1000, height: 900, focus: false })
+render(<ThemeProvider><WithFonts><Fixture /></WithFonts></ThemeProvider>, { title: 'Kybern UI project rows', width: 1000, height: 900, focus: false })
 process.stdin.on('end', () => process.exit(0))
