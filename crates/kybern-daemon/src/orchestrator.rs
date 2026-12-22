@@ -404,11 +404,13 @@ impl Orchestrator {
                     &params.title,
                     params.height,
                     ask,
+                    |event| {
+                        let _ = self.inner.events.send(event.clone());
+                    },
                 )
                 .await?;
                 let EventPayload::HtmlPublished { visual } = &event.payload else { unreachable!() };
                 let visual = visual.clone();
-                let _ = self.inner.events.send(event);
                 if visual.ask.is_some() {
                     let wait = crate::visuals::answer_wait(params.timeout_seconds);
                     return self.execute_visual_answer(thread_id, turn_id, &live, visual, wait).await;
@@ -1658,14 +1660,15 @@ impl Orchestrator {
         // For a task run's thread the task lock spans the append and the task update,
         // so its events reach the task in the order they were stored.
         let task_order = self.task_event_guard(thread_id, &payload);
-        let ev = self.inner.store.event_append(thread_id, turn_id, payload)?;
+        let ev = self.inner.store.event_append_then(thread_id, turn_id, payload, |ev| {
+            let _ = self.inner.events.send(ev.clone());
+        })?;
         if matches!(
             ev.payload,
             EventPayload::MessageQueued { .. } | EventPayload::ThreadUpdated { .. } | EventPayload::RuntimeTaskCompleted { .. }
         ) {
             self.inner.queue_wakeup.notify_one();
         }
-        let _ = self.inner.events.send(ev.clone());
         // A move that waited for this thread's turn to end can go now.
         if let EventPayload::ThreadUpdated { thread } = &ev.payload {
             self.move_thread_idle(thread);

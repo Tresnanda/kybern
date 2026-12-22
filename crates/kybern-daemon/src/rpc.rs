@@ -1149,12 +1149,14 @@ async fn dispatch_part_12(state: &AppState, ctx: &ConnectionCtx, method: &str, s
                     "Only an agent's kybern_html_publish can wait for an answer. Publish without await_answer.",
                 ));
             }
-            let event = crate::visuals::publish(&state.store, &state.paths, p.thread_id, turn, &p.html, &p.title, p.height, None)
+            let event =
+                crate::visuals::publish(&state.store, &state.paths, p.thread_id, turn, &p.html, &p.title, p.height, None, |event| {
+                    let _ = state.events.send(event.clone());
+                })
                 .await
                 .map_err(bad)?;
             let EventPayload::HtmlPublished { visual } = &event.payload else { unreachable!() };
             let result = HtmlPublishResult { visual: visual.clone() };
-            let _ = state.events.send(event);
             ok(result)
         }
         HtmlPreview::NAME => {
