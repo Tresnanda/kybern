@@ -486,17 +486,19 @@ export default function ThreadScreen() {
   // the list has settled on it. Until the first touch the end is still where the reader is.
   const touched = useRef(false);
   const settling = useRef(0);
+  const secondLook = useRef<ReturnType<typeof setTimeout>>(undefined);
   const answered = useRef("");
   const opening = useRef(true);
   opening.current = following && !holding && thread?.status !== "running";
   // The same for what arrives at the end later: a question's block grows from nothing to a screenful in one step, which
-  // the list's own follow loses. The end holds until the reader touches the list.
+  // the list's own follow loses. The end holds until the reader touches the list. Their own message has its own scroll.
   const arriving = useRef(false);
-  const end = rows.length ? rowKey(rows[rows.length - 1]!) : "";
+  const last = rows[rows.length - 1];
+  const end = last ? rowKey(last) : "";
   const endBefore = useRef(end);
   if (endBefore.current !== end) {
     endBefore.current = end;
-    arriving.current = true;
+    arriving.current = !(last?.kind === "block" && last.block.kind === "user");
   }
   const follows = useRef(true);
   follows.current = listFollows(following, holding);
@@ -511,9 +513,15 @@ export default function ThreadScreen() {
       }
       const holds = () => (!touched.current && opening.current) || (arriving.current && follows.current);
       if (settling.current || !holds()) return;
+      const pin = () => {
+        if (holds()) list.current?.scrollToEnd({ animated: false });
+      };
       settling.current = requestAnimationFrame(() => {
         settling.current = 0;
-        if (holds()) list.current?.scrollToEnd({ animated: false });
+        pin();
+        // Android may lay the grown row out after this frame: the scroll stopped at the old end, and the list can't tell.
+        clearTimeout(secondLook.current);
+        secondLook.current = setTimeout(pin, 120);
       });
     },
     [stepSend, look],
@@ -522,7 +530,11 @@ export default function ThreadScreen() {
     touched.current = false;
     saidBefore.current = null;
     answered.current = "";
-    return () => cancelAnimationFrame(settling.current);
+    return () => {
+      cancelAnimationFrame(settling.current);
+      settling.current = 0;
+      clearTimeout(secondLook.current);
+    };
   }, [id]);
   // When a turn ends, completed work folds into a single row and the iOS list can
   // strand its native scroll anchor at the top. If the reader was following the
