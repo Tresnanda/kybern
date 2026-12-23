@@ -38,7 +38,7 @@ function remember(key: string, value: Loaded) {
 
 /** What the reader is told, by the daemon's answer. */
 export function imageFailure(status: number, _text = ''): Failure {
-  if (status === 404) return { status, reason: 'Image not found. Retry once the agent has saved it.' }
+  if (status === 404) return { status, reason: 'Image not found. It may still be on its way, or its file was moved or deleted.' }
   // Any folder is served; a 401 or 403 is this device's access to the machine, not the image's place.
   if (status === 401 || status === 403) return { status, reason: 'This device cannot read images on that machine. Pair it again in Settings → Machines.' }
   if (status === 415) return { status, reason: 'Not a PNG, JPEG, GIF, WebP or AVIF image.' }
