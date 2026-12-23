@@ -1,4 +1,4 @@
-// Data: Stat, List/Item, Progress, Meter, Timeline/Event, Steps/Step, Image. (`Table` is in `table.tsx`.)
+// Data: Stat, List/Item, Progress, Meter, Timeline/Event, Steps/Step. (`Table` is in `table.tsx`, `Image` in `gallery.tsx`.)
 import { useContext, useMemo, type ReactNode } from 'react'
 import type { PaintTransformProps } from '@gpuix/native/host'
 import type { UiElement, UiJson, UiNode } from '../../../../../packages/kybern-client/src/ui/contract.ts'
@@ -7,8 +7,6 @@ import { DURATION, EASE } from '../../motion/kit.tsx'
 import { MeterFill } from '../../motion/Meter.tsx'
 import { PATCHED_NATIVE } from '../../native/local-build.ts'
 import { alpha } from '../../transcript/kit.tsx'
-import { RemoteImageGate } from '../remoteImage.tsx'
-import { ThreadImage } from '../../transcript/ThreadImage.tsx'
 import { ink, Label, REDUCED_MOTION, useTheme } from '../../ui.tsx'
 import { CAPTION, DeltaUnder, GAP, HEADING, UI_FONT, useKept, useUi, VALUE } from './context.tsx'
 import { Figures, splitUnit } from './figures.tsx'
@@ -70,7 +68,7 @@ export function deltaOf(value: UiJson | undefined): { text: string; sign: number
 const isRow = (node: UiNode): boolean => node.kind === 'element' && PROJECT.has(node.type)
 const blank = (node: UiNode) => node.kind === 'text' && !node.text.trim()
 /** Parts with an edge of their own: a bullet beside one floats, so their list has none. */
-const EDGED = new Set(['Card', 'Callout', 'Code', 'Table', 'Chart', 'Drawing', 'Choice', 'Image', 'Details', 'Steps'])
+const EDGED = new Set(['Card', 'Callout', 'Code', 'Table', 'Chart', 'Drawing', 'Choice', 'Image', 'Gallery', 'QrCode', 'Details', 'Steps'])
 
 /** Items one under another. Items that lead with a project reference are that reference with a remark: rows of one surface. */
 export function List({ node }: { node: UiElement }) {
@@ -251,19 +249,6 @@ export const Step = ({ node }: { node: UiElement }) => <div style={{ display: 'f
 
 /** `Row` and `Cell` outside a `Table` draw their content. */
 export const RowElement = ({ node }: { node: UiElement }) => <div style={{ display: 'flex', flexDirection: 'row', gap: GAP.md }}><UiChildren nodes={node.children} /></div>
-
-export function Image({ node }: { node: UiElement }) {
-  const t = useTheme()
-  const { threadId } = useUi()
-  const src = str(node.props, 'src')
-  const alt = str(node.props, 'alt', '')
-  // `height`: the tallest it draws (16–640), as wide as the block allows; without it, the transcript's 280-wide image.
-  const height = num(node.props, 'height')
-  if (!src) return <Label color={t.textSecondary} size={13}>{alt || 'Image'}</Label>
-  return <RemoteImageGate src={src} alt={alt}><div style={{ display: 'flex', flexDirection: 'row', minWidth: 0, borderRadius: 8, overflow: 'hidden', alignSelf: 'flex-start', backgroundColor: alpha(t.text, 0.03) }}>
-    <ThreadImage threadId={threadId} source={src} alt={alt} {...(height ? { box: { maxHeight: height, maxWidth: 560 } } : {})} />
-  </div></RemoteImageGate>
-}
 
 /** Plain nodes in a block's text fallback (copy, notifications). */
 export const nodeText = (nodes: readonly UiNode[]): string => nodes.map(n => n.kind === 'text' ? n.text : n.kind === 'element' ? nodeText(n.children) : '').join('')

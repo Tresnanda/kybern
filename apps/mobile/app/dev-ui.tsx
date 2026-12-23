@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, useWindowDimensions, View } from "react-native";
 import type { UiHostAction } from "../../../packages/kybern-client/src/ui/contract.ts";
 import { UI_FIXTURES } from "../../../packages/kybern-client/src/ui/fixtures/index.ts";
+import { uiFixturePicture } from "../../../packages/kybern-client/src/ui/fixtures/pictures.ts";
 import { mobileUiSandbox, uiSandboxEngine } from "../modules/kybern-ui-sandbox";
 import { DEV_BLOCKS } from "../src/kui/devBlocks";
 import { createMobileUiSession, type MobileUiSession } from "../src/kui/engine";
@@ -15,6 +16,18 @@ import { Button, T } from "../src/ui/primitives";
 import { Segmented } from "../src/ui/Segmented";
 import { showToast } from "../src/ui/Toast";
 import { useTheme, type Appearance } from "../src/ui/theme";
+
+/** The fixtures' pictures, drawn once each. */
+const drawn = new Map<string, string | null>();
+function fixturePicture(src: string): string | null {
+  if (!drawn.has(src)) {
+    const bytes = uiFixturePicture(src);
+    let text = "";
+    if (bytes) for (let i = 0; i < bytes.length; i += 4096) text += String.fromCharCode(...bytes.subarray(i, i + 4096));
+    drawn.set(src, bytes ? `data:image/png;base64,${btoa(text)}` : null);
+  }
+  return drawn.get(src)!;
+}
 
 type Timing = { name: string; ms: number };
 
@@ -57,7 +70,7 @@ function FixtureBlock({ name, source, width, bare, onReady }: { name: string; so
           {name}
         </T>
       )}
-      <UiBlockView session={session} source={source} width={width} threadId={null} interactive act={galleryAct} />
+      <UiBlockView session={session} source={source} width={width} threadId={null} interactive act={galleryAct} picture={fixturePicture} />
     </View>
   );
 }
@@ -89,7 +102,7 @@ function StreamedBlock({ source, width, autostart }: { source: string; width: nu
           Stream again
         </Button>
       </View>
-      <UiBlockView key={run} live session={session} source={source.slice(0, shown)} width={width} threadId={null} interactive act={galleryAct} />
+      <UiBlockView key={run} live session={session} source={source.slice(0, shown)} width={width} threadId={null} interactive act={galleryAct} picture={fixturePicture} />
     </View>
   );
 }

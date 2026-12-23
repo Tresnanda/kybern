@@ -52,6 +52,8 @@ export const MORPH_CLOSE: Timing = { duration: ZOOM.close, ease: bezier(ZOOM.eas
 /** The toolbar card above the image and the gap under it (the video viewer shares them, `transcript/ThreadVideo.tsx`). */
 export const BAR = 48
 export const GAP = 8
+/** The round previous and next buttons, in the room beside the picture. */
+const STEP = 32
 /** The preview's corner radius. */
 export const PREVIEW_RADIUS = 12
 /** `Dialog`'s scrim (black at 60%). */
@@ -159,6 +161,8 @@ export interface ImageViewerProps {
   onClose: () => void
   /** Focus to restore after it closes (e.g. the opener, keeping a transcript's reading position). */
   finalFocus?: () => void
+  /** One of several: ← and → (and two buttons) go to the others, and the caption stands under the picture. */
+  among?: { index: number; count: number; caption?: string; go: (index: number) => void }
   /** "Open in tab" (ADE-54): the image becomes a tab of the thread; the quick look closes. */
   onOpenInTab?: () => void
   testId?: string
@@ -167,7 +171,7 @@ export interface ImageViewerProps {
 /** The open preview: scrim, toolbar and the morphing image, on its own top layer. */
 const OPEN_TAB = glyph(SquareArrowExpand01Icon)
 
-export function ImageViewer({ src, label, from, source, onClose, finalFocus, onOpenInTab, testId = 'image-viewer' }: ImageViewerProps) {
+export function ImageViewer({ src, label, from, source, onClose, finalFocus, onOpenInTab, among, testId = 'image-viewer' }: ImageViewerProps) {
   const t = useTheme()
   const renderer = useGpuixRequired()
   // An open preview owned by a transcript row keeps that row mounted while its thumbnail scrolls away.
@@ -178,7 +182,7 @@ export function ImageViewer({ src, label, from, source, onClose, finalFocus, onO
   // `rect`: the fitted picture, which the open and close morph to and from. `area`: the room it zooms in (the toolbar sits over `rect`).
   const { area, rect, long } = lightboxLayout(window, size)
   const home = { x: rect.x + rect.width / 2 - area.x, y: rect.y + rect.height / 2 - area.y }
-  const zoom = useZoomController({ image: size, viewport: { width: area.width, height: area.height }, origin: { x: area.x, y: area.y }, scaleFactor: window.scaleFactor, home, reduced: REDUCED_MOTION })
+  const zoom = useZoomController({ image: size, source: src, viewport: { width: area.width, height: area.height }, origin: { x: area.x, y: area.y }, scaleFactor: window.scaleFactor, home, reduced: REDUCED_MOTION })
   const clip = canClip(renderer)
   // A tall or wide image is shown as the top (or left) of itself, which no thumbnail matches: it fades in instead of morphing.
   const morph = PATCHED_NATIVE && !!from && !REDUCED_MOTION && !long
@@ -190,6 +194,10 @@ export function ImageViewer({ src, label, from, source, onClose, finalFocus, onO
   useLayoutEffect(() => () => { queueMicrotask(() => { try { focus.current?.() } catch { /* Window closed. */ } }) }, [])
   // The opening values, decided once: a resize must not restart the entrance.
   const [start] = useState(() => (morph ? morphFrom(from!, rect, clip, area) : null))
+  // Another picture of the set is simply there: the entrance belongs to the one that was opened.
+  const first = useRef(src), moved = useRef(false)
+  if (first.current !== src) moved.current = true
+  const go = (step: number) => { const to = (among?.index ?? 0) + step; if (among && !closing && to >= 0 && to < among.count) among.go(to) }
   // `closing`: the exit's target (into the thumbnail, towards where it was, or a fade).
   const [closing, setClosing] = useState<{ generation: number; to: { outer: MorphValue; inner: MorphValue }; timing: Timing } | null>(null)
   const done = useRef(false)
@@ -214,12 +222,13 @@ export function ImageViewer({ src, label, from, source, onClose, finalFocus, onO
     return () => clearTimeout(timer)
   }, [closing])
   // A keyboard open has no transform yet, so the exit names its start: from `false` there is nothing to animate.
-  const shown = !!(start || fadeIn)
+  const shown = !!(start || fadeIn) && !moved.current
 
   // The morph scales about the fitted picture's centre, which is not the room's.
   const origin: [number, number] = [home.x / area.width, home.y / area.height]
   const outer: PaintTransformProps | undefined = closing
     ? { initial: shown ? false : LANDED.outer, animate: closing.to.outer, transition: closing.timing, generation: closing.generation, origin }
+    : moved.current ? undefined
     : start ? { initial: start.outer, animate: LANDED.outer, transition: MORPH_OPEN, retain: true, origin }
     : fadeIn ? { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: DURATION.quick, ease: bezier(EASE.smoothOut) }, retain: true }
     : undefined
@@ -249,6 +258,7 @@ export function ImageViewer({ src, label, from, source, onClose, finalFocus, onO
           if (e.key === 'escape' && !kitOverlayOpen()) { e.preventDefault(); e.stopPropagation?.(); close(true) }
           // ⌘+ ⌘− ⌘0 zoom the picture (`ZoomController.key`).
           else if (zoom.key(e)) { e.preventDefault(); e.stopPropagation?.() }
+          else if (among && (e.key === 'left' || e.key === 'right')) { e.preventDefault(); e.stopPropagation?.(); go(e.key === 'left' ? -1 : 1) }
           // Modal while open: Tab and Shift-Tab wrap among its own stops instead of reaching the window behind it.
           // The window's own Tab navigation would move focus a second time, behind the modal.
           else if (e.key === 'tab' && root.current) { e.preventDefault(); (e.modifiers?.shift ? renderer.focusPreviousWithin : renderer.focusNextWithin)?.call(renderer, root.current.id) }
@@ -272,7 +282,7 @@ export function ImageViewer({ src, label, from, source, onClose, finalFocus, onO
       {/* After the image: the zoom room spans the whole area under the toolbar's top, so a toolbar drawn before it sat under
         its backdrop, and every button press closed the preview. Later siblings paint and take the pointer first. */}
       <div testId={`${testId}-bar`} paintTransform={chrome} style={{ position: 'absolute', left: rect.x, top: rect.y - BAR - GAP, width: rect.width, height: BAR, display: 'flex', alignItems: 'center', gap: 12, paddingLeft: 16, paddingRight: onOpenInTab ? 148 : 116, borderRadius: 14, borderWidth: 1, borderColor: t.borderLight, backgroundColor: t.popover }}>
-        <Label color={t.text} size={13} weight={500} truncate style={{ flexShrink: 1, minWidth: 0 }}>{label}</Label>
+        <Label color={t.text} size={13} weight={500} truncate style={{ flexShrink: 1, minWidth: 0 }}>{among ? `${among.index + 1} of ${among.count}` : label}</Label>
         <ZoomHud controller={zoom} compact={rect.width < 520} testId={`${testId}-zoom`} />
         <ImageActions source={src} label={label} />
         {onOpenInTab && <div testId={`${testId}-open-tab`} role="button" aria-label="Open in tab" tabIndex={0} onClick={() => { onOpenInTab(); close(true) }}
@@ -286,6 +296,20 @@ export function ImageViewer({ src, label, from, source, onClose, finalFocus, onO
           <Icon source={N.x} size={14} color={t.iconSecondary} />
         </div>
       </div>
+      {among && <div paintTransform={chrome} style={{ position: 'absolute', left: 0, top: 0, width: window.width, height: window.height, pointerEvents: 'none' }}>
+        {([[-1, 'Previous picture', N.arrowLeft], [1, 'Next picture', N.arrowRight]] as const).map(([step, name, icon]) => {
+          const off = among.index + step < 0 || among.index + step >= among.count
+          const inset = Math.max(4, Math.round((area.x - STEP) / 2))
+          return <div key={step} testId={`${testId}-${step < 0 ? 'previous' : 'next'}`} role="button" aria-label={name} aria-disabled={off || undefined} tabIndex={off ? -1 : 0} onClick={() => go(step)}
+            onKeyDown={(e: { key?: string }) => { if (e.key === 'enter' || e.key === 'space') go(step) }}
+            style={{ position: 'absolute', top: Math.round((window.height - STEP) / 2), left: step < 0 ? inset : window.width - inset - STEP, width: STEP, height: STEP, borderRadius: STEP / 2, display: 'flex', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: t.borderLight, backgroundColor: t.popover, opacity: off ? 0.4 : 1, cursor: off ? 'default' : 'pointer', pointerEvents: 'auto' }}>
+            <Icon source={icon} size={16} color={t.text} />
+          </div>
+        })}
+        {among.caption && <div testId={`${testId}-caption`} style={{ position: 'absolute', left: area.x, top: area.y + area.height + 6, width: area.width, display: 'flex', flexDirection: 'row', justifyContent: 'center' }}>
+          <Label color="#ffffff" size={13} lineHeight={18} style={{ whiteSpace: 'normal', textAlign: 'center', minWidth: 0 }}>{among.caption}</Label>
+        </div>}
+      </div>}
       </div>
       </div>
     </anchored>

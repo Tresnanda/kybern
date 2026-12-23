@@ -49,7 +49,8 @@ export function imageFailure(status: number, _text = ''): Failure {
 /** The reference as the message wrote it: `<…>` destinations unwrapped, `file://` kept for the daemon to read. */
 const reference = (source: string) => source.replace(/^<(.*)>$/, '$1')
 
-async function load(threadId: string, source: string, signal: AbortSignal): Promise<Loaded> {
+/** The image a thread's reference names, as a cached file. Rejects with an `imageFailure`. */
+export async function loadThreadImage(threadId: string, source: string, signal: AbortSignal): Promise<Loaded> {
   const owner = threadClient(threadId)
   if (!owner) throw imageFailure(0, '')
   const response = await owner.fetch(`/threads/${encodeURIComponent(threadId)}/image?path=${encodeURIComponent(reference(source))}`, { signal })
@@ -73,7 +74,7 @@ export function useThreadImage(threadId: string | null, source: string) {
     // `again`: the one automatic retry. It keeps `attempt`, which counts Retry presses only (the effect reloads when it
     // changes, so storing the retry there made a third request).
     const run = (again: boolean) => {
-      void load(threadId, source, abort.signal).then(image => {
+      void loadThreadImage(threadId, source, abort.signal).then(image => {
         if (abort.signal.aborted) return
         remember(key, image)
         setState({ key, image, attempt })

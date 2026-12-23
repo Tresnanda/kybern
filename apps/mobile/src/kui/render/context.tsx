@@ -25,6 +25,8 @@ export interface UiRenderContext {
   /** The block's source so far: an image loads by itself only when its address is written here (`uiImageAccess`). A
    *  function, so a streaming block does not redraw every node that reads this context. */
   source(): string;
+  /** Where there is no thread to read pictures through (the gallery): a fixture's picture as an address, or null. */
+  picture?: (src: string) => string | null;
   /** The block's answers, from the conversation: a `Choice` opens settled on its own. Undefined in the gallery. */
   replies?: UiBlockReplies | null;
   /** False when the thread takes no messages (archived, a subagent's): nothing here can reply. */

@@ -26,6 +26,8 @@ export interface UiRenderContext {
   /** The fence's own text so far: `Image` loads by itself only what it names (`uiImageAccess`). A function, so a streaming
    *  block does not re-render every node that reads this context. */
   source?: () => string
+  /** Where there is no thread to read pictures through (the galleries): a fixture's picture as a file, or null. */
+  picture?: (src: string) => string | null
   /** The block's answers, from the conversation: a `Choice` opens settled on its own (`answeredOption`). Undefined where there
    *  is no conversation to read (the gallery). */
   replies?: UiBlockReplies | null

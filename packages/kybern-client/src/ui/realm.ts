@@ -9,6 +9,7 @@
 
 import { UI_LIMITS } from "./contract.ts";
 import { INTL_SHIM } from "./intl.ts";
+import { REALM_PARTS } from "./realmParts.ts";
 
 /** Calls the session makes into a realm. */
 export const UI_REALM = {
@@ -274,6 +275,7 @@ function cellParts(v) {
   }
   return parts;
 }
+${REALM_PARTS}
 function headerRow(columns) {
   var head = [];
   for (var k = 0; k < columns.length; k++) {
@@ -378,6 +380,7 @@ function emit(raw, id, depth, list, nest) {
   }
   if (depth >= L.depth) { count++; push(list, { kind: "error", id: id, code: "too-deep" }); return; }
   count++;
+  raw = named(raw);
   var props = {};
   var src = raw.props;
   var kids = raw.children, drawnRows = null;

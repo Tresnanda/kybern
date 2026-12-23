@@ -188,8 +188,11 @@ const SPECS: UiComponentSpec[] = [
       onSelect: fn,
       stacked: rare(b()),
     },
-    Image: { src: s(""), alt: s(""), height: rare(n(undefined, 16, 640)) },
+    // `height` alone: the tallest it is drawn. With `width`: the picture's size in pixels, which keeps its room while it loads.
+    Image: { src: s(""), alt: s(""), caption: s(), label: rare(s()), width: rare(n(undefined, 1, 40_000)), height: rare(n(undefined, 1, 40_000)) },
+    QrCode: { value: s(""), label: s() },
   }),
+  ...spec("data", "any", { Gallery: { compare: b(), device: e(["none", "phone", "window"], "none") } }),
   ...spec("data", "any", {
     Table: { columns: arr, rows: arr },
     Row: { header: rare(b()) },
