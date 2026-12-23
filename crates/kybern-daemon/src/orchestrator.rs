@@ -698,6 +698,8 @@ struct Inner {
     /// Probes, waits and automatic switches for threads that ran out of limit.
     account_switch: account_switch::SwitchState,
     schedules: schedules::ScheduleState,
+    /// Copies of the pictures replies show, so they outlive their files.
+    kept_images: crate::kept_images::KeptImages,
 }
 
 struct LiveSession {
@@ -1219,6 +1221,7 @@ impl Orchestrator {
             tracing::warn!(%error, "could not load the threads that run tasks");
             HashSet::new()
         });
+        let kept_images = crate::kept_images::KeptImages::new(store.clone());
         Self {
             inner: Arc::new(Inner {
                 commands: std::sync::Mutex::new(()),
@@ -1278,6 +1281,7 @@ impl Orchestrator {
                 resends: Default::default(),
                 account_switch: Default::default(),
                 schedules: schedules::ScheduleState::new(),
+                kept_images,
             }),
         }
     }
@@ -1686,7 +1690,25 @@ impl Orchestrator {
         if matches!(ev.payload, EventPayload::TurnStarted { .. } | EventPayload::TurnCompleted { .. } | EventPayload::TurnFailed { .. }) {
             self.schedule_track_turn(&ev);
         }
+        match &ev.payload {
+            EventPayload::AssistantMessageCompleted { text, .. } => self.inner.kept_images.message(thread_id, text),
+            EventPayload::AssistantMessageBlocksRecovered { blocks, .. } => {
+                blocks.iter().for_each(|block| self.inner.kept_images.message(thread_id, &block.text));
+            }
+            _ => {}
+        }
         Ok(ev)
+    }
+
+    /// A client was just served the live picture `reference` names in this thread: keep a copy too.
+    pub(crate) fn keep_viewed_picture(&self, thread_id: ThreadId, reference: &str) {
+        self.inner.kept_images.viewed(thread_id, reference);
+    }
+
+    /// Every copy asked for so far has been made or passed over.
+    #[cfg(test)]
+    pub(crate) async fn pictures_kept(&self) {
+        self.inner.kept_images.settled().await;
     }
 
     fn update_thread(&self, thread: Thread) -> Result<Thread> {

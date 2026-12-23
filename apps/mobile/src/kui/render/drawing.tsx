@@ -2,18 +2,18 @@
 // scaled to the block's width with react-native-svg. Colours are ink and tone words: `tone` strokes, `fill` fills,
 // `width` is the stroke in screen points (it stays that thick whatever the scale), `dash` dashes it. Path data and
 // transforms pass only when they are numbers and SVG commands.
-import { memo, type ReactNode } from "react";
-import { Platform, View } from "react-native";
+import { memo, useRef, type ReactNode } from "react";
+import { Platform, ScrollView, View } from "react-native";
 import Svg, { Circle, Ellipse, G, Line, Path, Polygon, Polyline, Rect, Text as SvgText } from "react-native-svg";
 import type { UiElement, UiNode } from "../../../../../packages/kybern-client/src/ui/contract.ts";
 import { interFamily } from "../../ui/fontFamily";
 import { radius, useTheme, type Colors } from "../../ui/theme";
 import { alpha, inkColor, INKS, shapeColor, useTextFactor, useWidth, type UiInk } from "./context";
+import { drawingShape, fitDrawing, labelSize, labelText } from "./drawingFit";
 import { safePathData, safeTransform } from "./geometry";
-import { bool, num, oneOf, str, textOf } from "./props";
+import { bool, num, oneOf, str } from "./props";
 import { useInset } from "./surface";
 
-const LABEL_SIZE = { sm: 12, md: 14, lg: 16 } as const;
 /** Android's app type is Inter; iOS draws the system's own. */
 const LABEL_FONT = Platform.OS === "android" ? { fontFamily: interFamily("400") } : {};
 /** A drawing says one thing beside the text about it, so it stops growing before it fills the screen: a dial at 232 pt,
@@ -28,25 +28,41 @@ export const Drawing = memo(function Drawing({ node }: { node: UiElement }) {
   const { colors, dark } = useTheme();
   // A drawing stands on a stage of its own, so its thin lines have a ground.
   const inset = useInset();
-  const room = useWidth();
-  const pad = room < 220 ? 10 : 16;
-  const box = Math.max(1, room - pad * 2);
+  const outer = useWidth();
   const units = { width: Math.max(1, num(node.props, "width", 320)), height: Math.max(1, num(node.props, "height", 200)) };
   // Never past twice its own size (a small dial stays small).
-  const most = units.height > units.width * 1.2 ? MAX_HEIGHT.tall : MAX_HEIGHT.wide;
-  const scale = Math.min(box / units.width, 2, most / units.height);
-  const text = Math.min(1.3, useTextFactor()) / scale;
+  const most = Math.min(2, (units.height > units.width * 1.2 ? MAX_HEIGHT.tall : MAX_HEIGHT.wide) / units.height);
+  // A drawing that moves keeps the tightest fit it has needed, so its words never change size from frame to frame.
+  const tightest = useRef({ of: "", room: Infinity });
+  const of = `${units.width}:${units.height}`;
+  if (tightest.current.of !== of) tightest.current = { of, room: Infinity };
+  const shape = drawingShape(node.children, units.width);
+  tightest.current.room = Math.min(tightest.current.room, shape.room);
+  const factor = Math.min(1.3, useTextFactor());
+  const fit = (pad: number) => ({ pad, ...fitDrawing({ width: units.width, box: Math.max(1, outer - pad * 2), pad, most, room: tightest.current.room, boxes: shape.boxes, factor }) });
+  const roomy = fit(outer < 220 ? 10 : 16);
+  const { pad, scale, text, pans } = roomy.pans ? fit(8) : roomy;
   const past = BLEED / scale;
+  const picture = (
+    <Svg
+      width={units.width * scale + BLEED * 2}
+      height={units.height * scale + BLEED * 2}
+      viewBox={`${-past} ${-past} ${units.width + past * 2} ${units.height + past * 2}`}
+      style={{ margin: -BLEED }}
+    >
+      {shapes(node.children, { colors, dark, scale, text }, 4 * Math.max(units.width, units.height))}
+    </Svg>
+  );
   return (
-    <View accessible accessibilityRole="image" accessibilityLabel={str(node.props, "label") ?? str(node.props, "alt") ?? spokenLabels(node)} style={{ alignItems: "center", minWidth: 0, padding: pad, borderRadius: inset ? radius.sm : radius.md, borderCurve: "continuous", backgroundColor: inset ? alpha(colors.ink, dark ? 0.06 : 0.04) : colors.raised }}>
-      <Svg
-        width={units.width * scale + BLEED * 2}
-        height={units.height * scale + BLEED * 2}
-        viewBox={`${-past} ${-past} ${units.width + past * 2} ${units.height + past * 2}`}
-        style={{ margin: -BLEED }}
-      >
-        {shapes(node.children, { colors, dark, scale, text }, 4 * Math.max(units.width, units.height))}
-      </Svg>
+    <View accessible accessibilityRole="image" accessibilityLabel={str(node.props, "label") ?? str(node.props, "alt") ?? spokenLabels(node)} style={{ alignItems: "center", minWidth: 0, paddingVertical: pad, paddingHorizontal: pans ? 0 : pad, overflow: "hidden", borderRadius: inset ? radius.sm : radius.md, borderCurve: "continuous", backgroundColor: inset ? alpha(colors.ink, dark ? 0.06 : 0.04) : colors.raised }}>
+      {pans ? (
+        // It runs under the stage's own edge, which says there is more.
+        <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false} style={{ width: "100%" }} contentContainerStyle={{ paddingHorizontal: pad }}>
+          <View onStartShouldSetResponder={() => true} onResponderTerminationRequest={() => false}>{picture}</View>
+        </ScrollView>
+      ) : (
+        picture
+      )}
     </View>
   );
 });
@@ -57,7 +73,7 @@ function spokenLabels(node: UiElement): string {
   const walk = (nodes: readonly UiNode[]) => {
     for (const n of nodes) {
       if (n.kind !== "element") continue;
-      if (n.type === "Label" || n.type === "Text") words.push(textOf(n.children).trim() || str(n.props, "text", ""));
+      if (n.type === "Label" || n.type === "Text") words.push(labelText(n));
       else walk(n.children);
     }
   };
@@ -99,10 +115,10 @@ function shape_(node: UiElement, pen: Pen, reach: number): ReactNode {
   }
   if (node.type === "Label" || node.type === "Text") {
     const anchor = oneOf(node.props, "anchor", ["start", "middle", "end"], "start");
-    const size = LABEL_SIZE[oneOf(node.props, "size", ["sm", "md", "lg"], "sm")] * pen.text;
+    const size = labelSize(node) * pen.text;
     return (
       <SvgText key={node.id} x={n("x")} y={n("y")} fontSize={size} {...LABEL_FONT} textAnchor={anchor} fill={inkColor(colors, oneOf<UiInk>(node.props, "tone", INKS, "ink"), dark)}>
-        {textOf(node.children).trim() || str(node.props, "text", "")}
+        {labelText(node)}
       </SvgText>
     );
   }

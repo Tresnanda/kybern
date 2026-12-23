@@ -7,11 +7,14 @@
 //   KIT_SECTION=ui-sheet UI_SHEET=<file.json>    a contact sheet of blocks agents wrote (`scripts/ui-eval/gallery.mjs`)
 //   KIT_SECTION=ui-hand UI_PAGE=1|2             the ten hand-built trees (`fixtureSession`), five a page
 // `bun scripts/ui-gallery-shots.ts <out> [dark|light|both]` captures them.
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { useEffect, useMemo, type ComponentType } from 'react'
 import type { UiHost } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import { UI_FIXTURES } from '../../../../../packages/kybern-client/src/ui/fixtures/index.ts'
+import { uiFixturePicture } from '../../../../../packages/kybern-client/src/ui/fixtures/pictures.ts'
 import { useTheme, Label } from '../../ui.tsx'
+import { tempImageFolder } from '../../transcript/imageFiles.ts'
 import { createGpuixUiSession } from '../../ui/engine/index.ts'
 import { catalogProgram, UI_EXAMPLES } from '../../ui/examples.ts'
 import { fixtureSession, type FixtureProgram } from '../../ui/fixture.ts'
@@ -19,6 +22,15 @@ import { UI_STRESS } from '../../ui/stress.ts'
 import { UiBlockView } from '../../ui/UiBlock.tsx'
 
 const HOST: UiHost = { act() {}, environment: () => ({ dark: true, reducedMotion: true, width: 560 }) }
+
+/** The pictures of the fixtures, and any file a contact sheet names by its whole path. */
+function picture(src: string): string | null {
+  if (path.isAbsolute(src)) return existsSync(src) ? src : null
+  const bytes = uiFixturePicture(src), file = path.join(tempImageFolder(), path.basename(src))
+  if (!bytes) return null
+  if (!existsSync(file)) writeFileSync(file, bytes)
+  return file
+}
 
 /** A block run by the engine from `source` (`complete` false: a stream cut there). */
 function RealBlock({ source, complete = true, width, title }: { source: string; complete?: boolean; width: number; title?: string }) {
@@ -28,7 +40,7 @@ function RealBlock({ source, complete = true, width, title }: { source: string; 
   useEffect(() => () => session.dispose(), [session])
   return <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width, flexShrink: 0 }}>
     {title && <Label color={t.textTertiary} size={12}>{title}</Label>}
-    <UiBlockView session={session} width={width} source={source} threadId={null} streaming={!complete} />
+    <UiBlockView session={session} width={width} source={source} threadId={null} streaming={!complete} picture={picture} />
   </div>
 }
 

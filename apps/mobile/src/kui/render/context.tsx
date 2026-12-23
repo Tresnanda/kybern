@@ -4,10 +4,11 @@ import { createContext, useCallback, useContext, useMemo, useState, type PropsWi
 import { useWindowDimensions } from "react-native";
 import type { UiJson } from "../../../../../packages/kybern-client/src/ui/contract.ts";
 import { uiSeriesStep } from "../../../../../packages/kybern-client/src/ui/hues.ts";
-import { useTextScale, useTheme, type Colors } from "../../ui/theme";
+import { useTextScale, useTheme, useType, type Colors, type TypeRole } from "../../ui/theme";
 import type { UiBlockReplies } from "../../../../../packages/kybern-client/src/ui/replies.ts";
 import type { Acted } from "../engine";
 import type { UiAction } from "../host";
+import type { CardHead } from "./metrics";
 
 export interface UiRenderContext {
   /** Sends a reader event; resolves once the block has answered, with the host actions it asked for. */
@@ -25,6 +26,8 @@ export interface UiRenderContext {
   /** The block's source so far: an image loads by itself only when its address is written here (`uiImageAccess`). A
    *  function, so a streaming block does not redraw every node that reads this context. */
   source(): string;
+  /** Where there is no thread to read pictures through (the gallery): a fixture's picture as an address, or null. */
+  picture?: (src: string) => string | null;
   /** The block's answers, from the conversation: a `Choice` opens settled on its own. Undefined in the gallery. */
   replies?: UiBlockReplies | null;
   /** False when the thread takes no messages (archived, a subagent's): nothing here can reply. */
@@ -75,6 +78,12 @@ export function useLeading() {
   return useWindowDimensions().fontScale > 1 ? OWN_LEADING : null;
 }
 
+/** The widest a paragraph runs, in ems: about 70 characters. On a tablet a line across the whole reply loses the eye. */
+const MEASURE = 36;
+export function useMeasure(role: TypeRole): number {
+  return Math.round(useType()[role].fontSize * useTextFactor() * MEASURE);
+}
+
 /** What the node sits on: groups and fields inside a card use the page's surface, so they lift off it. */
 const DepthContext = createContext(0);
 export const useDepth = () => useContext(DepthContext);
@@ -85,11 +94,14 @@ const BodyContext = createContext<"prose" | "callout" | "subhead">("prose");
 export const useBody = () => useContext(BodyContext);
 export const Body = BodyContext.Provider;
 
-/** One size for every `Stat` in a row, and the lines its labels need (`fitColumns`). `end`: at the trailing edge. */
-export const StatContext = createContext<{ size: number; labelLines: number; end?: boolean } | null>(null);
+/** One size for every `Stat` in a row, and the lines its labels need (`fitColumns`). `end`: at the trailing edge.
+ *  `rows`: the figures are a list, each with its label leading and its value trailing. */
+export const StatContext = createContext<{ size: number; labelLines: number; end?: boolean; rows?: boolean } | null>(null);
 
-/** Cards of one set, one under another: each keeps its figure beside its words (`Card`). */
-export const CardListContext = createContext(false);
+/** What the cards of one set share: their form, whether each keeps the room for a selection mark, the points their
+ *  titles and subtitles take (so what is under them starts on one line), and `figures`: each has its figure at the end
+ *  of its title's line. `rows`: each is one figure and nothing else, a row at this size. */
+export const CardSetContext = createContext<{ head: CardHead; marks: boolean; list: boolean; figures: boolean; words: number; rows: number | null } | null>(null);
 
 /** True for `Steps` beside a `Progress`: the segments would say the same thing twice. */
 export const CountedContext = createContext(false);

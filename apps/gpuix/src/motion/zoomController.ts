@@ -7,6 +7,8 @@ import { isOtherCommand, isPrimary } from '../platform/keys.ts'
 export interface ZoomConfig {
   /** The image's pixel size; null when its header could not be read (nothing zooms). */
   image: Size | null
+  /** Which image it is: another one starts at fit. */
+  source?: string
   viewport: Size
   /** Where the viewport's top-left sits in the window, to turn event positions into viewport ones (read per event when a function). */
   origin: Point | (() => Point)
@@ -65,7 +67,10 @@ export class ZoomController {
   private version = 0
   private lastClick: { x: number; y: number; at: number } | null = null
 
-  configure(cfg: ZoomConfig) { this.cfg = cfg }
+  configure(cfg: ZoomConfig) {
+    if (cfg.source !== this.cfg.source) { this.state = null; this.duration = 0; this.drag = null; this.version++ }
+    this.cfg = cfg
+  }
 
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
 

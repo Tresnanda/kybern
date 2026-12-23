@@ -12,6 +12,7 @@
 import assert from "node:assert/strict";
 import { createUiBlockSession } from "../../packages/kybern-client/src/ui/session.ts";
 import { UI_CATALOG } from "../../packages/kybern-client/src/ui/catalog.ts";
+import { FRAME_PARTS } from "../../packages/kybern-client/src/ui/frameParts.ts";
 import { UI_LIMITS } from "../../packages/kybern-client/src/ui/contract.ts";
 
 /** A value only the host has: a block that shows it has read the host. */
@@ -62,11 +63,11 @@ export function checkTree(state) {
     ids.add(node.id);
     assert.ok(depth <= UI_LIMITS.depth, "deeper than the limit");
     if (node.kind !== "element") return;
-    assert.ok(Object.hasOwn(UI_CATALOG, node.type), `${node.type} is not in the catalog`);
+    assert.ok(Object.hasOwn(UI_CATALOG, node.type) || FRAME_PARTS.has(node.type), `${node.type} is not in the catalog`);
     checkPlain(node.props, node.type);
     for (const name of ["src", "path"]) {
       const v = node.props[name];
-      if (["Image", "File", "Diff"].includes(node.type) && v) assert.ok(/^https:\/\/[^\s@\\]+$/.test(v) || (!/^[a-z][a-z0-9+.-]+:/i.test(v) && !/^[\\/]{2}/.test(v)), `${node.type} ${name} ${v}`);
+      if (["Image", "FrameImage", "File", "Diff"].includes(node.type) && v) assert.ok(/^https:\/\/[^\s@\\]+$/.test(v) || (!/^[a-z][a-z0-9+.-]+:/i.test(v) && !/^[\\/]{2}/.test(v)), `${node.type} ${name} ${v}`);
     }
   });
   assert.ok(count <= UI_LIMITS.nodes + 64, `${count} nodes`);

@@ -111,6 +111,7 @@ export const UiBlockView = memo(function UiBlockView({
   canReply = true,
   onFix,
   outcomeBelow = false,
+  picture,
 }: {
   session: MobileUiSession;
   source: string;
@@ -125,6 +126,8 @@ export const UiBlockView = memo(function UiBlockView({
   onFix?: (failure: Failure) => void;
   /** Something under the block says how it was answered. */
   outcomeBelow?: boolean;
+  /** A fixture's picture as an address (the gallery, which has no thread to read one through). */
+  picture?: (src: string) => string | null;
 }) {
   const store = useMemo(() => ({ subscribe: session.subscribe.bind(session), get: session.state.bind(session) }), [session]);
   const state = useSyncExternalStore(store.subscribe, store.get);
@@ -141,8 +144,9 @@ export const UiBlockView = memo(function UiBlockView({
       source: () => latest.current.source,
       canReply,
       ...(replies !== undefined ? { replies } : {}),
+      ...(picture ? { picture } : {}),
     }),
-    [session, threadId, interactive, replies, canReply],
+    [session, threadId, interactive, replies, canReply, picture],
   );
   const arrival = useArrival(session, live);
   if (state.status === "failed") return <FailedBlock source={source} failure={state.error ?? { message: "This interface could not be drawn" }} asked={!!replies?.fixAsked} onFix={onFix} />;

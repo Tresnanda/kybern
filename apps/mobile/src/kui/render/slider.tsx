@@ -15,13 +15,13 @@ import { scheduleOnRN } from "react-native-worklets";
 import type { UiElement } from "../../../../../packages/kybern-client/src/ui/contract.ts";
 import { DURATION, EASE_OUT, RECOIL, SELECT } from "../../components/liquid/motion";
 import { haptics } from "../../ui/haptics";
-import { T } from "../../ui/primitives";
 import { useTheme } from "../../ui/theme";
 import { shapeColor, useLines, useUi } from "./context";
 import { fingerPan, useFinger, useLatest } from "./gesture";
 import { useOptimistic, useSend, useThrottled } from "./optimistic";
 import { num, str } from "./props";
-import { TARGET } from "./surface";
+import { CONTROL_MAX } from "./metrics";
+import { LabelLine, TARGET } from "./surface";
 
 const TRACK = 4;
 const THUMB = 26;
@@ -158,20 +158,9 @@ export const Slider = memo(function Slider({ node }: { node: UiElement }) {
   const fill = useAnimatedStyle(() => ({ opacity: placed.get() ? 1 : 0, transform: [{ translateX: x.get() + reach.get() + THUMB / 2 - width }] }), [width]);
   const thumb = useAnimatedStyle(() => ({ opacity: placed.get() ? 1 : 0, transform: [{ translateX: x.get() + reach.get() }, { scale: held.get() }] }));
   return (
-    <View style={{ minWidth: 0 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "baseline", columnGap: 12 }}>
-        {label ? (
-          <T variant="label" style={{ flexShrink: 1 }}>
-            {label}
-          </T>
-        ) : null}
-        {/* "Servings: 4" has said it. */}
-        {label?.endsWith(` ${shown}`) ? null : (
-          <T variant="subhead" tone="secondary" style={{ fontVariant: ["tabular-nums"], fontWeight: "500" }}>
-            {shown}
-          </T>
-        )}
-      </View>
+    <View style={{ minWidth: 0, maxWidth: CONTROL_MAX }}>
+      {/* "Servings: 4" has said it. */}
+      <LabelLine label={label} value={label?.endsWith(` ${shown}`) ? "" : shown} />
       <GestureDetector gesture={gesture}>
         <View
           accessible

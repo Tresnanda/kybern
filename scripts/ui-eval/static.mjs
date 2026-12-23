@@ -63,6 +63,8 @@ export function parseBlock(source) {
   const errors = [];
   let firstElementAt = null;
   let maxDepth = 0;
+  /** How many `Frame`s are open: a mockup's parts carry their own styles and may be HTML's. */
+  let frames = 0;
 
   const err = (kind, message, at) => errors.push({ kind, message, at });
 
@@ -201,6 +203,7 @@ export function parseBlock(source) {
         }
       }
       const el = { name, props, depth, at, openEnd: i, selfClosing, inExpr, closed: selfClosing };
+      el.framed = frames > 0;
       elements.push(el);
       maxDepth = Math.max(maxDepth, depth);
       if (!ended) {
@@ -209,7 +212,9 @@ export function parseBlock(source) {
       }
       if (firstElementAt === null && !inExpr) firstElementAt = i;
       if (selfClosing) return i;
+      if (name === "Frame") frames++;
       const end = parseChildren(i, depth, name, el);
+      if (name === "Frame") frames--;
       return end;
     }
     return parseChildren(i, depth, "", null);
@@ -308,9 +313,11 @@ export function catalogFindings(parsed, catalog) {
   const wrongValues = [];
   const styleProp = /^(style|className|class|color|colour|background|bg|fill|stroke|fontSize|fontWeight|padding|margin|px|py|p|m)$/;
   const styleValue = /^\s*#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\s*$|\b\d+(\.\d+)?(px|rem|em)\b|\brgba?\(|\bhsla?\(|\boklch\(/i;
+  // What a script builds for a mockup cannot be told from what it builds beside one: with a `Frame` in the block it is let be.
+  const mockup = parsed.elements.some((e) => e.name === "Frame");
   const all = [
-    ...parsed.elements.map((e) => ({ name: e.name, props: e.props })),
-    ...parsed.scriptElements.map((e) => ({
+    ...parsed.elements.filter((e) => !e.framed).map((e) => ({ name: e.name, props: e.props })),
+    ...(mockup ? [] : parsed.scriptElements).map((e) => ({
       name: e.name,
       props: [...e.attrs.matchAll(/([A-Za-z_$][\w$-]*)\s*=\s*("[^"]*"|'[^']*'|\{)/g)].map((m) => ({ name: m[1], kind: m[2][0] === "{" ? "expr" : "string", value: m[2].replace(/^["']|["']$/g, "") })),
     })),

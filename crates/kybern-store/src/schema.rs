@@ -908,6 +908,24 @@ const MIGRATIONS: &[&str] = &[
     UPDATE turn_usage SET cost_source = 'harness' WHERE cost_usd IS NOT NULL;
     COMMIT;
     ",
+    // v38: copies of the pictures replies show (`kept_images.rs`), in `assets/<hash>`. `reference` is the path as the
+    // reply names it, tidied; `size` and `modified` (nanoseconds since 1970) are the live file's when it was copied;
+    // `id` is the order copies were made in, so the oldest go first.
+    "
+    BEGIN;
+    CREATE TABLE kept_images (
+        id INTEGER PRIMARY KEY,
+        thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        reference TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        mime TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        modified INTEGER NOT NULL,
+        UNIQUE (thread_id, reference)
+    );
+    CREATE INDEX kept_images_hash ON kept_images(hash);
+    COMMIT;
+    ",
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

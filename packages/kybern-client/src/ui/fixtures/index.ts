@@ -1,12 +1,15 @@
 // Example blocks: eval inputs, gallery entries and the runtime's test corpus.
+import beforeAfter from "./beforeAfter.ts";
 import diffExplain from "./diffExplain.ts";
 import focusTimer from "./focusTimer.ts";
 import libraryChoice from "./libraryChoice.ts";
 import migrationPlan from "./migrationPlan.ts";
+import pairPhone from "./pairPhone.ts";
 import prReview from "./prReview.ts";
 import recipeScaler from "./recipeScaler.ts";
 import runsChart from "./runsChart.ts";
 import setupStepper from "./setupStepper.ts";
+import shotRounds from "./shotRounds.ts";
 import sunsetBearing from "./sunsetBearing.ts";
 import testDurations from "./testDurations.ts";
 import timezoneOverlap from "./timezoneOverlap.ts";
@@ -30,4 +33,7 @@ export const UI_FIXTURES: readonly UiFixture[] = [
   { name: "test-durations", source: testDurations },
   { name: "pr-review", source: prReview },
   { name: "focus-timer", source: focusTimer },
+  { name: "before-after", source: beforeAfter },
+  { name: "shot-rounds", source: shotRounds },
+  { name: "pair-phone", source: pairPhone },
 ];

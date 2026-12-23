@@ -816,6 +816,43 @@ async fn the_relay_carries_the_identity_check_and_large_bodies_with_flow_control
     assert!(a.state.store.asset_get(id.parse().unwrap()).unwrap().is_none());
     assert!(b.state.store.asset_get(id.parse().unwrap()).unwrap().is_some());
 
+    // A picture in a reply: b, which owns the thread, serves it and keeps the copy that outlives the file.
+    let shots = std::env::temp_dir().join(format!("kybern-relayed-shots-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&shots).unwrap();
+    let (project, picture) = (shots.to_string_lossy().into_owned(), shots.join("shot.png"));
+    std::fs::write(&picture, b"\x89PNG\r\n\x1a\nfixture").unwrap();
+    let project = b.state.orchestrator.add_project(project, Some("Shots".into()), None).unwrap();
+    let thread = b
+        .state
+        .orchestrator
+        .create_thread(
+            serde_json::from_value(json!({
+                "project_id": project.id, "provider": { "kind": "claude-code", "instance": "default" }, "permission_mode": "supervised"
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let said = EventPayload::AssistantMessageCompleted {
+        message_id: uuid::Uuid::now_v7(),
+        origin: Default::default(),
+        text: "![Shot](shot.png)".into(),
+        thinking: None,
+    };
+    b.state.orchestrator.emit(thread.id, None, said).unwrap();
+    b.state.orchestrator.pictures_kept().await;
+    std::fs::remove_dir_all(&shots).unwrap();
+    let shown = client
+        .get(format!("{base}/threads/{}/image?path=shot.png", thread.id))
+        .header(super::relay::RELAY_AUTH_HEADER, format!("Bearer {token_at_a}"))
+        .header("authorization", format!("Bearer {token_at_b}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!((shown.status().as_u16(), shown.headers()["content-type"].to_str().unwrap()), (200, "image/png"));
+    assert_eq!(shown.bytes().await.unwrap().as_ref(), b"\x89PNG\r\n\x1a\nfixture");
+    assert_eq!((a.state.store.storage_stats().unwrap().media_files, b.state.store.storage_stats().unwrap().media_files), (0, 1));
+
     // The relay does not reach the session handshake or another relay.
     for path in ["network/session", format!("relay/{}/ws", c.id()).as_str()] {
         let blocked = client

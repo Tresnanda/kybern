@@ -12,7 +12,7 @@ fn png(size: usize, salt: u8) -> String {
     B64.encode(bytes)
 }
 
-fn fixture(store: &Store) -> Thread {
+pub(crate) fn fixture(store: &Store) -> Thread {
     let now = Utc::now();
     let project = Project {
         repo: None,
@@ -66,7 +66,7 @@ fn fixture(store: &Store) -> Thread {
     thread
 }
 
-fn on_disk() -> (tempfile::TempDir, Store) {
+pub(crate) fn on_disk() -> (tempfile::TempDir, Store) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("state.sqlite")).unwrap();
     (dir, store)
@@ -103,7 +103,7 @@ fn count(store: &Store, sql: &str) -> i64 {
     store.with(|c| Ok(c.query_row(sql, [], |r| r.get(0))?)).unwrap()
 }
 
-fn files(dir: &tempfile::TempDir) -> usize {
+pub(crate) fn files(dir: &tempfile::TempDir) -> usize {
     std::fs::read_dir(dir.path().join("assets")).map_or(0, |entries| entries.count())
 }
 

@@ -80,7 +80,7 @@ export const GroupLine = () => <Hairline inset={useRowPad() + LEAD + LEAD_GAP} /
 
 /**
  * A row that answers the finger at once: the fill is there on touch-down (80 ms) and lets go in 200. `bleed` grows the
- * highlight past the content of a row that has no surface of its own.
+ * highlight past the content of a row that has no surface of its own. `fill`: as tall as its cell, for a card beside taller ones.
  */
 export function PressRow({
   onPress,
@@ -88,15 +88,16 @@ export function PressRow({
   disabled,
   style,
   bleed,
+  fill: tall = false,
   children,
   ...a11y
-}: PropsWithChildren<{ onPress?: () => void; onLongPress?: () => void; disabled?: boolean; style?: ViewStyle; bleed?: number } & AccessibilityProps>) {
+}: PropsWithChildren<{ onPress?: () => void; onLongPress?: () => void; disabled?: boolean; style?: ViewStyle; bleed?: number; fill?: boolean } & AccessibilityProps>) {
   const [pressed, setPressed] = useState(false);
   const { pressed: fill } = useLines();
   const pad = useRowPad();
   const out = bleed ?? (pad ? 0 : 8);
   return (
-    <Pressable {...a11y} disabled={disabled || (!onPress && !onLongPress)} onPress={onPress} onLongPress={onLongPress} onPressIn={() => setPressed(true)} onPressOut={() => setPressed(false)} pressRetentionOffset={16}>
+    <Pressable {...a11y} style={tall ? { flexGrow: 1 } : undefined} disabled={disabled || (!onPress && !onLongPress)} onPress={onPress} onLongPress={onLongPress} onPressIn={() => setPressed(true)} onPressOut={() => setPressed(false)} pressRetentionOffset={16}>
       <Animated.View
         pointerEvents="none"
         style={{
@@ -113,8 +114,27 @@ export function PressRow({
           transitionTimingFunction: CSS_EASE_OUT,
         }}
       />
-      <View style={style}>{children}</View>
+      <View style={tall ? [{ flexGrow: 1 }, style] : style}>{children}</View>
     </Pressable>
+  );
+}
+
+/** A label and the value it stands for on one line, the value whole at the end: a long label wraps beside it, so a value
+ *  that changes never moves anything. */
+export function LabelLine({ label, value }: { label?: string; value: string }) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 12 }}>
+      {label ? (
+        <T variant="label" style={{ flex: 1, minWidth: 0 }}>
+          {label}
+        </T>
+      ) : null}
+      {value ? (
+        <T variant="subhead" tone="secondary" style={{ maxWidth: label ? "60%" : "100%", flexShrink: 0, fontVariant: ["tabular-nums"], fontWeight: "500", textAlign: label ? "right" : "left" }}>
+          {value}
+        </T>
+      ) : null}
+    </View>
   );
 }
 

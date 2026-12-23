@@ -9,6 +9,7 @@
 
 import { UI_LIMITS } from "./contract.ts";
 import { INTL_SHIM } from "./intl.ts";
+import { REALM_PARTS } from "./realmParts.ts";
 
 /** Calls the session makes into a realm. */
 export const UI_REALM = {
@@ -63,7 +64,7 @@ var phase = "idle";
 var actions = null;
 var stateChanged = false;
 var env = { dark: false, reducedMotion: false, width: 0 };
-var count = 0, budget = 0, values = 0, tooMany = false;
+var count = 0, canvas = 0, budget = 0, values = 0, tooMany = false;
 /** \`useState\` values from the realm this one replaces, by slot. */
 var restored = {};
 var saveDue = true;
@@ -274,6 +275,7 @@ function cellParts(v) {
   }
   return parts;
 }
+${REALM_PARTS}
 function headerRow(columns) {
   var head = [];
   for (var k = 0; k < columns.length; k++) {
@@ -333,6 +335,20 @@ function tableRows(src) {
   return [element("Row", { header: true }, head)].concat(made);
 }
 
+/**
+ * A slider's \`format\` written as a function: what it says of the value of this run, since no function leaves the realm. Null, which
+ * shows the plain value, when it fails, says nothing, or the block does not own the value (its text would stay while the thumb moves).
+ */
+function formatted(fn, src) {
+  if (src.value === undefined || src.value === null || typeof src.onChange !== "function") return null;
+  var changed = stateChanged;
+  var text = null;
+  try { text = fn(src.value); } catch (_) {}
+  // It draws; what it may set waits for the next event.
+  stateChanged = changed;
+  if (typeof text === "number") text = StringCtor(text);
+  return typeof text === "string" && text.trim() ? text.slice(0, 80) : null;
+}
 function pushText(list, id, text) {
   if (text === "") return;
   var last = list[list.length - 1];
@@ -378,6 +394,8 @@ function emit(raw, id, depth, list, nest) {
   }
   if (depth >= L.depth) { count++; push(list, { kind: "error", id: id, code: "too-deep" }); return; }
   count++;
+  // On a \`Frame\`'s canvas an \`img\` keeps its style, and pictures side by side are the author's own layout, never a gallery.
+  if (!canvas) raw = named(raw);
   var props = {};
   var src = raw.props;
   var kids = raw.children, drawnRows = null;
@@ -397,6 +415,11 @@ function emit(raw, id, depth, list, nest) {
       if (name === "key" || name === "children" || BAD_KEYS[name]) continue;
       if (drawnRows && (name === "rows" || name === "columns")) continue;
       var v = src[name];
+      if (raw.type === "Slider" && name === "format" && typeof v === "function") {
+        var said = formatted(v, src);
+        if (said !== null) props.format = said;
+        continue;
+      }
       if (typeof v === "function") {
         var ref = id + "#" + name;
         handlers[ref] = v;
@@ -412,12 +435,14 @@ function emit(raw, id, depth, list, nest) {
   }
   var node = { kind: "element", id: id, type: raw.type, props: props, children: [] };
   if (raw.open) node.open = true;
+  if (raw.type === "Frame") canvas++;
   for (var i = 0; i < kids.length; i++) {
     var kid = kids[i];
     // Agents write \`code\` in text as they do in Markdown.
     if (typeof kid === "string" && PROSE[raw.type]) kid = cellParts(kid) || kid;
     emit(kid, id + "." + segment(kid, i), depth + 1, node.children, 0);
   }
+  if (raw.type === "Frame") canvas--;
   push(list, node);
 }
 
@@ -435,7 +460,7 @@ function render() {
     passes++;
   } while (stateChanged && passes < 3);
   handlers = {};
-  count = 0; tooMany = false;
+  count = 0; canvas = 0; tooMany = false;
   var nodes = [];
   for (var k = 0; k < out.length; k++) emit(out[k], StringCtor(k), 0, nodes, 0);
   var result = { nodes: nodes, intervals: intervals };

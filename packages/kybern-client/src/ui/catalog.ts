@@ -32,6 +32,8 @@ export interface UiComponentSpec {
   props: Readonly<Record<string, PropSpec>>;
   /** What its children are, for the guide: none (`/>`), text, or any. */
   children: "none" | "text" | "any";
+  /** Works, but is not in the guide's signatures: an agent learns it from instructions of its own. */
+  unlisted?: boolean;
 }
 
 export const UI_TONES = ["neutral", "accent", "info", "success", "warning", "danger"] as const;
@@ -188,8 +190,11 @@ const SPECS: UiComponentSpec[] = [
       onSelect: fn,
       stacked: rare(b()),
     },
-    Image: { src: s(""), alt: s(""), height: rare(n(undefined, 16, 640)) },
+    // `height` alone: the tallest it is drawn. With `width`: the picture's size in pixels, which keeps its room while it loads.
+    Image: { src: s(""), alt: s(""), caption: s(), label: rare(s()), width: rare(n(undefined, 1, 40_000)), height: rare(n(undefined, 1, 40_000)) },
+    QrCode: { value: s(""), label: s() },
   }),
+  ...spec("data", "any", { Gallery: { compare: b(), device: e(["none", "phone", "window"], "none") } }),
   ...spec("data", "any", {
     Table: { columns: arr, rows: arr },
     Row: { header: rare(b()) },
@@ -226,6 +231,10 @@ const SPECS: UiComponentSpec[] = [
     NumberField: { value: n(), onChange: fn, label: s(), min: rare(n()), max: rare(n()), step: rare(n(1)) },
     Choice: { options: opts, onChoose: fn, label: s() },
   }),
+  // Inside it an element's `style` counts and HTML names work: `frameParts.ts` reads those, not this list.
+  ...spec("drawing", "any", {
+    Frame: { width: n(undefined, 40, 2400), height: n(undefined, 40, 4000), device: e(["phone", "window", "none"], "none"), caption: s(), note: s(), selected: b(), status: e(["auto", "light", "dark", "none"], "auto"), style: json },
+  }).map((c) => ({ ...c, unlisted: true })),
   ...spec("project", "none", {
     File: { path: s(""), line: n(undefined, 1), endLine: n(undefined, 1) },
     Diff: { path: s(), base: s(), head: s() },
@@ -397,7 +406,19 @@ export function uiWithUnit(value: number | string, unit = ""): string {
   if (!u) return text;
   if (money) return text.replace(/^−?/, (sign) => sign + u);
   // So does the short form of a thousand, a million or a billion: 7.3M.
-  return /^([%°]|(K|M|B|bn)$)/.test(u) ? text + u : `${text} ${u}`;
+  return /^([%°×]|(K|M|B|bn)$)/.test(u) ? text + u : `${text} ${u}`;
+}
+
+/**
+ * What stands beside the label of a `Progress` or a `Meter`. A scale of 0 to 100 is a percentage ("34%"); any other names its end
+ * ("2 of 4"), and one that does not start at 0 is the value alone. Undefined when the label already says it ("3 of 6 done").
+ */
+export function uiLevelText(value: number, max: number, { min = 0, label = "" }: { min?: number; label?: string } = {}): string | undefined {
+  const shown = value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  const said = label.replace(/,(?=\d{3})/g, "").match(/\d+(\.\d+)?/g) ?? [];
+  if (said.some((n) => Number(n) === value) && /\d\s*(%|\/|of\b)/.test(label)) return undefined;
+  if (min !== 0) return shown;
+  return max === 100 ? `${shown}%` : `${shown} of ${max.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 }
 
 /** The table model for `columns`/`rows` props (Row/Cell children are read by the renderer as nodes). */
@@ -476,6 +497,6 @@ export function catalogSignatures(): string {
     `Props: p text, p:n number, p? flag, p=a|b first is default, p:fn handler, p:[] list (options: strings or {label,value}).`,
     `tone=${UI_TONES.join("|")} gap=${UI_GAPS.join("|")} ink=ink|muted|tone icon=${GUIDE_ICONS.join("|")}|…`,
   ];
-  for (const c of SPECS) lines.push(signatureOf(c));
+  for (const c of SPECS) if (!c.unlisted) lines.push(signatureOf(c));
   return lines.join("\n");
 }

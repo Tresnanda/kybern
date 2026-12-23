@@ -67,7 +67,8 @@ export function useTranscriptWindow(keys: readonly string[], list: React.RefObje
     selected.current.clear()
   }
   const lastFrame = useRef(-1)
-  const position = useRef<{ index: number; offset: number; identity: string | null } | null>(null)
+  /** Where the last sync found the list. A window that already covers it re-renders nothing, so `anchor` may be older. */
+  const position = useRef<{ key: string; index: number; offset: number; identity: string | null } | null>(null)
   const watchers = useRef(new Set<() => void>())
   const screen = useMemo<RowsOnScreen>(() => ({
     has(key) {
@@ -87,7 +88,7 @@ export function useTranscriptWindow(keys: readonly string[], list: React.RefObje
     const scroll = (OBSERVED_ANCHOR && (observed ?? observedAnchor.current)) || listScrollTop(renderer, list.current.id)
     if (!scroll) return
     const index = Math.max(0, (scroll[0] ?? 0) - 1), key = live.current.keys[index] ?? '', offset = scroll[1] ?? 0
-    position.current = { index, offset, identity: live.current.identity }
+    position.current = { key, index, offset, identity: live.current.identity }
     for (const listener of watchers.current) listener()
     // The native range callback may stay unchanged across programmatic jumps
     // and reused geometry. Derive the rail's reading position from the actual
@@ -166,10 +167,14 @@ export function useTranscriptWindow(keys: readonly string[], list: React.RefObje
     for(const key of selected.current) if(!valid.has(key)) selected.current.delete(key)
   }, [keys])
   const keyIndices = useMemo(() => new Map(keys.map((key,index) => [key,index])), [keys])
-  const at = keyIndices.get(anchor.key) ?? -1
+  // Any redraw recomputes the range. From an anchor older than the last sync it could drop rows that are on screen, and an idle
+  // list reports nothing that would bring them back (the end of a reply that just split into rows).
+  const latest = position.current
+  const from = latest && latest.identity === identity && (keyIndices.has(latest.key) || latest.index >= keys.length) ? latest : anchor
+  const at = keyIndices.get(from.key) ?? -1
   const range = buffered
-    ? transcriptWindowRangeBy(keys.length, i => heights.current.get(keys[i]!) ?? estimates[i] ?? 160, at < 0 ? anchor.index : at, anchor.offset, viewport || 820)
-    : transcriptWindowRange(keys.map((key,index) => heights.current.get(key) ?? estimates[index] ?? 160), at < 0 ? anchor.index : at, anchor.offset, viewport || 820)
+    ? transcriptWindowRangeBy(keys.length, i => heights.current.get(keys[i]!) ?? estimates[i] ?? 160, at < 0 ? from.index : at, from.offset, viewport || 820)
+    : transcriptWindowRange(keys.map((key,index) => heights.current.get(key) ?? estimates[index] ?? 160), at < 0 ? from.index : at, from.offset, viewport || 820)
   // The native callback can cover more rows than estimates while zero-height
   // slots normalize. Keep every reported row until the next native range.
   if (rangeHint && rangeHint.start <= range.end && rangeHint.end >= range.start) {
@@ -177,7 +182,7 @@ export function useTranscriptWindow(keys: readonly string[], list: React.RefObje
     range.end = Math.max(range.end, rangeHint.end)
   }
   rangeRef.current = range
-  return { range, onRange, sync, measure, screen, reveal: (index: number) => { setRangeHint(null); setAnchor({key:keys[index] ?? '',index,offset:0}) }, height: (key: string, estimate = 160) => heights.current.get(key) ?? estimate, selected: selected.current }
+  return { range, onRange, sync, measure, screen, reveal: (index: number) => { const to = {key:keys[index] ?? '',index,offset:0}; position.current = {...to,identity}; setRangeHint(null); setAnchor(to) }, height: (key: string, estimate = 160) => heights.current.get(key) ?? estimate, selected: selected.current }
 }
 
 /** Mounted bodies own bounds subscriptions and active row leases. Native

@@ -110,6 +110,7 @@ const LEAD_TOOLS: &[&str] = &[
     "kybern_thread_interrupt",
     "kybern_threads_search",
     // Showing things to the user.
+    "kybern_ui_guide",
     "kybern_html_preview",
     "kybern_html_publish",
     "kybern_preview_open",

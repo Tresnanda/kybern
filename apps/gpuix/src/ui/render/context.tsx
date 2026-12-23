@@ -26,6 +26,8 @@ export interface UiRenderContext {
   /** The fence's own text so far: `Image` loads by itself only what it names (`uiImageAccess`). A function, so a streaming
    *  block does not re-render every node that reads this context. */
   source?: () => string
+  /** Where there is no thread to read pictures through (the galleries): a fixture's picture as a file, or null. */
+  picture?: (src: string) => string | null
   /** The block's answers, from the conversation: a `Choice` opens settled on its own (`answeredOption`). Undefined where there
    *  is no conversation to read (the gallery). */
   replies?: UiBlockReplies | null
@@ -78,9 +80,13 @@ export const HEADING = {
 } as const
 /** A heading that is only a figure (a timer): the block's hero. */
 export const HERO = { size: 44, lineHeight: 52, weight: 600 } as const
-/** Set by a strip of figures too narrow to hold every change beside its value. */
-export const DeltaUnder = createContext(false)
 export const VALUE = { size: 24, lineHeight: 30, weight: 600 } as const
+/** The line a figure of each size stands on (`FIGURE_SIZES`). */
+export const VALUE_LINE: Record<number, number> = { 24: 30, 20: 28, 17: 24 }
+/** Fields and menus keep a readable width in a wide reply, and fill a column. */
+export const FIELD_WIDTH = 360
+/** The space between parts that are one group, and between two groups. */
+export const NEAR = 10, GROUP = 20
 
 export const UI_FONT = FONT_UI
 

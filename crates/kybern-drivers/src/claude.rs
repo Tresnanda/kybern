@@ -275,6 +275,7 @@ impl AgentDriver for ClaudeDriver {
             // servers only reads.
             for tool in bridge.tools().filter(|tool| {
                 tool.name.starts_with("kybern_html_")
+                    || tool.name.starts_with("kybern_ui_")
                     || tool.name.starts_with("kybern_computer_")
                     || tool.name.starts_with("kybern_note")
                     || tool.name.starts_with("kybern_task")

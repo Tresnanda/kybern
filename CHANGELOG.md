@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.35.0
+
+<!-- kybern-release-title: Mockups and screenshots, right in the answer -->
+<!-- kybern-release-summary: Agents can now draw app mockups and show screenshots side by side without an HTML page, and drawn answers fit every window and phone. -->
+
+- **Mockups you can press.** Agents draw screens of an app or a page in the conversation, as phones, windows or a plain canvas. Buttons and tabs in them work, and a click opens one at full size.
+- **Screenshots side by side.** Pictures sit in a gallery, with before and after next to each other or one over the other. Open one to swipe or step through the rest.
+- **QR codes.** An agent can show a code to scan, for a link or a Wi-Fi network.
+- **Fits every size.** Cards, figures, tables, charts and drawings now pick a layout for the width they have, from a narrow split to a wide window. Words no longer break in half, and choosing an option doesn't move the others.
+- **Smooth sliders.** On the desktop, a slider's knob follows your pointer instead of jumping from step to step, and keeps following it when you drag past the slider.
+- **Pictures that stay.** A picture in a reply is kept with the conversation, so it still shows after its file or worktree is deleted. Up to 2 GB is kept, and the oldest go first.
+- **No more missing endings.** When text followed something an agent drew, the last lines of the answer sometimes didn't appear until you scrolled. They now always do.
+- **Fewer HTML pages.** Agents now draw screenshots, mockups, tables and charts this way, and keep HTML pages for things like 3D and audio.
+- **On your phone too.** Kybern 0.3.0 for Android gets all of this as an app update, with nothing to install.
+
 ## 0.34.1
 
 <!-- kybern-release-title: Drawn answers without the freeze -->

@@ -8,8 +8,8 @@ import { uiIsPlainCard } from "../../../../../packages/kybern-client/src/ui/shee
 import { DURATION } from "../../components/liquid/motion";
 import { T } from "../../ui/primitives";
 import { radius, useTheme } from "../../ui/theme";
-import { alpha, Body, CardListContext, Deeper, GAP, GAP_WORDS, softColor, StatContext, TONES, useKept, useLines, useTextFactor, useWidth, Width, type GapWord, type UiTone } from "./context";
-import { fitColumns, isFactsNode, isProject, textWidth } from "./metrics";
+import { alpha, Body, CardSetContext, Deeper, GAP, GAP_WORDS, softColor, StatContext, TONES, useKept, useLines, useTextFactor, useWidth, Width, type GapWord, type UiTone } from "./context";
+import { besideFigure, CARD, cardEdge, cardHead, cardLines, CONTROL_GAP, figureCards, figuresBeside, fitColumns, isButtons, isControl, isFactsNode, isPickable, isProject, linesOf, minWidthOf, packRow, SKETCH } from "./metrics";
 import { Arrive, Column, UiChildren, UiNodeView } from "./Node";
 import { useSend } from "./optimistic";
 import { bool, handler, num, oneOf, str } from "./props";
@@ -23,6 +23,9 @@ const ALIGN = { start: "flex-start", center: "center", end: "flex-end", stretch:
 const JUSTIFY = { start: "flex-start", center: "center", end: "flex-end", between: "space-between", around: "space-around" } as const;
 export const gapOf = (node: UiElement, fallback: GapWord) => GAP[oneOf(node.props, "gap", GAP_WORDS, fallback)];
 const drawn = (nodes: readonly UiNode[]) => nodes.filter((child) => child.kind !== "text" || child.text.trim());
+
+/** Figures that follow each other without a grid: side by side where they fit, else rows. */
+export const Figures = ({ nodes }: { nodes: UiElement[] }) => <Cells cells={nodes} gap={GAP.md} asked={Math.min(4, nodes.length)} />;
 
 /** Controls and marks keep their own width in a row; everything else shares it. */
 const FIXED = new Set(["Button", "Badge", "Icon", "Kbd", "Spacer", "Select", "NumberField"]);
@@ -43,9 +46,13 @@ export const Stack = memo(function Stack({ node }: { node: UiElement }) {
   );
 });
 
+/** A `Row` outside a table: a row of what it holds. */
+export const LooseRow = ({ node }: { node: UiElement }) => (node.children.some((c) => c.kind === "element" && c.type === "Cell") ? <Column nodes={node.children} gap={GAP.sm} /> : <RowStack node={node} gap={GAP.sm} />);
+
 /** Side by side while the content allows it. Cells that share the width are columns; marks and buttons keep theirs. */
 function RowStack({ node, gap }: { node: UiElement; gap: number }) {
   const width = useWidth();
+  const factor = useTextFactor();
   const cells = useMemo(() => drawn(node.children), [node]);
   // Project rows need a line each on a phone: they are one list there.
   if (cells.length && cells.every(isProject) && width < 320 * cells.length) return <ProjectList nodes={cells as UiElement[]} />;
@@ -53,10 +60,28 @@ function RowStack({ node, gap }: { node: UiElement; gap: number }) {
   const align: FlexAlignType = ALIGN[oneOf(node.props, "align", Object.keys(ALIGN) as (keyof typeof ALIGN)[], "center")];
   const justify = JUSTIFY[oneOf(node.props, "justify", Object.keys(JUSTIFY) as (keyof typeof JUSTIFY)[], "start")];
   if (cells.some(pushes)) return <PushedRow cells={cells} gap={gap} align={align} />;
+  const apart = cells.filter(isControl).length > 1 ? Math.max(gap, CONTROL_GAP) : gap;
+  const lines = packRow(cells, width, apart, factor);
+  if (lines)
+    return (
+      <View style={{ gap: Math.min(gap, GAP.md), minWidth: 0 }}>
+        {lines.map((line) => (
+          <View key={line[0]!.node.id} style={{ flexDirection: "row", gap: line.some((c) => c.width) ? apart : gap, alignItems: align, justifyContent: justify, minWidth: 0 }}>
+            {line.map(({ node: cell, width: own }) => (
+              <View key={cell.id} style={own ? { width: own } : { flexShrink: grows(cell) ? 1 : 0, maxWidth: "100%", minWidth: 0 }}>
+                {own ? <Width value={own}><UiNodeView node={cell} /></Width> : <UiNodeView node={cell} />}
+              </View>
+            ))}
+          </View>
+        ))}
+      </View>
+    );
+  // One text takes what the line has left, so a button after it stands at its end. Several, or several lines, stay together.
+  const whole = cells.filter(grows).length === 1 && cells.reduce((sum, cell) => sum + minWidthOf(cell, factor) + gap, -gap) <= width;
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap, alignItems: align, justifyContent: justify, minWidth: 0 }}>
       {cells.map((cell) => (
-        <View key={cell.id} style={grows(cell) ? { flexGrow: justify === "flex-start" ? 1 : 0, flexShrink: 1, flexBasis: "auto", maxWidth: "100%", minWidth: 0 } : { flexShrink: 0, maxWidth: "100%" }}>
+        <View key={cell.id} style={grows(cell) ? { flexGrow: whole && justify === "flex-start" ? 1 : 0, flexShrink: 1, flexBasis: "auto", maxWidth: "100%", minWidth: 0 } : { flexShrink: 0, maxWidth: "100%" }}>
           <UiNodeView node={cell} />
         </View>
       ))}
@@ -113,21 +138,34 @@ function Cells({ cells, gap, asked }: { cells: readonly UiNode[]; gap: number; a
   const split = figures || (sheet && cells.length > 1 && cells.every(uiIsPlainCard));
   // A strip that is on nothing yet brings its own sheet, whose edge the figures must fit inside.
   const bare = figures && !sheet && !inset;
-  const between = split ? SPLIT : gap;
+  const between = split ? SPLIT : cells.every(isControl) ? Math.max(gap, CONTROL_GAP) : gap;
   const room = bare ? width - SHEET.pad * 2 - 2 : width;
-  const layout = useMemo(() => fitColumns(cells, room, between, asked, factor, 0, split ? SPLIT_LEAST : undefined), [cells, room, between, asked, factor, split]);
+  // A plain card is a section wherever it stands on something; its own sheet has an edge.
+  const flat = sheet || inset;
+  const layout = useMemo(() => fitColumns(cells, room, between, asked, factor, flat, split ? SPLIT_LEAST : undefined), [cells, room, between, asked, factor, flat, split]);
   const stat = useMemo(() => {
-    const labels = cells.flatMap((c) => (c.kind === "element" && c.type === "Stat" ? [String(c.props.label ?? "")] : []));
-    return { size: layout.statSize, labelLines: labels.some((l) => textWidth(l, 13) * factor > layout.width) ? 2 : 1 };
+    const labels = cells.flatMap((c) => (c.kind === "element" && c.type === "Stat" ? [str(c.props, "label") ?? str(c.props, "title", "")] : []));
+    return { size: layout.statSize, labelLines: labels.some((l) => linesOf(l, 13, false, layout.width, factor) > 1) ? 2 : 1, rows: layout.statRows };
   }, [cells, layout, factor]);
-  const fills = cells.every((c) => c.kind === "element" && c.type === "Card");
+  const set = useMemo(() => {
+    const cards = cells.filter((c): c is UiElement => c.kind === "element" && c.type === "Card");
+    if (!layout.head || !cards.length) return null;
+    const marks = isPickable(cards);
+    const head = layout.head;
+    const list = layout.columns === 1 && cards.length > 1;
+    const inner = layout.width - Math.max(...cards.map((c) => cardEdge(c, flat)));
+    // Only what has something under it needs its words as tall as its neighbours'.
+    const filled = !list && cards.some((c) => drawn(c.children).length > 0);
+    const words = filled ? Math.max(...cards.map((c) => cardLines(c, head, inner, factor, marks)).map((l) => (l ? l.title * 21 + l.subtitle * 19 : 0))) * factor : 0;
+    return { head, marks, list, figures: list && figuresBeside(cards, inner, factor, marks), words, rows: list ? figureCards(cards, inner, factor) : null };
+  }, [cells, layout, factor, flat]);
   const rows: UiNode[][] = [];
   for (let i = 0; i < cells.length; i += layout.columns) rows.push(cells.slice(i, i + layout.columns));
   const grid = (
-    <StatContext.Provider value={stat}>
-      <CardListContext.Provider value={fills && layout.columns === 1 && cells.length > 1}>
+    <StatContext.Provider value={cells.length > 1 && (layout.columns > 1 || figures) ? stat : null}>
+      <CardSetContext.Provider value={set}>
         <Width value={layout.width}>
-          <View style={{ gap: split ? (figures ? 14 : SHEET.gap) : layout.columns > 1 && rows.length > 1 ? Math.max(gap, GAP.md) : gap, minWidth: 0 }}>
+          <View style={{ gap: split ? (figures ? (layout.statRows ? 10 : 14) : SHEET.gap) : set?.list ? GAP.sm : Math.min(gap, layout.gap), minWidth: 0 }}>
             {rows.map((row, r) => (
               <Fragment key={r}>
                 {split && r > 0 ? <Hairline inset={0} /> : null}
@@ -143,7 +181,7 @@ function Cells({ cells, gap, asked }: { cells: readonly UiNode[]; gap: number; a
             ))}
           </View>
         </Width>
-      </CardListContext.Provider>
+      </CardSetContext.Provider>
     </StatContext.Provider>
   );
   return bare ? <Sheet pad={14}>{grid}</Sheet> : grid;
@@ -155,12 +193,12 @@ export function Surface({ tone = "neutral", pad = 16, edge = false, style, child
   const { colors, dark } = useTheme();
   const width = useWidth();
   const sheet = useSheet();
-  // A card in a card is one group: its title and its content, on the outer card's own edge.
-  if (useInset()) return <View style={{ minWidth: 0 }}>{children}</View>;
+  // A card in a card is one group: its title and its content, on the outer card's own edge. One to press keeps its own.
+  if (useInset() && !edge) return <View style={[{ minWidth: 0 }, style]}>{children}</View>;
   if (tone === "neutral" && !edge) return sheet ? <View style={[{ minWidth: 0 }, style]}><Deeper>{children}</Deeper></View> : <Sheet style={style}><Deeper>{children}</Deeper></Sheet>;
   return (
     <View style={[edge ? { borderWidth: 1, borderColor: alpha(colors.ink, dark ? 0.18 : 0.14) } : { backgroundColor: softColor(colors, tone) }, { borderRadius: radius.md, borderCurve: "continuous", padding: pad, minWidth: 0 }, style]}>
-      <Width value={width - pad * 2}>
+      <Width value={width - pad * 2 - (edge ? 2 : 0)}>
         <Body value="callout">
           <Deeper>{children}</Deeper>
         </Body>
@@ -169,76 +207,112 @@ export function Surface({ tone = "neutral", pad = 16, edge = false, style, child
   );
 }
 
-/** A sketch beside a card's title: large enough to tell three layouts apart. */
-const SKETCH = 148;
-/** A card that is one figure (or one small drawing) and at most two texts, which stand side by side when it has the
- *  whole width. */
-function besideFigure(node: UiElement): { figure: UiElement; words: UiNode[] } | null {
-  const parts = drawn(node.children);
-  const words = parts.filter((c) => c.kind === "element" && c.type === "Text");
-  const [figure, ...more] = parts.filter((c) => !words.includes(c));
-  if (figure?.kind !== "element" || more.length || words.length > 2) return null;
-  return figure.type === "Stat" || (figure.type === "Drawing" && num(figure.props, "width", 320) <= 240) ? { figure, words } : null;
+/**
+ * A card's icon, title and subtitle, in the form its set takes (`cardHead`). The mark has its place in every card of a
+ * set that can be chosen from, so choosing one moves nothing.
+ *
+ *   beside  ▣ Title                 above  ▣            ✓
+ *             Subtitle       ✓             Title
+ *                                          Subtitle
+ */
+function CardHeading({ node, press, end }: { node: UiElement; press: boolean; end?: React.ReactNode }) {
+  const width = useWidth();
+  const factor = useTextFactor();
+  const set = useContext(CardSetContext);
+  const title = str(node.props, "title");
+  const subtitle = str(node.props, "subtitle");
+  const icon = iconName(str(node.props, "icon"));
+  const marks = set ? set.marks : isPickable([node]);
+  const head = set?.head ?? cardHead([node], width, factor, marks, true);
+  if (!title && !subtitle && !icon) return null;
+  const tile = icon ? <IconTile name={icon} hue={uiIconHue(str(node.props, "icon"))} tone={oneOf<UiTone>(node.props, "tone", TONES, "neutral")} size={CARD.tile} /> : null;
+  // The tile and the mark stand level with a title and one line under it, and stay there when the words run on.
+  const level = Math.max(icon ? CARD.tile : 0, Math.round((21 + (subtitle && head === "beside" ? 19 : 0)) * factor));
+  const mark = marks ? (
+    <View style={{ width: CARD.mark, minHeight: head === "above" ? CARD.tile : level, justifyContent: "center", flexShrink: 0 }}>
+      <Mark on={press && bool(node.props, "selected")} quiet size={CARD.mark} />
+    </View>
+  ) : null;
+  const words = (
+    <>
+      {title ? (
+        <T variant="label" style={{ fontWeight: "600" }} accessibilityRole={press ? undefined : "header"}>
+          {title}
+        </T>
+      ) : null}
+      {subtitle ? <T variant="footnote" tone="secondary">{subtitle}</T> : null}
+    </>
+  );
+  if (head === "above")
+    return (
+      <View>
+        <View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 10 }}>
+          {tile ?? <View />}
+          {mark}
+        </View>
+        <View style={{ minHeight: set?.words || undefined }}>{words}</View>
+      </View>
+    );
+  return (
+    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: CARD.gap }}>
+      {tile ? <View style={{ minHeight: level, justifyContent: "center" }}>{tile}</View> : null}
+      <View style={{ flex: 1, minWidth: 0, minHeight: Math.max(level, set?.words ?? 0), justifyContent: (set?.words ?? 0) > level ? "flex-start" : "center" }}>{words}</View>
+      {end}
+      {mark ? <View style={{ marginStart: CARD.markGap - CARD.gap }}>{mark}</View> : null}
+    </View>
+  );
 }
 
 export const Card = memo(function Card({ node }: { node: UiElement }) {
   const { colors, dark } = useTheme();
-  const title = str(node.props, "title");
+  const set = useContext(CardSetContext);
   const gap = gapOf(node, "md");
   const tone = oneOf<UiTone>(node.props, "tone", TONES, "neutral");
-  const figure = useContext(CardListContext) && title ? besideFigure(node) : null;
+  const title = str(node.props, "title");
   const subtitle = str(node.props, "subtitle");
-  const icon = iconName(str(node.props, "icon"));
+  const icon = !!iconName(str(node.props, "icon"));
   const send = useSend(node, "onClick");
   const press = handler(node.props, "onClick") !== undefined;
   const selected = press && bool(node.props, "selected");
-  const more = drawn(node.children).length > 0;
-  const name = title ? (
-    <T variant="label" style={{ fontWeight: "600", ...(icon || subtitle ? {} : { marginBottom: figure ? GAP.xs : more ? GAP.sm : 0 }) }} accessibilityRole={press ? undefined : "header"}>
-      {title}
-    </T>
-  ) : null;
-  const heading = icon || subtitle || selected ? (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.md, marginBottom: more && !figure ? 14 : 0 }}>
-      {icon ? <IconTile name={icon} hue={uiIconHue(str(node.props, "icon"))} tone={tone} /> : null}
-      <View style={{ flex: 1, minWidth: 0 }}>
-        {name}
-        {subtitle ? <T variant="footnote" tone="secondary">{subtitle}</T> : null}
-      </View>
-      {selected ? <Mark on size={20} /> : null}
-    </View>
-  ) : name;
   // One card under another reads down its trailing edge: the figures stand in one line there.
-  if (figure)
-    return (
-      <Surface tone={tone} pad={14}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.md }}>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            {heading}
-            <Column nodes={figure.words} gap={GAP.xs} />
-          </View>
-          {figure.figure.type === "Drawing" ? (
-            <Width value={SKETCH}>
-              <UiNodeView node={figure.figure} />
-            </Width>
-          ) : (
-            <StatContext.Provider value={{ size: 24, labelLines: 1, end: true }}>
-              <UiNodeView node={figure.figure} />
-            </StatContext.Provider>
-          )}
-        </View>
-      </Surface>
-    );
+  const beside = set?.figures ? besideFigure(node) : null;
+  const content = drawn(beside ? beside.words : node.children);
+  // Buttons that end cards side by side stand on one line.
+  const last = content[content.length - 1];
+  const foot = set && !set.list && content.length > 1 && isButtons(last!) ? last! : null;
+  const end = !beside ? null : beside.figure.type === "Drawing" ? (
+    <View style={{ width: SKETCH }}>
+      <Width value={SKETCH}>
+        <UiNodeView node={beside.figure} />
+      </Width>
+    </View>
+  ) : (
+    <StatContext.Provider value={{ size: 24, labelLines: 1, end: true }}>
+      <UiNodeView node={beside.figure} />
+    </StatContext.Provider>
+  );
+  const headed = !!(title || subtitle || icon);
   const card = (
-    <Surface tone={icon ? "neutral" : tone} edge={press && (tone === "neutral" || !!icon)} pad={press ? 14 : 16} style={{ flexGrow: 1 }}>
-      {heading}
-      <Column nodes={node.children} gap={gap} even={gap !== GAP.md} />
+    <Surface tone={icon ? "neutral" : tone} edge={press && (tone === "neutral" || icon)} pad={press ? CARD.pad : 16} style={{ flexGrow: 1 }}>
+      <CardHeading node={node} press={press} end={end} />
+      <CardSetContext.Provider value={null}>
+        {set?.rows ? (
+          <StatContext.Provider value={{ size: set.rows, labelLines: 1, rows: true }}>
+            <UiNodeView node={content[0]!} />
+          </StatContext.Provider>
+        ) : content.length ? (
+          <View style={{ marginTop: !headed ? 0 : beside ? GAP.xs : icon || subtitle ? 14 : GAP.sm, minWidth: 0 }}>
+            <Column nodes={foot ? content.slice(0, -1) : content} gap={gap} even={gap !== GAP.md} />
+          </View>
+        ) : null}
+        {foot ? <View style={{ flexGrow: 1, justifyContent: "flex-end", paddingTop: GAP.lg - 4 }}><UiNodeView node={foot} /></View> : null}
+      </CardSetContext.Provider>
     </Surface>
   );
   if (!press) return card;
   return (
     <View style={{ flexGrow: 1, borderRadius: radius.md, borderCurve: "continuous", overflow: "hidden" }}>
-      <PressRow accessibilityRole="button" accessibilityLabel={[title, subtitle].filter(Boolean).join(", ") || undefined} accessibilityState={{ selected }} onPress={() => { if (!selected) tick(); void send(); }} bleed={0} style={{ flexGrow: 1 }}>
+      <PressRow fill accessibilityRole="button" accessibilityLabel={[title, subtitle].filter(Boolean).join(", ") || undefined} accessibilityState={{ selected }} onPress={() => { if (!selected) tick(); void send(); }} bleed={0}>
         {card}
       </PressRow>
       {selected ? <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, borderRadius: radius.md, borderCurve: "continuous", borderWidth: 1.5, borderColor: colors.accent, backgroundColor: alpha(colors.accent, dark ? 0.1 : 0.04) }} /> : null}

@@ -74,10 +74,12 @@ const forged = (depth: unknown = 0): string => {
   const d = typeof depth === "number" ? depth : 0;
   return `{ kind: ${pick(['"element"', '"text"', '"error"', "null", "{}"])}, id: ${pick(['"0"', '""', "1", '"0.0"', "'x'.repeat(600)"])}, type: ${JSON.stringify(pick([...TYPES, "Nope", "__proto__"]))}, text: ${pick(['"t"', "1", "{}"])}, code: ${pick(['"threw"', '"toString"', "1"])}, detail: ${pick(['"d"', "{}"])}, open: ${pick(["true", "1"])}, props: ${value(3)}, children: ${d > 2 ? "[]" : `[${many(3, () => forged(d + 1), ",")}]`} }`;
 };
-const TYPES = Object.keys(UI_CATALOG);
+/** What a canvas takes besides the catalog. */
+const DRAWN: Record<string, string[]> = { div: ["style", "hover"], button: ["style", "onClick"], span: ["style"], img: ["src", "style"], svg: ["viewBox", "style", "color"], path: ["d", "fill", "transform", "style"], rect: ["x", "width", "stroke"] };
+const TYPES = [...Object.keys(UI_CATALOG), "Frame", "Frame", ...Object.keys(DRAWN)];
 const element = (depth = 0): string => {
   const type = pick(TYPES);
-  const props = Object.keys(UI_CATALOG[type]!.props);
+  const props = DRAWN[type] ?? Object.keys(UI_CATALOG[type]!.props);
   const attrs = many(4, () => ` ${below(4) && props.length ? pick(props) : pick(["key", "children", "__proto__", "onClick", "a-b"])}=${below(3) ? `{${value(depth + 1)}}` : JSON.stringify(pick(["", "x", "../x", "DECOY/a.png", "12px"]))}`);
   return depth > 3 ? `<${type}${attrs} />` : `<${type}${attrs}>${many(3, () => (below(2) ? `{${value(depth + 1)}}` : below(2) ? element(depth + 1) : "text &lt;"))}</${type}>`;
 };

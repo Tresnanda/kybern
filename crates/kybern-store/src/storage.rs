@@ -5,7 +5,7 @@
 //!   (`event_output_stubs`), so history pages never read the result itself.
 //! - [`Store::media_rewrite_step`] moves the media of rows written before this
 //!   existed, a small batch at a time, resumable across restarts.
-//! - [`Store::media_sweep`] deletes files no event refers to any more.
+//! - [`Store::media_sweep`] deletes files no event and no kept picture (`kept_images.rs`) refers to any more.
 //! - [`Store::reclaim`] compacts the database with `VACUUM INTO` on a second
 //!   connection while the daemon keeps serving, then swaps the files.
 
@@ -27,6 +27,11 @@ const MEDIA_KINDS: &str = "'tool_call_completed','turn_started','image_received'
                            'message_queue_updated','async_questions_answered','visual_answered'";
 /// The rewrite reads at most this many rows' worth of sequence numbers per step.
 const REWRITE_WINDOW: i64 = 20_000;
+/// Whether an event or a kept picture refers to the file.
+const MEDIA_IN_USE: &str = "SELECT EXISTS(SELECT 1 FROM media_refs WHERE hash = ?1) OR EXISTS(SELECT 1 FROM kept_images WHERE hash = ?1)";
+/// Every file once, whichever of the two lists it.
+const MEDIA_TOTALS: &str =
+    "SELECT COALESCE(SUM(size), 0), COUNT(*) FROM (SELECT hash, size FROM media UNION SELECT hash, size FROM kept_images)";
 /// Space below this is not worth a compaction.
 pub const NOTHING_TO_RECLAIM_BYTES: u64 = 32 * 1024 * 1024;
 /// A file younger than this may belong to an event that is still being written.
@@ -59,7 +64,7 @@ pub struct StorageStats {
     pub reclaimable_bytes: u64,
     /// The size the database would have after a compaction.
     pub compacted_bytes: u64,
-    /// Media files the event log refers to.
+    /// Media files the event log refers to, and the copies kept of pictures in replies.
     pub media_bytes: u64,
     pub media_files: u64,
     pub rewrite: MediaRewriteProgress,
@@ -363,8 +368,8 @@ impl Store {
         self.media_rewrite_progress()
     }
 
-    /// Delete media files that no event refers to, once older than `grace`.
-    /// Archiving keeps a thread's events, so its files stay.
+    /// Delete media files that no event or kept picture refers to, once older than `grace`.
+    /// Archiving keeps a thread's events and pictures, so its files stay.
     pub fn media_sweep(&self, grace: std::time::Duration) -> Result<SweepReport> {
         let Some(dir) = self.media.clone() else { return Ok(SweepReport::default()) };
         let Ok(_job) = self.storage.job.try_lock() else { return Ok(SweepReport::default()) };
@@ -392,7 +397,7 @@ impl Store {
         }
         for chunk in old.chunks(256) {
             let unused = self.with(|c| {
-                let mut statement = c.prepare_cached("SELECT EXISTS(SELECT 1 FROM media_refs WHERE hash = ?1)")?;
+                let mut statement = c.prepare_cached(MEDIA_IN_USE)?;
                 let mut unused = Vec::new();
                 for (hash, path, size) in chunk {
                     if !statement.query_row([hash], |r| r.get::<_, bool>(0))? {
@@ -404,7 +409,7 @@ impl Store {
             for (hash, path, size) in unused {
                 // Re-check under the connection: an event may have taken it meanwhile.
                 let removed = self.with(|c| {
-                    if c.query_row("SELECT EXISTS(SELECT 1 FROM media_refs WHERE hash = ?1)", [&hash], |r| r.get::<_, bool>(0))? {
+                    if c.query_row(MEDIA_IN_USE, [&hash], |r| r.get::<_, bool>(0))? {
                         return Ok(false);
                     }
                     // A write that reuses a stored file touches it before its event is written
@@ -442,8 +447,7 @@ impl Store {
             let page_size: i64 = c.query_row("PRAGMA page_size", [], |r| r.get(0))?;
             let pages: i64 = c.query_row("PRAGMA page_count", [], |r| r.get(0))?;
             let free: i64 = c.query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
-            let (bytes, files): (i64, i64) =
-                c.query_row("SELECT COALESCE(SUM(size), 0), COUNT(*) FROM media", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let (bytes, files): (i64, i64) = c.query_row(MEDIA_TOTALS, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
             Ok((page_size as u64, pages as u64, free as u64, bytes as u64, files as u64))
         })?;
         let database_bytes = match &self.path {
@@ -774,4 +778,4 @@ fn remove_if_exists(path: &Path) -> Result<()> {
 
 #[cfg(test)]
 #[path = "storage_tests.rs"]
-mod tests;
+pub(crate) mod tests;

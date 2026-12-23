@@ -2,10 +2,10 @@
 //
 // The block owns the value (`value` prop) and hears about changes through its handler (`onChange`, `onClick`…). Its answer
 // takes a round trip through the sandbox, so each control shows the reader's change at once and reconciles when the answer
-// settles (`useEcho`). A `Slider` sends its value at most every `UI_LIMITS.minIntervalMs` while it moves and once more on release.
+// settles (`useEcho`). A `Slider` sends its value as it moves (`SEND_MS`) and once more on release.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useGpuix, type PublicInstance } from '@gpuix/react'
-import { UI_LIMITS, type UiElement, type UiJson } from '../../../../../packages/kybern-client/src/ui/contract.ts'
+import { type UiElement, type UiJson } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import { UI_DRAW } from '../../../../../packages/kybern-client/src/ui/draw.ts'
 import { answeredOption } from '../../../../../packages/kybern-client/src/ui/replies.ts'
 import { Button as KitButton, type ButtonVariant } from '../../kit/Button.tsx'
@@ -24,15 +24,15 @@ import { PATCHED_NATIVE } from '../../native/local-build.ts'
 import { N } from '../../nav/glyphs.ts'
 import { T } from '../../transcript/glyphs.ts'
 import { Label, REDUCED_MOTION, useTheme } from '../../ui.tsx'
-import { UI_FONT, useActed, useKept, useUi } from './context.tsx'
+import { FIELD_WIDTH, UI_FONT, useActed, useKept, useUi } from './context.tsx'
 import { useEcho } from './echo.ts'
 import { Figures } from './figures.tsx'
 import { Flow } from './flow.tsx'
-import { segmentsWidth } from './layout.tsx'
+import { fitSegments, measureOf } from './fit.ts'
 import { bool, handler, json, num, oneOf, optionCount, options, str, textOf, type Option } from './props.ts'
 import { LeftOut } from './leftOut.tsx'
 import { rowCorners, RowLine, Surface, SURFACE, useInset, useRowStates } from './surface.tsx'
-import { iconSource } from './text.tsx'
+import { iconSource, Line } from './text.tsx'
 import { textWidth, useAvailable } from './width.tsx'
 
 /** The block passed this value and hears about its changes: its answer is the truth. */
@@ -76,6 +76,8 @@ export function formatValue(value: number, format: string | undefined, unit: str
   return unit ? `${shown} ${unit}` : shown
 }
 
+/** A dragged slider sends at most one value a frame; the session holds back the ones a slow block cannot keep up with. */
+const SEND_MS = 16
 export function Slider({ node }: { node: UiElement }) {
   const t = useTheme()
   const send = useSend(node, 'onChange')
@@ -96,7 +98,7 @@ export function Slider({ node }: { node: UiElement }) {
     const next = toValue(i)
     setValue(next)
     if (pending.current) { clearTimeout(pending.current); pending.current = null }
-    const wait = UI_LIMITS.minIntervalMs - (Date.now() - last.current)
+    const wait = SEND_MS - (Date.now() - last.current)
     if (commit || wait <= 0) { last.current = Date.now(); send(next) }
     else pending.current = setTimeout(() => { pending.current = null; last.current = Date.now(); send(next) }, wait)
   }
@@ -107,7 +109,7 @@ export function Slider({ node }: { node: UiElement }) {
   if (!label) return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 12, minWidth: 0 }}>{track}{figure}</div>
   return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
     <div style={{ display: 'flex', flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
-      <Label color={t.text} size={13} lineHeight={18} weight={500} truncate>{label}</Label>
+      <Label color={t.text} size={13} lineHeight={18} weight={500} style={{ whiteSpace: 'normal', flexShrink: 1, minWidth: 0 }}>{label}</Label>
       {figure}
     </div>
     <div style={{ display: 'flex', flexDirection: 'row' }}>{track}</div>
@@ -155,15 +157,13 @@ export function Segmented({ node }: { node: UiElement }) {
   const [key, setKey] = useEcho(given === undefined || given === null ? list[0]?.key ?? '' : keyOfValue(list, given), owned(node, 'value'))
   if (!list.length) return null
   const change = (next: string) => { setKey(next); send(list.find(o => o.key === next)?.value ?? next) }
-  const need = segmentsWidth(list.map(o => o.label))
-  // Labels that would be cut to a syllable are better read whole in a menu.
-  if (list.length > UI_DRAW.segments || need > width * 1.25) return <div style={{ display: 'flex', flexDirection: 'row' }}><KitSelect testId={`ui-${node.id}`} label={str(node.props, 'label', 'Options')} value={key} width={Math.min(FIELD_WIDTH, width || FIELD_WIDTH)} options={list.map(o => ({ value: o.key, label: o.label }))} onValueChange={change} /></div>
-  return <KitSegmented testId={`ui-${node.id}`} size="md" tone="neutral" fill={need > width} aria-label={str(node.props, 'label', 'Options')} value={key}
-    options={list.map(o => ({ value: o.key, label: o.label }))} onChange={change} />
+  const items = list.map(o => ({ value: o.key, label: o.label }))
+  const pad = list.length > UI_DRAW.segments ? null : fitSegments(list.map(o => o.label), width)
+  // Labels that would be cut are read whole in a menu.
+  if (pad === null) return <div style={{ display: 'flex', flexDirection: 'row' }}><KitSelect testId={`ui-${node.id}`} label={str(node.props, 'label', 'Options')} value={key} width={Math.min(FIELD_WIDTH, width || FIELD_WIDTH)} options={items} onValueChange={change} /></div>
+  return <KitSegmented testId={`ui-${node.id}`} size="md" tone="neutral" segmentPadX={pad} aria-label={str(node.props, 'label', 'Options')} value={key} options={items} onChange={change} />
 }
 
-/** A field and what it is called, above it. Fields keep a readable width in a wide reply, and fill a column. */
-const FIELD_WIDTH = 360
 export function Select({ node }: { node: UiElement }) {
   const send = useSend(node, 'onChange')
   const width = useAvailable()
@@ -195,7 +195,6 @@ export function TextField({ node }: { node: UiElement }) {
   </Field>
 }
 
-const LESS = iconSource('minus')!
 const NUMBER_WIDTH = 180
 /** A number with its steps at the field's end: one press for the next one, or type it. */
 export function NumberField({ node }: { node: UiElement }) {
@@ -223,7 +222,7 @@ export function NumberField({ node }: { node: UiElement }) {
       onChange={setDraft} onBlur={commit} onSubmit={commit} shell={{ paddingRight: 4 }}
       trailing={<div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 0 }}>
         {unit && <UnitLabel unit={unit} />}
-        <IconButton testId={`ui-${node.id}-less`} icon={LESS} label="Less" size="sm" glyph={14} disabled={Number(draft) <= min} onClick={() => move(-1)} />
+        <IconButton testId={`ui-${node.id}-less`} icon={iconSource('minus')!} label="Less" size="sm" glyph={14} disabled={Number(draft) <= min} onClick={() => move(-1)} />
         <IconButton testId={`ui-${node.id}-more`} icon={N.plus} label="More" size="sm" glyph={14} disabled={Number(draft) >= max} onClick={() => move(1)} />
       </div>} />
   </Field>
@@ -249,7 +248,7 @@ function Mark({ on, quiet, draw }: { on: boolean; quiet: boolean; draw: boolean 
   const c = useControls()
   const move = { duration: REDUCED_MOTION ? 0 : DURATION.quick, ease: [...EASE.out] as [number, number, number, number] }
   const stroke = on && draw ? strokeDraw(24, 60) : undefined
-  return <div style={{ position: 'relative', width: MARK, height: MARK, flexShrink: 0, pointerEvents: 'none' }}>
+  return <div style={{ position: 'relative', width: MARK, height: MARK, marginTop: 1, flexShrink: 0, pointerEvents: 'none' }}>
     <div paintTransform={PATCHED_NATIVE ? { initial: false, animate: { opacity: quiet || on ? 0 : 1 }, transition: move } : undefined}
       style={{ position: 'absolute', left: 0, top: 0, width: MARK, height: MARK, borderRadius: MARK / 2, borderWidth: 1.5, borderColor: c.check.edge }} />
     {on && <div paintTransform={PATCHED_NATIVE && draw ? { initial: { opacity: 0, ...(REDUCED_MOTION ? {} : { scale: 0.8 }) }, animate: { opacity: 1, ...(REDUCED_MOTION ? {} : { scale: 1 }) }, transition: { ...move, duration: DURATION.quick } } : undefined}
@@ -268,6 +267,7 @@ function Mark({ on, quiet, draw }: { on: boolean; quiet: boolean; draw: boolean 
 export function Choice({ node }: { node: UiElement }) {
   const t = useTheme()
   const flat = useInset()
+  const available = useAvailable()
   const { act, interactive, dispatch, replies, canReply = true } = useUi()
   const renderer = useGpuix()?.renderer
   const name = handler(node.props, 'onChoose')
@@ -304,18 +304,18 @@ export function Choice({ node }: { node: UiElement }) {
           if (e.key === 'enter' || e.key === 'space') { e.preventDefault?.(); choose(option) }
           else if (e.key === 'down' || e.key === 'up') { e.preventDefault?.(); focus(i + (e.key === 'down' ? 1 : -1)) }
         }}
-        style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: option.detail ? 54 : 42, paddingLeft: flat ? 0 : SURFACE.padX, paddingRight: SURFACE.padX, paddingTop: 8, paddingBottom: 8, ...(flat ? { borderRadius: 8 } : rowCorners(i === 0, i === list.length - 1)), ...states }}>
+        style={{ display: 'flex', flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingLeft: flat ? 0 : SURFACE.padX, paddingRight: SURFACE.padX, paddingTop: option.detail ? 8 : 11, paddingBottom: option.detail ? 8 : 11, ...(flat ? { borderRadius: 8 } : rowCorners(i === 0, i === list.length - 1)), ...states }}>
         <Mark on={on} quiet={quiet} draw={draw} />
         <div paintTransform={PATCHED_NATIVE ? { initial: false, animate: { opacity: quiet ? 0.5 : 1 }, transition: { duration: DURATION.quick, ease: [...EASE.out] } } : undefined}
           style={{ display: 'flex', flexDirection: 'column', gap: 1, flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
-          <text style={{ color: t.text, fontSize: 14, lineHeight: 20, fontWeight: 500, fontFamily: UI_FONT }}>{option.label}</text>
+          <Line text={option.label} width={available - (flat ? 0 : SURFACE.padX) - SURFACE.padX - MARK - 10} color={t.text} size={14} lineHeight={20} weight={500} select={false} />
           {option.detail && <text style={{ color: t.textSecondary, fontSize: 12, lineHeight: 17, fontFamily: UI_FONT }}>{option.detail}</text>}
         </div>
       </div>
     </div>
   })
   return <div testId={`ui-${node.id}`} role="radiogroup" aria-label={label} style={{ display: 'flex', flexDirection: 'column', gap: 8, flexGrow: 1, minWidth: 0 }}>
-    {label && <text style={{ color: t.text, fontSize: 14, lineHeight: 20, fontWeight: 600, fontFamily: UI_FONT }}>{label}</text>}
+    {label && <Line text={label} width={available} color={t.text} size={14} lineHeight={20} weight={600} style={{ maxWidth: measureOf(label, 14, 600) }} />}
     {textOf(node.children).trim() ? <Flow nodes={node.children} /> : null}
     {list.length > 0 && (flat ? <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>{body}</div> : <Surface>{body}</Surface>)}
     <LeftOut shown={list.length} total={optionCount(node.props)} noun="options" />

@@ -25,8 +25,11 @@ import {
   type UiJson,
   type UiNode,
   type UiOpenTarget,
+  type UiProp,
 } from "./contract.ts";
 import { coerceProps } from "./catalog.ts";
+import { FRAME } from "./frame.ts";
+import { frameElement } from "./frameParts.ts";
 import { errorMessage } from "../problem.ts";
 import { emitMarkup, resolveComponentRefs, type UiProgramPart } from "./program.ts";
 import { UI_PROP_VALUES, UI_REALM, UI_SAVED_CHARS, realmPrelude, type UiRealmErrorCode } from "./realm.ts";
@@ -115,6 +118,10 @@ const SLOW_UPDATE_MS = 4;
 const MAX_STREAM_REST_MS = 300;
 /** Safety bound on waiting for a client's draw callback (e.g. a window hidden mid-draw). */
 const DRAW_TIMEOUT_MS = 500;
+/** A trip through the screen this quick (it waits for up to two frames) keeps up with a drag; after a slower one the drag's next
+ *  value rests as long as the trip took, this long at most. */
+const QUICK_DRAW_MS = 40;
+const MAX_MOVE_REST_MS = 50;
 const BAD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 const ERROR_MESSAGES: Record<UiRealmErrorCode | "run" | "handler" | "timeout" | "memory", string> = {
@@ -241,6 +248,10 @@ class Committer {
   /** Ids in use, with the number the next node of the same id tries. */
   private ids = new Map<string, number>();
   private stopped = false;
+  /** Frames around the element being read: inside one, `style` counts (`frameParts.ts`). */
+  private frames = 0;
+  private blurs = 0;
+  private pictures = 0;
 
   private readonly prev: ReadonlyMap<string, UiNode>;
   private readonly limits: typeof UI_LIMITS;
@@ -310,7 +321,10 @@ class Committer {
       return;
     }
     const rawProps = r.props && typeof r.props === "object" && !Array.isArray(r.props) ? (r.props as Record<string, unknown>) : {};
-    const props = coerceProps(r.type, this.cleanProps(rawProps));
+    const clean = this.cleanProps(rawProps);
+    const part = this.frames > 0 ? frameElement({ id, type: r.type, props: clean, children: Array.isArray(r.children) ? r.children : [] }) : null;
+    const type = part ? part.type : r.type, kids = part ? part.children : r.children;
+    const props = part ? this.frameProps(part.props) : coerceProps(type, clean);
     if (props === null) {
       // Not in the catalog: its children render in its place.
       if (Array.isArray(r.children)) {
@@ -318,34 +332,39 @@ class Committer {
       }
       return;
     }
-    checkReferences(r.type, props);
-    if (r.type === "Choice" && !props.onChoose) props.onChoose = { $handler: `$choose:${id}` };
+    checkReferences(type, props);
+    if (type === "Choice" && !props.onChoose) props.onChoose = { $handler: `$choose:${id}` };
     for (const prop of Object.keys(props)) {
       const v = props[prop];
-      if (isHandlerRef(v)) this.handlers.set(v.$handler, { type: r.type, prop });
+      if (isHandlerRef(v)) this.handlers.set(v.$handler, { type, prop });
     }
     this.count++;
     const prev = this.prev.get(id);
     const prevChildren = prev && prev.kind === "element" ? prev.children : undefined;
-    const children = this.list(r.children, id, depth + 1, nest + 1, prevChildren);
+    if (type === "Frame") this.frames++;
+    const children = this.list(kids, id, depth + 1, nest + 1, prevChildren);
+    if (type === "Frame") this.frames--;
     const open = r.open === true;
-    if (
-      prev &&
-      prev.kind === "element" &&
-      prev.type === r.type &&
-      (prev.open === true) === open &&
-      prev.children === children &&
-      jsonEqual(prev.props, props)
-    ) {
-      this.next.set(id, prev);
-      out.push(prev);
+    // Props that did not change keep their object when only the children did, so what is worked out from them (a style) holds.
+    const same = prev && prev.kind === "element" && prev.type === type && jsonEqual(prev.props, props) ? prev : undefined;
+    if (same && (same.open === true) === open && same.children === children) {
+      this.next.set(id, same);
+      out.push(same);
       return;
     }
-    const node: UiNode = { kind: "element", id, type: r.type, props: Object.freeze(props), children };
+    const node: UiNode = { kind: "element", id, type, props: same ? same.props : Object.freeze(props), children };
     if (open) node.open = true;
     Object.freeze(node);
     this.next.set(id, node);
     out.push(node);
+  }
+
+  /** A frame part's props: already plain; the costly ones are counted over the whole block. */
+  private frameProps(props: Record<string, unknown>): Record<string, UiProp> {
+    const style = props.style as Record<string, unknown> | undefined;
+    if (style && (style.backdropFilter ?? style.WebkitBackdropFilter) !== undefined && ++this.blurs > FRAME.blurs) props = { ...props, style: { ...style, backdropFilter: "none", WebkitBackdropFilter: "none" } };
+    if (props.layers && ++this.pictures > FRAME.pictures) props = { ...props, layers: [] };
+    return Object.fromEntries(Object.entries(props).filter(([, v]) => v !== undefined)) as Record<string, UiProp>;
   }
 
   private cleanProps(raw: Record<string, unknown>): Record<string, unknown> {
@@ -416,7 +435,7 @@ function checkReferences(type: string, props: Record<string, unknown>): void {
   const keep = (name: string, check: (v: unknown) => string | undefined) => {
     if (props[name] !== undefined && props[name] !== "" && check(props[name]) === undefined) delete props[name];
   };
-  if (type === "Image") keep("src", (v) => (typeof v === "string" && /^https:/i.test(v) ? checkUrl(v) : checkPath(v)));
+  if (type === "Image" || type === "FrameImage") keep("src", (v) => (typeof v === "string" && /^https:/i.test(v) ? checkUrl(v) : checkPath(v)));
   if (type === "File" || type === "Diff") keep("path", checkPath);
   if (type === "Diff") {
     keep("base", checkRevision);
@@ -566,6 +585,9 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
   let drawTimer: unknown = null;
   let drawTripStart = 0;
   let drawFromStream = false;
+  /** Until when a drag's next value waits: a block that is slow to draw leaves the thread to the control under the finger. */
+  let moveUntil = 0;
+  let moveTimer: unknown = null;
   let versionTripStart: number | null = null;
   let lastSource: string | null = null;
   let lastComplete = false;
@@ -615,6 +637,8 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
         restUntil = Math.max(restUntil, finished + rest);
       }
     }
+    const drew = finished - drawTripStart;
+    if (drew > QUICK_DRAW_MS) moveUntil = finished + Math.min(MAX_MOVE_REST_MS, drew);
     if (waiting !== null && !failed) {
       if (!complete && finished < restUntil) {
         scheduleWait(restUntil - finished);
@@ -860,7 +884,7 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
         continue;
       }
       if (task.kind === "dispatch") {
-        if (!isMovingTask(task) || !drawing) return i;
+        if (!isMovingTask(task) || (!drawing && now() >= moveUntil)) return i;
         continue;
       }
       if (task.kind === "tick") {
@@ -893,6 +917,12 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
       running = false;
     }
     if (!disposed) {
+      if (!drawing && moveTimer === null && now() < moveUntil && queue.some(isMovingTask)) {
+        moveTimer = timers.setTimeout(() => {
+          moveTimer = null;
+          void pump();
+        }, moveUntil - now());
+      }
       if (!drawing && !complete && queue.some((t) => t.kind === "version") && now() < restUntil) {
         scheduleWait(restUntil - now());
       }
@@ -1158,6 +1188,7 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
       disposed = true;
       clearTimers();
       clearDraw();
+      if (moveTimer !== null) timers.clearTimeout(moveTimer);
       stopWaiting();
       queue.length = 0;
       listeners.clear();

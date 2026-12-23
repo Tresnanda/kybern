@@ -3,6 +3,7 @@
 // where each drawn point stands in the block's own data, because the block speaks its own indexes.
 import type { UiElement, UiJson } from "../../../../../packages/kybern-client/src/ui/contract.ts";
 import { thinned, UI_DRAW } from "../../../../../packages/kybern-client/src/ui/draw.ts";
+import { textWidth, wordWidth } from "./metrics.ts";
 import { bool, display, keys, num, oneOf, rows, str } from "./props.ts";
 
 const KINDS = ["line", "bar", "area", "scatter", "pie"] as const;
@@ -73,4 +74,56 @@ export function chartModel(node: UiElement): ChartModel {
     total: every.length,
     selected: at >= 0 && at < every.length ? at : undefined,
   };
+}
+
+/** The type size of an axis. */
+export const AXIS_FONT = 12;
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+const CALENDAR = new Set([...MONTHS, ...WEEKDAYS].flatMap((w) => [w, w.slice(0, 3)]).concat(["sept", "tues", "thur", "thurs"]));
+const TIME = new Set(["day", "week", "wk", "month", "quarter", "year", "hour", "sprint", "am", "pm", "h", "w", "q", "d", "fy"]);
+
+/**
+ * Whether the names are places along one line (dates, hours, weeks, "Run 1" to "Run 9") and not things of their own.
+ * Along a line the shape is what matters and the names between can be left out.
+ */
+export function isSequence(names: readonly string[]): boolean {
+  if (names.length < 3) return false;
+  const parts = names.map((name) => name.toLowerCase().split(/[^\p{L}]+/u).filter(Boolean));
+  const numbered = names.map((name) => /\d/.test(name));
+  if (parts.every((p, i) => (p.length > 0 || numbered[i]) && p.every((w) => CALENDAR.has(w) || (numbered[i] && TIME.has(w))))) return true;
+  // The same few words over and over with a number that moves on, in any language.
+  return names.length > 4 && numbered.every(Boolean) && new Set(parts.map((p) => p.join(" "))).size <= names.length / 3;
+}
+
+/** "January" as the axis writes it when there is no room for the whole word. */
+export const shortName = (name: string) => name.replace(/\p{L}{4,}/gu, (w) => (CALENDAR.has(w.toLowerCase()) && w.length > 3 ? w.slice(0, 3) : w));
+
+/** Names a phone can list one under another; more of them than this are a chart again. */
+const MOST_ROWS = 12;
+/**
+ * Whether bars lie down, a row each with the name over its bar: for named things no column has room to name. What runs
+ * along a line of time never does; it keeps its upright bars and thins its names.
+ */
+export function barsLieDown({ kind, series, names }: Pick<ChartModel, "kind" | "series" | "names">, width: number, factor: number): boolean {
+  if (kind !== "bar" || series.length !== 1 || names.length > MOST_ROWS || series[0]!.values.some((v) => v < 0) || isSequence(names)) return false;
+  const band = (width - 40) / Math.max(1, names.length);
+  // Two short lines under a bar still read as its name.
+  return Math.max(...names.flatMap((name) => [textWidth(name, AXIS_FONT) / 2, wordWidth(name, AXIS_FONT)])) * factor > band - 4;
+}
+
+/**
+ * The names an axis writes, by index: one every `step`. A step that lands on both ends is best. Else bars count from the
+ * first (each name stands under its own bar), and a line from its last point, the one its marker opens on.
+ */
+export function axisSteps(count: number, step: number, fromEnd = false): number[] {
+  const last = count - 1;
+  let by = Math.max(1, step);
+  for (let s = by; s <= by * 1.5 && s <= last; s++)
+    if (last % s === 0) {
+      by = s;
+      break;
+    }
+  const first = fromEnd ? last % by : 0;
+  return Array.from({ length: Math.floor((last - first) / by) + 1 }, (_, i) => first + i * by);
 }

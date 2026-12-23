@@ -3,7 +3,8 @@ import test from "node:test";
 import { createUiBlockSession } from "../src/ui/session.ts";
 import { UI_FIXTURES } from "../src/ui/fixtures/index.ts";
 import { uiPlainText } from "../src/ui/text.ts";
-import { catalogSignatures, coerceProps, UI_CATALOG } from "../src/ui/catalog.ts";
+import { FRAME_PARTS } from "../src/ui/frameParts.ts";
+import { catalogSignatures, coerceProps, UI_CATALOG, uiLevelText } from "../src/ui/catalog.ts";
 import { fakeHost, fakeTimers, plainCompiler, settle, sucraseCompiler, vmSandbox } from "./ui-fakes.mjs";
 
 const needsCompiler = { skip: sucraseCompiler ? false : "apps/gpuix has no install (sucrase)" };
@@ -238,6 +239,38 @@ test("a table's rows may hold elements and `code`; plain rows stay data", needsC
   assert.deepEqual([long.children.length, long.props.rows[599]], [0, [599, "Low"]]);
 });
 
+test("a slider's `format` written as a function says what it makes of the value, and never fails the block", needsCompiler, async () => {
+  const formats = [
+    "() => `${pages / 4} GB`",
+    "(v) => v * 2",
+    "() => { throw new Error('no') }",
+    "() => ({})",
+    "() => 'x'.repeat(5000)",
+    "() => { setPages(9); return 'sets' }",
+    "'{value} GB'",
+  ];
+  const { s } = session({ compiler: sucraseCompiler });
+  s.update(`<script>const [pages, setPages] = useState(12)</script>${formats.map((f) => `<Slider value={pages} onChange={setPages} format={${f}} />`).join("")}<Slider defaultValue={3} format={() => "stays"} />`, true);
+  const shown = () => s.state().nodes.filter((n) => n.type === "Slider").map((n) => n.props.format);
+  await settle(s);
+  assert.deepEqual(errors(s.state().nodes), []);
+  assert.deepEqual(shown(), ["3 GB", "24", undefined, undefined, "x".repeat(80), "sets", "{value} GB", undefined]);
+  s.dispatch(s.state().nodes[0].props.onChange.$handler, [20]);
+  await settle(s);
+  assert.deepEqual(shown().slice(0, 2), ["5 GB", "40"]);
+  s.dispose();
+});
+
+test("a level out of 100 is a percentage, any other names its end, and a label that says it is not repeated", () => {
+  assert.equal(uiLevelText(34, 100), "34%");
+  assert.equal(uiLevelText(2, 4, { label: "Looks used" }), "2 of 4");
+  assert.equal(uiLevelText(1200, 5000), "1,200 of 5,000");
+  assert.equal(uiLevelText(21, 30, { min: 15 }), "21");
+  assert.equal(uiLevelText(3, 6, { label: "3 of 6 done" }), undefined);
+  assert.equal(uiLevelText(42, 100, { label: "42% done" }), undefined);
+  assert.equal(uiLevelText(95, 100, { label: "p95 budget" }), "95%");
+});
+
 test("`code` written in a sentence is code; in code, a label or an odd mark it stays as written", needsCompiler, async () => {
   const { s } = session({ compiler: sucraseCompiler });
   s.update("<Text>Merge to `main` daily</Text><Code>`raw`</Code><Text>5` tall</Text><Table><Row><Cell>From `dev`</Cell></Row></Table>", true);
@@ -353,7 +386,7 @@ test("the catalog coerces props and its signatures stay small and complete", () 
   assert.deepEqual(coerceProps("Heading", { level: 9 }), { level: 3 });
   assert.equal(coerceProps("Button", { onClick: "alert()" }).onClick, undefined);
   const sig = catalogSignatures();
-  for (const name of Object.keys(UI_CATALOG)) assert.match(sig, new RegExp(`^${name}\\b`, "m"));
+  for (const name of Object.keys(UI_CATALOG)) if (!UI_CATALOG[name].unlisted) assert.match(sig, new RegExp(`^${name}\\b`, "m"));
   assert.ok(sig.length < 2700, `${sig.length} chars`);
 });
 
@@ -445,7 +478,7 @@ test("whatever JSON a realm answers, the session stays up and draws only checked
     return (x >>> 0) % n;
   };
   const pick = (list) => list[below(list.length)];
-  const KEYS = ["nodes", "actions", "intervals", "load", "loop", "handlerError", "saved", "kind", "id", "type", "props", "children", "text", "code", "detail", "open", "slot", "ms", "$handler", "onClick", "options", "value", "label", "data", "src", "path", "target", "url", "__proto__", "constructor", "length", "toString", "message"];
+  const KEYS = ["nodes", "actions", "intervals", "load", "loop", "handlerError", "saved", "kind", "id", "type", "props", "children", "text", "code", "detail", "open", "slot", "ms", "$handler", "onClick", "options", "value", "label", "data", "src", "style", "path", "target", "url", "__proto__", "constructor", "length", "toString", "message"];
   const LEAVES = [null, true, false, 0, -1, 1e308, 1.5, "", "x", "element", "text", "error", "Button", "Choice", "Image", "reply", "open", "copy", "url", "file", "javascript:alert(1)", "../x", "0", "0#onClick", "$choose:0", "\ud800", "x".repeat(700), "__proto__"];
   const json = (depth) => {
     if (depth > 6 || below(4) === 0) return JSON.stringify(pick(LEAVES));
@@ -468,7 +501,7 @@ test("whatever JSON a realm answers, the session stays up and draws only checked
       drawn.nodes++;
       assert.ok(Object.isFrozen(n) && typeof n.id === "string");
       if (n.kind !== "element") return assert.equal(typeof (n.text ?? n.message), "string");
-      assert.ok(Object.hasOwn(UI_CATALOG, n.type));
+      assert.ok(Object.hasOwn(UI_CATALOG, n.type) || FRAME_PARTS.has(n.type));
       for (const v of Object.values(n.props)) if (typeof v === "object" && v !== null && "$handler" in v) refs.push(v.$handler);
     });
     drawn.handlers += refs.length;
@@ -715,6 +748,18 @@ test("slider drag dispatches collapse while a draw is in flight, never build a b
   await settle(s, 10);
   assert.equal(sandbox.runs, baseRuns + 6);
   assert.equal(byType(s.state().nodes, "Slider").props.value, 75);
+
+  // A block that took 90 ms to draw leaves the thread to the control for 50 ms; then the newest value lands.
+  s.dispatch(slider.props.onChange.$handler, [80]);
+  s.dispatch(slider.props.onChange.$handler, [90]);
+  clock += 90;
+  draws.at(-1).done();
+  await settle(s, 10);
+  assert.equal(byType(s.state().nodes, "Slider").props.value, 75);
+  clock += 50;
+  timers.fireAll();
+  await settle(s, 10);
+  assert.equal(byType(s.state().nodes, "Slider").props.value, 90);
 
   s.dispose();
   assert.equal(timers.pending.size, 0);

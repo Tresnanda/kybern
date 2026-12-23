@@ -359,6 +359,7 @@ mod tests {
             "kybern_ask_user",
             "kybern_html_publish",
             "kybern_html_preview",
+            "kybern_ui_guide",
             "kybern_task_claim",
             "kybern_runtime_tasks",
             "kybern_pending_questions",

@@ -145,13 +145,15 @@ export const UiBlock = memo(function UiBlock({ source, complete, settled, messag
 })
 
 /** A session drawn: the gallery uses it directly with fixture sessions. `streaming`: the fence is still being written. */
-export const UiBlockView = memo(function UiBlockView({ session, width, source, threadId, interactive = true, act, onActed, streaming = false, replies, canReply = true, onFix, outcomeBelow = false }: {
+export const UiBlockView = memo(function UiBlockView({ session, width, source, threadId, interactive = true, act, onActed, streaming = false, replies, canReply = true, onFix, outcomeBelow = false, picture }: {
   session: UiBlockSession; width: number; source?: string | (() => string); threadId: string | null; interactive?: boolean; act?: (action: UiAction) => void; onActed?: (listener: Acted) => () => void; streaming?: boolean
   /** What the conversation says about the block; undefined where there is none (the gallery). */
   replies?: UiBlockReplies | null; canReply?: boolean
   onFix?: (failure: { message: string; detail?: string }) => void
   /** Something under the block already says how it was answered. */
   outcomeBelow?: boolean
+  /** A fixture's picture as a file (the galleries, which have no thread to read one through). */
+  picture?: (src: string) => string | null
 }) {
   const subscribe = useCallback((listener: () => void) => session.subscribe(listener), [session])
   const snapshot = useCallback(() => session.state(), [session])
@@ -173,7 +175,8 @@ export const UiBlockView = memo(function UiBlockView({ session, width, source, t
     canReply,
     source: () => { const s = latest.current.source; return typeof s === 'function' ? s() : s ?? '' },
     ...(replies !== undefined ? { replies } : {}),
-  }), [session, threadId, interactive, onActed, replies, canReply])
+    ...(picture ? { picture } : {}),
+  }), [session, threadId, interactive, onActed, replies, canReply, picture])
   // A part fades in only when this row watched it being written: not one already here when the row mounted (a settled reply, a
   // scroll back), and not one the reader's own click brings up after the block was whole.
   const watched = useRef(streaming)

@@ -14,18 +14,18 @@ import { DURATION, EASE_OUT } from "../../components/liquid/motion";
 import { Details } from "../../ui/Problem";
 import { Icon, T } from "../../ui/primitives";
 import { radius, useTheme } from "../../ui/theme";
-import { BLOCK_GAP, CountedContext, useBody, useDepth } from "./context";
+import { BLOCK_GAP, CountedContext, useBody, useDepth, useMeasure } from "./context";
 import { uiSheetLines } from "../../../../../packages/kybern-client/src/ui/sheet.ts";
-import { arrange, spaceAbove, type Arranged } from "./metrics";
+import { arrange, ruled, spaceAbove, type Arranged } from "./metrics";
 import { Hairline, SHEET, useSheet } from "./surface";
 
 export type UiComponent = ComponentType<{ node: UiElement }>;
 export type UiListComponent = ComponentType<{ nodes: UiElement[] }>;
 const REGISTRY = new Map<string, UiComponent>();
-const LISTS: { rows?: UiListComponent; details?: UiListComponent } = {};
+const LISTS: { rows?: UiListComponent; details?: UiListComponent; figures?: UiListComponent } = {};
 
 /** Called once by `render/index.ts` with every catalog renderer. */
-export function registerUiComponents(entries: Record<string, UiComponent>, lists: { rows: UiListComponent; details: UiListComponent }) {
+export function registerUiComponents(entries: Record<string, UiComponent>, lists: { rows: UiListComponent; details: UiListComponent; figures: UiListComponent }) {
   for (const [name, component] of Object.entries(entries)) REGISTRY.set(name, component);
   Object.assign(LISTS, lists);
 }
@@ -59,14 +59,19 @@ function ArrangedView({ item }: { item: Arranged }) {
 
 /** Children down the page. `even`: an author who asked for a gap gets exactly that gap. */
 export function Column({ nodes, gap = BLOCK_GAP, even = false }: { nodes: readonly UiNode[]; gap?: number; even?: boolean }) {
-  const items = useMemo(() => arrange(nodes), [nodes]);
+  const { items, lines: asked } = useMemo(() => ruled(arrange(nodes)), [nodes]);
   const sheet = useSheet();
-  const lines = useMemo(() => (sheet ? uiSheetLines(items.map((item) => (item.kind === "node" ? { first: item.node, last: item.node } : { first: item.nodes[0]!, last: item.nodes[item.nodes.length - 1]! }))) : []), [sheet, items]);
+  const lines = useMemo(() => {
+    const own = sheet ? uiSheetLines(items.map((item) => (item.kind === "node" ? { first: item.node, last: item.node } : { first: item.nodes[0]!, last: item.nodes[item.nodes.length - 1]! }))) : [];
+    return asked.map((line, i) => line || !!own[i]);
+  }, [sheet, items, asked]);
+  // On a sheet the line stands in the middle of its sections' space; elsewhere in the column's own.
+  const part = sheet ? SHEET.gap : gap;
   return (
     <View style={{ minWidth: 0 }}>
       {items.map((item, i) => (
-        <Arrive key={item.id} id={item.id} through={item.kind !== "node"} style={{ marginTop: i === 0 ? 0 : lines[i] ? SHEET.gap : even ? gap : spaceAbove(items[i - 1], item, gap) }}>
-          {lines[i] ? <View style={{ paddingBottom: SHEET.gap }}><Hairline inset={0} /></View> : null}
+        <Arrive key={item.id} id={item.id} through={item.kind === "rows" || item.kind === "details"} style={{ marginTop: i === 0 ? 0 : lines[i] ? part : even ? gap : spaceAbove(items[i - 1], item, gap) }}>
+          {lines[i] ? <View style={{ paddingBottom: part }}><Hairline inset={0} /></View> : null}
           {isType(item, "Steps") && (isType(items[i - 1], "Progress") || isType(items[i + 1], "Progress")) ? (
             <CountedContext.Provider value>
               <ArrangedView item={item} />
@@ -103,8 +108,9 @@ export function Arrive({ id, through = false, style, children }: PropsWithChildr
 
 function Paragraph({ text }: { text: string }) {
   const body = useBody();
+  const maxWidth = useMeasure(body);
   return (
-    <T variant={body} selectable>
+    <T variant={body} selectable style={{ maxWidth }}>
       {text.replace(/\s+/g, " ").trim()}
     </T>
   );

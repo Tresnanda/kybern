@@ -30,14 +30,3 @@ export function textWidth(text: string, size: number, weight = 400): number {
   }
   return (em / 100) * size * (weight >= 600 ? 1.05 : weight >= 500 ? 1.025 : 1)
 }
-
-/**
- * How many columns `count` cells take when at most `fit` fit side by side. A grid that must give up columns goes to a number
- * that leaves no orphan: three cards become one column, never two and a stray.
- */
-export function columnsFor(count: number, fit: number, asked?: number): number {
-  const most = Math.max(1, Math.min(count, asked ?? count, Math.max(1, fit)))
-  if (most >= count || count % most === 0 || (asked && most === asked)) return most
-  for (let c = most; c > 1; c--) if (count % c === 0) return c
-  return count <= 3 ? 1 : most
-}

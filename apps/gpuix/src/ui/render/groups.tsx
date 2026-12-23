@@ -66,8 +66,8 @@ export function ProjectGroup({ nodes }: { nodes: readonly UiElement[] }) {
 export function DetailsGroup({ nodes }: { nodes: readonly UiElement[] }) {
   const flat = useInset()
   const body = nodes.map((node, i) => <Fragment key={node.id}>
-    {i > 0 && <RowLine inset={flat ? 24 : ROW_TEXT - 2} />}
-    <Disclosure node={node} first={i === 0} last={i === nodes.length - 1} />
+    {i > 0 && <RowLine inset={flat ? CHEVRON + 10 : ROW_TEXT - 2} />}
+    <Disclosure node={node} flat={flat} first={i === 0} last={i === nodes.length - 1} />
   </Fragment>)
   return flat ? <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>{body}</div> : <Surface>{body}</Surface>
 }
@@ -75,24 +75,26 @@ export function DetailsGroup({ nodes }: { nodes: readonly UiElement[] }) {
 export const Details = ({ node }: { node: UiElement }) => <DetailsGroup nodes={[node]} />
 
 const CHEVRON = 14
-function Disclosure({ node, first = true, last = true }: { node: UiElement; first?: boolean; last?: boolean }) {
+/** How far a flat row's hover reaches past the text it aligns with. */
+const BLEED = 8
+function Disclosure({ node, flat, first, last }: { node: UiElement; flat: boolean; first: boolean; last: boolean }) {
   const t = useTheme()
   const width = useAvailable()
   // Drawn by `DetailsGroup`, which owns the surface: inside it, `useInset` is true at any depth.
   const [open, setOpen] = useKept(`${node.id}:open`, () => bool(node.props, 'open'))
   const states = useRowStates()
   const summary = str(node.props, 'summary') || str(node.props, 'title', '') || 'Details'
-  const text = SURFACE.padX + CHEVRON + 10
+  const edge = flat ? 0 : SURFACE.padX, text = edge + CHEVRON + 10
   return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
     <div testId={`ui-${node.id}-toggle`} role="button" aria-expanded={open} aria-label={summary} tabIndex={0} onClick={() => setOpen(!open)}
       onKeyDown={e => { if (e.key === 'enter' || e.key === 'space') { e.preventDefault?.(); setOpen(!open) } }}
-      style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 40, paddingTop: 8, paddingBottom: 8, paddingLeft: SURFACE.padX, paddingRight: SURFACE.padX, ...rowCorners(first, last && !open), ...states }}>
+      style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 40, paddingTop: 8, paddingBottom: 8, paddingLeft: edge || BLEED, paddingRight: edge || BLEED, ...(flat ? { marginLeft: -BLEED, marginRight: -BLEED, borderRadius: 8 } : rowCorners(first, last && !open)), ...states }}>
       <Chevron open={open} size={CHEVRON} color={t.textSecondary} />
       <text style={{ color: t.text, fontSize: TEXT_SIZE.md.size, lineHeight: TEXT_SIZE.md.lineHeight, fontWeight: 500, fontFamily: UI_FONT, flexShrink: 1, minWidth: 0 }}>{summary}</text>
     </div>
     <Collapse open={open}>
-      <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingTop: 0, paddingBottom: 12, paddingLeft: text, paddingRight: SURFACE.padX }}>
-        <Available width={width - text - SURFACE.padX}><Flow nodes={node.children} /></Available>
+      <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingTop: 0, paddingBottom: 12, paddingLeft: text, paddingRight: edge }}>
+        <Available width={width - text - edge}><Flow nodes={node.children} /></Available>
       </div>
     </Collapse>
   </div>

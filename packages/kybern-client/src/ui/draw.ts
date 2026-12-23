@@ -16,6 +16,9 @@ export const UI_DRAW = {
   segments: 8,
   menuOptions: 200,
   codeLines: 400,
+  /** Pictures of a `Gallery` once the reader asked for all of them, and how many stand there before that. */
+  pictures: 60,
+  picturesFirst: 16,
   /** How far past its own box a `Drawing` draws, in box sizes. Nothing further out can be seen, and a rasteriser still walks
    *  every dash of a line a billion units long. A dashed outline longer than this many times that far is drawn solid. */
   drawingReach: 8,
