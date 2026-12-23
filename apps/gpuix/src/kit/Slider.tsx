@@ -6,10 +6,11 @@
 //   Copyright (c) 2026 Emanuele Di Pietro
 // Full notice: THIRD_PARTY_NOTICES.md at the repository root.
 //
-// Pointer: a press jumps to the pointer and a drag follows (bounds from `getElementBounds`, like `EffortSlider`),
-// and releasing commits. `onChange` runs on every move (the caller throttles it), `onCommit` on release or a key.
-// Hover and press feedback are instant and the thumb has no motion: this is a control used a hundred times a
-// day (PORTING.md § Motion). Keys: ←/↓ −1, →/↑ +1, Shift ±10, Home/End min/max. Each key shows its value at once and goes
+// Pointer: a press jumps to the pointer, or takes the thumb where it was gripped, and a drag follows it anywhere in the window
+// (`followPointer`); releasing commits. The thumb stays under the pointer between steps, which are far apart on a wide track, and
+// eases to the step it is over once let go; with `detents` it goes from tick to tick. It and the fill move by `paintTransform`:
+// a drag lays out nothing. `onChange` runs when the step changes (the caller throttles it), `onCommit` on release or a key.
+// Hover and press feedback are instant, and so are keys: this is a control used a hundred times a day. Keys: ←/↓ −1, →/↑ +1, Shift ±10, Home/End min/max. Each key shows its value at once and goes
 // through `onChange`; a run of keys (a held arrow) commits once, 250 ms after the last, or when focus leaves.
 //
 // `detents`: every integer from `min` to `max` is a stop with a 2 × 4 tick under the rail (Interface size's eight
@@ -18,7 +19,10 @@
 import { useGpuix, type PublicInstance } from '@gpuix/react'
 import { useEffect, useRef, useState } from 'react'
 import { observeElementBounds } from '../native/layout.ts'
-import { Label, ink, useTheme } from '../ui.tsx'
+import { PATCHED_NATIVE } from '../native/local-build.ts'
+import { DURATION, EASE } from '../motion/tokens.ts'
+import { Label, REDUCED_MOTION, ink, useTheme } from '../ui.tsx'
+import { followPointer, releasePointer } from './Resize.tsx'
 import { useFocusRing } from './Switch.tsx'
 import { useControls } from './controls.ts'
 
@@ -27,6 +31,7 @@ const THUMB = 16
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 
 const DASH = 4, GAP = 3
+const THUMB_SHADOW = [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 0.5, color: 'rgba(0, 0, 0, 0.25)' }, { offsetX: 0, offsetY: 1, blurRadius: 3, spreadRadius: 0, color: 'rgba(0, 0, 0, 0.3)' }]
 
 export function Slider({ value, min, max, onChange, onCommit, valueLabel, muted = false, 'aria-label': label, ariaValueText, disabled = false, testId, detents = false, limit, fill: grow = false, width: given, bare = false }: {
   value: number; min: number; max: number
@@ -70,7 +75,14 @@ export function Slider({ value, min, max, onChange, onCommit, valueLabel, muted 
   const dragging = useRef<number | null>(null)
   const [drag, setDrag] = useState<number | null>(null)
   const shown = drag ?? value
-  const ratio = (shown - min) / (max - min)
+  /** Where the thumb is held, 0–1, between steps too; null when nobody holds it. */
+  const [held, setHeld] = useState<number | null>(null)
+  /** Let go: the thumb travels to its step. Everything else places it at once. */
+  const [settling, setSettling] = useState(false)
+  /** From the pointer to the middle of the thumb it took hold of. */
+  const grip = useRef(0)
+  const captured = useRef(false)
+  const ratio = held ?? (shown - min) / (max - min)
   const fill = muted ? t.textTertiary : c.slider.fill
   // Key steps not yet committed: a held arrow repeats ~30 times a second, and each commit saves and rebuilds the theme.
   const keyed = useRef<number | null>(null)
@@ -87,22 +99,44 @@ export function Slider({ value, min, max, onChange, onCommit, valueLabel, muted 
   }
   useEffect(() => () => flushKeys(), [])
 
-  const at = (x: number | undefined) => {
+  /** The pointer's place on the track, 0–1 up to `limit`; null when it cannot be told. */
+  const place = (x: number | undefined) => {
     const bounds = track.current ? renderer?.getElementBounds?.(track.current.id) : null
-    if (!bounds || x === undefined) return dragging.current ?? value
-    return Math.min(top, Math.round(min + clamp((x - bounds.x - THUMB / 2) / (bounds.width - THUMB), 0, 1) * (max - min)))
+    return bounds && x !== undefined ? { at: Math.min((top - min) / (max - min), clamp((x + grip.current - bounds.x - THUMB / 2) / (bounds.width - THUMB), 0, 1)), room: bounds.width - THUMB } : null
   }
-  const move = (next: number) => {
+  const move = (x: number | undefined) => {
+    const now = place(x)
+    if (now && !detents) setHeld(now.at)
+    const next = now ? Math.min(top, Math.round(min + now.at * (max - min))) : dragging.current ?? value
     if (next === dragging.current) return
     dragging.current = next
     setDrag(next)
     onChange(next)
   }
-  const end = (next: number) => {
+  const press = (x: number | undefined) => {
+    grip.current = 0
+    const pointer = place(x), thumb = (value - min) / (max - min)
+    if (pointer && Math.abs(pointer.at - thumb) * pointer.room <= THUMB / 2) grip.current = (thumb - pointer.at) * pointer.room
+    setSettling(false)
+    move(x)
+    captured.current = followPointer({ cursor: 'pointer', move: (point) => latest.current.move(point.x), end: () => { captured.current = false; latest.current.end() } })
+  }
+  const end = () => {
+    const next = dragging.current
+    if (next === null) return
     dragging.current = null
+    setSettling(true)
+    setHeld(null)
     setDrag(null)
     onCommit(next)
   }
+  // The layer outlives the render that started the drag; the handlers it calls are the newest.
+  const latest = useRef({ move, end })
+  latest.current = { move, end }
+  useEffect(() => () => { if (captured.current) releasePointer() }, [])
+
+  const slides = PATCHED_NATIVE
+  const slid = (translateX: number) => (slides ? { paintTransform: { initial: false as const, animate: { translateX }, transition: { duration: settling && !REDUCED_MOTION ? DURATION.quick : 0, ease: [...EASE.out] as [number, number, number, number] } } } : {})
 
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, opacity: disabled ? 0.45 : 1, ...(grow ? { flexGrow: 1, flexShrink: 1, minWidth: 0 } : {}) }}>
@@ -117,10 +151,10 @@ export function Slider({ value, min, max, onChange, onCommit, valueLabel, muted 
         aria-valuenow={shown}
         aria-valuetext={ariaValueText}
         aria-disabled={disabled || undefined}
-        onMouseDown={(e) => { focus.handlers.onMouseDown(); if (!disabled) move(at(e.x)) }}
-        onMouseMove={(e) => { if (dragging.current !== null && e.pressedButton === 0) move(at(e.x)) }}
-        onMouseUp={(e) => { if (dragging.current !== null) end(at(e.x)) }}
-        onMouseLeave={() => { if (dragging.current !== null) end(dragging.current) }}
+        onMouseDown={(e) => { focus.handlers.onMouseDown(); if (!disabled) press(e.x) }}
+        onMouseMove={(e) => { if (dragging.current !== null && e.pressedButton === 0) move(e.x) }}
+        onMouseUp={(e) => { if (dragging.current === null) return; move(e.x); if (captured.current) releasePointer(); else end() }}
+        onMouseLeave={() => { if (!captured.current) end() }}
         onFocus={focus.handlers.onFocus}
         onBlur={() => { flushKeys(); focus.handlers.onBlur() }}
         onKeyDown={(e) => {
@@ -133,6 +167,7 @@ export function Slider({ value, min, max, onChange, onCommit, valueLabel, muted 
           focus.keyed()
           if (next === from) return
           keyed.current = next
+          setSettling(false)
           setDrag(next)
           onChange(next)
           clearTimeout(keyTimer.current)
@@ -147,8 +182,10 @@ export function Slider({ value, min, max, onChange, onCommit, valueLabel, muted 
           return <div key={`dash${i}`} style={{ position: 'absolute', left, top: 12, width: Math.min(DASH, TRACK - left), height: 4, borderRadius: 1, backgroundColor: ink(t, 0.12), pointerEvents: 'none' }} />
         })}
         {detents && Array.from({ length: max - min + 1 }, (_, i) => <div key={`tick${i}`} style={{ position: 'absolute', left: x(min + i) - 1, top: 18, width: 2, height: 4, borderRadius: 1, backgroundColor: ink(t, min + i > top ? 0.08 : 0.25), pointerEvents: 'none' }} />)}
-        <div style={{ position: 'absolute', left: 0, top: 12, width: THUMB / 2 + ratio * (TRACK - THUMB), height: 4, borderRadius: 2, backgroundColor: fill, pointerEvents: 'none' }} />
-        <div style={{ position: 'absolute', left: ratio * (TRACK - THUMB), top: 6, width: THUMB, height: THUMB, borderRadius: THUMB / 2, backgroundColor: '#ffffff', boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 0.5, color: 'rgba(0, 0, 0, 0.25)' }, { offsetX: 0, offsetY: 1, blurRadius: 3, spreadRadius: 0, color: 'rgba(0, 0, 0, 0.3)' }], pointerEvents: 'none' }} />
+        <div style={{ position: 'absolute', left: 0, top: 12, width: TRACK, height: 4, borderRadius: 2, overflow: 'hidden', pointerEvents: 'none' }}>
+          <div {...slid(THUMB / 2 + ratio * (TRACK - THUMB) - TRACK)} style={{ position: 'absolute', left: slides ? 0 : THUMB / 2 + ratio * (TRACK - THUMB) - TRACK, top: 0, width: TRACK, height: 4, borderRadius: 2, backgroundColor: fill, pointerEvents: 'none' }} />
+        </div>
+        <div {...slid(ratio * (TRACK - THUMB))} style={{ position: 'absolute', left: slides ? 0 : ratio * (TRACK - THUMB), top: 6, width: THUMB, height: THUMB, borderRadius: THUMB / 2, backgroundColor: '#ffffff', boxShadow: THUMB_SHADOW, pointerEvents: 'none' }} />
       </div>
       {!bare && <div style={{ display: 'flex', width: 40, justifyContent: 'flex-end', flexShrink: 0 }}><Label color={t.textTertiary} size={13} lineHeight={18} style={{ fontVariantNumeric: 'tabular-nums' } as never}>{valueLabel}</Label></div>}
     </div>

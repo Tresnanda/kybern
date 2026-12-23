@@ -12,7 +12,7 @@ import { load, save } from '../shell/persist.ts'
 import { REDUCED_MOTION, useTheme } from '../ui.tsx'
 
 interface Drag {
-  cursor: 'col-resize' | 'row-resize'
+  cursor: 'col-resize' | 'row-resize' | 'pointer'
   move: (point: { x: number; y: number }) => void
   end: () => void
 }
@@ -35,6 +35,16 @@ function finish() {
   done?.end()
   emit()
 }
+
+/** Follows a press that started elsewhere (a slider's track) through the same layer until its release. False when this window has
+ *  no layer: the caller then hears only the moves over itself. */
+export function followPointer(next: Drag): boolean {
+  if (!listeners.size) return false
+  begin(next)
+  return true
+}
+/** The press ended where it began, before the layer was there to hear it. */
+export const releasePointer = finish
 
 /** Mount once as the last child of the window root. Renders nothing until a drag starts. */
 export function ResizeCaptureLayer() {

@@ -2,10 +2,10 @@
 //
 // The block owns the value (`value` prop) and hears about changes through its handler (`onChange`, `onClick`…). Its answer
 // takes a round trip through the sandbox, so each control shows the reader's change at once and reconciles when the answer
-// settles (`useEcho`). A `Slider` sends its value at most every `UI_LIMITS.minIntervalMs` while it moves and once more on release.
+// settles (`useEcho`). A `Slider` sends its value as it moves (`SEND_MS`) and once more on release.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useGpuix, type PublicInstance } from '@gpuix/react'
-import { UI_LIMITS, type UiElement, type UiJson } from '../../../../../packages/kybern-client/src/ui/contract.ts'
+import { type UiElement, type UiJson } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import { UI_DRAW } from '../../../../../packages/kybern-client/src/ui/draw.ts'
 import { answeredOption } from '../../../../../packages/kybern-client/src/ui/replies.ts'
 import { Button as KitButton, type ButtonVariant } from '../../kit/Button.tsx'
@@ -76,6 +76,8 @@ export function formatValue(value: number, format: string | undefined, unit: str
   return unit ? `${shown} ${unit}` : shown
 }
 
+/** A dragged slider sends at most one value a frame; the session holds back the ones a slow block cannot keep up with. */
+const SEND_MS = 16
 export function Slider({ node }: { node: UiElement }) {
   const t = useTheme()
   const send = useSend(node, 'onChange')
@@ -96,7 +98,7 @@ export function Slider({ node }: { node: UiElement }) {
     const next = toValue(i)
     setValue(next)
     if (pending.current) { clearTimeout(pending.current); pending.current = null }
-    const wait = UI_LIMITS.minIntervalMs - (Date.now() - last.current)
+    const wait = SEND_MS - (Date.now() - last.current)
     if (commit || wait <= 0) { last.current = Date.now(); send(next) }
     else pending.current = setTimeout(() => { pending.current = null; last.current = Date.now(); send(next) }, wait)
   }

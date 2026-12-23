@@ -716,6 +716,18 @@ test("slider drag dispatches collapse while a draw is in flight, never build a b
   assert.equal(sandbox.runs, baseRuns + 6);
   assert.equal(byType(s.state().nodes, "Slider").props.value, 75);
 
+  // A block that took 90 ms to draw leaves the thread to the control for 50 ms; then the newest value lands.
+  s.dispatch(slider.props.onChange.$handler, [80]);
+  s.dispatch(slider.props.onChange.$handler, [90]);
+  clock += 90;
+  draws.at(-1).done();
+  await settle(s, 10);
+  assert.equal(byType(s.state().nodes, "Slider").props.value, 75);
+  clock += 50;
+  timers.fireAll();
+  await settle(s, 10);
+  assert.equal(byType(s.state().nodes, "Slider").props.value, 90);
+
   s.dispose();
   assert.equal(timers.pending.size, 0);
 });

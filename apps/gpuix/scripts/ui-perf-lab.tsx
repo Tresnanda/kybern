@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import { render, useGpuixRequired } from '@gpuix/react'
 import { emptyThreadState, type Block } from '../../../packages/kybern-client/src/transcript.ts'
 import type { Thread } from '../../../packages/kybern-client/src/types.ts'
+import { ResizeCaptureLayer } from '../src/kit/Resize.tsx'
 import { installFrameSource } from '../src/native/frame.ts'
 import { installUiFont } from '../src/platform/fonts.ts'
 import { getState, set } from '../src/state.ts'
@@ -72,7 +73,7 @@ function App() {
   const t = useTheme()
   return <div testId="stream-ready" tabIndex={0} autoFocus onKeyDown={(e: { key?: string }) => { if (e.key === 'f13') seen = blank(); if (e.key === 'f14') report('interact'); if (e.key === 'f15') write() }}
     style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', backgroundColor: t.surface }}><Count />
-    <Transcript /></div>
+    <Transcript /><ResizeCaptureLayer /></div>
 }
 render(<ThemeProvider><App /></ThemeProvider>, { title: 'UI perf', width: 1100, height: 1100, focus: false })
 process.stdin.on('end', () => process.exit(0))

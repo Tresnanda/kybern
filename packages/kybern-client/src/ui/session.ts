@@ -115,6 +115,10 @@ const SLOW_UPDATE_MS = 4;
 const MAX_STREAM_REST_MS = 300;
 /** Safety bound on waiting for a client's draw callback (e.g. a window hidden mid-draw). */
 const DRAW_TIMEOUT_MS = 500;
+/** A trip through the screen this quick (it waits for up to two frames) keeps up with a drag; after a slower one the drag's next
+ *  value rests as long as the trip took, this long at most. */
+const QUICK_DRAW_MS = 40;
+const MAX_MOVE_REST_MS = 50;
 const BAD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 const ERROR_MESSAGES: Record<UiRealmErrorCode | "run" | "handler" | "timeout" | "memory", string> = {
@@ -566,6 +570,9 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
   let drawTimer: unknown = null;
   let drawTripStart = 0;
   let drawFromStream = false;
+  /** Until when a drag's next value waits: a block that is slow to draw leaves the thread to the control under the finger. */
+  let moveUntil = 0;
+  let moveTimer: unknown = null;
   let versionTripStart: number | null = null;
   let lastSource: string | null = null;
   let lastComplete = false;
@@ -615,6 +622,8 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
         restUntil = Math.max(restUntil, finished + rest);
       }
     }
+    const drew = finished - drawTripStart;
+    if (drew > QUICK_DRAW_MS) moveUntil = finished + Math.min(MAX_MOVE_REST_MS, drew);
     if (waiting !== null && !failed) {
       if (!complete && finished < restUntil) {
         scheduleWait(restUntil - finished);
@@ -860,7 +869,7 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
         continue;
       }
       if (task.kind === "dispatch") {
-        if (!isMovingTask(task) || !drawing) return i;
+        if (!isMovingTask(task) || (!drawing && now() >= moveUntil)) return i;
         continue;
       }
       if (task.kind === "tick") {
@@ -893,6 +902,12 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
       running = false;
     }
     if (!disposed) {
+      if (!drawing && moveTimer === null && now() < moveUntil && queue.some(isMovingTask)) {
+        moveTimer = timers.setTimeout(() => {
+          moveTimer = null;
+          void pump();
+        }, moveUntil - now());
+      }
       if (!drawing && !complete && queue.some((t) => t.kind === "version") && now() < restUntil) {
         scheduleWait(restUntil - now());
       }
@@ -1158,6 +1173,7 @@ export function createUiBlockSession(options: UiBlockSessionOptions): UiBlockSes
       disposed = true;
       clearTimers();
       clearDraw();
+      if (moveTimer !== null) timers.clearTimeout(moveTimer);
       stopWaiting();
       queue.length = 0;
       listeners.clear();
