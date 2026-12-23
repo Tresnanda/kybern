@@ -95,11 +95,13 @@ describe('tables', () => {
     expect(total(t)).toBeLessThanOrEqual(400)
   })
   test('one that scrolls is cut through a column, never between two', () => {
-    for (const width of WIDTHS) {
-      const t = fitTable(Array.from({ length: 9 }, (_, i) => (i % 2 ? number(70) : words(110, 110))), width)
+    const even = Array.from({ length: 9 }, (_, i) => (i % 2 ? number(70) : words(110, 110)))
+    const uneven = [words(102, 102), words(68, 68), words(68, 68), number(60), number(40), number(43), number(46)]
+    for (let width = 240; width <= 760; width++) for (const columns of [even, uneven]) {
+      const t = fitTable(columns, width)
       if (!t.scrolls) continue
       let x = 0
-      const inside = t.widths.some((w, i) => { const from = x + t.gaps[i]!; x = from + w; return width > from + 8 && width < x - 8 })
+      const inside = t.widths.some((w, i) => { const from = x + t.gaps[i]!; x = from + w; return width > from + 12 && width < x - 12 })
       expect(inside).toBe(true)
     }
   })

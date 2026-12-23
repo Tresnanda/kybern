@@ -200,12 +200,7 @@ export function fitTable(columns: readonly ColumnNeed[], width: number): TableLa
   // It scrolls: a column of sentences still shows whole beside a little of the next. The edge cuts through a column's words, never between
   // two columns, where the table would look finished.
   const widths = wants.map(want => Math.min(want, Math.max(160, Math.min(240, width * 0.62))))
-  let start = widths[0] ?? 0, more = Infinity
-  for (let i = 1; i < widths.length; i++) {
-    const each = (width - start - close[i]! - widths[i]! / 2) / i
-    if (each >= -6 && each <= 20 && Math.abs(each) < Math.abs(more)) more = each
-    start += close[i]! + widths[i]!
-  }
-  if (Number.isFinite(more)) return { widths, gaps: close.map((gap, i) => (i ? Math.round(gap + more) : 0)), scrolls: true }
+  const cuts = (more: number) => { let start = 0; return widths.some((w, i) => { const from = start + (i ? close[i]! + more : 0); start = from + w; const least = Math.max(12, w * 0.24); return width - from > least && start - width > least }) }
+  for (let step = 0; step <= 28; step++) for (const more of step <= 8 ? [step, -step] : [step]) if (cuts(more)) return { widths, gaps: close.map((gap, i) => (i ? gap + more : 0)), scrolls: true }
   return { widths, gaps: close, scrolls: true }
 }
