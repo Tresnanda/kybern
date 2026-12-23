@@ -44,3 +44,9 @@ test("unknown components, HTML tags and pixel styling are found", () => {
   // A change may be written with its unit; a number may not be a word.
   assert.deepEqual(catalogFindings(parseBlock('<Stat value="1" delta="-2:30" better="Down" /><Grid columns="two" />'), catalog).wrongValues, ['Grid.columns="two"']);
 });
+
+test("a mockup's own styles and tags are fine inside a Frame, and only there", () => {
+  const f = catalogFindings(parseBlock('<Frame device="phone"><Box style={{ padding: 4 }}><div /></Box></Frame><Card style={{ padding: 4 }} />'), catalog);
+  assert.deepEqual(f.htmlTags, []);
+  assert.deepEqual(f.styling, ["Card.style"]);
+});

@@ -8,7 +8,7 @@ to the guide's wording on it.
 
 | File | What |
 | --- | --- |
-| `prompts.json` | 44 prompts. `expect: block` where a block explains better than prose, `prose` where one would be wrong, `ask` where the agent should stop and ask with a block (`kybern_ask_user` with `ui`), `plain` where a plain question or none is right; `quick` marks the 14-prompt pass. |
+| `prompts.json` | 45 prompts. `expect: block` where a block explains better than prose, `prose` where one would be wrong, `ask` where the agent should stop and ask with a block (`kybern_ask_user` with `ui`), `plain` where a plain question or none is right; `quick` marks the 14-prompt pass. |
 | `run.mjs` | Checks the machine, starts a scratch daemon, runs each prompt through the `kybern` CLI on each harness in a throwaway git project, answers what the agent asks, keeps the final message, usage, timing and streamed timeline. |
 | `score.mjs` | Scores one or more passes side by side into `report.md` and `report.json`, and keeps every block as `<pass>/blocks/<harness>/<prompt>-<n>.ui`. `--fixtures` scores the example blocks (`UI_FIXTURES`): all must be clean, hints included. |
 | `block.mjs` | One live block: the real session, GPUIX's compiler and QuickJS build, in this thread on a clock the caller moves. |
@@ -40,7 +40,7 @@ free disk, no GPU and no display.
    ```
 
 4. Run it. Prompts run one after another for each harness; Claude's earlier passes took about 15 seconds a prompt
-   (median), with a few that take minutes, so allow half an hour for all 44:
+   (median), with a few that take minutes, so allow half an hour for all 45:
 
    ```sh
    bun scripts/ui-eval/run.mjs --pass codex-1 --harness codex --prompts all \

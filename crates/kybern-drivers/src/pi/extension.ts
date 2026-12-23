@@ -40,6 +40,7 @@ const APP_TOOL_NAMES = new Set([
   "kybern_read_terminal",
   "kybern_html_preview",
   "kybern_html_publish",
+  "kybern_ui_guide",
   "kybern_threads_search",
   "kybern_thread_read",
   "kybern_thread_send",

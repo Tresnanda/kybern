@@ -308,6 +308,13 @@
       "kind": "coding",
       "quick": true,
       "prompt": "Add a .editorconfig to this project with two-space indentation and a final newline. Use your judgement for the rest."
+    },
+    {
+      "id": "mockup-phone",
+      "expect": "block",
+      "kind": "everyday",
+      "quick": false,
+      "prompt": "Mock up two directions for the home screen of a plant-watering app, dark, on a phone. I want to see them side by side and pick one."
     }
   ]
 }

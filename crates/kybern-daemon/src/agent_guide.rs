@@ -11,11 +11,11 @@
 use std::collections::BTreeSet;
 
 /// Bumped with every wording change so a changed guide is a deliberate act.
-pub(crate) const GUIDE_VERSION: u32 = 37;
+pub(crate) const GUIDE_VERSION: u32 = 38;
 
 /// Hard ceiling for the rendered guide (about 3.5k tokens at 4 bytes a token, 1.3k of them the Kybern UI section).
 #[cfg(test)]
-pub(crate) const MAX_GUIDE_BYTES: usize = 14_300;
+pub(crate) const MAX_GUIDE_BYTES: usize = 14_800;
 
 /// Which groups of Kybern tools a session has.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -77,12 +77,15 @@ const NOTE_TASK_TOOLS: [&str; 9] = [
 /// Kybern UI: when to write a ```ui block and its rules. The catalog follows.
 const KYBERN_UI_INTRO: &str = r#"
 ## Kybern UI
-A ```ui fence in your reply is drawn as a native interface while it streams. Never write a Markdown table: a `Table` takes its place, and its cells hold text, `` `code` `` or an element such as `Badge`. Write one for a numbered plan or many numbers too: options compared (`Table`, then `Choice`, which replies with the tapped option), numbers over time (`Chart`, `Stat`), a plan to work through (`Steps`), a review's findings (`Item`s, or a `Table` with `Badge`), a tour of files (`File` in a `List`), a change to explain (`Diff`, `Code`), something to try or time (`Slider`, `useInterval`). Never for a short answer, a yes or no, or one fact. Three or more findings, files or steps are a block, not a Markdown list. Prose outside the fence is short: the verdict, the why and what you could not check; never repeat the block's content in it.
+A ```ui fence in your reply is drawn as a native interface while it streams. Never write a Markdown table: a `Table` takes its place, and its cells hold text, `` `code` `` or an element such as `Badge`. Write one for a numbered plan or many numbers too: options compared (`Table`, then `Choice`, which replies with the tapped option), numbers over time (`Chart`, `Stat`), a plan to work through (`Steps`), a review's findings (`Item`s, or a `Table` with `Badge`), a tour of files (`File` in a `List`), a change to explain (`Diff`, `Code`), screenshots (a `Gallery` of `Image`s with captions, `compare` for before and after), something to try or time (`Slider`, `useInterval`). Never for a short answer, a yes or no, or one fact. Three or more findings, files or steps are a block, not a Markdown list. Prose outside the fence is short: the verdict, the why and what you could not check; never repeat the block's content in it.
 - Compose it like a small, well-made page, not a lone table: a `Heading level={1}` that states the answer, one muted `Text`, a row of `Badge`s for quick facts, then the parts that carry it. Figures go side by side as `Stat`s in a `Grid`; a chart, a tool or a table goes in a `Card` with a `title`, which is a section of the page, two small ones side by side in a `Grid`; points and steps are `Item`s with `title`, `detail` and an `icon`. Options to explore are a `Grid` of `Card`s (`icon`, `subtitle`, `selected`, `onClick`) that change what is below. Use a `Table` for looking things up, with short cells. One `primary` button; a tone only where it means something; stop when it is said.
 - Write catalog elements as JSX with `{expression}`, and JavaScript in `<script>` tags just before the elements that use it. In text, `{` starts an expression: put code in `<Code>{"…"}</Code>`.
 - The block is one component, rerun on every change. Hooks: `useState`, `useMemo` and `useInterval(fn, ms)`, at the top of a script; no `useEffect` or `useRef`. Plain JavaScript: no imports, `fetch`, DOM or timers; `Intl` is a small English stand-in.
 - Handlers get the new value itself (an option's `value`) and may call `kybern.reply(text, { label, value })`, `kybern.open({ kind: "file", path })` and `kybern.copy(text)`.
 "#;
+
+/// Drawing a mockup. Its instructions are a page long, so they are read when one is wanted (`ui_guide.rs`).
+const KYBERN_UI_MOCKUPS: &str = "- A mockup of an app or a page is a `Frame`, drawn with your own colours and sizes. Read `kybern_ui_guide` (topic `mockups`) before the first one; options to pick from are two or three `Frame`s and a `Choice`.\n";
 
 /// Asking with a block. Only for sessions that have the tool.
 const KYBERN_UI_ASK: &str = "- To ask and wait, call `kybern_ask_user`. When seeing, comparing or tuning helps, add a block as `ui` and keep the question short. Its `Choice` or `kybern.reply` answers.\n";
@@ -113,7 +116,9 @@ Stat label value delta better=up|down hint
 Progress value:n max:n label
 Meter value:n max:n label
 Chart kind=line|bar|area|scatter|pie data:[] x y unit selected:n onSelect:fn
-Image src alt
+Image src alt caption
+QrCode value label
+Gallery compare? device=none|phone|window
 Table columns:[] rows:[]
 Row
 Cell
@@ -182,6 +187,9 @@ fn kybern_ui_section(tools: &GuideTools, trial: Option<&str>) -> String {
     if tools.has("kybern_ask_user") {
         out.push_str(KYBERN_UI_ASK);
     }
+    if tools.has(crate::ui_guide::TOOL) {
+        out.push_str(KYBERN_UI_MOCKUPS);
+    }
     out.push_str(KYBERN_UI_RULES);
     out.push_str(KYBERN_UI_CATALOG);
     out.push_str(KYBERN_UI_EXAMPLES);
@@ -237,7 +245,7 @@ pub(crate) fn render(tools: &GuideTools) -> String {
              Put findings in the conversation. Answer ordinary questions in plain text. For a substantial comparison, plan or visual report, prefer a Kybern UI block; use an inline page from `kybern_html_publish` only for what the catalog cannot draw. Never use a Markdown file or an external link instead. Write a report file only when the user asks or the task needs one, and still give the findings here. Publish elsewhere only when the user wants a shareable link.\n\
              \n\
              ## HTML pages\n\
-             The escape hatch for what Kybern UI cannot draw: 3D, audio, canvas-heavy simulations, a full document. ",
+             The escape hatch for what Kybern UI cannot draw: 3D, audio, animation, canvas-heavy simulations. Never screenshots, mockups, tables or charts. ",
         );
         out.push_str(
             "Write one self-contained HTML document; call `kybern_html_preview` for a screenshot and console diagnostics, then `kybern_html_publish` before your final written reply. The page appears above that reply, stored with its absolute local images embedded. Pages follow the reader’s theme through CSS variables. The page is live inline and fits its content: keep width fluid and height content-driven, never use `vh` units, and keep the main content out of inner scrolling boxes. Kybern captions the page with your title: add no title, page background or outer card. The reader sees the page: add only what it does not explain in the final reply.\n",
@@ -249,7 +257,7 @@ pub(crate) fn render(tools: &GuideTools) -> String {
         });
     }
     if tools.has("kybern_preview_open") {
-        out.push_str("\n## Previews\nTo show the user a running web app or an HTML mockup beside the chat, call `kybern_preview_open` with its URL (`http://localhost:5173`) or file path. Use relative asset paths in mockups. Files outside your working folder ask the user first; pages outside localhost open in their browser.\n");
+        out.push_str("\n## Previews\nTo show the user a running web app or a website you are designing beside the chat, call `kybern_preview_open` with its URL (`http://localhost:5173`) or file path. Use relative asset paths in files. Files outside your working folder ask the user first; pages outside localhost open in their browser.\n");
     }
     if tools.any(&NOTE_TASK_TOOLS) {
         out.push_str(
@@ -417,7 +425,7 @@ mod tests {
             concat!(env!("CARGO_MANIFEST_DIR"), "/src/agent_guide_full.golden.txt"),
             include_str!("agent_guide_full.golden.txt"),
         );
-        assert_eq!(GUIDE_VERSION, 37);
+        assert_eq!(GUIDE_VERSION, 38);
     }
 
     #[test]

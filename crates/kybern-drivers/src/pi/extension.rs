@@ -32,7 +32,7 @@ pub const APP_TOOL_TITLE_PREFIX: &str = "kybern_app_tool_request:";
 pub const ALLOW_ONCE: &str = "Allow once";
 pub const ALLOW_ALWAYS: &str = "Always allow this exact call";
 pub const DENY: &str = "Deny";
-pub const APP_TOOL_NAMES: [&str; 46] = [
+pub const APP_TOOL_NAMES: [&str; 47] = [
     "kybern_thread_context",
     "kybern_workspace_diff",
     "kybern_read_file",
@@ -43,6 +43,7 @@ pub const APP_TOOL_NAMES: [&str; 46] = [
     "kybern_read_terminal",
     "kybern_html_preview",
     "kybern_html_publish",
+    "kybern_ui_guide",
     "kybern_threads_search",
     "kybern_thread_read",
     "kybern_thread_send",
