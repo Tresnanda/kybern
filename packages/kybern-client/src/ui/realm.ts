@@ -64,7 +64,7 @@ var phase = "idle";
 var actions = null;
 var stateChanged = false;
 var env = { dark: false, reducedMotion: false, width: 0 };
-var count = 0, budget = 0, values = 0, tooMany = false;
+var count = 0, canvas = 0, budget = 0, values = 0, tooMany = false;
 /** \`useState\` values from the realm this one replaces, by slot. */
 var restored = {};
 var saveDue = true;
@@ -394,7 +394,8 @@ function emit(raw, id, depth, list, nest) {
   }
   if (depth >= L.depth) { count++; push(list, { kind: "error", id: id, code: "too-deep" }); return; }
   count++;
-  raw = named(raw);
+  // On a \`Frame\`'s canvas an \`img\` keeps its style, and pictures side by side are the author's own layout, never a gallery.
+  if (!canvas) raw = named(raw);
   var props = {};
   var src = raw.props;
   var kids = raw.children, drawnRows = null;
@@ -434,12 +435,14 @@ function emit(raw, id, depth, list, nest) {
   }
   var node = { kind: "element", id: id, type: raw.type, props: props, children: [] };
   if (raw.open) node.open = true;
+  if (raw.type === "Frame") canvas++;
   for (var i = 0; i < kids.length; i++) {
     var kid = kids[i];
     // Agents write \`code\` in text as they do in Markdown.
     if (typeof kid === "string" && PROSE[raw.type]) kid = cellParts(kid) || kid;
     emit(kid, id + "." + segment(kid, i), depth + 1, node.children, 0);
   }
+  if (raw.type === "Frame") canvas--;
   push(list, node);
 }
 
@@ -457,7 +460,7 @@ function render() {
     passes++;
   } while (stateChanged && passes < 3);
   handlers = {};
-  count = 0; tooMany = false;
+  count = 0; canvas = 0; tooMany = false;
   var nodes = [];
   for (var k = 0; k < out.length; k++) emit(out[k], StringCtor(k), 0, nodes, 0);
   var result = { nodes: nodes, intervals: intervals };

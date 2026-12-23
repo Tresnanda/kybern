@@ -100,7 +100,7 @@ export function frameElement(raw: RawElement): FramePart | null {
       if (shape) return make("FrameSvg", style, { view: "0 0 24 24", layers: [{ body: `<path d="${shape}" fill="none" stroke="#000" stroke-width="${/^M5 12h/.test(shape) ? 3 : 1.75}" stroke-linecap="round" stroke-linejoin="round"/>` }] }, []);
       return name ? make("FrameIcon", style, { name }, []) : make("FrameBox", own, {}, []);
     }
-    case "img": case "Image": {
+    case "img": case "Image": case "Img": case "Picture": case "Photo": {
       const src = typeof props.src === "string" ? props.src : undefined;
       const size: Style = {};
       for (const key of ["width", "height"] as const) if (typeof props[key] === "number") size[key] = props[key] as number;

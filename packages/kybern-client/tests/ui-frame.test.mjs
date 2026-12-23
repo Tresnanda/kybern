@@ -144,6 +144,16 @@ test("only what stands in a Frame is styled", { skip: sucraseCompiler ? false : 
   assert.equal(after.nodes.find((n) => n.type === "Frame").children[0].props, box.props, "and its props, when only what is in it changed");
 });
 
+test("pictures on a canvas keep their style and stay where they are, beside a gallery outside it", { skip: sucraseCompiler ? false : "apps/gpuix has no sucrase" }, async () => {
+  const s = createUiBlockSession({ compiler: sucraseCompiler, sandbox: vmSandbox(), host: fakeHost() });
+  const pair = `<Stack direction="row"><img src="a.png" style={{ width: 80, height: 50 }} /><img src="b.png" alt="b" /></Stack>`;
+  s.update(`<Frame>${pair}</Frame>${pair}`, true);
+  const { nodes } = await settle(s);
+  assert.deepEqual(nodes[0].children.map((n) => [n.type, n.children.map((c) => c.type)]), [["FrameBox", ["FrameImage", "FrameImage"]]]);
+  assert.deepEqual(nodes[0].children[0].children[0].props.style, { width: 80, height: 50 });
+  assert.equal(nodes[1].type, "Gallery");
+});
+
 test("what a part is made of", () => {
   assert.equal(frameElement(el("Slider")), null);
   assert.equal(frameElement(el("Icon", { name: "chevron-left" })).type, "FrameSvg");
