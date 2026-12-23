@@ -13,14 +13,17 @@
 // A card to press, a selected one, one washed in a tone and a callout keep their edge: they are things on the page.
 import type { UiNode } from "./contract.ts";
 
-const blank = (node: UiNode) => node.kind === "text" && !node.text.trim();
-const drawn = (nodes: readonly UiNode[]) => nodes.filter((node) => !blank(node));
+/** Blank text, or a group that holds nothing (`{done && <Badge/>}` in a row of its own): it takes no space either. One still being
+ *  written keeps its place. */
+export const uiDrawsNothing = (node: UiNode): boolean =>
+  node.kind === "text" ? !node.text.trim() : node.kind === "element" && (node.type === "Stack" || node.type === "Grid") && !node.open && node.children.every(uiDrawsNothing);
+const drawn = (nodes: readonly UiNode[]) => nodes.filter((node) => !uiDrawsNothing(node));
 const every = (nodes: readonly UiNode[], test: (node: UiNode) => boolean) => { const list = drawn(nodes); return list.length > 0 && list.every(test); };
 const isType = (type: string) => (node: UiNode) => node.kind === "element" && node.type === type;
 
 /** Whether the block takes a sheet. Its first part tells, so a block that streams in is on its sheet from the first word. */
 export function uiOpensWithTitle(nodes: readonly UiNode[]): boolean {
-  const first = nodes.find((node) => !blank(node));
+  const first = nodes.find((node) => !uiDrawsNothing(node));
   if (!first || first.kind !== "element") return false;
   return first.type === "Heading" || (first.type === "Stack" && uiOpensWithTitle(first.children));
 }
@@ -51,7 +54,9 @@ function kindOf(node: UiNode): Kind {
 const TITLE: ReadonlySet<Kind> = new Set<Kind>(["heading", "text", "note", "facts"]);
 /** For each part of a sheet, whether a hairline stands above it. A part that joins several nodes gives its first and last. */
 export function uiSheetLines(parts: readonly { first: UiNode; last: UiNode }[]): boolean[] {
-  const kinds = parts.map((part) => ({ first: kindOf(part.first), last: kindOf(part.last) }));
+  // Loose figures one after another are a strip.
+  const strip = (part: { first: UiNode; last: UiNode }) => part.first !== part.last && isType("Stat")(part.first);
+  const kinds = parts.map((part) => (strip(part) ? { first: "section", last: "section" } as const : { first: kindOf(part.first), last: kindOf(part.last) }));
   // The title is the first heading and the words that hold to it.
   let title = kinds[0]?.first === "heading" ? 1 : 0;
   while (title && title < kinds.length && TITLE.has(kinds[title]!.first) && kinds[title]!.first !== "heading") title++;
@@ -62,4 +67,20 @@ export function uiSheetLines(parts: readonly { first: UiNode; last: UiNode }[]):
     if (above === "heading" || above === "lead") return i === title && below === "section";
     return above === "section" || below === "section" || (below === "heading" && i !== title);
   });
+}
+
+/** The parts of a column and the hairline above each, `Divider`s taken in: one stands between two parts, where a sheet draws its own line
+ *  it is that line, and one that is first, last or beside another draws nothing. `sheet`: the column is a sheet's open ground. */
+export function uiRuled<P extends { first: UiNode; last: UiNode }>(parts: readonly P[], sheet: boolean): { parts: P[]; lines: boolean[] } {
+  const kept: P[] = [];
+  const asked: boolean[] = [];
+  let divider = false;
+  for (const part of parts) {
+    if (isType("Divider")(part.first)) { divider = true; continue; }
+    asked.push(divider && kept.length > 0);
+    kept.push(part);
+    divider = false;
+  }
+  const own = sheet ? uiSheetLines(kept) : [];
+  return { parts: kept, lines: asked.map((line, i) => line || (own[i] ?? false)) };
 }

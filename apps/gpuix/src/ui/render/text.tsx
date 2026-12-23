@@ -4,6 +4,7 @@ import { Airplane01Icon, Analytics01Icon, AlertCircleIcon, Award01Icon, BedDoubl
   Mortarboard01Icon, MusicNote01Icon, PackageIcon, PaintBrush01Icon, PauseIcon, PlayIcon, Restaurant01Icon, Rocket01Icon, ServerStack01Icon, Shield01Icon, ShoppingCart01Icon, SnowIcon, SourceCodeIcon, StarIcon, Tag01Icon, Target01Icon, TestTube01Icon,
   Train01Icon, UserMultipleIcon, Wallet01Icon, Wrench01Icon } from '@hugeicons/core-free-icons'
 import { useMemo } from 'react'
+import type { StyleDesc } from '@gpuix/react'
 import type { UiElement } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import { UI_DRAW } from '../../../../../packages/kybern-client/src/ui/draw.ts'
 import { glyph } from '../../icons.tsx'
@@ -19,13 +20,29 @@ import { cachedCodeTheme } from '../../transcript/kit.tsx'
 import { Label, useTheme } from '../../ui.tsx'
 import { HEADING, HERO, TEXT_SIZE, UI_FONT } from './context.tsx'
 import { Figures } from './figures.tsx'
+import { longestWord, measureOf } from './fit.ts'
 import { Flow } from './flow.tsx'
 import { INLINE, InlineRun } from './inline.tsx'
 import { LeftOut } from './leftOut.tsx'
 import { bool, num, oneOf, onlyText, str, textOf } from './props.ts'
 import { Surface, SURFACE, surfaceFill, tintFill, useInset, WELL_RADIUS } from './surface.tsx'
 import { INKS, inkColor, textColor, TONES, type UiInk, type UiTone } from './tones.ts'
-import { Available, useAvailable } from './width.tsx'
+import { Available, textWidth, useAvailable } from './width.tsx'
+
+/** A question or a times sign that a line may break before: GPUI keeps closing marks with their word, but not these. */
+const LOOSE = /\S[?×](?:\s|$)/
+/** A title or a line under one, over as many lines as it needs. `width`: about what it gets. When it is short, wraps, and holds a mark GPUI
+ *  would leave alone on the next line, its words are laid out one by one so that the mark stays with its word. */
+export function Line({ text, width, color, size, lineHeight, weight, select = true, role, testId, style }: { text: string; width: number; color: string; size: number; lineHeight: number; weight: number; select?: boolean; role?: string; testId?: string; style?: StyleDesc }) {
+  const look = { color, fontSize: size, lineHeight, fontWeight: weight, fontFamily: UI_FONT, userSelect: select ? 'text' : 'none' } as const
+  if (LOOSE.test(text) && text.length < 160 && textWidth(text, size, weight) > width * 0.94 && longestWord(text, size, weight) < width * 0.94) {
+    const space = Math.round(size * 0.28)
+    return <div testId={testId} role={role} aria-label={text} style={{ display: 'flex', flexDirection: 'row', flexWrap: 'wrap', minWidth: 0, ...style }}>
+      {text.trim().split(/\s+/).map((word, i) => <text key={i} style={{ ...look, whiteSpace: 'nowrap', flexShrink: 0, marginRight: space }}>{word}</text>)}
+    </div>
+  }
+  return <text testId={testId} role={role} style={{ ...look, minWidth: 0, ...style }}>{text}</text>
+}
 
 const WEIGHT = { regular: 400, medium: 500, semibold: 600, bold: 700 } as const
 
@@ -37,20 +54,25 @@ export function Text({ node }: { node: UiElement }) {
   const tone = oneOf<UiInk>(node.props, 'tone', INKS, 'ink')
   const color = textColor(t, bool(node.props, 'muted') ? 'muted' : tone === 'neutral' ? 'ink' : tone)
   const mono = bool(node.props, 'mono')
+  const width = useAvailable(), text = textOf(node.children).trim(), maxWidth = measureOf(text, size.size, weight)
   // Text with elements inside (a `Badge` or `Kbd` in a sentence) flows as a line.
-  if (!onlyText(node.children)) return <InlineRun nodes={node.children} style={{ color, size: size.size, lineHeight: size.lineHeight, weight }} />
-  return <text testId={`ui-${node.id}`} style={{ color, fontSize: mono ? size.size - 1 : size.size, lineHeight: size.lineHeight, fontWeight: weight, fontFamily: mono ? FONT_MONO : UI_FONT, userSelect: 'text', minWidth: 0 }}>{textOf(node.children).trim()}</text>
+  if (!onlyText(node.children)) return <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, maxWidth }}><InlineRun nodes={node.children} style={{ color, size: size.size, lineHeight: size.lineHeight, weight }} /></div>
+  if (!mono) return <Line testId={`ui-${node.id}`} text={text} width={Math.min(width, maxWidth ?? width)} color={color} size={size.size} lineHeight={size.lineHeight} weight={weight} style={{ maxWidth }} />
+  return <text testId={`ui-${node.id}`} style={{ color, fontSize: size.size - 1, lineHeight: size.lineHeight, fontWeight: weight, fontFamily: FONT_MONO, userSelect: 'text', minWidth: 0 }}>{text}</text>
 }
 
 /** A clock, a countdown, a score: only figures and the marks between them. */
 const FIGURE = /^[\d:.,/ ]{1,12}$/
 export function Heading({ node }: { node: UiElement }) {
   const t = useTheme()
+  const width = useAvailable()
   const n = Math.max(1, Math.min(3, Math.round(num(node.props, 'level', 2)))) as 1 | 2 | 3
   const level = HEADING[n]
   const text = textOf(node.children).trim() || str(node.props, 'title', '')
   if (n === 1 && FIGURE.test(text) && /\d/.test(text)) return <Figures testId={`ui-${node.id}`} text={text} color={t.text} {...HERO} />
-  return <text testId={`ui-${node.id}`} role="heading" style={{ color: t.text, fontSize: level.size, lineHeight: level.lineHeight, fontWeight: level.weight, fontFamily: UI_FONT, userSelect: 'text', minWidth: 0 }}>{text}</text>
+  // A title steps down before its longest word breaks.
+  const fits = ([level, HEADING[2], HEADING[3]] as const).find(h => h.size <= level.size && longestWord(text, h.size, h.weight) <= width) ?? HEADING[3]
+  return <Line testId={`ui-${node.id}`} role="heading" text={text} width={width} color={t.text} {...(width ? fits : level)} />
 }
 
 const BADGE: Record<UiTone, BadgeVariant> = { neutral: 'secondary', info: 'info', accent: 'info', success: 'success', warning: 'warning', danger: 'error' }
@@ -58,7 +80,15 @@ export function Badge({ node }: { node: UiElement }) {
   const tone = oneOf<UiTone>(node.props, 'tone', TONES, 'neutral')
   const t = useTheme()
   const icon = iconSource(str(node.props, 'icon'))
-  return <div style={{ display: 'flex', flexDirection: 'row' }}><KitBadge testId={`ui-${node.id}`} variant={BADGE[tone]} color={tone === 'info' || tone === 'accent' ? inkColor(t, tone) : textColor(t, tone)} {...(icon ? { icon } : {})} style={{ height: 22, paddingLeft: icon ? 7 : 9, paddingRight: 9, borderRadius: 11 }}>{textOf(node.children).trim() || str(node.props, 'label', '')}</KitBadge></div>
+  const width = useAvailable(), text = textOf(node.children).trim() || str(node.props, 'label', '')
+  // One longer than its place is a small filled remark, over as many lines as it needs.
+  if (width && textWidth(text, 12, 500) + (icon ? 32 : 18) > width) {
+    const color = textColor(t, tone)
+    return <div style={{ display: 'flex', flexDirection: 'row' }}><div testId={`ui-${node.id}`} style={{ display: 'flex', minWidth: 0, borderRadius: 11, paddingLeft: 9, paddingRight: 9, paddingTop: 3, paddingBottom: 3, backgroundColor: tone === 'neutral' ? surfaceFill(t) : tintFill(t, color) }}>
+      <text style={{ color, fontSize: 12, lineHeight: 16, fontWeight: 500, fontFamily: UI_FONT, minWidth: 0 }}>{text}</text>
+    </div></div>
+  }
+  return <div style={{ display: 'flex', flexDirection: 'row' }}><KitBadge testId={`ui-${node.id}`} variant={BADGE[tone]} color={tone === 'info' || tone === 'accent' ? inkColor(t, tone) : textColor(t, tone)} {...(icon ? { icon } : {})} style={{ height: 22, paddingLeft: icon ? 7 : 9, paddingRight: 9, borderRadius: 11 }}>{text}</KitBadge></div>
 }
 
 /** The names an agent may use for `Icon`; anything else draws nothing. */
@@ -141,7 +171,7 @@ export function Callout({ node }: { node: UiElement }) {
   const row = <div testId={inset ? `ui-${node.id}` : undefined} style={{ display: 'flex', flexDirection: 'row', alignItems: 'flex-start', gap: 10, minWidth: 0 }}>
     <svg source={CALLOUT_ICON[tone]!} style={{ width: 16, height: 16, marginTop: 3, flexShrink: 0, color }} />
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
-      {title && <text style={{ color: t.text, fontSize: TEXT_SIZE.md.size, lineHeight: TEXT_SIZE.md.lineHeight, fontWeight: 600, fontFamily: UI_FONT, userSelect: 'text', ...(node.children.some(c => c.kind === 'element' && c.type !== 'Text' && !isInline(c)) ? { marginBottom: 6 } : {}) }}>{title}</text>}
+      {title && <Line text={title} width={width - 26 - (inset ? 0 : SURFACE.padX * 2)} color={t.text} {...TEXT_SIZE.md} weight={600} style={{ maxWidth: measureOf(title, 14, 600), ...(node.children.some(c => c.kind === 'element' && c.type !== 'Text' && !isInline(c)) ? { marginBottom: 6 } : {}) }} />}
       <Available width={width - 26 - (inset ? 0 : SURFACE.padX * 2)}><Flow nodes={node.children} /></Available>
     </div>
   </div>

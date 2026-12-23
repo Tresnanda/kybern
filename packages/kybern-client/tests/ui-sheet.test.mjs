@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { UI_ICONS } from "../src/ui/catalog.ts";
 import { uiIconHue, uiSeriesStep } from "../src/ui/hues.ts";
-import { uiIsPlainCard, uiOpensWithTitle, uiSheetLines } from "../src/ui/sheet.ts";
+import { uiDrawsNothing, uiIsPlainCard, uiOpensWithTitle, uiRuled, uiSheetLines } from "../src/ui/sheet.ts";
 
 let id = 0;
 const text = (value) => ({ kind: "text", id: `${++id}`, text: value });
@@ -28,6 +28,22 @@ test("hairlines part sections, never a title from its own words or a section fro
   assert.equal(lines(title(), card(), muted()), ".|.");
   // Things on the page keep their own edge.
   assert.equal(lines(title(), el("Callout"), card({ tone: "warning" }), el("Grid", {}, card({ onClick: { $handler: "a" } }), card({ onClick: { $handler: "b" } }))), "....");
+});
+
+test("a divider is one line between two parts: never first, last, or beside another", () => {
+  const ruled = (sheet, ...nodes) => { const { parts, lines } = uiRuled(nodes.map((node) => ({ first: node, last: node })), sheet); return parts.map(({ first }, i) => (lines[i] ? "|" : "") + first.type[0]).join(" "); };
+  const line = () => el("Divider"), title = () => el("Heading"), card = () => el("Card"), table = () => el("Table");
+  assert.equal(ruled(true, line(), title(), line(), card(), line(), line(), card(), line()), "H |C |C");
+  assert.equal(ruled(true, title(), table(), line(), el("Choice")), "H T |C");
+  assert.equal(ruled(false, line(), table(), table(), line(), table(), line()), "T T |T");
+});
+
+test("loose figures are a section, and a group that holds nothing is no part", () => {
+  const figures = { first: el("Stat"), last: el("Stat") }, one = (node) => ({ first: node, last: node });
+  assert.deepEqual(uiSheetLines([one(el("Heading")), figures, one(el("Table"))]), [false, true, true]);
+  assert.equal(uiDrawsNothing(el("Stack", {}, text(" "), el("Grid"))), true);
+  assert.equal(uiDrawsNothing(el("Stack", {}, el("Badge"))), false);
+  assert.equal(uiDrawsNothing({ ...el("Stack"), open: true }), false);
 });
 
 test("a card is plain until it can be pressed, is selected or takes a wash", () => {

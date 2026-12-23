@@ -403,6 +403,18 @@ export function uiWithUnit(value: number | string, unit = ""): string {
   return /^([%°]|(K|M|B|bn)$)/.test(u) ? text + u : `${text} ${u}`;
 }
 
+/**
+ * What stands beside the label of a `Progress` or a `Meter`. A scale of 0 to 100 is a percentage ("34%"); any other names its end
+ * ("2 of 4"), and one that does not start at 0 is the value alone. Undefined when the label already says it ("3 of 6 done").
+ */
+export function uiLevelText(value: number, max: number, { min = 0, label = "" }: { min?: number; label?: string } = {}): string | undefined {
+  const shown = value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  const said = label.replace(/,(?=\d{3})/g, "").match(/\d+(\.\d+)?/g) ?? [];
+  if (said.some((n) => Number(n) === value) && /\d\s*(%|\/|of\b)/.test(label)) return undefined;
+  if (min !== 0) return shown;
+  return max === 100 ? `${shown}%` : `${shown} of ${max.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+}
+
 /** The table model for `columns`/`rows` props (Row/Cell children are read by the renderer as nodes). */
 export function uiTableModel(props: Readonly<Record<string, UiProp>>): UiTableModel {
   const rawRows = Array.isArray(props.rows) ? (props.rows as UiJson[]) : [];

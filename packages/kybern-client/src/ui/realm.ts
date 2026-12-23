@@ -335,6 +335,20 @@ function tableRows(src) {
   return [element("Row", { header: true }, head)].concat(made);
 }
 
+/**
+ * A slider's \`format\` written as a function: what it says of the value of this run, since no function leaves the realm. Null, which
+ * shows the plain value, when it fails, says nothing, or the block does not own the value (its text would stay while the thumb moves).
+ */
+function formatted(fn, src) {
+  if (src.value === undefined || src.value === null || typeof src.onChange !== "function") return null;
+  var changed = stateChanged;
+  var text = null;
+  try { text = fn(src.value); } catch (_) {}
+  // It draws; what it may set waits for the next event.
+  stateChanged = changed;
+  if (typeof text === "number") text = StringCtor(text);
+  return typeof text === "string" && text.trim() ? text.slice(0, 80) : null;
+}
 function pushText(list, id, text) {
   if (text === "") return;
   var last = list[list.length - 1];
@@ -400,6 +414,11 @@ function emit(raw, id, depth, list, nest) {
       if (name === "key" || name === "children" || BAD_KEYS[name]) continue;
       if (drawnRows && (name === "rows" || name === "columns")) continue;
       var v = src[name];
+      if (raw.type === "Slider" && name === "format" && typeof v === "function") {
+        var said = formatted(v, src);
+        if (said !== null) props.format = said;
+        continue;
+      }
       if (typeof v === "function") {
         var ref = id + "#" + name;
         handlers[ref] = v;

@@ -8,6 +8,7 @@ import { useDetails } from '../../kit/Problem.tsx'
 import { N } from '../../nav/glyphs.ts'
 import { Label, useTheme } from '../../ui.tsx'
 import { TEXT_SIZE, UI_FONT } from './context.tsx'
+import { measureOf } from './fit.ts'
 import { Surface, tintFill, useInset } from './surface.tsx'
 import { inkColor } from './tones.ts'
 
@@ -35,7 +36,7 @@ export function UiChildren({ nodes }: { nodes: readonly UiNode[] }) {
 /** Text between elements: the reply's own prose size, selectable. */
 function Paragraph({ text }: { text: string }) {
   const t = useTheme()
-  return <text style={{ color: t.text, fontSize: TEXT_SIZE.md.size, lineHeight: TEXT_SIZE.md.lineHeight, fontFamily: UI_FONT, userSelect: 'text', minWidth: 0 }}>{text.trim()}</text>
+  return <text style={{ color: t.text, fontSize: TEXT_SIZE.md.size, lineHeight: TEXT_SIZE.md.lineHeight, fontFamily: UI_FONT, userSelect: 'text', minWidth: 0, maxWidth: measureOf(text.trim(), TEXT_SIZE.md.size) }}>{text.trim()}</text>
 }
 
 /** A part that failed, set like a warning `Callout`: the block's own surface, flat inside another. */

@@ -3,7 +3,7 @@ import test from "node:test";
 import { createUiBlockSession } from "../src/ui/session.ts";
 import { UI_FIXTURES } from "../src/ui/fixtures/index.ts";
 import { uiPlainText } from "../src/ui/text.ts";
-import { catalogSignatures, coerceProps, UI_CATALOG } from "../src/ui/catalog.ts";
+import { catalogSignatures, coerceProps, UI_CATALOG, uiLevelText } from "../src/ui/catalog.ts";
 import { fakeHost, fakeTimers, plainCompiler, settle, sucraseCompiler, vmSandbox } from "./ui-fakes.mjs";
 
 const needsCompiler = { skip: sucraseCompiler ? false : "apps/gpuix has no install (sucrase)" };
@@ -236,6 +236,38 @@ test("a table's rows may hold elements and `code`; plain rows stay data", needsC
   // Too many cells to draw one by one: the words are kept.
   const long = await draw(`<Table columns={["a", "b"]} rows={Array.from({ length: 600 }, (_, i) => [i, <Badge>Low</Badge>])} />`);
   assert.deepEqual([long.children.length, long.props.rows[599]], [0, [599, "Low"]]);
+});
+
+test("a slider's `format` written as a function says what it makes of the value, and never fails the block", needsCompiler, async () => {
+  const formats = [
+    "() => `${pages / 4} GB`",
+    "(v) => v * 2",
+    "() => { throw new Error('no') }",
+    "() => ({})",
+    "() => 'x'.repeat(5000)",
+    "() => { setPages(9); return 'sets' }",
+    "'{value} GB'",
+  ];
+  const { s } = session({ compiler: sucraseCompiler });
+  s.update(`<script>const [pages, setPages] = useState(12)</script>${formats.map((f) => `<Slider value={pages} onChange={setPages} format={${f}} />`).join("")}<Slider defaultValue={3} format={() => "stays"} />`, true);
+  const shown = () => s.state().nodes.filter((n) => n.type === "Slider").map((n) => n.props.format);
+  await settle(s);
+  assert.deepEqual(errors(s.state().nodes), []);
+  assert.deepEqual(shown(), ["3 GB", "24", undefined, undefined, "x".repeat(80), "sets", "{value} GB", undefined]);
+  s.dispatch(s.state().nodes[0].props.onChange.$handler, [20]);
+  await settle(s);
+  assert.deepEqual(shown().slice(0, 2), ["5 GB", "40"]);
+  s.dispose();
+});
+
+test("a level out of 100 is a percentage, any other names its end, and a label that says it is not repeated", () => {
+  assert.equal(uiLevelText(34, 100), "34%");
+  assert.equal(uiLevelText(2, 4, { label: "Looks used" }), "2 of 4");
+  assert.equal(uiLevelText(1200, 5000), "1,200 of 5,000");
+  assert.equal(uiLevelText(21, 30, { min: 15 }), "21");
+  assert.equal(uiLevelText(3, 6, { label: "3 of 6 done" }), undefined);
+  assert.equal(uiLevelText(42, 100, { label: "42% done" }), undefined);
+  assert.equal(uiLevelText(95, 100, { label: "p95 budget" }), "95%");
 });
 
 test("`code` written in a sentence is code; in code, a label or an odd mark it stays as written", needsCompiler, async () => {
