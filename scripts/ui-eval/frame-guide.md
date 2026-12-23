@@ -30,6 +30,7 @@ what is on it). `width`, `height`, `caption`, `note` (one line under it), `selec
 Design at real size: 17 px body text on a phone, 44 px targets. Kybern scales the whole canvas to the chat and opens it at full
 size on a click; never shrink type to fit. A phone draws its own status bar (keep the top 54 px free) and the bar at the bottom
 (34 px); `status="none"` hides them. Fill the screen: content that ends half way down reads as unfinished.
+What does not fit is cut off; a list in a `Box` with `flex: 1, overflowY: "auto"` scrolls once the mockup is opened.
 
 **Parts**: `Box` (or `div`, `button`), `Text` (or `p`, `h1`…, `span`, `b`), `Icon`, `Image src`, inline `<svg>`. `Switch checked
 onChange`, `Progress value` and `<input placeholder>` are drawn to fit the canvas; colour a Switch with `style={{ accentColor }}`.
@@ -38,14 +39,15 @@ onChange`, `Progress value` and `<input placeholder>` are drawn to fit the canva
 **Style** is CSS in camelCase: numbers are px, strings as in CSS.
 - A `Box` stacks its children; `flexDirection: "row"` (or `display: "flex"`) sets them side by side. `gap`, `alignItems`,
   `justifyContent`, `flex: 1`, `flexWrap`, `marginLeft: "auto"`; `display: "grid"` with `gridTemplateColumns: "repeat(3, 1fr)"` or `"1fr 300px"`.
-- `position: "absolute"` with `top`, `right`, `bottom`, `left`, `inset`, `zIndex`: for headers and tab bars over content, badges, sheets.
+- `position: "absolute"` with `top`, `right`, `bottom`, `left`, `inset`, `zIndex`, placed in the box around it: for headers and tab bars over content, badges, sheets.
 - `background` (colours, `linear-gradient`, `radial-gradient`, several at once), `border`, `borderRadius`, `boxShadow`, `outline`,
   `opacity`, `backdropFilter: "blur(20px)"` for glass, `overflow: "hidden"`, `aspectRatio`.
 - `fontSize`, `fontWeight`, `lineHeight`, `letterSpacing`, `textAlign`, `textTransform`, `color`, `whiteSpace: "nowrap"`, `textOverflow:
   "ellipsis"`, `WebkitLineClamp`. Fonts are the system's, `monospace` and `serif`. Text style passes down to children.
-- Not drawn: animation, `transform: rotate` on boxes, `filter` other than blur, masks, `textShadow`, CSS classes and media queries.
+- Not drawn: animation, `transform: rotate` on boxes, `filter` other than blur, masks, `textShadow`, `calc()`, CSS classes, media queries.
 
-**Icons**: the catalog's, and chevron-left/right/up/down, more, menu, mic, send, share, bookmark, bell, download, upload, copy, eye,
+**Icons**: the catalog's (check, x, plus, search, home, user, heart, star, lock, calendar, settings, cart, coffee, music, camera,
+map-pin and so on), and chevron-left/right/up/down, more, menu, mic, send, share, bookmark, bell, download, upload, copy, eye,
 edit, trash, refresh, filter, sliders, image, video, message, wifi, volume, next, previous, shuffle, repeat, list, grid, logout,
 help, card, truck, external, sparkles, percent, bag, scan, crown. For any other, write the `<svg>`. No emoji as icons.
 

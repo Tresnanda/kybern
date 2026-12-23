@@ -10,7 +10,7 @@ import { createContext, memo, useContext, useMemo, useState, type ReactNode } fr
 import type { StyleDesc } from '@gpuix/react'
 import type { UiElement, UiNode } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import { colorText } from '../../../../../packages/kybern-client/src/ui/frameColor.ts'
-import { FRAME_INK, frameInk, frameRows, frameSize, frameStyle, groundOf, inkLine, inkText, innerSize, paintOrder, scaleBox, trackWidths, type FrameInk, type FrameLayer, type FrameSize, type FrameStop, type FrameStyle } from '../../../../../packages/kybern-client/src/ui/frame.ts'
+import { FRAME_INK, frameInk, frameRows, frameSize, frameStyle, groundOf, inkLine, inkText, innerSize, rowWidths, paintOrder, scaleBox, trackWidths, type FrameInk, type FrameLayer, type FrameSize, type FrameStop, type FrameStyle } from '../../../../../packages/kybern-client/src/ui/frame.ts'
 import { imageSource } from '../../../../../packages/kybern-client/src/responseImages.ts'
 import type { FrameInkLayer } from '../../../../../packages/kybern-client/src/ui/frameParts.ts'
 import { cachedMarkdownTheme } from '../../transcript/kit.tsx'
@@ -39,7 +39,7 @@ export const Canvas = createContext<CanvasContext>({ k: 1, opened: false, took()
 const SERIF = process.platform === 'darwin' ? 'New York' : process.platform === 'win32' ? 'Georgia' : 'Noto Serif'
 const FAMILY = { sans: UI_FONT, mono: FONT_MONO, serif: SERIF } as const
 
-interface Place { ink: FrameInk; /** The room inside the parent, in canvas px. */ room: FrameSize; /** The parent sets its children side by side. */ row?: boolean; /** The parent does not stretch them. */ fit?: boolean; /** The parent is a CSS flex box, whose children shrink. */ flex?: boolean; /** The canvas's only box: it reaches the bottom edge. */ fills?: boolean }
+interface Place { ink: FrameInk; /** The room inside the parent, in canvas px. */ room: FrameSize; /** The parent sets its children side by side. */ row?: boolean; /** The parent does not stretch them. */ fit?: boolean; /** The parent is a CSS flex box, whose children shrink. */ flex?: boolean; /** The canvas's only box: it reaches the bottom edge. */ fills?: boolean; /** The width its row gives it, where that is known. */ given?: number }
 
 const elementStyle = (node: UiNode): FrameStyle | null => (node.kind === 'element' ? frameStyle(node.props.style) : null)
 const elementType = (node: UiNode) => (node.kind === 'element' ? node.type : null)
@@ -75,7 +75,9 @@ export function FrameChildren({ nodes, style, ink, inner, fills }: { nodes: read
   const low = lows.length ? Math.max(...lows) : 0
   if (low) return <>{items.map((item, i) => <div key={item.key} style={{ display: 'flex', flexDirection: 'column', alignSelf: 'flex-start', minWidth: 0, ...(lows[i] ? { marginTop: (low - lows[i]!) * k } : {}), ...(item.style?.box.flexGrow ? { flexGrow: Number(item.style.box.flexGrow), flexBasis: 0 } : { flexShrink: 0 }) }}><Child item={item} place={{ ink, room: { loose: inner.width ?? inner.loose ?? inner.under ?? 390 } }} /></div>)}</>
   const place: Place = { ink, room: inner, row: style.row, flex: style.flex, fit: !style.row && (style.box.alignItems ?? 'stretch') !== 'stretch', ...(fills ? { fills } : {}) }
-  return <>{items.map(item => <Child key={item.key} item={item} place={place} />)}</>
+  const flows = style.row && !style.box.flexWrap ? items.filter(item => item.style?.box.position !== 'absolute') : []
+  const widths = rowWidths(flows.map(item => item.style), inner.width, Number(style.box.columnGap ?? 0))
+  return <>{items.map(item => { const at = widths ? flows.indexOf(item) : -1; return <Child key={item.key} item={item} place={at < 0 ? place : { ...place, given: widths![at] }} /> })}</>
 }
 
 function Child({ item, place }: { item: Item; place: Place }) {
@@ -127,7 +129,8 @@ export const FrameNode = memo(function FrameNode({ node, ...place }: { node: UiN
     default: return <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, ...(place.row ? { flexGrow: 1, flexBasis: 0 } : {}) }}><Available width={(place.room.width ?? 320) * k}><UiNodeView node={node} /></Available></div>
   }
   return style.place ? <Placed at={style.place} box={style.box} k={k}>{drawn}</Placed> : drawn
-})
+}, (a, b) => a.node === b.node && a.ink === b.ink && a.row === b.row && a.flex === b.flex && a.fit === b.fit && a.fills === b.fills && a.given === b.given
+  && a.room.width === b.room.width && a.room.height === b.room.height && a.room.loose === b.room.loose && a.room.under === b.room.under)
 
 /** An absolute box with an offset that is a share of its parent. GPUIX places by px only: a layer over the parent holds spacers, a
  *  share or px, and the box after them. */
@@ -248,11 +251,11 @@ const wordsIn = (nodes: readonly UiNode[]): string => nodes.map(n => (n.kind ===
 
 type PartProps = { node: UiElement; style: FrameStyle } & Place
 
-function Box({ node, style, ink: above, room, row, flex, fit, fills }: PartProps) {
+function Box({ node, style, ink: above, room, row, flex, fit, fills, given }: PartProps) {
   const { k, opened } = useContext(Canvas)
   const { events, states } = usePress(node)
   const ink = frameInk(above, style)
-  const size = frameSize(style, room, !!row, !fit)
+  const size = frameSize(style, room, !!row, !fit, given)
   if (fills && size.height === undefined && room.height !== undefined) size.height = room.height
   const inner = innerSize(style, size)
   const box = boxStyle(style, k, { row, flex })
@@ -351,7 +354,7 @@ function Run({ nodes, ink, room, style }: { nodes: readonly UiNode[]; style?: Fr
     const text = pieces.map(p => p.text).join('').trim()
     if (!text) return null
     const one = pieces[0]!.ink
-    const letters = one.spacing >= 0.4 && text.length <= 40 && !text.includes('\n') && wide <= (room.width ?? room.loose ?? 0)
+    const letters = one.spacing >= 0.4 && text.length <= 40 && !text.includes('\n') && wide <= (room.width ?? room.loose ?? room.under ?? 0)
     if (one.italic) return <Italic text={text} ink={one} k={k} width={Math.min(wide + 2, room.width ?? room.loose ?? room.under ?? wide)} />
     if (letters) return <Spaced text={text} ink={one} k={k} />
     return <text style={{ ...textStyle(one, k), minWidth: 0, ...(style?.clamp ? { lineClamp: style.clamp, overflow: 'hidden', textOverflow: 'ellipsis' } : style?.ellipsis ? { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } : single && !text.includes('\n') ? { whiteSpace: 'nowrap', flexShrink: 0 } : {}) }}>{text}</text>
@@ -376,7 +379,7 @@ function Italic({ text, ink, k, width }: { text: string; ink: FrameInk; k: numbe
     return { ...base, text: ink.color, fontSans: FAMILY[ink.family], metrics: { ...base.metrics, mdTextSize: ink.size * k, mdLineHeight: inkLine(ink) * k } }
   }, [t, ink, k])
   const source = ink.weight >= 600 ? `***${escape(text)}***` : `*${escape(text)}*`
-  return <div style={{ display: 'flex', flexDirection: 'row', justifyContent: ink.align === 'center' ? 'center' : ink.align === 'right' ? 'flex-end' : 'flex-start' }}><markdown source={source} theme={theme} style={{ width: width * k, color: ink.color }} /></div>
+  return <div style={{ display: 'flex', flexDirection: 'row', justifyContent: ink.align === 'center' ? 'center' : ink.align === 'right' ? 'flex-end' : 'flex-start' }}><markdown source={source} theme={theme} style={{ width: width * k, color: ink.color, textAlign: ink.align }} /></div>
 }
 const escape = (text: string) => text.replace(/[\\`*_{}[\]<>()#+\-.!|~]/g, c => `\\${c}`)
 
@@ -413,11 +416,11 @@ function besideStyle(nodes: readonly UiNode[], ink: FrameInk, style: FrameStyle,
   return wide <= (room.width ?? room.loose ?? 390) * 0.8 ? { flexShrink: 0 } : { flexShrink: 1, flexBasis: (wide * 1.02 + 2) * k, minWidth: 0 }
 }
 
-function Words({ node, style, ink: above, room, row, flex, fit }: PartProps) {
+function Words({ node, style, ink: above, room, row, flex, fit, given }: PartProps) {
   const { k, opened } = useContext(Canvas)
   const { events, states } = usePress(node)
   const ink = frameInk(above, style)
-  const inner = innerSize(style, frameSize(style, room, !!row, !fit))
+  const inner = innerSize(style, frameSize(style, room, !!row, !fit, given))
   const box = boxStyle(style, k, { row, flex })
   Object.assign(box, row && !style.ellipsis && !style.clamp ? besideStyle(node.children, ink, style, room, k) : row ? { minWidth: 0 } : {})
   return <div testId={`ui-${node.id}${opened ? '-full' : ''}`} {...events} {...(style.backdrop ? { backdrop: { blur: style.backdrop.blur * k, saturation: style.backdrop.saturation, radius: Math.min(999, Number(box.borderTopLeftRadius ?? 0)) } } : {})} {...turned(style, true)}
@@ -451,14 +454,15 @@ function Picture({ node, style, ink, room, row, flex }: PartProps) {
   </div>
 }
 
-function Photo({ node, style, room, row, flex }: PartProps) {
+function Photo({ node, style, room, row, flex, given }: PartProps) {
   const { k, opened } = useContext(Canvas)
   const { events, states } = usePress(node)
-  const { width = 160, height } = frameSize(style, room, !!row)
+  const { width = 160, height } = frameSize(style, room, !!row, true, given)
   const box = boxStyle(style, k, { row, flex })
+  delete box.aspectRatio
   const src = str(node.props, 'src'), alt = str(node.props, 'label', '')
   const tall = height ?? width * 0.75
-  return <div testId={`ui-${node.id}${opened ? '-full' : ''}`} {...events} style={{ display: 'flex', ...box, width: width * k, height: tall * k, overflow: 'hidden', backgroundColor: style.fill ?? 'rgba(127, 127, 127, 0.18)', ...paint(style, k), ...states }}>
+  return <div testId={`ui-${node.id}${opened ? '-full' : ''}`} {...events} style={{ display: 'flex', ...box, width: typeof box.width === 'string' ? box.width : width * k, height: tall * k, overflow: 'hidden', backgroundColor: style.fill ?? 'rgba(127, 127, 127, 0.18)', ...paint(style, k), ...states }}>
     {src && <RemoteImageGate src={src} alt={alt}><Shown src={src} alt={alt} width={width * k} height={tall * k} fit={style.fit ?? 'cover'} /></RemoteImageGate>}
   </div>
 }
@@ -470,7 +474,8 @@ function Shown({ src, alt, width, height, fit }: { src: string; alt: string; wid
   const local = target?.kind === 'local'
   const mine = useThreadImage(local ? threadId : null, src)
   const files = useImageFiles(local ? mine.image?.source ?? '' : target?.value ?? '', Math.ceil(width / 100) * 200, null)
-  return files ? <img src={files.inline} alt={alt} objectFit={fit} style={{ width, height, pointerEvents: 'none' }} /> : null
+  const [failed, setFailed] = useState('')
+  return files && failed !== files.inline ? <img src={files.inline} alt={alt} objectFit={fit} onLoad={e => { if ((e as { value?: unknown }).value === 'failed') setFailed(files.inline) }} style={{ width: '100%', height, pointerEvents: 'none' }} /> : null
 }
 
 export { FRAME_INK }

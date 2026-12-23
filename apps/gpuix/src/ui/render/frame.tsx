@@ -3,7 +3,6 @@
 // allows, still live. Kybern draws only what is around it: a device's edge, the caption, the ring of a chosen one. Nothing on the
 // canvas leaves it.
 import { useContext, useMemo, useRef, useState } from 'react'
-import type { PublicInstance } from '@gpuix/react'
 import type { UiElement } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import { lightness, readColor } from '../../../../../packages/kybern-client/src/ui/frameColor.ts'
 import { FRAME, frameCanvas, frameInk, frameScale, frameStyle, groundOf, innerSize, type FrameSize } from '../../../../../packages/kybern-client/src/ui/frame.ts'
@@ -29,7 +28,6 @@ export function Frame({ node }: { node: UiElement }) {
   const c = useControls()
   const room = useAvailable()
   const [open, setOpen] = useState(false)
-  const box = useRef<PublicInstance | null>(null)
   const canvas = useMemo(() => frameCanvas(node.props), [node.props])
   const caption = str(node.props, 'caption'), note = str(node.props, 'note'), selected = bool(node.props, 'selected')
   // The edge, and the ring of a chosen one, are part of what has to fit; the ring's room is there for all, so choosing moves nothing.
@@ -38,7 +36,7 @@ export function Frame({ node }: { node: UiElement }) {
   const took = useRef(0)
   const show = () => { if (Date.now() - took.current > PRESS_MS) setOpen(true) }
   return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, minWidth: 0, paddingTop: ring, paddingBottom: ring }}>
-    <div ref={box} testId={`ui-${node.id}-open`} role="button" tabIndex={0} aria-label={`Open ${caption ?? 'the mockup'} at full size`} onClick={show} onKeyDown={(e: { key?: string }) => { if (e.key === 'enter') setOpen(true) }}
+    <div testId={`ui-${node.id}-open`} role="button" tabIndex={0} aria-label={`Open ${caption ?? 'the mockup'} at full size`} onClick={show} onKeyDown={(e: { key?: string }) => { if (e.key === 'enter') setOpen(true) }}
       style={{ display: 'flex', flexDirection: 'column', flexShrink: 0, borderRadius: outerRadius(canvas, k), ...(selected ? { outlineWidth: 2, outlineColor: c.accent, outlineOffset: 3 } : { focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 3 } }) }}>
       <Device node={node} canvas={canvas} k={k} opened={false} took={() => { took.current = Date.now() }} />
     </div>
@@ -96,19 +94,18 @@ const isLight = (node: UiElement) => lightness(readColor(groundStyle(node).groun
 
 function Surface({ node, canvas }: { node: UiElement; canvas: CanvasSize }) {
   const { k } = useContext(Canvas)
-  const { own, ground, fills } = useMemo(() => groundStyle(node), [node])
-  const ink = frameInk(FRAME_INK, own), inked = ink.auto ? { ...ink } : ink
-  if (ink.auto) inked.color = lightness(readColor(ground)!) > 0.5 ? FRAME_INK.color : '#f5f5f7'
-  const stable = useRef(inked)
-  if (stable.current.color !== inked.color || stable.current.size !== inked.size || stable.current.family !== inked.family || stable.current.weight !== inked.weight) stable.current = inked
+  const { own, ground, fills } = groundStyle(node)
+  const written = frameInk(FRAME_INK, own)
+  // With no colour named, words read on the ground.
+  const ink = useMemo(() => (written.auto ? { ...written, color: lightness(readColor(ground)!) > 0.5 ? FRAME_INK.color : '#f5f5f7' } : written), [written, ground])
   const size: FrameSize = useMemo(() => ({ width: canvas.width, ...(canvas.height ? { height: canvas.height } : {}) }), [canvas])
   const round = canvas.device === 'phone' ? canvas.radius * k : canvas.radius
   const corner = { borderTopLeftRadius: canvas.device === 'window' ? 0 : round, borderTopRightRadius: canvas.device === 'window' ? 0 : round, borderBottomLeftRadius: round, borderBottomRightRadius: round }
   const pad = own.box, p = (key: string) => Number(pad[key] ?? 0) * k
-  return <div testId={`ui-${node.id}-canvas`} {...(process.env.FRAME_CACHE && canvas.height ? { cache: true } : {})} style={{ display: 'flex', flexDirection: 'column', position: 'relative', width: canvas.width * k, ...(canvas.height ? { height: canvas.height * k } : { maxHeight: FRAME.tallest * k }), overflow: 'hidden', flexShrink: 0, ...corner, backgroundColor: ground }}>
+  return <div testId={`ui-${node.id}-canvas`} style={{ display: 'flex', flexDirection: 'column', position: 'relative', width: canvas.width * k, ...(canvas.height ? { height: canvas.height * k } : { maxHeight: FRAME.tallest * k }), overflow: 'hidden', flexShrink: 0, ...corner, backgroundColor: ground }}>
     <Layers style={{ ...own, fill: ground }} box={corner} size={size} pad={{}} />
     <div style={{ display: 'flex', flexDirection: own.row ? 'row' : 'column', flexGrow: 1, minHeight: 0, position: 'relative', paddingTop: p('paddingTop'), paddingBottom: p('paddingBottom'), paddingLeft: p('paddingLeft'), paddingRight: p('paddingRight'), rowGap: p('rowGap'), columnGap: p('columnGap'), ...(own.box.alignItems ? { alignItems: String(own.box.alignItems) } : {}), ...(own.box.justifyContent ? { justifyContent: String(own.box.justifyContent) } : {}) }}>
-      <FrameChildren nodes={node.children} style={own} ink={stable.current} inner={innerSize(own, size)} fills={fills} />
+      <FrameChildren nodes={node.children} style={own} ink={ink} inner={innerSize(own, size)} fills={fills} />
     </div>
     {canvas.device === 'phone' && <Status light={isLight(node)} k={k} look={str(node.props, 'status', 'auto')} width={canvas.width} />}
   </div>

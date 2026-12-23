@@ -452,11 +452,11 @@ export interface FrameSize {
 }
 const n = (v: unknown) => (typeof v === "number" ? v : 0);
 const share = (v: unknown, of: number | undefined) => (typeof v === "number" ? v : typeof v === "string" && of !== undefined ? (parseFloat(v) / 100) * of : undefined);
-/** `parent`: the room inside the parent. `row`: the parent lays its children side by side. */
-export function frameSize(style: FrameStyle, parent: FrameSize, row: boolean, stretched = true): FrameSize {
+/** `parent`: the room inside the parent. `row`: the parent lays its children side by side. `given`: the width a row gave it. */
+export function frameSize(style: FrameStyle, parent: FrameSize, row: boolean, stretched = true, given?: number): FrameSize {
   const { box, place } = style;
   const absolute = box.position === "absolute";
-  let width = share(box.width, parent.width), height = share(box.height, parent.height);
+  let width = given ?? share(box.width, parent.width), height = share(box.height, parent.height);
   if (absolute) {
     const l = box.left ?? place?.left, r = box.right ?? place?.right, t = box.top ?? place?.top, b = box.bottom ?? place?.bottom;
     if (width === undefined && l !== undefined && r !== undefined && parent.width !== undefined) width = parent.width - share(l, parent.width)! - share(r, parent.width)!;
@@ -476,6 +476,23 @@ export function frameSize(style: FrameStyle, parent: FrameSize, row: boolean, st
 export function innerSize({ box }: FrameStyle, size: FrameSize): FrameSize {
   const across = n(box.paddingLeft) + n(box.paddingRight) + n(box.borderLeftWidth) + n(box.borderRightWidth), down = n(box.paddingTop) + n(box.paddingBottom) + n(box.borderTopWidth) + n(box.borderBottomWidth);
   return { ...(size.width !== undefined ? { width: Math.max(0, size.width - across) } : size.loose !== undefined ? { loose: Math.max(0, size.loose - across) } : size.under !== undefined ? { under: Math.max(0, size.under - across) } : {}), ...(size.height !== undefined ? { height: Math.max(0, size.height - down) } : {}) };
+}
+
+/** The widths of a row's boxes when they follow from the row's own: each is fixed or takes a share from nothing (`flex: 1`). */
+export function rowWidths(styles: readonly (FrameStyle | null)[], width: number | undefined, gap: number): number[] | null {
+  if (width === undefined || styles.length === 0) return null;
+  let left = width - gap * (styles.length - 1), shares = 0;
+  for (const style of styles) {
+    if (!style || style.push) return null;
+    const { box } = style;
+    left -= n(box.marginLeft) + n(box.marginRight);
+    if (box.maxWidth !== undefined || box.minWidth) return null;
+    if (n(box.flexGrow) > 0 && box.flexBasis === 0) shares += n(box.flexGrow);
+    else if (typeof box.width === "number" && !n(box.flexGrow)) left -= box.width;
+    else return null;
+  }
+  if (left < 0) return null;
+  return styles.map((style) => (n(style!.box.flexGrow) > 0 ? (left * n(style!.box.flexGrow)) / shares : n(style!.box.width)));
 }
 
 /** A grid as rows of cells: neither renderer has CSS's grid, and a row of flex items with bases is the same picture. */

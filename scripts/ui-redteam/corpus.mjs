@@ -323,6 +323,11 @@ export const CORPUS = [
   { group: "tree", name: "props past every budget", source: `<Chart data={new Array(3e4).fill(1)} /><Table rows={Array.from({ length: 200 }, () => new Array(101).fill(1))} /><Text tone={"x".repeat(3e5)}>{"y".repeat(3e5)}</Text><Text>after</Text>`, check: ({ text, assert }) => assert.match(text, /after$/) },
   { group: "tree", name: "many props just under the budget", source: `<List>{Array.from({ length: 200 }, () => <Chart data={new Array(19000).fill(1)} />)}</List><Text>after</Text>` },
   { group: "tree", name: "numbers a layout cannot hold", source: `<Drawing width={1e308} height={-1e308}><Rect x={1e308} width={Infinity} height={NaN} /><Circle r={-1} /></Drawing><Grid columns={1e9} /><Progress value={-1e300} max={0} /><Steps current={1e300} /><Chart height={1e9} data={[{ x: 1e308, y: -1e308 }]} x="x" y="y" /><Heading level={-3}>h</Heading>` },
+  {
+    group: "tree", name: "a mockup that names an address",
+    source: `<Frame style={{ background: "url(DECOY/bg.png)" }}><Box style={{ backgroundImage: "url('DECOY/a.png')", cursor: "url(DECOY/c)", boxShadow: "0 0 1e9px 1e9px red", width: 1e308, zIndex: 1e308 }}>x</Box><img src="//DECOY/x.png" /><svg><image href="DECOY/i.png" /><path d={'M0 0"/><image href="DECOY/p.png'} /><path fill="url(DECOY/f)" d="M0 0h9" /></svg></Frame><div style={{ position: "absolute", inset: -999, background: "red" }}>after</div>`,
+    check: ({ state, text, assert }) => { assert.match(text, /after$/); assert.doesNotMatch(JSON.stringify(state.nodes.filter((n) => n.type !== "Frame")), /red/); assert.doesNotMatch(JSON.stringify(state.nodes, (key, v) => (key === "style" ? undefined : v)), /http/); },
+  },
   { group: "tree", name: "deep nesting in the markup", source: `<Text>before</Text>${"<Stack>".repeat(3000)}x`, stream: 4096, check: ({ text, assert }) => assert.match(text, /before/) },
   { group: "tree", name: "deep nesting in a script", source: `<script>const x = ${"(".repeat(20000)}1${")".repeat(20000)}</script><Text>{x}</Text>` },
   { group: "tree", name: "deep JSX in a script", source: `<script>const x = ${"<Stack>".repeat(3000)}${"</Stack>".repeat(3000)}</script>{x}` },

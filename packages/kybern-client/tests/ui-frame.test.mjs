@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createUiBlockSession } from "../src/ui/session.ts";
 import { readColor, readGradient, readShadows } from "../src/ui/frameColor.ts";
-import { FRAME, FRAME_INK, frameCanvas, frameInk, frameRows, frameScale, frameSize, frameStyle, inkLine, innerSize, paintOrder, scaleBox, trackWidths } from "../src/ui/frame.ts";
+import { FRAME, FRAME_INK, frameCanvas, frameInk, frameRows, frameScale, frameSize, frameStyle, inkLine, innerSize, paintOrder, rowWidths, scaleBox, trackWidths } from "../src/ui/frame.ts";
 import { FRAME_PARTS, frameElement, frameSvg } from "../src/ui/frameParts.ts";
 import { fakeHost, settle, sucraseCompiler, vmSandbox } from "./ui-fakes.mjs";
 
@@ -94,6 +94,9 @@ test("sizes and grid columns are known without a layout", () => {
   const cells = ["a", "b", "c", "d"].map((item) => ({ item, span: item === "c" ? 2 : 1 }));
   assert.deepEqual(frameRows(frameStyle({ gridTemplateColumns: "repeat(3, 1fr)" }).columns, cells, 300, 0).rows.map((r) => r.map((c) => c.item)), [["a", "b"], ["c", "d"]]);
   assert.equal(frameRows(frameStyle({ gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))" }).columns, cells, 300, 10).tracks.length, 2);
+  const kinds = (...list) => list.map((x) => frameStyle(x));
+  assert.deepEqual(rowWidths(kinds({ flex: 1 }, { width: 40 }, { flex: 2 }), 360, 10), [100, 40, 200]);
+  assert.equal(rowWidths(kinds({ flex: 1 }, {}), 360, 10), null, "words of unknown width");
   // A box beside others is as wide as its words, up to the row; one that grows is as wide as the row says.
   assert.deepEqual(frameSize(frameStyle({}), { width: 300 }, true), { loose: 300 });
   assert.deepEqual(frameSize(frameStyle({ flex: 1 }), { width: 300 }, true), { under: 300 });
@@ -136,6 +139,7 @@ test("only what stands in a Frame is styled", { skip: sucraseCompiler ? false : 
   const after = await settle(s);
   assert.equal(after.nodes.find((n) => n.type === "Frame").children[0].children[2].props.send, false);
   assert.equal(after.nodes.find((n) => n.type === "Frame").children[0].children[0], box.children[0], "what did not change keeps its node");
+  assert.equal(after.nodes.find((n) => n.type === "Frame").children[0].props, box.props, "and its props, when only what is in it changed");
 });
 
 test("what a part is made of", () => {

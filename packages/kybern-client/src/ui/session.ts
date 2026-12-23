@@ -345,19 +345,14 @@ class Committer {
     const children = this.list(kids, id, depth + 1, nest + 1, prevChildren);
     if (type === "Frame") this.frames--;
     const open = r.open === true;
-    if (
-      prev &&
-      prev.kind === "element" &&
-      prev.type === type &&
-      (prev.open === true) === open &&
-      prev.children === children &&
-      jsonEqual(prev.props, props)
-    ) {
-      this.next.set(id, prev);
-      out.push(prev);
+    // Props that did not change keep their object when only the children did, so what is worked out from them (a style) holds.
+    const same = prev && prev.kind === "element" && prev.type === type && jsonEqual(prev.props, props) ? prev : undefined;
+    if (same && (same.open === true) === open && same.children === children) {
+      this.next.set(id, same);
+      out.push(same);
       return;
     }
-    const node: UiNode = { kind: "element", id, type, props: Object.freeze(props), children };
+    const node: UiNode = { kind: "element", id, type, props: same ? same.props : Object.freeze(props), children };
     if (open) node.open = true;
     Object.freeze(node);
     this.next.set(id, node);
