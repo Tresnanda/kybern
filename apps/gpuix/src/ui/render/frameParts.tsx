@@ -11,17 +11,16 @@ import type { StyleDesc } from '@gpuix/react'
 import type { UiElement, UiNode } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import { colorText } from '../../../../../packages/kybern-client/src/ui/frameColor.ts'
 import { FRAME_INK, frameInk, frameRows, frameSize, frameStyle, groundOf, inkLine, inkText, innerSize, rowWidths, paintOrder, scaleBox, trackWidths, type FrameInk, type FrameLayer, type FrameSize, type FrameStop, type FrameStyle } from '../../../../../packages/kybern-client/src/ui/frame.ts'
-import { imageSource } from '../../../../../packages/kybern-client/src/responseImages.ts'
+import { uiPicture } from '../../../../../packages/kybern-client/src/ui/gallery.ts'
 import type { FrameInkLayer } from '../../../../../packages/kybern-client/src/ui/frameParts.ts'
 import { cachedMarkdownTheme } from '../../transcript/kit.tsx'
 import { useImageFiles } from '../../transcript/imageFiles.ts'
-import { useThreadImage } from '../../transcript/ThreadImage.tsx'
 import { FONT_MONO } from '../../theme.ts'
 import { useTheme } from '../../ui.tsx'
-import { RemoteImageGate } from '../remoteImage.tsx'
 import { UI_FONT, useUi } from './context.tsx'
 import { svgDoc } from './geometry.ts'
 import { UiNodeView } from './Node.tsx'
+import { usePictures } from './pictures.ts'
 import { handler, str } from './props.ts'
 import { iconSource } from './text.tsx'
 import { Available, textWidth } from './width.tsx'
@@ -463,18 +462,22 @@ function Photo({ node, style, room, row, flex, given }: PartProps) {
   const src = str(node.props, 'src'), alt = str(node.props, 'label', '')
   const tall = height ?? width * 0.75
   return <div testId={`ui-${node.id}${opened ? '-full' : ''}`} {...events} style={{ display: 'flex', ...box, width: typeof box.width === 'string' ? box.width : width * k, height: tall * k, overflow: 'hidden', backgroundColor: style.fill ?? 'rgba(127, 127, 127, 0.18)', ...paint(style, k), ...states }}>
-    {src && <RemoteImageGate src={src} alt={alt}><Shown src={src} alt={alt} width={width * k} height={tall * k} fit={style.fit ?? 'cover'} /></RemoteImageGate>}
+    {src && <Shown node={node} alt={alt} width={width * k} height={tall * k} fit={style.fit ?? 'cover'} />}
   </div>
 }
 
-/** The picture, cropped to its box; nothing but the box's ground while it loads or when it cannot. */
-function Shown({ src, alt, width, height, fit }: { src: string; alt: string; width: number; height: number; fit: 'cover' | 'contain' }) {
-  const { threadId } = useUi()
-  const target = useMemo(() => imageSource(src), [src])
-  const local = target?.kind === 'local'
-  const mine = useThreadImage(local ? threadId : null, src)
-  const files = useImageFiles(local ? mine.image?.source ?? '' : target?.value ?? '', Math.ceil(width / 100) * 200, null)
+/** The picture, cropped to its box; nothing but the box's ground while it loads or when it cannot. One from an address the block made
+ *  up at run time waits for a press, as everywhere (`pictures.ts`). */
+function Shown({ node, alt, width, height, fit }: { node: UiElement; alt: string; width: number; height: number; fit: 'cover' | 'contain' }) {
+  const { interactive } = useUi()
+  const { took } = useContext(Canvas)
+  const pictures = useMemo(() => [uiPicture(node)], [node])
+  const { states, retry } = usePictures(pictures)
+  const state = states[0]!
+  const files = useImageFiles(state.kind === 'ready' ? state.file : '', Math.ceil(width / 100) * 200, null)
   const [failed, setFailed] = useState('')
+  if (state.kind === 'ask') return <div role="button" aria-label={`Load the picture from ${state.host}`} tabIndex={interactive ? 0 : -1} onClick={() => { took(); retry(0) }} onKeyDown={(e: { key?: string }) => { if (e.key === 'enter' || e.key === 'space') retry(0) }}
+    style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', height, cursor: 'pointer' }}><text style={{ color: '#ffffff', fontSize: 11, lineHeight: 14, fontWeight: 500, fontFamily: UI_FONT, backgroundColor: 'rgba(0, 0, 0, 0.6)', borderRadius: 6, paddingLeft: 6, paddingRight: 6 }}>{`Load from ${state.host}`}</text></div>
   return files && failed !== files.inline ? <img src={files.inline} alt={alt} objectFit={fit} onLoad={e => { if ((e as { value?: unknown }).value === 'failed') setFailed(files.inline) }} style={{ width: '100%', height, pointerEvents: 'none' }} /> : null
 }
 
