@@ -2,7 +2,7 @@
 //!
 //! - Moves images of existing threads out of the database, a small batch at a
 //!   time, resumable across restarts, and slower while agents are running.
-//! - Sweeps media files no event refers to (a deleted thread's), hourly.
+//! - Sweeps media files no event or kept picture refers to (a deleted thread's), hourly.
 //! - `storage.stats` and `storage.reclaim`: compacting runs in the background
 //!   and reports `storage.reclaim.progress`; leaving the page does not stop it.
 

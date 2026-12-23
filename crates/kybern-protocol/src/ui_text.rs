@@ -113,7 +113,7 @@ impl ReplyStream {
 }
 
 /// A code fence line: its character, length and info string.
-fn fence_marker(line: &str) -> Option<(u8, usize, &str)> {
+pub(crate) fn fence_marker(line: &str) -> Option<(u8, usize, &str)> {
     let rest = line.trim_start_matches(' ');
     let mark = *rest.as_bytes().first()?;
     if line.len() - rest.len() > 3 || !matches!(mark, b'`' | b'~') {
@@ -152,8 +152,9 @@ struct BlockText {
     lines: Vec<String>,
     line: String,
     chars: usize,
-    /// Inside a `Button`: a control's name says nothing where it cannot be pressed.
-    muted: usize,
+    /// The elements around this point whose content is not printed: a `Button` (a control's name says nothing where it
+    /// cannot be pressed) and a `QrCode` (what it encodes may be a sign-in secret).
+    muted: Vec<String>,
 }
 
 impl BlockText {
@@ -199,7 +200,7 @@ impl BlockText {
                 self.open(&tag);
             } else if rest.starts_with('{') {
                 let Some(end) = expression_end(rest) else { return };
-                if self.muted == 0 {
+                if self.muted.is_empty() {
                     match literal(&rest[1..end]) {
                         Some(value) => self.line.push_str(&words(&value)),
                         // A computed value inside a sentence.
@@ -210,7 +211,7 @@ impl BlockText {
                 at += end + 1;
             } else {
                 let end = rest.char_indices().skip(1).find(|(_, c)| matches!(c, '<' | '{')).map_or(rest.len(), |(end, _)| end);
-                if self.muted == 0 {
+                if self.muted.is_empty() {
                     self.line.push_str(&decode_entities(&rest[..end]));
                 }
                 at += end;
@@ -219,15 +220,24 @@ impl BlockText {
     }
 
     fn open(&mut self, tag: &Tag) {
-        if tag.name == "Button" {
-            self.muted += usize::from(!tag.closed);
+        let name = catalog_name(tag.name);
+        if self.muted.is_empty() && name == "QrCode" {
+            self.part(&tag.first(&["label", "caption", "title"]).unwrap_or_default());
+        }
+        if matches!(name, "Button" | "QrCode") {
+            if !tag.closed {
+                self.muted.push(tag.name.to_owned());
+            }
+            return;
+        }
+        if !self.muted.is_empty() {
             return;
         }
         if !inline(tag.name) {
             self.flush();
         }
         let label = tag.text("label").or_else(|| tag.text("title")).or_else(|| tag.text("summary"));
-        match tag.name {
+        match name {
             "Cell" => {
                 if !self.line.trim().is_empty() {
                     self.line.push_str(" | ");
@@ -237,7 +247,16 @@ impl BlockText {
                 (Some(label), Some(value)) => self.part(&format!("{label}: {value}")),
                 (label, value) => self.part(&label.or(value).unwrap_or_default()),
             },
-            "Image" => self.part(&tag.text("alt").unwrap_or_default()),
+            "Image" => self.part(&picture_name(|key| tag.attr(key))),
+            "Gallery" => {
+                for list in PICTURE_LISTS {
+                    let Some(Value::Array(pictures)) = tag.attr(list) else { continue };
+                    for picture in pictures {
+                        let name = picture.as_str().map_or_else(|| picture_name(|key| picture.get(key)), str::to_owned);
+                        self.part(&name);
+                    }
+                }
+            }
             "File" => self.part(&tag.text("path").unwrap_or_default()),
             "Diff" => self.part(&tag.text("path").map(|path| format!("Changes in {path}")).unwrap_or_default()),
             "Commit" => self.part(&tag.text("sha").map(|sha| format!("Commit {sha}")).unwrap_or_default()),
@@ -280,12 +299,36 @@ impl BlockText {
     }
 
     fn close(&mut self, name: &str) {
-        if name == "Button" {
-            self.muted = self.muted.saturating_sub(1);
-        } else if !inline(name) {
+        if self.muted.last().is_some_and(|open| open == name) {
+            self.muted.pop();
+        } else if self.muted.is_empty() && !inline(name) {
             self.flush();
         }
     }
+}
+
+/// The catalog's name for the other names agents write pictures and codes under (`RENAMED` in the client's
+/// `ui/realmParts.ts`).
+fn catalog_name(name: &str) -> &str {
+    match name {
+        "Img" | "img" | "Picture" | "Photo" | "Screenshot" => "Image",
+        "Images" | "Pictures" | "Screenshots" | "ImageGallery" | "Compare" | "BeforeAfter" | "ImageCompare" => "Gallery",
+        "QRCode" | "QR" | "Qr" => "QrCode",
+        name => name,
+    }
+}
+
+/// The attributes a `Gallery` takes its pictures in, besides its children (`LISTS` in `ui/realmParts.ts`).
+const PICTURE_LISTS: [&str; 6] = ["images", "pictures", "items", "screenshots", "photos", "shots"];
+
+/// What to call a picture where only words can stand for it, in the client's order (`ui/text.ts`).
+fn picture_name<'a>(attr: impl Fn(&str) -> Option<&'a Value>) -> String {
+    let text = |key: &&str| attr(key).map(words).filter(|text| !text.trim().is_empty());
+    ["caption", "title", "label", "alt"]
+        .iter()
+        .find_map(text)
+        .or_else(|| text(&"src").filter(|src| !src.starts_with("data:")))
+        .unwrap_or_default()
 }
 
 /// Elements that stay on their line.
@@ -361,6 +404,10 @@ impl<'a> Tag<'a> {
 
     fn text(&self, name: &str) -> Option<String> {
         self.attr(name).map(words).filter(|text| !text.trim().is_empty())
+    }
+
+    fn first(&self, names: &[&str]) -> Option<String> {
+        names.iter().find_map(|name| self.text(name))
     }
 }
 
@@ -449,7 +496,7 @@ fn literal(code: &str) -> Option<Value> {
     serde_json::from_str(&json).ok()
 }
 
-fn decode_entities(text: &str) -> String {
+pub(crate) fn decode_entities(text: &str) -> String {
     if !text.contains('&') {
         return text.to_owned();
     }
@@ -492,6 +539,33 @@ mod tests {
             let text = ui_block_text(&BLOCK[..end]);
             assert!(!text.contains("const") && !text.contains('{') && !text.contains('<'), "{end}: {text}");
         }
+    }
+
+    #[test]
+    fn pictures_read_as_their_captions_one_a_line() {
+        let block = r#"<Image src="a.png" alt="A window" caption="After" label="New" />
+<Image src="b.png" alt="Only alt" /><Image src="c.png" />
+<Gallery compare>
+  <Image src="d.png" caption="Plain rows" /><Image src="e.png" label="Before" alt="Rows" />
+</Gallery>
+<Gallery images={[{ src: "f.png", caption: "Dark mode" }, "g.png"]} />"#;
+        assert_eq!(ui_block_text(block), "After\nOnly alt\nc.png\nPlain rows\nBefore\nDark mode\ng.png");
+    }
+
+    #[test]
+    fn a_qr_code_never_prints_what_it_encodes() {
+        for name in ["QrCode", "QRCode", "QR"] {
+            let block = format!(
+                r#"<Text>Scan it</Text><{name} label="Sign in on your phone" value="secret-a" /><{name} value={{"secret-b"}} data="secret-c" />
+<{name} label="Again">secret-d{{"secret-e"}}<Stat label="secret-f" value="secret-g" /><Button>x</Button></Text>secret-h</{name}><Text>Done</Text>"#
+            );
+            assert_eq!(ui_block_text(&block), "Scan it\nSign in on your phone\nAgain\nDone", "{name}");
+            // A preview cuts a reply anywhere.
+            for end in (0..block.len()).filter(|&end| block.is_char_boundary(end)) {
+                assert!(!ui_block_text(&block[..end]).contains("secret"), "{end}");
+            }
+        }
+        assert_eq!(ui_block_text(r#"<QrCode value="secret" />"#), UI_BLOCK_FALLBACK);
     }
 
     #[test]

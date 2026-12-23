@@ -156,7 +156,7 @@ fn bearer(headers: &HeaderMap) -> Option<String> {
     headers.get(header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ").map(str::to_string)
 }
 
-const MAX_ASSET_BYTES: usize = kybern_protocol::methods::MAX_ASSET_BYTES as usize;
+pub(crate) const MAX_ASSET_BYTES: usize = kybern_protocol::methods::MAX_ASSET_BYTES as usize;
 
 async fn upload_asset(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
     let origin = allowed_asset_origin(&headers);
@@ -422,18 +422,21 @@ async fn get_thread_image(
             return (StatusCode::FORBIDDEN, "token cannot read images").into_response();
         }
         let Ok(Some(thread)) = state.store.thread_get(id) else { return (StatusCode::NOT_FOUND, "thread not found").into_response() };
-        let home = directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf());
         let reference = query.path.clone();
+        let store = state.store.clone();
         // Finding and reading the file blocks, and a hung network mount can block it for good: it runs on the blocking
         // pool, and the request gets an answer after IMAGE_READ_TIMEOUT whatever the thread is stuck on.
         let read = tokio::task::spawn_blocking(move || {
-            // Relative references resolve against the thread's folder; one that is gone (a removed worktree) still
-            // serves absolute and `~/` references.
-            let cwd = std::path::PathBuf::from(&thread.cwd);
-            let root = std::fs::canonicalize(&cwd).unwrap_or(cwd);
-            crate::thread_image::load(&root, home.as_deref(), &reference, MAX_ASSET_BYTES)
+            let (root, home) = crate::kept_images::folders(&thread);
+            match crate::thread_image::load(&root, home.as_deref(), &reference, MAX_ASSET_BYTES) {
+                // The file is gone, or its folder is: the copy kept when the reply showed it.
+                Err(ImageError::NotFound) => {
+                    crate::kept_images::load(&store, id, &reference).map(|image| (image, false)).ok_or(ImageError::NotFound)
+                }
+                live => live.map(|image| (image, true)),
+            }
         });
-        let image = match tokio::time::timeout(IMAGE_READ_TIMEOUT, read).await {
+        let (image, live) = match tokio::time::timeout(IMAGE_READ_TIMEOUT, read).await {
             Ok(Ok(Ok(image))) => image,
             Ok(Ok(Err(ImageError::NotFound))) => return IMAGE_NOT_FOUND.into_response(),
             Ok(Ok(Err(ImageError::TooLarge))) => return (StatusCode::PAYLOAD_TOO_LARGE, "images are limited to 50 MB").into_response(),
@@ -448,6 +451,9 @@ async fn get_thread_image(
                     .into_response();
             }
         };
+        if live {
+            state.orchestrator.keep_viewed_picture(id, &query.path);
+        }
         let (mime, bytes) = (image.mime, image.bytes);
         // Decodes run two at a time. The permit is taken once the bytes are in hand (a slow read holds none), and
         // owned inside spawn_blocking so a cancelled HTTP request cannot oversubscribe decodes.
@@ -545,7 +551,7 @@ async fn get_github_image(State(state): State<AppState>, headers: HeaderMap, Que
 }
 
 /// How long finding and reading a thread's image may take: a hung network mount can hold any step.
-const IMAGE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+pub(crate) const IMAGE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// A reference that names no regular file.
 const IMAGE_NOT_FOUND: (StatusCode, &str) =

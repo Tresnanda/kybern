@@ -29,6 +29,7 @@ mod github_review;
 mod harness_updates;
 mod http;
 mod integrations;
+mod kept_images;
 mod lead_git;
 mod link_icon;
 mod link_metadata;

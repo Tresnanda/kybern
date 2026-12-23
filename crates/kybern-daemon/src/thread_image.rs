@@ -31,9 +31,29 @@ pub(crate) struct Image {
 /// The image a thread's reference names, read whole, at most `limit` bytes. `root` is the thread's folder, `home` the
 /// user's (`~/`). Blocks.
 pub(crate) fn load(root: &Path, home: Option<&Path>, reference: &str, limit: usize) -> Result<Image, ImageError> {
-    let (path, meta) = resolve(root, home, reference).ok_or(ImageError::NotFound)?;
-    let file = open_regular(&path, &meta).map_err(|_| ImageError::NotFound)?;
-    read_image(file, meta.len(), limit)
+    find(root, home, reference).ok_or(ImageError::NotFound)?.read(limit)
+}
+
+/// The file behind a reference, found but not read.
+pub(crate) struct Found {
+    path: PathBuf,
+    pub meta: Metadata,
+    /// The form of the reference that named it ([`image_keys`]).
+    pub key: String,
+}
+
+impl Found {
+    pub(crate) fn read(&self, limit: usize) -> Result<Image, ImageError> {
+        let file = open_regular(&self.path, &self.meta).map_err(|_| ImageError::NotFound)?;
+        read_image(file, self.meta.len(), limit)
+    }
+}
+
+/// A picture kept in the daemon's own data folder.
+pub(crate) fn read_kept(path: &Path, limit: usize) -> Option<Image> {
+    let file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    read_image(file, len, limit).ok()
 }
 
 /// A file's bytes when it is an image: the size first (a file over the limit is not read at all), then the header (a
@@ -66,7 +86,13 @@ fn read_image(mut file: impl Read, len: u64, limit: usize) -> Result<Image, Imag
 /// share by then, but nothing is read from it). Device and kernel folders (`/dev`, `/proc`, `/sys`) are refused too:
 /// `/dev/fd/N` on macOS is a file the daemon has open.
 pub(crate) fn resolve(root: &Path, home: Option<&Path>, reference: &str) -> Option<(PathBuf, Metadata)> {
-    for target in image_targets(reference.trim(), root, home) {
+    find(root, home, reference).map(|found| (found.path, found.meta))
+}
+
+/// [`resolve`], with the form of the reference that named the file.
+pub(crate) fn find(root: &Path, home: Option<&Path>, reference: &str) -> Option<Found> {
+    for raw in raw_forms(reference.trim()) {
+        let Some(target) = image_target(&raw, root, home) else { continue };
         if !local_path(&target) || !drive_is_local(&target) {
             continue;
         }
@@ -76,7 +102,7 @@ pub(crate) fn resolve(root: &Path, home: Option<&Path>, reference: &str) -> Opti
         }
         let Ok(meta) = std::fs::metadata(&path) else { continue };
         if meta.is_file() && local_mount(&path, &meta) {
-            return Some((path, meta));
+            return Some(Found { path, meta, key: image_key(&raw) });
         }
     }
     None
@@ -210,37 +236,59 @@ pub(crate) fn open_regular(path: &Path, _expected: &Metadata) -> std::io::Result
     Ok(file)
 }
 
-/// Where a reference points, without touching the file system: `file://` stripped, `~/` expanded, relative paths
-/// joined to the thread's folder, `.` and `..` resolved lexically. The literal form first, then the percent-decoded one.
-fn image_targets(reference: &str, root: &Path, home: Option<&Path>) -> Vec<PathBuf> {
+/// The paths a reference may mean: `file://` stripped, the literal form first, then the percent-decoded one.
+fn raw_forms(reference: &str) -> Vec<String> {
     let literal = reference.strip_prefix("file://localhost").or_else(|| reference.strip_prefix("file://")).unwrap_or(reference);
-    let mut targets = Vec::new();
-    for raw in [Some(literal.to_string()), percent_decode(literal)].into_iter().flatten() {
-        if raw.is_empty() {
-            continue;
-        }
-        let joined = match raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
-            Some(rest) => match home {
-                Some(home) => home.join(rest),
-                None => continue,
-            },
-            None => root.join(&raw),
-        };
-        let mut target = PathBuf::new();
-        for part in joined.components() {
-            match part {
-                Component::CurDir => {}
-                Component::ParentDir => {
-                    target.pop();
-                }
-                part => target.push(part),
+    let mut forms = vec![literal.to_string()];
+    forms.extend(percent_decode(literal).filter(|decoded| decoded != literal));
+    forms.retain(|form| !form.is_empty());
+    forms
+}
+
+/// Where a path points, without touching the file system: `~/` expanded, relative paths joined to the thread's folder,
+/// `.` and `..` resolved lexically.
+fn image_target(raw: &str, root: &Path, home: Option<&Path>) -> Option<PathBuf> {
+    let joined = match raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        Some(rest) => home?.join(rest),
+        None => root.join(raw),
+    };
+    let mut target = PathBuf::new();
+    for part in joined.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                target.pop();
             }
-        }
-        if !targets.contains(&target) {
-            targets.push(target);
+            part => target.push(part),
         }
     }
-    targets
+    Some(target)
+}
+
+/// The names a kept copy of a reference may be under, in the order [`find`] tries them. They stay as the reply wrote
+/// them, relative to the thread's folder, so they outlive that folder; only `.` and `..` are resolved, so `./a.png` and
+/// `a.png` are one.
+pub(crate) fn image_keys(reference: &str) -> Vec<String> {
+    raw_forms(reference.trim()).iter().map(|raw| image_key(raw)).collect()
+}
+
+fn image_key(raw: &str) -> String {
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        return format!("~/{}", image_key(rest));
+    }
+    let mut key = PathBuf::new();
+    for part in Path::new(raw).components() {
+        match part {
+            Component::CurDir => {}
+            // One that climbs out of the thread's folder keeps its `..`.
+            Component::ParentDir if matches!(key.components().next_back(), None | Some(Component::ParentDir)) => key.push(".."),
+            Component::ParentDir => {
+                key.pop();
+            }
+            part => key.push(part),
+        }
+    }
+    key.to_string_lossy().into_owned()
 }
 
 fn percent_decode(text: &str) -> Option<String> {
@@ -283,7 +331,7 @@ fn image_mime(bytes: &[u8]) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ImageError, image_targets, local_path, percent_decode, read_image, resolve, special_path};
+    use super::{ImageError, image_target, local_path, percent_decode, raw_forms, read_image, resolve, special_path};
     use std::path::{Path, PathBuf};
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
@@ -292,6 +340,9 @@ mod tests {
     fn image_references_resolve_relative_absolute_home_and_file_urls() {
         let root = Path::new("/work/ade");
         let home = Path::new("/home/me");
+        let image_targets = |reference: &str, root: &Path, home: Option<&Path>| -> Vec<PathBuf> {
+            raw_forms(reference).iter().filter_map(|raw| image_target(raw, root, home)).collect()
+        };
         let targets = |reference: &str| image_targets(reference, root, Some(home));
         assert_eq!(targets(".screenshots/a.png"), [root.join(".screenshots/a.png")]);
         assert_eq!(targets("./shots/../a.png"), [root.join("a.png")]);
@@ -302,6 +353,23 @@ mod tests {
         assert!(image_targets("~/x.png", root, None).is_empty(), "no home folder, no `~/`");
         assert_eq!(percent_decode("a%20b%C3%A4.png").as_deref(), Some("a bä.png"));
         assert_eq!(percent_decode("plain.png"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_copys_name_is_the_reference_without_its_detours() {
+        use super::image_keys;
+        for reference in ["a.png", "./a.png", " shots/../a.png ", "file://a.png"] {
+            assert_eq!(image_keys(reference), ["a.png"], "{reference}");
+        }
+        assert_eq!(image_keys("shots/a%20b.png"), ["shots/a%20b.png", "shots/a b.png"]);
+        assert_eq!(image_keys("../other/./a.png"), ["../other/a.png"]);
+        assert_eq!(image_keys("x/../../a.png"), ["../a.png"]);
+        assert_eq!(image_keys("file:///tmp/x/../a.png"), ["/tmp/a.png"]);
+        assert_eq!(image_keys("/../a.png"), ["/a.png"]);
+        assert_eq!(image_keys("~/./a.png"), ["~/a.png"]);
+        assert_eq!(image_keys("~/../a.png"), ["~/../a.png"], "not the thread's own a.png");
+        assert!(image_keys("").is_empty());
     }
 
     #[test]
