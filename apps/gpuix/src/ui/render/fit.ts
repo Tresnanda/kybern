@@ -119,6 +119,13 @@ export function fitDrawing(fit: number, label: number): { scale: number; pans: b
   const floor = label ? LABEL_LEAST / label : 0
   return fit * GROWN >= floor ? { scale: fit, pans: false } : { scale: floor, pans: true }
 }
+/** The scale of a drawing that pans: the nearest to `scale` at which the edge of the room (`edge` px from its start) cuts through something.
+ *  Between two shapes it would look whole. `spans`: where its shapes and labels stand, in its own units. */
+export function cutScale(scale: number, edge: number, spans: readonly { from: number; to: number }[]): number {
+  const cuts = (at: number) => spans.some(s => s.from * at < edge - 6 && s.to * at > edge + 6)
+  for (let step = 0; step <= 8; step++) for (const by of [1 + step * 0.04, 1 - step * 0.025]) if (cuts(scale * by)) return scale * by
+  return scale
+}
 export const labelSize = (size: number, scale: number) => Math.max(LABEL_LEAST, Math.round(size * Math.min(1, scale) * 2) / 2)
 
 /** Where a label `wide` px wide starts, kept inside what it belongs to: the smallest box around its anchor that can hold it, else the

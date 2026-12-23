@@ -110,7 +110,7 @@ function needOf(cell: Cell | undefined): { want: number; least: number } {
   if (cell.nodes.every(isMark)) return { want: plain.want * 1.1 + cell.nodes.filter(n => n.kind === 'element').length * 16, least: Math.min(180, plain.least * 1.15 + 14) }
   return { want: Math.max(120, plain.want), least: Math.max(96, Math.min(140, plain.least)) }
 }
-/** A sentence squeezed to its longest word is a column of single words: it keeps this much, or the table scrolls. */
+/** Squeezed to its longest word a column reads one word at a time. A name keeps to two lines and a sentence keeps this much, or the table scrolls. */
 const SENTENCE = 100
 
 function fit(model: Model, width: number): { columns: Column[]; wide: boolean } {
@@ -121,7 +121,7 @@ function fit(model: Model, width: number): { columns: Column[]; wide: boolean } 
     // A heading wraps before a figure does.
     if (c.numeric) return { numeric: true, want: Math.min(round(Math.max(head, body)), Math.max(160, round(body))), least: round(Math.max(word, body)) }
     const want = Math.min(round(Math.max(head, body)), 360)
-    return { numeric: false, want, least: Math.min(want, Math.max(round(Math.min(word, 160)), want > 200 ? SENTENCE : 0)) }
+    return { numeric: false, want, least: Math.min(want, Math.max(round(Math.min(word, 160)), want > 200 ? SENTENCE : want * 0.55)) }
   })
   const { widths, gaps, scrolls } = fitTable(needs, width)
   return { wide: scrolls && width > 0, columns: model.columns.map((c, i) => ({ ...c, width: widths[i]!, gap: gaps[i]! })) }

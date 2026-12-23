@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import './index.ts'
 import { assignIds, el } from '../fixture.ts'
 import { spaced } from './flow.tsx'
-import { cardFits, columnSteps, fitCards, fitDrawing, fitFigures, fitLines, fitSegments, fitTable, labelSize, MARK_ROOM, settleLabel, type CardParts } from './fit.ts'
+import { cardFits, columnSteps, cutScale, fitCards, fitDrawing, fitFigures, fitLines, fitSegments, fitTable, labelSize, MARK_ROOM, settleLabel, type CardParts } from './fit.ts'
 import { wantedWidth } from './layout.tsx'
 import { textWidth } from './width.tsx'
 
@@ -60,6 +60,12 @@ describe('drawings', () => {
     expect(fitDrawing(0.65, 12)).toEqual({ scale: 0.65, pans: false })
     expect(fitDrawing(0.5, 12)).toEqual({ scale: 0.75, pans: true })
     expect(fitDrawing(0.3, 0)).toEqual({ scale: 0.3, pans: false })
+  })
+  test('one that pans is cut through a shape, not between two', () => {
+    const spans = [{ from: 130, to: 268 }, { from: 322, to: 352 }], scale = cutScale(0.75, 226, spans)
+    expect(spans.some(s => s.from * scale < 226 && s.to * scale > 226)).toBe(true)
+    expect(Math.abs(scale - 0.75)).toBeLessThan(0.15)
+    expect(cutScale(0.75, 226, [])).toBe(0.75)
   })
   test('a label stays in the box around it, else on the canvas', () => {
     expect(settleLabel(20, 40, 300, { from: 10, to: 90 })).toBe(20)

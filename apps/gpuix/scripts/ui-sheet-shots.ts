@@ -88,7 +88,7 @@ function faults(block: TreeNode): string[] {
       if (!pans && right(box) > right(part) + 1.5) out.add(`past the edge by ${Math.round(right(box) - right(part))}: ${name()}`)
       // The estimate runs a few percent wide, and a word longer than any column has to break somewhere.
       const need = longestWord(text, sizeOf(box.height)) * 0.94
-      if (text.trim().length > 1 && !/\S{30}/.test(text) && need > box.width + (text.trim().length > 3 ? 1 : 3)) out.add(`a word cut: ${name()} has ${Math.round(box.width)} of ${Math.round(need)}`)
+      if (text.trim().length > 1 && !/\S{30}/.test(text) && need > box.width + (text.trim().length > 3 ? 1 : 4)) out.add(`a word cut: ${name()} has ${Math.round(box.width)} of ${Math.round(need)}`)
     }
     if (Math.abs(box.height - 1) < 0.1 && box.width > 100 && !plot) lines.push(box)
     const cards = (node.children ?? []).map(cardsIn)

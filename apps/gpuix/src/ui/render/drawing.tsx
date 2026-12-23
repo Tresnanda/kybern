@@ -5,12 +5,12 @@
 // the same box (a document holds a shape's stroke, its fill, or both, in `#000` and tinted by the element). Text is not
 // drawn by the SVG raster: `Label`s are native text placed at their transformed point. Strokes are given in screen
 // pixels (default 2) whatever the scale.
-import { memo, useMemo } from 'react'
+import { memo, useMemo, useRef } from 'react'
 import type { UiElement, UiNode } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import { drawingLimit, UI_DRAW } from '../../../../../packages/kybern-client/src/ui/draw.ts'
 import { ink as alphaInk, useTheme } from '../../ui.tsx'
 import { UI_FONT } from './context.tsx'
-import { fitDrawing, labelSize, settleLabel } from './fit.ts'
+import { cutScale, fitDrawing, labelSize, settleLabel } from './fit.ts'
 import { apply, attr, IDENTITY, safePathData, safeTransform, svgDoc, transformMatrix, type Matrix } from './geometry.ts'
 import { bool, num, oneOf, str, textOf } from './props.ts'
 import { drawColor, INKS, textColor, type UiInk } from './tones.ts'
@@ -154,7 +154,14 @@ export const Drawing = memo(function Drawing({ node }: { node: UiElement }) {
   const smallest = useMemo(() => smallestLabel(node.children), [node.children])
   const pad = box > 0 && box < 320 ? 12 : 20, room = Math.max(1, box - pad * 2)
   // Its labels shrink with it to the least that is read; narrower still, it keeps that size and pans.
-  const { scale, pans } = box > 0 ? fitDrawing(drawingScale(room, units, smallest > 0), smallest) : { scale: 1, pans: false }
+  const { scale: fitted, pans } = box > 0 ? fitDrawing(drawingScale(room, units, smallest > 0), smallest) : { scale: 1, pans: false }
+  // Decided once for a width: its shapes may move, and the drawing must not breathe with them.
+  const cut = useRef({ key: '', scale: 1 }), key = `${box} ${fitted} ${node.open ? node.children.length : ''}`
+  if (pans && cut.current.key !== key) {
+    const { labels, boxes } = drawingLayers(node.children, fitted, Math.max(units.width, units.height))
+    cut.current = { key, scale: cutScale(fitted, box - pad, [...boxes.map(b => ({ from: b.x, to: b.x + b.width })), ...labels.map(l => { const wide = textWidth(l.text, LABEL_SIZE[l.size]), from = l.x - (l.anchor === 'start' ? 0 : l.anchor === 'middle' ? wide / 2 : wide); return { from, to: from + wide } })]) }
+  }
+  const scale = pans ? cut.current.scale : fitted
   const w = units.width * scale, h = units.height * scale
   const { layers, labels, boxes } = useMemo(() => drawingLayers(node.children, scale, Math.max(units.width, units.height)), [node.children, scale, units.width, units.height])
   const viewBox = `0 0 ${units.width} ${units.height}`
