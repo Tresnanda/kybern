@@ -32,6 +32,8 @@ export interface UiComponentSpec {
   props: Readonly<Record<string, PropSpec>>;
   /** What its children are, for the guide: none (`/>`), text, or any. */
   children: "none" | "text" | "any";
+  /** Works, but is not in the guide's signatures: an agent learns it from instructions of its own. */
+  unlisted?: boolean;
 }
 
 export const UI_TONES = ["neutral", "accent", "info", "success", "warning", "danger"] as const;
@@ -229,6 +231,10 @@ const SPECS: UiComponentSpec[] = [
     NumberField: { value: n(), onChange: fn, label: s(), min: rare(n()), max: rare(n()), step: rare(n(1)) },
     Choice: { options: opts, onChoose: fn, label: s() },
   }),
+  // Inside it an element's `style` counts and HTML names work: `frameParts.ts` reads those, not this list.
+  ...spec("drawing", "any", {
+    Frame: { width: n(undefined, 40, 2400), height: n(undefined, 40, 4000), device: e(["phone", "window", "none"], "none"), caption: s(), note: s(), selected: b(), status: e(["auto", "light", "dark", "none"], "auto"), style: json },
+  }).map((c) => ({ ...c, unlisted: true })),
   ...spec("project", "none", {
     File: { path: s(""), line: n(undefined, 1), endLine: n(undefined, 1) },
     Diff: { path: s(), base: s(), head: s() },
@@ -491,6 +497,6 @@ export function catalogSignatures(): string {
     `Props: p text, p:n number, p? flag, p=a|b first is default, p:fn handler, p:[] list (options: strings or {label,value}).`,
     `tone=${UI_TONES.join("|")} gap=${UI_GAPS.join("|")} ink=ink|muted|tone icon=${GUIDE_ICONS.join("|")}|…`,
   ];
-  for (const c of SPECS) lines.push(signatureOf(c));
+  for (const c of SPECS) if (!c.unlisted) lines.push(signatureOf(c));
   return lines.join("\n");
 }

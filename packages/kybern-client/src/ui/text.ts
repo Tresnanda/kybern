@@ -34,6 +34,7 @@ const BLOCK = new Set([
   "Gallery",
   "QrCode",
   "Drawing",
+  "Frame",
   "Slider",
   "Switch",
   "Checkbox",
@@ -151,6 +152,9 @@ function elementText(el: UiElement, depth: number): string {
       return p.label ? `[QR code: ${str(p.label)}]` : "[QR code]";
     case "Drawing":
       return "[Drawing]";
+    // A mockup's words without its picture read as noise.
+    case "Frame":
+      return `[Mockup${p.caption ? `: ${str(p.caption)}` : ""}]${p.note ? ` ${str(p.note)}` : ""}`;
     case "Button":
       return `[${inline(el.children)}]`;
     case "Slider":

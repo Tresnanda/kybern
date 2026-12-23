@@ -3,6 +3,7 @@ import test from "node:test";
 import { createUiBlockSession } from "../src/ui/session.ts";
 import { UI_FIXTURES } from "../src/ui/fixtures/index.ts";
 import { uiPlainText } from "../src/ui/text.ts";
+import { FRAME_PARTS } from "../src/ui/frameParts.ts";
 import { catalogSignatures, coerceProps, UI_CATALOG, uiLevelText } from "../src/ui/catalog.ts";
 import { fakeHost, fakeTimers, plainCompiler, settle, sucraseCompiler, vmSandbox } from "./ui-fakes.mjs";
 
@@ -385,7 +386,7 @@ test("the catalog coerces props and its signatures stay small and complete", () 
   assert.deepEqual(coerceProps("Heading", { level: 9 }), { level: 3 });
   assert.equal(coerceProps("Button", { onClick: "alert()" }).onClick, undefined);
   const sig = catalogSignatures();
-  for (const name of Object.keys(UI_CATALOG)) assert.match(sig, new RegExp(`^${name}\\b`, "m"));
+  for (const name of Object.keys(UI_CATALOG)) if (!UI_CATALOG[name].unlisted) assert.match(sig, new RegExp(`^${name}\\b`, "m"));
   assert.ok(sig.length < 2700, `${sig.length} chars`);
 });
 
@@ -477,7 +478,7 @@ test("whatever JSON a realm answers, the session stays up and draws only checked
     return (x >>> 0) % n;
   };
   const pick = (list) => list[below(list.length)];
-  const KEYS = ["nodes", "actions", "intervals", "load", "loop", "handlerError", "saved", "kind", "id", "type", "props", "children", "text", "code", "detail", "open", "slot", "ms", "$handler", "onClick", "options", "value", "label", "data", "src", "path", "target", "url", "__proto__", "constructor", "length", "toString", "message"];
+  const KEYS = ["nodes", "actions", "intervals", "load", "loop", "handlerError", "saved", "kind", "id", "type", "props", "children", "text", "code", "detail", "open", "slot", "ms", "$handler", "onClick", "options", "value", "label", "data", "src", "style", "path", "target", "url", "__proto__", "constructor", "length", "toString", "message"];
   const LEAVES = [null, true, false, 0, -1, 1e308, 1.5, "", "x", "element", "text", "error", "Button", "Choice", "Image", "reply", "open", "copy", "url", "file", "javascript:alert(1)", "../x", "0", "0#onClick", "$choose:0", "\ud800", "x".repeat(700), "__proto__"];
   const json = (depth) => {
     if (depth > 6 || below(4) === 0) return JSON.stringify(pick(LEAVES));
@@ -500,7 +501,7 @@ test("whatever JSON a realm answers, the session stays up and draws only checked
       drawn.nodes++;
       assert.ok(Object.isFrozen(n) && typeof n.id === "string");
       if (n.kind !== "element") return assert.equal(typeof (n.text ?? n.message), "string");
-      assert.ok(Object.hasOwn(UI_CATALOG, n.type));
+      assert.ok(Object.hasOwn(UI_CATALOG, n.type) || FRAME_PARTS.has(n.type));
       for (const v of Object.values(n.props)) if (typeof v === "object" && v !== null && "$handler" in v) refs.push(v.$handler);
     });
     drawn.handlers += refs.length;

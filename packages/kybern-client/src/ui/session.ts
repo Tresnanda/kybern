@@ -25,8 +25,11 @@ import {
   type UiJson,
   type UiNode,
   type UiOpenTarget,
+  type UiProp,
 } from "./contract.ts";
 import { coerceProps } from "./catalog.ts";
+import { FRAME } from "./frame.ts";
+import { frameElement } from "./frameParts.ts";
 import { errorMessage } from "../problem.ts";
 import { emitMarkup, resolveComponentRefs, type UiProgramPart } from "./program.ts";
 import { UI_PROP_VALUES, UI_REALM, UI_SAVED_CHARS, realmPrelude, type UiRealmErrorCode } from "./realm.ts";
@@ -245,6 +248,10 @@ class Committer {
   /** Ids in use, with the number the next node of the same id tries. */
   private ids = new Map<string, number>();
   private stopped = false;
+  /** Frames around the element being read: inside one, `style` counts (`frameParts.ts`). */
+  private frames = 0;
+  private blurs = 0;
+  private pictures = 0;
 
   private readonly prev: ReadonlyMap<string, UiNode>;
   private readonly limits: typeof UI_LIMITS;
@@ -314,7 +321,10 @@ class Committer {
       return;
     }
     const rawProps = r.props && typeof r.props === "object" && !Array.isArray(r.props) ? (r.props as Record<string, unknown>) : {};
-    const props = coerceProps(r.type, this.cleanProps(rawProps));
+    const clean = this.cleanProps(rawProps);
+    const part = this.frames > 0 ? frameElement({ id, type: r.type, props: clean, children: Array.isArray(r.children) ? r.children : [] }) : null;
+    const type = part ? part.type : r.type, kids = part ? part.children : r.children;
+    const props = part ? this.frameProps(part.props) : coerceProps(type, clean);
     if (props === null) {
       // Not in the catalog: its children render in its place.
       if (Array.isArray(r.children)) {
@@ -322,21 +332,23 @@ class Committer {
       }
       return;
     }
-    checkReferences(r.type, props);
-    if (r.type === "Choice" && !props.onChoose) props.onChoose = { $handler: `$choose:${id}` };
+    checkReferences(type, props);
+    if (type === "Choice" && !props.onChoose) props.onChoose = { $handler: `$choose:${id}` };
     for (const prop of Object.keys(props)) {
       const v = props[prop];
-      if (isHandlerRef(v)) this.handlers.set(v.$handler, { type: r.type, prop });
+      if (isHandlerRef(v)) this.handlers.set(v.$handler, { type, prop });
     }
     this.count++;
     const prev = this.prev.get(id);
     const prevChildren = prev && prev.kind === "element" ? prev.children : undefined;
-    const children = this.list(r.children, id, depth + 1, nest + 1, prevChildren);
+    if (type === "Frame") this.frames++;
+    const children = this.list(kids, id, depth + 1, nest + 1, prevChildren);
+    if (type === "Frame") this.frames--;
     const open = r.open === true;
     if (
       prev &&
       prev.kind === "element" &&
-      prev.type === r.type &&
+      prev.type === type &&
       (prev.open === true) === open &&
       prev.children === children &&
       jsonEqual(prev.props, props)
@@ -345,11 +357,19 @@ class Committer {
       out.push(prev);
       return;
     }
-    const node: UiNode = { kind: "element", id, type: r.type, props: Object.freeze(props), children };
+    const node: UiNode = { kind: "element", id, type, props: Object.freeze(props), children };
     if (open) node.open = true;
     Object.freeze(node);
     this.next.set(id, node);
     out.push(node);
+  }
+
+  /** A frame part's props: already plain; the costly ones are counted over the whole block. */
+  private frameProps(props: Record<string, unknown>): Record<string, UiProp> {
+    const style = props.style as Record<string, unknown> | undefined;
+    if (style && (style.backdropFilter ?? style.WebkitBackdropFilter) !== undefined && ++this.blurs > FRAME.blurs) props = { ...props, style: { ...style, backdropFilter: "none", WebkitBackdropFilter: "none" } };
+    if (props.layers && ++this.pictures > FRAME.pictures) props = { ...props, layers: [] };
+    return Object.fromEntries(Object.entries(props).filter(([, v]) => v !== undefined)) as Record<string, UiProp>;
   }
 
   private cleanProps(raw: Record<string, unknown>): Record<string, unknown> {
@@ -420,7 +440,7 @@ function checkReferences(type: string, props: Record<string, unknown>): void {
   const keep = (name: string, check: (v: unknown) => string | undefined) => {
     if (props[name] !== undefined && props[name] !== "" && check(props[name]) === undefined) delete props[name];
   };
-  if (type === "Image") keep("src", (v) => (typeof v === "string" && /^https:/i.test(v) ? checkUrl(v) : checkPath(v)));
+  if (type === "Image" || type === "FrameImage") keep("src", (v) => (typeof v === "string" && /^https:/i.test(v) ? checkUrl(v) : checkPath(v)));
   if (type === "File" || type === "Diff") keep("path", checkPath);
   if (type === "Diff") {
     keep("base", checkRevision);
