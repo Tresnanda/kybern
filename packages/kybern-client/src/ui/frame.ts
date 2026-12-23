@@ -545,7 +545,7 @@ export function frameCanvas(props: Readonly<Record<string, unknown>>): { device:
   const device = props.device === "phone" || props.device === "window" ? props.device : "none";
   const base = device === "none" ? FRAME.bare : FRAME[device];
   const width = within(number(props.width) ?? base.width, FRAME.least, FRAME.most);
-  const height = number(props.height) ?? (device === "phone" ? Math.round((width * FRAME.phone.height) / FRAME.phone.width) : undefined);
+  const height = number(props.height) ?? (device === "none" ? undefined : Math.round((width * FRAME[device].height) / FRAME[device].width));
   const radius = device === "phone" ? Math.round((width / FRAME.phone.width) * FRAME.phone.radius) : base.radius;
   return { device, width, radius, ...(height !== undefined ? { height: within(height, FRAME.least, FRAME.tallest) } : {}) };
 }

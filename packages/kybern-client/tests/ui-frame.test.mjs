@@ -79,6 +79,8 @@ test("text style is handed down, and with no colour named it reads on the fill",
 });
 
 test("a canvas is one picture at any size", () => {
+  const window = frameCanvas({ device: "window" });
+  assert.deepEqual([window.width, window.height], [1100, 700], "a window keeps the size the guide promises");
   const phone = frameCanvas({ device: "phone" });
   assert.deepEqual([phone.width, phone.height], [390, 844]);
   assert.equal(frameScale(phone, 195, 5000), 0.5);
