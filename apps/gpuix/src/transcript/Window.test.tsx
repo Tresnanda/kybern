@@ -65,3 +65,30 @@ test('prepending keys preserves mounted bodies before native metadata reaches it
  }finally{root.unmount()}
  expect(mounted.size).toBe(0);expect(observers.size).toBe(0)
 })
+
+test('a redraw after a finished reply splits into rows keeps its last rows mounted',async()=>{
+ let anchor=[1,834],listId=0,token=0,split:()=>void=()=>{},redraw:()=>void=()=>{}
+ const targets=new Map<number,unknown>(),observers=new Map<number,(error:null,event:unknown)=>void>(),mounted=new Set<string>()
+ const renderer={applyBatch(json:string){for(const [op,id,value] of JSON.parse(json))if(op==='createElement'&&value==='virtual-list')listId=id;return []},setWindowKeyEvents(){},setWindowSelectionChange(){},getSelectedText(){return null},getListScrollTop(){return anchor},addLayoutObserver(target:unknown,callback:(error:null,event:unknown)=>void){observers.set(++token,callback);targets.set(token,target);return token},removeLayoutObserver(id:number){observers.delete(id);targets.delete(id)},isLayoutObserverActive(id:number){return observers.has(id)}}
+ let measure:(key:string,height:number)=>void=()=>{}
+ function Body({rowKey}:{rowKey:string}){useEffect(()=>{mounted.add(rowKey);return()=>{mounted.delete(rowKey)}},[rowKey]);return <text>{rowKey}</text>}
+ function List(){
+  const[done,setDone]=useState(false),[,again]=useState(0),list=useRef<PublicInstance|null>(null)
+  split=()=>setDone(true);redraw=()=>again(n=>n+1)
+  const keys=done?FINISHED:RUNNING,window=useTranscriptWindow(keys,list,1100,'thread',0,done?[52,0,160,10,240,10,160,35]:[52])
+  measure=window.measure
+  return <virtual-list ref={list}>{keys.slice(window.range.start,window.range.end).map(rowKey=><TranscriptSlot key={rowKey} rowKey={rowKey} mounted={true} height={window.height(rowKey)} measure={window.measure} sync={window.sync}><Body rowKey={rowKey}/></TranscriptSlot>)}</virtual-list>
+ }
+ const paint=(scrollTop:number[],frame:number)=>{anchor=scrollTop;const callback=[...observers].find(([id])=>targets.get(id)===listId)?.[1];flushSync(()=>callback!(null,{elementId:listId,rect:null,scrollTop,frame}))}
+ const root=createRoot(renderer),settle=async()=>{await Bun.sleep(1);flushSync(()=>{});await Bun.sleep(1)}
+ try{
+  flushSync(()=>root.render(<List/>));measure('turn',1742);paint([1,834],1);await settle()
+  flushSync(split);await settle();expect(mounted.has('footer')).toBe(true)
+  // The block's real height arrives, and the list follows its tail into it.
+  measure('block',2054);measure('text',46);measure('footer',36);paint([5,1238],2);await settle()
+  flushSync(redraw);await settle()
+  expect([...mounted]).toContain('text');expect([...mounted]).toContain('footer')
+ }finally{root.unmount()}
+ expect(observers.size).toBe(0)
+})
+const RUNNING=['turn'],FINISHED=['turn','images','intro','gap','block','gap2','text','footer']

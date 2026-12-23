@@ -11,6 +11,7 @@
 - **Fits every size.** Cards, figures, tables, charts and drawings now pick a layout for the width they have, from a narrow split to a wide window. Words no longer break in half, and choosing an option doesn't move the others.
 - **Smooth sliders.** On the desktop, a slider's knob follows your pointer instead of jumping from step to step, and keeps following it when you drag past the slider.
 - **Pictures that stay.** A picture in a reply is kept with the conversation, so it still shows after its file or worktree is deleted. Up to 2 GB is kept, and the oldest go first.
+- **No more missing endings.** When text followed something an agent drew, the last lines of the answer sometimes didn't appear until you scrolled. They now always do.
 - **Fewer HTML pages.** Agents now draw screenshots, mockups, tables and charts this way, and keep HTML pages for things like 3D and audio.
 - **On your phone too.** Kybern 0.3.0 for Android gets all of this as an app update, with nothing to install.
 
