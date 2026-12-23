@@ -1,6 +1,7 @@
 # Mockups: `Frame`
 
-A `Frame` in a ```ui block is a canvas for a mockup of an app or a page. Inside it you draw freely with `style`, as in React.
+A `Frame` in a ```ui block is a canvas for a mockup of an app, a window or a screen. (A website or landing page is an HTML file
+opened with `kybern_preview_open`, so it can be scrolled and resized like the real one.) Inside it you draw freely with `style`, as in React.
 Outside it nothing changes: catalog components, no styles.
 
 ```ui

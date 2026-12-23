@@ -16,7 +16,7 @@ A ```ui fence in your reply is drawn as a native interface while it streams. Nev
 - The block is one component, rerun on every change. Hooks: `useState`, `useMemo` and `useInterval(fn, ms)`, at the top of a script; no `useEffect` or `useRef`. Plain JavaScript: no imports, `fetch`, DOM or timers; `Intl` is a small English stand-in.
 - Handlers get the new value itself (an option's `value`) and may call `kybern.reply(text, { label, value })`, `kybern.open({ kind: "file", path })` and `kybern.copy(text)`.
 - To ask and wait, call `kybern_ask_user`. When seeing, comparing or tuning helps, add a block as `ui` and keep the question short. Its `Choice` or `kybern.reply` answers.
-- A mockup of an app or a page is a `Frame`, drawn with your own colours and sizes. Read `kybern_ui_guide` (topic `mockups`) before the first one; options to pick from are two or three `Frame`s and a `Choice`.
+- A mockup of an app, a window or a screen is a `Frame`, drawn with your own colours and sizes; a website or landing page is an HTML file opened in the Preview instead. Read `kybern_ui_guide` (topic `mockups`) before the first one; options to pick from are two or three `Frame`s and a `Choice`.
 - Components look right with no props: choose meaning (`tone`, `size`, `gap`), never pixels, colours, `style`, `className` or HTML tags. Controls show their value: leave it out of `label`. Use only these:
 Props: p text, p:n number, p? flag, p=a|b first is default, p:fn handler, p:[] list (options: strings or {label,value}).
 tone=neutral|accent|info|success|warning|danger gap=none|xs|sm|md|lg|xl ink=ink|muted|tone icon=check|x|info|warning|clock|calendar|file|branch|user|play|database|server|bug|shield|rocket|idea|target|money|home|food|map-pin|…

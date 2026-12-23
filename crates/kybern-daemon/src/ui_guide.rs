@@ -12,7 +12,7 @@ const MOCKUPS: &str = include_str!("ui_guide_mockups.md");
 pub(crate) fn definition() -> kybern_drivers::NativeToolDefinition {
     kybern_drivers::NativeToolDefinition {
         name: TOOL.into(),
-        description: "Read how to draw a mockup of an app or a page natively in a ```ui block (`Frame`): its parts, styles, icons and sizes. Call it once before your first mockup in a conversation. Read-only.".into(),
+        description: "Read how to draw a mockup of an app, a window or a screen natively in a ```ui block (`Frame`): its parts, styles, icons and sizes. Call it once before your first mockup in a conversation. Read-only.".into(),
         input_schema: json!({
             "type": "object", "additionalProperties": false,
             "properties": {"topic": {"type": "string", "enum": ["mockups"]}},

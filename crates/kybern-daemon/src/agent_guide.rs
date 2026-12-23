@@ -85,7 +85,7 @@ A ```ui fence in your reply is drawn as a native interface while it streams. Nev
 "#;
 
 /// Drawing a mockup. Its instructions are a page long, so they are read when one is wanted (`ui_guide.rs`).
-const KYBERN_UI_MOCKUPS: &str = "- A mockup of an app or a page is a `Frame`, drawn with your own colours and sizes. Read `kybern_ui_guide` (topic `mockups`) before the first one; options to pick from are two or three `Frame`s and a `Choice`.\n";
+const KYBERN_UI_MOCKUPS: &str = "- A mockup of an app, a window or a screen is a `Frame`, drawn with your own colours and sizes; a website or landing page is an HTML file opened in the Preview instead. Read `kybern_ui_guide` (topic `mockups`) before the first one; options to pick from are two or three `Frame`s and a `Choice`.\n";
 
 /// Asking with a block. Only for sessions that have the tool.
 const KYBERN_UI_ASK: &str = "- To ask and wait, call `kybern_ask_user`. When seeing, comparing or tuning helps, add a block as `ui` and keep the question short. Its `Choice` or `kybern.reply` answers.\n";
