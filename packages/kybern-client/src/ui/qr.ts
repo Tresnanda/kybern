@@ -287,4 +287,4 @@ export function uiQrSide({ size }: UiQr, want: number, room: number): number {
 /** What a reader hears and what an error may say: the label, never the value, which may be a secret. */
 export const uiQrName = (value: string, label?: string): string => (label && !label.includes(value) ? `QR code: ${label}` : "QR code");
 /** The word for copying it. */
-export const uiQrCopy = (value: string): string => (/^[a-z][a-z0-9+.-]*:\S+$/i.test(value) ? "Copy link" : "Copy text");
+export const uiQrCopy = (value: string): string => (/^(?:[a-z][a-z0-9+.-]*:\/\/|mailto:|tel:)\S+$/i.test(value) ? "Copy link" : "Copy text");
