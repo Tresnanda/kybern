@@ -53,7 +53,7 @@ async function remotePicture(url: string, signal: AbortSignal): Promise<string> 
 }
 
 /** Why a picture is not there, in the few words its place has room for. */
-const SHORT: Record<number, string> = { 401: 'No access to this machine', 403: 'No access to this machine', 404: 'File not found', 413: 'Larger than 50 MB', 415: 'Not a picture' }
+const SHORT: Record<number, string> = { 401: 'No access', 403: 'No access', 404: 'Not found', 413: 'Over 50 MB', 415: 'Not a picture' }
 
 /** Each picture's file and size, in order, and what asks for one again. `settled`: every size that will come is here. */
 export function usePictures(pictures: readonly UiPicture[]): { states: PictureState[]; settled: boolean; retry: (index: number) => void } {

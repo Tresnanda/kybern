@@ -111,7 +111,7 @@ function Pictures({ id, parts, compare, device, tallest }: { id: string; parts: 
         {compare && mine.length > 1 ? <Compare id={part.id} shown={mine} tile={tile} device={device} /> : <Rows shown={mine} tile={tile} device={device} />}
       </div>
     })}
-    {folded && <div style={{ display: 'flex', flexDirection: 'row' }}><Button variant="ghost" size="sm" testId={`ui-${id}-more`} onClick={() => setAll(true)}>{everything.length > UI_DRAW.pictures ? `Show ${UI_DRAW.pictures} of ${everything.length} pictures` : `Show all ${everything.length} pictures`}</Button></div>}
+    {folded && <div style={{ display: 'flex', flexDirection: 'row', marginLeft: -8 }}><Button variant="ghost" size="sm" testId={`ui-${id}-more`} onClick={() => setAll(true)}>{everything.length > UI_DRAW.pictures ? `Show ${UI_DRAW.pictures} of ${everything.length} pictures` : `Show all ${everything.length} pictures`}</Button></div>}
     {!folded && <LeftOut shown={pictures.length} total={everything.length} noun="pictures" />}
     {open && viewed?.state.kind === 'ready' && <ImageViewer testId="image-lightbox" src={viewed.state.file} label={uiPictureName(viewed.picture)} from={open.from} source={() => place(open.index)}
       {...(ready.length > 1 ? { among: { index: ready.indexOf(viewed), count: ready.length, caption: captionOf(viewed.picture), go: (next: number) => setOpen(o => o && { ...o, index: ready[next]!.index }) } } : {})}
@@ -193,11 +193,13 @@ function Absent({ picture, state, size }: { picture: UiPicture; state: Extract<P
   const t = useTheme()
   const name = uiFileName(picture.src) || uiPictureName(picture)
   const act = state.kind === 'ask' ? 'Load' : state.retry ? 'Try again' : null
-  const line = (text: string, color: string, weight?: number): ReactNode => <Label color={color} size={CAPTION.size} lineHeight={CAPTION.lineHeight} {...(weight ? { weight } : {})} truncate style={{ maxWidth: size.width - 16, textAlign: 'center' }}>{text}</Label>
+  const tall = size.height > 110
+  // The reason wraps where there is height for it; a file's name has no place to break.
+  const line = (text: string, color: string, weight?: number, wraps = false): ReactNode => <Label color={color} size={CAPTION.size} lineHeight={CAPTION.lineHeight} {...(weight ? { weight } : {})} truncate={!wraps} style={{ maxWidth: size.width - 16, textAlign: 'center', ...(wraps ? { whiteSpace: 'normal' } : {}) }}>{text}</Label>
   return <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', width: size.width, height: size.height, gap: 2, pointerEvents: 'none' }}>
-    {size.height > 110 && <svg source={T.image} style={{ width: 18, height: 18, marginBottom: 4, color: t.textSecondary }} />}
+    {tall && <svg source={T.image} style={{ width: 18, height: 18, marginBottom: 4, color: t.textSecondary }} />}
     {line(name, t.text, 500)}
-    {line(state.kind === 'ask' ? `From ${state.host}` : state.reason, t.textSecondary)}
+    {line(state.kind === 'ask' ? `From ${state.host}` : state.reason, t.textSecondary, undefined, tall)}
     {act && size.height > 80 && line(act, t.text, 500)}
   </div>
 }
