@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chartModel, closest } from "../src/kui/render/chartModel.ts";
-import { arrange, cellFile, cellNeed, fileLabel, fitColumns, fitTable, isClock, rowWithNote, splitQuantity } from "../src/kui/render/metrics.ts";
+import { axisSteps, barsLieDown, chartModel, closest, isSequence } from "../src/kui/render/chartModel.ts";
+import { drawingShape, fitDrawing } from "../src/kui/render/drawingFit.ts";
+import { arrange, cardEdge, cardLines, cellFile, cellNeed, fileLabel, fitColumns, fitTable, isClock, packRow, rowWithNote, ruled, splitQuantity, textWidth } from "../src/kui/render/metrics.ts";
 import { settling } from "../src/kui/settle.ts";
 
 const el = (type, props = {}, children = [], id = type) => ({ kind: "element", id, type, props, children });
@@ -118,4 +119,85 @@ test("project rows join into one list, with an item's note inside its row", () =
   assert.equal(rowWithNote(item).row.type, "File");
   assert.equal(rowWithNote(item).note.length, 1);
   assert.equal(rowWithNote(el("Item", {}, [text("plain")])), null);
+});
+
+const card = (id, props) => el("Card", { title: id, icon: "server", onClick: { $handler: `h${id}` }, selected: false, ...props }, [], id);
+
+test("a card's words never break: its icon goes above them, and the set drops to a list only after that", () => {
+  const parts = [card("Daemon", { subtitle: "190K lines", selected: true }), card("Desktop", { subtitle: "160K lines" }), card("Mobile", { subtitle: "68K lines" }), card("Drivers", { subtitle: "60K lines" })];
+  // The reported one: two columns of 133 points, where "Daemon" beside its icon and the mark had 26.
+  const cell = fitColumns(parts, 278, 12, 2, 1, true);
+  assert.deepEqual([cell.columns, cell.width, cell.head], [2, 133, "above"]);
+  assert.equal(cardLines(parts[0], "beside", 133 - cardEdge(parts[0], true), 1, true), null);
+  assert.deepEqual(cardLines(parts[0], "above", 133 - cardEdge(parts[0], true), 1, true), { title: 1, subtitle: 1 });
+  assert.equal(fitColumns(parts, 678, 12, 2, 1, true).head, "beside");
+  // Whatever the width and the reader's text size, the form that was chosen holds every word.
+  for (const factor of [1, 1.3, 1.6]) for (let width = 238; width <= 678; width += 10) {
+    const fit = fitColumns(parts, width, 12, 4, factor, true);
+    assert.ok(parts.every((p) => cardLines(p, fit.head, fit.width - cardEdge(p, true), factor, true)), `${width} at ${factor}`);
+    assert.notEqual(fit.columns, 3);
+  }
+});
+
+test("choosing a card changes neither the set's form nor its columns", () => {
+  const set = (chosen) => ["Weekend", "Week", "Month"].map((t) => card(t, { subtitle: "Two days, one bag", selected: t === chosen }));
+  for (const width of [238, 278, 311, 348, 678]) {
+    const [a, b] = ["Weekend", "Month"].map((chosen) => fitColumns(set(chosen), width, 12, 3, 1, true));
+    assert.deepEqual(a, b);
+    // None chosen yet: the mark still has its room.
+    assert.deepEqual(fitColumns(set(""), width, 12, 3, 1, true), a);
+  }
+});
+
+test("figures whose hints run on are rows, and three are never two and one", () => {
+  const stat = (label, value, hint) => el("Stat", { label, value, hint }, [], label);
+  const size = [stat("Lines of code", "560K", "Rust and TypeScript, tests included"), stat("Commits", "2,418"), stat("Contributors", "14")];
+  const phone = fitColumns(size, 278, 25, 3, 1, true, 17);
+  assert.deepEqual([phone.columns, phone.statRows], [1, true]);
+  assert.equal(fitColumns(size, 678, 25, 3, 1, true, 17).columns, 3);
+  for (let width = 238; width < 678; width += 10) assert.notEqual(fitColumns(size, width, 25, 3, 1, true, 17).columns, 2);
+});
+
+test("bars along a line of time stand up and thin their names; a few long names lie down", () => {
+  const model = (names) => chartModel(el("Chart", { kind: "bar", x: "n", y: "v", data: names.map((n, i) => ({ n, v: i + 1 })) }));
+  const weeks = ["Aug 3", "Aug 10", "Aug 17", "Aug 24", "Aug 31", "Sep 7", "Sep 14", "Sep 21", "Sep 28", "Oct 5", "Oct 12", "Oct 19"];
+  assert.equal(barsLieDown(model(weeks), 278, 1), false);
+  for (const names of [["Monday", "Tuesday", "Wednesday", "Thursday"], ["2024 Q1", "2024 Q2", "2024 Q3"], ["09:00", "10:00", "11:00"], ["KW 1", "KW 2", "KW 3", "KW 4", "KW 5"]]) assert.ok(isSequence(names), names.join());
+  for (const names of [["Unit tests", "Integration tests", "Lint"], ["Alpha 4", "Beta 5", "Gamma 2", "Delta 3", "Omega 1"]]) assert.ok(!isSequence(names), names.join());
+  assert.equal(barsLieDown(model(["Compile the workspace", "Integration tests", "Unit tests", "Lint"]), 278, 1), true);
+  // Even steps that keep both ends where they can; else a line keeps its last point.
+  assert.deepEqual(axisSteps(13, 3), [0, 3, 6, 9, 12]);
+  assert.deepEqual(axisSteps(12, 3), [0, 3, 6, 9]);
+  assert.deepEqual(axisSteps(14, 4, true), [1, 5, 9, 13]);
+});
+
+test("a control in a row has room for its label and value, or a line of its own", () => {
+  const row = [el("Select", { label: "Region", options: ["Europe", "United States"] }), el("Switch", { label: "Audit log" }), el("Button", {}, [text("Apply")])];
+  assert.equal(packRow([row[2]], 278, 12, 1), null);
+  const narrow = packRow(row, 278, 28, 1);
+  assert.deepEqual(narrow.map((line) => line.map((c) => c.node.type)), [["Select"], ["Switch", "Button"]]);
+  assert.equal(narrow[0][0].width, 278);
+  assert.equal(packRow(row, 678, 28, 1).length, 1);
+});
+
+test("a drawing pans before its words leave their boxes, and one that moves keeps its size", () => {
+  const label = (x, y, words, props = {}) => el("Label", { x, y, ...props }, [text(words)], words + x);
+  const flow = [0, 130, 260, 380].flatMap((x, i) => [el("Rect", { x: 10 + x, y: 40, width: 90, height: 44 }, [], `r${x}`), label(55 + x, 66, ["Browser", "Load balancer", "API server", "Postgres"][i], { anchor: "middle" })]);
+  const { room, boxes } = drawingShape(flow, 480);
+  const phone = fitDrawing({ width: 480, box: 262, pad: 8, most: 1.6, room, boxes, factor: 1 });
+  assert.ok(phone.pans && phone.text * 12 * phone.scale >= 9.4);
+  assert.ok(textWidth("Load balancer", 12) * phone.text <= 90);
+  assert.equal(fitDrawing({ width: 480, box: 680, most: 1.6, room, boxes, factor: 1 }).pans, false);
+  // Labels that circle a sun pass each other and cross their orbits: that never changes how large the drawing is.
+  for (let day = 0; day < 400; day += 7) {
+    const planets = [38, 62, 88, 116].flatMap((orbit, i) => { const a = day / (14 * (i + 1)); return [el("Circle", { cx: 240, cy: 130, r: orbit }, [], `o${i}`), label(250 + Math.cos(a) * orbit, 122 + Math.sin(a) * orbit, ["Mercury", "Venus", "Earth", "Mars"][i])]; });
+    const shape = drawingShape(planets, 480);
+    assert.equal(fitDrawing({ width: 480, box: 246, most: 0.89, room: shape.room, boxes: shape.boxes, factor: 1 }).pans, false, `day ${day}`);
+  }
+});
+
+test("a divider is one line between two things", () => {
+  const nodes = [el("Divider", {}, [], "d0"), el("Text", {}, [text("a")], "a"), el("Divider", {}, [], "d1"), el("Divider", {}, [], "d2"), el("Text", {}, [text("b")], "b"), el("Divider", {}, [], "d3")];
+  const { items, lines } = ruled(arrange(nodes));
+  assert.deepEqual([items.map((i) => i.id), lines], [["a", "b"], [false, true]]);
 });

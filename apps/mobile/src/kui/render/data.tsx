@@ -9,13 +9,13 @@ import { UI_DRAW } from "../../../../../packages/kybern-client/src/ui/draw.ts";
 import { DURATION } from "../../components/liquid/motion";
 import { Button, T } from "../../ui/primitives";
 import { useTheme } from "../../ui/theme";
-import { alpha, BLOCK_GAP, Body, CountedContext, figures, GAP, INKS, inkColor, shapeColor, softColor, StatContext, TABULAR, TONES, useBody, useKept, useLeading, useLines, useTextFactor, useUi, useWidth, Width, type UiInk, type UiTone } from "./context";
+import { alpha, BLOCK_GAP, Body, CountedContext, figures, GAP, INKS, inkColor, shapeColor, softColor, StatContext, TABULAR, TONES, useBody, useKept, useLeading, useLines, useMeasure, useTextFactor, useUi, useWidth, Width, type UiInk, type UiTone } from "./context";
 import { LeftOut } from "./leftOut";
-import { cellFile, cellNeed, fileLabel, fitTable, rowWithNote, splitQuantity, STAT_SIZES, textWidth, unitSize, type TableFit } from "./metrics";
+import { CARD, cellFile, cellNeed, fileLabel, fitTable, keepMark, rowWithNote, soloStatSize, splitQuantity, textWidth, unitSize, type TableFit } from "./metrics";
 import { Column, UiNodeView } from "./Node";
 import { bool, display, json, num, oneOf, onlyText, str, textOf, type Row } from "./props";
 import { isCellLine, isSentence, Sentence } from "./inline";
-import { LineMark, SHEET, useOnSheet, useTravel } from "./surface";
+import { LabelLine, LineMark, SHEET, useOnSheet, useTravel } from "./surface";
 import { FileLink, ProjectList } from "./project";
 import { iconName, IconTile } from "./text";
 
@@ -37,31 +37,55 @@ export const Stat = memo(function Stat({ node }: { node: UiElement }) {
   const better = oneOf(node.props, "better", ["up", "down", "none"], "up");
   const good = delta && delta.sign !== 0 && better !== "none" ? delta.sign > 0 === (better === "up") : null;
   const quantity = splitQuantity(value);
-  const size = row?.size ?? STAT_SIZES[0];
+  const width = useWidth();
+  const factor = useTextFactor();
+  const size = row?.size ?? soloStatSize(value, width, factor);
   const end = row?.end ? ({ textAlign: "right" } as const) : null;
   const line = Math.round(size * 1.22);
   const spoken = [label, value, delta ? `${delta.sign < 0 ? "down" : delta.sign > 0 ? "up" : "unchanged"} ${delta.sign ? delta.text.replace(/^[+−]/, "") : ""}` : "", hint].filter(Boolean).join(", ");
+  const figure = (
+    <T variant="headline" style={[figures(value), end, { fontSize: size, lineHeight: line, letterSpacing: -0.4, fontWeight: "700" }, leading]}>
+      {quantity ? quantity.number : value}
+      {quantity?.unit ? <T variant="subhead" style={[{ fontSize: unitSize(size), lineHeight: line, fontWeight: "500", color: colors.secondary }, leading]}>{`\u00a0${quantity.unit}`}</T> : null}
+    </T>
+  );
+  const pill = delta ? (
+    <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 11, backgroundColor: good === null ? alpha(colors.ink, dark ? 0.12 : 0.07) : softColor(colors, good ? "success" : "danger") }}>
+      <T variant="caption" style={[TABULAR, { fontWeight: "600", color: good === null ? colors.secondary : inkColor(colors, good ? "success" : "danger", dark) }]}>{delta.text}</T>
+    </View>
+  ) : null;
+  // In a list the values stand down one edge and compare; the hint keeps to its label.
+  if (row?.rows)
+    return (
+      <View accessible accessibilityLabel={spoken} style={{ minWidth: 0, gap: 2 }}>
+        <View style={{ flexDirection: "row", alignItems: "baseline", gap: 12 }}>
+          <T variant="subhead" tone="secondary" style={{ flex: 1, minWidth: 0 }}>
+            {label}
+          </T>
+          <View style={{ flexShrink: 0 }}>{figure}</View>
+        </View>
+        {hint || pill ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+            <T variant="footnote" tone="secondary" style={[figures(hint), { flex: 1, minWidth: 0 }]}>
+              {hint}
+            </T>
+            {pill}
+          </View>
+        ) : null}
+      </View>
+    );
   return (
     <View accessible accessibilityLabel={spoken} style={{ minWidth: 0 }}>
       {label ? (
         // Beside a label of two lines, a short one still stands on its figure.
-        <View style={row && row.labelLines > 1 ? { minHeight: 38, justifyContent: "flex-end" } : null}>
+        <View style={row && row.labelLines > 1 ? { minHeight: 38 * factor, justifyContent: "flex-end" } : null}>
           <T variant="footnote" tone="secondary" numberOfLines={2} style={end}>
             {label}
           </T>
         </View>
       ) : null}
-      <T variant="headline" style={[figures(value), end, { fontSize: size, lineHeight: line, letterSpacing: -0.4, fontWeight: "700" }, leading]}>
-        {quantity ? quantity.number : value}
-        {quantity?.unit ? <T variant="subhead" style={[{ fontSize: unitSize(size), lineHeight: line, fontWeight: "500", color: colors.secondary }, leading]}>{`\u00a0${quantity.unit}`}</T> : null}
-      </T>
-      {delta ? (
-        <View style={{ flexDirection: "row", marginTop: 4, justifyContent: end ? "flex-end" : "flex-start" }}>
-          <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 11, backgroundColor: good === null ? alpha(colors.ink, dark ? 0.12 : 0.07) : softColor(colors, good ? "success" : "danger") }}>
-            <T variant="caption" style={[TABULAR, { fontWeight: "600", color: good === null ? colors.secondary : inkColor(colors, good ? "success" : "danger", dark) }]}>{delta.text}</T>
-          </View>
-        </View>
-      ) : null}
+      {figure}
+      {pill ? <View style={{ flexDirection: "row", marginTop: 4, justifyContent: end ? "flex-end" : "flex-start" }}>{pill}</View> : null}
       {hint ? (
         <T variant="footnote" tone="secondary" style={[figures(hint), end, { marginTop: delta ? 4 : 0 }]}>
           {hint}
@@ -87,7 +111,7 @@ export function deltaOf(value: UiJson | undefined): { text: string; sign: number
 type Cell = { text: string; node?: UiElement };
 const cellOf = (node: UiElement): Cell => {
   const file = cellFile(node.children);
-  return { text: file ? fileLabel(file) : textOf(node.children).replace(/\s+/g, " ").trim(), node };
+  return { text: file ? fileLabel(file) : keepMark(textOf(node.children).replace(/\s+/g, " ").trim()), node };
 };
 /** `total` and `width`: how many rows and columns the block gave; what is drawn stops at `UI_DRAW`. */
 type TableModel = { header: Cell[] | null; rows: Cell[][]; ends: boolean[]; total: number; width: number };
@@ -119,7 +143,7 @@ function modelOf(node: UiElement): TableModel {
   const cell = (row: UiJson, i: number) => display(Array.isArray(row) ? row[i] : row && typeof row === "object" ? (row as Row)[columns[i]!.key] : i === 0 ? row : undefined);
   return {
     header: columns.some((c) => c.label) ? columns.map((c) => ({ text: c.label })) : null,
-    rows: data.map((row) => columns.map((_, i) => ({ text: cell(row, i) }))),
+    rows: data.map((row) => columns.map((_, i) => ({ text: keepMark(cell(row, i)) }))),
     ends: columns.map((c, i) => c.numeric || end(i)),
     total: every.length,
     width,
@@ -270,11 +294,11 @@ function TableRows({ model, fit, columns, after = 0 }: { model: TableModel; fit:
   const factor = useTextFactor();
   // The pinned column and the rest are two views: a heading on two lines makes the row two lines high in both.
   const tall = one && !!model.header?.some((c, i) => textWidth(c.text, HEAD) * factor > fit.widths[i]!);
-  // So does a badge, a little taller than a line: every row of the table keeps the room for one.
+  // So does a badge, a little taller than a line: every row of the table keeps the room for one, and one height.
   const badged = one && model.rows.some((row) => row.some((cell) => cell.node && !onlyText(cell.node.children)));
-  const least = one ? Math.max(44, Math.ceil(CELL_LINE * factor) + 24, badged ? Math.ceil(Math.max(26, 18 * factor + 6)) + 22 : 0) : 44;
+  const least = one ? Math.max(44, Math.ceil(CELL_LINE * factor) + 24, badged ? Math.ceil(Math.max(26, 19 * factor + 6)) + 22 : 0) : 44;
   const line = (cells: Cell[], header: boolean, key: string, last: boolean) => (
-    <View key={key} style={{ flexDirection: "row", gap: fit.gap, paddingEnd: after, alignItems: header ? "flex-end" : "center", minHeight: header ? (tall ? Math.ceil(HEAD_LINE * 2 * factor) + 11 : 0) : least, paddingTop: header ? 0 : 10, paddingBottom: header ? 8 : 10, borderBottomWidth: last ? 0 : 1, borderColor: hair }}>
+    <View key={key} style={{ flexDirection: "row", gap: fit.gap, paddingEnd: after, alignItems: header ? "flex-end" : "center", ...(one && !header ? { height: least } : { minHeight: header ? (tall ? Math.ceil(HEAD_LINE * 2 * factor) + 11 : 0) : least }), paddingTop: header || one ? 0 : 10, paddingBottom: header ? 8 : one ? 0 : 10, borderBottomWidth: last ? 0 : 1, borderColor: hair }}>
       {columns.map((i) => {
         const cell = cells[i];
         const end = model.ends[i]!;
@@ -309,7 +333,7 @@ function TableRows({ model, fit, columns, after = 0 }: { model: TableModel; fit:
   );
 }
 
-/** `Row` and `Cell` outside a `Table` draw their content. */
+/** `Row` and `Cell` outside a `Table` draw their content (a `Row` that holds no cells is a row: `layout.tsx`). */
 export const RowElement = ({ node }: { node: UiElement }) => <Column nodes={node.children} gap={GAP.sm} />;
 
 /**
@@ -342,14 +366,14 @@ export const List = memo(function List({ node }: { node: UiElement }) {
                 </View>
               </LineMark>
             ) : iconOf(item) ? (
-              <IconTile name={iconOf(item)!} hue={uiIconHue(str((item as UiElement).props, "icon"))} size={32} />
+              <IconTile name={iconOf(item)!} hue={uiIconHue(str((item as UiElement).props, "icon"))} size={CARD.tile} />
             ) : (
-              <LineMark variant={body} width={pictured ? 32 : 5} style={pictured ? undefined : { marginStart: 4 }}>
+              <LineMark variant={body} width={pictured ? CARD.tile : 5} style={pictured ? undefined : { marginStart: 4 }}>
                 <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: colors.muted }} />
               </LineMark>
             )}
-            <View style={{ flex: 1, minWidth: 0, paddingTop: iconOf(item) ? 3 : 0 }}>
-              <Width value={width - (pictured ? 44 : ordered ? 34 : 26)}>{content}</Width>
+            <View style={{ flex: 1, minWidth: 0, minHeight: iconOf(item) ? CARD.tile : 0, justifyContent: "center" }}>
+              <Width value={width - (pictured ? CARD.tile + CARD.gap : ordered ? 34 : 26)}>{content}</Width>
             </View>
           </View>
         );
@@ -374,11 +398,12 @@ export function Item({ node }: { node: UiElement }) {
   const text = textOf(node.children).replace(/\s+/g, " ").trim();
   const title = str(node.props, "title");
   const detail = str(node.props, "detail");
+  const maxWidth = useMeasure("subhead");
   if (title || detail)
     return (
       <View style={{ minWidth: 0 }}>
         {title ? <T variant={body} selectable style={{ fontWeight: "600" }}>{title}</T> : null}
-        {detail ? <T variant="subhead" tone="secondary" selectable>{detail}</T> : null}
+        {detail ? <T variant="subhead" tone="secondary" selectable style={{ maxWidth }}>{detail}</T> : null}
         {text || node.children.some((c) => c.kind !== "text") ? <View style={{ marginTop: GAP.sm }}><Column nodes={node.children} gap={GAP.sm} /></View> : null}
       </View>
     );
@@ -406,21 +431,6 @@ function Bar({ ratio, color, height = 6 }: { ratio: number; color: string; heigh
   );
 }
 
-function BarLabel({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", columnGap: 12 }}>
-      <T variant="label" style={{ flexShrink: 1 }}>
-        {label}
-      </T>
-      {value ? (
-        <T variant="subhead" tone="secondary" style={[TABULAR, { fontWeight: "500" }]}>
-          {value}
-        </T>
-      ) : null}
-    </View>
-  );
-}
-
 export const Progress = memo(function Progress({ node }: { node: UiElement }) {
   const { colors, dark } = useTheme();
   const max = num(node.props, "max", 100) || 100;
@@ -431,7 +441,7 @@ export const Progress = memo(function Progress({ node }: { node: UiElement }) {
   return (
     <View accessible accessibilityRole="progressbar" accessibilityLabel={label ?? "Progress"} accessibilityValue={{ min: 0, max: 100, now: Math.round(Math.max(0, Math.min(1, ratio)) * 100), text: percent }} style={{ gap: 8, minWidth: 0 }}>
       {/* "3 of 6 done" already counts: a percentage beside it says it twice. */}
-      {label ? <BarLabel label={label} value={/\d/.test(label) ? "" : percent} /> : null}
+      {label ? <LabelLine label={label} value={/\d/.test(label) ? "" : percent} /> : null}
       <Bar ratio={ratio} color={shapeColor(colors, oneOf<UiTone>(node.props, "tone", TONES, "accent"), dark)} />
     </View>
   );
@@ -450,7 +460,7 @@ export const Meter = memo(function Meter({ node }: { node: UiElement }) {
   const tone: UiInk = high !== undefined && value >= high ? "danger" : low !== undefined && value >= low ? "warning" : asked;
   return (
     <View accessible accessibilityRole="progressbar" accessibilityLabel={label ?? "Level"} accessibilityValue={{ text: `${display(value)} of ${display(max)}` }} style={{ gap: 8, minWidth: 0 }}>
-      {label ? <BarLabel label={label} value={str(node.props, "valueLabel") ?? display(value)} /> : null}
+      {label ? <LabelLine label={label} value={str(node.props, "valueLabel") ?? display(value)} /> : null}
       <Bar ratio={(value - min) / (max - min || 1)} color={shapeColor(colors, tone, dark)} />
     </View>
   );

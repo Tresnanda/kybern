@@ -22,13 +22,13 @@ import type { UiElement } from "../../../../../packages/kybern-client/src/ui/con
 import { SELECT } from "../../components/liquid/motion";
 import { T } from "../../ui/primitives";
 import { radius, useTheme } from "../../ui/theme";
-import { chartModel, closest, type ChartModel, type Series } from "./chartModel";
+import { AXIS_FONT, axisSteps, barsLieDown, chartModel, closest, shortName, type ChartModel, type Series } from "./chartModel";
 import { UI_RING_REST, uiRingStep } from "../../../../../packages/kybern-client/src/ui/hues.ts";
 import { alpha, chartColor, useKept, useLeading, useLines, useTextFactor, useUi, useWidth } from "./context";
 import { arcPath, areaPath, bandPath, fittingTicks, linePath, niceTicks, smoothPath, tickLabel, type Point } from "./geometry";
 import { fingerPan, useFinger, useLatest, type Finger } from "./gesture";
 import { LeftOut } from "./leftOut";
-import { textWidth } from "./metrics";
+import { textWidth, wordWidth } from "./metrics";
 import { useOptimistic, useSend, useThrottled } from "./optimistic";
 import { tick } from "./slider";
 import { LEAD_GAP, PressRow, TARGET } from "./surface";
@@ -36,7 +36,6 @@ import { LEAD_GAP, PressRow, TARGET } from "./surface";
 const TABULAR = { fontVariant: ["tabular-nums" as const] };
 /** Above and below the plot's own lines, so a marker on the edge is whole. */
 const INSET = 6;
-const AXIS_FONT = 12;
 const HOLD_MS = 180;
 
 export const Chart = memo(function Chart({ node }: { node: UiElement }) {
@@ -45,7 +44,7 @@ export const Chart = memo(function Chart({ node }: { node: UiElement }) {
   const factor = useTextFactor(1.3);
   if (!model.names.length || !model.series.length) return <ChartEmpty height={model.height} open={!!node.open} />;
   if (model.kind === "pie") return <Pie node={node} model={model} />;
-  return namesTooLong(model, width, factor) ? <NamedBars node={node} model={model} /> : <Cartesian node={node} model={model} />;
+  return barsLieDown(model, width, factor) ? <NamedBars node={node} model={model} /> : <Cartesian node={node} model={model} />;
 });
 
 type ChartProps = { node: UiElement; model: ChartModel };
@@ -510,15 +509,20 @@ function XAxis({ names, numericX, g, bars }: { names: string[]; numericX: number
       numericX && n > 6 && to > from
         ? niceTicks(from, to, 4).filter((v) => v >= from && v <= to).map((v) => place(String(v), INSET + ((v - from) / (to - from)) * (plot - INSET * 2)))
         : names.map((name, i) => place(name, xs[i]!));
-    if (bars && all.every((l) => l.width <= g.band - 6)) return { all, wraps: false };
-    // Bars whose names fit in two lines keep every name.
-    if (bars && names.length <= 8) return { all: all.map((l, i) => ({ ...l, width: g.band - 4, left: g.band * i + 2 })), wraps: true };
-    // An even step, the last name always: what stands too close to it goes.
-    const widest = Math.max(...all.map((l) => l.width));
-    const slot = all.length > 1 ? (all[all.length - 1]!.left - all[0]!.left) / (all.length - 1) : plot;
-    const step = Math.max(1, Math.ceil((widest + NAME_GAP) / Math.max(slot, 0.01)));
-    const last = all[all.length - 1]!;
-    return { all: all.filter((l, i) => l === last || (i % step === 0 && l.left + l.width + NAME_GAP <= last.left)), wraps: false };
+    if (bars && all.every((l) => l.width <= g.band - NAME_GAP)) return { all, wraps: false };
+    // Bars whose names fit in two lines keep every name; a word never breaks.
+    const short = names.map(shortName);
+    const two = (list: string[]) => list.every((name) => wordWidth(name, AXIS_FONT) * factor <= g.band - 6 && textWidth(name, AXIS_FONT) * factor <= (g.band - 6) * 1.7);
+    for (const list of [names, short]) if (bars && names.length <= 8 && two(list)) return { all: list.map((name, i) => ({ name, width: g.band - 4, left: g.band * i + 2 })), wraps: true };
+    const some = numericX ? all : short.map((name, i) => place(name, xs[i]!));
+    const widest = Math.max(...some.map((l) => l.width));
+    // Ticks along a numeric axis are already few and even.
+    const slot = some.length < 2 ? plot : numericX && some.length !== n ? plot : (xs[n - 1]! - xs[0]!) / (n - 1);
+    const first = Math.ceil((widest + NAME_GAP) / Math.max(slot, 0.01));
+    // The names at the ends are held inside the plot, which brings them nearer to their neighbours.
+    const clear = (list: typeof some) => list.every((l, i) => !i || l.left - list[i - 1]!.left - list[i - 1]!.width >= NAME_GAP / 2);
+    const pick = (step: number) => axisSteps(some.length, step, !bars).map((i) => some[i]!);
+    return { all: clear(pick(first)) ? pick(first) : pick(first + 1), wraps: false };
   }, [names, numericX, xs, plot, factor, bars, g.band]);
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: plot, height: (labels.wraps ? 32 : 16) * (leading ? 1.25 : 1), marginTop: 6 }}>
@@ -529,14 +533,6 @@ function XAxis({ names, numericX, g, bars }: { names: string[]; numericX: number
       ))}
     </View>
   );
-}
-
-/** Names no column has room for, of one series: a row each, the name over its bar, so every name is read whole. */
-function namesTooLong({ kind, series, names }: ChartModel, width: number, factor: number): boolean {
-  if (kind !== "bar" || series.length !== 1 || names.length > 12 || series[0]!.values.some((v) => v < 0)) return false;
-  const band = (width - 40) / Math.max(1, names.length);
-  // Two short lines under a bar still read as its name; past that the chart turns on its side.
-  return Math.max(...names.flatMap((name) => [textWidth(name, AXIS_FONT) / 2, ...name.split(/\s+/).map((word) => textWidth(word, AXIS_FONT))])) * factor > band - 4;
 }
 
 /** A test's or a file's name may break after its separators, not in the middle of a word. */

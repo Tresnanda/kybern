@@ -5,7 +5,7 @@ import type { UiElement } from "../../../../../packages/kybern-client/src/ui/con
 import { UI_HUES, UI_HUE_TILE, UI_HUE_WASH, type UiHue } from "../../../../../packages/kybern-client/src/ui/hues.ts";
 import { Icon as InkIcon, T, type IconName } from "../../ui/primitives";
 import { MONO, radius, useTheme, type TypeRole } from "../../ui/theme";
-import { alpha, Body, Deeper, figures, GAP, inkColor, INKS, softColor, TONES, useBody, useLeading, useWidth, Width, type UiInk, type UiTone } from "./context";
+import { alpha, Body, Deeper, figures, GAP, inkColor, INKS, softColor, TONES, useBody, useLeading, useMeasure, useWidth, Width, type UiInk, type UiTone } from "./context";
 import { CodeBox } from "./code";
 import { isSentence, Sentence } from "./inline";
 import { isClock } from "./metrics";
@@ -26,7 +26,8 @@ export const Text = memo(function Text({ node }: { node: UiElement }) {
   const ink: UiInk = bool(node.props, "muted") ? "muted" : tone === "neutral" ? "ink" : tone;
   const mono = bool(node.props, "mono");
   const variant: TypeRole = mono ? "mono" : size === "sm" ? "subhead" : body;
-  const style = [size === "lg" && !mono ? { fontSize: 20, lineHeight: 29 } : null, { fontWeight: weight, color: inkColor(colors, ink, dark) }, mono ? { fontFamily: MONO } : null];
+  const maxWidth = useMeasure(variant);
+  const style = [{ maxWidth }, size === "lg" && !mono ? { fontSize: 20, lineHeight: 29 } : null, { fontWeight: weight, color: inkColor(colors, ink, dark) }, mono ? { fontFamily: MONO } : null];
   if (!onlyText(node.children)) {
     if (isSentence(node.children)) return <Sentence nodes={node.children} variant={variant} style={style} />;
     return (
@@ -82,9 +83,9 @@ export const Badge = memo(function Badge({ node }: { node: UiElement }) {
   const text = oneLine(node) || str(node.props, "label", "");
   return (
     <View style={{ flexDirection: "row" }}>
-      {/* The neutral fill is a wash of the ink, so the badge also shows on a card. Where it has no room it takes a second
+      {/* The fill is a wash of its own ink, so the badge also shows on a card in the same tone. Where it has no room it takes a second
           line: a cut badge has lost its point. */}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 5, minHeight: 26, paddingHorizontal: 10, paddingVertical: 3, borderRadius: 13, backgroundColor: tone === "neutral" ? alpha(colors.ink, dark ? 0.12 : 0.07) : softColor(colors, tone) }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 5, minHeight: 26, paddingHorizontal: 10, paddingVertical: 3, borderRadius: 13, backgroundColor: tone === "neutral" ? alpha(colors.ink, dark ? 0.12 : 0.07) : alpha(ink, dark ? 0.17 : 0.11) }}>
         {icon ? <InkIcon name={icon} size={13} color={ink} /> : null}
         <T variant="caption" style={[figures(text), { fontWeight: "600", color: ink, flexShrink: 1 }]}>
           {text}

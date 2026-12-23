@@ -2,6 +2,10 @@
 // sandbox, a block streamed in part by part, and the sandbox's numbers. Open it with `kybern://dev-ui` (optionally
 // `?fixture=runs-chart` for one block, `&stream=1` to start streaming, `&bare=1` for the block alone, `&w=320` for a
 // column of that width). `DEV_BLOCKS` adds what the shared fixtures leave out. Release builds redirect home.
+//
+// `?sheet=<url>` is a contact sheet: a JSON file served from anywhere (`{ "columns": [[{ "name", "source", "w" }]],
+// "dark": true }`), several blocks or several widths of one beside each other, `&y=` scrolled to a place. With a large
+// `adb shell wm size` one screenshot shows them all.
 import { Redirect, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, useWindowDimensions, View } from "react-native";
@@ -141,7 +145,46 @@ async function measureOne(source: string): Promise<{ cold: number; event: number
   return { cold, event: times.length ? Math.round(times[10]! * 10) / 10 : 0 };
 }
 
+type SheetFile = { columns: { name: string; source: string; w: number }[][]; dark?: boolean };
+
+/** Blocks side by side, each at the width of a reply it stands for. */
+function ContactSheet({ url, y }: { url: string; y: number }) {
+  const { colors, setAppearance } = useTheme();
+  const [file, setFile] = useState<(SheetFile & { url: string }) | null>(null);
+  const scroller = useRef<ScrollView>(null);
+  useEffect(() => {
+    void fetch(url)
+      .then((answer) => answer.json() as Promise<SheetFile>)
+      .then((next) => {
+        setAppearance(next.dark === false ? "light" : "dark");
+        setFile({ ...next, url });
+      })
+      .catch(() => setFile({ columns: [], url }));
+  }, [url]);
+  useEffect(() => scroller.current?.scrollTo({ y, animated: false }), [y, file]);
+  return (
+    <ScrollView ref={scroller} style={{ backgroundColor: colors.background }} contentContainerStyle={{ flexDirection: "row", gap: 24, padding: 16, paddingBottom: 1200 }}>
+      {file?.columns.map((column, i) => (
+        <View key={`${file.url}:${i}`} style={{ gap: 24 }}>
+          {column.map((block, k) => (
+            <View key={k} style={{ gap: 6 }}>
+              <T variant="caption" tone="accent" numberOfLines={1} maxFontSizeMultiplier={1} style={{ width: block.w }}>{`${block.name} · ${block.w}`}</T>
+              <FixtureBlock name={block.name} source={block.source} width={block.w} bare onReady={() => {}} />
+            </View>
+          ))}
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
 export default function DevUi() {
+  const { sheet, y } = useLocalSearchParams<{ sheet?: string; y?: string }>();
+  if (!__DEV__) return <Redirect href="/" />;
+  return sheet ? <ContactSheet url={sheet} y={Number(y) || 0} /> : <Gallery />;
+}
+
+function Gallery() {
   const { fixture, stream, bare, w } = useLocalSearchParams<{ fixture?: string; stream?: string; bare?: string; w?: string }>();
   const window = useWindowDimensions();
   const [column, setColumn] = useState(0);
@@ -169,7 +212,6 @@ export default function DevUi() {
         });
       });
   }, [timings.length, shown.length]);
-  if (!__DEV__) return <Redirect href="/" />;
   const sorted = [...timings].sort((a, b) => a.ms - b.ms);
   const median = sorted.length ? sorted[Math.floor(sorted.length / 2)]!.ms : 0;
   return (

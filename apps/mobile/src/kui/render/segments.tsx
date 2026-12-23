@@ -10,9 +10,9 @@ import { scheduleOnRN } from "react-native-worklets";
 import { DURATION, EASE_OUT, RECOIL, SELECT } from "../../components/liquid/motion";
 import { T } from "../../ui/primitives";
 import { radius, useTheme } from "../../ui/theme";
-import { useDepth, useTextFactor, useWidth } from "./context";
+import { alpha, useDepth, useTextFactor, useWidth } from "./context";
 import { fingerPan, useFinger, useLatest } from "./gesture";
-import { textWidth } from "./metrics";
+import { CONTROL_MAX, textWidth } from "./metrics";
 import { tick } from "./slider";
 
 const PAD = 3;
@@ -44,12 +44,15 @@ export interface Segment {
 /** `index` −1: none is chosen. There is no thumb until one is, and it appears where it was picked. */
 export const Segments = memo(function Segments({ segments, index, onChange, label, role, disabled = false }: { segments: readonly Segment[]; index: number; onChange: (index: number) => void; label: string; role: "tab" | "radio"; disabled?: boolean }) {
   const { colors, dark } = useTheme();
-  const nested = useDepth() > 0;
-  const room = useWidth();
+  // Inside a card the track is a wash of the ink: the page's own grey has no edge there.
+  const ground = useDepth() > 0 ? alpha(colors.ink, dark ? 0.1 : 0.06) : colors.raised;
+  const full = useWidth();
   const factor = useTextFactor();
   const [measured, setMeasured] = useState(0);
   const count = Math.max(1, segments.length);
   const needs = segments.map((s) => Math.ceil(textWidth(s.label, 13, true) * factor) + LABEL_PAD * 2);
+  // On a wide reply the segments stay together, unless their words need the width.
+  const room = needs.reduce((sum, need) => sum + need + GAP, PAD * 2) <= CONTROL_MAX ? Math.min(full, CONTROL_MAX) : full;
   const inner = (measured || room) - PAD * 2 - GAP * (count - 1);
   const equal = Math.max(...needs) - LABEL_PAD <= inner / count;
   // Labels of uneven length that do not fit equal shares may still all fit at their own widths.
@@ -204,7 +207,7 @@ export const Segments = memo(function Segments({ segments, index, onChange, labe
         accessibilityRole={role === "tab" ? "tablist" : "radiogroup"}
         accessibilityLabel={label}
         onLayout={scrolls ? undefined : (event) => setMeasured(Math.round(event.nativeEvent.layout.width))}
-        style={{ flexDirection: "row", width: scrolls ? total : undefined, padding: PAD, gap: GAP, borderRadius: radius.full, backgroundColor: nested ? colors.surface : colors.raised }}
+        style={{ flexDirection: "row", width: scrolls ? total : undefined, maxWidth: scrolls ? undefined : room, padding: PAD, gap: GAP, borderRadius: radius.full, backgroundColor: scrolls ? undefined : ground }}
       >
         <Animated.View
           pointerEvents="none"
@@ -215,8 +218,8 @@ export const Segments = memo(function Segments({ segments, index, onChange, labe
               left: 0,
               height,
               borderRadius: radius.full,
-              backgroundColor: nested ? colors.raised : dark ? "#454545" : colors.surface,
-              boxShadow: dark || nested ? undefined : "0 1px 3px #0000001f, 0 1px 1px #0000000a",
+              backgroundColor: dark ? "#454545" : colors.surface,
+              boxShadow: dark ? undefined : "0 1px 3px #0000001f, 0 1px 1px #0000000a",
             },
             thumb,
           ]}
@@ -234,7 +237,7 @@ export const Segments = memo(function Segments({ segments, index, onChange, labe
       contentOffset={start}
       horizontal
       showsHorizontalScrollIndicator={false}
-      style={{ flexGrow: 0, borderRadius: radius.full, backgroundColor: nested ? colors.surface : colors.raised }}
+      style={{ flexGrow: 0, borderRadius: radius.full, backgroundColor: ground }}
     >
       {track}
     </ScrollView>

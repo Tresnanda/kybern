@@ -195,7 +195,11 @@ A ```` ```ui ```` fence in a reply is drawn with native views (`src/kui`); its c
 - Motion: parts fade in only while a reply streams. A chart's marker travels only when the block moves it. Only a step
   crossed, a segment changed and a reply sent use haptics.
 - `kybern://dev-ui` (development builds) is the gallery: `?fixture=<name>` for one block, `&bare=1` without the header,
-  `&stream=1` streamed in, `&w=320` at a width. `src/kui/devBlocks.ts` adds the stress cases.
+  `&stream=1` streamed in, `&w=320` at a width. `src/kui/devBlocks.ts` adds the stress cases. `?sheet=<url>` draws a contact
+  sheet from a JSON file served by any local server: several blocks or widths beside each other (`app/dev-ui.tsx`).
+- Layout is decided before the first frame from Inter's own letter widths (`render/metrics.ts`, `chartModel.ts`,
+  `drawingFit.ts`), in this order: side by side, closer, a card's icon above its words, fewer columns, rows. A word never
+  breaks and choosing a card moves nothing; `tests/kui.test.mjs` holds the rules.
 
 ## Notes
 

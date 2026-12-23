@@ -16,7 +16,7 @@ import { Button as InkButton, Field, Icon, T, type ButtonRole } from "../../ui/p
 import { radius, useTheme } from "../../ui/theme";
 import { showToast } from "../../ui/Toast";
 import { Toggle } from "../../ui/Toggle";
-import { alpha, GAP, useKept, useUi } from "./context";
+import { alpha, GAP, useKept, useTextFactor, useUi, useWidth } from "./context";
 import { UiChildren } from "./Node";
 import { useOptimistic, useSend } from "./optimistic";
 import { bool, handler, json, num, optionCount, options, str, textOf, type Option } from "./props";
@@ -24,6 +24,7 @@ import { Segments } from "./segments";
 import { LeftOut } from "./leftOut";
 import { tick } from "./slider";
 import { GroupLine, GroupSurface, LEAD_GAP, Mark, PressRow, RowLine, TARGET, useInset } from "./surface";
+import { CONTROL_MAX, STEPPER, wordWidth } from "./metrics";
 import { iconName } from "./text";
 
 const labelOf = (node: UiElement, fallback = "") => str(node.props, "label") || textOf(node.children).trim() || fallback;
@@ -66,13 +67,16 @@ export const Button = memo(function Button({ node }: { node: UiElement }) {
   );
 });
 
+/** Above and below a label of several lines, so rows of them stay apart; one line has it inside the target. */
+const ROW_AIR = 7;
+
 export const Switch = memo(function Switch({ node }: { node: UiElement }) {
   const send = useSend(node, "onChange");
   const { value, show, until } = useOptimistic(bool(node.props, "checked", bool(node.props, "value")));
   const label = labelOf(node);
   const detail = str(node.props, "detail");
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.md, minHeight: TARGET, minWidth: 0 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.md, minHeight: TARGET, paddingVertical: ROW_AIR, minWidth: 0, maxWidth: CONTROL_MAX }}>
       <View style={{ flex: 1, minWidth: 0 }}>
         {label ? <T variant="callout">{label}</T> : null}
         {detail ? (
@@ -112,7 +116,7 @@ export const Checkbox = memo(function Checkbox({ node }: { node: UiElement }) {
         show(!value);
         until(send(!value));
       }}
-      style={{ flexDirection: "row", alignItems: "center", gap: LEAD_GAP, minHeight: TARGET, opacity: disabled ? 0.38 : 1 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: LEAD_GAP, minHeight: TARGET, paddingVertical: ROW_AIR, opacity: disabled ? 0.38 : 1 }}
     >
       <Mark on={value} />
       <View style={{ flex: 1, minWidth: 0 }}>
@@ -176,7 +180,7 @@ export const Select = memo(function Select({ node }: { node: UiElement }) {
           until(send(o.value));
         },
       }))}
-      style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: GAP.md, minHeight: TARGET }}
+      style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: GAP.md, minHeight: TARGET, maxWidth: CONTROL_MAX }}
       valueStyle={{ maxWidth: label ? "60%" : "100%" }}
     >
       {(value) => (
@@ -206,6 +210,7 @@ export const TextField = memo(function TextField({ node }: { node: UiElement }) 
   const { value: text, show, until } = useOptimistic(str(node.props, "value", ""));
   const label = str(node.props, "label");
   return (
+    <View style={{ maxWidth: CONTROL_MAX }}>
     <Field
       label={label ?? "Text"}
       hideLabel={!label}
@@ -220,6 +225,7 @@ export const TextField = memo(function TextField({ node }: { node: UiElement }) 
       onSubmitEditing={() => void submit(text)}
       returnKeyType={handler(node.props, "onSubmit") ? "send" : "done"}
     />
+    </View>
   );
 });
 
@@ -264,17 +270,25 @@ export const NumberField = memo(function NumberField({ node }: { node: UiElement
 /** A number with a step either side of it: one tap for the next one, or type it. */
 function Stepper({ label, name, canLess, canMore, onLess, onMore, children }: { label?: string; name: string; canLess: boolean; canMore: boolean; onLess: () => void; onMore: () => void; children: ReactNode }) {
   const { colors, dark } = useTheme();
+  const width = useWidth();
+  const factor = useTextFactor();
   const step = (icon: "minus" | "plus", can: boolean, press: () => void) => (
     <Pressable accessibilityRole="button" accessibilityLabel={`${icon === "minus" ? "Less" : "More"}: ${name}`} accessibilityState={{ disabled: !can }} disabled={!can} onPress={press} hitSlop={4} style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: alpha(colors.ink, (dark ? 0.12 : 0.07) + (pressed ? 0.06 : 0)), opacity: can ? 1 : 0.4 })}>
       <Icon name={icon} size={18} color={colors.ink} />
     </Pressable>
   );
+  // Its name leads the line, or stands over it where the line has no room for the longest word.
+  const over = !!label && width < STEPPER + 12 + wordWidth(label, 16) * factor;
+  const title = label ? <T variant="callout" style={[{ minWidth: 0, fontWeight: "500" }, over ? null : { flex: 1 }]}>{label}</T> : null;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 48 }}>
-      <T variant="callout" style={{ flex: 1, minWidth: 0, fontWeight: "500" }}>{label ?? ""}</T>
-      {step("minus", canLess, onLess)}
-      <View style={{ width: 72 }}>{children}</View>
-      {step("plus", canMore, onMore)}
+    <View style={{ gap: GAP.xs, maxWidth: CONTROL_MAX }}>
+      {over ? title : null}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: TARGET }}>
+        {over ? null : title}
+        {step("minus", canLess, onLess)}
+        <View style={{ width: 72 }}>{children}</View>
+        {step("plus", canMore, onMore)}
+      </View>
     </View>
   );
 }
