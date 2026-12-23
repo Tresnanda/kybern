@@ -55,6 +55,13 @@ function roleOf(node: UiNode): Role {
   return 'data'
 }
 
+/** What a column ends with is what stands above the next part: a group that opens with a heading does not end as one. */
+const endOf = (node: UiNode): UiNode => {
+  if (node.kind !== 'element' || node.type !== 'Stack' || str(node.props, 'direction') === 'row') return node
+  const last = node.children.filter(c => !uiDrawsNothing(c)).pop()
+  return last ? endOf(last) : node
+}
+
 /** A slider's track is as high as a hand needs: this much of that is empty under the line. */
 const SLACK = 6
 /** The space between two parts. What belongs together (a title and its content, words and what they are about, a chart and its caption,
@@ -133,7 +140,7 @@ export const Flow = memo(function Flow({ nodes, gap, foot = false, arriving = fa
   const inside = useContext(Held), several = items.length > 1
   const hold = useHold(items, !inside && several && !arriving, useAvailable(), useTheme())
   return <Held.Provider value={inside || several}>{items.map((item, i) => {
-    const above = i ? roleOf(items[i - 1]!.last) : null, below = roleOf(item.first)
+    const above = i ? roleOf(endOf(items[i - 1]!.last)) : null, below = roleOf(item.first)
     const line = lines[i] ?? false
     const held = hold(item.key)
     return <Fragment key={item.key}>{foot && i > 0 && i === items.length - 1 && below === 'actions' && <div style={{ flexGrow: 1 }} />}<Part arriving={arriving} {...held} onMove={held && item.nodes.some(isPointedAt) ? held.onMove : undefined} align={align} line={line} space={above === null ? 0 : line ? SHEET.gap : spaced(above, below, inset, gap)}>{item.draw}</Part></Fragment>

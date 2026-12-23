@@ -400,7 +400,7 @@ export function uiWithUnit(value: number | string, unit = ""): string {
   if (!u) return text;
   if (money) return text.replace(/^−?/, (sign) => sign + u);
   // So does the short form of a thousand, a million or a billion: 7.3M.
-  return /^([%°]|(K|M|B|bn)$)/.test(u) ? text + u : `${text} ${u}`;
+  return /^([%°×]|(K|M|B|bn)$)/.test(u) ? text + u : `${text} ${u}`;
 }
 
 /**

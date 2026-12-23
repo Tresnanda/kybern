@@ -3,7 +3,7 @@ import { memo, useContext, useMemo } from "react";
 import { ScrollView, View } from "react-native";
 import Animated from "react-native-reanimated";
 import type { UiElement, UiJson, UiNode } from "../../../../../packages/kybern-client/src/ui/contract.ts";
-import { uiTableModel } from "../../../../../packages/kybern-client/src/ui/catalog.ts";
+import { uiLevelText, uiTableModel } from "../../../../../packages/kybern-client/src/ui/catalog.ts";
 import { uiIconHue } from "../../../../../packages/kybern-client/src/ui/hues.ts";
 import { UI_DRAW } from "../../../../../packages/kybern-client/src/ui/draw.ts";
 import { DURATION } from "../../components/liquid/motion";
@@ -440,8 +440,7 @@ export const Progress = memo(function Progress({ node }: { node: UiElement }) {
   const percent = `${Math.round(Math.max(0, Math.min(1, ratio)) * 100)}%`;
   return (
     <View accessible accessibilityRole="progressbar" accessibilityLabel={label ?? "Progress"} accessibilityValue={{ min: 0, max: 100, now: Math.round(Math.max(0, Math.min(1, ratio)) * 100), text: percent }} style={{ gap: 8, minWidth: 0 }}>
-      {/* "3 of 6 done" already counts: a percentage beside it says it twice. */}
-      {label ? <LabelLine label={label} value={/\d/.test(label) ? "" : percent} /> : null}
+      {label ? <LabelLine label={label} value={uiLevelText(value, max, { label }) ?? ""} /> : null}
       <Bar ratio={ratio} color={shapeColor(colors, oneOf<UiTone>(node.props, "tone", TONES, "accent"), dark)} />
     </View>
   );
@@ -460,7 +459,7 @@ export const Meter = memo(function Meter({ node }: { node: UiElement }) {
   const tone: UiInk = high !== undefined && value >= high ? "danger" : low !== undefined && value >= low ? "warning" : asked;
   return (
     <View accessible accessibilityRole="progressbar" accessibilityLabel={label ?? "Level"} accessibilityValue={{ text: `${display(value)} of ${display(max)}` }} style={{ gap: 8, minWidth: 0 }}>
-      {label ? <LabelLine label={label} value={str(node.props, "valueLabel") ?? display(value)} /> : null}
+      {label ? <LabelLine label={label} value={uiLevelText(value, max, { min, label }) ?? ""} /> : null}
       <Bar ratio={(value - min) / (max - min || 1)} color={shapeColor(colors, tone, dark)} />
     </View>
   );
