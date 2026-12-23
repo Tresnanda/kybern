@@ -302,7 +302,9 @@ function Box({ node, style, ...place }: PartProps) {
   const along = without ? null : scrolls(style);
   const children = <FrameChildren nodes={node.children} style={style} ink={ink} inner={inner} ground={ground} />;
   if (along) {
-    const inside: Record<string, unknown> = { flexGrow: 1 }, frame: Record<string, unknown> = { ...own };
+    // Only a list that is given a height fills it: Yoga would stretch any other to all the room around it.
+    const full = style.box.height !== undefined || (!row && Number(style.box.flexGrow ?? 0) > 0);
+    const inside: Record<string, unknown> = full ? { flexGrow: 1 } : {}, frame: Record<string, unknown> = { ...own };
     for (const key of INSIDE) {
       if (frame[key] !== undefined) inside[key] = frame[key];
       delete frame[key];
@@ -311,11 +313,11 @@ function Box({ node, style, ...place }: PartProps) {
       <Shell node={node} style={frame as ViewStyle}>
         {glass && !android ? <Glass style={style} /> : null}
         {opened ? (
-          <Scroller id={node.id} across={along === "x"} style={inside as ViewStyle}>
+          <Scroller id={node.id} across={along === "x"} full={full} style={inside as ViewStyle}>
             {children}
           </Scroller>
         ) : (
-          <Still id={node.id} across={along === "x"} style={inside as ViewStyle}>
+          <Still id={node.id} across={along === "x"} full={full} style={inside as ViewStyle}>
             {children}
           </Still>
         )}
@@ -333,7 +335,7 @@ function Box({ node, style, ...place }: PartProps) {
   );
 }
 
-type ListProps = { id: string; across: boolean; style: ViewStyle; children: ReactNode };
+type ListProps = { id: string; across: boolean; full: boolean; style: ViewStyle; children: ReactNode };
 /** A list on the canvas in the reply: it does not scroll there. */
 function Still({ id, across, style, children }: ListProps) {
   const { lists } = useContext(Canvas);
@@ -347,7 +349,7 @@ function Still({ id, across, style, children }: ListProps) {
 }
 
 /** A list on an opened canvas. It says how far it is scrolled when a finger lands on it, so pulling down at its top closes the viewer. */
-function Scroller({ id, across, style, children }: ListProps) {
+function Scroller({ id, across, full, style, children }: ListProps) {
   const { held, lists } = useContext(Canvas);
   const own = useSharedValue(0);
   const offset = lists.get(id) ?? own;
@@ -365,7 +367,7 @@ function Scroller({ id, across, style, children }: ListProps) {
   );
   return (
     <GestureDetector gesture={native}>
-      <Animated.ScrollView horizontal={across} nestedScrollEnabled bounces={false} overScrollMode="never" showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentOffset={across ? { x: start, y: 0 } : { x: 0, y: start }} onScroll={onScroll} scrollEventThrottle={16} contentContainerStyle={style}>
+      <Animated.ScrollView horizontal={across} nestedScrollEnabled bounces={false} overScrollMode="never" showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentOffset={across ? { x: start, y: 0 } : { x: 0, y: start }} onScroll={onScroll} scrollEventThrottle={16} style={{ flexGrow: full ? 1 : 0 }} contentContainerStyle={style}>
         {children}
       </Animated.ScrollView>
     </GestureDetector>
@@ -387,6 +389,14 @@ function textStyle(ink: FrameInk): TextStyle {
     ...(ink.underline ? { textDecorationLine: "underline" as const } : ink.line_through ? { textDecorationLine: "line-through" as const } : {}),
   };
 }
+/**
+ * Android may draw a view one pixel narrower than its words were measured, by where it lands on the screen's grid; the last
+ * word then wraps onto a line nobody left room for. A sliver after the words takes the loss.
+ */
+export const spare = (style: ViewStyle): ViewStyle => {
+  const right = style.paddingRight ?? style.paddingHorizontal ?? style.padding ?? 0;
+  return android && typeof right === "number" ? { paddingRight: right + 0.75 / PixelRatio.get() } : {};
+};
 const FIXED = { allowFontScaling: false, textBreakStrategy: "simple", lineBreakStrategyIOS: "none" } as const;
 
 function Run({ nodes, ink, room, ground, row, style, extra }: { nodes: readonly UiNode[]; style?: FrameStyle; /** Set when the text is itself the part in the flow. */ extra?: ViewStyle } & Place) {
@@ -396,7 +406,7 @@ function Run({ nodes, ink, room, ground, row, style, extra }: { nodes: readonly 
   const flow = extra ?? (row ? besideWords(nodes, ink, room) : { flexShrink: 0 });
   const only = pieces.length === 1 ? pieces[0]! : null;
   return (
-    <Text {...FIXED} {...(lines ? { numberOfLines: lines, ellipsizeMode: style?.ellipsis || style?.clamp ? ("tail" as const) : ("clip" as const) } : {})} style={[textStyle(only ? only.ink : ink), flow as TextStyle]}>
+    <Text {...FIXED} {...(lines ? { numberOfLines: lines, ellipsizeMode: style?.ellipsis || style?.clamp ? ("tail" as const) : ("clip" as const) } : {})} style={[textStyle(only ? only.ink : ink), flow as TextStyle, spare(flow)]}>
       {only && "text" in only && !only.press ? only.text : pieces.map((piece) => <Span key={piece.key} piece={piece} within={ink} room={room} ground={ground} />)}
     </Text>
   );

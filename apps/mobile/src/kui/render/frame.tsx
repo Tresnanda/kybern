@@ -19,7 +19,7 @@ import { Text } from "../../ui/Text";
 import { useTheme } from "../../ui/theme";
 import { alpha, useKept, useWidth, Width } from "./context";
 import { BAR, BEZEL, canvasGround, deviceSize, fitFrame, frameLimits, frameOf, frameSet, RING, stripStops, tallest, type FrameCanvas, type Size } from "./frameFit";
-import { Canvas, FrameChildren, layersOf, type CanvasContext } from "./frameParts";
+import { Canvas, FrameChildren, layersOf, type CanvasContext, spare } from "./frameParts";
 import { FrameViewer, type Rect } from "./frameViewer";
 import { UiNodeView, type UiComponent } from "./Node";
 import { bool, num, oneOf, str } from "./props";
@@ -67,12 +67,12 @@ export const Frame = memo(function Frame({ node }: { node: UiElement }) {
       {caption || note ? (
         <View style={{ alignItems: "center", gap: 2, maxWidth: Math.min(width, Math.max(220, drawn.width)) }}>
           {caption ? (
-            <T variant="subhead" style={{ fontWeight: "600", textAlign: "center" }}>
+            <T variant="subhead" style={{ fontWeight: "600", textAlign: "center", ...spare({}) }}>
               {caption}
             </T>
           ) : null}
           {note ? (
-            <T variant="footnote" tone="secondary" style={{ textAlign: "center" }}>
+            <T variant="footnote" tone="secondary" style={{ textAlign: "center", ...spare({}) }}>
               {note}
             </T>
           ) : null}
@@ -212,7 +212,7 @@ function FrameSetView({ id, cells, frames, count }: { id: string; cells: readonl
   const pages = cells.map((cell, i) => (
     <View key={cell.id} style={{ width: layout.page }}>
       <Width value={layout.page}>
-        <SetPage tall={layout.tall} asleep={strip && i > seen + 1}>
+        <SetPage tall={layout.tall} asleep={strip && i > seen + layout.whole}>
           <UiNodeView node={cell} />
         </SetPage>
       </Width>

@@ -46,22 +46,27 @@ const LEAST = 200;
 const GAP = 16;
 const PEEK = { least: 16, most: 32 };
 export type FrameSet =
-  | { kind: "row" | "strip"; /** Each cell's width. */ page: number; gap: number; tall: number }
+  | { kind: "row" | "strip"; /** Each cell's width. */ page: number; gap: number; tall: number; /** How many stand whole at once. */ whole: number }
   | { kind: "stack" };
 /**
- * Phones side by side: a row where each is large enough, else a strip that shows one at a time with a slice of the next.
+ * Phones side by side: a row where each is large enough, else a strip that shows one at a time (on a tablet as many as fit) with a slice of the next.
  * Wide mockups go one under another, each as wide as the reply. `count`: how many are coming, where the block says so.
  */
 export function frameSet(canvases: readonly FrameCanvas[], width: number, screen: number, count = canvases.length): FrameSet {
   if (canvases.some((c) => c.height === undefined || c.height <= c.width)) return { kind: "stack" };
   const n = Math.max(count, canvases.length);
   const across = (width - GAP * (n - 1)) / n;
-  if (across >= LEAST) return { kind: "row", page: across, gap: GAP, tall: tallest(screen) };
+  if (across >= LEAST) return { kind: "row", page: across, gap: GAP, tall: tallest(screen), whole: n };
   // A strip's mockup may stand a little taller than one alone: its width has to leave just the slice.
   const tall = Math.max(tallest(screen), screen * 0.78);
-  const widest = Math.max(...canvases.map((c) => deviceSize(c).width * fitFrame(c, width - GAP - 24, tall))) + RING * 2;
-  const peek = Math.min(PEEK.most, Math.max(PEEK.least, width - widest - GAP));
-  return { kind: "strip", page: widest, gap: Math.max(GAP, width - widest - peek), tall };
+  const room = width - 24;
+  const wide = (most: number) => Math.max(...canvases.map((c) => deviceSize(c).width * fitFrame(c, most, tall))) + RING * 2;
+  const alone = wide(room - GAP);
+  if (alone * n + GAP * (n - 1) <= width) return { kind: "row", page: across, gap: GAP, tall, whole: n };
+  const whole = Math.max(1, Math.min(Math.ceil(room / (alone + GAP)), Math.floor(room / (LEAST + GAP))));
+  const page = whole === 1 ? alone : wide(room / whole - GAP);
+  const peek = Math.min(PEEK.most, Math.max(PEEK.least, width - whole * (page + GAP)));
+  return { kind: "strip", page, gap: Math.max(GAP, (width - peek) / whole - page), tall, whole };
 }
 /** Where each page of the strip rests; the last ones share the end. */
 export function stripStops(count: number, page: number, gap: number, width: number): number[] {

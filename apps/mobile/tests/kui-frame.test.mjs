@@ -39,6 +39,13 @@ test("phones side by side are a strip with a slice of the next, a row where they
       assert.ok(stops[1] <= set.page + set.gap && stops[1] + width >= 2 * set.page + set.gap);
     }
   assert.equal(frameSet([phone, phone, phone], 712, 1180).kind, "row");
+  // Wider than one phone can fill: as many whole ones as fit, still with a slice of the next and no hole between.
+  for (const [n, width] of [[3, 504], [4, 504], [4, 680], [4, 712]]) {
+    const set = frameSet(Array(n).fill(phone), width, 1180), slice = width - set.whole * (set.page + set.gap);
+    assert.deepEqual([set.kind, set.whole], ["strip", 2]);
+    assert.ok(slice >= 16 && slice <= 32 && set.gap <= 32 && set.page >= 200, `${n} in ${width}: ${JSON.stringify(set)}`);
+  }
+  assert.equal(frameSet([phone, phone, phone, phone], 780, 360).kind, "row", "on its side the phone is short, and all fit");
   assert.equal(frameSet([window, window], 345, 852).kind, "stack");
   // The first of three to arrive already stands where it will stay.
   assert.deepEqual(frameSet([phone], 345, 852, 3), frameSet([phone, phone, phone], 345, 852));
