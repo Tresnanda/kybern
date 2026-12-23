@@ -241,6 +241,12 @@ export function minWidthOf(node: UiNode, factor: number): number {
       return Math.max(96, Math.min(CAP, (typeof node.props.width === "number" ? node.props.width : 320) * 0.75));
     case "Icon":
       return 24;
+    case "QrCode":
+      // A camera reads it from a hand away; one that holds more needs more.
+      return String(node.props.value ?? "").length > 100 ? CAP : 160;
+    case "Gallery":
+      // A comparison brings the switch between its two views.
+      return node.props.compare ? CAP : Math.max(inner(), 72);
     case "Slider":
     case "TextField":
     case "NumberField":

@@ -65,6 +65,10 @@ test("columns go before their content breaks", () => {
   const drawings = [1, 2, 3].map((i) => el("Drawing", { width: 180, height: 120 }, [], String(i)));
   assert.equal(fitColumns(drawings, 712, 12, 3, 1).columns, 3);
   assert.equal(fitColumns(drawings, 364, 12, 3, 1).columns, 2);
+  // A code too small for a camera is no code: two stand side by side on a tablet only.
+  const codes = ["a", "b"].map((id) => el("Card", { title: id }, [el("QrCode", { value: "https://example.com/pair" })], id));
+  assert.equal(fitColumns(codes, 345, 12, 2, 1).columns, 1);
+  assert.equal(fitColumns(codes, 712, 12, 2, 1).columns, 2);
 });
 
 test("a table fills the reply, and scrolls only when its words cannot wrap any further", () => {

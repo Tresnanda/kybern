@@ -29,6 +29,8 @@ const GAP = 10, ROWS = 16, SECTIONS = 24;
 const CORNER = 10;
 /** How many load at a time, and how long the gallery keeps its first shape for the rest. */
 const LOADS = 4, HOLD_MS = 900;
+/** How tall a picture that cannot be shown stands where no other says how large it would be: a line about it, not a wall. */
+const GONE = 160;
 type Device = "none" | "phone" | "window";
 const DEVICES = ["none", "phone", "window"] as const;
 const FRAME: Record<Device, UiFrame> = { none: { x: 0, y: 0 }, phone: { x: 8, y: 8 }, window: { x: 2, y: 19 } };
@@ -37,6 +39,8 @@ const FRAME: Record<Device, UiFrame> = { none: { x: 0, y: 0 }, phone: { x: 8, y:
 const sizes = new Map<string, UiPictureSize>();
 
 type State = { kind: "loading"; source: ImageSourcePropType } | { kind: "ready"; source: ImageSourcePropType } | { kind: "waiting" } | { kind: "ask"; host: string } | { kind: "failed"; again: boolean };
+/** Nothing to see here until the reader acts, if ever. */
+const absent = (state: State) => state.kind === "ask" || state.kind === "failed";
 interface Shown {
   picture: UiPicture;
   index: number;
@@ -120,7 +124,7 @@ function Pictures({ id, parts, compare, device, tallest }: { id: string; parts: 
   const shapes = known.filter((size) => size !== undefined).map(shapeOf);
   const shown = pictures.map((picture, index): Shown => {
     const size = known[index];
-    return { picture, index, state: states[index]!, laid, shape: size ? shapeOf(size) : uiGuessShape(picture, device, shapes), most: Math.min(size?.height ?? Infinity, tallest ?? Infinity) };
+    return { picture, index, state: states[index]!, laid, shape: size ? shapeOf(size) : uiGuessShape(picture, device, shapes), most: Math.min(size?.height ?? (absent(states[index]!) && !shapes.length ? GONE : Infinity), tallest ?? Infinity) };
   });
   const [open, setOpen] = useState<number | null>(null);
   const acts: Acts = { open: setOpen, again, loaded };
@@ -171,7 +175,7 @@ function Rows({ shown, acts, device }: { shown: readonly Shown[]; acts: Acts; de
     shown.map((s) => s.shape),
     { width, gap: GAP, frame: FRAME[device], most: shown.map((s) => s.most), words },
   );
-  // One wrapping line of tiles with a break after each row: a picture that changes rows once the sizes are known stays mounted.
+  // One wrapping line of tiles with a break after each row, as tall as the space between two (a margin on the tiles is lost on the first row that wraps): a picture that changes rows once the sizes are known stays mounted.
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", columnGap: GAP, minWidth: 0 }}>
       {rows.flatMap((row, r) => {
@@ -180,13 +184,13 @@ function Rows({ shown, acts, device }: { shown: readonly Shown[]; acts: Acts; de
           const drawn = uiPictureSize(row, s.shape, width);
           const size = { width: Math.floor(drawn.width * 4) / 4 - 0.25, height: drawn.height };
           return (
-            <View key={s.picture.id} style={{ width: size.width + FRAME[device].x, marginTop: r ? ROWS : 0 }}>
+            <View key={s.picture.id} style={{ width: size.width + FRAME[device].x }}>
               <Tile shown={s} acts={acts} device={device} size={size} />
               <Caption picture={s.picture} />
             </View>
           );
         });
-        return r < rows.length - 1 ? [...tiles, <View key={`break:${r}`} style={{ width: "100%", height: 0 }} />] : tiles;
+        return r < rows.length - 1 ? [...tiles, <View key={`break:${r}`} style={{ width: "100%", height: ROWS }} />] : tiles;
       })}
     </View>
   );
@@ -284,15 +288,16 @@ function Compare({ id, shown, acts, device }: { id: string; shown: readonly Show
   const [mode, setMode] = useKept(`${id}:mode`, () => 0);
   const width = useWidth();
   const { pairs, rest } = uiComparePairs(shown.map((s) => s.picture));
-  const both = shown.slice(0, 2).every((s) => s.state.kind === "ready");
+  // A pair that lost a picture has nothing to lay over: it stays side by side, and with no other pair there is no choice to offer.
+  const overlays = pairs.some((_, i) => !absent(shown[i * 2]!.state) && !absent(shown[i * 2 + 1]!.state));
   return (
     <View style={{ gap: 12, minWidth: 0 }}>
-      <Segments segments={MODES} index={mode} onChange={setMode} label="How to compare" role="radio" />
+      {overlays ? <Segments segments={MODES} index={mode} onChange={setMode} label="How to compare" role="radio" /> : null}
       {pairs.map((pair, i) => {
         const a = shown[i * 2]!, b = shown[i * 2 + 1]!;
         const labels = uiCompareLabels(pair);
         const layout = uiComparePair(a.shape, b.shape, { width, gap: GAP, frame: FRAME[device], most: [a.most, b.most] });
-        if (mode === 1 && both) return <Overlay key={a.picture.id} id={a.picture.id} a={a} b={b} labels={labels} over={layout.over} />;
+        if (mode === 1 && a.state.kind === "ready" && b.state.kind === "ready") return <Overlay key={a.picture.id} id={a.picture.id} a={a} b={b} labels={labels} over={layout.over} />;
         return (
           <View key={a.picture.id} style={{ flexDirection: layout.stacked ? "column" : "row", alignItems: "flex-start", gap: layout.stacked ? ROWS : GAP }}>
             {[a, b].map((s, side) => (

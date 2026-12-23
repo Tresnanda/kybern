@@ -21,6 +21,10 @@ import { AuthedImage } from "../ui/AuthedImage";
 const MAX_SCALE = 5;
 /** Between two pictures while one slides in for the other. */
 const PAGE_GAP = 24;
+/** How far a drag has to be going to turn the page: half a phone's screen, and no more on a tablet's. */
+const TURN = 200;
+/** The row under the picture: its caption between two buttons. */
+const BAR = 64;
 
 export interface LightboxPage {
   source: ImageSourcePropType | undefined;
@@ -58,6 +62,9 @@ export function Lightbox({
   const track = useSharedValue(-index * stride);
   const aimed = useSharedValue(index);
   const axis = useSharedValue(0);
+  /** Where the finger came down: a drag's own translation starts at 0 on Android, so it cannot say which way it went. */
+  const downX = useSharedValue(0);
+  const downY = useSharedValue(0);
   const go = among?.go ?? (() => {});
   const wide = useSharedValue(stride);
   useEffect(() => {
@@ -92,10 +99,14 @@ export function Lightbox({
     .onEnd(() => settle(scale.value));
   const pan = Gesture.Pan()
     .averageTouches(true)
+    .onBegin((event) => {
+      downX.value = event.absoluteX;
+      downY.value = event.absoluteY;
+    })
     .onStart((event) => {
       startX.value = x.value;
       startY.value = y.value;
-      axis.value = last > 0 && Math.abs(event.translationX) > Math.abs(event.translationY) ? 1 : 2;
+      axis.value = last > 0 && Math.abs(event.absoluteX - downX.value) > Math.abs(event.absoluteY - downY.value) ? 1 : 2;
     })
     .onUpdate((event) => {
       if (scale.value > 1.01) {
@@ -113,8 +124,9 @@ export function Lightbox({
         x.value = withSpring(Math.max(-limitX, Math.min(limitX, x.value + event.velocityX * 0.15)), withMomentum(RECOIL, event.velocityX));
         y.value = withSpring(Math.max(-limitY, Math.min(limitY, y.value + event.velocityY * 0.15)), withMomentum(RECOIL, event.velocityY));
       } else if (axis.value === 1) {
-        const rest = project(event.translationX, event.velocityX);
-        const to = Math.max(0, Math.min(last, index - (Math.abs(rest) > stride / 2 ? Math.sign(rest) : 0)));
+        // Counted from where the finger came down: a quick swipe is half over before the drag is recognised.
+        const rest = project(event.absoluteX - downX.value, event.velocityX);
+        const to = Math.max(0, Math.min(last, index - (Math.abs(rest) > Math.min(stride / 2, TURN) ? Math.sign(rest) : 0)));
         aimed.value = to;
         track.value = withSpring(-to * stride, withMomentum(SELECT, event.velocityX));
         if (to !== index) scheduleOnRN(go, to);
@@ -137,8 +149,13 @@ export function Lightbox({
     transform: [{ translateX: x.value }, { translateY: y.value }, { scale: scale.value }],
   }));
   const backdropStyle = useAnimatedStyle(() => ({ opacity: 1 - Math.min(0.6, dismiss.value / 400) }));
+  // The words and buttons under the picture leave as it comes down over them, or grows over them.
+  const barStyle = useAnimatedStyle(() => {
+    const away = Math.min(1, Math.max(dismiss.value / 80, (scale.value - 1) * 4, 0));
+    return { opacity: 1 - away, transform: [{ translateY: away * BAR * 2 }] };
+  });
   const several = pages.length > 1;
-  const room = several ? { paddingTop: insets.top + 56, paddingBottom: insets.bottom + 88 } : null;
+  const room = several ? { paddingTop: insets.top + 56, paddingBottom: insets.bottom + BAR + 24 } : null;
   const caption = pages[index]?.caption;
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
@@ -161,18 +178,18 @@ export function Lightbox({
             <IconButton name="xmark" label="Close image" onPress={onClose} />
           </View>
           {several && (
-            <View style={{ position: "absolute", left: 8, right: 8, bottom: insets.bottom + 12, height: 64, flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Animated.View style={[{ position: "absolute", left: 8, right: 8, bottom: insets.bottom + 12, height: BAR, flexDirection: "row", alignItems: "center", gap: 8 }, barStyle]}>
               <IconButton name="chevron.left" label="Previous picture" disabled={index === 0} onPress={() => go(index - 1)} />
-              <View style={{ flex: 1, alignItems: "center", minWidth: 0 }} accessible accessibilityLiveRegion="polite">
+              <View style={{ flex: 1, minWidth: 0 }} accessible accessibilityLiveRegion="polite">
                 {caption ? (
                   <T variant="footnote" numberOfLines={2} style={{ textAlign: "center" }}>
                     {caption}
                   </T>
                 ) : null}
-                <T variant="footnote" tone="secondary" style={{ fontVariant: ["tabular-nums"] }}>{`${index + 1} of ${pages.length}`}</T>
+                <T variant="footnote" tone="secondary" style={{ textAlign: "center", fontVariant: ["tabular-nums"] }}>{`${index + 1} of ${pages.length}`}</T>
               </View>
               <IconButton name="chevron.right" label="Next picture" disabled={index === last} onPress={() => go(index + 1)} />
-            </View>
+            </Animated.View>
           )}
         </View>
       </GestureHandlerRootView>
