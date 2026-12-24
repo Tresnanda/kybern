@@ -310,3 +310,79 @@ async fn a_busy_machine_once_only_delays_the_copy() {
     assert_eq!(t.p.a.state.network.group_sync.refuse_bundles.load(Ordering::Relaxed), 0, "the first try was turned away");
     assert!(pending(&t.p.b.state, t.on_b).is_empty());
 }
+
+/// A Mac and a fedora whose group holds `docs`, added while it had no commits, so its first register names only its
+/// remote. Both have its first commit since.
+async fn shop_with_docs_added_empty(name: &str) -> Option<Shop> {
+    let t = shop(name).await?;
+    let docs = t.work.path().join("remotes/docs.git");
+    git(t.work.path(), &["init", "-q", "--bare", "-b", "main", docs.to_str().unwrap()]);
+    clone_into(&docs, &t.mac.join("docs"));
+    set_members(&t.p.a, t.on_a, &["api", "web", "docs"]);
+    rounds_until(&t.p, "fedora's group has docs", || member_paths(&t.p.b, t.on_b).contains(&"docs".to_string())).await;
+    let mac = t.mac.join("docs");
+    git(&mac, &["checkout", "-q", "-B", "main"]);
+    std::fs::write(mac.join("README"), "docs").unwrap();
+    git(&mac, &["add", "README"]);
+    git(&mac, &["commit", "-q", "-m", "docs"]);
+    git(&mac, &["push", "-q", "origin", "main"]);
+    git(&t.fedora.join("docs"), &["pull", "-q", "origin", "main"]);
+    Some(t)
+}
+
+/// A few rounds, each to the end of the adds it starts.
+async fn settle(p: &Pair) {
+    for _ in 0..3 {
+        until(|| linked(&p.a, &p.b)).await;
+        round(p).await;
+        until(|| !adding(&p.a) && !adding(&p.b)).await;
+    }
+}
+
+fn assert_no_duplicate(t: &Shop) {
+    assert_eq!(member_paths(&t.p.a, t.on_a), ["api", "docs", "web"]);
+    assert_eq!(member_paths(&t.p.b, t.on_b), ["api", "docs", "web"]);
+    assert!(!t.mac.join("docs-2").exists() && !t.fedora.join("docs-2").exists(), "no second copy");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_repository_whose_origin_cannot_be_read_is_not_cloned_again() {
+    let Some(t) = shop_with_docs_added_empty("group-sync-no-origin").await else { return };
+    // The very next reading finds the first commit but no origin.
+    git(&t.mac.join("docs"), &["remote", "remove", "origin"]);
+    settle(&t.p).await;
+    assert_no_duplicate(&t);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_repository_known_by_remote_and_by_root_is_one_repository() {
+    let Some(t) = shop_with_docs_added_empty("group-sync-two-names").await else { return };
+    settle(&t.p).await;
+    // Nothing remembered here ties the first commit to the remote; only the registers do.
+    git(&t.mac.join("docs"), &["remote", "remove", "origin"]);
+    let mut locals = load_local(&t.p.a.state).unwrap();
+    locals.get_mut(&t.on_a).unwrap().known.clear();
+    save_local(&t.p.a.state, &locals).unwrap();
+    settle(&t.p).await;
+    assert_no_duplicate(&t);
+
+    // Both names go when it is removed.
+    set_members(&t.p.b, t.on_b, &["api", "web"]);
+    rounds_until(&t.p, "the Mac's group drops docs", || member_paths(&t.p.a, t.on_a) == ["api", "web"]).await;
+    settle(&t.p).await;
+    assert_eq!(member_paths(&t.p.b, t.on_b), ["api", "web"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_that_may_be_the_repository_is_not_cloned_beside() {
+    let Some(t) = shop("group-sync-unsure").await else { return };
+    // The register names only a remote, and the folder here only a first commit: nothing tells them apart.
+    let docs = t.work.path().join("remotes/docs.git");
+    git(t.work.path(), &["init", "-q", "--bare", "-b", "main", docs.to_str().unwrap()]);
+    local_repo(&t.fedora.join("docs"));
+    clone_into(&docs, &t.mac.join("docs"));
+    set_members(&t.p.a, t.on_a, &["api", "web", "docs"]);
+    rounds_until(&t.p, "fedora says why it did not add docs", || pending(&t.p.b.state, t.on_b).iter().any(|m| m.problem.is_some())).await;
+    assert!(!t.fedora.join("docs-2").exists());
+    assert_eq!(member_paths(&t.p.b, t.on_b), ["api", "web"]);
+}

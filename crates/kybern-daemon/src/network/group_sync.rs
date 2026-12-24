@@ -17,6 +17,9 @@
 //! (`base`); a difference to what its group holds now is its own edit, written out; the registers' difference to
 //! what the group holds is the other machines' edits, applied here.
 //!
+//! A repository added before its first commit is registered by its remote alone. Once it has commits it gets a
+//! second register, by its root commit and naming both, so the two count as one repository ([`holds`]).
+//!
 //! **Adding** clones from the member's `origin` with this machine's own git credentials, never a copy from another
 //! machine, in the background. A failure is kept with a `Problem`. One that may pass by itself (the link dropped,
 //! the other machine was busy, the host was unreachable) is tried again soon, waiting twice as long after each
@@ -211,6 +214,17 @@ fn contains(list: &[RepoIdentity], repo: &RepoIdentity) -> bool {
     list.iter().any(|other| git_transfer::same_repo(other, repo))
 }
 
+/// Whether the group holds `repo`, by its own identity or through a register that names it more fully: one added
+/// before its first commit is known by its remote alone, which a checkout without an origin does not match.
+fn holds(ids: &[RepoIdentity], registered: &[(String, MemberValue)], repo: &RepoIdentity) -> bool {
+    contains(ids, repo) || registered.iter().any(|(_, m)| m.present && git_transfer::same_repo(&m.repo, repo) && contains(ids, &m.repo))
+}
+
+/// Whether both identities name something the other also names, so they can be told apart.
+fn comparable(a: &RepoIdentity, b: &RepoIdentity) -> bool {
+    (a.roots().next().is_some() && b.roots().next().is_some()) || (a.remote.is_some() && b.remote.is_some())
+}
+
 // ---- registers ----
 
 fn field(e: &OpEnvelope) -> Result<SpaceField> {
@@ -342,7 +356,11 @@ async fn observe(state: &AppState) -> Result<Vec<(Project, Vec<Seen>)>> {
             } else {
                 None
             };
-            if let Some(repo) = read.or_else(|| cached.cloned()) {
+            if let Some(mut repo) = read.or_else(|| cached.cloned()) {
+                // An origin that can't be read right now doesn't make it another repository.
+                if repo.remote.is_none() {
+                    repo.remote = cached.and_then(|c| c.remote.clone());
+                }
                 seen.push(Seen { path: member.path.clone(), name: member.name.clone(), repo });
             }
         }
@@ -467,8 +485,19 @@ fn reconcile_locked(
                 write(state, &mut registers, entity, MEMBER_FIELD, value_of(s))?;
                 edited = true;
             }
+            // Registered by its remote alone (added before its first commit), or by its root without the remote:
+            // the root's register names both, which ties the two together on every machine.
+            if present
+                && s.repo.remote.is_some()
+                && s.repo.roots().next().is_some()
+                && let Some(entity) = member_entity(&lineage, &s.repo)
+                && registered.iter().find(|(e, _)| *e == entity).is_none_or(|(_, m)| m.present && m.repo.remote.is_none())
+            {
+                write(state, &mut registers, entity, MEMBER_FIELD, value_of(s))?;
+                edited = true;
+            }
         }
-        for gone in local.base.iter().filter(|b| !contains(&ids, b)) {
+        for gone in local.base.iter().filter(|b| !holds(&ids, &registered, b)) {
             for (entity, mut m) in registered.iter().filter(|(_, m)| m.present && git_transfer::same_repo(&m.repo, gone)).cloned() {
                 m.present = false;
                 write(state, &mut registers, entity, MEMBER_FIELD, m)?;
@@ -476,8 +505,11 @@ fn reconcile_locked(
             }
         }
         if edited {
-            let present: Vec<RepoIdentity> =
+            let mut present: Vec<RepoIdentity> =
                 members(&registers, &lineage).into_iter().filter(|(_, m)| m.present).map(|(_, m)| m.repo).collect();
+            // A repository registered by its remote and by its root counts once, as in the machines' own groups.
+            let rooted: Vec<RepoIdentity> = present.iter().filter(|r| r.roots().next().is_some()).cloned().collect();
+            present.retain(|r| r.roots().next().is_some() || !contains(&rooted, r));
             let mut history = history(&registers, &lineage);
             let key = group_key(&present);
             history.retain(|k| *k != key);
@@ -511,7 +543,15 @@ fn reconcile_locked(
                 Err(error) => tracing::warn!(project = %project.id, error = %error.message, "could not remove repositories from a group"),
             }
         }
-        let missing: Vec<MemberValue> = registered.into_iter().map(|(_, m)| m).filter(|m| m.present && !contains(&ids, &m.repo)).collect();
+        let mut missing: Vec<MemberValue> = Vec::new();
+        // Rooted registers first: a repository registered twice is added once, by its fuller identity.
+        let (rooted, bare): (Vec<_>, Vec<_>) = registered.iter().map(|(_, m)| m).partition(|m| m.repo.roots().next().is_some());
+        for m in rooted.into_iter().chain(bare) {
+            if m.present && !holds(&ids, &registered, &m.repo) && !missing.iter().any(|other| git_transfer::same_repo(&other.repo, &m.repo))
+            {
+                missing.push(m.clone());
+            }
+        }
         local.failed.retain(|f| missing.iter().any(|m| git_transfer::same_repo(&m.repo, &f.repo)));
         let due: Vec<MemberValue> = missing
             .into_iter()
@@ -624,9 +664,17 @@ async fn add_one(
                 break;
             }
             Ok(meta) if meta.is_dir() && candidate.join(".git").exists() => {
-                if git_transfer::same_repo(&member.repo, &git_transfer::identity_of(&candidate).await) {
+                let found = git_transfer::identity_of(&candidate).await;
+                if git_transfer::same_repo(&member.repo, &found) {
                     dir = Some((candidate, true));
                     break;
+                }
+                // It may be this very repository (its origin or commits can't be read): never clone a second copy.
+                if !comparable(&member.repo, &found) {
+                    return Err(refuse(
+                        ProblemKind::Conflict,
+                        "A repository with its folder name is already here, and Kybern can't tell if it's the same one. Set its origin remote, then try again.",
+                    ));
                 }
             }
             Ok(_) => {}
