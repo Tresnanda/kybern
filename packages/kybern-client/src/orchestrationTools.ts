@@ -35,7 +35,7 @@ const optional = (value: unknown): string | null => (typeof value === "string" &
 
 /**
  * The first object in a tool result that `read` accepts, looking through an MCP `content` array,
- * a nested `result`, or the bare JSON text.
+ * Codex's `contentItems`, a nested `result`, or the bare JSON text.
  */
 export function findToolJson<T>(output: JsonValue | null | undefined, read: (value: Record<string, unknown>) => T | null): T | null {
   const seen = new Set<unknown>();
@@ -62,7 +62,7 @@ export function findToolJson<T>(output: JsonValue | null | undefined, read: (val
     const object = value as Record<string, unknown>;
     const direct = read(object);
     if (direct) return direct;
-    for (const key of ["structuredContent", "structured", "result", "content", "output", "text"] as const) {
+    for (const key of ["structuredContent", "structured", "result", "content", "contentItems", "output", "text"] as const) {
       const found = visit(object[key], depth + 1);
       if (found) return found;
     }

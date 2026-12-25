@@ -136,8 +136,8 @@ export function reportError(action: string, error: unknown) {
 
 const hydrating = new Set<string>()
 
-/** Fetch an omitted result or stream once and fold it into the open transcript. */
-export async function hydrateToolOutput(threadId: ThreadId, block: ToolBlock) {
+/** Fetch an omitted result or stream once and fold it into the open transcript. `quiet`: a row asked, not the reader, so a failure shows no toast. */
+export async function hydrateToolOutput(threadId: ThreadId, block: ToolBlock, { quiet = false }: { quiet?: boolean } = {}) {
   if (!block.outputOmitted && !block.streamOmitted) return
   const key = `${threadId}:${block.call.id}:${block.seq}`
   if (hydrating.has(key) || !getThreadOpen(threadId)) return
@@ -172,7 +172,8 @@ export async function hydrateToolOutput(threadId: ThreadId, block: ToolBlock) {
     setThreadOpen(threadId, { ...open, blocks })
   } catch (error) {
     if (owner !== activeEnvironment()) return
-    reportError('Unable to load tool result', error)
+    if (quiet) console.warn('[transcript] Unable to load tool result:', error)
+    else reportError('Unable to load tool result', error)
   } finally {
     if (owner === activeEnvironment()) hydrating.delete(key)
   }

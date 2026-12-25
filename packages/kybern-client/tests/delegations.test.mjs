@@ -285,6 +285,19 @@ test("delegate input and result are read through any envelope", () => {
   assert.equal(delegateTitle({ task: "x", title: "Mine" }, parseDelegateResult(body)), "Add form");
 });
 
+test("a Codex result is read from its contentItems, past the brief it echoes back", () => {
+  // Codex answers with the whole call item: its arguments, then the tool's text under `contentItems`.
+  const item = (body, args) => ({ type: "dynamicToolCall", id: "exec-1", tool: "kybern_agent_delegate", arguments: args, status: "completed", contentItems: [{ type: "inputText", text: JSON.stringify(body) }], success: true });
+  const parsed = parseDelegateResult(item(
+    { task_id: "t1", thread_id: "c1", title: "Publish the spec", provider: "codex", workspace: "shared", status: "running", machine: { id: "m1", name: "SatyaMas" } },
+    { title: "Publish", task: "Publish the spec", task_id: "not-this", thread_id: "not-this" },
+  ));
+  assert.equal(parsed?.taskId, "t1");
+  assert.equal(parsed?.threadId, "c1");
+  assert.deepEqual(parsed?.machine, { id: "m1", name: "SatyaMas" });
+  assert.equal(parseSendResult(item({ message_id: "m", delivered_as: "steered" }, { thread_id: "c1", body: "Hi" }))?.state, "steered");
+});
+
 test("send input and result drive the Sent-to row", () => {
   assert.deepEqual(parseSendInput({ thread_id: "t", body: "Hi", purpose: "question", delivery: "steer", wait_for_reply: true }), {
     threadId: "t", body: "Hi", purpose: "question", replyTo: null, steer: true, waitForReply: true,

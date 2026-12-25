@@ -44,7 +44,7 @@ import { isPreviewOpenTool, previewToolLabel } from '../../../../packages/kybern
 import { computerConsent, connectorApproval, isUserInput, notesTasksConsent } from '../../../../packages/kybern-client/src/userInput.ts'
 import { shouldRevealLiveText, type Block } from '../../../../packages/kybern-client/src/transcript.ts'
 import { findSubagentFor, subagentCounts, subagentGroupDefaultOpen, subagentGroupTitle, subagentPhase, subagentStatusSegments, subagentThreadPhase, type SubagentPhase } from '../../../../packages/kybern-client/src/subagents.ts'
-import { launchCounts, launchGroupDefaultOpen, launchGroupTitle, launchState } from '../../../../packages/kybern-client/src/delegations.ts'
+import { delegationState, launchCounts, launchGroupDefaultOpen, launchGroupTitle, launchState } from '../../../../packages/kybern-client/src/delegations.ts'
 import type { ApprovalDecision, ApprovalRequest, JsonValue, RequestAnswerer, RuntimeTask, Thread, ThreadId } from '../../../../packages/kybern-client/src/types.ts'
 import { TOOL_RESULT_CHAR_LIMIT, TOOL_RESULT_LINE_LIMIT } from '../shared/lib/toolResultText.ts'
 import { BoundedMarkdown, TextDetail } from './markdown.tsx'
@@ -95,6 +95,16 @@ export function launchThread(block: Block, ctx: RowContext): Thread | undefined 
     return operationId ? ctx.children.find((thread) => thread.delegation?.operation_id === operationId) : undefined
   }
   return findSubagentFor(ctx.children, { toolCallId: block.call.id, taskId: ctx.tasksByToolCall.get(block.call.id)?.id })
+}
+
+/**
+ * A delegation's result names the child thread, and a long one (Codex sends the whole brief back in it) arrives omitted.
+ * Without it the row cannot find its child and says "Working" for good, so launch rows fetch it when they mount.
+ */
+function useLaunchResults(threadId: ThreadId, blocks: readonly Block[]) {
+  useEffect(() => {
+    for (const block of blocks) if (block.kind === 'tool' && block.outputOmitted && isDelegationLaunchBlock(block)) void hydrateToolOutput(threadId, block, { quiet: true })
+  }, [threadId, blocks])
 }
 
 // ---- labels and icons (Transcript.tsx workIcon / workLabel / surfaceLabel) ----
@@ -494,6 +504,7 @@ export function toolView(block: ToolBlock, active: boolean) {
 const ToolRow = memo(function ToolRow({ block, ctx }: { block: ToolBlock; ctx: RowContext }) {
   const t = useTheme()
   const [open, setOpen] = useRowState(`tool:${block.id}`, false)
+  useLaunchResults(ctx.threadId, useMemo(() => [block], [block]))
   const task = ctx.tasksByToolCall.get(block.call.id)
   const active = !!task && isTaskActive(task)
   const view = useMemo(() => toolView(block, active), [block, active])
@@ -805,20 +816,24 @@ const LAUNCH_STEM_REACH = 48 - (36 + TICK_GAP)
  *  A member with a known child thread takes its title and phase and opens it. */
 const LaunchGroupRow = memo(function LaunchGroupRow({ kind, blocks, ctx }: { kind: 'subagents' | 'delegations'; blocks: Block[]; ctx: RowContext }) {
   const t = useTheme()
+  useLaunchResults(ctx.threadId, blocks)
   const members = useMemo(
     () =>
       blocks.map((block) => {
         const task = block.kind === 'runtime_task' ? block.task : block.kind === 'tool' ? ctx.tasksByToolCall.get(block.call.id) : undefined
         const call = block.kind === 'tool' ? block : null
+        const result = kind === 'delegations' && call ? parseDelegateResult(call.output) : null
         const thread = launchThread(block, ctx)
         const title = thread?.title || task?.title || (call ? toolLine(call.call, call.complete).detail : '') || (kind === 'subagents' ? 'Subagent' : 'Delegated agent')
         let phase: SubagentPhase = thread?.subagent ? subagentThreadPhase(thread) : task ? subagentPhase(task.status) : call?.complete ? (call.isError ? 'failed' : 'done') : 'working'
         if (kind === 'delegations' && call) {
-          const state = launchState(thread, call)
+          // The same rule as the member's own row (`LaunchMember`), so the counts above agree with it.
+          const status = thread ? null : result?.status
+          const state = status ? delegationState(status) : launchState(thread, call)
           phase = state.phase === 'working' || state.phase === 'waiting' ? 'working' : state.phase === 'failed' ? 'failed' : state.phase === 'stopped' ? 'stopped' : 'done'
         }
         // The harness a delegation runs on, resolved as its member row does: the child thread, else the call's result, else its input.
-        const harness = thread?.provider.kind ?? (call ? parseDelegateResult(call.output)?.provider ?? parseDelegateInput(call.call.input).provider : null)
+        const harness = thread?.provider.kind ?? (call ? result?.provider ?? parseDelegateInput(call.call.input).provider : null)
         return { key: block.id, title, phase, threadId: thread?.id, block, thread, task, harness }
       }),
     [blocks, ctx, kind],
