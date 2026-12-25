@@ -24,6 +24,7 @@ import { ArchivedBar } from "../../src/features/ArchivedBar";
 import { InboundBanner } from "../../src/features/InboundBanner";
 import { InspectorColumn } from "../../src/features/Inspector";
 import { TranscriptRow } from "../../src/features/Transcript";
+import { LaunchChildren } from "../../src/features/WorkRow";
 import { ThreadPanels } from "../../src/features/ThreadPanels";
 import { QuestionAway, QuestionWatch, useBlockQuestions, useQuestionAway } from "../../src/features/WaitingQuestion";
 import { replyToQuestion, touchQuestion } from "../../src/kui/questions";
@@ -708,6 +709,8 @@ export default function ThreadScreen() {
               />
             </View>
           ) : (
+            // The rows of the agents this thread started find them here: the main list leaves them out.
+            <LaunchChildren.Provider value={agents.children}>
             <LegendList
               key={id}
               ref={list}
@@ -846,6 +849,7 @@ export default function ThreadScreen() {
                 </View>
               }
             />
+            </LaunchChildren.Provider>
           )}
         </View>
         <ThreadHeader thread={thread} threadId={id} onHeight={setHeaderHeight}>
