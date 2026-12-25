@@ -223,7 +223,7 @@ export const TranscriptRow = memo(function TranscriptRow({
   if (row.kind === "agents")
     return (
       <View style={{ marginBottom: 12 }}>
-        <AgentsGroupRow launches={row.launches} expanded={row.expanded} onPress={() => onToggleWork(row.turnId)} />
+        <AgentsGroupRow launches={row.launches} threadId={row.threadId} expanded={row.expanded} onPress={() => onToggleWork(row.turnId)} />
       </View>
     );
   if (row.kind === "processes")
@@ -547,7 +547,7 @@ export const TranscriptBlock = memo(function TranscriptBlock({
     case "tool":
       return (
         <View style={{ marginBottom: 5 }}>
-          {orchestrationRowFor(block) ?? <ToolWorkRow block={block} threadId={threadId} signIn={signIn} expanded={expanded} onToggle={setExpanded} />}
+          {orchestrationRowFor(block, threadId) ?? <ToolWorkRow block={block} threadId={threadId} signIn={signIn} expanded={expanded} onToggle={setExpanded} />}
         </View>
       );
     case "approval": {

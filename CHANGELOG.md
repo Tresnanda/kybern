@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.35.1
+
+<!-- kybern-release-title: Delegated agents that say when they're done -->
+<!-- kybern-release-summary: Agents started by a Codex chat no longer say Working after they finish, and shared project groups no longer clone a repository twice. -->
+
+- **Finished agents say Done.** In a Codex chat, the agents it started could say "Working" with a running clock long after they finished, and you couldn't open them. They now show the real result and time, and open with a click.
+- **No second copy of a repository.** A project group shared between your computers could clone a repository you already had into a folder ending in `-2`, if you added it before its first commit. It now recognises the one that's there, and tells you what to do when it can't be sure. Update Kybern on each computer to get this.
+- **On your phone too.** Agents started by any chat now show their real status there.
+
 ## 0.35.0
 
 <!-- kybern-release-title: Mockups and screenshots, right in the answer -->

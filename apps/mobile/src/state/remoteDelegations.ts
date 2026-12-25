@@ -71,12 +71,7 @@ const subscribe = (fn: () => void) => {
   };
 };
 
-/** The computer's record of a delegated task on another machine, when it has one. */
-export function useRemoteRecord(taskId: string | undefined): RemoteChild | undefined {
-  return useSyncExternalStore(subscribe, () => (taskId ? records.get(taskId) : undefined));
-}
-
-/** Every record, for rows that count several launches. */
+/** Every record of a delegated task on another machine, by task. */
 export function useRemoteRecords(): ReadonlyMap<string, RemoteChild> {
   return useSyncExternalStore(subscribe, () => records);
 }

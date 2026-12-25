@@ -4,7 +4,7 @@
 // with the raw input one more tap away. Running processes never list here one by one: they
 // collapse into a single "3 processes running" row that opens the Agents sheet.
 import { router } from "expo-router";
-import { memo, useEffect, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { displayCommand } from "../../../../packages/kybern-client/src/displayCommand";
@@ -15,14 +15,16 @@ import { AuthedImage } from "../ui/AuthedImage";
 import { signInRequestMessage, type LoginRecipe } from "../../../../packages/kybern-client/src/loginRecipes";
 import { toolLine, toolLineCounts, unwrapShellCommand } from "../../../../packages/kybern-client/src/toolActivity";
 import { runtimeTaskStatusWord } from "../../../../packages/kybern-client/src/statusWords";
-import { launchCounts, launchGroupTitle, launchState, type ChildPhase } from "../../../../packages/kybern-client/src/delegations";
-import { delegateTitle, orchestrationTool, parseDelegateResult, parseSendInput, parseSendResult, sendStateWord } from "../../../../packages/kybern-client/src/orchestrationTools";
+import { launchCounts, launchGroupTitle, type ChildPhase } from "../../../../packages/kybern-client/src/delegations";
+import { delegateTitle, orchestrationTool, parseSendInput, parseSendResult, sendStateWord } from "../../../../packages/kybern-client/src/orchestrationTools";
 import { findSubagentFor, subagentGroupTitle } from "../../../../packages/kybern-client/src/subagents";
 import { purposeLabel } from "../../../../packages/kybern-client/src/delegations";
 import { sendFollowUp } from "../state/followUp";
 import { count } from "../state/format";
 import type { JsonValue, RuntimeTask, Thread } from "../state/protocol";
-import { useRemoteRecord, useRemoteRecords } from "../state/remoteDelegations";
+import { launchOf } from "../state/launchState";
+import { useLaunchResults } from "../state/launchResults";
+import { useRemoteRecords } from "../state/remoteDelegations";
 import { errorText, getState, rpc, useApp } from "../state/runtime";
 import { runtimeStatus } from "../state/status";
 import type { Block } from "../state/transcript";
@@ -292,15 +294,17 @@ function openTask(task: RuntimeTask) {
   else router.push({ pathname: "/tasks", params: { threadId: task.thread_id, taskId: task.id } });
 }
 
+/** The threads the open conversation started (`useAgents`), which the main list leaves out. */
+export const LaunchChildren = createContext<readonly Thread[]>([]);
+
 /** "Delegated Fixer · Working": the child's own state once its thread is known. Opens the child. */
-export const DelegationRow = memo(function DelegationRow({ block }: { block: ToolBlock }) {
-  const app = useApp();
-  const result = parseDelegateResult(block.output);
-  const child = result ? app.threads.find((thread) => thread.id === result.threadId) : undefined;
+export const DelegationRow = memo(function DelegationRow({ block, threadId }: { block: ToolBlock; threadId: string }) {
+  const children = useContext(LaunchChildren);
+  const records = useRemoteRecords();
+  const fetched = useLaunchResults(threadId, useMemo(() => [block], [block]));
+  const { result, child, state } = launchOf(block, children, records, fetched(block));
   const title = delegateTitle(block.call.input, result);
-  // A child on another machine: the computer's own record says when it ended, whatever this phone's copy says.
-  const record = useRemoteRecord(result?.taskId);
-  const state = launchState(child, block, record);
+  const target = child?.id ?? result?.threadId;
   return (
     <WorkLine
       glyph={<StatusGlyph phase={state.phase} size={14} animated={state.phase === "working"} />}
@@ -309,9 +313,9 @@ export const DelegationRow = memo(function DelegationRow({ block }: { block: Too
       mono={false}
       meta={state.word}
       metaTone={state.phase === "failed" ? "negative" : "muted"}
-      chevron={result ? "right" : undefined}
-      label={`Delegated ${title}, ${state.word}${result ? ". Open the agent's thread" : ""}`}
-      onPress={() => result && router.push({ pathname: "/thread/[id]", params: { id: result.threadId } })}
+      chevron={target ? "right" : undefined}
+      label={`Delegated ${title}, ${state.word}${target ? ". Open the agent's thread" : ""}`}
+      onPress={() => target && router.push({ pathname: "/thread/[id]", params: { id: target } })}
     />
   );
 });
@@ -373,9 +377,9 @@ export const SendRow = memo(function SendRow({ block }: { block: ToolBlock }) {
 });
 
 /** Delegation tools that read as their own rows; null for every other call. */
-export function orchestrationRowFor(block: ToolBlock) {
+export function orchestrationRowFor(block: ToolBlock, threadId: string) {
   const tool = orchestrationTool(block.call.name);
-  if (tool === "agent_delegate") return <DelegationRow block={block} />;
+  if (tool === "agent_delegate") return <DelegationRow block={block} threadId={threadId} />;
   if (tool === "thread_send") return <SendRow block={block} />;
   return null;
 }
@@ -383,24 +387,24 @@ export function orchestrationRowFor(block: ToolBlock) {
 /** "3 subagents · 2 working": every agent a turn started, as one disclosure. */
 export const AgentsGroupRow = memo(function AgentsGroupRow({
   launches,
+  threadId,
   expanded,
   onPress,
 }: {
   launches: Block[];
+  threadId: string;
   expanded: boolean;
   onPress: () => void;
 }) {
-  const app = useApp();
+  const children = useContext(LaunchChildren);
   const records = useRemoteRecords();
+  const fetched = useLaunchResults(threadId, launches);
   const phases: ChildPhase[] = launches.map((block) => {
     if (block.kind === "runtime_task") {
       const phase = runtimeStatus(block.task.status).phase;
       return phase === "queued" ? "working" : (phase as ChildPhase);
     }
-    if (block.kind === "tool") {
-      const result = parseDelegateResult(block.output);
-      return launchState(result ? app.threads.find((thread) => thread.id === result.threadId) : undefined, block, result ? records.get(result.taskId) : undefined).phase;
-    }
+    if (block.kind === "tool") return launchOf(block, children, records, fetched(block)).state.phase;
     return "done";
   });
   const counts = launchCounts(phases);
