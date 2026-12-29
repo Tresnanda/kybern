@@ -200,10 +200,10 @@ pub struct SandboxRequest {
 }
 
 /// Sandboxes on this machine (Settings → Sandboxes).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct SandboxSettings {
-    /// Threads can run in sandboxes. Off by default. Turning it off starts no new box; threads that already have one
+    /// Threads can run in sandboxes. On by default; nothing happens before a service is connected. Turning it off starts no new box; threads that already have one
     /// keep working.
     pub enabled: bool,
     /// Sandboxes get the user's GitHub login. Absent: when there is one.
@@ -221,9 +221,9 @@ pub struct SandboxSettings {
     pub agents: SandboxAgentSettings,
 }
 
-impl SandboxSettings {
-    pub fn is_default(&self) -> bool {
-        self == &Self::default()
+impl Default for SandboxSettings {
+    fn default() -> Self {
+        Self { enabled: true, github: None, github_projects: BTreeMap::new(), monthly_limit: None, agents: SandboxAgentSettings::default() }
     }
 }
 

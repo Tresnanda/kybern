@@ -3,7 +3,7 @@
 Agents can run in a cloud computer on the user's own account at a sandbox service (instabox, Boat and others).
 This is the contract between the parts of that feature: the shape, who owns what, and which seams to build on.
 
-Status: behind `Settings.sandboxes.enabled`, off by default. A thread runs in a box, survives lost connections and
+Status: on by default (`Settings.sandboxes.enabled`), and idle until a service is connected. A thread runs in a box, survives lost connections and
 sleeps; what is still missing is listed per task at the end.
 
 ## Words

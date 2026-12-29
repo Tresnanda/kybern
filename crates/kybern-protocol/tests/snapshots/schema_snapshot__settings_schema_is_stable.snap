@@ -268,8 +268,11 @@ expression: schema_for!(Settings)
       "$ref": "#/$defs/McpGatewaySettings"
     },
     "sandboxes": {
-      "description": "Threads that run in a cloud sandbox. Per machine; off by default.",
-      "$ref": "#/$defs/SandboxSettings"
+      "description": "Threads that run in a cloud sandbox. Per machine. Always sent: a client reads `enabled` from it.",
+      "$ref": "#/$defs/SandboxSettings",
+      "default": {
+        "enabled": true
+      }
     }
   },
   "$defs": {
@@ -1442,9 +1445,9 @@ expression: schema_for!(Settings)
       "type": "object",
       "properties": {
         "enabled": {
-          "description": "Threads can run in sandboxes. Off by default. Turning it off starts no new box; threads that already have one\nkeep working.",
+          "description": "Threads can run in sandboxes. On by default; nothing happens before a service is connected. Turning it off starts no new box; threads that already have one\nkeep working.",
           "type": "boolean",
-          "default": false
+          "default": true
         },
         "github": {
           "description": "Sandboxes get the user's GitHub login. Absent: when there is one.",
