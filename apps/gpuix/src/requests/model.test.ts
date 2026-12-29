@@ -181,3 +181,24 @@ describe('diffs', () => {
   })
 })
 
+
+describe('agents in sandboxes', () => {
+  const decisions = (card: CardModel | null) => card?.rows.map((r) => r.action.kind === 'decide' ? r.action.decision.decision : r.action.kind)
+  test('the first answer, which Return gives, is never the lasting one', () => {
+    const card = approvalCard(request('kybern_sandbox_agents', { project_id: 'p', project_name: 'acme-web', service: 'boat', service_name: 'Boat', max_sandboxes: 5, max_cpus: 16 }), 'claude-code')
+    expect(card).toMatchObject({ title: 'Let agents use sandboxes for acme-web?', meta: 'Up to 5 sandboxes, up to 16 CPUs each, billed by Boat.', service: 'boat' })
+    expect(decisions(card)).toEqual(['allow_once', 'allow_always', 'deny'])
+  })
+  test('a pull request can be allowed or not, and never for good', () => {
+    const card = approvalCard(request('kybern_pull_request_create', { title: 'Fix totals', body: 'Rounds once.', branch: 'kybern/1', base: 'main', draft: false }), 'claude-code')
+    expect(card).toMatchObject({ kind: 'pull', title: 'Open this pull request?' })
+    expect(decisions(card)).toEqual(['allow_once', 'deny'])
+  })
+  test('at the monthly limit Return allows one sandbox, and raising it names the amount', () => {
+    const status = { limit: { micros: 20_000_000, currency: 'USD' }, spent_micros: 20_310_000, held_micros: 0, left_micros: 0, at_least: false, reached: true }
+    const card = approvalCard(request('kybern_sandbox_limit', { project_id: 'p', box_id: 'b', service: 'boat', service_name: 'Boat', status }), 'claude-code')
+    expect(card?.rows.map((r) => [r.label[0]!.text, r.action.kind === 'decide' && 'response' in r.action.decision ? r.action.decision.response : 'deny'])).toEqual([
+      ['Allow this one', { allow_once: true }], ['Raise limit to $25', { limit_micros: 25_000_000 }], ['Don’t allow', 'deny'],
+    ])
+  })
+})

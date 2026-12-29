@@ -67,7 +67,7 @@ import { isAltGrText, isMacKeys, isPrimary, isPrimaryChord } from '../platform/k
 export function PreviewPane({ threadId }: { threadId: string }) {
   const t = useTheme(), s = usePreview(threadId)
   const entry = s.entries[s.index]
-  const key = recentsKeyForThread(threadId), recents = useRecents(key).slice(0, 8)
+  const key = recentsKeyForThread(threadId), kept = useRecents(key)
   const [visible, setVisible] = useState(isWindowVisible), [now, setNow] = useState(Date.now)
   const [results, setResults] = useState<MachineServers[]>([])
   const [showAll, setShowAll] = useState(false)
@@ -76,10 +76,13 @@ export function PreviewPane({ threadId }: { threadId: string }) {
   const home = machineOfThreadId(threadId) ?? primary?.machineId
   const thread = getState().threads.find(thread => thread.id === threadId)
   const roots = projectRootsOnMachines(view.projects, thread ? ownProjectId(thread) : undefined, home)
-  const targets: ServerMachine[] = machines.map(machine => ({ ...machine, roots: [...(roots.get(machine.machineId) ?? []), ...(machine.machineId === home && thread?.cwd ? [thread.cwd] : [])], ...(machine.machineId === home ? { threadId } : {}) }))
+  // A sandbox's browser shows what runs in the sandbox: the machines' servers and the recent addresses are other places.
+  const sandbox = thread?.sandbox, awake = sandbox?.state === 'awake', recents = sandbox ? [] : kept.slice(0, 8)
+  const targets: ServerMachine[] = sandbox ? awake && home ? [{ machineId: home, name: 'Sandbox', isLocal: false, offline: false, threadId }] : []
+    : machines.map(machine => ({ ...machine, roots: [...(roots.get(machine.machineId) ?? []), ...(machine.machineId === home && thread?.cwd ? [thread.cwd] : [])], ...(machine.machineId === home ? { threadId } : {}) }))
   // Primitive dependency: unrelated thread streaming and machine-list object identities do not restart scans.
   const targetKey = JSON.stringify(targets.map(({ machineId, name, offline, isLocal, roots, threadId }) => ({ machineId, name, offline, isLocal, roots, threadId })))
-  const chosen = machines.find(m => m.machineId === s.serversOn)
+  const chosen = sandbox ? undefined : machines.find(m => m.machineId === s.serversOn)
   const sorted = discoveredServers(results, chosen?.machineId)
   const shown = showAll ? sorted : sorted.slice(0, 12)
   const statuses = results.filter(result => !chosen || result.machine.machineId === chosen.machineId)
@@ -95,27 +98,27 @@ export function PreviewPane({ threadId }: { threadId: string }) {
   }, [targetKey, listVisible])
   useEffect(() => { setShowAll(false) }, [s.serversOn, threadId])
   useEffect(() => { if (s.serversOn && !chosen) setPreview(threadId, { serversOn: undefined }) }, [s.serversOn, chosen?.machineId, threadId])
-  const openServer = (server: DiscoveredServer) => void openRemoteServer(threadId, { id: server.machine.machineId, name: shortMachineName(server.machine.name), port: server.port, path: addressPath(server.url), scheme: new URL(server.url).protocol === 'https:' ? 'https' : 'http' })
+  const openServer = (server: DiscoveredServer) => void (sandbox ? openPreview(threadId, server.url) : openRemoteServer(threadId, { id: server.machine.machineId, name: shortMachineName(server.machine.name), port: server.port, path: addressPath(server.url), scheme: new URL(server.url).protocol === 'https:' ? 'https' : 'http' }))
   return <div testId="dock-preview" style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minHeight: 0 }}>
     <PreviewChrome threadId={threadId} />
     {entry && s.device && <DeviceToolbar threadId={threadId} />}
     {s.error && <div testId="preview-error" style={{ padding: 12 }}><Label color={t.red} size={12}>{s.error}</Label></div>}
     {s.forwardOpen && <PortForwardBar threadId={threadId} />}
     {entry?.machine && <SlowLoadStrip threadId={threadId} />}
-    {!entry && <ServersBar threadId={threadId} chosenId={s.serversOn} />}
+    {!entry && !sandbox && <ServersBar threadId={threadId} chosenId={s.serversOn} />}
     {s.wsFailed && !s.wsNoticeDismissed && entry?.proxy && <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 12, height: 28 }}><Label color={t.textSecondary} size={11} truncate>{`Live reload isn't connected through ${environment.name}. Reload to see changes.`}</Label><Button variant="ghost" size="sm" onClick={() => previewCommand(threadId, 'reload')}>Reload</Button><IconButton icon={N.x} label="Dismiss" size="sm" onClick={() => setPreview(threadId, { wsNoticeDismissed: true })} /></div>}
     {s.permission ? <PreviewStateView threadId={threadId} />
     : s.busy && s.load.phase !== 'waiting' ? <DockEmpty icon={N.globe} title="Opening preview…" />
     : entry ? s.floating ? <FloatingState><Button size="sm" testId="preview-return" onClick={() => setPreview(threadId, { floating: false })}>Return to tab</Button></FloatingState> : s.load.phase !== 'ready' || !webHost.available ? <PreviewStateView threadId={threadId} /> : <PreviewSlot threadId={threadId} kind="dock" />
     : sorted.length || recents.length || unavailable.length ? <virtual-list style={{ flexGrow: 1, minHeight: 0, width: '100%' }}><div style={{ paddingLeft: 12, paddingRight: 12, paddingTop: 16, paddingBottom: 16 }}>
-      <DockSection label={chosen ? `Servers on ${shortMachineName(chosen.name)}` : 'Servers on all machines'} count={sorted.length} />
+      <DockSection label={sandbox ? 'Servers in the sandbox' : chosen ? `Servers on ${shortMachineName(chosen.name)}` : 'Servers on all machines'} count={sorted.length} />
       {searching && <Label color={t.textSecondary} size={12} style={{ paddingLeft: 14, paddingBottom: 8 }}>Looking for servers…</Label>}
       {unavailable.map(result => <Label key={result.machine.machineId} color={t.textSecondary} size={12} lineHeight={18} style={{ paddingLeft: 14, paddingBottom: 8 }}>{`${shortMachineName(result.machine.name)} · ${result.phase === 'offline' ? 'Offline' : 'Could not scan. Retrying…'}`}</Label>)}
       <div style={{ display: 'flex', flexDirection: 'column', marginLeft: 12, marginRight: 12, padding: 4, borderRadius: 10, backgroundColor: t.buttonSecondary }}>
         {shown.map(server => <div key={`${server.machine.machineId}:${server.url}`} testId={serverTestId(server)} role="button" tabIndex={0} onClick={() => openServer(server)} onKeyDown={e => { if (e.key === 'enter') openServer(server) }} style={{ display: 'flex', alignItems: 'center', gap: 10, height: 44, paddingLeft: 10, paddingRight: 10, borderRadius: 6, cursor: 'pointer', hover: { backgroundColor: t.hover }, ...pressRow(t, t.hover) }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20, borderRadius: 5, backgroundColor: t.v('--color-background-elevated-secondary'), position: 'relative', flexShrink: 0 }}><Icon source={N.globe} size={13} color={t.textSecondary} />{/* `size-1.5 bg-emerald-500 ring-[1.5px] ring-(button-secondary)` */}<div style={{ position: 'absolute', right: -3.5, bottom: -3.5, width: 9, height: 9, borderRadius: 4.5, backgroundColor: t.buttonSecondary, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><div style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: 'oklch(0.696 0.17 162.48)' }} /></div></div>
           <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}><Label color={ink(t, 0.9)} size={14} lineHeight={21} truncate>{server.title && server.title.length <= 48 ? server.title : server.process_name ?? server.host}</Label><Label color={muted(t, 0.7)} size={13} lineHeight={19.5} truncate>{[server.process_name, server.cwd?.split('/').filter(Boolean).slice(-3).join('/')].filter(Boolean).join(' · ')}</Label></div>
-          <Badge size="sm" variant="secondary">{shortMachineName(server.machine.name)}</Badge><Label color={t.textSecondary} size={13}>{new URL(server.url).host}</Label>
+          {!sandbox && <Badge size="sm" variant="secondary">{shortMachineName(server.machine.name)}</Badge>}<Label color={t.textSecondary} size={13}>{new URL(server.url).host}</Label>
         </div>)}
       </div>
       {!showAll && sorted.length > 12 && <Button variant="ghost" size="sm" onClick={() => setShowAll(true)}>{`Show ${sorted.length - 12} more`}</Button>}
@@ -123,7 +126,9 @@ export function PreviewPane({ threadId }: { threadId: string }) {
         {recents.map((recent, index) => <RecentRow key={recentIdentity(recent)} recent={recent} offline={!!recent.machine && (machines.find(machine => machine.machineId === recent.machine!.id)?.offline ?? true)} index={index} now={now} open={() => void (recent.machine ? openRemoteServer(threadId, recent.machine) : openPreview(threadId, recent.value))} forget={() => forgetRecent(key, recent)} />)}
       </div></>}
       <Label color={muted(t, 0.6)} size={13} lineHeight={16} style={{ paddingLeft: 14, paddingTop: 2, paddingBottom: 8 }}>Servers in this project come first. Updated every few seconds.</Label>
-    </div></virtual-list> : <DockEmpty icon={N.globe} title={searching || !results.length ? 'Looking for servers…' : chosen ? `No servers running on ${shortMachineName(chosen.name)}` : 'No servers running'} body="Start a dev server or enter a file path above. Servers appear here while they run." />}
+    </div></virtual-list> : sandbox && !awake ? <DockEmpty icon={N.globe} {...sandbox.state === 'starting' ? { title: 'The sandbox is starting', body: 'Its servers appear here while they run.' }
+      : sandbox.state === 'asleep' ? { title: 'The sandbox is asleep', body: 'Send a message to wake it. Its servers appear here while they run.' } : { title: 'The sandbox was deleted', body: 'Send a message to start a new one.' }} />
+    : <DockEmpty icon={N.globe} title={searching || !results.length ? 'Looking for servers…' : chosen ? `No servers running on ${shortMachineName(chosen.name)}` : 'No servers running'} body="Start a dev server or enter a file path above. Servers appear here while they run." />}
 
   </div>
 }

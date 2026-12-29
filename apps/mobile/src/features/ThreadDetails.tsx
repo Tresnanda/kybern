@@ -31,6 +31,7 @@ import { isFreeChatProject, type Checkpoint, type GitStatus, type Thread } from 
 import { repoPullRows } from "../state/groups";
 import { threadMachineLine } from "../state/threadMachineModel";
 import { relativeTime } from "../state/threadList";
+import { sandboxPlace, sandboxSpoken } from "../state/sandbox";
 import { loadThread, machineHub, refresh, rpc, threadMachine, useMachineView, useThread, useThreadLive } from "../state/runtime";
 import { useLists } from "../state/useLists";
 import { Alert, confirm } from "../ui/Alert";
@@ -39,6 +40,7 @@ import { InsetGroup, ListRow } from "../ui/List";
 import type { MenuItem } from "../ui/menuModel";
 import { Icon, T, Tap, type IconName } from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
+import { ServiceTile } from "../ui/ServiceTile";
 import { radius, space, useTheme, useType } from "../ui/theme";
 import { showToast } from "../ui/Toast";
 import { MachineGlyph } from "./MachineGlyph";
@@ -177,7 +179,8 @@ export function ThreadDetails({ thread, rename = false }: { thread: Thread; rena
             }
           />
         )}
-        {!child && (
+        {/* It would start in a folder on the computer, where the sandbox's work isn't. */}
+        {!child && !thread.sandbox && (
           <ActionTile
             icon="arrow.triangle.swap"
             title="Hand off"
@@ -206,7 +209,7 @@ export function ThreadDetails({ thread, rename = false }: { thread: Thread; rena
         />
       </InsetGroup>
       <InsetGroup>
-        {thread.worktree && !thread.delegation ? (
+        {thread.worktree && !thread.delegation && !thread.sandbox ? (
           <ListRow leading="trash" title="Remove worktree" destructive onPress={() => void removeWorktree()} />
         ) : null}
         {child ? null : archived ? (
@@ -316,16 +319,20 @@ function Header({ thread, rename, onRename }: { thread: Thread; rename: boolean;
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexWrap: "wrap" }}>
           {where ? <Where icon={<Icon name="folder" size={14} color={colors.muted} />} text={where} /> : null}
-          {machineLine && host ? <Where icon={<MachineGlyph glyph={host.glyph} size={14} />} text={host.name} /> : null}
+          {thread.sandbox ? (
+            <Where icon={<ServiceTile service={thread.sandbox.service} size={16} />} text={sandboxPlace(thread.sandbox)} label={sandboxSpoken(thread.sandbox)} />
+          ) : machineLine && host ? (
+            <Where icon={<MachineGlyph glyph={host.glyph} size={14} />} text={host.name} />
+          ) : null}
         </View>
       </View>
     </View>
   );
 }
 
-function Where({ icon, text }: { icon: ReactNode; text: string }) {
+function Where({ icon, text, label }: { icon: ReactNode; text: string; label?: string }) {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 1 }}>
+    <View accessible={!!label} accessibilityLabel={label} style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 1 }}>
       {icon}
       <T variant="footnote" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
         {text}

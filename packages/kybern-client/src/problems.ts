@@ -4,6 +4,7 @@
 // contain "RpcCallError", "invalid params", "not found:", exit codes or paths; the technical text is only `detail`.
 import { classifyPrError } from "./prReview.ts"
 import { errorMessage, problemOf } from "./problem.ts"
+import { SANDBOX_SUBJECTS } from "./types.ts"
 import type { JsonValue, Problem, ProblemKind, ProviderKind } from "./types.ts"
 
 /** What the person was doing when it failed. */
@@ -48,6 +49,27 @@ export const ANTIGRAVITY_LOGIN_SUBJECT = "antigravity_login"
 export const ANTIGRAVITY_SHARED_LOGIN_SUBJECT = "antigravity_shared_login"
 /** `Problem.subject` of a send naming an upload the chat's machine doesn't have; the daemon's title names the file. */
 export const ATTACHMENT_SUBJECT = "attachment"
+
+/** `Problem.subject` of an agent with no working sign-in for sandboxes. The daemon words it and names the agent. */
+export const SANDBOX_AGENT_SIGNED_OUT_SUBJECT = "sandbox_agent_signed_out"
+/** `Problem.subject` of a sign-in for sandboxes that couldn't be made; the daemon words it. */
+export const SANDBOX_SIGN_IN_SUBJECT = "sandbox_sign_in"
+/** `Problem.subject` of a missing or refused GitHub login for sandboxes; the daemon words it. */
+export const SANDBOX_GITHUB_SUBJECT = "sandbox_github"
+/** Open the GitHub login for sandboxes (Settings → Sandboxes). */
+export const SANDBOX_GITHUB_ACTION = "sandbox_github"
+/** Open the sandbox sign-in of `params.agent` (Settings → Sandboxes). */
+export const SANDBOX_SIGN_IN_ACTION = "sandbox_sign_in"
+/** `Problem.subject` of a setup step that failed, in a thread's sandbox or in one that Kybern prepared; the daemon names the step. */
+export const SANDBOX_SETUP_SUBJECT = "sandbox_setup"
+/** Open Settings → Sandboxes. */
+export const SANDBOX_SETTINGS_ACTION = "sandbox_settings"
+/** `sandbox.retry` for the thread that shows the problem. */
+export const SANDBOX_RETRY_ACTION = "sandbox_retry"
+/** `sandbox.run_here` for the thread that shows the problem, with `params` (`leave_unsaved`) when given. */
+export const SANDBOX_RUN_HERE_ACTION = "sandbox_run_here"
+/** Leads to deleting sandboxes: `params.threads` has one thread of each. */
+export const SANDBOX_DELETE_ACTION = "sandbox_delete"
 
 export interface ProblemViewAction {
   /** What the client does: `install_tool`, `sign_in`, `retry`, `open_machines`, `copy_detail`, `update`, … */
@@ -109,12 +131,94 @@ const copyDetail: ProblemViewAction = { id: "copy_detail", label: "Copy details"
 export function describeProblem(error: unknown, context: ProblemContext): ProblemView {
   const message = errorMessage(error)
   const problem = problemOf(error) ?? legacyProblem(error, message)
-  const detail = problem.detail ?? message
+  // Sandboxes in the way of removing a project are no failure: the count is all the daemon has to add.
+  const detail = problem.subject === SANDBOX_SUBJECTS.projectHasBoxes ? "" : problem.detail ?? message
   const view = copyFor(problem, message, context)
   return { kind: problem.kind, ...(problem.subject ? { subject: problem.subject } : {}), ...view, detail, retryable: problem.retryable ?? view.retryable }
 }
 
 type Copy = Pick<ProblemView, "title" | "body" | "action" | "secondary" | "retryable">
+
+const fixOf = (action: Problem["action"]): ProblemViewAction | undefined =>
+  action ? { id: action.id, label: action.label, ...(action.params ? { params: action.params as { [key: string]: JsonValue } } : {}) } : undefined
+
+const openSandboxSettings = (label: string): ProblemViewAction => ({ id: SANDBOX_SETTINGS_ACTION, label })
+const TRY_AGAIN_OR_REPORT = "Try again, and report the details if it keeps happening."
+
+/**
+ * Every sandbox subject: `[headline, help, fix]` for a daemon that sent no words of its own. Listed by what a person
+ * should see first: what only they can fix, then what trying again may fix, then what passes by itself.
+ */
+const SANDBOX_COPY: Record<string, [string, string, ProblemViewAction?]> = {
+  [SANDBOX_SUBJECTS.off]: ["Sandboxes are turned off", "Turn them on in Settings → Sandboxes, then try again.", openSandboxSettings("Open Settings")],
+  [SANDBOX_SUBJECTS.notConnected]: ["Connect the sandbox service", "Connect it once in Settings → Sandboxes.", openSandboxSettings("Open Settings")],
+  [SANDBOX_SUBJECTS.keyRefused]: ["The sandbox service no longer accepts Kybern's connection", "Connect it again in Settings → Sandboxes.", openSandboxSettings("Connect again")],
+  [SANDBOX_SUBJECTS.keyExpired]: ["Kybern's connection to the sandbox service has expired", "Connect it again in Settings → Sandboxes.", openSandboxSettings("Connect again")],
+  [SANDBOX_SUBJECTS.keyLimited]: ["Kybern needs more access at the sandbox service", "Connect it again with full access in Settings → Sandboxes.", openSandboxSettings("Connect again")],
+  [SANDBOX_AGENT_SIGNED_OUT_SUBJECT]: ["Sign in for sandboxes", "Sign in once, and every sandbox uses it."],
+  [SANDBOX_SIGN_IN_SUBJECT]: ["Couldn't sign in for sandboxes", TRY_AGAIN_OR_REPORT],
+  [SANDBOX_SUBJECTS.monthlyLimit]: ["Sandboxes reached your monthly limit", "Try again to allow this one, or raise the limit in Settings → Sandboxes."],
+  [SANDBOX_SUBJECTS.outOfCredit]: ["Your account at the sandbox service is out of credit", "Add credit there, then try again."],
+  [SANDBOX_SUBJECTS.planLimit]: ["Your plan at the sandbox service doesn't allow this", "Delete a sandbox you don't need or change your plan there, then try again."],
+  [SANDBOX_SUBJECTS.unsaved]: ["Some work is only in this sandbox", "It isn't on this computer, and would be deleted with the sandbox."],
+  [SANDBOX_SUBJECTS.boxGone]: ["This sandbox no longer exists", "The conversation is kept on this computer."],
+  [SANDBOX_SUBJECTS.notReady]: ["Kybern couldn't get this sandbox ready", "Try again; your messages are kept."],
+  [SANDBOX_SUBJECTS.agentNotInstalled]: ["The agent couldn't be installed in this sandbox", "If it keeps failing, start a thread with another agent."],
+  [SANDBOX_SUBJECTS.projectHasBoxes]: ["This project still has sandboxes", "Delete them first."],
+  [SANDBOX_SUBJECTS.boxUnavailable]: ["This thread can't use that sandbox", "Start a new sandbox instead."],
+  [SANDBOX_SUBJECTS.unsupported]: ["This isn't possible in a sandbox yet", "Use a thread that runs on this computer for it."],
+  [SANDBOX_SETUP_SUBJECT]: ["A setup step failed", "Ask the agent to finish the setup, or edit the steps."],
+  [SANDBOX_GITHUB_SUBJECT]: ["Sign in to GitHub for sandboxes", "Until then, sandboxes can't push or use gh, but everything else in them works."],
+  [SANDBOX_SUBJECTS.unreachable]: ["The sandbox can't be reached", "Check your connection, then try again."],
+  [SANDBOX_SUBJECTS.noCapacity]: ["The sandbox service has no free sandbox right now", "Try again in a few minutes."],
+  [SANDBOX_SUBJECTS.rateLimited]: ["The sandbox service is limiting requests right now", "Wait a few minutes, then try again."],
+  [SANDBOX_SUBJECTS.asleep]: ["This sandbox is asleep", "Send a message to wake it."],
+}
+const SANDBOX_ORDER = Object.keys(SANDBOX_COPY)
+/** For a subject this version hasn't heard of, which a newer daemon may send without words. */
+const SANDBOX_UNKNOWN: (typeof SANDBOX_COPY)[string] = ["Something went wrong with this sandbox", TRY_AGAIN_OR_REPORT]
+/** A sandbox's problem: its subject is never a name to show. */
+const aboutSandbox = (problem: Problem): boolean => problem.subject !== undefined && (Object.hasOwn(SANDBOX_COPY, problem.subject) || /^sandbox(_|$)/.test(problem.subject))
+
+/** The daemon knows the service, the agent and what it takes, so its words and its fixes are used as they are. */
+function sandboxCopy(problem: Problem): Copy | null {
+  if (!aboutSandbox(problem)) return null
+  const known = SANDBOX_COPY[problem.subject!] ?? SANDBOX_UNKNOWN
+  // Without the daemon's own headline, its fix belongs to words that nobody sees.
+  const action = fixOf(problem.action) ?? (problem.title ? undefined : known[2])
+  return {
+    title: problem.title ?? known[0],
+    body: plainSentence(problem.hint ?? "") ?? known[1],
+    ...(action ? { action } : {}),
+    secondary: fixOf(problem.secondary) ?? copyDetail,
+    retryable: problem.kind !== "invalid_input",
+  }
+}
+
+/** The words for `ThreadSandbox.problem`, `SandboxServiceInfo.problem` and `SandboxPrepared.problem`. */
+export function describeSandboxProblem(problem: Problem): ProblemView {
+  return describeProblem({ message: problem.detail ?? "", data: { problem } }, { action: "start the sandbox" })
+}
+
+/**
+ * What a thread whose sandbox failed or vanished offers, in this order: the fix of its problem if there is one, Try again,
+ * and always Run on this computer. Nothing else moves a thread out of its sandbox.
+ */
+export function sandboxFixes(problem: Problem | null | undefined): ProblemViewAction[] {
+  const offered = [fixOf(problem?.action), fixOf(problem?.secondary)].filter((action) => action !== undefined)
+  const own = (id: string, label: string) => offered.find((action) => action.id === id) ?? { id, label }
+  const [again, here] = [own(SANDBOX_RETRY_ACTION, "Try again"), own(SANDBOX_RUN_HERE_ACTION, "Run on this computer")]
+  return [...offered.filter((action) => action.id !== again.id && action.id !== here.id), again, here]
+}
+
+/** Of several sandbox problems at once, the one to show: what the person can fix comes before what passes by itself. */
+export function mainSandboxProblem(problems: readonly (Problem | null | undefined)[]): Problem | undefined {
+  const rank = (problem: Problem): number => {
+    const at = SANDBOX_ORDER.indexOf(problem.subject ?? "")
+    return at < 0 ? SANDBOX_ORDER.length : at
+  }
+  return problems.filter((problem) => problem != null).reduce<Problem | undefined>((first, next) => (first && rank(first) <= rank(next) ? first : next), undefined)
+}
 
 function copyFor(problem: Problem, message: string, context: ProblemContext): Copy {
   const where = context.machine ?? "this computer"
@@ -161,6 +265,8 @@ function copyFor(problem: Problem, message: string, context: ProblemContext): Co
       secondary: copyDetail,
       retryable: false,
     }
+  const sandbox = sandboxCopy(problem)
+  if (sandbox) return sandbox
   switch (problem.kind) {
     case "tool_missing": {
       if (!subject) {
@@ -516,6 +622,9 @@ function turnFailureView(failure: TurnFailure, context: TurnFailureContext): Pro
     const fix = problem.action ? { id: problem.action.id, label: problem.action.label, ...(problem.action.params ? { params: problem.action.params as { [key: string]: JsonValue } } : {}) } : retry()
     return view({ title: problem.title, body: plainSentence(problem.hint ?? "") ?? "Send your message again.", action: phone ? undefined : fix, secondary: copyDetail })
   }
+  // The agent runs in a sandbox: what stopped it there is the sandbox's, and so is the sign-in to fix.
+  const sandbox = sandboxCopy(problem)
+  if (sandbox) return view(sandbox)
   if (problem.kind === "signed_out" && problem.subject === tool) {
     return view({
       title: `${label} is signed out${where}`,

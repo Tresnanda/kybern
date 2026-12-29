@@ -1,0 +1,333 @@
+//! One thread in a box, on an open connection: its events come home, its messages go out.
+//!
+//! Both sides may be repeated at any point. An event that arrives twice is stored once, by its position in the box; a
+//! message that is offered twice is taken once, by its id.
+
+use std::sync::Arc;
+
+use kybern_protocol::methods::*;
+use kybern_protocol::*;
+use kybern_store::Store;
+
+use super::home_copy::{HomeCopy, their_error};
+use super::life::Event;
+use super::link::{EventStream, FromThread, Link, LinkError};
+use super::sign_in::give::Told;
+use super::{Place, Ready, base_branch, box_project_dir, set_stage, unreachable, work_dir};
+use crate::state::AppState;
+
+/// What the box was last told about how the thread's agent runs.
+type Choice = (Option<String>, Option<String>, PermissionMode);
+
+fn choice(thread: &Thread) -> Choice {
+    (thread.model.clone(), thread.effort.clone(), thread.permission_mode)
+}
+
+/// Who has a queued message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Given {
+    /// Only this machine. The box doesn't know it.
+    No,
+    /// It was offered, so the box may have it: only the box can change or remove it. It is offered again after a lost
+    /// connection.
+    Offered,
+    /// The box put it in the queue itself, so it is only for the agent in that box (`super::recover::put_aside`).
+    Theirs,
+    /// The box refused it. It stays here, and neither goes there again nor wakes the box.
+    Refused,
+}
+
+pub fn given(store: &Store, id: MessageId) -> anyhow::Result<Given> {
+    Ok(match store.meta_get(&format!("sandbox_given:{id}"))?.as_deref() {
+        Some("offered") => Given::Offered,
+        Some("theirs") => Given::Theirs,
+        Some("refused") => Given::Refused,
+        _ => Given::No,
+    })
+}
+
+pub fn mark(state: &AppState, id: MessageId, given: Given) -> anyhow::Result<()> {
+    let value = match given {
+        Given::No => "",
+        Given::Offered => "offered",
+        Given::Theirs => "theirs",
+        Given::Refused => "refused",
+    };
+    state.store.meta_set(&format!("sandbox_given:{id}"), value)
+}
+
+/// The messages that wait here for the box.
+pub fn waiting(store: &Store, thread_id: ThreadId) -> Vec<MessageId> {
+    let waits = |id: &MessageId| matches!(given(store, *id), Ok(Given::No | Given::Offered));
+    store.queue_list(Some(thread_id)).unwrap_or_default().into_iter().map(|message| message.id).filter(waits).collect()
+}
+
+pub fn has_waiting(store: &Store, thread_id: ThreadId) -> bool {
+    !waiting(store, thread_id).is_empty()
+}
+
+/// Keep one thread in step with its box until the connection ends. Nothing here ends the connection: the other threads
+/// of the box use it too.
+pub async fn run(state: AppState, place: Arc<Place>, link: Arc<Link>, signed_in: Arc<Told>) {
+    tokio::select! {
+        _ = place.left.cancelled() => {}
+        _ = stay_in_step(&state, &place, &link, &signed_in) => {}
+    }
+}
+
+async fn stay_in_step(state: &AppState, place: &Place, link: &Arc<Link>, signed_in: &Told) {
+    let mut tries = 0;
+    while link.is_open() {
+        match follow(state, place, link, signed_in).await {
+            Ok(()) => tries = 0,
+            Err(LinkError::Lost(reason)) => {
+                tries += 1;
+                tracing::info!(target: "kybern::sandbox", thread_id = %place.thread_id, reason, tries, "a sandbox thread fell out of step");
+                tokio::time::sleep(super::worker::backoff(state, tries)).await;
+            }
+            Err(LinkError::Refused(error)) => {
+                tracing::warn!(target: "kybern::sandbox", thread_id = %place.thread_id, error = error.message, "a box refused its thread");
+                let problem = their_error(error).problem().unwrap_or_else(|| unreachable("the box refused the thread"));
+                place.failed(state, &super::for_thread(&problem));
+                // Until somebody asks again.
+                place.changed.notified().await;
+            }
+        }
+    }
+}
+
+/// Open the thread in the box, take in what happened, then carry both directions. `Ok`: the box dropped events, start over.
+async fn follow(state: &AppState, place: &Place, link: &Arc<Link>, signed_in: &Told) -> Result<(), LinkError> {
+    let local = |error: anyhow::Error| LinkError::Lost(format!("{error:#}"));
+    let thread = state.store.thread_get(place.thread_id).map_err(local)?.ok_or_else(|| local(anyhow::anyhow!("the thread is gone")))?;
+    if !super::prepare::before_open(state, place, link).await? {
+        // The answer to the question asks for the box again.
+        place.changed.notified().await;
+        return Ok(());
+    }
+    let params = open_params(state, place, &thread).await.map_err(local)?;
+    let opened = link.call_typed::<BoxOpen>(&params).await?;
+    let identity = state.store.sandbox_box(place.box_id).map_err(local)?.and_then(|row| row.identity);
+    if identity.as_deref() != Some(opened.identity.as_str()) {
+        return Err(LinkError::Refused(RpcError::internal("the box daemon has another identity than before")));
+    }
+    super::keep::restore(state, place, link).await?;
+    super::prepare::after_open(state, place, link).await?;
+    // A box that lost power can come back without its last events, which are here. What follows them is new.
+    let starts: Vec<_> = opened.starts.iter().map(|start| (start.id, start.head_seq)).collect();
+    let (position, lost) = state.store.sandbox_box_rewind(place.box_id, place.thread_id, opened.head_seq, &starts).map_err(local)?;
+    if lost {
+        tracing::warn!(target: "kybern::sandbox", thread_id = %place.thread_id, position, "a box came back without its last events");
+    }
+    state
+        .orchestrator
+        .update_sandbox(place.thread_id, |thread| {
+            let status = if opened.status == ThreadStatus::Archived { ThreadStatus::Idle } else { opened.status };
+            let changed = thread.status != ThreadStatus::Archived && thread.status != status;
+            if changed {
+                thread.status = status;
+                super::working_or_idle(thread);
+            }
+            changed
+        })
+        .map_err(local)?;
+    let mut stream = link.subscribe(place.thread_id, position).await?;
+    let mut copy = HomeCopy::new(state, place.thread_id, place.box_id).map_err(local)?;
+    if !take_events(state, link, &mut stream, &mut copy).await? {
+        return Ok(());
+    }
+    if lost {
+        state.orchestrator.sandbox_lost_events(place.thread_id).map_err(local)?;
+    }
+    place.show(state, |sandbox| {
+        if sandbox.stage == SandboxStage::Starting {
+            sandbox.step = Some(SandboxStep::SigningIn);
+        }
+    });
+    // Before anything can start in the box, a terminal included. A sign-in that is missing is said below.
+    signed_in.give(state, place.box_id, link, &thread).await?;
+    place.up(state, link, params.checkout_path);
+    // Both at once: a message can wait for a box that is slow to take it while events keep coming.
+    tokio::select! {
+        ended = take_events(state, link, &mut stream, &mut copy) => ended.map(drop),
+        ended = send_messages(state, place, link, signed_in) => ended,
+    }
+}
+
+/// Store events until the stream is up to date (`true`) or lost some (`false`).
+async fn take_events(state: &AppState, link: &Link, stream: &mut EventStream, copy: &mut HomeCopy) -> Result<bool, LinkError> {
+    loop {
+        match stream.next().await {
+            None => return Err(LinkError::Lost("the connection to the box ended".into())),
+            Some(FromThread::Event(event)) => copy.take(state, link, event).await?,
+            Some(FromThread::Lagged) => return Ok(false),
+            Some(FromThread::Ready) => return Ok(true),
+        }
+    }
+}
+
+async fn send_messages(state: &AppState, place: &Place, link: &Link, signed_in: &Told) -> Result<(), LinkError> {
+    // What this connection told the box already.
+    let mut told = None;
+    let mut sent = std::collections::HashSet::new();
+    loop {
+        give_messages(state, place, link, signed_in, &mut told, &mut sent).await?;
+        place.changed.notified().await;
+    }
+}
+
+/// Give the box every message that waits here, oldest first. A message stays in the queue here until the box says that
+/// it started, so each connection offers it again; the box knows it by its id.
+async fn give_messages(
+    state: &AppState,
+    place: &Place,
+    link: &Link,
+    signed_in: &Told,
+    told: &mut Option<Choice>,
+    sent: &mut std::collections::HashSet<MessageId>,
+) -> Result<(), LinkError> {
+    let local = |error: anyhow::Error| LinkError::Lost(format!("{error:#}"));
+    let _delivery = place.delivery.lock().await;
+    let Some(thread) = state.store.thread_get(place.thread_id).map_err(local)? else { return Ok(()) };
+    let missing = signed_in.give(state, place.box_id, link, &thread).await?;
+    let waiting = has_waiting(&state.store, thread.id);
+    if !place.signed_in(state, missing.filter(|_| waiting)) {
+        return Ok(());
+    }
+    if told.as_ref() != Some(&choice(&thread)) {
+        let (model, effort, permission_mode) = choice(&thread);
+        let update = ThreadsUpdateParams {
+            thread_id: place.thread_id,
+            title: None,
+            pinned: None,
+            permission_mode: Some(permission_mode),
+            // An empty one means the harness's own default.
+            model: Some(model.unwrap_or_default()),
+            effort: Some(effort.unwrap_or_default()),
+            keep_out_of_older: None,
+            move_out_of_older: false,
+        };
+        match link.call_typed::<ThreadsUpdate>(&update).await {
+            Err(LinkError::Refused(error)) => notice(state, place, "The sandbox didn't take the new model or permissions", error),
+            other => drop(other?),
+        }
+        *told = Some(choice(&thread));
+    }
+    for message in state.store.queue_list(Some(place.thread_id)).map_err(local)? {
+        let id = message.id;
+        if sent.contains(&id) || matches!(given(&state.store, id).map_err(local)?, Given::Theirs | Given::Refused) {
+            continue;
+        }
+        mark(state, id, Given::Offered).map_err(local)?;
+        state.sandboxes.tell(place.box_id, Event::Given(place.thread_id));
+        match offer(state, link, message).await {
+            Err(LinkError::Refused(error)) => {
+                mark(state, id, Given::Refused).map_err(local)?;
+                notice(state, place, "The sandbox didn't take a message. It is still in the queue", error);
+            }
+            other => {
+                other?;
+                sent.insert(id);
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn offer(state: &AppState, link: &Link, mut message: QueuedMessage) -> Result<(), LinkError> {
+    give_files(state, link, &mut message.message).await?;
+    link.call_typed::<QueueAdd>(&message).await.map(drop)
+}
+
+/// Make a message complete for the box: its pictures inside it, its attachments sent ahead.
+pub async fn give_files(state: &AppState, link: &Link, message: &mut UserMessage) -> Result<(), LinkError> {
+    state.store.inline_message(message).map_err(|error| LinkError::Refused(RpcError::internal(format!("{error:#}"))))?;
+    crate::network::asset_push::carry_to_box(state, link, message).await
+}
+
+fn notice(state: &AppState, place: &Place, what: &str, error: RpcError) {
+    let error = their_error(error);
+    state.orchestrator.sandbox_notice(place.thread_id, format!("{what}: {}", error.message), error.problem());
+}
+
+async fn open_params(state: &AppState, place: &Place, thread: &Thread) -> anyhow::Result<BoxOpenParams> {
+    use anyhow::Context as _;
+    let row = state.store.sandbox_box(place.box_id)?.context("the box is gone")?;
+    let here = state.store.sandbox_box_thread(place.box_id, place.thread_id)?.context("the thread left the box")?;
+    let project = state.store.project_get(row.project_id)?.context("the project is gone")?;
+    let work_dir = work_dir(&row).context("the box has no work folder yet")?;
+    let project_dir = box_project_dir(&row).context("the box has no project folder")?;
+    let base_branch = base_branch(&here);
+    // The same answer that `sign_in::give` sends to the box.
+    let push_through_home = super::sign_in::github::for_box(state, project.id).await.0.push_through_home;
+    Ok(BoxOpenParams {
+        project_id: project.id,
+        project_name: project.name,
+        project_path: format!("{work_dir}/{project_dir}"),
+        checkout_path: format!("{work_dir}/{}", here.checkout_path),
+        branch: here.branch.context("the thread has no branch")?,
+        base_branch,
+        thread_id: thread.id,
+        title: thread.title.clone(),
+        provider: thread.provider.kind,
+        model: thread.model.clone(),
+        effort: thread.effort.clone(),
+        permission_mode: thread.permission_mode,
+        push_through_home,
+    })
+}
+
+impl Place {
+    fn failed(&self, state: &AppState, problem: &Problem) {
+        self.show(state, |sandbox| {
+            set_stage(sandbox, SandboxStage::Failed);
+            sandbox.problem = Some(problem.clone());
+        });
+        self.ready.send_replace(Ready::Failed(problem.clone().into()));
+        if has_waiting(&state.store, self.thread_id) {
+            state.orchestrator.sandbox_child_stopped(self.thread_id, super::worker::words(problem), true);
+        }
+    }
+
+    /// Show that the thread's messages wait for a sign-in, or that they don't any more. The box itself works, so its
+    /// files and terminals stay reachable. Returns whether messages can go.
+    fn signed_in(&self, state: &AppState, missing: Option<Problem>) -> bool {
+        let signed_in = missing.is_none();
+        if let Some(problem) = &missing {
+            state.orchestrator.sandbox_child_stopped(self.thread_id, super::worker::words(problem), true);
+        }
+        self.show(state, |sandbox| match missing {
+            Some(problem) => {
+                set_stage(sandbox, SandboxStage::Failed);
+                sandbox.problem = Some(super::for_thread(&problem));
+            }
+            None if sandbox.stage == SandboxStage::Failed => set_stage(sandbox, SandboxStage::Idle),
+            None => {}
+        });
+        signed_in
+    }
+
+    fn up(&self, state: &AppState, link: &Arc<Link>, checkout: String) {
+        self.show(state, |sandbox| {
+            sandbox.checkout = Some(checkout);
+            if !matches!(sandbox.stage, SandboxStage::Working | SandboxStage::Idle) {
+                set_stage(sandbox, SandboxStage::Idle);
+            }
+        });
+        self.ready.send_replace(Ready::Up(link.clone()));
+    }
+
+    fn show(&self, state: &AppState, change: impl FnOnce(&mut ThreadSandbox)) {
+        let changed = state.orchestrator.update_sandbox(self.thread_id, |thread| {
+            let before = thread.sandbox.clone();
+            if let Some(sandbox) = thread.sandbox.as_mut() {
+                change(sandbox);
+            }
+            super::working_or_idle(thread);
+            thread.sandbox != before
+        });
+        if let Err(error) = changed {
+            tracing::warn!(target: "kybern::sandbox", thread_id = %self.thread_id, %error, "could not update a sandbox thread");
+        }
+    }
+}

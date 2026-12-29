@@ -22,6 +22,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { useRef, useSyncExternalStore } from 'react'
 import { clientFor, machineHub } from '../machines/index.ts'
+import type { SandboxTarget } from '../sandboxes/model.ts'
 import { localClient, threadClient, projectClient, machineOfThreadId, getState, refreshLists, selectPaneThread, getFocusedPaneId, getPane, getPaneState, setPane, usePaneAccess, useApp } from '../state.ts'
 import type { MentionPart } from '../../../../packages/kybern-client/src/userInput.ts'
 import type {
@@ -62,6 +63,14 @@ export interface DraftChoices {
   /** The machine a new chat starts on, by logical project (`composer/machineTarget.ts`): the pick, and the last machine used.
    *  A missing entry follows the default (the machine you are at). */
   machines?: Record<string, MachineId>
+  /** The sandbox a project's new chats run in (`sandboxes/choice.ts`); a missing entry is a computer. */
+  sandboxes?: Record<ProjectId, SandboxTarget>
+  /** The service that was chosen last, for a project without a choice of its own. */
+  sandboxLast?: { service: string }
+  /** The size that was chosen last at each service: an id from `sandboxes.sizes`. */
+  sandboxSizes?: Record<string, string>
+  /** The new chat was opened from the Sandboxes page. */
+  sandboxNext?: boolean
 }
 
 /** What the composer reads from another machine: its agents, accounts and settings (the local ones are `ComposerData`'s own). */
@@ -133,7 +142,7 @@ export function patch(next: Partial<ComposerData> | ((d: ComposerData) => Partia
 }
 
 /** What survives a restart: a group chat's repositories and branches are picked for one chat, never remembered for the next. */
-const savedDraft = ({ group: _group, ...draft }: DraftChoices): DraftChoices => draft
+const savedDraft = ({ group: _group, sandboxNext: _next, ...draft }: DraftChoices): DraftChoices => draft
 
 export function patchDraft(next: Partial<DraftChoices>, paneId = getFocusedPaneId()) {
   const draft = { ...(paneDrafts.get(paneId) ?? data.draft), ...next }

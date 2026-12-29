@@ -3,11 +3,12 @@
 // signs in or updates anything on a computer, so a fix that needs the computer says so and names it ("Install it on SatyaMas,
 // then check again"), and the button is the check. Pure: `ui/Problem.tsx` draws the model, `runtime.errorText` flattens it to a
 // sentence for the places that still hold a string.
-import { describeProblem, plainSentence, toolLabel, type ProblemView } from "../../../../packages/kybern-client/src/problems.ts";
+import { describeProblem, plainSentence, SANDBOX_SIGN_IN_ACTION, toolLabel, type ProblemView } from "../../../../packages/kybern-client/src/problems.ts";
 import { ghProblem } from "../../../../packages/kybern-client/src/prReview.ts";
 import { errorMessage, problemOf } from "../../../../packages/kybern-client/src/problem.ts";
+import { onSandboxComputer, sandboxFixedThere } from "../../../../packages/kybern-client/src/sandboxRecovery.ts";
 import { shortMachineName } from "../../../../packages/kybern-client/src/forkMachine.ts";
-import type { ProblemKind } from "../../../../packages/kybern-client/src/types.ts";
+import { SANDBOX_SUBJECTS, type Problem, type ProblemKind, type ProviderKind } from "../../../../packages/kybern-client/src/types.ts";
 import type { IconName } from "../ui/icons.ts";
 
 export type ProblemTone = "info" | "warning" | "danger" | "neutral";
@@ -69,6 +70,20 @@ export function problemLook(kind: ProblemKind): { tone: ProblemTone; icon: IconN
   }
 }
 
+/** The agent whose sign-in at the sandbox service ended while Kybern has one that only has to be chosen. A phone can do that. */
+export function kybernsSignIn(problem: Problem | null | undefined): { agent: ProviderKind; label: string } | null {
+  const action = problem?.action;
+  const params = action?.params as { agent?: unknown; prefer?: unknown } | null | undefined;
+  return action?.id === SANDBOX_SIGN_IN_ACTION && params?.prefer === "kybern" && typeof params.agent === "string" ? { agent: params.agent as ProviderKind, label: action.label } : null;
+}
+
+/** A sandbox that is asleep, or can't be reached for a moment, is not a computer that is offline. */
+export function sandboxLook(subject: string, kind: ProblemKind): { tone: ProblemTone; icon: IconName } {
+  if (subject === SANDBOX_SUBJECTS.asleep) return { tone: "neutral", icon: "moon" };
+  if (kind === "offline") return { tone: "warning", icon: "exclamationmark.triangle" };
+  return problemLook(kind);
+}
+
 const MACHINES: ProblemButton = { id: "open_machines", label: "Open machines" };
 
 /** Appends `note` (the person's work is safe) to a sentence that already ends with a period. */
@@ -103,6 +118,15 @@ export function problemModel(rawError: unknown, context: PhoneContext): ProblemM
     actions: actions.slice(0, 2),
     detail: view.detail,
   });
+
+  if (view.subject?.startsWith("sandbox_")) {
+    // The daemon names the service and the agent, so its words come first; they are about the computer it runs on, which has a
+    // name from here.
+    const fix = sandboxFixedThere(view.subject) && !kybernsSignIn(problemOf(error)) ? ` Do this in Kybern on ${where}.` : "";
+    // Waking is a reply, and what a sandbox can't do yet it can't do again.
+    const again = view.subject === SANDBOX_SUBJECTS.asleep || view.subject === SANDBOX_SUBJECTS.unsupported ? [] : [{ id: "retry" as const, label: "Try again" }];
+    return { ...make(onSandboxComputer(view.title, where), `${onSandboxComputer(view.body, where)}${fix}`, again), ...sandboxLook(view.subject, view.kind) };
+  }
 
   switch (view.kind) {
     case "tool_missing":

@@ -10,7 +10,7 @@ const GENERIC_MARK = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24
  * thread, while a list is being flung; a handful of marks in two or three inks are parsed once instead.
  */
 const parsed = new Map<string, JsxAST | null>();
-function markAst(xml: string): JsxAST | null {
+export function markAst(xml: string): JsxAST | null {
   let ast = parsed.get(xml);
   if (ast === undefined) {
     try {

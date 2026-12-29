@@ -816,12 +816,16 @@ fn apply_transcript_event(
             }
             EventPayload::ProviderNotice { level, text, data, problem } => {
                 // A fork or move notice is written to an idle source thread, between turns: it belongs to the last one.
-                let fork = data
-                    .as_ref()
-                    .and_then(|data| data.get("kind"))
-                    .and_then(|kind| kind.as_str())
-                    .is_some_and(|kind| kind.starts_with("fork") || kind.starts_with("move"));
-                let Some(turn_id) = turn_id.or(if fork { last_turn_id_value } else { None }) else { continue };
+                let kind = data.as_ref().and_then(|data| data.get("kind")).and_then(|kind| kind.as_str()).unwrap_or_default();
+                let own = if kind.starts_with("fork") || kind.starts_with("move") {
+                    last_turn_id_value
+                } else if kind == SANDBOX_NOTICE_KIND {
+                    // So is one about the thread's sandbox, which can also come before the first turn.
+                    Some(last_turn_id_value.unwrap_or_default())
+                } else {
+                    None
+                };
+                let Some(turn_id) = turn_id.or(own) else { continue };
                 out.push(TranscriptEntry::Notice { turn_id, seq: ev.seq, level: *level, text: text.clone(), at: ev.at, data: data.clone(), problem: problem.clone() });
             }
             EventPayload::IdleCompactionStarted { context_tokens, cache_expires_at, cache_ttl_seconds } => {
@@ -2142,6 +2146,22 @@ mod rotation_tests {
         let pending: Vec<bool> =
             rows.iter().filter_map(|row| if let TranscriptEntry::Rotation { pending, .. } = row { Some(*pending) } else { None }).collect();
         assert_eq!(pending, vec![false, true]);
+    }
+
+    #[test]
+    fn a_sandbox_notice_stays_in_the_transcript_without_a_turn_of_its_own() {
+        let turn = TurnId::from_u128(7);
+        let notice = |seq, text: &str| {
+            let data = Some(serde_json::json!({ "kind": SANDBOX_NOTICE_KIND }));
+            event(seq, None, EventPayload::ProviderNotice { level: NoticeLevel::Warning, text: text.into(), data, problem: None })
+        };
+        let start = EventPayload::TurnStarted { message_id: MessageId::from_u128(1), message: UserMessage::text("Go on") };
+        let rows = project_transcript(&[notice(1, "before"), event(2, Some(turn), start), notice(3, "after")]);
+        let notices = rows.into_iter().filter_map(|row| match row {
+            TranscriptEntry::Notice { turn_id, text, .. } => Some((turn_id, text)),
+            _ => None,
+        });
+        assert_eq!(notices.collect::<Vec<_>>(), [(TurnId::default(), "before".into()), (turn, "after".into())]);
     }
 
     #[test]

@@ -8,6 +8,7 @@ import { GROUP_COPY, outsideChangeText } from "../../../../packages/kybern-clien
 import { pageRowDone } from "../../../../packages/kybern-client/src/browserOpen";
 import { forkNotice, forkNoticeText } from "../../../../packages/kybern-client/src/forkMachine";
 import { accountNotice } from "../../../../packages/kybern-client/src/accountNotices";
+import { sandboxNotice } from "../../../../packages/kybern-client/src/sandboxRecovery";
 import { ACCOUNT_WAIT_CONTINUE_FEATURE } from "../../../../packages/kybern-client/src/types";
 import { hookWarningDetails, hookWarningHelp } from "../../../../packages/kybern-client/src/hookWarnings";
 import { Details } from "../ui/Problem";
@@ -37,6 +38,7 @@ import { errorText, getState, problemFor, rpc, threadStatus, threadSupports, use
 import { mcpSignInLine } from "../state/mcpServers";
 import { agentImageSource } from "../state/machineRequests";
 import { type Block } from "../state/transcript";
+import { SandboxNoticeRow } from "./Sandbox";
 import type { ThreadRow, TreeRow } from "./workTreeModel";
 import { isThought } from "./workTreeModel";
 import { NarrationRow, RunRow, ThoughtRow, ToolChipRow, TreeRail, WorkedRow, memberAnchor } from "./WorkTree";
@@ -579,6 +581,7 @@ export const TranscriptBlock = memo(function TranscriptBlock({
       }
       // A thread waiting for its account's limit to reset offers Continue now and Cancel until the wait ends.
       if (accountNotice(block.data)?.kind === "account_wait") return <AccountWaitRow threadId={threadId} text={block.text} />;
+      if (sandboxNotice(block.data)) return <SandboxNoticeRow threadId={threadId} block={block} />;
       // A fork notice ("Forked to satyamas") offers the new thread, on the machine that holds it.
       const fork = block.data ? forkNotice(block.data) : null;
       const open = fork?.threadId ?? null;
@@ -605,7 +608,7 @@ export const TranscriptBlock = memo(function TranscriptBlock({
       return (
         // Sits close under the answer: the footer belongs to it (owner: too much air between them).
         <View style={{ marginTop: -6, marginBottom: 22, gap: 6 }}>
-          {block.error && <TurnProblemLine threadId={threadId} error={block.error} problem={block.problem} fallback={<TurnFailure error={block.error} threadId={threadId} />} />}
+          {block.error && <TurnProblemLine threadId={threadId} turnId={block.turnId} error={block.error} problem={block.problem} fallback={<TurnFailure error={block.error} threadId={threadId} />} />}
           <View style={styles.spread}>
             <T variant="caption" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
               {turnFooter(block)}

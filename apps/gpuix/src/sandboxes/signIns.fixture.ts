@@ -1,0 +1,37 @@
+// Whose sign-in an agent uses, for `sandboxes.fixture.tsx`: what a made-up person has at each service, answered the way the
+// daemon does. Boat can say what it has and gives all or nothing; instabox can't say.
+//
+// `SANDBOX_AT` is where they signed in at the service: `boat`, `instabox` (only that one is connected, and it says nothing) or
+// `both` (Boat has Claude Code and Codex, instabox says nothing, Kybern has some too). `SANDBOX_GITHUB=off` turns the login off.
+import type { ProviderKind, SandboxServiceInfo, SandboxSignIn } from '../../../../packages/kybern-client/src/types.ts'
+
+export const AT = process.env.SANDBOX_AT
+const HAS: Record<string, readonly ProviderKind[] | null> = { boat: AT === 'boat' || AT === 'both' ? ['claude-code', 'codex'] : [], instabox: AT ? null : [] }
+
+export function connectThere(services: SandboxServiceInfo[]) {
+  for (const service of services) {
+    if (service.id === 'boat') service.sign_ins_bring_others = true
+    if (AT) Object.assign(service, { connected: AT === 'both' || AT === service.id, account: { label: service.id === 'boat' ? 'sam@acme.example' : 'Acme workspace' } })
+  }
+}
+
+/** `signIn` with what a new sandbox at every connected service would use. */
+export function withServices(signIn: SandboxSignIn, services: readonly SandboxServiceInfo[], githubOff: boolean): SandboxSignIn {
+  const prefer = signIn.prefer ?? 'automatic'
+  const at = services.filter((service) => service.connected).map((service) => {
+    const has = HAS[service.id]?.includes(signIn.agent)
+    const theirs = prefer === 'automatic' && has && !(service.sign_ins_bring_others && githubOff)
+    return { service: service.id, through: theirs ? 'service' as const : signIn.status === 'signed_in' ? 'kybern' as const : 'nobody' as const, ...(has === undefined ? {} : { service_has: has }) }
+  })
+  return { ...signIn, prefer, services: at }
+}
+
+/** The thread whose agent was refused with the sign-in at Boat, while Kybern has one. */
+export const ENDED = 'ended'
+export const endedTurn = {
+  stop_reason: 'error', error: 'API Error: 401 authentication_error',
+  problem: {
+    kind: 'signed_out', subject: 'sandbox_agent_signed_out', title: 'Claude Code\'s sign-in at Boat has ended', hint: 'Go on with Kybern\'s sign-in, or sign in again at Boat and send your message again.',
+    detail: 'API Error: 401 authentication_error', action: { id: 'sandbox_sign_in', label: 'Use Kybern\'s sign-in', params: { agent: 'claude-code', service_ended: 'Boat', prefer: 'kybern' } },
+  },
+}

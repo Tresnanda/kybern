@@ -935,6 +935,7 @@ export function Dialog({
   pinTop,
   radius,
   dim = 0.6,
+  sheet = false,
   finalFocus,
 }: {
   onClose: () => void
@@ -948,6 +949,8 @@ export function Dialog({
   radius?: number
   /** Backdrop opacity (black). */
   dim?: number
+  /** Arrive like a sheet (from 98% in 350 ms) instead of a dialog (from 96% in 250 ms). */
+  sheet?: boolean
   /** Override restoration, e.g. focus the opener while preserving its list anchor. */
   finalFocus?: () => void
 }) {
@@ -1000,7 +1003,7 @@ export function Dialog({
       <PopupLayer
         still={still}
         material="popup"
-        appear="dialog"
+        appear={sheet ? 'sheet' : 'dialog'}
         materialize={{ origin: [0.5, 0.5] }}
         leaving={leaving}
         onLeft={() => (after.current ?? closeNow.current)()}

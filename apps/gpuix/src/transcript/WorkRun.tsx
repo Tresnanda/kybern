@@ -6,6 +6,7 @@
 // Motion is paint-only and fresh-only: a new run fades and rises 4 px (`arrivalTransform`), members arriving in an open
 // run do the same 65 ms apart while their connectors draw (`TreeGroup arrive`). History never animates; the key is
 // the first block's, so a growing run never remounts. No height reveal: GPUIX has no analytic row heights.
+import { threadFolder } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { memo, useMemo, useState } from 'react'
 import { getFileIconName } from '../shared/lib/kit/fileIcons.ts'
 import { toolLineCounts, toolTarget, type ToolTarget } from '../../../../packages/kybern-client/src/toolActivity.ts'
@@ -205,7 +206,7 @@ function FileChip({ path, threadId, failed }: { path: string; threadId: ThreadId
     // this session's pasted images in, or when a message names it (`ThreadImagePreview`).
     if (isImageFile(path)) { setImage(true); return }
     try {
-      const cwd = pane.get().open.thread?.cwd
+      const open = pane.get().open.thread, cwd = open ? threadFolder(open) : undefined
       let relative = underWorkspace(path, cwd) ?? await resolveWorkspaceFile(threadClient(threadId), threadId, path) ?? (path.startsWith('/') ? null : path)
       if (!relative) {
         // Outside the workspace: it opens read-only once the daemon (and, on this machine, the user) allows it.

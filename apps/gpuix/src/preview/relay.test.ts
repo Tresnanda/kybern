@@ -179,3 +179,13 @@ test('a page connection keeps one upstream connection for its requests', async (
     expect(connections).toBe(1)
   } finally { socket.destroy(); relay.close(); await new Promise<void>(resolve => upstream.close(() => resolve())) }
 })
+
+test("a sandbox's page answers a browser only under the sandbox's own name, and the embedded one only inside a frame", () => {
+  const head = (host: string, more = '') => `GET / HTTP/1.1\r\nHost: ${host}\r\n${more}\r\n`
+  const own = (host: string) => rewriteRelayHead(head(host), 'daemon:9', '/preview-proxy/T1', 5321, [], false, { host: 'sandbox-1.localhost' })
+  expect(own('sandbox-1.localhost:5321')).toStartWith('GET /preview-proxy/T1/ HTTP/1.1')
+  for (const host of ['127.0.0.1:5321', 'localhost:5321', 'sandbox-2.localhost:5321', 'sandbox-1.localhost']) expect(() => own(host)).toThrow('421')
+  const framed = (dest: string) => rewriteRelayHead(head('127.0.0.1:5321', `Sec-Fetch-Dest: ${dest}\r\n`), 'daemon:9', '/preview-proxy/T1', 5321, [], false, { framedOnly: true })
+  expect(framed('iframe')).toContain('sec-fetch-dest: iframe'); expect(framed('script')).toContain('sec-fetch-dest: script')
+  expect(() => framed('document')).toThrow('403')
+})

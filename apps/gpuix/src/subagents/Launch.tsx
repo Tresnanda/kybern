@@ -22,6 +22,7 @@ import { IconButton } from '../kit/IconButton.tsx'
 import { fadeTo } from '../shell/motion.ts'
 import { usePaneAccess } from '../state.ts'
 import { openTabFromPane } from '../tabs/open.ts'
+import { ServiceTile } from '../sandboxes/ServiceTile.tsx'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { glyphOfMachine, machineHub } from '../machines/index.ts'
 import { useAccountNames } from '../accounts/store.ts'
@@ -42,12 +43,13 @@ export function LaunchMember({ block, thread, task, delegated = false, grouped =
   const state = pending && (known.phase === 'working' || known.phase === 'waiting') ? { phase: 'waiting' as const, word: pending === 'question' ? 'Needs input' : 'Needs approval' } : known
   const info = thread?.delegation
   // The machine shows as its badge on the avatar and by name after the model ("Sonnet 5.5 · on Windows PC"), and the workspace only when
-  // the child has its own worktree: a shared checkout is the default and says nothing. Subagent rows keep their type label.
+  // the child has its own worktree or a sandbox: a shared checkout is the default and says nothing. Subagent rows keep their type label.
   const machineId = delegated ? thread?.machineId ?? result?.machine?.id : undefined
   const machineName = machineId ? machineHub().set.displayName(machineId) : undefined
   // A delegated row's line also names the child's account when it isn't the default (`DelegatedMeta`).
   const model = thread?.model ?? result?.model ?? input?.model
-  const workspace = delegated ? (info ? workspaceLabel(info) : (result?.workspace ?? input?.workspace) === 'worktree' ? 'Own worktree' : null) : null
+  const asked = result?.workspace ?? input?.workspace
+  const workspace = delegated ? (info ? workspaceLabel(info, thread?.sandbox) : asked === 'worktree' || asked === 'sandbox' ? workspaceLabel({ workspace: asked }) : null) : null
   const meta = delegated ? '' : [subagentTypeLabel(thread?.subagent?.agent_type), model].filter(Boolean).join(' · ')
   const start = thread?.subagent ? subagentSpan(thread) : thread ? { startedAt: childStartedAt(thread), endedAt: childEndedAt(thread) } : state.phase === 'working' ? { startedAt: Date.parse(block.at), endedAt: null } : null
   const override = info?.default_override ? defaultOverrideText(info.default_override, catalog) : null
@@ -68,6 +70,7 @@ export function LaunchMember({ block, thread, task, delegated = false, grouped =
     <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 24, borderRadius: 12, backgroundColor: t.buttonSecondary, flexShrink: 0 }}>
       <ProviderMark kind={provider} size={12} />
       {machineId && <div style={{ position: 'absolute', right: -4, bottom: -3, display: 'flex' }}><MachineBadge glyph={glyphOfMachine(machineId)} size={12} name={machineName} testId={`launch-machine-${block.id}`} /></div>}
+      {!machineId && thread?.sandbox && <div style={{ position: 'absolute', right: -4, bottom: -3, display: 'flex' }}><ServiceTile service={thread.sandbox.service} size={12} testId={`launch-sandbox-${block.id}`} /></div>}
     </div>
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
       <Label color={t.text} size={13} lineHeight={18} truncate>{title}</Label>

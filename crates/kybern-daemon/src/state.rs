@@ -29,6 +29,12 @@ pub struct Inner {
     pub store: Store,
     pub drivers: DriverRegistry,
     pub events: crate::bounded_broadcast::Sender<ThreadEvent>,
+    /// The boxes of threads that run in a sandbox.
+    pub sandboxes: Arc<crate::sandbox::Sandboxes>,
+    /// This daemon runs in a box (`sandbox::box_mode`): how it asks its home machine for something.
+    pub box_home: Option<Arc<crate::sandbox::box_mode::HomeLine>>,
+    /// In a box: its saves and restores.
+    pub box_work: Arc<crate::sandbox::box_work::BoxWork>,
     pub orchestrator: Orchestrator,
     pub native_tools: crate::native_tools_mcp::NativeToolsGateway,
     pub terminals: TerminalManager,
@@ -47,6 +53,10 @@ pub struct Inner {
     pub cursor_setup: crate::cursor_setup::CursorSetup,
     pub account_identities: crate::account_identity::AccountIdentities,
     pub account_logins: crate::account_login::AccountLogins,
+    /// Agent sign-ins for sandboxes, apart from the accounts.
+    pub sandbox_sign_ins: crate::sandbox::sign_in::SandboxSignIns,
+    /// Sandbox services that are being connected in the browser.
+    pub sandbox_connects: crate::sandbox::services::browser::Connects,
     /// First-run scan and bulk import of saved harness sessions.
     pub session_imports: crate::session_import::SessionImports,
     /// Settings → Storage: compaction status and its progress notifications (#298).
@@ -129,7 +139,13 @@ impl AppState {
         timing: crate::network::Timing,
         drivers: DriverRegistry,
     ) -> Result<Self> {
-        Self::initialize_with_store(paths, tailscale, timing, drivers, Store::open(&paths.db)?)
+        Self::initialize_with_store(paths, tailscale, timing, drivers, Store::open(&paths.db)?, false)
+    }
+
+    /// The state of a daemon in a box: it finds no other machines, and its home machine runs its agents' tools.
+    pub fn initialize_box(paths: &Paths, drivers: DriverRegistry) -> Result<Self> {
+        let nobody = Arc::new(crate::network::tailscale::Absent);
+        Self::initialize_with_store(paths, nobody, crate::network::Timing::default(), drivers, Store::open(&paths.db)?, true)
     }
 
     #[cfg(test)]
@@ -140,6 +156,7 @@ impl AppState {
             crate::network::Timing::default(),
             DriverRegistry::with_cache_dir(&paths.root.join("cache")),
             Store::open_in_memory()?,
+            false,
         )
     }
 
@@ -149,6 +166,7 @@ impl AppState {
         timing: crate::network::Timing,
         drivers: DriverRegistry,
         store: Store,
+        in_box: bool,
     ) -> Result<Self> {
         let crate::auth::Bootstrap { token: bootstrap_token, id: bootstrap_token_id } =
             crate::auth::ensure_bootstrap(&store, &paths.token_file)?;
@@ -185,9 +203,20 @@ impl AppState {
         let orchestrator = Orchestrator::new(store.clone(), drivers.clone(), events.clone(), paths.clone(), settings.clone())
             .with_terminal_manager(terminals.clone())
             .with_previews(previews.clone())
-            .with_native_tools(native_tools.clone())
             .with_remote_hub(hub)
             .with_login_broker(login_broker.clone());
+        let box_home = in_box.then(Arc::<crate::sandbox::box_mode::HomeLine>::default);
+        let orchestrator = match &box_home {
+            Some(home) => {
+                let logins = home.logins();
+                terminals.attach_box_logins(logins.clone());
+                orchestrator.with_box_logins(logins).with_native_tools(native_tools.clone()).with_home_line(home.clone())
+            }
+            None => orchestrator.with_native_tools(native_tools.clone()),
+        };
+        let sandboxes = orchestrator.sandboxes().clone();
+        let (services_store, services_root) = (store.clone(), paths.root.clone());
+        sandboxes.open_services_with(Box::new(move |id| crate::sandbox::services::connect::open(&services_store, &services_root, id)));
         orchestrator.usage().set_bound_reader(login_broker);
         let provider_catalogs = orchestrator.provider_catalog_cache();
         network.set_enabled(settings.get().network.enabled);
@@ -208,6 +237,9 @@ impl AppState {
                 store,
                 drivers,
                 events,
+                sandboxes,
+                box_home,
+                box_work: Default::default(),
                 orchestrator,
                 native_tools,
                 terminals,
@@ -223,6 +255,8 @@ impl AppState {
                 cursor_setup: Default::default(),
                 account_identities: Default::default(),
                 account_logins: Default::default(),
+                sandbox_sign_ins: Default::default(),
+                sandbox_connects: Default::default(),
                 session_imports: Default::default(),
                 storage: Default::default(),
                 skill_homes: Default::default(),

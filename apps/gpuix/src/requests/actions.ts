@@ -1,5 +1,6 @@
 // What a row, a digit or a key does to a pending approval. One path for the card's clicks, its own key handler and the
 // composer's, so the same choice sends the same RPC however it was made.
+import { sandboxEnvCardInput, sandboxSetupCardInput } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { scheduleProposalInput } from '../../../../packages/kybern-client/src/scheduleTools.ts'
 import { mcpProposalInput } from '../../../../packages/kybern-client/src/mcpProposals.ts'
 import type { ApprovalDecision, ApprovalRequest, ThreadId } from '../../../../packages/kybern-client/src/types.ts'
@@ -11,6 +12,8 @@ import { briefProposalInput, leadGitCardInput, noteChangesProposalInput, setting
 import { sendToThread } from '../composer/store.ts'
 import { kitOverlayOpen } from '../kit/AlertDialog.tsx'
 import { getNav } from '../nav/store.ts'
+import { problemOf } from '../../../../packages/kybern-client/src/problem.ts'
+import { problemSentence } from '../problems/sentence.ts'
 import { getPaneIds, getPaneState, getState } from '../state.ts'
 import { interrupt, reportError, respondApproval } from '../transcript/store.ts'
 import { agentName, approvalCard, forwardsDeclineReason, stepHighlight, type CardModel } from './model.ts'
@@ -22,6 +25,7 @@ export const SUMMONED_TOOLS: ReadonlySet<string> = new Set([LOGIN_REQUEST_TOOL, 
 
 /** Whether the first pending request is a tool approval or consent the card answers with numbered rows (not a form or question). */
 export function isRowCard(approval: ApprovalRequest): boolean {
+  if (sandboxEnvCardInput(approval) || sandboxSetupCardInput(approval)) return false
   if (secretRequestInput(approval) || scheduleProposalInput(approval) || mcpProposalInput(approval) || pickRequestInput(approval) || briefProposalInput(approval) || settingsProposalInput(approval) || noteChangesProposalInput(approval) || leadGitCardInput(approval)) return false
   if (SUMMONED_TOOLS.has(approval.tool_name)) return false
   return !isUserInput(approval) || !!connectorApproval(approval)
@@ -51,6 +55,8 @@ async function send(approval: ApprovalRequest, decision: ApprovalDecision, row: 
     await respondApproval(approval.id, decision)
     then?.()
   } catch (e) {
+    // The daemon said no to this answer (a limit that is still too low): its words say what to choose instead.
+    if (problemOf(e)) return patchCardUi(approval.id, { sending: null, error: problemSentence(e, { action: 'send your answer' }) })
     patchCardUi(approval.id, { sending: null, error: SEND_ERROR })
     reportError('Unable to respond', e)
   }
@@ -118,7 +124,7 @@ export function handleCardKey(approval: ApprovalRequest, threadId: ThreadId, key
   if (key === 'enter') return chooseRow(approval, Math.min(ui.highlight, (cardFor(approval)?.rows.length ?? 1) - 1), true)
   if (key === 'escape') {
     if (overlayOwnsEscape()) return false
-    if (ui.sending === null) cancelTurn(threadId)
+    if (ui.sending === null && !cardFor(approval)?.noTurn) cancelTurn(threadId)
     return true
   }
   return false

@@ -217,7 +217,9 @@ pub fn threads(list: &[Thread]) {
                 )
             })
             .unwrap_or_default();
-        println!("{}  {:<18} {:<12} {}{}{}", t.id, status, t.provider.kind, t.title, if t.pinned { "  📌" } else { "" }, delegation);
+        let sandbox = t.sandbox.as_ref().and_then(|sandbox| sandbox.name.as_ref()).map(|name| format!("  [{name}]")).unwrap_or_default();
+        let pinned = if t.pinned { "  📌" } else { "" };
+        println!("{}  {:<18} {:<12} {}{pinned}{sandbox}{delegation}", t.id, status, t.provider.kind, t.title);
     }
 }
 

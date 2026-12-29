@@ -266,6 +266,10 @@ expression: schema_for!(Settings)
     "mcp_gateway": {
       "description": "The MCP gateway (Settings → Tools): this machine's MCP servers for every harness, and the\nper-project and per-thread choices. Per machine.",
       "$ref": "#/$defs/McpGatewaySettings"
+    },
+    "sandboxes": {
+      "description": "Threads that run in a cloud sandbox. Per machine; off by default.",
+      "$ref": "#/$defs/SandboxSettings"
     }
   },
   "$defs": {
@@ -787,6 +791,11 @@ expression: schema_for!(Settings)
           "description": "Its own git worktree on `kybern/<child-id>`, seeded from the parent's\ncurrent uncommitted state.",
           "type": "string",
           "const": "worktree"
+        },
+        {
+          "description": "A checkout of its own in a cloud sandbox (`Thread.sandbox`), on `kybern/<child-id>`, seeded the same way.\nIts commits are on that branch in the project's repository here after every turn.",
+          "type": "string",
+          "const": "sandbox"
         }
       ]
     },
@@ -1162,6 +1171,13 @@ expression: schema_for!(Settings)
           "description": "\"Available to my other machines\" (D6). On by default.",
           "type": "boolean"
         },
+        "in_sandboxes": {
+          "description": "Whether agents in sandboxes may use it, through this machine. Left out: a server on the internet yes, a program\nor an address of the user's own network no, because a sandbox could reach what that server can.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "process": {
           "description": "Stdio servers only: one process for the project, or one per session (D4).",
           "$ref": "#/$defs/McpProcessMode"
@@ -1418,6 +1434,99 @@ expression: schema_for!(Settings)
         "use_both": {
           "description": "Give the agent every account or host under its own name (D7, D10).",
           "type": "boolean"
+        }
+      }
+    },
+    "SandboxSettings": {
+      "description": "Sandboxes on this machine (Settings → Sandboxes).",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Threads can run in sandboxes. Off by default. Turning it off starts no new box; threads that already have one\nkeep working.",
+          "type": "boolean",
+          "default": false
+        },
+        "github": {
+          "description": "Sandboxes get the user's GitHub login. Absent: when there is one.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "github_projects": {
+          "description": "The same for single projects, which wins over `github`.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "monthly_limit": {
+          "description": "New sandboxes need the user's answer once this month's estimated cost reaches it. Absent: no limit.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SandboxMonthlyLimit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "agents": {
+          "description": "What agents may do with sandboxes by themselves. Whether they may at all is chosen per project\n(`sandboxes.project.update`), or asked in the thread.",
+          "$ref": "#/$defs/SandboxAgentSettings"
+        }
+      }
+    },
+    "SandboxMonthlyLimit": {
+      "description": "How much sandboxes may cost in a month (`SandboxSettings.monthly_limit`). It counts what this machine's sandboxes cost,\nand stops new ones only: a sandbox that exists goes on and wakes as before.",
+      "type": "object",
+      "properties": {
+        "micros": {
+          "description": "In millionths of `currency`.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "currency": {
+          "description": "ISO 4217 code. Cost in another currency isn't counted.",
+          "type": "string",
+          "default": "USD"
+        },
+        "time_zone": {
+          "description": "IANA name of the time zone in which a month begins. Absent: this machine's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "micros"
+      ]
+    },
+    "SandboxAgentSettings": {
+      "description": "What agents may do with sandboxes by themselves (`SandboxSettings.agents`). The daemon enforces it.",
+      "type": "object",
+      "properties": {
+        "max_sandboxes": {
+          "description": "Sandboxes made by agents that exist at once, sleeping ones included, over all projects.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 5
+        },
+        "max_cpus": {
+          "description": "The most CPUs a sandbox may have that an agent makes. A size that doesn't say how many it has is refused, unless it\nis the service's usual one.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 16
+        },
+        "max_children": {
+          "description": "Agents that work in sandboxes at once for one thread, counting the ones they start themselves. They don't count\ntowards `OrchestrationSettings.max_active_children`, which protects this computer.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 12
         }
       }
     }

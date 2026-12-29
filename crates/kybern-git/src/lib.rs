@@ -9,6 +9,11 @@
 //! `SNAPSHOT_SKIP_BYTES` or more are left out (named in the commit message)
 //! and kept when a snapshot is restored.
 
+pub mod file_set;
+pub mod full_copy;
+pub mod safe_path;
+pub mod work_snapshot;
+
 use kybern_protocol::process::{NoWindow, SpawnError};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -114,6 +119,7 @@ pub struct BranchRef {
     pub committed_at: i64,
 }
 
+#[derive(Clone)]
 pub struct Repo {
     /// Directory git commands run in (the project root or a worktree).
     pub workdir: PathBuf,
@@ -674,6 +680,7 @@ impl Repo {
 
     /// Paths a snapshot left out (see `snapshot`), from its commit message.
     pub async fn snapshot_skipped(&self, commit: &str) -> Result<Vec<String>> {
+        ensure_object_id(commit)?;
         let message = self.git(&["log", "-1", "--format=%B", commit]).await?;
         Ok(message
             .lines()
@@ -683,6 +690,7 @@ impl Repo {
     }
 
     pub async fn update_ref(&self, name: &str, commit: &str) -> Result<()> {
+        ensure_no_option(&[name, commit])?;
         self.git(&["update-ref", name, commit]).await.map(|_| ())
     }
 
@@ -696,6 +704,7 @@ impl Repo {
     /// Paths the snapshot left out for their size, and untracked paths that
     /// are that large now, are kept.
     pub async fn restore(&self, commit: &str) -> Result<()> {
+        ensure_object_id(commit)?;
         let (skipped, large) = tokio::join!(self.snapshot_skipped(commit), self.large_untracked(&[]));
         let mut keep = skipped?;
         keep.extend(large?.into_iter().map(|entry| entry.path));
@@ -710,6 +719,7 @@ impl Repo {
     /// `restore`, leaving `exclude` (paths relative to the workdir) untouched.
     /// `read-tree --reset` cannot exclude, so this restores through pathspecs.
     pub async fn restore_excluding(&self, commit: &str, exclude: &[String]) -> Result<()> {
+        ensure_object_id(commit)?;
         if exclude.is_empty() {
             return self.restore(commit).await;
         }
@@ -742,6 +752,8 @@ impl Repo {
     /// `prefix` (`api`), file paths and patch headers are relative to that
     /// folder (`api/src/x.rs`). `path` stays relative to this repository.
     pub async fn diff_prefixed(&self, from: &str, to: &str, include_patch: bool, path: Option<&str>, prefix: Option<&str>) -> Result<Diff> {
+        ensure_object_id(from)?;
+        ensure_object_id(to)?;
         let prefix = prefix.map(|p| p.trim_matches('/')).filter(|p| !p.is_empty() && *p != ".");
         let src_prefix = prefix.map(|p| format!("--src-prefix=a/{p}/"));
         let dst_prefix = prefix.map(|p| format!("--dst-prefix=b/{p}/"));
@@ -888,6 +900,7 @@ impl Repo {
     /// Whether `ancestor` is reachable from `descendant` (`git merge-base
     /// --is-ancestor`). An unknown revision is an error, not `false`.
     pub async fn is_ancestor(&self, ancestor: &str, descendant: &str) -> Result<bool> {
+        ensure_no_option(&[ancestor, descendant])?;
         let out = Command::new("git")
             .no_window()
             .arg("-C")
@@ -907,6 +920,7 @@ impl Repo {
 
     /// The best common ancestor of two commits (`git merge-base`).
     pub async fn merge_base(&self, left: &str, right: &str) -> Result<String> {
+        ensure_no_option(&[left, right])?;
         self.git(&["merge-base", left, right]).await
     }
 
@@ -922,6 +936,7 @@ impl Repo {
 
     /// Files and lines changed from `base` to `head` (binary files count as a file).
     pub async fn diffstat(&self, base: &str, head: &str) -> Result<DiffStat> {
+        ensure_no_option(&[base, head])?;
         Ok(sum_numstat(&self.git(&["diff", "--numstat", "-M", base, head]).await?))
     }
 
@@ -942,6 +957,7 @@ impl Repo {
 
     /// What a commit's changes are read against: its first parent, or the empty tree for a root commit.
     pub async fn commit_base(&self, sha: &str) -> Result<String> {
+        ensure_no_option(&[sha])?;
         let parents = self.git(&["rev-list", "--parents", "-n", "1", sha]).await?;
         match parents.split_whitespace().nth(1) {
             Some(parent) => Ok(parent.to_string()),
@@ -1046,6 +1062,7 @@ impl Repo {
     /// `to` for the range to mean "what changed since"; check `is_ancestor`
     /// first when history may have been rewritten.
     pub async fn log_range(&self, from: &str, to: &str, limit: usize) -> Result<Vec<LogEntryWithFiles>> {
+        ensure_no_option(&[from, to])?;
         const START: &str = "\x1e";
         let count = limit.max(1).to_string();
         let range = if from.is_empty() { to.to_string() } else { format!("{from}..{to}") };
@@ -1071,12 +1088,14 @@ impl Repo {
 
     /// How many commits `from..to` holds (`rev-list --count`).
     pub async fn count_range(&self, from: &str, to: &str) -> Result<usize> {
+        ensure_no_option(&[from, to])?;
         let range = if from.is_empty() { to.to_string() } else { format!("{from}..{to}") };
         Ok(self.git(&["rev-list", "--count", &range]).await?.trim().parse().unwrap_or(0))
     }
 
     /// Paths that differ between two revisions (`diff --name-status -M`).
     pub async fn changed_paths(&self, from: &str, to: &str) -> Result<Vec<PathChange>> {
+        ensure_no_option(&[from, to])?;
         Ok(parse_name_status(&self.git(&["diff", "--name-status", "-M", from, to]).await?))
     }
 
@@ -1255,6 +1274,7 @@ impl Repo {
         // A remote-tracking start (`origin/feature`) must not become the new branch's upstream.
         let mut args = vec!["worktree", "add", "--no-track", "-b", branch, &p];
         if let Some(start) = start {
+            ensure_no_option(&[start])?;
             args.push(start);
         }
         self.git(&args).await.map(|_| ())
@@ -1386,6 +1406,21 @@ pub fn exclude_pathspecs(paths: &[String]) -> Vec<String> {
     paths.iter().map(|path| format!(":(exclude,literal){}", path.trim_end_matches('/'))).collect()
 }
 
+/// A snapshot's id is stored text, and some of it came from a sandbox: anything but an object id could be read by git as
+/// an option (`--output=<file>`).
+fn ensure_object_id(id: &str) -> Result<()> {
+    anyhow::ensure!(work_snapshot::is_object_id(id), "not a snapshot id: {:?}", id.chars().take(80).collect::<String>());
+    Ok(())
+}
+
+/// Revisions git gets as arguments of their own, which may be names too.
+fn ensure_no_option(revisions: &[&str]) -> Result<()> {
+    match revisions.iter().find(|revision| revision.starts_with('-')) {
+        Some(revision) => Err(anyhow!("not a revision: {:?}", revision.chars().take(80).collect::<String>())),
+        None => Ok(()),
+    }
+}
+
 pub fn checkpoint_ref(thread_id: &str, turn_id: &str, which: &str) -> String {
     format!("refs/kybern/{thread_id}/{turn_id}/{which}")
 }
@@ -1503,6 +1538,32 @@ mod tests {
         repo.restore(&before).await.unwrap();
         assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "one\n");
         assert!(!dir.path().join("new.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn a_stored_id_that_is_an_option_never_reaches_git() {
+        let (dir, repo) = init_repo().await;
+        std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        repo.git(&["add", "."]).await.unwrap();
+        repo.git(&["commit", "-q", "-m", "init"]).await.unwrap();
+        let head = repo.head().await.unwrap();
+        let precious = dir.path().join("precious");
+        std::fs::write(&precious, "mine").unwrap();
+        let option = format!("--output={}", precious.display());
+
+        assert!(repo.diff(&option, &head).await.is_err());
+        assert!(repo.diff(&head, &option).await.is_err());
+        assert!(repo.diff_with_options(&option, &head, false, None).await.is_err());
+        assert!(repo.diff_prefixed(&option, &head, false, None, Some("api")).await.is_err());
+        assert!(repo.diffstat(&option, &head).await.is_err());
+        assert!(repo.changed_paths(&option, &head).await.is_err());
+        assert!(repo.snapshot_skipped(&option).await.is_err());
+        assert!(repo.restore(&option).await.is_err());
+        assert!(repo.restore_excluding(&option, &["b".into()]).await.is_err());
+        assert!(repo.log_range("", &option, 5).await.is_err());
+        // A name is no snapshot either.
+        assert!(repo.diff("HEAD", &head).await.is_err());
+        assert_eq!(std::fs::read_to_string(&precious).unwrap(), "mine");
     }
 
     #[tokio::test]

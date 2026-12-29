@@ -5,9 +5,11 @@ import { WebView } from "react-native-webview";
 import { openMachinePage, type OwnedPage } from "../src/state/machineRequests";
 import {
   errorText,
+  knownThread,
   rpc,
   useApp,
 } from "../src/state/runtime";
+import { InSandbox } from "../src/features/Sandbox";
 import { Markdown } from "../src/ui/Markdown";
 import { Tap, Icon, ErrorBanner, T } from "../src/ui/primitives";
 import { useTheme } from "../src/ui/theme";
@@ -24,6 +26,8 @@ export default function ArtifactPreview() {
   const [uri, setUri] = useState("");
   const [error, setError] = useState("");
   const [code, setCode] = useState(false);
+  // A page from a sandbox isn't run from the computer: its source is shown.
+  const sandbox = !!knownThread(threadId)?.sandbox;
   const markdown = /\.(md|markdown)$/i.test(path ?? "");
   useEffect(() => {
     let alive = true;
@@ -38,7 +42,8 @@ export default function ArtifactPreview() {
             "This file is binary or larger than 1 MB. Open the hosted artifact instead.",
           );
         if (alive) setSource(result.content);
-        if (!markdown) {
+        if (sandbox) setCode(true);
+        else if (!markdown) {
           const result = await rpc("threads.artifacts.preview", {
             thread_id: threadId,
             path,
@@ -56,7 +61,7 @@ export default function ArtifactPreview() {
       alive = false;
       page?.close();
     };
-  }, [threadId, path, markdown, app.activeId]);
+  }, [threadId, path, markdown, sandbox, app.activeId]);
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <Stack.Screen options={{ title: title ?? "Artifact" }} />
@@ -67,10 +72,10 @@ export default function ArtifactPreview() {
               {path?.split("/").pop()}
             </T>
             <T variant="caption" tone="muted">
-              Local preview
+              {sandbox ? "From the sandbox" : "Local preview"}
             </T>
           </View>
-          <Tap
+          {(!sandbox || markdown) && <Tap
             label={code ? "Show preview" : "View source"}
             selected={code}
             static
@@ -86,9 +91,13 @@ export default function ArtifactPreview() {
           >
             <Icon name={code ? "doc.text" : "terminal"} size={16} />
             <T variant="caption">{code ? "Preview" : "Source"}</T>
-          </Tap>
+          </Tap>}
         </View>
-        <ErrorBanner error={error} />
+        {!!error && (
+          <InSandbox thread={knownThread(threadId)}>
+            <ErrorBanner error={error} />
+          </InSandbox>
+        )}
       </View>
       {source === null ? (
         !error && <T style={{ padding: 16 }}>Loading preview…</T>

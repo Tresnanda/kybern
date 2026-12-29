@@ -1,7 +1,8 @@
 //! The "Working in Kybern" guide every agent session receives.
 //!
 //! One renderer builds the text from the tools the session actually has, so it
-//! never describes a tool the agent cannot call. The text depends on nothing
+//! never describes a tool the agent cannot call, and from whether sandboxes are
+//! part of its work ([`Place`]). The text depends on nothing
 //! else (no ids, paths, dates or settings), which keeps the provider's system
 //! prefix byte-identical across turns, idle releases and resumes and so keeps
 //! the prompt cache warm. Changing any wording is a prompt-cache event: bump
@@ -11,7 +12,7 @@
 use std::collections::BTreeSet;
 
 /// Bumped with every wording change so a changed guide is a deliberate act.
-pub(crate) const GUIDE_VERSION: u32 = 38;
+pub(crate) const GUIDE_VERSION: u32 = 39;
 
 /// Hard ceiling for the rendered guide (about 3.5k tokens at 4 bytes a token, 1.3k of them the Kybern UI section).
 #[cfg(test)]
@@ -21,11 +22,27 @@ pub(crate) const MAX_GUIDE_BYTES: usize = 14_800;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct GuideTools {
     names: BTreeSet<String>,
+    place: Place,
+}
+
+/// Where the agent works.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Place {
+    #[default]
+    Home,
+    /// It may put the agents it delegates to into sandboxes.
+    HomeWithSandboxes,
+    /// In a sandbox itself.
+    Sandbox,
 }
 
 impl GuideTools {
     pub(crate) fn from_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
-        Self { names: names.into_iter().map(str::to_owned).collect() }
+        Self { names: names.into_iter().map(str::to_owned).collect(), place: Place::default() }
+    }
+
+    pub(crate) fn at(self, place: Place) -> Self {
+        Self { place, ..self }
     }
 
     fn has(&self, name: &str) -> bool {
@@ -224,13 +241,29 @@ fn trial_ui_section() -> Option<String> {
     None
 }
 
+/// When an agent's work belongs in a sandbox. Only for sessions that may use them.
+const SANDBOXES: &str = "\n## Sandboxes\n\
+     `workspace: \"sandbox\"` runs an agent in a cloud sandbox of this project. Sandboxes cost the user money, and the user has to allow them.\n\
+     - Agents that build the same project share one, as long as they fit: more agents need more memory. Give one its own when it needs a lot of CPU or memory, runs code you don't trust, or needs its own ports.\n\
+     - Reuse before you create: `kybern_agent_capabilities` lists the project's sandboxes, prices and what is left of the limits. Take the smallest size that fits.\n\
+     - Its branch is in your repository when it finishes; merge it like a worktree's.\n";
+
+/// An agent that is in one.
+const IN_SANDBOX: &str = "You work in a cloud sandbox: a Linux machine with a copy of the project and a branch of your own, not the user's computer. Your branch is saved to it as you work. Files that git ignores stay here, and so do programs you start.\n";
+
 /// Render the guide for a session with `tools`. Sections whose tools are absent are omitted.
 pub(crate) fn render(tools: &GuideTools) -> String {
     let mut out = String::from(
         "# Working in Kybern\n\
          \n\
-         You are running inside Kybern, a desktop app that hosts coding agents. Only what is specific to Kybern is covered here.\n\
-         \n\
+         You are running inside Kybern, a desktop app that hosts coding agents. Only what is specific to Kybern is covered here.\n",
+    );
+    let boxed = tools.place == Place::Sandbox;
+    if boxed {
+        out.push_str(IN_SANDBOX);
+    }
+    out.push_str(
+        "\n\
          ## Your answer\n\
          Kybern folds your tool calls and working text under a \"Worked for…\" row when a turn ends. Write the final message so it stands on its own: what you did, what you found, and what the user must decide or check.\n\
          \n\
@@ -256,7 +289,9 @@ pub(crate) fn render(tools: &GuideTools) -> String {
             "For a choice before you go on, publish with `await_answer` and `answer_schema`: the call waits, the page calls `kybern.answer.draft(value, {label})`, and Kybern draws the send button. You get answered, replied, skipped, cancelled or timed_out.\n"
         });
     }
-    if tools.has("kybern_preview_open") {
+    if tools.has("kybern_preview_open") && boxed {
+        out.push_str("\n## Previews\nTo show the user a running web app or a page you are designing beside the chat, call `kybern_preview_open` with its URL (`http://localhost:5173`) or its path in your working folder. Use relative asset paths in files.\n");
+    } else if tools.has("kybern_preview_open") {
         out.push_str("\n## Previews\nTo show the user a running web app or a website you are designing beside the chat, call `kybern_preview_open` with its URL (`http://localhost:5173`) or file path. Use relative asset paths in files. Files outside your working folder ask the user first; pages outside localhost open in their browser.\n");
     }
     if tools.any(&NOTE_TASK_TOOLS) {
@@ -292,8 +327,20 @@ pub(crate) fn render(tools: &GuideTools) -> String {
             out.push_str("`kybern_project_map` shows the project's layout, commands and recent changes, stamped with a commit.\n");
         }
     }
-    out.push_str("\n## Native subagents\nUsers can message an active Claude native subagent in its own thread. These messages arrive at that child's next tool call as additional context; they never enter the parent's input. Pending means not yet delivered. Attachments arrive as file references, not images. If the child finishes first, the message stays undelivered and only the user's explicit Send to parent action queues it for the parent. Other harnesses' native child threads remain read-only.\n");
-    if tools.has("kybern_agent_delegate") {
+    // Their threads aren't shown for a sandbox yet.
+    if !boxed {
+        out.push_str("\n## Native subagents\nUsers can message an active Claude native subagent in its own thread. These messages arrive at that child's next tool call as additional context; they never enter the parent's input. Pending means not yet delivered. Attachments arrive as file references, not images. If the child finishes first, the message stays undelivered and only the user's explicit Send to parent action queues it for the parent. Other harnesses' native child threads remain read-only.\n");
+    }
+    if tools.has("kybern_agent_delegate") && boxed {
+        out.push_str(
+            "\n## Helpers\n\
+             Hand a self-contained task to another agent with `kybern_agent_delegate`; it runs in your sandbox as a child thread the user can open, in a checkout and on a branch of its own. Do this when the user asks for delegation or the work clearly runs in parallel; otherwise do it yourself. All of you share this machine's CPU and memory.\n\
+             - It returns at once: delegate, then end your turn. Kybern wakes you with the results.\n\
+             - The agent sees only the brief you write: the goal, the files involved, constraints, what to verify and what to report.\n\
+             - Merge the branch it reports, or apply only its changes with `git diff <base>..<head> | git apply --3way` when your checkout has uncommitted work.\n\
+             - A question from an agent ends `kybern_agent_wait` (`has_pending_question`) or arrives as a notice; answer with `kybern_answer_question` only if your task or the user settled it, else leave it to the user.\n",
+        );
+    } else if tools.has("kybern_agent_delegate") {
         out.push_str(
             "\n## Helpers\n\
              Hand a self-contained task to another agent with `kybern_agent_delegate`; it runs as a child thread the user can open, on any installed harness and model (`kybern_agent_capabilities` lists them). Do this when the user asks for delegation or the work clearly runs in parallel; otherwise do it yourself.\n\
@@ -303,6 +350,15 @@ pub(crate) fn render(tools: &GuideTools) -> String {
              - For quick work on your own harness, prefer its built-in subagents; use `kybern_agent_delegate` for other harnesses or models, or for work Kybern should track.\n\
              - `kybern_agent_status` lists your agents; `kybern_agent_cancel` stops one.\n\
              - A question from an agent ends `kybern_agent_wait` (`has_pending_question`) or arrives as a notice; answer with `kybern_answer_question` only if your task or the user settled it, else leave it to the user.\n",
+        );
+    }
+    if tools.place == Place::HomeWithSandboxes && tools.has("kybern_agent_delegate") {
+        out.push_str(SANDBOXES);
+    }
+    if tools.has(crate::orchestrator::sandbox_tools::PULL_REQUEST_TOOL) {
+        out.push_str(
+            "\n## Pull requests\n\
+             When `gh` isn't signed in here, open a pull request with `kybern_pull_request_create`: it pushes your last commit with the user's login, which stays on their computer.\n",
         );
     }
     if tools.has("kybern_schedule") {
@@ -358,7 +414,7 @@ pub(crate) fn render(tools: &GuideTools) -> String {
         if tools.has("kybern_request_login") {
             out.push_str("- Sign-in for gh, vercel, supabase, npm, gcloud, fly, wrangler or eas: `kybern_request_login`, then retry.\n");
         }
-        out.push_str("- Pass `-y`/`--yes` where a command offers it. Run `sudo -A` with a 10-minute command timeout: the user types the password privately each time, and cancelling fails the command.\n");
+        out.push_str(if boxed { "- Pass `-y`/`--yes` where a command offers it.\n" } else { "- Pass `-y`/`--yes` where a command offers it. Run `sudo -A` with a 10-minute command timeout: the user types the password privately each time, and cancelling fails the command.\n" });
         if tools.has("kybern_run_in_terminal") {
             out.push_str("- A command that must prompt: `kybern_run_in_terminal` (the user answers in a tab).\n");
         }
@@ -425,7 +481,7 @@ mod tests {
             concat!(env!("CARGO_MANIFEST_DIR"), "/src/agent_guide_full.golden.txt"),
             include_str!("agent_guide_full.golden.txt"),
         );
-        assert_eq!(GUIDE_VERSION, 38);
+        assert_eq!(GUIDE_VERSION, 39);
     }
 
     #[test]
@@ -528,6 +584,36 @@ mod tests {
         assert!(computer.contains("## The user's computer") && !computer.contains("pass `machine`"), "no machines, no forwarding advice");
         let remote = guide_for(&["kybern_computer_act", "kybern_machines"]);
         assert!(remote.contains("If computer use is not set up here, pass `machine`"));
+    }
+
+    /// What sandboxes add is short, and only sessions that may use them read it.
+    #[test]
+    fn only_a_session_that_may_use_sandboxes_reads_about_them() {
+        let names = all_names();
+        let tools = GuideTools::from_names(names.iter().map(String::as_str));
+        let without = render(&tools);
+        assert!(!without.to_lowercase().contains("sandbox"), "a session without sandboxes pays nothing");
+        let with = render(&tools.clone().at(Place::HomeWithSandboxes));
+        assert!(with.contains("## Sandboxes") && with.len() - without.len() < 900, "{} bytes more", with.len() - without.len());
+        assert_eq!(with.replace(SANDBOXES, ""), without);
+        assert!(!render(&GuideTools::default().at(Place::HomeWithSandboxes)).contains("Sandboxes"), "it can't delegate");
+    }
+
+    #[test]
+    fn an_agent_in_a_sandbox_reads_only_about_what_it_has() {
+        let tools = crate::orchestrator::box_tools::definitions(true);
+        let guide = render(&GuideTools::from_names(tools.iter().map(|tool| tool.name.as_str())).at(Place::Sandbox));
+        assert!(guide.len() <= MAX_GUIDE_BYTES, "{} bytes", guide.len());
+        for word in guide.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+            if word.starts_with("kybern_") {
+                assert!(tools.iter().any(|tool| tool.name == word), "the guide names {word}, which a box doesn't have");
+            }
+        }
+        for gone in ["sudo -A", "`machine`", "workspace:", "## Schedules", "## Threads and", "## The user's computer"] {
+            assert!(!guide.contains(gone), "{gone}");
+        }
+        let golden = concat!(env!("CARGO_MANIFEST_DIR"), "/src/agent_guide_sandbox.golden.txt");
+        assert_golden(&guide, golden, &std::fs::read_to_string(golden).unwrap_or_default());
     }
 
     #[test]

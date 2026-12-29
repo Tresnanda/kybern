@@ -1,10 +1,11 @@
-// The composer's machine chip (design §6.1) against two real scratch daemons, in the real app. One machine: no chip and nothing
-// changed. Two machines that share a repository: the chip appears, defaults to the machine you are at, the pick creates the
+// The composer's machine chip (design §6.1) against two real scratch daemons, in the real app. One machine: the chip names it
+// (the picker leads to sandboxes from there). Two machines that share a repository: the chip defaults to the machine you are at, the pick creates the
 // thread on the other machine, and a send to a machine that is away waits in the outbox ("Waiting for satyamas") and is still
 // there after the app restarts. Delivery itself is the daemons' peer link (a tailnet), which two scratch daemons on one Mac
 // cannot form; the outbox → chat mapping is covered by `packages/kybern-client/tests/new-chat.test.mjs`.
 //
 // KYBERND=<kybernd binary> R3_SCRATCH=<scratch dir> KYBERN_VERIFY_OUTPUT=<screenshot dir> bun src/composer/machine-picker.verify.ts
+import { Database } from 'bun:sqlite'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -28,8 +29,10 @@ const until = async (check: () => Promise<boolean> | boolean, label: string, ms 
 function startDaemon(name: 'a' | 'b'): ChildProcess {
   const dir = path.join(R3, name)
   mkdirSync(dir, { recursive: true }); mkdirSync(path.join(R3, `home-${name}`), { recursive: true })
-  // A scratch HOME: no agent CLI of the user's is signed in here, so a send can never start a real turn.
-  return spawn(KYBERND, ['--data-dir', dir, '--port', String(PORT[name])], { env: { HOME: path.join(R3, `home-${name}`), PATH: process.env.PATH ?? '' }, stdio: ['ignore', 'ignore', openSync(path.join(R3, `${name}.log`), 'a')] })
+  if (!existsSync(path.join(dir, 'settings.json'))) writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ network: { configured: true, enabled: true, keep_reachable: false } }))
+  // A scratch HOME: no agent CLI of the user's is signed in here, so a send can never start a real turn. An empty tailnet: the
+  // daemons never see the user's own machines.
+  return spawn(KYBERND, ['--data-dir', dir, '--port', String(PORT[name])], { env: { HOME: path.join(R3, `home-${name}`), PATH: process.env.PATH ?? '', KYBERN_TAILSCALE_FAKE: path.join(R3, 'tailnet.json') }, stdio: ['ignore', 'ignore', openSync(path.join(R3, `${name}.log`), 'a')] })
 }
 async function daemonClient(name: 'a' | 'b'): Promise<KybernClient> {
   const dir = path.join(R3, name)
@@ -47,6 +50,8 @@ const painted = async (app: Awaited<ReturnType<typeof launchFixture>>['app']) =>
 
 async function run(theme: 'dark' | 'light') {
   rmSync(R3, { recursive: true, force: true }); mkdirSync(R3, { recursive: true })
+  writeFileSync(path.join(R3, 'tailnet.json'), JSON.stringify({ self: 'scratch', nodes: [] }))
+  writeFileSync(path.join(R3, 'ssh-config'), '')
   // The same repository on both machines: one root commit, two checkouts.
   const repoA = path.join(R3, 'repo-a'), repoB = path.join(R3, 'repo-b')
   execFileSync('git', ['init', '-q', repoA])
@@ -64,7 +69,12 @@ async function run(theme: 'dark' | 'light') {
     // Daemon gap: nothing in kybernd fills `projects.repo_identity` yet (only the store has the setter), so projects never merge across
     // machines. The scratch daemons get what the daemon will write, so the client side can be checked.
     const root = execFileSync('git', ['-C', repoA, 'rev-list', '--max-parents=0', 'HEAD'], { encoding: 'utf8' }).trim()
-    for (const name of ['a', 'b'] as const) execFileSync('sqlite3', [path.join(R3, name, 'state.sqlite'), `UPDATE projects SET repo_identity = '{"repo":{"root_commit":"${root}"}}';`])
+    for (const name of ['a', 'b'] as const) {
+      const db = new Database(path.join(R3, name, 'state.sqlite'))
+      db.run('PRAGMA busy_timeout = 5000')
+      db.run('UPDATE projects SET repo_identity = ?', [JSON.stringify({ repo: { root_commit: root } })])
+      db.close()
+    }
     for (const [label, c] of [['A', clientA], ['B', clientB]] as const) console.log('repo identity', label, JSON.stringify((await c.call('projects.list', {})).projects.map((p) => [p.name, p.repo])))
     const idB = clientB.info?.environment_id
     assert.ok(idB, 'daemon B reports its environment id')
@@ -82,7 +92,7 @@ async function run(theme: 'dark' | 'light') {
     mkdirSync(client, { recursive: true }); mkdirSync(creds, { recursive: true })
     const launch = (extra: Record<string, string> = {}) => launchFixture(ENTRY, {
       GPUIX_BACKGROUND: '1', KYBERN_OPAQUE: '1', KYBERN_APPEARANCE: theme, KYBERN_REDUCED_MOTION: '1', KYBERN_NO_ACTIVATE: '1',
-      KYBERN_DATA_DIR: path.join(R3, 'a'), KYBERN_CLIENT_CONFIG_DIR: client, KYBERN_GPUIX_CREDENTIALS_DIR: creds, KYBERN_ENVIRONMENT_NAME: 'Mac',
+      KYBERN_DATA_DIR: path.join(R3, 'a'), KYBERN_CLIENT_CONFIG_DIR: client, KYBERN_GPUIX_CREDENTIALS_DIR: creds, KYBERN_SSH_CONFIG: path.join(R3, 'ssh-config'), KYBERN_ENVIRONMENT_NAME: 'Mac',
       KYBERN_URL: '', KYBERN_TOKEN: '', ...extra,
     })
     const open = async (name: string) => {
@@ -93,12 +103,11 @@ async function run(theme: 'dark' | 'light') {
       return f
     }
 
-    // ---- one machine: no chip, the composer as it was ----
+    // ---- one machine ----
     {
       const f = await open('single')
       await until(async () => (await f.app.getByTestId('composer').count()) > 0, 'home paints')
-      await Bun.sleep(800)
-      assert.equal(await f.app.getByTestId('machine-picker').count(), 0, 'one machine shows no machine chip')
+      await until(async () => (await painted(f.app)).includes('This computer'), 'the chip names this computer')
       await f.app.screenshot({ path: `${OUT}/single-${theme}.png` })
       await f.close(); closers.pop()
     }
@@ -112,13 +121,15 @@ async function run(theme: 'dark' | 'light') {
     let app = f.app
     await until(async () => (await app.getByTestId('machine-picker').count()) > 0, 'machine chip appears with two machines', 40000)
     await Bun.sleep(600)
-    assert.ok((await painted(app)).includes('Mac'), 'the default machine is the one you are at')
+    assert.ok((await painted(app)).includes('This computer'), 'the default machine is the one you are at')
     await app.screenshot({ path: `${OUT}/chip-${theme}.png` })
     await app.getByTestId('machine-picker').click()
     await until(async () => (await app.getByTestId(`machine-${idB}`).count()) > 0, 'machine rows')
+    // Until its projects are read, a machine's row offers to add the project there.
+    await until(async () => !(await app.getByTestId(`machine-${idB}`).textContent()).includes('No checkout'), 'its projects are read')
     await Bun.sleep(300)
     const menu = await painted(app)
-    assert.ok(menu.includes('satyamas') && menu.includes('Online'), 'the other machine is listed with its state')
+    assert.ok(menu.includes('satyamas'), 'the other machine is listed')
     await app.screenshot({ path: `${OUT}/menu-${theme}.png` })
     await app.getByTestId(`machine-${idB}`).click()
     await until(async () => (await app.getByTestId(`machine-${idB}`).count()) === 0, 'menu closes')

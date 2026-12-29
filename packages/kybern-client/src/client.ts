@@ -126,6 +126,10 @@ export interface DaemonPage {
 export interface PageOptions {
   /** A preview's WebSocket (hot reload) was refused on the way. */
   onWebSocketFailure?: () => void;
+  /** Serve the page under this `*.localhost` name only, never under the address other pages of this computer share. */
+  host?: string;
+  /** Serve it inside a web view's frame only: a browser that opens the address itself is refused. */
+  framedOnly?: boolean;
 }
 /** Opens a loopback relay to `upstream`, a ticket route on the client's own route. */
 export type PageRelay = (upstream: string, options: PageOptions) => Promise<DaemonPage>;

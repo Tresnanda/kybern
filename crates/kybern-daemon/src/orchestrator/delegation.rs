@@ -23,7 +23,9 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+use super::sandbox_agents::{AgentPlace, SandboxAsk};
 use super::{LiveSession, Orchestrator, SteerSource, derived_operation_id, truncate_utf8};
+use crate::sandbox::project_files;
 
 /// Names of the tools this module serves.
 pub(crate) const TOOL_NAMES: [&str; 6] = [
@@ -219,6 +221,13 @@ struct DelegateArgs {
     /// With `machine`: which of that machine's checkouts to use when it has several of the repository.
     #[serde(default)]
     project: Option<String>,
+    /// Sandbox workspace: a sandbox's id, or the caller's own name for one.
+    #[serde(default)]
+    sandbox: Option<String>,
+    #[serde(default)]
+    service: Option<String>,
+    #[serde(default)]
+    size: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -370,8 +379,9 @@ pub(super) fn delegation_brief(
             }
             rules
         }
-        DelegationWorkspace::Worktree => format!(
-            "You work in your own worktree on branch {}, seeded from the parent's current changes. Commit your work on top of the branch's current history before you finish; do not rewrite, squash or rebase what is already there. Do not push.",
+        DelegationWorkspace::Worktree | DelegationWorkspace::Sandbox => format!(
+            "You work in your own {} on branch {}, seeded from the parent's current changes. Commit your work on top of the branch's current history before you finish; do not rewrite, squash or rebase what is already there. Do not push.",
+            if workspace == DelegationWorkspace::Sandbox { "checkout in a cloud sandbox" } else { "worktree" },
             branch.unwrap_or("kybern/<child>")
         ),
     };
@@ -421,6 +431,10 @@ fn delegation_view(thread: &Thread, result_cap: usize) -> Value {
         "started_at": info.started_at,
     });
     let object = view.as_object_mut().expect("view is an object");
+    if let Some(sandbox) = &thread.sandbox {
+        let problem = sandbox.problem.as_ref().and_then(|problem| problem.title.as_ref().or(problem.detail.as_ref()));
+        object.insert("sandbox".into(), json!({ "id": sandbox.box_id, "stage": sandbox.stage, "problem": problem }));
+    }
     if let Some(result) = &info.result {
         object.insert("result".into(), json!(truncate_with_marker(result, result_cap)));
     }
@@ -438,6 +452,9 @@ fn delegation_view(thread: &Thread, result_cap: usize) -> Value {
     }
     if let Some(branch) = &info.branch {
         object.insert("branch".into(), json!(branch));
+    }
+    if let Some(commit) = &info.base_commit {
+        object.insert("base_commit".into(), json!(commit));
     }
     if let Some(commit) = &info.head_commit {
         object.insert("head_commit".into(), json!(commit));
@@ -501,7 +518,7 @@ impl Orchestrator {
                 let _: EmptyArgs = crate::app_tools::parse(arguments)?;
                 self.agent_capabilities(thread).await
             }
-            "kybern_agent_delegate" => self.agent_delegate(thread, turn_id, live, crate::app_tools::parse(arguments)?).await,
+            "kybern_agent_delegate" => self.agent_delegate(thread, turn_id, live, crate::app_tools::parse(arguments)?, None).await,
             "kybern_agent_status" => self.agent_status(thread, crate::app_tools::parse(arguments)?),
             "kybern_agent_wait" => self.agent_wait(thread, crate::app_tools::parse(arguments)?).await,
             "kybern_agent_cancel" => {
@@ -528,6 +545,25 @@ impl Orchestrator {
             }
             _ => bail!("unknown Kybern agent tool: {name}"),
         }
+    }
+
+    /// `kybern_agent_delegate` of an agent in a sandbox: the child works in the same one, from `base`, which only that
+    /// sandbox has. Everything it asks for is checked as for any other caller.
+    pub(super) async fn delegate_in_sandbox(
+        &self,
+        parent: &Thread,
+        turn_id: TurnId,
+        live: &Arc<LiveSession>,
+        arguments: Value,
+        base: String,
+    ) -> Result<Value> {
+        let args: DelegateArgs = crate::app_tools::parse(arguments)?;
+        ensure!(args.machine.is_none() && args.project.is_none(), "An agent in a sandbox can't reach other machines. Leave machine out.");
+        ensure!(
+            matches!(args.workspace, None | Some(DelegationWorkspace::Sandbox)),
+            "You work in a sandbox, so your agents work in the same one, each in a checkout of its own. Leave workspace out."
+        );
+        self.agent_delegate(parent, turn_id, live, args, Some(base)).await
     }
 
     pub(super) async fn ensure_turn_active(live: &LiveSession, turn_id: TurnId) -> Result<()> {
@@ -599,8 +635,12 @@ impl Orchestrator {
             }
         };
         let settings = self.inner.settings.get();
+        // What is installed on this machine says nothing about a sandbox.
+        let boxed = caller.sandbox.is_some();
+        let in_box = if boxed { self.agents_for_boxed(caller)? } else { Vec::new() };
         let mut harnesses: Vec<Value> = statuses
             .into_iter()
+            .filter(|status| !boxed || in_box.contains(&status.kind))
             .map(|status| {
                 let configured = settings.providers.get(&status.kind).and_then(|provider| provider.model.clone());
                 let default_model = status.models.iter().find(|model| model.is_default).map(|model| model.id.clone()).or(configured);
@@ -622,8 +662,8 @@ impl Orchestrator {
                 json!({
                     "provider": status.kind,
                     "display_name": status.display_name,
-                    "available": status.available,
-                    "unavailable_reason": status.unavailable_reason,
+                    "available": (!boxed).then_some(status.available),
+                    "unavailable_reason": status.unavailable_reason.filter(|_| !boxed),
                     "supports_steer": harness_supports_steer(status.kind),
                     "supported_permission_modes": status.supported_permission_modes,
                     "supported_efforts": status.supported_efforts,
@@ -636,7 +676,7 @@ impl Orchestrator {
         if harnesses.is_empty() {
             harnesses = ProviderKind::ALL
                 .into_iter()
-                .filter(|kind| self.inner.drivers.get(*kind).is_some())
+                .filter(|kind| if boxed { in_box.contains(kind) } else { self.inner.drivers.get(*kind).is_some() })
                 .map(|kind| {
                     json!({
                         "provider": kind,
@@ -684,6 +724,17 @@ impl Orchestrator {
         });
         if let Some(defaults) = coordinator_defaults {
             capabilities["coordinator"] = defaults;
+        }
+        if let Some(sandboxes) = self.sandbox_capabilities(caller).await? {
+            capabilities["sandboxes"] = sandboxes;
+        }
+        // An agent in a sandbox can't get to other machines and accounts, and has the limits of sandboxes.
+        if boxed {
+            capabilities["limits"] = json!({ "max_depth": max_depth, "caller_depth": depth, "can_delegate": depth < max_depth });
+            for harness in capabilities["harnesses"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+                harness.retain(|_, value| !value.is_null());
+            }
+            return Ok(capabilities);
         }
         // Signed-in accounts per harness here (`account` on kybern_agent_delegate). No limits: the
         // parent picks only the account the user named, or the default.
@@ -738,7 +789,16 @@ impl Orchestrator {
 
     // ---- kybern_agent_delegate ----
 
-    async fn agent_delegate(&self, parent: &Thread, turn_id: TurnId, live: &Arc<LiveSession>, args: DelegateArgs) -> Result<Value> {
+    /// `base_in_box`: the caller works in a sandbox, and this commit there holds its current files.
+    async fn agent_delegate(
+        &self,
+        parent: &Thread,
+        turn_id: TurnId,
+        live: &Arc<LiveSession>,
+        args: DelegateArgs,
+        base_in_box: Option<String>,
+    ) -> Result<Value> {
+        ensure!(parent.sandbox.is_some() == base_in_box.is_some(), "only a caller in a sandbox starts from a commit there");
         let operation_id = args.operation_id.unwrap_or_else(Uuid::now_v7);
         let mode = args.mode.unwrap_or_default();
         let timeout = Duration::from_millis(args.timeout_ms.unwrap_or(DELEGATE_WAIT_DEFAULT_MS).clamp(1, DELEGATE_WAIT_MAX_MS));
@@ -746,7 +806,9 @@ impl Orchestrator {
         if let Some(existing) = self.inner.store.delegation_find_by_operation(operation_id)? {
             return self.delegate_response(existing, parent.id, mode, timeout).await;
         }
+        let sandbox = SandboxAsk { sandbox: args.sandbox.clone(), service: args.service.clone(), size: args.size.clone() };
         if let Some(machine) = args.machine.as_deref().map(str::trim).filter(|machine| !machine.is_empty()) {
+            ensure!(args.workspace != Some(DelegationWorkspace::Sandbox), "A sandbox belongs to this machine. Leave machine out.");
             let request = super::remote_delegation::RemoteRequest {
                 operation_id,
                 machine: machine.to_owned(),
@@ -776,7 +838,10 @@ impl Orchestrator {
             .is_some()
             .then(|| self.inner.settings.get().orchestration.effective_for(project.coordinator.as_ref()));
         let workspace = match (args.workspace, &lead) {
+            // Whoever works in a sandbox has nothing but that sandbox to share.
+            (_, _) if parent.sandbox.is_some() => DelegationWorkspace::Sandbox,
             (Some(workspace), _) => workspace,
+            (None, Some(lead)) if lead.lead_workspace == DelegationWorkspace::Sandbox => DelegationWorkspace::Sandbox,
             // The default worktree only applies where there is a repository to branch from.
             (None, Some(lead))
                 if lead.lead_workspace == DelegationWorkspace::Worktree
@@ -789,10 +854,25 @@ impl Orchestrator {
         let owns = args.owns.unwrap_or_default();
         ensure!(
             workspace == DelegationWorkspace::Shared || owns.is_empty(),
-            "owns only applies to a shared workspace. A worktree agent has its own copy of the files."
+            "owns only applies to a shared workspace. A worktree or sandbox agent has its own copy of the files."
         );
         validate_owns(&owns)?;
         Self::ensure_turn_active(live, turn_id).await?;
+        let in_sandbox = workspace == DelegationWorkspace::Sandbox;
+        if in_sandbox {
+            ensure!(
+                args.account.as_deref().is_none_or(|account| account.trim().is_empty()),
+                "Agents in sandboxes use the user's sign-in for sandboxes. Leave account out."
+            );
+            // The user is only asked about something that can happen.
+            let choice = self.choose_sandbox(parent, &project, &sandbox).await?;
+            self.sandbox_permission(parent, &project, turn_id, live, &choice).await?;
+        } else {
+            ensure!(
+                sandbox.sandbox.is_none() && sandbox.service.is_none() && sandbox.size.is_none(),
+                "sandbox, service and size only apply to workspace \"sandbox\"."
+            );
+        }
 
         // One delegation at a time per parent: the limit check, the worktree
         // snapshot and the insert are a single step. Other parents are unaffected.
@@ -814,7 +894,7 @@ impl Orchestrator {
         );
         let active = self.inner.store.delegation_active_count(parent.id)?;
         ensure!(
-            active < max_children,
+            in_sandbox || active < max_children,
             "You already have {active} delegated agents running (max {max_children}). End your turn to be woken with their results, or cancel one with kybern_agent_cancel."
         );
 
@@ -829,11 +909,16 @@ impl Orchestrator {
             .provider
             .or_else(|| role_default.and_then(|default| default.provider.as_ref()).map(|provider| provider.kind))
             .unwrap_or(parent.provider.kind);
+        if parent.sandbox.is_some() {
+            self.ensure_boxed_may_start(parent, kind)?;
+        }
+        // A sandbox has its own harnesses.
         ensure!(
-            self.inner.drivers.get(kind).is_some(),
+            in_sandbox || self.inner.drivers.get(kind).is_some(),
             "{kind} is not available in this build. Call kybern_agent_capabilities to see the installed harnesses."
         );
-        if let Some(statuses) = self.cached_provider_statuses(parent.project_id).await?
+        if !in_sandbox
+            && let Some(statuses) = self.cached_provider_statuses(parent.project_id).await?
             && let Some(status) = statuses.iter().find(|status| status.kind == kind)
             && !status.available
         {
@@ -846,6 +931,7 @@ impl Orchestrator {
         // The role default applies on its own harness only: a model id means nothing elsewhere.
         let default_here = role_default.filter(|default| default.provider.as_ref().is_none_or(|provider| provider.kind == kind));
         let provider = match default_here.and_then(|default| default.provider.clone()) {
+            _ if in_sandbox => ProviderInstance::default_for(kind),
             Some(provider) => provider,
             None if same_kind => parent.provider.clone(),
             None => ProviderInstance::default_for(kind),
@@ -905,7 +991,9 @@ impl Orchestrator {
             }
             None => None,
         };
-        self.validate_provider_selection(parent.project_id, &provider, model.as_deref(), effort.as_deref()).await?;
+        if !in_sandbox {
+            self.validate_provider_selection(parent.project_id, &provider, model.as_deref(), effort.as_deref()).await?;
+        }
         let permission_mode = resolve_child_permission(parent.permission_mode, parent.provider.kind, kind, args.permission_mode)?;
         // Only a Full access parent can delegate to Antigravity; it never gets a stricter child mode.
         super::antigravity_rules::require_full_access(&self.inner.drivers, kind, permission_mode)?;
@@ -913,7 +1001,27 @@ impl Orchestrator {
         // Workspace.
         let child_id = Uuid::now_v7();
         let task_id = Uuid::now_v7();
+        // Held until the child has its place: agents that start at once share the sandbox and the limits.
+        let mut _choosing = None;
+        let mut agent_place = None;
+        if in_sandbox {
+            let base = match &base_in_box {
+                Some(base) => base.clone(),
+                None => project_files::base_commit(&Repo::new(&parent.cwd)).await?,
+            };
+            _choosing = Some(self.inner.sandboxes.choosing.lock().await);
+            let choice = self.choose_sandbox(parent, &project, &sandbox).await?;
+            self.ensure_sandbox_sign_in(kind, &choice, &project).await?;
+            agent_place = Some(AgentPlace { choice, caller: parent.id, base, base_in_box: base_in_box.is_some() });
+        }
         let (cwd, worktree, base_commit, branch, members) = match workspace {
+            DelegationWorkspace::Sandbox => (
+                crate::sandbox::home_cwd(&self.inner.paths.root, child_id),
+                None,
+                agent_place.as_ref().map(|place| place.base.clone()),
+                Some(format!("kybern/{child_id}")),
+                Vec::new(),
+            ),
             // A shared child works in the parent's folder, with the parent's repositories.
             DelegationWorkspace::Shared => (parent.cwd.clone(), parent.worktree.clone(), None, None, parent.members.clone()),
             DelegationWorkspace::Worktree if super::group_git::is_group(parent) => {
@@ -989,7 +1097,7 @@ impl Orchestrator {
             completed_at: None,
             parent_notified: true,
         };
-        let thread = Thread {
+        let mut thread = Thread {
             id: child_id,
             project_id: parent.project_id,
             title: child_title(args.title.as_deref(), &task),
@@ -1014,6 +1122,7 @@ impl Orchestrator {
             older_at: None,
             keep_out_of_older: false,
             latest_reply_preview: None,
+            sandbox: None,
             subagent: None,
             delegation: Some(info),
             members,
@@ -1023,7 +1132,13 @@ impl Orchestrator {
             if guard.as_ref().is_none_or(|turn| turn.id != turn_id || turn.completed) || self.delegation_is_stopping(parent.id) {
                 None
             } else {
+                if let Some(place) = &agent_place {
+                    self.attach_agent(&mut thread, &project, place)?;
+                }
                 self.inner.store.thread_upsert(&thread)?;
+                if thread.sandbox.is_some() {
+                    self.inner.store.thread_set_sandbox(thread.id, thread.sandbox.as_deref())?;
+                }
                 let event = self.emit(thread.id, None, EventPayload::ThreadCreated { thread: thread.clone() })?;
                 let thread = Thread { last_seq: event.seq, ..thread.clone() };
                 self.inner.store.thread_upsert(&thread)?;
@@ -1034,8 +1149,16 @@ impl Orchestrator {
             self.discard_unstarted_worktree(&parent.cwd, &thread).await;
             bail!("native tool caller turn ended before the agent was created");
         };
+        drop(_choosing);
         if let Some(account) = &pinned {
             self.pin_account(thread.id, account)?;
+        }
+        if let Some(place) = &agent_place {
+            if !place.base_in_box {
+                self.sandbox_branch_begin(&project, thread.id, &place.base).await?;
+            }
+            self.sandbox_start(&thread);
+            self.sandbox_agents_changed(&thread);
         }
 
         // First turn: the brief, recorded as a delivered task message from the parent.
@@ -1120,6 +1243,9 @@ impl Orchestrator {
         let object = response.as_object_mut().expect("response is an object");
         if let Some(branch) = &info.branch {
             object.insert("branch".into(), json!(branch));
+        }
+        if let Some(sandbox) = &thread.sandbox {
+            object.insert("sandbox".into(), json!(sandbox.box_id));
         }
         if let Some(result) = &info.result {
             object.insert("result".into(), json!(truncate_with_marker(result, RESULT_CAP)));
@@ -1363,6 +1489,7 @@ impl Orchestrator {
             self.write_thread_update(thread, false)?
         };
         self.inner.delegation.changed.notify_waiters();
+        self.sandbox_agents_changed(&updated);
         Ok(Some(updated))
     }
 
@@ -1458,19 +1585,29 @@ impl Orchestrator {
         // A thread already running its next turn (a queued follow-up started
         // before this bookkeeping ran) reports when that turn ends instead.
         let next_turn_running = matches!(thread.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval);
-        if !next_turn_running && thread.delegation.as_ref().is_some_and(|info| info.status == DelegationStatus::Running) {
-            self.delegation_complete_child(&thread, turn_id, outcome).await?;
+        // A child in a sandbox is finished when its work is saved here (`sandbox_agents.rs`).
+        let here = |info: &DelegationInfo| info.status == DelegationStatus::Running && info.workspace != DelegationWorkspace::Sandbox;
+        if !next_turn_running && thread.delegation.as_ref().is_some_and(here) {
+            self.delegation_complete_child(&thread, turn_id, outcome, None).await?;
         }
         // A finished parent turn is when merged child branches get cleaned up.
         self.delegation_cleanup_children(thread_id).await;
         Ok(())
     }
 
-    async fn delegation_complete_child(&self, child: &Thread, turn_id: TurnId, outcome: TurnOutcome) -> Result<()> {
+    /// `note`: what the parent has to know about the child's work beside its result.
+    pub(super) async fn delegation_complete_child(
+        &self,
+        child: &Thread,
+        turn_id: TurnId,
+        outcome: TurnOutcome,
+        note: Option<&str>,
+    ) -> Result<()> {
         let info = child.delegation.clone().ok_or_else(|| anyhow!("not a delegation"))?;
         // A child out of limit waits for its own account's reset and continues (never another
         // account): it stays running, and its status says what it waits for.
         if matches!(outcome, TurnOutcome::Failed(_))
+            && child.sandbox.is_none()
             && let Some(note) = self.limit_wait_note(child)?
         {
             self.delegation_update(child.id, |info| {
@@ -1495,8 +1632,14 @@ impl Orchestrator {
             TurnOutcome::Failed(error) => (DelegationStatus::Failed, Some(cap_error(error)), None),
         };
         let mut result = self.last_assistant_text(child.id, Some(turn_id), terminal);
-        let (head_commit, diffstat) = self.worktree_outcome(child, &info).await;
-        let dirty = if super::group_git::is_group(child) {
+        let in_sandbox = info.workspace == DelegationWorkspace::Sandbox;
+        let (head_commit, diffstat) = match in_sandbox {
+            true => (info.head_commit.clone(), info.diffstat),
+            false => self.worktree_outcome(child, &info).await,
+        };
+        let dirty = if in_sandbox {
+            false
+        } else if super::group_git::is_group(child) {
             let mut dirty = false;
             for target in super::group_git::targets(child) {
                 dirty |= !target.git().status_porcelain(&target.exclude).await.map(|lines| lines.is_empty()).unwrap_or(true);
@@ -1505,9 +1648,9 @@ impl Orchestrator {
         } else {
             !Repo::new(&child.cwd).is_clean().await.unwrap_or(true)
         };
-        if head_commit.is_some() && dirty {
-            // The branch and diffstat only describe commits; say so when edits were left uncommitted.
-            let note = "[Kybern: this worktree still has uncommitted changes that are not on the branch. Ask the agent to commit them, or inspect the worktree before merging.]";
+        // The branch and diffstat only describe commits; say so when edits were left uncommitted.
+        let loose = (head_commit.is_some() && dirty).then_some("[Kybern: this worktree still has uncommitted changes that are not on the branch. Ask the agent to commit them, or inspect the worktree before merging.]");
+        if let Some(note) = note.or(loose) {
             result = Some(match result {
                 Some(text) if !text.trim().is_empty() => format!("{text}\n\n{note}"),
                 _ => note.to_string(),
@@ -1643,7 +1786,10 @@ impl Orchestrator {
         }
         let mut items = items;
         cap_batch(&mut items);
-        if matches!(parent.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval) && harness_supports_steer(parent.provider.kind) {
+        if matches!(parent.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval)
+            && harness_supports_steer(parent.provider.kind)
+            && parent.sandbox.is_none()
+        {
             let message = UserMessage { parts: vec![ContentPart::AgentResults { items: items.clone() }] };
             match self.steer_from(methods::QueuedMessage { id: Uuid::now_v7(), thread_id: parent_id, message }, SteerSource::Kybern).await {
                 Ok(_) => return Ok(()),
@@ -1675,6 +1821,8 @@ impl Orchestrator {
             message: UserMessage { parts: vec![ContentPart::AgentResults { items }] },
         };
         self.emit(parent_id, None, EventPayload::MessageQueued { message })?;
+        // One in a sandbox takes it from there. When that is gone the results wait for the user's next message.
+        self.inner.sandboxes.message_waits(parent_id);
         Ok(())
     }
 
@@ -1725,7 +1873,7 @@ impl Orchestrator {
     /// queued for those, and interrupt them all at once. Rescans (bounded) so a
     /// child created while the others were stopping is stopped too. Failures on
     /// individual children are logged, never raised.
-    pub(super) async fn delegation_stop_descendants(&self, root: ThreadId) {
+    pub(crate) async fn delegation_stop_descendants(&self, root: ThreadId) {
         // Agents running on other machines stop too; the target is told as soon as it is reachable.
         self.remote_stop_tree(root, false);
         for _ in 0..STOP_PASSES {
@@ -1787,7 +1935,7 @@ impl Orchestrator {
         Ok(true)
     }
 
-    fn delegation_drop_queued(&self, thread_id: ThreadId) {
+    pub(super) fn delegation_drop_queued(&self, thread_id: ThreadId) {
         self.inner.delegation.pending.lock().unwrap_or_else(|error| error.into_inner()).remove(&thread_id);
         if let Ok(queued) = self.inner.store.queue_list(Some(thread_id)) {
             for message in queued {
@@ -1808,6 +1956,10 @@ impl Orchestrator {
         let threads = self.inner.store.threads_list(None, true)?;
         for thread in &threads {
             if !thread.delegation.as_ref().is_some_and(|info| info.status == DelegationStatus::Running) {
+                continue;
+            }
+            if thread.sandbox.is_some() {
+                self.sandbox_child_after_restart(thread);
                 continue;
             }
             let result = self.last_assistant_text(thread.id, None, None);

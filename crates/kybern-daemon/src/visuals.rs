@@ -157,6 +157,36 @@ pub(crate) async fn publish(
     Ok(event)
 }
 
+/// Publish a page that a sandbox made. Its images are in it already: a path in it names no file of this machine. It is
+/// neither measured nor drawn before somebody looks at it, and it can't reach plain `http` addresses, such as devices in
+/// the network of whoever looks.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn publish_from_sandbox(
+    store: &kybern_store::Store,
+    thread_id: ThreadId,
+    turn_id: TurnId,
+    page: &str,
+    title: &str,
+    height: u32,
+    ask: Option<VisualAsk>,
+    send: impl FnOnce(&ThreadEvent),
+) -> Result<ThreadEvent> {
+    ensure!(!title.trim().is_empty() && title.chars().count() <= 200, "Give this page a title of 1–200 characters.");
+    ensure!(height == 0 || (MIN_HEIGHT..=MAX_FIT_HEIGHT).contains(&height), "Leave out height, or use 80–20,000 CSS pixels.");
+    ensure!(!page.trim().is_empty() && page.len() <= prepare::MAX_PAGE_BYTES, "With embedded images this page exceeds 25 MiB.");
+    let policy = "<head><meta http-equiv=\"Content-Security-Policy\" content=\"img-src data: blob: https:\">";
+    let source = prepare::bootstrap(page).replacen("<head>", policy, 1);
+    let height = if height == 0 { DEFAULT_HEIGHT } else { height };
+    let visual = HtmlVisual { id: uuid::Uuid::now_v7(), title: title.trim().to_owned(), height, heights: Vec::new(), ask };
+    store.visual_publish(thread_id, turn_id, &visual, &source, send)
+}
+
+/// The page of `kybern_html_publish` as a sandbox hands it over: checked, and with its local images in it.
+pub(crate) async fn embed(html: &str) -> Result<String> {
+    viewport_units(html)?;
+    prepare::embed(html, false).await.map(|(page, _)| page)
+}
+
 // ---- transcript pictures ----
 
 /// Bumped when the picture's rendering changes, so cached pictures are redrawn.

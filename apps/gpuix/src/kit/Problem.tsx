@@ -38,6 +38,8 @@ export interface ProblemProps {
   body?: string
   primary?: ProblemButton
   secondary?: ProblemButton
+  /** `ProblemRow` only: the one button there is, when it must not lead (a lost sandbox, where a reply goes on by itself). */
+  quiet?: ProblemButton
   /** The technical text, shown only when the person opens the details. */
   detail?: string
   /** Opens the review step of "Report a problem". Shown quietly inside the details, never as a button of its own. */
@@ -124,7 +126,7 @@ export function ProblemState({ tone: name = 'danger', icon = 'alert', title, bod
 }
 
 /** A failure inside a section: the `Card` in the tone, a leading glyph, the headline and one sentence, then the fix. */
-export function ProblemRow({ tone: name = 'danger', icon = 'alert', title, body, primary, secondary, detail, onReport, testId = 'problem', flush }: ProblemProps) {
+export function ProblemRow({ tone: name = 'danger', icon = 'alert', title, body, primary, secondary, quiet, detail, onReport, testId = 'problem', flush }: ProblemProps) {
   const t = useTheme()
   const details = useDetails(detail, testId, onReport)
   const c = toneOf(t, name)
@@ -154,10 +156,11 @@ export function ProblemRow({ tone: name = 'danger', icon = 'alert', title, body,
       <div role="alert" style={{ ...column, flexGrow: 1, flexShrink: 1, gap: 2 }}>
         <Label color={t.text} size={13} lineHeight={20} weight={500}>{title}</Label>
         {body && <Label color={t.problem.help} size={13} lineHeight={18}>{body}</Label>}
-        {(primary || secondary || details.toggle) && (
+        {(primary || secondary || quiet || details.toggle) && (
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 10 }}>
             {primary && <Button testId={primary.testId ?? `${testId}-primary`} size="sm" variant="primary" busy={primary.busy} onClick={primary.onClick}>{primary.label}</Button>}
             {secondary && <Button testId={secondary.testId ?? `${testId}-secondary`} size="sm" variant={primary ? 'secondary' : 'primary'} busy={secondary.busy} onClick={secondary.onClick}>{secondary.label}</Button>}
+            {quiet && <Button testId={quiet.testId ?? `${testId}-quiet`} size="sm" variant="secondary" busy={quiet.busy} onClick={quiet.onClick}>{quiet.label}</Button>}
             {details.toggle}
           </div>
         )}

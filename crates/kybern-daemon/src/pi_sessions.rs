@@ -184,6 +184,7 @@ mod tests {
             older_at: None,
             keep_out_of_older: false,
             latest_reply_preview: None,
+            sandbox: None,
             subagent: None,
             delegation: None,
             members: Vec::new(),

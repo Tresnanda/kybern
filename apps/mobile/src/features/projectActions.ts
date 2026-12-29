@@ -2,11 +2,37 @@
 // the Projects list (long-press) and the project page ("…").
 import { REMOVE_PROJECT_BODY, removeProjectTitle } from "../state/projectList";
 import type { Project } from "../state/protocol";
-import { errorText, refresh, rpc } from "../state/runtime";
+import { problemText } from "../state/problems";
+import { errorText, problemFor, refresh, rpc } from "../state/runtime";
 import { moveProjectToSpace, SPACE_COPY, type useSpaces } from "../state/spaces";
 import { Alert, confirm } from "../ui/Alert";
+import { failedToast } from "../ui/failedToast";
+import { haptics } from "../ui/haptics";
 import type { MenuItem } from "../ui/menuModel";
 import { showToast } from "../ui/Toast";
+import { sandboxInTheWay } from "./Sandbox";
+
+/** Ask, then remove it. Sandboxes of its threads stand in the way: the toast that says so leads to the question that deletes one. */
+export function askRemoveProject(project: Project, onRemoved?: () => void) {
+  confirm({
+    title: removeProjectTitle(project.name),
+    message: REMOVE_PROJECT_BODY,
+    confirm: "Remove project",
+    onConfirm: () => {
+      void rpc("projects.remove", { project_id: project.id })
+        .then(async () => {
+          await refresh();
+          onRemoved?.();
+        })
+        .catch((e) => {
+          const sandbox = sandboxInTheWay(e);
+          if (!sandbox) return failedToast(e, "remove the project", { params: { project_id: project.id } });
+          haptics.error();
+          showToast(problemText(problemFor(e, "remove the project")), sandbox, 8000);
+        });
+    },
+  });
+}
 
 /** Menu actions shared by the list row and the project page. */
 export function projectMenuItems(
@@ -61,20 +87,7 @@ export function projectMenuItems(
       title: "Remove project…",
       icon: "minus.circle",
       destructive: true,
-      onPress: () =>
-        confirm({
-          title: removeProjectTitle(project.name),
-          message: REMOVE_PROJECT_BODY,
-          confirm: "Remove project",
-          onConfirm: () => {
-            void rpc("projects.remove", { project_id: project.id })
-              .then(async () => {
-                await refresh();
-                options.onRemoved?.();
-              })
-              .catch(fail);
-          },
-        }),
+      onPress: () => askRemoveProject(project, options.onRemoved),
     },
   );
   return items;

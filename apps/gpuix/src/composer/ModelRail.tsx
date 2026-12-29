@@ -8,12 +8,10 @@ import { Icon } from '../icons.tsx'
 import { useControls } from '../kit/controls.ts'
 import { toneColor } from '../kit/tone.ts'
 import { Tip } from '../nav/overlay.tsx'
-import { Label, ProviderMark, useTheme } from '../ui.tsx'
+import { ProviderMark, useTheme } from '../ui.tsx'
 import { G } from './glyphs.ts'
-
-export const RAIL_WIDTH = 152
-const ROW_HEIGHT = 30
-const ROW_RADIUS = 6.4
+import { RailRowContent, railStyle, useRailRow } from './PickerPanel.tsx'
+import { RAIL_ROW_HEIGHT } from './pickerSizes.ts'
 
 type AccountTab = Extract<PickerTab, { type: 'account' }>
 
@@ -55,7 +53,7 @@ export function ModelRail({
       testId="model-tabs"
       role="tablist"
       aria-orientation="vertical"
-      style={{ display: 'flex', flexDirection: 'column', width: RAIL_WIDTH, flexShrink: 0, padding: 6, gap: 2, ...(bordered ? { borderRightWidth: 1, borderColor: controls.ink(0.07) } : {}) }}
+      style={railStyle(controls.ink, bordered)}
     >
       {first && row(first, 0)}
       <div style={{ height: 1, marginTop: 4, marginBottom: 4, marginLeft: 6, marginRight: 6, flexShrink: 0, backgroundColor: controls.ink(0.07) }} />
@@ -82,10 +80,9 @@ const RailRow = memo(function RailRow({
   onStep: (from: number, by: 1 | -1) => void
 }) {
   const t = useTheme()
-  const controls = useControls()
   const label = railLabel(tab)
   const selected = tab.selected
-  const color = selected ? controls.accentFg : t.textSecondary
+  const { color, style } = useRailRow(selected)
   const hint = tab.type === 'account' && tab.tooltip !== label ? tab.tooltip : null
   const body = (
     <div
@@ -101,34 +98,18 @@ const RailRow = memo(function RailRow({
         else if (event.key === 'up' || event.key === 'left') onStep(at, -1)
       }}
       style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8,
+        ...style,
         // Inside a tooltip's row wrapper the row grows to the rail's width; directly in the column it already stretches.
         ...(hint ? { flexGrow: 1 } : {}),
-        flexShrink: 0,
-        minWidth: 0,
-        height: ROW_HEIGHT,
-        paddingLeft: 8,
-        paddingRight: 8,
-        borderRadius: ROW_RADIUS,
-        cursor: 'pointer',
         ...(dimmed ? { opacity: 0.55 } : {}),
-        ...(selected ? { backgroundColor: controls.chip.selBg } : {}),
-        hover: { backgroundColor: selected ? controls.primary.hover : controls.ghost.hover },
       }}
     >
-      <div style={{ display: 'flex', width: 14, height: 14, flexShrink: 0, alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
-        {tab.type === 'starred' ? <Icon source={selected ? G.starFilled : G.star} size={14} color={selected ? t.v('--color-accent-yellow') : t.textSecondary} /> : <ProviderMark kind={tab.kind} size={14} />}
-      </div>
-      <Label color={color} weight={500} lineHeight={18} truncate style={{ flexGrow: 1, minWidth: 0, pointerEvents: 'none' }}>
-        {label}
-      </Label>
+      <RailRowContent color={color} lead={tab.type === 'starred' ? <Icon source={selected ? G.starFilled : G.star} size={14} color={selected ? t.v('--color-accent-yellow') : t.textSecondary} /> : <ProviderMark kind={tab.kind} size={14} />}>{label}</RailRowContent>
       {tab.type === 'account' && tab.needsSignIn && !tab.notSetUp ? <div testId={`model-tab-${tab.key}-signin`} style={{ width: 6, height: 6, borderRadius: 3, flexShrink: 0, backgroundColor: toneColor(t, 'warning'), pointerEvents: 'none' }} /> : null}
     </div>
   )
   return hint ? (
-    <Tip label={hint} side="right" size={ROW_HEIGHT}>
+    <Tip label={hint} side="right" size={RAIL_ROW_HEIGHT}>
       {body}
     </Tip>
   ) : (

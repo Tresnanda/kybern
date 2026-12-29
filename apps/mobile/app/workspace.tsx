@@ -10,6 +10,7 @@ import { ThreadNotes } from "../src/features/ThreadNotes";
 import { ThreadDetails } from "../src/features/ThreadDetails";
 import { useLists } from "../src/state/useLists";
 import { useApp, useThread } from "../src/state/runtime";
+import { InSandbox } from "../src/features/Sandbox";
 import { T } from "../src/ui/primitives";
 import { useTheme } from "../src/ui/theme";
 
@@ -57,19 +58,27 @@ export default function Workspace() {
         {tab === "Terminal" && threadId ? (
           <ChromeInset>
             {where}
-            <Terminal key={`${app.activeId}:${threadId}:${terminalId ?? ""}`} threadId={threadId} initialTerminalId={terminalId} connectorLogin={login === "1"} />
+            <InSandbox thread={thread}>
+              <Terminal key={`${app.activeId}:${threadId}:${terminalId ?? ""}`} threadId={threadId} initialTerminalId={terminalId} connectorLogin={login === "1"} />
+            </InSandbox>
           </ChromeInset>
         ) : tab === "Files" && project ? (
           <ChromeInset>
             {where}
-            <Files key={project.id} project={project} threadId={threadId} reveal={reveal} />
+            <InSandbox thread={thread}>
+              <Files key={project.id} project={project} threadId={threadId} sandbox={!!thread?.sandbox} reveal={reveal} />
+            </InSandbox>
           </ChromeInset>
         ) : (
           <ChromePage>
             {tab !== "More" && <View style={{ marginTop: -8, marginBottom: 16 }}>{where}</View>}
             {tab === "Artifacts" && thread && <Artifacts key={`${app.activeId}:${threadId}`} thread={thread} />}
             {tab === "Notes" && threadId && <ThreadNotes key={`${app.activeId}:${threadId}`} threadId={threadId} />}
-            {tab === "Changes" && threadId && <Changes threadId={threadId} />}
+            {tab === "Changes" && threadId && (
+              <InSandbox thread={thread}>
+                <Changes threadId={threadId} />
+              </InSandbox>
+            )}
             {tab === "More" && thread && <ThreadDetails thread={thread} />}
           </ChromePage>
         )}

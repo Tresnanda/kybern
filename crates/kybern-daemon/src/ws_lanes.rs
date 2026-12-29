@@ -198,9 +198,14 @@ const SLOW_PREFIXES: &[&str] = &[
     "sessions.",
     "projects.provision",
     "login.broker.",
+    // Checks an API key with its provider and reads who a harness is signed in as.
+    "sandbox.sign_ins.",
+    "sandbox.github.",
     // An MCP App's tool calls and reads go to its MCP server.
     "threads.mcp_apps.",
     "cleanup.",
+    // Asks the sandbox service, or looks through a project's files.
+    "sandboxes.",
 ];
 
 /// Methods that fan out to other machines when the call names one (`machine`).

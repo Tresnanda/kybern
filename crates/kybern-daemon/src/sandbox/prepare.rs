@@ -1,0 +1,841 @@
+//! Getting a box ready for a project: what is asked first, where the box comes from, what goes into it, and the prepared
+//! box that new ones are copied from.
+//!
+//! ```text
+//! worker ── before_box ──> may anything be copied?          (env files are asked about first, once)
+//!        ── get_box ─────> a copy of the prepared box, or an empty one
+//!        ── install ─────> the box daemon of this version
+//! place  ── before_open ─> project, skills, the thread's agent if it is missing, plugins, the thread's checkout with the user's work, env files
+//!        ── after_open ──> setup steps, or the agent is asked to work them out
+//! run    ───────────────> steps an agent proposed become a card; prepared boxes are made, replaced and removed
+//! ```
+//!
+//! A prepared box is made from nothing but the repository as it is committed, the approved steps, skills, plugins, and
+//! the agents that boxes of the project came without. No agent ever runs in it, no env file or login is sent to it, and [`install::check_command`] looks for them before it
+//! sleeps. A box an agent used never becomes one.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use kybern_git::Repo;
+use kybern_protocol::*;
+use kybern_store::{BoxThreadRow, PreparedBoxRow, PreparedState, SandboxBoxRow};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+use super::fill::{BoxTask, Start};
+use super::install::{self, DaemonSource};
+use super::link::{Link, LinkError};
+use super::project_files::{self, Target, failed};
+use super::service::{BoxInfo, BoxSpec, SandboxService, ServiceError, ServiceErrorKind};
+use super::setup::{self, FailedStep};
+use super::sign_in::{at_service, give};
+use super::stages::logged;
+use super::{Place, agent_apps, box_mode, box_project_dir, cost, left, lock, names, project, project_dir, services, set_stage};
+use crate::state::AppState;
+
+/// A prepared box is made again after this long.
+const FRESH: chrono::Duration = chrono::Duration::days(7);
+/// After a failure with the same steps, the next try waits this long.
+const RETRY: chrono::Duration = chrono::Duration::hours(1);
+const TIDY_EVERY: Duration = Duration::from_secs(60 * 60);
+/// What a service is asked for while a box is filled.
+const FILLING: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// Where boxes get their daemon from.
+#[derive(Debug, Clone, Default)]
+enum Daemons {
+    /// The release of this machine's version, or the folder `KYBERN_BOX_DAEMON_URL` names.
+    #[cfg_attr(test, allow(dead_code))]
+    #[cfg_attr(not(test), default)]
+    Published,
+    /// Boxes come with one.
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(test, default)]
+    There,
+}
+
+/// What this machine remembers while it gets boxes ready.
+pub struct Preparing {
+    daemons: RwLock<Daemons>,
+    source: tokio::sync::Mutex<Option<DaemonSource>>,
+    /// One thread at a time fills a box.
+    filling: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
+    /// The projects a prepared box is made for, by service.
+    building: Mutex<HashSet<(ProjectId, String)>>,
+    /// Held shared while a prepared box is copied, so none is deleted then.
+    copying: tokio::sync::RwLock<()>,
+    changes: mpsc::UnboundedSender<ProjectId>,
+    unread: Mutex<Option<mpsc::UnboundedReceiver<ProjectId>>>,
+}
+
+impl Default for Preparing {
+    fn default() -> Self {
+        let (changes, unread) = mpsc::unbounded_channel();
+        Self {
+            daemons: RwLock::default(),
+            source: Default::default(),
+            filling: Mutex::default(),
+            building: Mutex::default(),
+            copying: Default::default(),
+            changes,
+            unread: Mutex::new(Some(unread)),
+        }
+    }
+}
+
+impl Preparing {
+    /// The project's setup steps are other ones now.
+    pub fn changed(&self, project: ProjectId) {
+        let _ = self.changes.send(project);
+    }
+
+    async fn source(&self) -> Result<Option<DaemonSource>> {
+        if matches!(*self.daemons.read().unwrap_or_else(|poisoned| poisoned.into_inner()), Daemons::There) {
+            return Ok(None);
+        }
+        let mut known = self.source.lock().await;
+        if known.is_none() {
+            *known = Some(DaemonSource::find(std::env::var("KYBERN_BOX_DAEMON_URL").ok().as_deref()).await?);
+        }
+        Ok(known.clone())
+    }
+
+    fn filling(&self, box_id: Uuid) -> Arc<tokio::sync::Mutex<()>> {
+        lock(&self.filling).entry(box_id).or_default().clone()
+    }
+}
+
+fn internal(error: anyhow::Error) -> Box<Problem> {
+    super::not_ready(format!("{error:#}")).into()
+}
+
+// ---- a box ----
+
+/// Whether anything may be made and copied for this box yet. `false`: the user was asked, and the answer brings the
+/// worker back here.
+pub async fn before_box(state: &AppState, row: &SandboxBoxRow, service: &dyn SandboxService) -> Result<bool, Box<Problem>> {
+    let mut ready = true;
+    for here in state.store.sandbox_box_threads(row.id).map_err(internal)? {
+        ready &= may_start(state, row, &here, service.name()).await.map_err(internal)?;
+    }
+    Ok(ready)
+}
+
+/// Note the user's work as it is now, and ask about env files if nobody did.
+async fn may_start(state: &AppState, row: &SandboxBoxRow, here: &BoxThreadRow, service_name: &str) -> Result<bool> {
+    let project = state.store.project_get(row.project_id)?.context("the project isn't on this machine any more")?;
+    if here.data["start"].is_null() {
+        let start = start_of(&project, here).await?;
+        let start = serde_json::to_value(start)?;
+        state.store.sandbox_box_thread_update(here.box_id, here.thread_id, |here| here.data["start"] = start)?;
+    }
+    let unasked = project::unasked_env_files(&state.store, &project, &row.service).await?;
+    if unasked.is_empty() {
+        return Ok(true);
+    }
+    project::ask_env_files(&state.orchestrator, here.thread_id, &project, (&row.service, service_name), unasked)?;
+    // Without a message there is nothing the answer holds up, and the first message must not be refused.
+    if super::place::has_waiting(&state.store, here.thread_id) {
+        state.orchestrator.sandbox_waits_for_answer(here.thread_id, true)?;
+    }
+    Ok(false)
+}
+
+async fn start_of(project: &Project, here: &BoxThreadRow) -> Result<Start> {
+    let repo = Repo::new(&project.path);
+    // Its own work is put back afterwards, from the last save.
+    if here.saved.is_some()
+        && let Some(head) = repo.head().await
+    {
+        return Ok(Start::Commit(head));
+    }
+    let branch = here.branch.as_deref().context("the thread has no branch")?;
+    project_files::capture(&repo, branch, super::base_branch(here).as_deref()).await
+}
+
+/// How many numbers are tried for a box whose name others have at the service, before it gets a name nobody has.
+const NUMBERS: usize = 8;
+
+/// A box for this row, under its name or the next one that is free at the service. It still has to be woken: a copy is
+/// only private then.
+pub async fn get_box(state: &AppState, service: &dyn SandboxService, row: &SandboxBoxRow) -> Result<BoxInfo, NoBox> {
+    let mut row = row.clone();
+    let mut tried = 1;
+    loop {
+        match box_named(state, service, &row).await {
+            Err(NoBox::Service(error)) if error.kind == ServiceErrorKind::NameTaken && tried <= NUMBERS + 1 => {
+                row.name = names::take_next(state, &row, tried > NUMBERS)
+                    .map_err(|error| ServiceError::new(ServiceErrorKind::Other, format!("{error:#}")))?;
+                tried += 1;
+            }
+            made => return made,
+        }
+    }
+}
+
+/// A copy of the project's prepared box when there is one, or an empty box, called like the row.
+async fn box_named(state: &AppState, service: &dyn SandboxService, row: &SandboxBoxRow) -> Result<BoxInfo, NoBox> {
+    let other = |error: anyhow::Error| ServiceError::new(ServiceErrorKind::Other, format!("{error:#}"));
+    let preparing = &state.sandboxes.preparing;
+    let mut spec = BoxSpec {
+        id: row.id,
+        name: row.name.clone(),
+        labels: Default::default(),
+        size: row.size.clone(),
+        service_sign_ins: Default::default(),
+        needed_sign_ins: Default::default(),
+    };
+    // A copy never gets the service's own sign-ins, so a box that should have them starts empty.
+    let (wanted, needed) = give::ask_service(state, service, row).await.map_err(NoBox::SignIn)?;
+    if !wanted.is_empty() {
+        (spec.service_sign_ins, spec.needed_sign_ins) = (wanted, needed);
+        match service.create(&spec).await {
+            Ok(info) => {
+                // Without any it is one that an earlier call made, which can be a copy.
+                if info.service_sign_ins.as_ref().is_none_or(|there| !there.is_empty()) {
+                    state.store.sandbox_box_update(row.id, |row| row.prepared_id = None).map_err(other)?;
+                }
+                return Ok(info);
+            }
+            Err(error) if error.kind == ServiceErrorKind::NoSignIns => {
+                let (asked, needed) = (std::mem::take(&mut spec.service_sign_ins), std::mem::take(&mut spec.needed_sign_ins));
+                at_service::refused(state, service.id(), &asked, &needed);
+                if !needed.is_empty() {
+                    return Err(NoBox::SignIn(give::nobody_signed_in(state, row, &needed, error.message)));
+                }
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let mut made = None;
+    if service.capabilities().copy {
+        let _copying = preparing.copying.read().await;
+        // A repeated call must ask for the same thing: the service knows the box by its id.
+        let prepared = state.store.sandbox_prepared(Some((row.project_id, &row.service))).map_err(other)?;
+        let known = row.prepared_id.and_then(|id| prepared.iter().find(|one| one.id == id));
+        let usable = |state| prepared.iter().find(|one| one.state == state && one.service_box_id.is_some());
+        if let Some(one) = known.or_else(|| usable(PreparedState::Ready)).or_else(|| usable(PreparedState::Stale))
+            && let Some(source) = &one.service_box_id
+        {
+            state.store.sandbox_box_update(row.id, |row| row.prepared_id = Some(one.id)).map_err(other)?;
+            // The size of the prepared box is no limit: without one asked for, this says the usual one.
+            if spec.size.is_none() {
+                spec.size = one.data["size"].as_str().map(str::to_string);
+            }
+            match service.copy(source, &spec).await {
+                Ok(info) => made = Some(info),
+                Err(error) if error.kind.passes() || error.kind == ServiceErrorKind::NameTaken => return Err(error.into()),
+                Err(error) => {
+                    tracing::warn!(target: "kybern::sandbox", box_id = %row.id, %error, "could not copy a prepared box");
+                    if error.kind == ServiceErrorKind::BoxGone {
+                        let gone =
+                            |one: &mut PreparedBoxRow| (one.state, one.deleted_at) = (PreparedState::Failed, Some(chrono::Utc::now()));
+                        state.store.sandbox_prepared_update(one.id, gone).map_err(other)?;
+                    }
+                    spec.size = row.size.clone();
+                }
+            }
+        }
+    }
+    match made {
+        Some(info) => Ok(info),
+        None => {
+            state.store.sandbox_box_update(row.id, |row| row.prepared_id = None).map_err(other)?;
+            Ok(service.create(&spec).await?)
+        }
+    }
+}
+
+/// Why there is no box.
+pub enum NoBox {
+    Service(ServiceError),
+    /// Nobody signed in to its agent.
+    SignIn(Box<Problem>),
+}
+
+impl From<ServiceError> for NoBox {
+    fn from(error: ServiceError) -> Self {
+        Self::Service(error)
+    }
+}
+
+/// Put this machine's version of the daemon into an awake box, unless `mark` says that it has it. Returns the new mark.
+/// `begins` is called when there is something to do: it can take minutes.
+pub async fn install(
+    state: &AppState,
+    service: &dyn SandboxService,
+    (box_id, info): (Uuid, &BoxInfo),
+    mark: Option<&str>,
+    begins: impl FnOnce(),
+) -> Result<Option<String>, Box<Problem>> {
+    let Some(source) = state.sandboxes.preparing.source().await.map_err(|error| Box::new(super::unreachable(format!("{error:#}"))))? else {
+        return Ok(None);
+    };
+    if mark == Some(source.mark().as_str()) {
+        return Ok(None);
+    }
+    begins();
+    let command = install::install_command(&info.work_dir, &source);
+    let installing = async {
+        let output = service.run(&info.id, &command).await.map_err(|error| Box::new(error.problem(service.name())))?;
+        if output.status != 0 {
+            let detail = format!("the box daemon was not installed (exit {}): {}", output.status, install::tail(&output.stderr));
+            return Err(Box::new(
+                super::unreachable(detail)
+                    .with_copy("Kybern couldn't set up this sandbox", "Kybern keeps trying, and your messages are kept."),
+            ));
+        }
+        Ok(Some(source.mark()))
+    };
+    logged(box_id, "install Kybern's program", installing).await
+}
+
+// ---- a thread's place ----
+
+pub(super) fn show(state: &AppState, thread: ThreadId, step: SandboxStep) {
+    let shown = state.orchestrator.update_sandbox(thread, |thread| {
+        let Some(sandbox) = thread.sandbox.as_mut() else { return false };
+        let before = sandbox.clone();
+        set_stage(sandbox, SandboxStage::Starting);
+        sandbox.step = Some(step);
+        *sandbox != before
+    });
+    if let Err(error) = shown {
+        tracing::warn!(target: "kybern::sandbox", thread_id = %thread, %error, "could not update a sandbox thread");
+    }
+}
+
+/// Make everything ready that the thread's agent starts with. `false`: the user has to answer first.
+pub async fn before_open(state: &AppState, place: &Place, link: &Arc<Link>) -> Result<bool, LinkError> {
+    let rows = || -> Result<(SandboxBoxRow, BoxThreadRow)> {
+        let row = state.store.sandbox_box(place.box_id)?.context("the box is gone")?;
+        Ok((row, state.store.sandbox_box_thread(place.box_id, place.thread_id)?.context("the thread left the box")?))
+    };
+    let (row, here) = rows().map_err(failed)?;
+    if here.data["placed"] == true {
+        return Ok(true);
+    }
+    if !may_start(state, &row, &here, services::name(&row.service)).await.map_err(failed)? {
+        return Ok(false);
+    }
+    show(state, place.thread_id, SandboxStep::CopyingProject);
+    let turn = state.sandboxes.preparing.filling(row.id);
+    let _turn = turn.lock().await;
+    let (row, here) = rows().map_err(failed)?;
+    fill(state, link, &row, &here).await.map(|()| true)
+}
+
+async fn fill(state: &AppState, link: &Arc<Link>, row: &SandboxBoxRow, here: &BoxThreadRow) -> Result<(), LinkError> {
+    let project =
+        state.store.project_get(row.project_id).map_err(failed)?.ok_or_else(|| failed("the project isn't on this machine any more"))?;
+    let repo = Repo::new(&project.path);
+    let project_dir = box_project_dir(row).ok_or_else(|| failed("the box has no project folder"))?;
+    let target = Target { link: link.clone(), box_id: row.id, thread: Some(here.thread_id), project_dir };
+    let start: Start = serde_json::from_value(here.data["start"].clone()).map_err(failed)?;
+
+    let common = logged(row.id, "copy the project", project_files::give_project(state, &target, &repo)).await?;
+    logged(row.id, "copy the skills", project_files::give_skills(state, &target)).await?;
+    let agent = state.store.thread_get(here.thread_id).map_err(failed)?.ok_or_else(|| failed("the thread is gone"))?.provider.kind;
+    let installed = logged(row.id, "find the agent", agent_apps::give(state, &target, agent)).await?;
+    if installed {
+        // The next prepared box gets it as well.
+        agent_apps::want(&state.store, row.project_id, &row.service, agent).map_err(failed)?;
+    }
+    let plugins = project_files::plugins(state).await;
+    let wanted = digest(&plugins);
+    // An agent that was missing has none of its plugins yet.
+    if installed || row.data["plugins"] != wanted {
+        logged(row.id, "install the plugins", project_files::give_plugins(state, &target, plugins)).await?;
+        state.store.sandbox_box_update(row.id, |row| row.data["plugins"] = wanted.into()).map_err(failed)?;
+    }
+    logged(row.id, "copy the user's work", project_files::place(state, &target, &repo, here, &start, common)).await?;
+    if let Some(allowed) = project::env_files(&state.store, project.id, &row.service).map_err(failed)? {
+        project_files::give_env_files(state, &target, Path::new(&project.path), &here.checkout_path, &allowed).await?;
+    }
+    if let Some(notice) = project_files::left_out_notice(&start) {
+        state.orchestrator.sandbox_notice(here.thread_id, notice, None);
+    }
+    state.store.sandbox_box_thread_update(row.id, here.thread_id, |here| here.data["placed"] = true.into()).map_err(failed)?;
+    Ok(())
+}
+
+fn digest(plugins: &[MachinePlugin]) -> String {
+    let marks: Vec<&str> = plugins.iter().map(|plugin| plugin.fingerprint.as_str()).collect();
+    if marks.is_empty() { String::new() } else { marks.join(" ") }
+}
+
+/// The thread is open in the box, and nothing runs for it yet: install what the project needs, once. A step that fails
+/// is named in the thread, which starts all the same.
+pub async fn after_open(state: &AppState, place: &Place, link: &Arc<Link>) -> Result<(), LinkError> {
+    let here = state.store.sandbox_box_thread(place.box_id, place.thread_id).map_err(failed)?;
+    let row = state.store.sandbox_box(place.box_id).map_err(failed)?;
+    let (Some(here), Some(row)) = (here, row) else { return Ok(()) };
+    if here.data["set_up"] == true {
+        return Ok(());
+    }
+    let turn = state.sandboxes.preparing.filling(row.id);
+    let _turn = turn.lock().await;
+    let target = Target {
+        link: link.clone(),
+        box_id: row.id,
+        thread: Some(here.thread_id),
+        project_dir: box_project_dir(&row).ok_or_else(|| failed("the box has no project folder"))?,
+    };
+    let decided = setup::of(&state.store, row.project_id).map_err(failed)?;
+    match setup::steps(&decided) {
+        Some(steps) => {
+            if !steps.is_empty() && !is_set_up(state, &row, &here, &setup::hash(steps)).await.map_err(failed)? {
+                show(state, here.thread_id, SandboxStep::SettingUp);
+                if let Some(failed_step) = run_setup(state, &target, &here.checkout_path, steps).await? {
+                    let (text, problem) = setup::failure(&failed_step, steps);
+                    state.orchestrator.sandbox_notice(here.thread_id, text, Some(problem));
+                }
+            }
+        }
+        // An agent that goes on with saved work has other things to read first.
+        None if here.saved.is_none() => ask_for_setup(state, &target, &row, here.thread_id).await?,
+        None => {}
+    }
+    state.store.sandbox_box_thread_update(row.id, here.thread_id, |here| here.data["set_up"] = true.into()).map_err(failed)?;
+    refresh(state, row.project_id, &row.service);
+    Ok(())
+}
+
+async fn run_setup(state: &AppState, target: &Target, checkout: &str, steps: &[SandboxSetupStep]) -> Result<Option<FailedStep>, LinkError> {
+    let task = BoxTask::Setup { checkout: checkout.into(), steps: steps.to_vec() };
+    let failed: Option<FailedStep> = logged(target.box_id, "run the setup steps", target.ask(state, task)).await?;
+    if let Some(step) = &failed {
+        // What it printed is in the problem that the thread shows.
+        tracing::warn!(target: "kybern::sandbox", box_id = %target.box_id, exit = step.exit, "a setup step failed");
+    }
+    Ok(failed)
+}
+
+/// Whether the checkout already has what the steps install: it is the project's own folder of a box copied from one these
+/// steps ran in, and needs the same packages.
+async fn is_set_up(state: &AppState, row: &SandboxBoxRow, here: &BoxThreadRow, steps: &str) -> Result<bool> {
+    let Some(prepared_id) = row.prepared_id else { return Ok(false) };
+    if box_project_dir(row).as_deref() != Some(here.checkout_path.as_str()) || here.saved.is_some() {
+        return Ok(false);
+    }
+    // It can have been replaced since, so the box itself says what it was copied with.
+    let from = &row.data["prepared"];
+    if from["id"] != prepared_id.to_string() || from["setup_hash"] != steps {
+        return Ok(false);
+    }
+    let (Some(head), Some(project)) = (from["head"].as_str(), state.store.project_get(row.project_id)?) else { return Ok(false) };
+    let start: Start = serde_json::from_value(here.data["start"].clone())?;
+    Ok(!project_files::needs_other_packages(&Repo::new(&project.path), head, &start).await)
+}
+
+/// What the row of a copied box keeps about the prepared one.
+pub fn note_origin(state: &AppState, row: &SandboxBoxRow) -> Result<SandboxBoxRow> {
+    let row = state.store.sandbox_box(row.id)?.context("the box is gone")?;
+    let Some(id) = row.prepared_id else { return Ok(row) };
+    let prepared = state.store.sandbox_prepared(Some((row.project_id, &row.service)))?.into_iter().find(|one| one.id == id);
+    let Some(prepared) = prepared else { return Ok(row) };
+    state.store.sandbox_box_update(row.id, |row| {
+        row.data["prepared"] =
+            serde_json::json!({ "id": id.to_string(), "setup_hash": prepared.setup_hash, "head": prepared.data["head"] });
+        row.data["plugins"] = prepared.data["plugins"].clone();
+        row.data["daemon"] = prepared.data["daemon"].clone();
+    })
+}
+
+// ---- working the steps out ----
+
+/// The project's first agent finds out what it needs. One is enough.
+async fn ask_for_setup(state: &AppState, target: &Target, row: &SandboxBoxRow, thread: ThreadId) -> Result<(), LinkError> {
+    let project = row.project_id;
+    if let Some(asked) = setup::asked(&state.store, project).map_err(failed)?
+        && asked != thread
+        && state.store.thread_get(asked).map_err(failed)?.is_some_and(|thread| thread.status != ThreadStatus::Archived)
+    {
+        return Ok(());
+    }
+    if setup::of(&state.store, project).map_err(failed)?.state == SandboxSetupState::Proposed {
+        return Ok(());
+    }
+    setup::ask(&state.store, project, thread).map_err(failed)?;
+    let there = state.store.project_get(project).map_err(failed)?;
+    let container = there.and_then(|project| setup::container_file(Path::new(&project.path)));
+    let work_dir = super::work_dir(row).ok_or_else(|| failed("the box has no work folder"))?;
+    target.ask(state, BoxTask::Tell { thread, text: setup::instruction(&work_dir, container) }).await
+}
+
+/// A turn of the thread that works the steps out is over: show what it found, or let the next one try.
+async fn take_proposal(state: &AppState, thread_id: ThreadId) -> Result<()> {
+    let Some(thread) = state.store.thread_get(thread_id)?.filter(|thread| thread.sandbox.is_some()) else { return Ok(()) };
+    let project_id = thread.project_id;
+    if setup::asked(&state.store, project_id)? != Some(thread_id)
+        || setup::of(&state.store, project_id)?.state != SandboxSetupState::Unknown
+    {
+        return Ok(());
+    }
+    let Some(project) = state.store.project_get(project_id)? else { return Ok(()) };
+    let link = state.sandboxes.link(&state.store, thread_id, false).await.map_err(|problem| anyhow!(problem.detail.unwrap_or_default()))?;
+    let (row, _) = state.store.sandbox_box_of(thread_id)?.context("the thread has no box")?;
+    let target = Target { link, box_id: row.id, thread: Some(thread_id), project_dir: String::new() };
+    let written: Option<String> = target.ask(state, BoxTask::Proposal {}).await.map_err(|error| anyhow!("{error}"))?;
+    match written.map(|text| setup::read_proposal(&text)) {
+        // Nothing would run, so there is nothing to approve.
+        Some(Ok(steps)) if steps.is_empty() => {
+            setup::decide(&state.store, project_id, SandboxSetupState::Approved, steps)?;
+            state.sandboxes.preparing.changed(project_id);
+        }
+        Some(Ok(steps)) => {
+            setup::set(
+                &state.store,
+                project_id,
+                &SandboxSetup { state: SandboxSetupState::Proposed, steps: steps.clone(), decided_at: None },
+            )?;
+            state.orchestrator.sandbox_card_open(
+                thread_id,
+                SANDBOX_SETUP_TOOL,
+                setup::card(&project, steps),
+                "Set up new sandboxes like this?",
+            )?;
+        }
+        other => {
+            if let Some(Err(problem)) = other {
+                tracing::info!(target: "kybern::sandbox", %thread_id, problem, "an agent's setup steps can't be used");
+            }
+            setup::ask_nobody(&state.store, project_id)?;
+        }
+    }
+    Ok(())
+}
+
+// ---- prepared boxes ----
+
+/// Until the daemon stops: turn proposals into cards, and keep the prepared boxes as they should be.
+pub async fn run(state: AppState) {
+    let Some(mut changes) = lock(&state.sandboxes.preparing.unread).take() else { return };
+    let mut events = state.events.subscribe();
+    let mut every = tokio::time::interval(TIDY_EVERY);
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = state.shutdown.cancelled() => return,
+            _ = every.tick() => {
+                // Another month can have begun.
+                cost::look_again(&state.orchestrator);
+                let state = state.clone();
+                tokio::spawn(async move {
+                    tidy(&state).await;
+                    left::sweep(&state).await;
+                });
+            }
+            Some(project) = changes.recv() => {
+                // Only where the project is used: a service without a sandbox of it gets no prepared one.
+                let boxes = state.store.sandbox_boxes().unwrap_or_default();
+                let prepared = state.store.sandbox_prepared(None).unwrap_or_default();
+                let services: HashSet<String> = boxes.into_iter().filter(|row| row.project_id == project).map(|row| row.service)
+                    .chain(prepared.into_iter().filter(|row| row.project_id == project).map(|row| row.service)).collect();
+                services.iter().for_each(|service| refresh(&state, project, service));
+            }
+            event = events.recv() => match event {
+                Ok(event) if matches!(event.payload, EventPayload::TurnCompleted { .. }) => {
+                    let state = state.clone();
+                    tokio::spawn(async move {
+                        if let Err(error) = take_proposal(&state, event.thread_id).await {
+                            tracing::warn!(target: "kybern::sandbox", thread_id = %event.thread_id, error = format!("{error:#}"), "could not read a project's setup steps");
+                        }
+                    });
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Make the project's prepared box at this service, or make it again, when that is needed. Nobody waits for it.
+pub fn refresh(state: &AppState, project: ProjectId, service: &str) {
+    let (state, service) = (state.clone(), service.to_string());
+    tokio::spawn(async move {
+        let _building = {
+            let key = (project, service.clone());
+            if !lock(&state.sandboxes.preparing.building).insert(key.clone()) {
+                return;
+            }
+            Building { state: state.clone(), key }
+        };
+        tokio::select! {
+            _ = state.shutdown.cancelled() => {}
+            done = keep_fresh(&state, project, &service) => if let Err(error) = done {
+                tracing::warn!(target: "kybern::sandbox", %project, error = format!("{error:#}"), "could not look after a prepared box");
+            }
+        }
+    });
+}
+
+struct Building {
+    state: AppState,
+    key: (ProjectId, String),
+}
+
+impl Drop for Building {
+    fn drop(&mut self) {
+        lock(&self.state.sandboxes.preparing.building).remove(&self.key);
+    }
+}
+
+async fn keep_fresh(state: &AppState, project_id: ProjectId, service_id: &str) -> Result<()> {
+    let Ok(service) = state.sandboxes.service(service_id) else { return Ok(()) };
+    if state.store.project_get(project_id)?.is_none() {
+        return forget(state, service.as_ref(), project_id).await;
+    }
+    let can = service.capabilities();
+    if !can.copy || !can.sleep || !state.settings.get().sandboxes.enabled {
+        return Ok(());
+    }
+    // The steps can change while one is made.
+    loop {
+        let Some(project) = state.store.project_get(project_id)? else { return forget(state, service.as_ref(), project_id).await };
+        let decided = setup::of(&state.store, project_id)?;
+        let rows = state.store.sandbox_prepared(Some((project_id, service_id)))?;
+        let Some(steps) = setup::steps(&decided) else {
+            // The user forgot the steps, and with them what was made from them.
+            for old in &rows {
+                remove(state, service.as_ref(), old).await?;
+            }
+            return Ok(());
+        };
+        let (hash, now) = (setup::hash(steps), state.sandboxes.now());
+        let agents = agent_apps::wanted(&state.store, project_id, service_id)?;
+        let fits = |row: &PreparedBoxRow| {
+            row.state == PreparedState::Ready
+                && row.setup_hash.as_deref() == Some(&hash)
+                && row.built_at.is_some_and(|built| now - built < FRESH)
+                && agents.is_subset(&agent_apps::list(&row.data["agents"]))
+        };
+        if let Some(good) = rows.iter().find(|row| fits(row)) {
+            for old in rows.iter().filter(|row| row.id != good.id) {
+                remove(state, service.as_ref(), old).await?;
+            }
+            return Ok(());
+        }
+        let failed_lately = |row: &PreparedBoxRow| {
+            row.state == PreparedState::Failed && row.setup_hash.as_deref() == Some(&hash) && now - row.created_at < RETRY
+        };
+        if rows.iter().any(failed_lately) {
+            return Ok(());
+        }
+        for old in rows {
+            match old.state {
+                // It is used until the new one is ready.
+                PreparedState::Ready => drop(state.store.sandbox_prepared_update(old.id, |row| row.state = PreparedState::Stale)?),
+                PreparedState::Stale => {}
+                // What an earlier try left.
+                PreparedState::Building | PreparedState::Failed => remove(state, service.as_ref(), &old).await?,
+            }
+        }
+        if !make(state, service.as_ref(), &project, steps, hash).await? {
+            return Ok(());
+        }
+    }
+}
+
+/// The project was removed from Kybern. Nothing of the user's is in a prepared box.
+async fn forget(state: &AppState, service: &dyn SandboxService, project: ProjectId) -> Result<()> {
+    for old in state.store.sandbox_prepared(Some((project, service.id())))? {
+        remove(state, service, &old).await?;
+    }
+    Ok(())
+}
+
+/// The prepared boxes that are being made now, so that their running time counts as seen.
+pub fn seen(state: &AppState) {
+    let building = lock(&state.sandboxes.preparing.building).clone();
+    if building.is_empty() {
+        return;
+    }
+    for row in state.store.sandbox_prepared(None).unwrap_or_default() {
+        if row.state == PreparedState::Building && building.contains(&(row.project_id, row.service.clone())) {
+            cost::seen(state, row.id);
+        }
+    }
+}
+
+/// Make one, unless the monthly limit is reached: new sandboxes then do without (`false`). A failure is kept on its row;
+/// only trouble with the store is an error.
+async fn make(state: &AppState, service: &dyn SandboxService, project: &Project, steps: &[SandboxSetupStep], hash: String) -> Result<bool> {
+    let id = Uuid::now_v7();
+    let row = PreparedBoxRow {
+        id,
+        service: service.id().into(),
+        project_id: project.id,
+        service_box_id: None,
+        name: format!("kybern-prepared-{}", id.simple()),
+        state: PreparedState::Building,
+        setup_hash: Some(hash),
+        daemon_version: Some(env!("CARGO_PKG_VERSION").into()),
+        problem: None,
+        created_at: state.sandboxes.now(),
+        built_at: None,
+        deleted_at: None,
+        data: serde_json::json!({}),
+    };
+    let price = cost::price(state, service, None).await;
+    let Some(row) = cost::admit_prepared(&state.orchestrator, row, price.as_ref())? else { return Ok(false) };
+    let made = build(state, service, project, steps, &row).await;
+    if let Err(error) = made {
+        let detail = format!("{error:#}");
+        tracing::warn!(target: "kybern::sandbox", prepared = %id, detail, "a prepared box could not be made");
+        let problem = Problem::new(ProblemKind::Internal, super::told_by_a_service(&detail))
+            .with_subject("sandbox_setup")
+            .with_copy("New sandboxes can't start prepared yet", "Check the setup steps. Until then, each one installs everything itself.");
+        let row = state.store.sandbox_prepared_update(id, |row| (row.state, row.problem) = (PreparedState::Failed, Some(problem)))?;
+        // The row stays to say what was wrong.
+        delete_at_service(state, service, &row).await?;
+        state.store.sandbox_prepared_update(id, |row| row.service_box_id = None)?;
+        return Ok(true);
+    }
+    // It sleeps now.
+    cost::stopped(state, id);
+    let built = state.sandboxes.now();
+    state.store.sandbox_prepared_update(id, |row| (row.state, row.built_at) = (PreparedState::Ready, Some(built)))?;
+    Ok(true)
+}
+
+async fn build(
+    state: &AppState,
+    service: &dyn SandboxService,
+    project: &Project,
+    steps: &[SandboxSetupStep],
+    row: &PreparedBoxRow,
+) -> Result<()> {
+    let spec = BoxSpec {
+        id: row.id,
+        name: row.name.clone(),
+        labels: Default::default(),
+        size: None,
+        // It is copied for threads of any agent and any user of the project, so it never has a sign-in.
+        service_sign_ins: Default::default(),
+        needed_sign_ins: Default::default(),
+    };
+    let began = state.sandboxes.now();
+    let info = logged(row.id, "create", service.create(&spec)).await?;
+    let account = left::account(state, &row.service);
+    state.store.sandbox_prepared_update(row.id, |row| {
+        row.service_box_id = Some(info.id.clone());
+        row.data["size"] = info.size.clone().into();
+        row.data["account"] = account.into();
+    })?;
+    let counted = cost::Counted { id: row.id, service: &row.service, project: row.project_id, size: info.size.clone() };
+    cost::runs(state, counted, Some(began))?;
+    let info = logged(row.id, "wake", service.wake(&info.id)).await?;
+    if service.capabilities().keep_awake.is_some() {
+        service.keep_awake(&info.id, FILLING).await?;
+    }
+    let told = |problem: Box<Problem>| anyhow!(problem.detail.or(problem.title).unwrap_or_default());
+    let daemon = install(state, service, (row.id, &info), None, || {}).await.map_err(told)?;
+    let started = logged(row.id, "start Kybern's program", service.run(&info.id, &box_mode::start_command(&info.work_dir, row.id))).await?;
+    let started = box_mode::read_started(&started).map_err(anyhow::Error::msg)?;
+    ensure!(started.identity != state.environment_id, "the box daemon has the identity of this machine");
+    let private = service.open_link(&info.id, started.port).await?;
+    let timing = state.sandboxes.timing();
+    let connecting = logged(row.id, "connect", Link::connect(&private, &started.token, &timing));
+    let (link, mut inbox) = connecting.await.map_err(anyhow::Error::msg)?;
+    let project_dir = project_dir(project);
+    let target = Target { link: link.clone(), box_id: row.id, thread: None, project_dir: project_dir.clone() };
+    let agents = agent_apps::wanted(&state.store, project.id, &row.service)?;
+    let filled = async {
+        // As it is committed: nothing of the user's work in progress, which can hold anything.
+        let repo = Repo::new(&project.path);
+        logged(row.id, "copy the project", project_files::give_project(state, &target, &repo)).await?;
+        logged(row.id, "copy the skills", project_files::give_skills(state, &target)).await?;
+        for agent in &agents {
+            logged(row.id, "find the agent", agent_apps::give(state, &target, *agent)).await?;
+        }
+        let plugins = project_files::plugins(state).await;
+        let (marks, head) = (digest(&plugins), repo.head().await);
+        logged(row.id, "install the plugins", project_files::give_plugins(state, &target, plugins)).await?;
+        let failed_step = run_setup(state, &target, &project_dir, steps).await?;
+        Ok::<_, LinkError>((marks, head, failed_step))
+    };
+    // Nothing the box asks for is answered.
+    let filled = tokio::select! {
+        filled = filled => filled,
+        _ = async { while inbox.recv().await.is_some() {} } => Err(LinkError::Lost("the connection to the box ended".into())),
+    };
+    link.close();
+    let (marks, head, failed_step) = filled.map_err(|error| anyhow!("{error}"))?;
+    if let Some(step) = failed_step {
+        bail!(setup::failure(&step, steps).1.detail.unwrap_or_default());
+    }
+    let cleaned = service.run(&info.id, &install::clean_command(&info.work_dir, row.id, &project_dir)).await?;
+    ensure!(cleaned.status == 0, "the box could not be cleaned: {}", install::tail(&cleaned.stderr));
+    let checked = service.run(&info.id, &install::check_command(&info.work_dir, row.id, &project_dir)).await?;
+    install::check_result(&checked).map_err(anyhow::Error::msg)?;
+    service.sleep(&info.id).await?;
+    state.store.sandbox_prepared_update(row.id, |row| {
+        (row.data["plugins"], row.data["head"], row.data["daemon"]) = (marks.into(), head.into(), daemon.into());
+        row.data["agents"] = serde_json::json!(agents);
+    })?;
+    Ok(())
+}
+
+/// Delete a prepared box and forget it, when nothing is being copied.
+async fn remove(state: &AppState, service: &dyn SandboxService, row: &PreparedBoxRow) -> Result<()> {
+    left::service_of(state, &row.service, &row.data).map_err(|problem| anyhow!(problem.detail.unwrap_or_default()))?;
+    let _alone = state.sandboxes.preparing.copying.write().await;
+    delete_at_service(state, service, row).await?;
+    state.store.sandbox_prepared_update(row.id, |row| row.deleted_at = Some(chrono::Utc::now())).map(drop)
+}
+
+async fn delete_at_service(state: &AppState, service: &dyn SandboxService, row: &PreparedBoxRow) -> Result<()> {
+    let there = match &row.service_box_id {
+        Some(id) => Some(service.state(id).await?),
+        // Kybern can have stopped before the service said what it made.
+        None if row.state == PreparedState::Building || row.problem.is_none() => left_at_service(service, row.id).await?,
+        None => None,
+    };
+    let ran = there.as_ref().is_some_and(|info| matches!(info.state, SandboxBoxState::Awake | SandboxBoxState::Starting));
+    if let Some(info) = there {
+        service.delete(&info.id).await?;
+    }
+    // Nothing is open for one that slept since it was made. One whose making was cut short ran until now, or stopped unseen.
+    if ran {
+        cost::stopped(state, row.id)
+    } else {
+        cost::found_stopped(state, row.id)
+    }
+    Ok(())
+}
+
+/// The box a service made for this id, when its answer never arrived.
+pub async fn left_at_service(service: &dyn SandboxService, id: Uuid) -> Result<Option<BoxInfo>, ServiceError> {
+    Ok(service.list().await?.into_iter().find(|info| info.kybern_id == Some(id)))
+}
+
+/// Remove what nobody needs any more: prepared boxes of projects that are gone, and ones whose making was cut short.
+async fn tidy(state: &AppState) {
+    for row in state.store.sandbox_prepared(None).unwrap_or_default() {
+        let busy = lock(&state.sandboxes.preparing.building).contains(&(row.project_id, row.service.clone()));
+        let gone = matches!(state.store.project_get(row.project_id), Ok(None));
+        let left = row.state == PreparedState::Building || (row.state == PreparedState::Failed && row.service_box_id.is_some());
+        if busy || !(gone || left) {
+            continue;
+        }
+        let Ok(service) = state.sandboxes.service(&row.service) else { continue };
+        if let Err(error) = remove(state, service.as_ref(), &row).await {
+            tracing::warn!(target: "kybern::sandbox", prepared = %row.id, error = format!("{error:#}"), "could not remove a prepared box");
+        }
+    }
+    let copies = state.paths.root.join("sandboxes").join("copies");
+    let _ = tokio::task::spawn_blocking(move || {
+        let week = Duration::from_secs(7 * 24 * 60 * 60);
+        for file in std::fs::read_dir(copies).into_iter().flatten().flatten() {
+            if file.metadata().and_then(|meta| meta.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > week)) {
+                let _ = std::fs::remove_file(file.path());
+            }
+        }
+    })
+    .await;
+}

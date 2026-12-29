@@ -53,7 +53,7 @@ export function ChildThreadBar({ thread }: { thread?: Thread | null }) {
     detail = [subagentTypeLabel(thread.subagent.agent_type), subagentDetail(thread)?.text].filter(Boolean).join(" · ") || null;
   } else {
     label = elapsed != null && elapsed > 0 ? `${state.word} · ${formatElapsed(elapsed)}` : state.word;
-    detail = [delegationRoleLabel(thread.delegation!.role), workspaceLabel(thread.delegation!)].join(" · ");
+    detail = [delegationRoleLabel(thread.delegation!.role), workspaceLabel(thread.delegation!, thread.sandbox)].join(" · ");
   }
   // A child another machine started runs on its own machine: say which.
   if (view.machines.length > 1 && isRemoteChildThread(thread)) {

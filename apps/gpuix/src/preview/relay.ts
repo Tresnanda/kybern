@@ -6,8 +6,12 @@ import { connect as connectTLS, checkServerIdentity } from 'node:tls'
  * origin so root-relative assets and WebSocket upgrades reach the proxy. */
 /** `extra` headers are added to every forwarded request: a page that reaches another machine through the one you are paired
  * with sends that member's device token in `X-Kybern-Relay-Auth`, so the page itself never holds it. A `document` ticket is one
- * page (`/visual-frame/<ticket>`): only `/` reaches it, as the ticket path itself. */
-export function rewriteRelayHead(head: string, authority: string, prefix: string, port: number, extra: readonly (readonly [string, string])[] = [], document = false): string {
+ * page (`/visual-frame/<ticket>`): only `/` reaches it, as the ticket path itself.
+ *
+ * Browsers share cookies between all ports of one host name, so a page of a sandbox, which nobody here wrote, must never be
+ * served to a browser as `127.0.0.1`: with `host` that name alone answers, and with `framedOnly` a page opened by itself is
+ * refused (the embedded web view shows pages in a frame and has a cookie store per page). */
+export function rewriteRelayHead(head: string, authority: string, prefix: string, port: number, extra: readonly (readonly [string, string])[] = [], document = false, only: { host?: string; framedOnly?: boolean } = {}): string {
   if (Buffer.byteLength(head, 'latin1') > 65536) throw Error('431 Request Header Fields Too Large')
   const lines = head.split('\r\n'), request = lines.shift()!.split(' ')
   if (request.length !== 3 || request[0] === 'CONNECT' || !request[1].startsWith('/') || request[1].startsWith('//') || !/^HTTP\/1\.[01]$/.test(request[2])) throw Error('405 Method Not Allowed')
@@ -17,7 +21,8 @@ export function rewriteRelayHead(head: string, authority: string, prefix: string
   if (/[\\\x00-\x20\x7f]/.test(decoded) || decoded.split('/').some(part => part === '.' || part === '..')) throw Error('400 Bad Request')
   const headers = lines.filter(Boolean).map(line => { const colon = line.indexOf(':'); if (colon < 1) throw Error('400 Bad Request'); return [line.slice(0, colon).toLowerCase(), line.slice(colon + 1).trim()] })
   const host = headers.filter(([name]) => name === 'host')
-  if (host.length !== 1 || ![`127.0.0.1:${port}`, `localhost:${port}`].includes(host[0][1].toLowerCase())) throw Error('421 Misdirected Request')
+  if (host.length !== 1 || !(only.host ? [only.host] : ['127.0.0.1', 'localhost']).some(name => host[0][1].toLowerCase() === `${name}:${port}`)) throw Error('421 Misdirected Request')
+  if (only.framedOnly && headers.some(([name, value]) => name === 'sec-fetch-dest' && value.toLowerCase() === 'document')) throw Error('403 Forbidden')
   const upgrade = headers.some(([name, value]) => name === 'upgrade' && value.toLowerCase() === 'websocket')
   if (document && (path !== '/' || upgrade)) throw Error('404 Not Found')
   const target = document ? `${prefix}${request[1].slice(1)}` : `${prefix}${request[1]}`
@@ -64,7 +69,7 @@ export function bodyFraming(head: string): { feed(data: Buffer): number; readonl
   return { get done() { return left === 0 }, feed(data) { const take = Math.min(left, data.length); left -= take; return take } }
 }
 
-export async function openRelay(upstream: string, daemon: string, options?: { ca?: string | Buffer; relayAuth?: string; onWebSocketFailure?: () => void }): Promise<{ url: string; close(): void }> {
+export async function openRelay(upstream: string, daemon: string, options?: { ca?: string | Buffer; relayAuth?: string; onWebSocketFailure?: () => void; host?: string; framedOnly?: boolean }): Promise<{ url: string; close(): void }> {
   const target = new URL(upstream), endpoint = new URL(daemon)
   if (target.origin !== endpoint.origin || endpoint.username || endpoint.password || !['http:', 'https:'].includes(target.protocol) || target.username || target.password || target.search || target.hash || !RELAY_TICKET_PATH.test(target.pathname)) throw Error('The preview relay must target the configured daemon ticket.')
   const extra: [string, string][] = options?.relayAuth && target.pathname.startsWith('/relay/') ? [['x-kybern-relay-auth', `Bearer ${options.relayAuth}`]] : []
@@ -122,7 +127,7 @@ export async function openRelay(upstream: string, daemon: string, options?: { ca
         const end = pending.indexOf('\r\n\r\n')
         if (end < 0) { if (pending.length > 65536) client.destroy(); return }
         let head: string
-        try { head = rewriteRelayHead(pending.subarray(0, end + 4).toString('latin1'), target.host, prefix, (server.address() as { port: number }).port, extra, document) }
+        try { head = rewriteRelayHead(pending.subarray(0, end + 4).toString('latin1'), target.host, prefix, (server.address() as { port: number }).port, extra, document, options) }
         catch (error) {
           // A refused request after an earlier one on this connection: that response may still be in flight, so close.
           if (used) client.destroy(); else refuse(error instanceof Error ? errorMessage(error) : '400 Bad Request')
@@ -141,5 +146,5 @@ export async function openRelay(upstream: string, daemon: string, options?: { ca
   })
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', () => { server.removeListener('error', reject); resolve() }) })
   server.unref()
-  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}/`, close() { for (const socket of sockets) socket.destroy(); sockets.clear(); server.close() } }
+  return { url: `http://${options?.host ?? '127.0.0.1'}:${(server.address() as { port: number }).port}/`, close() { for (const socket of sockets) socket.destroy(); sockets.clear(); server.close() } }
 }

@@ -84,6 +84,7 @@ impl Host {
             older_at: None,
             keep_out_of_older: false,
             latest_reply_preview: None,
+            sandbox: None,
             subagent: None,
             delegation: None,
             members: Vec::new(),
@@ -310,6 +311,7 @@ async fn ordinary_worktree_cleanup_rpc_retains_thread_and_source_association() {
             message_id: None,
             members: None,
             base_branches: None,
+            sandbox: None,
         })
         .await
         .unwrap();

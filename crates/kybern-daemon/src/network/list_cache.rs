@@ -48,6 +48,8 @@ fn bounded(mut value: NetworkListSnapshot) -> NetworkListSnapshot {
             // Reviewed: the reply preview is what the title already hints at, and only member machines of the same
             // owner receive or keep it (`keep_network_data`).
             latest_reply_preview: t.latest_reply_preview,
+            // Reviewed: which service it runs at, the box's name and how far it is, for the row; no ids or errors.
+            sandbox: t.sandbox.map(|sandbox| Box::new(kybern_protocol::ThreadSandbox { box_id: None, problem: None, ..*sandbox })),
         })
         .collect();
     value.threads.sort_by_key(|t| std::cmp::Reverse(t.updated_at));

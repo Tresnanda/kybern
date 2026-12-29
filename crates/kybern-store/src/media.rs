@@ -332,6 +332,47 @@ pub fn payload_refs(payload: &EventPayload) -> Vec<MediaRef> {
     out
 }
 
+/// Change every reference an event payload holds, or drop it: `amend` returning false leaves a text in its place.
+pub fn amend_refs(payload: &mut EventPayload, amend: &mut dyn FnMut(&mut MediaRef) -> bool) {
+    const GONE: &str = "[file not available]";
+    fn message(message: &mut UserMessage, amend: &mut dyn FnMut(&mut MediaRef) -> bool) {
+        for part in &mut message.parts {
+            if let ContentPart::Media { media } = part
+                && !amend(media)
+            {
+                *part = ContentPart::Text { text: GONE.into() };
+            }
+        }
+    }
+    fn walk(value: &mut Value, amend: &mut dyn FnMut(&mut MediaRef) -> bool, depth: usize) {
+        if depth > MAX_DEPTH {
+            return;
+        }
+        match value {
+            Value::Array(items) => items.iter_mut().for_each(|item| walk(item, amend, depth + 1)),
+            Value::Object(map) => match media_marker(map) {
+                Some(mut media) => *value = if amend(&mut media) { marker(media) } else { Value::String(GONE.into()) },
+                None => map.values_mut().for_each(|child| walk(child, amend, depth + 1)),
+            },
+            _ => {}
+        }
+    }
+    match payload {
+        EventPayload::ToolCallCompleted { output, .. } => walk(output, amend, 0),
+        EventPayload::TurnStarted { message: m, .. }
+        | EventPayload::MessageSteered { message: m, .. }
+        | EventPayload::AsyncQuestionsAnswered { message: m, .. } => message(m, amend),
+        EventPayload::MessageQueued { message: m } | EventPayload::MessageQueueUpdated { message: m } => message(&mut m.message, amend),
+        EventPayload::VisualAnswered { message: Some(m), .. } => message(m, amend),
+        EventPayload::ImageReceived { media, .. } => {
+            if media.as_mut().is_some_and(|media| !amend(media)) {
+                *media = None;
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn value_refs(value: &Value, out: &mut Vec<MediaRef>, depth: usize) {
     if depth > MAX_DEPTH {
         return;

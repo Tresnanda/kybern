@@ -1,6 +1,7 @@
 // Opening, closing and moving in-thread tabs (ADE-54). Every opener in the app goes through `openTab`: it finds the group that
 // should hold the tab (the one that already has it, else the focused group of that thread, else the thread's first group),
 // and a thread with no group on screen just remembers the tab for when it is shown.
+import { threadFolder } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { callThread, getFocusedPaneId, focusPane, getPaneState, getState, getThreadOpen, selectThread, setPaneAlias } from '../state.ts'
 import { bufferKey, getBuffer } from '../dock/fileBuffers.ts'
 import { requestCloseDirty } from './closeDirtyRequest.ts'
@@ -64,7 +65,7 @@ export function openTabFromPane(paneId: string, requested: Tab, options: OpenOpt
   if (!threadId) return false
   const thread = pane.open.thread?.id === threadId ? pane.open.thread : null
   // A thread file named by its absolute path (an agent's tool call, a chat link) is the same tab as its workspace-relative path.
-  const tab = normalizeTab(requested, thread?.cwd)
+  const tab = normalizeTab(requested, thread ? threadFolder(thread) : undefined)
   const parent = thread?.subagent ? thread.parent_thread_id : null
   if (parent) {
     const shown = groupsOfThread(parent).length > 0

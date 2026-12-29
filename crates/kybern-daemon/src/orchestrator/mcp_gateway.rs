@@ -29,7 +29,7 @@ pub(super) fn takes_flattened_tools(kind: ProviderKind) -> bool {
 }
 
 impl Orchestrator {
-    fn gateway_resolution(&self, thread: &Thread) -> Result<Resolution> {
+    pub(crate) fn gateway_resolution(&self, thread: &Thread) -> Result<Resolution> {
         let settings = self.inner.settings.get();
         if !settings.mcp_gateway.enabled {
             return Ok(Resolution::default());
@@ -74,6 +74,7 @@ impl Orchestrator {
         if resolution.replaced.is_empty() {
             return Ok(None);
         }
+        let names = resolution.servers.iter().map(|server| server.route.clone()).collect();
         for left in &resolution.left_out {
             let text = left.problem.title.clone().unwrap_or_else(|| format!("{} isn't available in this session", left.server));
             let _ = self.emit(
@@ -99,20 +100,51 @@ impl Orchestrator {
             token: token.to_string(),
             peer: None,
         });
-        let routes: Vec<kybern_drivers::McpGatewayRoute> = resolution
-            .servers
-            .iter()
-            .filter_map(|server| {
-                Some(kybern_drivers::McpGatewayRoute {
-                    name: server.route.clone(),
-                    url: native.relay_url(&server.route)?,
-                    authorization: token.to_string(),
-                })
-            })
-            .collect();
+        Ok(Some(self.session_on_relay(native, thread, &binding, names, resolution.replaced.clone()).await))
+    }
+
+    /// The same in a box, whose relay asks the home machine: only the servers' names are known here.
+    pub(super) async fn mcp_gateway_session_in_box(
+        &self,
+        thread: &Thread,
+        session: Uuid,
+        token: Option<&str>,
+        servers: Vec<String>,
+    ) -> Option<McpGatewaySession> {
+        let native = self.inner.native_tools.as_ref()?;
+        let token = token.filter(|_| !servers.is_empty())?;
+        let binding = native.mcp().bind(Binding {
+            thread_id: thread.id,
+            thread_key: thread.id.to_string(),
+            session,
+            project_id: Some(thread.project_id.to_string()),
+            coordinator: false,
+            root: PathBuf::from(&thread.cwd),
+            routes: Default::default(),
+            revoked: tokio_util::sync::CancellationToken::new(),
+            upstream_sessions: Mutex::default(),
+            flattened: Mutex::default(),
+            token: token.to_string(),
+            peer: None,
+        });
+        Some(self.session_on_relay(native, thread, &binding, servers.clone(), servers).await)
+    }
+
+    /// `names` on this daemon's relay, as the thread's harness takes them.
+    async fn session_on_relay(
+        &self,
+        native: &crate::native_tools_mcp::NativeToolsGateway,
+        thread: &Thread,
+        binding: &Binding,
+        names: Vec<String>,
+        replaced: Vec<String>,
+    ) -> McpGatewaySession {
+        let route = |name: String| {
+            Some(kybern_drivers::McpGatewayRoute { url: native.relay_url(&name)?, name, authorization: binding.token.clone() })
+        };
         let mut session = McpGatewaySession {
-            routes,
-            replaced: resolution.replaced.clone(),
+            routes: names.into_iter().filter_map(route).collect(),
+            replaced,
             flattened_tools: Vec::new(),
             bridge_command: crate::askpass::find_cli(),
         };
@@ -124,10 +156,10 @@ impl Orchestrator {
                 .collect();
             let (tools, map) = client::flattened_tools(&routes).await;
             *binding.flattened.lock().unwrap() = map;
-            native.set_gateway_tools(session_instance_id, tools.clone());
+            native.set_gateway_tools(binding.session, tools.clone());
             session.flattened_tools = tools;
         }
-        Ok(Some(session))
+        session
     }
 
     /// The thread's sessions need Kybern to sign in to `server`: show a Sign in card, once while it is open.

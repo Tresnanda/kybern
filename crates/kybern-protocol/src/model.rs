@@ -645,6 +645,11 @@ pub struct Thread {
     /// inside an event (`thread_created`, `thread_updated`) never carries it. Absent when unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest_reply_preview: Option<String>,
+    /// Set when this thread's agent runs in a sandbox on the user's account at a sandbox service. Only the daemon
+    /// writes it, and a stale copy of the thread never changes it. `cwd` then names no folder anywhere: the thread's
+    /// folder is `sandbox.checkout`, in the sandbox.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<Box<crate::ThreadSandbox>>,
 }
 
 /// What the delegating agent asked this child to be.
@@ -689,6 +694,9 @@ pub enum DelegationWorkspace {
     /// Its own git worktree on `kybern/<child-id>`, seeded from the parent's
     /// current uncommitted state.
     Worktree,
+    /// A checkout of its own in a cloud sandbox (`Thread.sandbox`), on `kybern/<child-id>`, seeded the same way.
+    /// Its commits are on that branch in the project's repository here after every turn.
+    Sandbox,
 }
 
 impl DelegationWorkspace {
@@ -696,6 +704,7 @@ impl DelegationWorkspace {
         match self {
             DelegationWorkspace::Shared => "shared",
             DelegationWorkspace::Worktree => "worktree",
+            DelegationWorkspace::Sandbox => "sandbox",
         }
     }
 }
@@ -1342,7 +1351,7 @@ fn agent_results_text_with(items: &[AgentResultItem], cap: Option<usize>) -> Str
                     out.push_str(&format!("\n  files touched: {}", item.files_touched.join(", ")));
                 }
             }
-            DelegationWorkspace::Worktree => {
+            DelegationWorkspace::Worktree | DelegationWorkspace::Sandbox => {
                 let branch = item.branch.as_deref().unwrap_or("(unknown branch)");
                 let commit = item.head_commit.as_deref().unwrap_or("(no commit)");
                 out.push_str(&format!("\n  branch {branch} at {commit}"));
@@ -2428,6 +2437,9 @@ pub fn is_user_input_tool(tool_name: &str) -> bool {
             | COORDINATOR_SETTINGS_TOOL
             | COORDINATOR_NOTES_TOOL
             | crate::PROJECT_PROVISION_TOOL
+            | crate::SANDBOX_ENV_TOOL
+            | crate::SANDBOX_SETUP_TOOL
+            | crate::SANDBOX_LIMIT_TOOL
             | "request_user_input"
             | "opencode_question"
             | crate::CURSOR_QUESTION_TOOL
@@ -2637,6 +2649,31 @@ impl ApprovalRequest {
                 let files = response.get("env_files").and_then(Value::as_array);
                 if !files.is_some_and(|files| files.iter().all(|file| file.as_str().is_some_and(|file| known.contains(&file)))) {
                     return Err(invalid());
+                }
+            }
+            crate::SANDBOX_ENV_TOOL => {
+                let known: Vec<&str> = self
+                    .input
+                    .get("env_files")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|file| file.get("path").and_then(Value::as_str))
+                    .collect();
+                let files = response.get("env_files").and_then(Value::as_array);
+                if !files.is_some_and(|files| files.iter().all(|file| file.as_str().is_some_and(|file| known.contains(&file)))) {
+                    return Err(invalid());
+                }
+            }
+            crate::SANDBOX_SETUP_TOOL => {
+                let steps =
+                    response.get("steps").cloned().and_then(|steps| serde_json::from_value::<Vec<crate::SandboxSetupStep>>(steps).ok());
+                crate::check_setup_steps(&steps.ok_or_else(invalid)?)?;
+            }
+            crate::SANDBOX_LIMIT_TOOL => {
+                let raised = response.get("limit_micros").and_then(Value::as_i64).is_some_and(|micros| micros > 0);
+                if response.get("allow_once").and_then(Value::as_bool) != Some(true) && !raised {
+                    return Err("Allow this sandbox once, raise the limit, or decline.".into());
                 }
             }
             // The user's final schedule; Allow (as proposed) and Deny need no response.
@@ -3366,6 +3403,9 @@ pub struct Settings {
     /// per-project and per-thread choices. Per machine.
     #[serde(default, skip_serializing_if = "crate::mcp::McpGatewaySettings::is_empty")]
     pub mcp_gateway: crate::mcp::McpGatewaySettings,
+    /// Threads that run in a cloud sandbox. Per machine; off by default.
+    #[serde(default, skip_serializing_if = "crate::SandboxSettings::is_default")]
+    pub sandboxes: crate::SandboxSettings,
 }
 
 /// When an idle thread counts as settled. An archived thread is always settled; a thread whose turn just ended is
@@ -3897,6 +3937,7 @@ impl Default for Settings {
             accounts_shared: AccountsShared::default(),
             thread_cleanup: BTreeMap::new(),
             mcp_gateway: Default::default(),
+            sandboxes: Default::default(),
         }
     }
 }

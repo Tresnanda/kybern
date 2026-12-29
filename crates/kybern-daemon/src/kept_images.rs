@@ -195,7 +195,8 @@ impl KeptImages {
 
 /// Copy the live picture `reference` names, unless the copy there is matches its size and modification time. Blocks.
 fn keep(store: &Store, thread_id: ThreadId, reference: &str, room: u64, viewed: bool) -> Result<Outcome> {
-    let Some(thread) = store.thread_get(thread_id)? else { return Ok(Outcome::Passed) };
+    // A box's reply names files of the box, never of this computer (`sandbox::http::image`).
+    let Some(thread) = store.thread_get(thread_id)?.filter(|thread| thread.sandbox.is_none()) else { return Ok(Outcome::Passed) };
     let (root, home) = folders(&thread);
     let Some(found) = thread_image::find(&root, home.as_deref(), reference) else { return Ok(Outcome::Passed) };
     let size = found.meta.len();

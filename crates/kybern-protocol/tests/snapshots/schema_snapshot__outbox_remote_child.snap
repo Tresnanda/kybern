@@ -305,6 +305,11 @@ expression: schema_for!(RemoteChild)
           "description": "Its own git worktree on `kybern/<child-id>`, seeded from the parent's\ncurrent uncommitted state.",
           "type": "string",
           "const": "worktree"
+        },
+        {
+          "description": "A checkout of its own in a cloud sandbox (`Thread.sandbox`), on `kybern/<child-id>`, seeded the same way.\nIts commits are on that branch in the project's repository here after every turn.",
+          "type": "string",
+          "const": "sandbox"
         }
       ]
     },

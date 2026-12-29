@@ -93,6 +93,14 @@ fn is_image(bytes: &[u8]) -> bool {
 }
 
 pub async fn prepare(html: &str, tolerate_missing: bool) -> Result<(String, Vec<String>)> {
+    let (output, missing) = embed(html, tolerate_missing).await?;
+    let output = bootstrap(&output);
+    ensure!(output.len() <= MAX_PAGE_BYTES, "With embedded images this page exceeds 25 MiB. Use smaller images.");
+    Ok((output, missing))
+}
+
+/// The page with its local images in it, and the ones that are missing.
+pub async fn embed(html: &str, tolerate_missing: bool) -> Result<(String, Vec<String>)> {
     ensure!(!html.trim().is_empty() && html.len() <= MAX_HTML_BYTES, "Write a self-contained HTML document of 1–512,000 bytes.");
     let refs = references(html);
     let mut images = HashMap::new();
@@ -146,8 +154,6 @@ pub async fn prepare(html: &str, tolerate_missing: bool) -> Result<(String, Vec<
         }
     }
     output.push_str(&html[cursor..]);
-    let output = bootstrap(&output);
-    ensure!(output.len() <= MAX_PAGE_BYTES, "With embedded images this page exceeds 25 MiB. Use smaller images.");
     Ok((output, missing))
 }
 

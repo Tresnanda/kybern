@@ -103,6 +103,8 @@ test("kinds, stop and remove rules", () => {
 
 test("workspace labels use the plain words", () => {
   assert.equal(workspaceLabel({ workspace: "shared" }), "Shared checkout");
+  assert.equal(workspaceLabel({ workspace: "sandbox" }), "Sandbox");
+  assert.equal(workspaceLabel({ workspace: "sandbox" }, { service: "boat" }), "Sandbox at Boat");
   assert.equal(workspaceLabel({ workspace: "worktree", worktree_state: "active" }), "Own worktree");
   assert.equal(workspaceLabel({ workspace: "worktree", worktree_state: "kept" }), "Worktree kept");
   assert.equal(workspaceLabel({ workspace: "worktree", worktree_state: "removed" }), "Worktree removed");

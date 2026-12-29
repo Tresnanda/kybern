@@ -164,6 +164,7 @@ async fn run_server_preview() {
             members: None,
             base_branches: None,
             pin_account: false,
+            sandbox: None,
         })
         .await
         .unwrap();

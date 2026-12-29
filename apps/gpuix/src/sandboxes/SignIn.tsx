@@ -1,0 +1,130 @@
+// Signing in to an agent for sandboxes. Claude Code: a page in the browser, or a token or key somebody already has. Codex: one of
+// the ChatGPT accounts of this computer (`AccountStep.tsx`). The others: an API key. The sheet closes by itself when it worked:
+// the row behind it says so, and where there is none, a toast does.
+import { useEffect, useRef, useState } from 'react'
+import { keyVariableName } from '../../../../packages/kybern-client/src/sandboxes.ts'
+import type { ProviderKind, SandboxSignInFlow } from '../../../../packages/kybern-client/src/types.ts'
+import { Field, Hint } from '../environments/kit.tsx'
+import { TextField } from '../kit/Field.tsx'
+import { Select } from '../kit/Select.tsx'
+import { openQuietly } from '../platform/os.ts'
+import { failure, type Failure } from '../problems/Line.tsx'
+import { PROVIDER_LABEL } from '../shared/lib/format.ts'
+import { activeEnvironment } from '../shell/environment.ts'
+import { toast } from '../shell/toasts.tsx'
+import { useTheme } from '../ui.tsx'
+import { AccountStep } from './AccountStep.tsx'
+import { PasteButton, SecretStep } from './SecretStep.tsx'
+import { close, IN_BROWSER, SheetProblem, SheetStep, USE_BROWSER, WaitingLine } from './sheetParts.tsx'
+import { getSandboxes, leaveAgentSignIn, setAgentKey, startAgentSignIn, submitSignInCode, useSandboxes, type SandboxSheet } from './store.ts'
+
+const ABOUT_SIGN_IN = 'Agents in your sandboxes can read this sign-in.'
+const ABOUT_KEY = 'Agents in your sandboxes can read this key.'
+
+export function SignIn({ sheet }: { sheet: Extract<SandboxSheet, { kind: 'sign_in' }> }) {
+  const { agent } = sheet
+  const name = PROVIDER_LABEL[agent] ?? agent
+  const methods = useSandboxes((s) => s.signIns.find((item) => item.agent === agent)?.methods) ?? []
+  const [paste, setPaste] = useState(sheet.method === 'api_key')
+  const done = () => {
+    close()
+    if (!sheet.row) toast.success(`${name} is signed in for sandboxes`)
+  }
+  if (methods.includes('account')) return <AccountStep agent={agent} onDone={done} />
+  if (!methods.includes('browser')) return <KeyStep agent={agent} name={name} onDone={done} />
+  const token = methods.includes('setup_token')
+  const key = methods.includes('api_key')
+  const title = `Sign in to ${name} for sandboxes`
+  if (!paste) return <BrowserStep agent={agent} name={name} title={title} onDone={done} other={token ? key ? 'Paste token or key' : 'Paste token' : key ? 'Paste API key' : undefined} onOther={() => setPaste(true)} />
+  // Which of the two it is, the daemon sees from its form.
+  return <SecretStep
+    key="paste" testId="sandbox-agent-key" title={title} description={ABOUT_SIGN_IN}
+    label={token ? key ? 'Token or API key' : 'Token' : 'API key'} placeholder={token ? 'sk-ant-…' : undefined}
+    hint={token ? `From claude setup-token${key ? ' or the Claude Console' : ''}` : undefined}
+    action="Sign in" doing={`sign in to ${name}`} other={{ label: USE_BROWSER, testId: 'sandbox-agent-key-browser', onClick: () => setPaste(false) }}
+    save={async (value) => { await setAgentKey(agent, value); done() }}
+  />
+}
+
+function KeyStep({ agent, name, onDone }: { agent: ProviderKind; name: string; onDone: () => void }) {
+  // As it was when the sheet opened.
+  const [before] = useState(() => getSandboxes().signIns.find((item) => item.agent === agent))
+  const variables = before?.key_variables ?? []
+  const source = before?.status === 'signed_in' && before.source?.kind === 'api_key' ? before.source : undefined
+  const [variable, setVariable] = useState(source?.variable ?? variables[0] ?? '')
+  const several = variables.length > 1
+  return <SecretStep
+    testId="sandbox-agent-key" title={source ? `Replace the API key for ${name}` : `Add an API key for ${name}`} description={ABOUT_KEY}
+    label="API key" action={source ? 'Replace key' : 'Add key'} doing={`save the ${name} key`}
+    before={several ? <Field label="Provider">
+      <Select testId="sandbox-agent-key-provider" label="Provider" value={variable} onValueChange={setVariable} options={variables.map((value) => ({ value, label: keyVariableName(value) }))} width={408} />
+    </Field> : undefined}
+    save={async (key) => { await setAgentKey(agent, key, several ? variable : undefined); onDone() }}
+  />
+}
+
+const moving = (flow: SandboxSignInFlow | null) => !flow || flow.phase === 'starting' || flow.phase === 'waiting' || flow.phase === 'checking'
+
+/** A page in the browser, which finishes by itself on this computer and ends with a code on another. */
+function BrowserStep({ agent, name, title, other, onOther, onDone }: { agent: ProviderKind; name: string; title: string; other?: string; onOther: () => void; onDone: () => void }) {
+  const t = useTheme()
+  const flow = useSandboxes((s) => (s.flow?.agent === agent ? s.flow : null))
+  const [started, setStarted] = useState(false)
+  const [elsewhere, setElsewhere] = useState(!activeEnvironment().local)
+  const [problem, setProblem] = useState<Failure | null>(null)
+  const [code, setCode] = useState('')
+  const [sending, setSending] = useState(false)
+  const opened = useRef<string | null>(null)
+  const page = elsewhere ? flow?.page : flow?.local_page ?? flow?.page
+  // The page opens by itself once per sign-in, as soon as it has an address.
+  useEffect(() => {
+    if (!flow || flow.phase !== 'waiting' || !page || opened.current === flow.id) return
+    opened.current = flow.id
+    openQuietly(page)
+  }, [flow, page])
+  useEffect(() => { if (flow?.phase === 'signed_in') onDone() }, [flow?.phase]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => leaveAgentSignIn(), [])
+  const start = async () => {
+    setStarted(true); setProblem(null); setCode('')
+    try { await startAgentSignIn(agent) } catch (error) { setProblem(failure(`sign in to ${name}`, error)); setStarted(false) }
+  }
+  const send = async () => {
+    const value = code.trim()
+    if (!flow || !value || sending) return
+    setSending(true); setProblem(null)
+    try { await submitSignInCode(flow.id, value) } catch (error) { setProblem(failure('check the code', error)) } finally { setSending(false) }
+  }
+  const going = started && moving(flow)
+  const waits = going && flow?.phase === 'waiting'
+  const checking = sending || flow?.phase === 'checking'
+  // The field stays while its code is checked.
+  const asksCode = going && !!flow && (waits ? elsewhere || !flow.local_page : checking && !!code)
+  const failed = problem ?? (flow?.phase === 'failed' ? { error: { data: { problem: flow.problem } }, action: `sign in to ${name}` } : null)
+  const rejected = !!flow?.code_rejected && !code
+  const second = waits && page
+    // On this computer the page finishes by itself. Where it can't, the other page ends with a code.
+    ? asksCode || !flow.page ? { label: 'Open page again', testId: 'sandbox-sign-in-reopen', onClick: () => openQuietly(page) }
+      : { label: 'Use a code instead', testId: 'sandbox-sign-in-elsewhere', onClick: () => { setElsewhere(true); openQuietly(flow.page!) } }
+    : !going && other ? { label: other, testId: 'sandbox-sign-in-paste-key', onClick: onOther } : undefined
+  return <SheetStep
+    testId="sandbox-sign-in" title={title}
+    description={asksCode ? 'Approve the sign-in on the page that opened, then paste the code it shows.' : waits ? 'Approve the sign-in on the page that opened.' : failed ? undefined : ABOUT_SIGN_IN}
+    other={second}
+    primary={asksCode ? { label: 'Continue', testId: 'sandbox-sign-in-send', busy: checking, disabled: !code.trim(), onClick: () => void send() }
+      : going ? undefined
+        : { label: failed ? 'Try again' : IN_BROWSER, testId: failed ? 'sandbox-sign-in-again' : 'sandbox-sign-in-start', page: !failed, focus: true, onClick: () => void start() }}
+  >
+    {!going && !failed ? undefined : <>
+      {asksCode ? <Field label="Code">
+        <TextField
+          testId="sandbox-sign-in-code" label="Code" mono autoFocus width="100%" value={code} disabled={checking} invalid={rejected}
+          {...{ spellcheck: false, autocomplete: 'off' }} onChange={(next) => { setCode(next); setProblem(null) }} onSubmit={() => void send()}
+          trailing={code ? undefined : <PasteButton testId="sandbox-sign-in-paste" onText={setCode} />}
+        />
+        {rejected && <div role="alert"><Hint color={t.red}>That code didn’t work. Copy it from the page again.</Hint></div>}
+      </Field>
+        : going && <WaitingLine testId="sandbox-sign-in-waiting" status={checking ? 'Checking the sign-in…' : waits ? 'Waiting for your approval…' : 'Opening the page…'} />}
+      {failed && <SheetProblem problem={failed} testId="sandbox-sign-in-problem" />}
+    </>}
+  </SheetStep>
+}

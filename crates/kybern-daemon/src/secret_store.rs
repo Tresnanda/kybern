@@ -566,14 +566,19 @@ impl SecretStore {
         Ok(SealedSecret { name: name.into(), sealed: B64.encode(sealed) })
     }
 
+    /// The value of a secret another member pushed, without storing it: for a caller that decides whether to keep it.
+    pub fn open_sealed(&self, keys: &MachineKeys, sealed: &SealedSecret, from_machine: &str, this_machine: &str) -> Result<SecretValue> {
+        validate_name(&sealed.name)?;
+        let blob = B64.decode(&sealed.sealed).context("the sealed secret is not base64")?;
+        let plain = open(keys, &seal_context(&sealed.name, from_machine, this_machine), &blob)?;
+        secret_text(plain).context("the pushed secret is not text")
+    }
+
     /// Store a secret another member pushed, with `source = pushed:<from_machine>`. Returns its
     /// name. `keys` are this machine's keys and `this_machine` its id; both are checked through the
     /// associated data, so a push meant for another machine or another name does not open.
     pub fn put_sealed(&self, keys: &MachineKeys, sealed: &SealedSecret, from_machine: &str, this_machine: &str) -> Result<String> {
-        validate_name(&sealed.name)?;
-        let blob = B64.decode(&sealed.sealed).context("the sealed secret is not base64")?;
-        let plain = open(keys, &seal_context(&sealed.name, from_machine, this_machine), &blob)?;
-        let value = secret_text(plain).context("the pushed secret is not text")?;
+        let value = self.open_sealed(keys, sealed, from_machine, this_machine)?;
         self.put(&sealed.name, value.expose(), &SecretSource::Pushed(from_machine.into()))?;
         Ok(sealed.name.clone())
     }

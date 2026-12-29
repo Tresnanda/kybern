@@ -94,8 +94,8 @@ import { tokenIcon } from './composer/token-icons.ts'
 import { accountLead, ModelPicker, ModelTriggerLabel } from './composer/ModelPicker.tsx'
 import { PermissionPicker } from './composer/PermissionPicker.tsx'
 import { onlyFullAccess } from '../../../packages/kybern-client/src/permissionModes.ts'
-import { MachinePicker } from './composer/MachinePicker.tsx'
-import { chooseMachine, useMachineLists, useMachineTarget } from './composer/machineTarget.ts'
+import { RunOnPicker } from './composer/RunOnPicker.tsx'
+import { chooseMachine, useMachineLists, useMachineTarget, type MachineTarget } from './composer/machineTarget.ts'
 import { draftProvider, draftSendAccount } from './composer/draftAccount.ts'
 import { infoOf, primaryId } from './accounts/store.ts'
 import { groupPathsKey } from './composer/groupPaths.ts'
@@ -142,6 +142,11 @@ import { alreadyAttachedText, attachmentView, contentHash, newFiles } from './co
 import { isGroupProject } from '../../../packages/kybern-client/src/groups.ts'
 import { canSteer } from '../../../packages/kybern-client/src/steering.ts'
 import { choiceFor, groupCreateParams, mappedGroupChoice } from './groups/tray.ts'
+import { sandboxPlaceholder } from '../../../packages/kybern-client/src/sandboxes.ts'
+import { ThreadSandbox } from './sandboxes/ThreadSandbox.tsx'
+import { keepNewSandbox, readyToSend, useSandboxChoice } from './sandboxes/choice.ts'
+import { agentBlocker } from './sandboxes/model.ts'
+import { useSandboxes } from './sandboxes/store.ts'
 
 export const COMPOSER_RADIUS = 19.2
 const DEFAULT_PLACEHOLDER = 'Ask anything, @ to mention, $ skills, or / commands'
@@ -238,7 +243,7 @@ function ThreadComposer({ thread, placeholderEnter }: { thread: StateThread; pla
             ? 'Ask for follow-up changes'
             : coordinator
               ? `What should we work on in ${projectName ?? 'this project'}?`
-              : undefined
+              : thread.sandbox ? sandboxPlaceholder(thread.sandbox) : undefined
       }
       running={running}
       starting={starting && thread.status !== 'running' && thread.status !== 'awaiting-approval'}
@@ -266,7 +271,7 @@ function ThreadComposer({ thread, placeholderEnter }: { thread: StateThread; pla
       catalogLoading={catalogLoading === catalogKey}
       onReloadModels={(force) => loadCatalog(threadId, provider, ownProjectId(thread), force, thread.machineId).then(() => {})}
       placeholderEnter={placeholderEnter}
-      machinePicker={thread.machineId ? <ThreadMachine machineId={thread.machineId} testId="composer-machine" /> : undefined}
+      machinePicker={thread.sandbox ? <ThreadSandbox thread={thread} testId="composer-sandbox" /> : thread.machineId ? <ThreadMachine machineId={thread.machineId} testId="composer-machine" /> : undefined}
     />
   )
 }
@@ -290,7 +295,16 @@ export function useDraftTarget(stayLocal = false) {
   const listed = projectId ? projects.find((p) => p.id === projectId) : undefined
   // Where the chat runs (`composer/machineTarget.ts`): with one machine this is the machine you are at, at no cost. A project that
   // only another machine has runs there. A Coordinator or a task's run stays on the machine you are at.
-  const machine = useMachineTarget(projectId ?? null, !stayLocal)
+  const chosenTarget = useMachineTarget(projectId ?? null, !stayLocal)
+  // A sandbox instead of a computer: only for a project the computer the person is at has. It stays on offer while another
+  // computer is chosen, and choosing one brings the chat back to this computer, whose agents and accounts it uses.
+  const local = chosenTarget.choices.find((choice) => choice.isLocal)
+  const sandbox = useSandboxChoice(projectId, listed, !stayLocal && (local ? local.selectable : !chosenTarget.remote))
+  const machine = useMemo<MachineTarget>(() => {
+    if (!sandbox.wanted || !chosenTarget.remote || !local) return chosenTarget
+    const { machineId: _away, groupPathsReady: _ready, groupPathsError: _error, ...rest } = chosenTarget
+    return { ...rest, chosen: local, remote: false, reachable: true }
+  }, [sandbox.wanted, chosenTarget, local])
   const { providers, settings, accounts, loading: listsLoading, loaded: listsLoaded } = useMachineLists(machine.machineId)
   // The checkout the lists follow: the chosen machine's own (its path keys that machine's project accounts).
   const project = machine.remote && machine.chosen?.project ? machine.chosen.project : listed
@@ -305,7 +319,7 @@ export function useDraftTarget(stayLocal = false) {
   const status = provider ? available.find((p) => p.kind === provider.kind) : undefined
   const mode: PermissionMode = onlyFullAccess(status ?? provider?.kind) ? 'full-access' : status && !status.supported_permission_modes.includes(preferred) ? status.supported_permission_modes[0] ?? preferred : preferred
   const useWorktree = !projectId ? false : draft.worktree ?? project?.worktrees_default ?? settings?.worktrees_default ?? false
-  return { draft, projectId, project, listed, machine, providers, accounts, listsLoading, listsLoaded, provider, pinAccount, mode, status, useWorktree, choice: provider ? draft.models[provider.kind] : undefined }
+  return { draft, projectId, project, listed, machine, sandbox, providers, accounts, listsLoading, listsLoaded, provider, pinAccount, mode, status, useWorktree, choice: provider ? draft.models[provider.kind] : undefined }
 }
 
 /** What the new chat screen (`Draft.tsx`) adds to the draft composer: an attached Up next task, the pick-up's keyboard entry
@@ -330,7 +344,10 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
     if (status === 'open') ensureLoaded()
   }, [status])
   const coordinator = useApp(s => s.draft.purpose === 'coordinator')
-  const { projectId, project, machine, providers, accounts, listsLoading: loading, provider, pinAccount, mode, useWorktree, choice, draft } = useDraftTarget(coordinator || !!extras.task)
+  const { projectId, project, listed, machine, sandbox, providers, accounts, listsLoading: loading, provider, pinAccount, mode, useWorktree, choice, draft } = useDraftTarget(coordinator || !!extras.task)
+  const sandboxSignIns = useSandboxes((s) => s.signIns)
+  const sandboxLoading = useSandboxes((s) => !s.loaded && !s.error)
+  const sandboxBlocked = !sandbox.wanted ? undefined : sandboxLoading ? 'Reading your sandboxes…' : provider && agentBlocker(provider.kind, sandboxSignIns) === 'unsupported' ? `${PROVIDER_LABEL[provider.kind] ?? 'This agent'} can’t run in a sandbox yet. Choose another agent.` : undefined
   // An unedited group spans every target member without needing to translate any source paths, even offline.
   const groupNeedsMapping = machine.groupPathsReady === false && draft.group?.projectId === projectId &&
     (draft.group.members !== null || Object.keys(draft.group.baseBranches).length > 0)
@@ -372,13 +389,14 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
       }}
       catalogLoading={loading}
       onReloadModels={(force) => machine.machineId ? loadMachineLists(machine.machineId, force, machine.chosen?.projectId) : loadProviders(force, projectId ?? undefined).then(() => {})}
-      machinePicker={machine.show ? <MachinePicker target={machine} /> : undefined}
+      machinePicker={machine.show || sandbox.offered ? <RunOnPicker target={machine} sandbox={sandbox} projectId={projectId} project={listed} /> : undefined}
+      beforeSend={() => readyToSend(sandbox, provider?.kind, sandboxSignIns)}
       uploadMachine={machine.remote ? machine.machineId : undefined}
       uploadWaits={machine.remote && !machine.reachable}
       agentsOn={machine.remote ? machine.chosen?.name : undefined}
       listsOn={listsOn}
-      sendDisabled={!provider || groupNeedsMapping || (coordinator && !projectId)}
-      sendDisabledReason={groupNeedsMapping ? machine.groupPathsError ?? 'Matching repositories on the selected machine…' : !provider ? machine.remote && !machine.reachable ? `${machine.chosen?.name} is offline and its agents have not been seen yet.` : 'Choose an available agent before sending.' : coordinator && !projectId ? 'Choose a project for the Coordinator.' : undefined}
+      sendDisabled={!provider || groupNeedsMapping || (coordinator && !projectId) || !!sandboxBlocked}
+      sendDisabledReason={sandboxBlocked ? sandboxBlocked : groupNeedsMapping ? machine.groupPathsError ?? 'Matching repositories on the selected machine…' : !provider ? machine.remote && !machine.reachable ? `${machine.chosen?.name} is offline and its agents have not been seen yet.` : 'Choose an available agent before sending.' : coordinator && !projectId ? 'Choose a project for the Coordinator.' : undefined}
       onSend={async (message, _delivery, snapshot) => {
         if (!provider) return
         // A new chat is made on the machine the user is at, or on the one the machine chip names (`composer/machineTarget.ts`).
@@ -500,6 +518,28 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
           }))
           return
         }
+        const box = sandbox.wanted ? sandbox.target : null
+        if (projectId && box) {
+          // The thread opens at once and says how far its sandbox is; the message waits at the daemon until the sandbox takes it.
+          const starting = { service: box.service, ...(box.boxId ? { box_id: box.boxId, name: sandbox.existing.find((item) => item.boxId === box.boxId)?.name ?? null } : box.size ? { size: box.size } : {}), state: 'starting' as const, stage: 'starting' as const, since: new Date().toISOString() }
+          keepNewSandbox(projectId, box, pane.id)
+          await launch({ ...optimisticThread({ ...base, projectId }), sandbox: starting }, false, (first, messageId) => client.call('threads.create', {
+            project_id: projectId,
+            provider: account,
+            pin_account: pinAccount,
+            permission_mode: mode,
+            model: choice?.model,
+            effort: choice?.effort,
+            use_worktree: false,
+            base_branch: draft.baseBranch ?? undefined,
+            sandbox: { service: box.service, ...(box.boxId ? { box_id: box.boxId } : box.size ? { size: box.size } : {}) },
+            message: first,
+            ...ids(messageId),
+          }))
+          return
+        }
+        // Never on this computer instead of a sandbox (`beforeSend` already stopped it).
+        if (sandbox.wanted) throw new Error('Set up a sandbox, or choose this computer.')
         await launch(optimisticThread({ ...base, projectId: projectId ?? FREE_CHAT_PROJECT_ID }), useWorktree && !freeChat, async (first, messageId) => {
           return await client.call('threads.create', {
             ...(projectId ? { project_id: projectId } : {}),
@@ -572,6 +612,8 @@ export interface ComposerViewProps {
   onSend: (message: UserMessage, delivery: 'send' | 'queue' | 'steer', snapshot?: ComposerSnapshot) => Promise<void>
   canSteer?: boolean
   sendDisabled?: boolean
+  /** Runs before a send takes the text; `false` keeps the message in the composer (something it needs opened instead). */
+  beforeSend?: () => boolean
   sendDisabledReason?: string
   readOnly?: boolean
   lockMode?: boolean
@@ -603,7 +645,7 @@ export interface ComposerViewProps {
   focusRef?: (focus: () => void) => void
   /** The placeholder's entrance (the thread composer holds it while a prompt flies off the card). */
   placeholderEnter?: PaintTransformProps
-  /** The machine chip of a new chat (`composer/MachinePicker.tsx`), before the agent and model chips. */
+  /** The machine chip of a new chat (`composer/RunOnPicker.tsx`), before the agent and model chips. */
   machinePicker?: ReactNode
   /** Attachments upload to this machine's assets (a new chat that runs there); unset is the machine the user is at. When it
    *  changes, the attachments already there upload again to the new one (#432). */
@@ -867,6 +909,7 @@ export function ComposerView(input: ComposerViewProps) {
 
   const submit = async (delivery: 'queue' | 'steer' = promptMode) => {
     if (!canSend || secretCatchRef.current || tokenEditor.current?.selection().composing) return
+    if (props.beforeSend && !props.beforeSend()) return
     const status = provider ? providers.find((p) => p.kind === provider.kind) : undefined
     if (status && provider?.kind !== 'cursor' && !status.supported_permission_modes.includes(mode)) {
       setError('Choose a supported permission mode for the selected agent before sending.')

@@ -4,7 +4,7 @@
 // Wording, order and the default open state are shared rules (`packages/kybern-client/src/composerTray.ts`).
 //
 // Inside, each kind of row has its own section under a label (`SectionLabel`, the `@` picker's): Subagents, Background tasks,
-// Helpers, Queued. The subagents hang from a tree stem under their label (`../tree/`), in the glyph column the header's and
+// Helpers, Queued, and one per sandbox that agents of this chat work in (its logo and name). The subagents and a sandbox's agents hang from a tree stem under their label (`../tree/`), in the glyph column the header's and
 // the other sections' icons share.
 //
 // Motion (all on the P0 helpers): the body opens and closes with `Collapse` and the chevron turns with it (a keyboard toggle
@@ -14,9 +14,12 @@
 // loader for a check or alert and dims to the finished ink (`Dim`, 150 ms, paint-only); a changed count in the summary swaps
 // in place (`SwapOnChange`). Reduce Motion: fades, or nothing.
 import { useNav } from '../nav/store.ts'
+import { N } from '../nav/glyphs.ts'
 import { createContext, memo, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { QueuedMessage, RuntimeTask, Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { commandSummary, queuedPreview, trayDefaultOpen, traySummary, type TrayCounts } from '../../../../packages/kybern-client/src/composerTray.ts'
+import { childEndedAt, childStartedAt } from '../../../../packages/kybern-client/src/delegations.ts'
+import type { SandboxAgentsGroup } from '../../../../packages/kybern-client/src/sandboxAgents.ts'
 import { stoppableSubagents, subagentCounts, subagentDetail, subagentSpan, subagentThreadPhase, subagentTypeLabel, type SubagentPhase } from '../../../../packages/kybern-client/src/subagents.ts'
 import { Icon } from '../icons.tsx'
 import { G } from '../composer/glyphs.ts'
@@ -35,6 +38,8 @@ import { SubagentHover } from '../subagents/Hover.tsx'
 import { FONT_MONO } from '../theme.ts'
 import { T } from '../transcript/glyphs.ts'
 import { reportError } from '../transcript/store.ts'
+import { useStopSandboxAgents, type SandboxAgents } from '../sandboxes/agents.ts'
+import { ServiceTile } from '../sandboxes/ServiceTile.tsx'
 import { markTreeOpen, TICK_GAP, TreeGroup, TreeItem, TreeLines, useTreeSlot, type TreeShape } from '../tree/Tree.tsx'
 import { ink, Label, ProviderMark, useTheme } from '../ui.tsx'
 import { controlSubagent, showDock, stopRuntimeTask, stoppableTasks } from './Activity.tsx'
@@ -65,25 +70,28 @@ export interface TrayData {
   tasks: readonly RuntimeTask[]
   helpers: readonly Thread[]
   queued: readonly QueuedMessage[]
+  /** Agents of this chat at work in sandboxes. */
+  sandboxes?: SandboxAgents | null
 }
 
-export function trayCounts({ subagents, tasks, helpers, queued }: Omit<TrayData, 'threadId'>): TrayCounts {
+export function trayCounts({ subagents, tasks, helpers, queued, sandboxes }: Omit<TrayData, 'threadId'>): TrayCounts {
   return {
     subagents: subagentCounts(subagents.map(subagentThreadPhase)),
     tasks: tasks.length,
     helpers: { total: helpers.length, working: helpers.filter(c => c.status === 'running').length, approval: helpers.filter(c => c.status === 'awaiting-approval').length },
     queued: queued.length,
+    sandboxes: sandboxes ?? null,
   }
 }
 
-export const trayVisible = (d: Omit<TrayData, 'threadId'>) => d.subagents.length + d.tasks.length + d.helpers.length + d.queued.length > 0
+export const trayVisible = (d: Omit<TrayData, 'threadId'>) => d.subagents.length + d.tasks.length + d.helpers.length + d.queued.length > 0 || !!d.sandboxes
 
 /** `divided`: a request card follows in the same surface, so the tray ends with a hairline instead of running into the composer. */
 export function ComposerTray({ data, divided = false }: { data: TrayData; divided?: boolean }) {
   const t = useTheme()
-  const { threadId, subagents, tasks, helpers, queued } = data
+  const { threadId, subagents, tasks, helpers, queued, sandboxes } = data
   const counts = trayCounts(data)
-  const rows = subagents.length + tasks.length + helpers.length + queued.length
+  const rows = subagents.length + tasks.length + helpers.length + queued.length + (sandboxes?.summary.running ?? 0)
   const [defaultOpen] = useState(() => trayDefaultOpen(counts, rows))
   const [open, setOpen] = useState(() => chosen.get(threadId) ?? defaultOpen)
   // A keyboard toggle shows its end state at once; a pointer toggle animates.
@@ -96,29 +104,31 @@ export function ComposerTray({ data, divided = false }: { data: TrayData; divide
   const body = <TrayBody data={data} open={open} />
   return (
     <div testId="composer-tray" style={{ display: 'flex', flexDirection: 'column', minWidth: 0, ...(divided ? { borderBottomWidth: 1, borderColor: t.borderLight } : {}) }}>
-      <TrayHeader counts={counts} subagents={subagents} tasks={tasks} open={open} onToggle={toggle} />
+      <TrayHeader threadId={threadId} counts={counts} subagents={subagents} tasks={tasks} open={open} onToggle={toggle} />
       {keyboard ? (open ? body : null) : <Collapse open={open}>{body}</Collapse>}
     </div>
   )
 }
 
-function TrayHeader({ counts, subagents, tasks, open, onToggle }: { counts: TrayCounts; subagents: readonly Thread[]; tasks: readonly RuntimeTask[]; open: boolean; onToggle: (keyboard: boolean) => void }) {
+function TrayHeader({ threadId, counts, subagents, tasks, open, onToggle }: { threadId: string; counts: TrayCounts; subagents: readonly Thread[]; tasks: readonly RuntimeTask[]; open: boolean; onToggle: (keyboard: boolean) => void }) {
   const t = useTheme()
   const segments = traySummary(counts)
   // Every row the tray can stop: working subagents and running background tasks.
   const stoppable = stoppableSubagents(subagents)
   const stoppableTaskRows = stoppableTasks(tasks)
+  const [stopping, stopSandboxAgents] = useStopSandboxAgents(threadId)
   const stopAll = () => {
     for (const child of stoppable) void controlSubagent(child, 'stop')
     for (const task of stoppableTaskRows) void stopRuntimeTask(task)
+    if (counts.sandboxes) stopSandboxAgents()
   }
-  const working = counts.subagents.working > 0 || tasks.length > 0 || counts.helpers.working > 0
+  const working = counts.subagents.working > 0 || !!counts.sandboxes || tasks.length > 0 || counts.helpers.working > 0
   const state = working ? 'working' : counts.subagents.failed > 0 ? 'failed' : counts.subagents.done + counts.subagents.stopped > 0 ? 'done' : 'queued'
   const label = segments.map(s => s.text).join(', ')
   const toggle = () => onToggle(false)
   // A working subagent shows its harness; with only background tasks running, a terminal.
   const lead = subagents.find(s => subagentThreadPhase(s) === 'working')
-  const workingGlyph = lead ? <ProviderMark kind={lead.provider.kind} size={14} /> : <Icon source={G.terminal} size={14} color={ink(t, 0.5)} />
+  const workingGlyph = lead ? <ProviderMark kind={lead.provider.kind} size={14} /> : counts.sandboxes ? <Icon source={N.sandboxes} size={14} color={ink(t, 0.5)} /> : <Icon source={G.terminal} size={14} color={ink(t, 0.5)} />
   return (
     // "Stop all" sits between the summary and the chevron but outside the toggle: GPUIX clicks bubble, and a stop must not
     // also close the tray. The summary is the focusable toggle; the chevron is a second pointer target for the same toggle.
@@ -135,10 +145,10 @@ function TrayHeader({ counts, subagents, tasks, open, onToggle }: { counts: Tray
       >
         <StatusGlyph phase={state} working={workingGlyph} />
         {/* The whole line swaps as one (`TextSwap`): swapping a single segment would slide its neighbours under the outgoing copy. */}
-        <SwapOnChange active={label} style={{ justifyContent: 'flex-start', flexGrow: 1, flexShrink: 1, minWidth: 0, overflow: 'hidden' }}>
+        <SwapOnChange active={label} style={{ justifyContent: 'flex-start', flexGrow: 1, flexShrink: 1, minWidth: 0, overflow: 'hidden' }} innerStyle={{ flexGrow: 1, flexShrink: 1, minWidth: 0, justifyContent: 'flex-start' }} leavingStyle={{ right: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
             {segments.map((s, i) => (
-              <div key={s.key} style={{ display: 'flex', alignItems: 'center', flexShrink: i === 0 ? 1 : 0, minWidth: i === 0 ? 0 : undefined }}>
+              <div key={s.key} style={{ display: 'flex', alignItems: 'center', flexShrink: s.key === 'price' ? 99 : i === 0 ? 1 : 0, minWidth: i === 0 || s.key === 'price' ? 0 : undefined }}>
                 {i > 0 && <Label color={ink(t, 0.3)} size={12} lineHeight={16} style={{ paddingLeft: 5, paddingRight: 5 }}>·</Label>}
                 <Label color={s.tone === 'failed' ? t.red : s.tone === 'lead' ? ink(t, 0.85) : ink(t, 0.55)} size={12} lineHeight={16} weight={500} truncate>{s.text}</Label>
               </div>
@@ -146,7 +156,8 @@ function TrayHeader({ counts, subagents, tasks, open, onToggle }: { counts: Tray
           </div>
         </SwapOnChange>
       </div>
-      {open && stoppable.length + stoppableTaskRows.length >= 2 && <Button size="sm" testId="subagents-stop-all" onClick={stopAll}>Stop all</Button>}
+      {/* Agents in sandboxes cost money by the hour: stopping them takes no opening first. */}
+      {(counts.sandboxes || (open && stoppable.length + stoppableTaskRows.length >= 2)) && <Button size="sm" testId="subagents-stop-all" busy={stopping} onClick={stopAll}>Stop all</Button>}
       <div testId="composer-tray-chevron" onClick={toggle} style={{ display: 'flex', alignItems: 'center', height: 36, paddingLeft: 8, paddingRight: 8, flexShrink: 0, cursor: 'pointer' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20 }}>
           <Chevron open={open} source={T.chevronDown} turn={180} size={12} color={ink(t, 0.45)} />
@@ -171,17 +182,21 @@ function StatusGlyph({ phase, working }: { phase: SubagentPhase | 'queued'; work
   )
 }
 
-type SectionKey = 'subagents' | 'tasks' | 'helpers' | 'queued'
-const SECTION_NAME: Record<SectionKey, string> = { subagents: 'Subagents', tasks: 'Background tasks', helpers: 'Helpers', queued: 'Queued' }
+type FixedSection = 'subagents' | 'tasks' | 'helpers' | 'queued'
+type SectionKey = FixedSection | `sandbox:${string}`
+const SECTION_NAME: Record<FixedSection, string> = { subagents: 'Subagents', tasks: 'Background tasks', helpers: 'Helpers', queued: 'Queued' }
 interface TrayItem { key: string; node: ReactNode }
-interface Section { key: SectionKey; rows: TrayItem[]; /** Every row is leaving: the label leaves with the last one. */ leaving: boolean }
+interface Section { key: SectionKey; rows: TrayItem[]; /** Every row is leaving: the label leaves with the last one. */ leaving: boolean; /** A sandbox: its logo and name are the label. */ sandbox?: SandboxAgentsGroup<Thread> }
+const hangs = (section: Section) => section.key === 'subagents' || !!section.sandbox
 
 function TrayBody({ data, open }: { data: TrayData; open: boolean }) {
-  const { threadId, subagents, tasks, helpers, queued } = data
+  const { threadId, subagents, tasks, helpers, queued, sandboxes } = data
   // Queued rows keep their last frame to leave (removed by hand, or sent when the turn ends); the others just go.
   const [entries, gone] = useLeavingList(queued)
   const freshSubagents = useFreshIds(subagents)
   const freshTasks = useFreshIds(tasks)
+  const groups = sandboxes?.groups ?? []
+  const freshAgents = useFreshIds(groups.flatMap(group => group.agents))
   const all: Section[] = [
     { key: 'subagents', leaving: false, rows: subagents.map((child, i) => ({ key: child.id, node: (
       <Rise key={child.id} kind="row" play={freshSubagents(child.id)}>
@@ -190,16 +205,23 @@ function TrayBody({ data, open }: { data: TrayData; open: boolean }) {
         </TreeItem>
       </Rise>
     ) })) },
+    ...groups.map((group): Section => ({ key: `sandbox:${group.key}`, leaving: false, sandbox: group, rows: group.agents.map((child, i) => ({ key: child.id, node: (
+      <Rise key={child.id} kind="row" play={freshAgents(child.id)}>
+        <TreeItem joint="node" last={i === group.agents.length - 1} index={i} count={group.agents.length} anchor={ROW / 2}>
+          <SandboxAgentRow thread={child} />
+        </TreeItem>
+      </Rise>
+    ) })) })),
     { key: 'tasks', leaving: false, rows: tasks.map(task => ({ key: task.id, node: <Rise key={task.id} kind="row" play={freshTasks(task.id)}><TaskRow task={task} threadId={threadId} /></Rise> })) },
     { key: 'helpers', leaving: false, rows: helpers.map(child => ({ key: child.id, node: <HelperRow key={child.id} thread={child} /> })) },
     { key: 'queued', leaving: entries.length > 0 && entries.every(entry => entry.leaving), rows: entries.map(({ item, leaving, fresh }) => ({ key: item.id, node: leaving
       ? <Leave key={item.id} height={ROW} onDone={() => gone(item.id)}><QueuedRow item={item} threadId={threadId} /></Leave>
       : <Rise key={item.id} kind="row" play={fresh}><QueuedRow item={item} threadId={threadId} /></Rise> })) },
   ]
-  const sections = all.filter(section => section.rows.length > 0)
+  const sections = all.filter(section => section.rows.length > 0 || section.sandbox)
   const freshSections = useFreshIds(sections.map(section => ({ id: section.key })))
   const label = (section: Section, first: boolean) => {
-    const node = <TrayLabel section={section.key} first={first} />
+    const node = section.sandbox ? <SandboxLabel group={section.sandbox} first={first} /> : <TrayLabel section={section.key as FixedSection} first={first} />
     // A section that appears rises in with its first row; one whose last row leaves closes up with it.
     return section.leaving ? <Leave key={`label-${section.key}`} height={labelHeight(first)} onDone={() => {}}>{node}</Leave>
       : <Rise key={`label-${section.key}`} kind="row" play={freshSections(section.key)}>{node}</Rise>
@@ -213,7 +235,7 @@ function TrayBody({ data, open }: { data: TrayData; open: boolean }) {
     // Past the budget: one virtual list of labels and rows (no nested scrollers), no enter/leave motion.
     const items = sections.flatMap((section, i) => [
       { key: `label-${section.key}`, node: label(section, i === 0), indent: 0, height: labelHeight(i === 0) },
-      ...section.rows.map(row => ({ ...row, indent: section.key === 'subagents' ? INDENT : 0, height: ROW })),
+      ...section.rows.map(row => ({ ...row, indent: hangs(section) ? INDENT : 0, height: ROW })),
     ])
     return (
       <div style={{ display: 'flex', flexDirection: 'column', paddingBottom: 6 }}>
@@ -230,7 +252,7 @@ function TrayBody({ data, open }: { data: TrayData; open: boolean }) {
       {sections.map((section, i) => (
         <div key={section.key} testId={`composer-tray-section-${section.key}`} style={{ display: 'flex', flexDirection: 'column' }}>
           {label(section, i === 0)}
-          {section.key === 'subagents'
+          {hangs(section)
             ? <div style={{ display: 'flex', flexDirection: 'column', marginLeft: INDENT }}><TreeGroup {...SUBAGENT_TREE} open={open}>{section.rows.map(row => row.node)}</TreeGroup></div>
             : section.rows.map(row => row.node)}
         </div>
@@ -251,7 +273,7 @@ export function peekHeight(items: readonly { key: string; height: number }[], ta
 }
 
 /** A section's label; the subagents' stem starts under it, in the icon column, and runs on into the first row. */
-function TrayLabel({ section, first }: { section: SectionKey; first: boolean }) {
+function TrayLabel({ section, first }: { section: FixedSection; first: boolean }) {
   const shape = useMemo<TreeShape | null>(() => {
     if (section !== 'subagents') return null
     const top = first ? SECTION_LABEL.firstTop : SECTION_LABEL.top
@@ -260,6 +282,23 @@ function TrayLabel({ section, first }: { section: SectionKey; first: boolean }) 
   return (
     <div testId={`composer-tray-label-${section}`} style={{ position: 'relative', display: 'flex', flexDirection: 'column' }}>
       <SectionLabel first={first} inset={ROW_PAD}>{SECTION_NAME[section]}</SectionLabel>
+      {shape && <TreeLines shape={shape} />}
+    </div>
+  )
+}
+
+/** A sandbox over its agents: the service's logo in the icon column, which the stem starts under, and what the sandbox is called. */
+function SandboxLabel({ group, first }: { group: SandboxAgentsGroup<Thread>; first: boolean }) {
+  const t = useTheme()
+  const top = first ? SECTION_LABEL.firstTop : SECTION_LABEL.top
+  const shape = useMemo<TreeShape | null>(() => group.agents.length ? { anchor: top + SECTION_LABEL.line / 2, below: { x: STEM - BODY_PAD, from: top + SECTION_LABEL.line } } : null, [group.agents.length, top])
+  return (
+    <div testId={`composer-tray-label-sandbox-${group.key}`} style={{ position: 'relative', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: SECTION_LABEL.line, marginTop: top, marginBottom: SECTION_LABEL.bottom, paddingLeft: ROW_PAD, paddingRight: ROW_PAD, minWidth: 0 }}>
+        <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0 }}>{group.service ? <ServiceTile service={group.service} size={16} /> : <Icon source={N.sandboxes} size={14} color={ink(t, 0.5)} />}</div>
+        <Label color={ink(t, 0.6)} size={13} weight={500} truncate>{group.title}</Label>
+        {!group.agents.length && <Label color={ink(t, 0.42)} size={12} style={{ flexShrink: 0 }}>No agents working</Label>}
+      </div>
       {shape && <TreeLines shape={shape} />}
     </div>
   )
@@ -383,6 +422,28 @@ const SubagentRow = memo(function SubagentRow({ thread }: { thread: Thread }) {
     </div>
   )
 })
+
+/** An agent at work in a sandbox. It is stopped on its own page; the header's Stop all is for the whole lot. */
+const SandboxAgentRow = memo(function SandboxAgentRow({ thread }: { thread: Thread }) {
+  const waiting = useNav(s => s.pending[thread.id]?.own)
+  const asks = thread.status === 'awaiting-approval' || !!waiting
+  const tree = useTreeSlot()
+  return (
+    <div paintTransform={tree.rise} style={{ position: 'relative', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+      <Row testId={`sandbox-agent-${thread.id}`} onOpen={() => openThread(thread.id, (thread as StateThread).machineId)} glyph={asks ? <AttentionDot /> : <ProviderMark kind={thread.provider.kind} size={14} />}
+        trailing={<Clock startedAt={childStartedAt(thread)} endedAt={childEndedAt(thread)} />}>
+        <Title>{thread.title || 'Untitled'}</Title>
+        {asks && <NeedsYou question={waiting === 'question'} />}
+      </Row>
+      {tree.lines}
+    </div>
+  )
+})
+
+function NeedsYou({ question }: { question: boolean }) {
+  const t = useTheme()
+  return <Meta color={t.variant === 'dark' ? '#fcd34d' : '#d97706'}>{question ? 'Needs input' : 'Needs approval'}</Meta>
+}
 
 const TaskRow = memo(function TaskRow({ task, threadId }: { task: RuntimeTask; threadId: string }) {
   const t = useTheme()

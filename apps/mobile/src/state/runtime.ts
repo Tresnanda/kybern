@@ -43,6 +43,7 @@ import { setDraft } from "./draft";
 import { contextOf, prProblemModel, problemModel, sentenceOf, type PhoneContext, type ProblemModel } from "./problems";
 import { markListShown } from "./devTiming";
 import { applyIndexEvent } from "./indexProjection";
+import { sandboxStarting } from "./sandbox";
 import { ThreadCache } from "./threadCache";
 import { attachNotes, loadNotes, resetNotes } from "./notes";
 import { savedNotes } from "./noteSession";
@@ -642,19 +643,19 @@ export function threadSupports(threadId: string, feature: string): boolean {
   return !!threadFeatures(threadId)?.includes(feature);
 }
 
-/** `daemon.info.features` of the machine a thread lives on; null while it is out of reach. */
-export function threadFeatures(threadId: string): readonly string[] | null {
+/** The connection to the machine a thread lives on, to follow its notifications; null while it is out of reach. */
+export function threadClient(threadId: string): KybernClient | null {
   const machineId = threadMachine(threadId);
-  let target: KybernClient | null = client;
-  if (machineId && hub && machineId !== hub.primaryMachineId) {
-    try {
-      target = hub.clientFor(machineId);
-    } catch {
-      return null;
-    }
+  if (!machineId || !hub || machineId === hub.primaryMachineId) return client;
+  try {
+    return hub.clientFor(machineId);
+  } catch {
+    return null;
   }
-  return target?.info?.features ?? null;
 }
+
+/** `daemon.info.features` of the machine a thread lives on; null while it is out of reach. */
+export const threadFeatures = (threadId: string): readonly string[] | null => threadClient(threadId)?.info?.features ?? null;
 
 /** How a machine's connection reads on a thread screen. */
 export interface MachineConnectionState {
@@ -2166,6 +2167,7 @@ export function threadHasActivity(
   return (
     thread.status === "running" ||
     thread.status === "awaiting-approval" ||
+    sandboxStarting(thread) ||
     activity.some(
       (a) =>
         a.thread_id === thread.id &&

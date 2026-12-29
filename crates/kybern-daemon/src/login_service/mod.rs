@@ -462,7 +462,7 @@ pub fn already_served(root: &Path) -> bool {
 }
 
 /// Whether a Kybern daemon answers `GET /health` on this loopback port, not merely something listening.
-fn answers_health(port: u16) -> bool {
+pub(crate) fn answers_health(port: u16) -> bool {
     use std::io::{Read, Write};
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let Ok(mut stream) = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else { return false };

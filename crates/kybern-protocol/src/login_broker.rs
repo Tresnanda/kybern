@@ -31,7 +31,7 @@ use crate::{MachineId, ProviderKind};
 
 /// A credential another machine lent. This is the plaintext inside the sealed box of
 /// `peer.login.borrow` and `peer.login.push`; it has no `Debug` that prints the secret.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BorrowedLogin {
     /// A Claude Code OAuth access token (the refresh token never leaves the broker).

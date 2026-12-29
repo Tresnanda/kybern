@@ -107,12 +107,12 @@ export function threadMenuItems(
 // ---- ADE-99: moving a thread to another machine ----
 /**
  * "Fork to another machine…" and "Continue on another machine…" for the thread menu. Empty with one machine, for a free chat or a
- * subagent, while the thread is moving, and when the thread's machine runs a version older than the gate (hidden, not disabled).
+ * subagent, a thread in a sandbox, while the thread is moving, and when the thread's machine runs a version older than the gate (hidden, not disabled).
  */
 export function useThreadMachineItems(thread: Thread | null | undefined): MenuItem[] {
   const view = useMachineView();
   return useMemo(() => {
-    if (!thread || isSubagentThread(thread) || moveBanner(thread)) return [];
+    if (!thread || thread.sandbox || isSubagentThread(thread) || moveBanner(thread)) return [];
     const machine = machineHub().machineOfThread(thread.id);
     if (!machine || !machineParity(machine)) return [];
     const model = threadMachineModel({ machines: view.machines, projects: view.projects, threadMachine: machine, projectId: thread.project_id, gate: machineParity });

@@ -95,6 +95,52 @@ struct InboundSession {
     started: Instant,
 }
 
+/// A session without an agent, whose turn `turn_id` runs somewhere else.
+pub(super) fn inert_session(turn_id: TurnId) -> Arc<LiveSession> {
+    Arc::new(LiveSession {
+        session_instance_id: Uuid::now_v7(),
+        session: Box::new(InertSession),
+        computer_tools: false,
+        last_activity: std::sync::Mutex::new(SessionActivityTime::now()),
+        released: std::sync::atomic::AtomicBool::new(false),
+        retained: std::sync::atomic::AtomicBool::new(false),
+        stop_cleanup: std::sync::atomic::AtomicBool::new(false),
+        turn: AsyncMutex::new(Some(ActiveTurn {
+            response_id: Uuid::now_v7(),
+            id: turn_id,
+            started: Instant::now(),
+            startup_started: Instant::now(),
+            provider: ProviderKind::ClaudeCode,
+            session_reused: false,
+            first_event_observed: false,
+            messages: HashMap::new(),
+            active_messages: HashMap::new(),
+            terminal_message_id: None,
+            completed: false,
+            pending_completion: None,
+            carried_usage: None,
+            internal: None,
+            rotation_seed: None,
+        })),
+        continuation: AsyncMutex::new(None),
+        turn_ready: tokio::sync::Notify::new(),
+        last_turn_id: AsyncMutex::new(Some(turn_id)),
+        tasks: AsyncMutex::new(HashMap::new()),
+        task_aliases: AsyncMutex::new(HashMap::new()),
+        deferred_checkpoints: AsyncMutex::new(std::collections::HashSet::new()),
+        pending: AsyncMutex::new(HashMap::new()),
+        daemon_approvals: AsyncMutex::new(HashMap::new()),
+        app_tool_requests: AsyncMutex::new(std::collections::HashSet::new()),
+        app_tool_permits: Arc::new(tokio::sync::Semaphore::new(crate::app_tools::MAX_CONCURRENT_REQUESTS)),
+        mcp_context_offered: Default::default(),
+        brief_revision: AsyncMutex::new(None),
+        lead_settings: AsyncMutex::new(None),
+        context_usage: std::sync::Mutex::new(None),
+        instructions_unconfirmed: std::sync::atomic::AtomicBool::new(false),
+        steers: super::SteerTracker::default(),
+    })
+}
+
 /// Stands in for an agent process on an inbound thread: nothing is ever sent to it.
 struct InertSession;
 
@@ -715,6 +761,7 @@ impl Orchestrator {
             older_at: None,
             keep_out_of_older: false,
             latest_reply_preview: None,
+            sandbox: None,
             subagent: None,
             delegation: None,
             members: Vec::new(),
@@ -751,48 +798,7 @@ impl Orchestrator {
             }
         }
         let turn_id = Uuid::now_v7();
-        let live = Arc::new(LiveSession {
-            session_instance_id: Uuid::now_v7(),
-            session: Box::new(InertSession),
-            computer_tools: false,
-            last_activity: std::sync::Mutex::new(SessionActivityTime::now()),
-            released: std::sync::atomic::AtomicBool::new(false),
-            retained: std::sync::atomic::AtomicBool::new(false),
-            stop_cleanup: std::sync::atomic::AtomicBool::new(false),
-            turn: AsyncMutex::new(Some(ActiveTurn {
-                response_id: Uuid::now_v7(),
-                id: turn_id,
-                started: Instant::now(),
-                startup_started: Instant::now(),
-                provider: ProviderKind::ClaudeCode,
-                session_reused: false,
-                first_event_observed: false,
-                messages: HashMap::new(),
-                active_messages: HashMap::new(),
-                terminal_message_id: None,
-                completed: false,
-                pending_completion: None,
-                carried_usage: None,
-                internal: None,
-                rotation_seed: None,
-            })),
-            continuation: AsyncMutex::new(None),
-            turn_ready: tokio::sync::Notify::new(),
-            last_turn_id: AsyncMutex::new(Some(turn_id)),
-            tasks: AsyncMutex::new(HashMap::new()),
-            task_aliases: AsyncMutex::new(HashMap::new()),
-            deferred_checkpoints: AsyncMutex::new(std::collections::HashSet::new()),
-            pending: AsyncMutex::new(HashMap::new()),
-            daemon_approvals: AsyncMutex::new(HashMap::new()),
-            app_tool_requests: AsyncMutex::new(std::collections::HashSet::new()),
-            app_tool_permits: Arc::new(tokio::sync::Semaphore::new(crate::app_tools::MAX_CONCURRENT_REQUESTS)),
-            mcp_context_offered: Default::default(),
-            brief_revision: AsyncMutex::new(None),
-            lead_settings: AsyncMutex::new(None),
-            context_usage: std::sync::Mutex::new(None),
-            instructions_unconfirmed: std::sync::atomic::AtomicBool::new(false),
-            steers: super::SteerTracker::default(),
-        });
+        let live = inert_session(turn_id);
         // The thread's own title already reads "From <machine> · …": the bubble names the calling thread once.
         let origin_title = thread.inbound.as_ref().map(|info| info.title.as_str()).unwrap_or(thread.title.as_str());
         let message = UserMessage::text(format!("Tool calls from {from_name} · {}", display_title(origin_title)));

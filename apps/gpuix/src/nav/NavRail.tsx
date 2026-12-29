@@ -43,17 +43,21 @@ import { DURATION, EASE } from '../motion/kit.tsx'
 import { ringValue } from '../motion/success.ts'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { fadeTo, pressRow } from '../shell/motion.ts'
+import { useSandboxesOn } from '../sandboxes/store.ts'
 import { RailSpaces, useRailSpacesVisible } from '../spaces/RailSpaces.tsx'
 
 const RAIL = 52
-const RAIL_ITEMS: { page: Page; icon: string; label: string }[] = [
+const EVERY_ITEM: { page: Page; icon: string; label: string }[] = [
   { page: 'home', icon: N.home, label: 'Home' },
   { page: 'notes', icon: N.note, label: 'Notes' },
   { page: 'tasks', icon: N.tasks, label: 'Tasks' },
   { page: 'schedules', icon: N.schedules, label: 'Schedules' },
+  { page: 'sandboxes', icon: N.sandboxes, label: 'Sandboxes' },
   { page: 'pulls', icon: N.pullRequest, label: 'Pull requests' },
   { page: 'usage', icon: N.usage, label: 'Usage' },
 ]
+/** Without Sandboxes, while this Kybern has none. */
+const PLAIN_ITEMS = EVERY_ITEM.filter((item) => item.page !== 'sandboxes')
 
 /** `--app-rail-idle` / `--app-rail-hover` / `--app-rail-active` (`kit.css:131-133`). */
 const railIdle = (t: Theme) => ink(t, 0.62)
@@ -68,7 +72,8 @@ export function NavRail() {
   const settingsOpen = useNav((s) => s.settingsOpen)
   const t = useTheme()
   const destination = settingsOpen ? null : page
-  const index = RAIL_ITEMS.findIndex((item) => item.page === destination)
+  const items = useSandboxesOn() ? EVERY_ITEM : PLAIN_ITEMS
+  const index = items.findIndex((item) => item.page === destination)
   // ⌘1…⌘5 and the other shortcuts jump; a click slides (`keyboardNav` is cleared by any press).
   const keyboard = useNav((s) => s.keyboardNav)
   const jump = REDUCED_MOTION || keyboard
@@ -84,7 +89,7 @@ export function NavRail() {
           paintTransform={PATCHED_NATIVE ? { initial: false, animate: { translateY: Math.max(index, 0) * STEP, opacity: index < 0 ? 0 : 1 }, transition: { duration: jump ? 0 : DURATION.fast, ease: [...EASE.smoothOut] } } : undefined}
           style={{ position: 'absolute', left: 0, top: 6, width: 36, height: 36, borderRadius: 10, backgroundColor: railActive(t), pointerEvents: 'none', ...(PATCHED_NATIVE ? {} : { top: 6 + Math.max(index, 0) * STEP, opacity: index < 0 ? 0 : 1 }) }}
         />
-        {RAIL_ITEMS.map((item) => (
+        {items.map((item) => (
           <RailButton key={item.page} icon={item.icon} label={item.label} active={item.page === destination} onClick={() => goPage(item.page)} testId={`rail-${item.page}`} />
         ))}
       </div>

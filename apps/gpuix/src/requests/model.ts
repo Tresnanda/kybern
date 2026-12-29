@@ -3,6 +3,8 @@
 // follow the visible order and Decline is always the last number.
 import { toolLine } from '../../../../packages/kybern-client/src/toolActivity.ts'
 import { basename } from '../shared/lib/format.ts'
+import type { PullRequestCardInput } from '../../../../packages/kybern-client/src/sandboxAgents.ts'
+import { sandboxAgentCard } from './sandboxAgentCards.ts'
 import { computerConsent, connectorApproval, connectorApprovalResponse, notesTasksConsent, record, string, array, type ConnectorApproval, type NotesTasksConsent } from '../../../../packages/kybern-client/src/userInput.ts'
 import type { ApprovalDecision, ApprovalRequest, JsonValue } from '../../../../packages/kybern-client/src/types.ts'
 
@@ -23,7 +25,7 @@ export interface RowSpec {
   action: RowAction
 }
 
-export type CardKind = 'command' | 'read' | 'edit' | 'plan' | 'connector' | 'computer' | 'notes' | 'grant'
+export type CardKind = 'command' | 'read' | 'edit' | 'plan' | 'connector' | 'computer' | 'notes' | 'grant' | 'pull'
 
 export interface DiffLine { kind: 'add' | 'del' | 'ctx'; text: string }
 export interface DiffSpec { path: string; added: number; removed: number; lines: DiffLine[] }
@@ -37,11 +39,16 @@ export type WellSpec =
   | { kind: 'notes'; consent: NotesTasksConsent }
   | { kind: 'grants'; lines: GrantLine[] }
   | { kind: 'text'; text: string }
+  | { kind: 'pull'; pull: PullRequestCardInput }
 
 export interface CardModel {
   kind: CardKind
-  glyph: 'terminal' | 'file' | 'pencil' | 'plan' | 'plug' | 'laptop' | 'task' | 'note' | 'shield'
+  glyph: 'terminal' | 'file' | 'pencil' | 'plan' | 'plug' | 'laptop' | 'task' | 'note' | 'shield' | 'pull'
+  /** A sandbox service: its logo stands in the tile instead of the glyph. */
+  service?: string
   title: string
+  /** The thread's agent isn't at work yet, so there is no turn to cancel. */
+  noTurn?: boolean
   /** The line under the title, aligned with the title text. */
   meta?: string
   /** The chip at the right of the title (the connector, "Plan mode", "Computer use", the harness). */
@@ -272,6 +279,8 @@ export function approvalCard(approval: ApprovalRequest, provider: string | undef
   const session = (noun: Noun, subject?: string) => sessionLabel(approval, provider, noun, subject)
   const withSession = (once: RowSpec, label: Part[] | null, ...rest: RowSpec[]): RowSpec[] => [once, ...(label ? [decide('session', label, { decision: 'allow_always' }, sessionNote(provider))] : []), ...rest]
 
+  const boxed = sandboxAgentCard(approval, agent)
+  if (boxed) return boxed
   const connector = connectorApproval(approval)
   if (connector) return connectorCard(approval, connector, agent)
   const computer = computerConsent(approval)

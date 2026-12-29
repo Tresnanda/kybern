@@ -106,7 +106,7 @@ function ChooserRow({ name, onClick, disabled }: { name: string; onClick: () => 
 }
 
 /** The git-ignored env files with a box each; names and sizes only. */
-export function EnvFileList({ plan, selected, onChange, disabled, testId = 'provision-env' }: { testId?: string; plan: ProvisionPlan; selected: readonly string[]; onChange: (files: string[]) => void; disabled: boolean }) {
+export function EnvFileList({ plan, selected, onChange, disabled, testId = 'provision-env', hint = COPY.envHint }: { testId?: string; plan: { env_files: readonly { path: string; size: number }[] }; /** The line under the list; `null` leaves it out. */ hint?: string | null; selected: readonly string[]; onChange: (files: string[]) => void; disabled: boolean }) {
   const t = useTheme()
   const c = useControls()
   if (plan.env_files.length === 0) return <Label color={t.textSecondary} size={13} lineHeight={20}>{COPY.noEnvFiles}</Label>
@@ -122,7 +122,7 @@ export function EnvFileList({ plan, selected, onChange, disabled, testId = 'prov
         </div>
       })}
     </div>
-    <Label color={t.textSecondary} size={12.5} lineHeight={18}>{COPY.envHint}</Label>
+    {hint && <Label color={t.textSecondary} size={12.5} lineHeight={18}>{hint}</Label>}
   </div>
 }
 

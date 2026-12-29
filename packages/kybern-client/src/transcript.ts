@@ -619,7 +619,8 @@ export function applyEvent(state: ThreadState, ev: ThreadEvent): ThreadState {
     case "user_input_requested":
     case "approval_requested":
       if (!pending.some((a) => a.id === ev.approval.id)) pending = [...pending, ev.approval]
-      blocks = [...blocks, { kind: "approval", id: `approval:${ev.approval.id}`, turnId, at, seq: ev.seq, approval: ev.approval, decision: null }]
+      // A card asked outside a turn (a sandbox's env files and setup steps) is only a card: the stored transcript has no row for it either.
+      if (turnId) blocks = [...blocks, { kind: "approval", id: `approval:${ev.approval.id}`, turnId, at, seq: ev.seq, approval: ev.approval, decision: null }]
       break
     case "approval_auto_allowed":
       blocks = [...blocks, { kind: "approval", id: `approval:${ev.approval.id}`, turnId, at, seq: ev.seq, approval: ev.approval, decision: { decision: "allow_once" }, auto: true }]
@@ -708,7 +709,8 @@ export function applyEvent(state: ThreadState, ev: ThreadEvent): ThreadState {
         if (after !== null) blocks = replaceAt(blocks, idle, { ...(blocks[idle] as IdleCompactionBlock), contextAfter: after })
         break
       }
-      blocks = appendNotice(blocks, noticeBlock(turnId, at, ev.seq, ev.level, ev.text, ev.data, ev.problem))
+      // One without a turn belongs to the last one, as in the stored transcript.
+      blocks = appendNotice(blocks, noticeBlock(turnId || latestConversationTurnId(blocks), at, ev.seq, ev.level, ev.text, ev.data, ev.problem))
       break
     }
     case "checkpoint_updated": {

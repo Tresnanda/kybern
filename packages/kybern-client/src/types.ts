@@ -441,10 +441,585 @@ export interface Thread {
    * the listed value when a row arrives without it.
    */
   latest_reply_preview?: string | null;
+  /** Set when the agent runs in a sandbox at a sandbox service. Only the daemon writes it; the thread's folder is then `sandbox.checkout`, not `cwd`. */
+  sandbox?: ThreadSandbox | null;
 }
 
+// ---- sandboxes ----
+
+/** `DaemonInfo.features`: threads can run in a sandbox (`ThreadsCreateParams.sandbox`) once `Settings.sandboxes.enabled` is on. */
+export const SANDBOXES_FEATURE = "sandboxes.v1";
+/** What the sandbox service last said about the box. */
+export type SandboxBoxState = "starting" | "awake" | "asleep" | "gone";
+/** Where a sandbox thread is in its life. Threads that share a box are asleep, starting or failed together. A reply wakes an `asleep` one and starts a `deleted` one again. */
+export type SandboxStage = "starting" | "working" | "idle" | "asleep" | "saving" | "deleted" | "failed";
+/** The part of `starting` that is under way, for the thread's one live status line. */
+export type SandboxStep =
+  | "creating_box"
+  | "waking"
+  | "preparing_box"
+  | "connecting"
+  | "copying_project"
+  | "installing_agent"
+  | "setting_up"
+  | "signing_in"
+  | "restoring"
+  | "starting_agent";
+export interface ThreadSandbox {
+  /** The service's id, such as `instabox` or `boat`. Show an unknown one by its id. */
+  service: string;
+  /** Kybern's own id of the box the thread is in; threads of one project can share it. Absent before the first one and after it was deleted. */
+  box_id?: string | null;
+  /** What the box is called, here and at the service, such as `acme-web-2`; the same in every thread of the box. Absent without a box, and from an older daemon. */
+  name?: string | null;
+  /** The thread's folder in the box, once it has one. */
+  checkout?: string | null;
+  /** How large the box is: an id from `sandboxes.sizes`. Absent: none was asked for. */
+  size?: string | null;
+  state: SandboxBoxState;
+  stage: SandboxStage;
+  /** While `stage` is `starting`. */
+  step?: SandboxStep | null;
+  /** While `stage` is `failed`. */
+  problem?: Problem | null;
+  /** When `stage` began. */
+  since: DateTime;
+  /** Its box was made from nothing, because no copy has the service's own agent sign-ins. So starting it takes longer. */
+  slow_start?: boolean;
+}
+/** Run a new thread in a sandbox. It never falls back to this machine. */
+export interface SandboxRequest {
+  service: string;
+  /** Join this box of the same project and service, waking it. Absent: a new box. */
+  box_id?: string;
+  /** How large the new box is: an id from `sandboxes.sizes`. Absent: the usual size. Not together with `box_id`. */
+  size?: string;
+}
+/** Whose API key a sandbox service has. */
+export interface SandboxAccount {
+  /** An email address or a workspace name. */
+  label: string;
+  /** The plan and how many sandboxes it allows, for display. */
+  plan?: string;
+}
+
+/** A sandbox service, and the account connected at it with an API key. */
+export interface SandboxServiceInfo {
+  /** Stable id, such as `boat` or `instabox`. */
+  id: string;
+  name: string;
+  /** This machine has a key for it, typed here or shared by another machine of the same person. */
+  connected: boolean;
+  /** The person can connect it by approving Kybern in the browser (`sandboxes.connect.start`), without a key to copy. */
+  connects_in_browser?: boolean;
+  /** Absent until a check reached the service. */
+  account?: SandboxAccount;
+  /** Why the last check failed, or that sandboxes are left there which can't be reached with the key that is here now. */
+  problem?: Problem;
+  checked_at?: string;
+  /** Threads that have a sandbox there now. */
+  threads?: ThreadId[];
+  /** Sandboxes set up ahead for a project, which no thread uses yet. */
+  prepared?: number;
+  /** Its own agent sign-ins come with the account's other variables and logins, the one for GitHub among them. They aren't used
+   *  where the GitHub login is turned off (`sandbox.github.set`). Only said while connected. */
+  sign_ins_bring_others?: boolean;
+  /** How a new sandbox starts there: `fast` as a copy of the project's prepared one, `slow` from nothing, because no copy has
+   *  the service's own agent sign-ins. Absent: not connected, or not known yet. */
+  start?: "fast" | "slow";
+}
+
+export interface SandboxServicesListParams {
+  /** Ask every connected service whether its key still works, instead of answering with the last check. */
+  check?: boolean;
+}
+
+export interface SandboxServiceConnectResult {
+  service: SandboxServiceInfo;
+  /** The person's other machines and whether the key arrived there. */
+  machines?: SecretsPushMachine[];
+}
+
+/** A sandbox service while the person connects it in the browser, and for a few minutes after. Never carries the key. */
+export interface SandboxConnectFlow {
+  id: string;
+  service: string;
+  phase: "starting" | "waiting" | "checking" | "connected" | "failed" | "canceled";
+  /** Where the person approves, in a browser on any computer. */
+  page?: string;
+  /** The page shows the same one. */
+  code?: string;
+  expires_at: string;
+  /** While `phase` is `failed`. */
+  problem?: Problem;
+  /** While `phase` is `connected`. */
+  connected?: SandboxServiceInfo;
+  machines?: SecretsPushMachine[];
+}
+/** Params: a {@link SandboxConnectFlow}. Sent to clients that may start one. */
+export const SANDBOX_CONNECT_CHANGED_NOTIFICATION = "sandboxes.connect.changed";
+
+export interface SandboxServiceDisconnectParams {
+  service: string;
+  /** Go on although sandboxes are left there that Kybern can then no longer wake or delete. */
+  leave_boxes?: boolean;
+}
+
+export interface SandboxSetupStep {
+  /** A few words: "Install packages". */
+  name: string;
+  /** A command for bash, run in the project's folder in the sandbox. */
+  run: string;
+}
+export interface SandboxSetup {
+  /** `unknown`: the next sandbox's agent works them out. `proposed`: a card waits for an answer. */
+  state: "unknown" | "proposed" | "approved" | "declined";
+  steps?: SandboxSetupStep[];
+  decided_at?: DateTime;
+}
+/** A git-ignored env file of the project: its name, never its contents. */
+export interface SandboxEnvFile {
+  path: string;
+  size: number;
+  /** It is copied into new sandboxes at this service. */
+  allowed: boolean;
+}
+export interface SandboxProjectInfo {
+  project_id: ProjectId;
+  service: string;
+  setup: SandboxSetup;
+  env_files: SandboxEnvFile[];
+  /** False: the next sandbox asks first. */
+  env_files_decided: boolean;
+  /** Whether agents may put the agents they start into sandboxes. For every service. Older daemons leave it out. */
+  agents?: SandboxAgentsPermission;
+  /** What is set up ahead, so new sandboxes start with everything installed. */
+  prepared?: { ready: boolean; building: boolean; built_at?: DateTime; problem?: Problem };
+}
+/** `ask`: a card asks the user in the turn that wants it. The daemon decides, never the agent. */
+export type SandboxAgentsPermission = "ask" | "allowed" | "off";
+/** What is absent stays as it is. */
+export interface SandboxProjectUpdateParams {
+  project_id: ProjectId;
+  service: string;
+  /** For every service. */
+  agents?: SandboxAgentsPermission;
+  /** For every service. An empty list: the project needs no setup. */
+  setup?: SandboxSetupStep[];
+  /** Let the agent of the next sandbox work the steps out again. */
+  forget_setup?: boolean;
+  env_files?: string[];
+}
+export interface SandboxSizeInfo {
+  /** The service's own id of it. */
+  id: string;
+  /** What a new sandbox gets when no size is asked for. */
+  default?: boolean;
+  cpus: number;
+  memory_mb: number;
+  disk_gb?: number;
+  /** Millionths of `currency` per hour, while awake. */
+  price_micros_per_hour?: number;
+  currency?: string;
+}
+/** Card that asks which env files may be copied to a sandbox service; answered with `{env_files: [path]}` or a denial. */
+export const SANDBOX_ENV_TOOL = "kybern_sandbox_env_files";
+export interface SandboxEnvCardInput {
+  project_id: ProjectId;
+  project_name: string;
+  service: string;
+  service_name: string;
+  env_files: SandboxEnvFile[];
+}
+/** Card with the setup steps an agent worked out; answered with `{steps: [{name, run}]}` or a denial. */
+export const SANDBOX_SETUP_TOOL = "kybern_sandbox_setup";
+export interface SandboxSetupCardInput {
+  project_id: ProjectId;
+  project_name: string;
+  steps: SandboxSetupStep[];
+}
+
+export interface SandboxServiceDisconnectResult {
+  /** False: sandboxes are left there, so nothing was changed. Ask, then call again with `leave_boxes`. */
+  disconnected: boolean;
+  threads?: ThreadId[];
+  /** Sandboxes set up ahead for a project, which no thread uses yet. */
+  prepared: number;
+}
+/** What to show about a thread's sandbox, and to name before it is deleted. */
+export interface SandboxGetResult {
+  /** Every thread in the same sandbox: "Delete sandbox" is about all of them. Empty: it has none now. */
+  threads: ThreadId[];
+  /** The threads with work that isn't saved on this computer yet. */
+  unsaved: ThreadId[];
+  /** The same threads, with the time after which nothing was saved. Show it before deleting without saving. */
+  unsaved_work?: SandboxUnsavedWork[];
+  /** Deleting it was asked for and waits for that work to be saved: asking again is about deleting it without saving. */
+  deleting?: boolean;
+  saved_at?: DateTime;
+  /** The branch the saved work was on. */
+  branch?: string;
+  /** What the last save left behind. */
+  left_out?: SandboxLeftOut[];
+  /** The sandbox vanished at the service, and this is what it took along. Absent once the thread has another one. */
+  lost?: SandboxLost;
+}
+/** What became of a thread's work when its sandbox vanished at the service. */
+export interface SandboxLost {
+  found_at: DateTime;
+  /** The agent worked after the last save. False: nothing was lost. */
+  work_lost: boolean;
+  /** What it did from here on is lost. Absent with `work_lost`: nothing had been saved. */
+  since?: DateTime;
+}
+/** What a thread did in its sandbox that isn't on the daemon's machine. */
+export interface SandboxUnsavedWork {
+  thread_id: ThreadId;
+  /** Everything after this would be lost. Absent: nothing was ever saved. */
+  saved_at?: DateTime;
+}
+export interface SandboxLeftOut {
+  path: string;
+  /** `secret`, `too_large`, `unsafe_path`, `nested_repository`, `unreadable`, `unfinished_merge` or `stash`. */
+  reason: string;
+}
+export interface SandboxDeleteParams {
+  thread_id: ThreadId;
+  /** The threads the user was told about. Refused when others joined since. */
+  threads: ThreadId[];
+  /**
+   * Delete it although this work is lost: exactly what `SandboxGetResult.unsaved_work` said and the user was shown and
+   * accepted. Refused when more would be lost now. Absent: everything is saved first, however long that takes.
+   */
+  without_saving?: SandboxUnsavedWork[];
+}
+export interface SandboxCheckOutResult {
+  path: string;
+  branch: string;
+}
+
+// Between the home machine and a daemon in box mode; clients never call these.
+export interface BoxOpenParams {
+  project_id: ProjectId;
+  project_name: string;
+  project_path: string;
+  checkout_path: string;
+  branch: string;
+  base_branch?: string;
+  thread_id: ThreadId;
+  title: string;
+  provider: ProviderKind;
+  model?: string;
+  effort?: string;
+  permission_mode: PermissionMode;
+  push_through_home?: boolean;
+}
+export interface BoxOpenResult {
+  identity: string;
+  version: string;
+  status: ThreadStatus;
+  head_seq: number;
+  /** The daemon's last starts, oldest first. */
+  starts?: BoxDaemonStart[];
+}
+/** One start of a box daemon. */
+export interface BoxDaemonStart {
+  id: string;
+  /** The newest event it found. */
+  head_seq: number;
+}
+export interface BoxAnswerParams {
+  id: string;
+  result?: JsonValue;
+  error?: { code: number; message: string; data?: JsonValue };
+}
+export interface BoxSaveParams {
+  thread_id: ThreadId;
+  job: string;
+  known: JsonValue;
+  generated: string[];
+}
+export interface BoxRestoreParams {
+  thread_id: ThreadId;
+  job: string;
+  manifest: JsonValue;
+  known: string[];
+  note: string;
+}
+export interface BoxJobResult {
+  /** Absent while it still runs. */
+  done?: JsonValue;
+}
+export interface BoxActivityResult {
+  threads: { thread_id: ThreadId; terminals: number; previews: number; jobs: number }[];
+}
+
+// What sandboxes cost. Every amount is an estimate (running time times the hourly price), in millionths of a currency.
+/** How much this machine's sandboxes may cost in a month. It stops new ones only. */
+export interface SandboxMonthlyLimit {
+  micros: number;
+  /** ISO 4217 code; `USD` when absent. Cost in another currency isn't counted. */
+  currency?: string;
+  /** IANA name of the time zone in which a month begins. Absent: the machine's. */
+  time_zone?: string;
+}
+export interface SandboxesCostParams {
+  /** Both absent: the current month up to now. The Usage page passes its own range. */
+  since?: DateTime;
+  until?: DateTime;
+  /** IANA name of the time zone in which the month begins. */
+  time_zone?: string;
+}
+export interface SandboxMoney {
+  currency: string;
+  micros: number;
+}
+export interface SandboxSpend {
+  /** One for each currency, never converted. Empty: nothing ran, or no price is known. */
+  amounts: SandboxMoney[];
+  /** A part is missing (the computer was off, or a price is unknown): show "at least". */
+  at_least: boolean;
+  running_seconds: number;
+}
+export interface SandboxServiceCost {
+  service: string;
+  service_name: string;
+  cost: SandboxSpend;
+}
+export interface SandboxProjectCost {
+  project_id: ProjectId;
+  /** Absent when the project was removed. */
+  project_name?: string;
+  cost: SandboxSpend;
+}
+/** One sandbox, however many threads share it. */
+export interface SandboxBoxCost {
+  box_id: string;
+  service: string;
+  project_id: ProjectId;
+  /** Set up ahead, to start others from. */
+  prepared: boolean;
+  /** Every thread that was ever in it. */
+  threads: ThreadId[];
+  awake: boolean;
+  cost: SandboxSpend;
+}
+export interface SandboxLimitStatus {
+  limit: SandboxMonthlyLimit;
+  spent_micros: number;
+  /** What new sandboxes count for beyond that: each for its whole first hour. */
+  held_micros: number;
+  left_micros: number;
+  at_least: boolean;
+  /** A new sandbox needs the user's answer. */
+  reached: boolean;
+  month_start: DateTime;
+  month_end: DateTime;
+}
+/** Rows are sorted by cost, the highest first. */
+export interface SandboxesCostResult {
+  /** Always true: show every amount as an estimate. */
+  estimate: boolean;
+  since: DateTime;
+  until: DateTime;
+  total: SandboxSpend;
+  services: SandboxServiceCost[];
+  projects: SandboxProjectCost[];
+  sandboxes: SandboxBoxCost[];
+  /** For the current month, whatever `since` is. Absent without a limit. */
+  limit?: SandboxLimitStatus;
+}
+/** Card that asks before a sandbox is created at the monthly limit; answered with `{allow_once: true}`, `{limit_micros}` (the new limit) or a denial. */
+export const SANDBOX_LIMIT_TOOL = "kybern_sandbox_limit";
+export interface SandboxLimitCardInput {
+  project_id: ProjectId;
+  /** The sandbox that waits to be created. */
+  box_id: string;
+  service: string;
+  service_name: string;
+  status: SandboxLimitStatus;
+  /** What the new one costs while it runs, in millionths of `currency` per hour. */
+  price_micros_per_hour?: number;
+  currency?: string;
+}
+/** "Run on this computer", for a thread whose sandbox failed or is gone. Only ever on the user's own request. */
+export interface SandboxRunHereParams {
+  thread_id: ThreadId;
+  /** Absent: as the project does by default. Always, when work was saved or the thread was started from a branch. */
+  use_worktree?: boolean;
+  /** Absent: the thread's own, but Full access becomes this machine's default. */
+  permission_mode?: PermissionMode;
+  /** Go on although the sandbox has unsaved work, which is deleted with it. Without it: refused with `sandbox_unsaved`. */
+  leave_unsaved?: boolean;
+}
+export interface SandboxRunHereResult {
+  thread: Thread;
+  /** When the work in the new worktree was saved. Absent: there was none. */
+  restored_from?: DateTime;
+  /** The agent did more than what was saved, and that isn't here. */
+  work_left_behind: boolean;
+  left_out?: SandboxLeftOut[];
+}
+
+/** `Problem.subject` of sandbox failures. */
+export const SANDBOX_SUBJECTS = {
+  off: "sandbox_off",
+  notConnected: "sandbox_not_connected",
+  keyRefused: "sandbox_key_refused",
+  keyExpired: "sandbox_key_expired",
+  keyLimited: "sandbox_key_limited",
+  outOfCredit: "sandbox_out_of_credit",
+  planLimit: "sandbox_plan_limit",
+  noCapacity: "sandbox_no_capacity",
+  rateLimited: "sandbox_rate_limited",
+  boxGone: "sandbox_box_gone",
+  boxUnavailable: "sandbox_box_unavailable",
+  projectHasBoxes: "sandbox_project_has_boxes",
+  agentSignedOut: "sandbox_agent_signed_out",
+  agentNotInstalled: "sandbox_agent_not_installed",
+  monthlyLimit: "sandbox_monthly_limit",
+  unsaved: "sandbox_unsaved",
+  notReady: "sandbox_not_ready",
+  asleep: "sandbox_asleep",
+  unreachable: "sandbox_unreachable",
+  unsupported: "sandbox_unsupported",
+} as const;
+/** Sandboxes on this machine. Off by default. */
+export interface SandboxSettings {
+  enabled?: boolean;
+  /** Sandboxes get the user's GitHub login. Absent: when there is one. Change it with `sandbox.github.set`. */
+  github?: boolean | null;
+  /** The same for single projects, which wins over `github`. */
+  github_projects?: { [project: ProjectId]: boolean };
+  /** Absent: no limit. */
+  monthly_limit?: SandboxMonthlyLimit | null;
+  /** What agents may do with sandboxes by themselves. */
+  agents?: SandboxAgentSettings;
+}
+/** The user's limits on agents that use sandboxes. The daemon enforces them. */
+export interface SandboxAgentSettings {
+  /** Sandboxes made by agents that exist at once, sleeping ones included, over all projects. Default 5. */
+  max_sandboxes?: number;
+  /** The most CPUs a sandbox may have that an agent makes. Default 16. */
+  max_cpus?: number;
+  /** Agents that work in sandboxes at once for one thread. Default 12. Those on this computer have their own limit. */
+  max_children?: number;
+}
+
+/** `tool_name` of the card that asks whether agents may use sandboxes. `allow_once` is for this turn and service, `allow_always` for the project. */
+export const SANDBOX_AGENTS_TOOL = "kybern_sandbox_agents";
+/** The input of a {@link SANDBOX_AGENTS_TOOL} card. */
+export interface SandboxAgentsCardInput {
+  project_id: ProjectId;
+  project_name: string;
+  service: string;
+  service_name: string;
+  /** How many sandboxes agents may have at once. */
+  max_sandboxes: number;
+  /** The most CPUs each of them may have. */
+  max_cpus: number;
+}
+/** What to show in a thread about the sandboxes its agents work in: "2 sandboxes, 5 agents, about $0.20 an hour". */
+export interface SandboxAgentsSummary {
+  thread_id: ThreadId;
+  /** The ones that exist. Empty: there is nothing to show. */
+  sandboxes: SandboxAgentsBox[];
+  /** Agents that work in them now. */
+  running: number;
+  /** An estimate for the ones that aren't asleep, in millionths of `currency` per hour. Absent when a price is unknown. */
+  price_micros_per_hour?: number;
+  currency?: string;
+}
+export interface SandboxAgentsBox {
+  box_id: string;
+  service: string;
+  /** What it is called, as in {@link ThreadSandbox}. Absent from an older daemon. */
+  name?: string;
+  /** What the agent calls it. Absent for one that a person made. */
+  label?: string;
+  size?: string;
+  state: SandboxBoxState;
+  /** The threads below the asking one that are in it, finished ones included. */
+  agents: ThreadId[];
+  price_micros_per_hour?: number;
+  currency?: string;
+}
+/** Params: a {@link SandboxAgentsSummary}, for every thread above an agent that changed. */
+export const SANDBOX_AGENTS_CHANGED_NOTIFICATION = "sandboxes.agents.changed";
+
+/** How an agent can be signed in for sandboxes: in the browser, by pasting a token of `claude setup-token` or an API key (both
+ *  with `sandbox.sign_ins.set_key`), or with an account of the daemon's machine. */
+export type SandboxSignInMethod = "browser" | "setup_token" | "api_key" | "account";
+export type SandboxSignInSource =
+  /** Made for sandboxes in the browser, apart from the normal login. */
+  | { kind: "browser" }
+  /** A pasted `claude setup-token` token. Only its form was checked, and when it ends is unknown (no `expires_at`). */
+  | { kind: "setup_token" }
+  | { kind: "api_key"; variable: string }
+  /** `default` is the terminal login. Sandboxes borrow it for a short time. */
+  | { kind: "account"; account: string };
+/** `automatic`: the sandbox service's own sign-in where it has one, else Kybern's. `kybern`: always Kybern's. */
+export type SandboxSignInPreference = "automatic" | "kybern";
+/** One agent at one connected sandbox service. */
+export interface SandboxServiceSignIn {
+  service: string;
+  /** Whose sign-in a new sandbox there uses, as far as it is known. A project with its own GitHub switch can differ where
+   *  `SandboxServiceInfo.sign_ins_bring_others`. */
+  through: "service" | "kybern" | "nobody";
+  /** Whether the service has one. Absent: it doesn't tell, so the next new sandbox finds out; don't stop a thread for it. */
+  service_has?: boolean;
+}
+/** An agent's sign-in for sandboxes. Never carries a token or a key. */
+export interface SandboxSignIn {
+  agent: ProviderKind;
+  /** Of Kybern's own sign-in, which every service can use. */
+  status: "signed_in" | "expired" | "signed_out";
+  source?: SandboxSignInSource;
+  expires_at?: string;
+  /** What this agent offers, the best one first. */
+  methods: SandboxSignInMethod[];
+  /** The variables an API key can be for; the first is the usual one. */
+  key_variables?: string[];
+  prefer?: SandboxSignInPreference;
+  /** Every connected service that can run this agent. */
+  services?: SandboxServiceSignIn[];
+}
+/** A browser sign-in for sandboxes while it runs, and for a few minutes after. */
+export interface SandboxSignInFlow {
+  id: string;
+  agent: ProviderKind;
+  phase: "starting" | "waiting" | "checking" | "signed_in" | "failed" | "canceled";
+  /** For a browser on any computer. It ends with a code for `sandbox.sign_ins.submit_code`. */
+  page?: string;
+  /** Finishes by itself, but only in a browser on the daemon's own machine. */
+  local_page?: string;
+  /** The last code didn't work; another one is awaited. */
+  code_rejected?: boolean;
+  expires_at: string;
+  /** While `phase` is `failed`. */
+  problem?: Problem;
+}
+/** Whether sandboxes get the user's GitHub login, so `git push` and `gh` work in them. A token that was handed out can't be
+ *  taken back by Kybern: turning this off stops new use, and only revoking the token at GitHub ends it. */
+export interface SandboxGithub {
+  /** What a sandbox gets if it starts now: the switch is on and there is a login. */
+  enabled: boolean;
+  /** The switch for all sandboxes. Absent: on when there is a login. */
+  setting?: boolean;
+  /** The asked project's own switch, which wins. */
+  project_setting?: boolean;
+  /** Absent: the asked project's origin isn't on GitHub. */
+  host?: string;
+  /** The GitHub CLI's login on the daemon's machine, or a token pasted for sandboxes, which is used first. */
+  source?: "gh" | "token";
+  /** Why there is no login, or that GitHub refused it. A sandbox starts without one. */
+  problem?: Problem;
+}
+/** Params: a {@link SandboxSignInFlow}. Sent to clients that may start one. Read `sandbox.sign_ins.list` again once it is `signed_in`. */
+export const SANDBOX_SIGN_IN_CHANGED_NOTIFICATION = "sandbox.sign_ins.changed";
+
 export type DelegationRole = "implementation" | "research" | "review" | "design" | "test" | "general";
-export type DelegationWorkspace = "shared" | "worktree";
+export type DelegationWorkspace = "shared" | "worktree" | "sandbox";
 export type DelegationStatus = "running" | "completed" | "failed" | "cancelled" | "interrupted";
 /** A delegated child's own worktree: `kept` stays on disk because it was dirty or unmerged. */
 export type WorktreeState = "active" | "kept" | "removed";
@@ -2335,6 +2910,8 @@ export interface ThreadsCreateParams {
   members?: string[];
   /** Group projects: base branch per member path (worktree fork point, or the branch a local checkout switches to). */
   base_branches?: Record<string, string>;
+  /** Run the agent in a sandbox. Needs `sandboxes.v1`, `Settings.sandboxes.enabled` and a git project; the thread opens at once and `Thread.sandbox` says how far it is. */
+  sandbox?: SandboxRequest;
 }
 
 export interface ThreadsGetParams {
@@ -3336,6 +3913,8 @@ export interface Settings {
   /** The MCP gateway (Settings → Tools). Absent: off, no servers. The daemon owns `servers` (`mcp.servers.save`);
    *  the switch and the per-project and per-thread choices are saved with the rest of the settings. */
   mcp_gateway?: McpGatewaySettings;
+  /** Threads that run in a sandbox. Absent: off. */
+  sandboxes?: SandboxSettings;
 }
 
 // ---- MCP gateway (Settings → Tools) ----
@@ -3359,6 +3938,8 @@ export interface McpServer {
   enabled?: boolean;
   /** "Available to my other machines". Absent: on. */
   share_with_machines?: boolean;
+  /** Whether agents in sandboxes may use it. Left out: yes for a server on the internet, no for a program or an address of the own network. */
+  in_sandboxes?: boolean | null;
   /** Stdio only. Absent: shared. */
   process?: McpProcessMode;
   oauth?: McpOAuthConfig | null;
@@ -5881,6 +6462,26 @@ export interface Methods {
   /** Called on the daemon of the computer with the browser. A failure (port busy, no handoff) falls back to a code. */
   "providers.accounts.login.handoff": [LoginHandoffParams, LoginHandoffResult];
   "requests.login.handoff": [RequestsLoginHandoffParams, LoginHandoffResult];
+  /** `check` asks GitHub whether it still takes the login. */
+  "sandbox.github.get": [{ project_id?: ProjectId | null; check?: boolean }, SandboxGithub];
+  /** With `project_id` only for that project. Without `enabled`: a project follows the switch for all, and that one is on when there is a login. */
+  "sandbox.github.set": [{ project_id?: ProjectId | null; enabled?: boolean | null }, SandboxGithub];
+  /** A token for github.com, which can be limited to some repositories. */
+  "sandbox.github.set_token": [{ token: string }, SandboxGithub];
+  "sandbox.github.remove_token": [Empty, SandboxGithub];
+  "sandbox.sign_ins.list": [Empty, { sign_ins: SandboxSignIn[] }];
+  /** Claude Code only. A second start joins the one that runs. */
+  "sandbox.sign_ins.start": [{ agent: ProviderKind }, SandboxSignInFlow];
+  "sandbox.sign_ins.get": [{ id: string }, SandboxSignInFlow];
+  "sandbox.sign_ins.submit_code": [{ id: string; code: string }, SandboxSignInFlow];
+  "sandbox.sign_ins.cancel": [{ id: string }, SandboxSignInFlow];
+  /** `variable` is one of the agent's `key_variables`; left out, the first. The key is checked where its provider has a cheap way. */
+  "sandbox.sign_ins.set_key": [{ agent: ProviderKind; variable?: string | null; key: string }, SandboxSignIn];
+  /** Codex only. Without `account`, whichever account is the default. */
+  "sandbox.sign_ins.use_account": [{ agent: ProviderKind; account?: string | null }, SandboxSignIn];
+  /** Whose sign-in new sandboxes use for the agent. */
+  "sandbox.sign_ins.prefer": [{ agent: ProviderKind; prefer: SandboxSignInPreference }, SandboxSignIn];
+  "sandbox.sign_ins.remove": [{ agent: ProviderKind }, SandboxSignIn];
   "providers.accounts.login.handoff.cancel": [LoginHandoffCancelParams, Empty];
   /** Sent to the thread's own daemon after the client opened the page itself, or when the user dismissed it. */
   "threads.browser.resolve": [{ thread_id: ThreadId; request_id: Uuid; outcome: BrowserOpenOutcome; opened_on?: string | null }, Empty];
@@ -5951,6 +6552,20 @@ export interface Methods {
   "mcp.signout": [{ name: string }, McpServersListResult];
   "mcp.check": [{ name: string }, McpServerEntry];
   "mcp.icon": [McpIconParams, McpIconResult];
+  "sandboxes.services.list": [SandboxServicesListParams, { services: SandboxServiceInfo[] }];
+  "sandboxes.services.connect": [{ service: string; api_key: string }, SandboxServiceConnectResult];
+  "sandboxes.services.disconnect": [SandboxServiceDisconnectParams, SandboxServiceDisconnectResult];
+  /** Joins the one that already waits for this service. */
+  "sandboxes.connect.start": [{ service: string }, SandboxConnectFlow];
+  "sandboxes.connect.get": [{ id: string }, SandboxConnectFlow];
+  "sandboxes.connect.cancel": [{ id: string }, SandboxConnectFlow];
+  "sandboxes.project.get": [{ project_id: ProjectId; service: string }, SandboxProjectInfo];
+  "sandboxes.project.update": [SandboxProjectUpdateParams, SandboxProjectInfo];
+  "sandboxes.sizes": [{ service: string }, { sizes: SandboxSizeInfo[] }];
+  "sandboxes.cost": [SandboxesCostParams, SandboxesCostResult];
+  "sandboxes.agents.get": [{ thread_id: ThreadId }, SandboxAgentsSummary];
+  /** Stop every agent below a thread that works in a sandbox. Their work is kept, and sandboxes nobody else uses go to sleep. */
+  "sandboxes.agents.stop": [{ thread_id: ThreadId }, { stopped: ThreadId[] }];
   "integrations.list": [{ project_id: ProjectId; provider: ProviderKind }, IntegrationsCatalog];
   "integrations.change": [{ project_id: ProjectId; provider: ProviderKind; id: string; kind: IntegrationKind; scope?: string | null; action: IntegrationAction }, IntegrationChangeResult];
   "integrations.login": [{ thread_id: ThreadId; name: string }, TerminalInfo];
@@ -6124,6 +6739,20 @@ export interface Methods {
   "peer.thread.create": [ThreadsCreateParams, Thread];
   "peer.thread.send": [ThreadsSendParams, ThreadsSendResult];
   "peer.asset.put": [PeerAssetPutParams, { have: number }];
+  "box.open": [BoxOpenParams, BoxOpenResult];
+  "box.asset.put": [PeerAssetPutParams, { have: number }];
+  "box.answer": [BoxAnswerParams, {}];
+  "box.commits": [{ thread_id: ThreadId }, { commits: string[] }];
+  "box.save": [BoxSaveParams, BoxJobResult];
+  "box.restore": [BoxRestoreParams, BoxJobResult];
+  "box.leave": [{ thread_id: ThreadId }, {}];
+  "box.activity": [{}, BoxActivityResult];
+  "sandbox.get": [{ thread_id: ThreadId }, SandboxGetResult];
+  "sandbox.sleep": [{ thread_id: ThreadId }, {}];
+  "sandbox.delete": [SandboxDeleteParams, {}];
+  "sandbox.check_out": [{ thread_id: ThreadId }, SandboxCheckOutResult];
+  "sandbox.retry": [{ thread_id: ThreadId }, Thread];
+  "sandbox.run_here": [SandboxRunHereParams, SandboxRunHereResult];
   "threads.fork_note": [{ thread_id: ThreadId }, ThreadsForkNoteResult];
   "threads.fork_to_machine": [ThreadsForkToMachineParams, ThreadsForkToMachineResult];
   "peer.fork": [PeerForkParams, PeerForkResult];

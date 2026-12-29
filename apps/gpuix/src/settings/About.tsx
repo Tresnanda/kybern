@@ -99,7 +99,7 @@ export function About() {
 /** Under the last section: the brand marks Settings → Tools draws (`mcp/brands.ts`). */
 function Notice() {
   const t = useTheme()
-  return <div testId="about-trademarks" style={{ display: 'flex', paddingLeft: 2 }}><Label color={t.textTertiary} size={12} lineHeight={17}>Logos are trademarks of their owners.</Label></div>
+  return <div testId="about-trademarks" style={{ display: 'flex', paddingLeft: 2 }}><Label color={t.textTertiary} size={12} lineHeight={17}>{'Logos are trademarks of their owners, among them the Boat and instabox marks.'}</Label></div>
 }
 
 /** The `kybern` command shipped inside the app: a link made here (macOS, a Linux AppImage), or the installer's or package's own (Windows, deb, rpm). */

@@ -105,7 +105,7 @@ pub(crate) fn filter_cookie(cookie: &str, is_secret: IsSecret) -> Option<String>
     (!kept.is_empty()).then(|| kept.join("; "))
 }
 
-fn filter_query(target: &str, is_secret: IsSecret) -> String {
+pub(crate) fn filter_query(target: &str, is_secret: IsSecret) -> String {
     let Some((path, query)) = target.split_once('?') else { return target.to_string() };
     let kept: Vec<&str> = query.split('&').filter(|pair| !is_secret(pair.split_once('=').map_or("", |(_, value)| value))).collect();
     if kept.is_empty() { path.to_string() } else { format!("{path}?{}", kept.join("&")) }
@@ -223,6 +223,11 @@ pub(crate) fn is_kybern_credential(state: &AppState, value: &str) -> bool {
 
 /// Axum handler for every method on `/preview-proxy/{ticket}` and below.
 pub async fn serve(State(state): State<AppState>, request: Request) -> Response {
+    let ticket = request.uri().path().strip_prefix(PREFIX).and_then(|rest| rest.split('/').next()).unwrap_or_default().to_string();
+    if state.previews.is_box(&ticket) {
+        let answer = crate::sandbox::http::preview(&state, &ticket, false, request).await;
+        return answer.unwrap_or_else(|| plain(StatusCode::NOT_FOUND, "not found"));
+    }
     let is_secret = |value: &str| is_kybern_credential(&state, value);
     handle(&state.previews, request, &is_secret).await
 }
@@ -234,12 +239,14 @@ pub async fn handle(tickets: &super::tickets::PreviewTickets, request: Request, 
     let Some(info) = tickets.lookup(ticket) else { return plain(StatusCode::NOT_FOUND, "not found") };
     let TicketKind::Proxy { port } = info.kind else { return plain(StatusCode::NOT_FOUND, "not found") };
 
-    let is_upgrade =
-        request.headers().get(header::UPGRADE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
-    if is_upgrade {
+    if is_websocket(request.headers()) {
         return upgrade(request, port, target, is_secret).await;
     }
     forward(request, port, target, is_secret).await
+}
+
+pub(crate) fn is_websocket(headers: &HeaderMap) -> bool {
+    headers.get(header::UPGRADE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
 }
 
 async fn forward(request: Request, port: u16, target: String, is_secret: IsSecret<'_>) -> Response {
@@ -276,49 +283,62 @@ async fn forward(request: Request, port: u16, target: String, is_secret: IsSecre
 async fn upgrade(request: Request, port: u16, target: String, is_secret: IsSecret<'_>) -> Response {
     let target = filter_query(&target, is_secret);
     let (mut parts, _body) = request.into_parts();
-    let requested: Vec<String> = parts
-        .headers
+    let requested = requested_protocols(&parts.headers);
+    let app_headers = upstream_request_headers(&parts.headers, port, is_secret);
+    let socket = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
+        Ok(socket) => socket,
+        Err(rejection) => return rejection.into_response(),
+    };
+    socket
+        .protocols(requested.clone())
+        .on_upgrade(move |client| async move { pump(client, connect_loopback(port, target, requested, app_headers).await).await })
+}
+
+pub(crate) fn requested_protocols(headers: &HeaderMap) -> Vec<String> {
+    headers
         .get_all("sec-websocket-protocol")
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(','))
         .map(|p| p.trim().to_string())
         .filter(|p| !p.is_empty())
-        .collect();
-    let app_headers = upstream_request_headers(&parts.headers, port, is_secret);
-    let socket = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
-        Ok(socket) => socket,
-        Err(rejection) => return rejection.into_response(),
-    };
-    socket.protocols(requested.clone()).on_upgrade(move |client| async move { pump(client, port, target, requested, app_headers).await })
+        .collect()
 }
 
 fn close_reason(code: u16, reason: &'static str) -> Message {
     Message::Close(Some(CloseFrame { code, reason: reason.into() }))
 }
 
-async fn pump(mut client: WebSocket, port: u16, target: String, protocols: Vec<String>, app_headers: HeaderMap) {
-    use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest as _};
-    let Some(socket) = loopback_socket(port).await else {
-        let _ = client.send(close_reason(1011, "upstream unavailable")).await;
-        return;
-    };
-    let upstream = async {
-        let mut request = format!("ws://localhost:{port}{target}").into_client_request().ok()?;
-        let headers = request.headers_mut();
-        headers.insert(header::HOST, HeaderValue::from_str(&format!("localhost:{port}")).ok()?);
-        headers.insert(header::ORIGIN, HeaderValue::from_str(&format!("http://localhost:{port}")).ok()?);
-        for name in [header::COOKIE, header::AUTHORIZATION] {
-            if let Some(value) = app_headers.get(&name) {
-                headers.insert(name, value.clone());
-            }
+async fn connect_loopback(
+    port: u16,
+    target: String,
+    protocols: Vec<String>,
+    app_headers: HeaderMap,
+) -> Option<tokio_tungstenite::WebSocketStream<TcpStream>> {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+    let socket = loopback_socket(port).await?;
+    let mut request = format!("ws://localhost:{port}{target}").into_client_request().ok()?;
+    let headers = request.headers_mut();
+    headers.insert(header::HOST, HeaderValue::from_str(&format!("localhost:{port}")).ok()?);
+    headers.insert(header::ORIGIN, HeaderValue::from_str(&format!("http://localhost:{port}")).ok()?);
+    for name in [header::COOKIE, header::AUTHORIZATION] {
+        if let Some(value) = app_headers.get(&name) {
+            headers.insert(name, value.clone());
         }
-        if !protocols.is_empty() {
-            headers.insert("sec-websocket-protocol", HeaderValue::from_str(&protocols.join(", ")).ok()?);
-        }
-        tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::client_async(request, socket)).await.ok()?.ok()
-    };
-    let Some((upstream, _)) = upstream.await else {
+    }
+    if !protocols.is_empty() {
+        headers.insert("sec-websocket-protocol", HeaderValue::from_str(&protocols.join(", ")).ok()?);
+    }
+    Some(tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::client_async(request, socket)).await.ok()?.ok()?.0)
+}
+
+/// Carry a page's WebSocket both ways until either side ends it. Without an `upstream` the page is told so.
+pub(crate) async fn pump<S>(mut client: WebSocket, upstream: Option<tokio_tungstenite::WebSocketStream<S>>)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use tokio_tungstenite::tungstenite;
+    let Some(upstream) = upstream else {
         let _ = client.send(close_reason(1011, "upstream unavailable")).await;
         return;
     };

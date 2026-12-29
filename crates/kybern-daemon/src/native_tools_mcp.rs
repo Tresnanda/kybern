@@ -236,6 +236,22 @@ pub(crate) fn routes() -> Router<AppState> {
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
 }
 
+/// The same for the agents of a box. Its daemon listens beyond its own machine, and this is for that machine alone.
+pub(crate) fn box_routes() -> Router<AppState> {
+    async fn only_here(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
+        let peer = request.extensions().get::<axum::extract::ConnectInfo<SocketAddr>>().map(|info| info.0);
+        if !peer.is_some_and(|peer| peer.ip().is_loopback()) {
+            return no_store(StatusCode::FORBIDDEN.into_response());
+        }
+        next.run(request).await
+    }
+    Router::new()
+        .route("/native-tools/mcp", post(handle))
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
+        .merge(crate::mcp_gateway::relay::routes())
+        .layer(axum::middleware::from_fn(only_here))
+}
+
 /// `kybern askpass`: one prompt from a command in an agent session. The reply
 /// is `{"answer": ...}` or `{"cancelled": true, "message": ...}`; it is never
 /// cached, logged or kept.
@@ -474,6 +490,7 @@ async fn handle(State(state): State<AppState>, uri: Uri, headers: HeaderMap, bod
                 .or_else(|| crate::visuals::call_budget(name, &arguments))
                 .or_else(|| crate::orchestrator::request_call_budget(name, &arguments))
                 .unwrap_or(Duration::from_secs(65));
+            let budget = if state.box_home.is_some() { crate::orchestrator::box_tools::call_budget(name, budget) } else { budget };
             let response = tokio::time::timeout(
                 budget,
                 state.orchestrator.execute_native_app_tool_call(

@@ -31,6 +31,7 @@ import { SPACE_COPY, inSpace } from '../../../../packages/kybern-client/src/spac
 import { switchSpace, useCurrentSpaceId } from '../spaces/current.ts'
 import { openSpaceEditor } from '../spaces/ui.ts'
 import { useSpaces } from '../spaces/store.ts'
+import { useSandboxesOn } from '../sandboxes/store.ts'
 import { SpaceLogo } from '../spaces/SpaceLogo.tsx'
 import { Label, ProviderMark, useTheme } from '../ui.tsx'
 import { N } from './glyphs.ts'
@@ -105,6 +106,7 @@ function PaletteDialog() {
   const rowRefs = useRef(new Map<number, PublicInstance>())
   const close = () => setNav({ paletteOpen: false })
 
+  const sandboxesOn = useSandboxesOn()
   const groups = useMemo(() => {
     const kbd = (keys: string[]) => <Kbd keys={keys} />
     const projectName = (id: string) => (isFreeChatProject(id) ? 'Free chat' : (projects.find((p) => p.id === id)?.name ?? ''))
@@ -226,6 +228,8 @@ function PaletteDialog() {
           run: () => { goPage('tasks'); openTask(task.id) },
         })),
     ]
+    // Found by name only: the list that opens is for what is used all day.
+    const sandboxItems: Item[] = sandboxesOn && query.trim() ? [{ id: 'sandboxes-open', label: 'Open Sandboxes', keywords: 'sandboxes cloud boat instabox asleep', group: 'Suggested', icon: <Icon source={N.sandboxes} size={15} color={muted(t, 1)} />, run: () => goPage('sandboxes') }] : []
     const themeItems: Item[] = [
       {
         id: 'theme',
@@ -260,7 +264,7 @@ function PaletteDialog() {
       { id: 'note-open', label: 'Open Notes', keywords: 'notes open list pages', group: 'Notes', icon: <Icon source={N.note} size={15} color={muted(t, 1)} />, run: () => goPage('notes') },
       ...notes.filter((n) => !n.deleted_at && inSpace(n.project_id, projects, spaceId)).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 50).map((note): Item => ({ id: `note:${note.id}`, label: note.title || 'Untitled', keywords: `${note.title} ${note.preview}`, group: 'Notes', icon: <Icon source={N.note} size={15} color={muted(t, 1)} />, run: () => openNote(note.id) })),
     ]
-    const all = [...actions, ...threadItems, ...noteItems, ...taskItems, ...projectItems, ...themeItems]
+    const all = [...actions, ...threadItems, ...noteItems, ...taskItems, ...sandboxItems, ...projectItems, ...themeItems]
     const q = query.trim().toLowerCase()
     // The daemon matched these on their title or messages, so they skip the label filter; they follow the listed threads.
     const archivedItems: Item[] = archived.query.toLowerCase() === q
@@ -290,7 +294,7 @@ function PaletteDialog() {
     const matched = q ? [...all.filter((item) => `${item.label} ${item.keywords}`.toLowerCase().includes(q)), ...archivedItems] : all
     const order: Item['group'][] = ['Suggested', 'Threads', 'Notes', 'Tasks', 'Projects', 'Themes']
     return order.map((group) => ({ group, items: matched.filter((item) => item.group === group) })).filter((g) => g.items.length > 0)
-  }, [archived, notes, threads, projects, taskMap, spaceId, spaces, spacesOn, selectedId, inSplit, history, settingsOpen, page, query, t, renamable, groupsOn, renderer])
+  }, [archived, notes, threads, projects, taskMap, spaceId, spaces, spacesOn, selectedId, inSplit, history, settingsOpen, page, query, t, renamable, groupsOn, renderer, sandboxesOn])
 
   const flat = groups.flatMap((g) => g.items)
   const active = Math.min(highlight, Math.max(0, flat.length - 1))

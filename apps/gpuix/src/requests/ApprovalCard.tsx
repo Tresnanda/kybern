@@ -1,7 +1,9 @@
 // Every tool approval and consent request (command, file edit, plan, connector, computer use, note or task change,
 // permissions) as Direction B's option list: header, what is asked, numbered rows, hint line.
+import { threadFolder } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { useEffect, useState } from 'react'
 import type { ApprovalRequest, ThreadId } from '../../../../packages/kybern-client/src/types.ts'
+import { ServiceTile } from '../sandboxes/ServiceTile.tsx'
 import { useApp } from '../state.ts'
 import { ICONS } from '../icons.tsx'
 import { cancelTurn, chooseRow, handleCardKey, sendDecline } from './actions.ts'
@@ -20,7 +22,7 @@ export function folderLabel(cwd: string | undefined): string | undefined {
 
 export function ApprovalCard({ threadId, approval, count }: { threadId: ThreadId; approval: ApprovalRequest; count: number }) {
   const provider = useApp((s) => s.open.thread?.provider.kind)
-  const cwd = useApp((s) => s.open.thread?.cwd)
+  const cwd = useApp((s) => (s.open.thread ? threadFolder(s.open.thread) : undefined))
   const card = approvalCard(approval, provider)
   const ui = useCardUi(approval.id)
   const [note, setNote] = useState('')
@@ -30,12 +32,13 @@ export function ApprovalCard({ threadId, approval, count }: { threadId: ThreadId
   const last = rows.length - 1
   const sending = ui.sending !== null
   const highlight = Math.min(ui.highlight, last)
-  const chip = card.chip ?? (folderLabel(cwd) ? { label: folderLabel(cwd)! } : undefined)
+  // A card about a project's sandboxes, or about GitHub, has nothing to do with the folder.
+  const chip = card.chip ?? (!card.service && card.kind !== 'pull' && folderLabel(cwd) ? { label: folderLabel(cwd)! } : undefined)
   const toggle = () => patchCardUi(approval.id, { expanded: !ui.expanded })
   const back = () => patchCardUi(approval.id, { note: false })
   return (
     <CardShell testId="approval-panel" onKey={(e) => (isPrimaryNotAltGr(e.modifiers) && e.key === 'e' ? (toggle(), true) : handleCardKey(approval, threadId, e.key ?? ''))}>
-      <RequestHeader glyph={GLYPHS[card.glyph]} title={card.title} chip={chip} chipGlyph={card.chip ? undefined : ICONS.folder} badge={count > 1 ? `1 of ${count}` : undefined} meta={card.meta} />
+      <RequestHeader glyph={GLYPHS[card.glyph]} title={card.title} chip={chip} chipGlyph={card.chip ? undefined : ICONS.folder} badge={count > 1 ? `1 of ${count}` : undefined} meta={card.meta} tileMark={card.service ? <ServiceTile service={card.service} size={20} /> : undefined} />
       <WellFor well={card.well} expanded={ui.expanded} onToggle={toggle} />
       <OptionList label={card.title}>
         {rows.map((row, i) => {
@@ -59,7 +62,7 @@ export function ApprovalCard({ threadId, approval, count }: { threadId: ThreadId
           // A harness that drops a deny's reason gets the note as the next message (`sendDecline`): say so before it goes.
           ? <><Kbd keys={['↵']} /><HintText>{forwardsDeclineReason(approval, provider) ? 'to send your note' : 'to send it as your next message'}</HintText><HintText>·</HintText><Kbd keys={['esc']} /><HintText>to go back</HintText></>
           : <><Kbd keys={['↑', '↓']} /><HintText>to move</HintText><HintText>·</HintText><Kbd keys={['1']} /><HintText>–</HintText><Kbd keys={[String(rows.length)]} /><HintText>or</HintText><Kbd keys={['↵']} /><HintText>to choose</HintText></>}
-        right={sending || ui.note ? undefined : <CancelLink onClick={() => cancelTurn(threadId, false)} />}
+        right={sending || ui.note || card.noTurn ? undefined : <CancelLink onClick={() => cancelTurn(threadId, false)} />}
       />
     </CardShell>
   )

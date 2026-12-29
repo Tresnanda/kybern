@@ -14,10 +14,13 @@ import { FileTreeRow, flattenItems } from "../components/beui/FileTree";
 export function Files({
   project,
   threadId,
+  sandbox = false,
   reveal,
 }: {
   project: Project;
   threadId?: string;
+  /** The thread's folder is in its sandbox: list, search and open that one, not the project's on the computer. */
+  sandbox?: boolean;
   reveal?: string;
 }) {
   const [folders, setFolders] = useState<Record<string, FileEntry[]>>({});
@@ -27,11 +30,12 @@ export function Files({
   const [matches, setMatches] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
+  const root = sandbox && threadId ? { project_id: project.id, thread_id: threadId } : { project_id: project.id };
   async function load(path: string) {
     setLoading((s) => new Set(s).add(path));
     setError("");
     try {
-      const result = await rpc("files.list", { project_id: project.id, path });
+      const result = await rpc("files.list", { ...root, path });
       setFolders((s) => ({ ...s, [path]: result.entries }));
     } catch (e) {
       setError(errorText(e, "open that folder"));
@@ -56,7 +60,7 @@ export function Files({
     if (!query.trim()) return;
     const timer = setTimeout(() => {
       void rpc("files.search", {
-        project_id: project.id,
+        ...root,
         query: query.trim(),
         limit: 100,
       })
@@ -143,6 +147,7 @@ export function Files({
                   projectId: project.id,
                   path: entry.path,
                   ...(threadId ? { threadId } : {}),
+                  ...(sandbox ? { scope: "thread" } : {}),
                 },
               });
           }}

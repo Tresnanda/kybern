@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { RpcCallError } from "../src/client.ts";
 import { OfflineError } from "../src/machineClient.ts";
-import { describeProblem, plainSentence } from "../src/problems.ts";
+import * as problems from "../src/problems.ts";
+import { SANDBOX_SUBJECTS } from "../src/types.ts";
 
+const { describeProblem, describeSandboxProblem, describeTurnFailure, mainSandboxProblem, plainSentence, sandboxFixes } = problems;
 const rpc = (code, message, data) => new RpcCallError({ code, message, ...(data ? { data } : {}) });
 
 /** Words that never belong in a headline (the spec's copy rules). */
@@ -151,4 +153,71 @@ test("a named Antigravity sign-in keeps agy's words in the detail and never says
   const replaced = describeProblem({ message: "x", data: { problem: { kind: "conflict", subject: "antigravity_shared_login", detail: "changed" } } }, { action: "sign in", machine: "MacBook" });
   assert.equal(replaced.title, "Antigravity may have replaced MacBook's own sign-in");
   assert.doesNotMatch(replaced.body, /code/);
+});
+
+test("a sandbox's missing sign-in keeps the daemon's words and its fix", () => {
+  const problem = {
+    kind: "signed_out",
+    subject: "sandbox_agent_signed_out",
+    title: "Sign in to Claude Code for sandboxes",
+    hint: "Sign in once, and every sandbox uses it.",
+    action: { id: "sandbox_sign_in", label: "Sign in", params: { agent: "claude-code" } },
+    detail: "there is no sign-in for sandboxes",
+  };
+  const shown = describeProblem(new RpcCallError({ code: -32003, message: "x", data: { problem } }), { action: "start the thread" });
+  const turn = describeTurnFailure({ error: "401", problem }, { provider: "claude-code" });
+  for (const view of [shown, turn]) {
+    assert.equal(view.title, problem.title);
+    assert.equal(view.body, problem.hint);
+    assert.deepEqual(view.action, problem.action);
+    assert.equal(view.detail, problem.detail);
+  }
+  // A phone doesn't sign in on a computer.
+  assert.equal(describeTurnFailure({ error: "401", problem }, { provider: "claude_code", phone: true }).action, undefined);
+});
+
+/** Words that people don't read about sandboxes (`docs/design/sandboxes.md`). */
+const SANDBOX_JARGON = /\b(box|daemon|token|rpc|error|chat)\b/i;
+const SANDBOX_PROBLEM_SUBJECTS = [...Object.values(SANDBOX_SUBJECTS), "sandbox_sign_in", "sandbox_github", "sandbox_setup", "sandbox_of_tomorrow"];
+
+for (const subject of SANDBOX_PROBLEM_SUBJECTS) {
+  test(`${subject} has a headline and one sentence of help without the daemon's words`, () => {
+    const view = describeSandboxProblem({ kind: "internal", subject, detail: "the service said: status 418" });
+    assert.match(view.title, /^[A-Z].*[^.]$/);
+    assert.match(view.body, /^[A-Z][^.]*\.$/);
+    assert.doesNotMatch(`${view.title} ${view.body}`, SANDBOX_JARGON);
+    assert.doesNotMatch(view.title, JARGON);
+    assert.doesNotMatch(view.title, /^Couldn't start the sandbox$/, "words of its own");
+    // A project's sandboxes are no failure, and the headline has their number.
+    assert.equal(view.detail, subject === SANDBOX_SUBJECTS.projectHasBoxes ? "" : "the service said: status 418");
+    assert.ok(view.secondary);
+    // A turn that failed for it says the same, not that the agent stopped.
+    assert.equal(describeTurnFailure({ error: "x", problem: { kind: "signed_out", subject } }, { provider: "codex" }).title, view.title);
+  });
+}
+
+test("the daemon names the service, and its fixes come along with their parameters", () => {
+  const problem = {
+    kind: "conflict", subject: SANDBOX_SUBJECTS.unsaved, title: "Some work is only in this sandbox", hint: "It would be deleted.", detail: "unsaved",
+    action: { id: "sandbox_retry", label: "Try again" },
+    secondary: { id: "sandbox_run_here", label: "Run here without it", params: { leave_unsaved: true } },
+  };
+  const view = describeSandboxProblem(problem);
+  assert.deepEqual([view.title, view.body, view.action, view.secondary], [problem.title, problem.hint, problem.action, problem.secondary]);
+  assert.deepEqual(sandboxFixes(problem), [problem.action, problem.secondary]);
+});
+
+test("a failed sandbox always offers to try again and to run on this computer, after the fix", () => {
+  const key = { kind: "signed_out", subject: SANDBOX_SUBJECTS.keyExpired, title: "Your Boat API key has expired", action: { id: "sandbox_settings", label: "Add a new key" }, secondary: { id: "sandbox_retry", label: "Try again" } };
+  assert.deepEqual(sandboxFixes(key).map((fix) => fix.id), ["sandbox_settings", "sandbox_retry", "sandbox_run_here"]);
+  assert.deepEqual(sandboxFixes(undefined).map((fix) => fix.id), ["sandbox_retry", "sandbox_run_here"]);
+});
+
+test("of several sandbox problems the one the person can fix is shown", () => {
+  const of = (subject) => ({ kind: "internal", subject });
+  const [busy, gone, key, off] = [SANDBOX_SUBJECTS.rateLimited, SANDBOX_SUBJECTS.unreachable, SANDBOX_SUBJECTS.keyRefused, SANDBOX_SUBJECTS.off].map(of);
+  assert.equal(mainSandboxProblem([busy, null, gone, key]), key);
+  assert.equal(mainSandboxProblem([key, off]), off);
+  assert.equal(mainSandboxProblem([undefined, of("something_new"), busy]), busy);
+  assert.equal(mainSandboxProblem([null, undefined]), undefined);
 });

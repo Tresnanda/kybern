@@ -18,7 +18,8 @@ import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { BLUR, DISTANCE, DURATION, EASE } from '../motion/kit.tsx'
 import { ink, REDUCED_MOTION, useTheme } from '../ui.tsx'
 import type { Theme } from '../theme.ts'
-import { HAIRLINE, treeSegments, type Joint, type Segment, type TreeShape } from './geometry.ts'
+import { useScaleFactor } from '../native/layout-hooks.ts'
+import { lineAt, treeSegments, type Joint, type Segment, type TreeShape } from './geometry.ts'
 
 export { flatTree, ELBOW, HAIRLINE, TICK_GAP, type Joint, type TreeShape } from './geometry.ts'
 
@@ -106,11 +107,11 @@ const REST: Record<Segment['draw'], PaintTransformValue> = {
  * pixel). The box keeps an interior beside the border at 1x (a box the border fills paints nothing there). At 2x the
  * border paints the same device pixel the fill did. `verify.lines.ts` checks both densities.
  */
-function hairline(segment: Segment, color: string) {
+function hairline(segment: Segment, line: number, color: string) {
   // Ticks draw along x; stems, rails and the stem below a row along y.
   return segment.draw === 'right'
-    ? { width: segment.width, height: 2, borderTopWidth: HAIRLINE, borderColor: color }
-    : { width: 2, borderLeftWidth: HAIRLINE, borderColor: color }
+    ? { width: segment.width, height: 2, borderTopWidth: line, borderColor: color }
+    : { width: 2, borderLeftWidth: line, borderColor: color }
 }
 /** Opacity reaches full a quarter of the way in, so the line reads as drawing rather than fading. */
 const DRAW_KEYS = [{ offset: 0.25, opacity: 1 }]
@@ -159,7 +160,8 @@ export const TreeLines = memo(function TreeLines({ shape, motion: own }: { shape
   const color = treeLine(t)
   const context = useContext(TreeMotion)
   const motion = own === undefined ? context : own
-  const segments = useMemo(() => treeSegments(shape), [shape])
+  const line = lineAt(useScaleFactor())
+  const segments = useMemo(() => treeSegments(shape, line), [shape, line])
   // Pieces present at mount enter only when the row's group is opening; pieces that appear later (a child arrived
   // below, the row gained children) draw in. Once animated, a piece keeps its transform at rest.
   const life = useRef<{ mounted: Set<string> | null; animated: Map<string, number>; leaving: boolean }>({ mounted: null, animated: new Map(), leaving: false })
@@ -202,8 +204,8 @@ export const TreeLines = memo(function TreeLines({ shape, motion: own }: { shape
             top: segment.top,
             ...(segment.height !== undefined ? { height: segment.height } : { bottom: segment.bottom ?? 0 }),
             ...(segment.corner
-              ? { width: segment.width, borderLeftWidth: HAIRLINE, borderBottomWidth: HAIRLINE, borderColor: color, borderBottomLeftRadius: segment.corner }
-              : hairline(segment, color)),
+              ? { width: segment.width, borderLeftWidth: line, borderBottomWidth: line, borderColor: color, borderBottomLeftRadius: segment.corner }
+              : hairline(segment, line, color)),
             pointerEvents: 'none',
           }}
         />

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { ELBOW, HAIRLINE, flatTree, treeSegments, type Segment, type TreeShape } from './geometry.ts'
+import { ELBOW, HAIRLINE, flatTree, lineAt, treeSegments, type Segment, type TreeShape } from './geometry.ts'
 
 const byKey = (segments: Segment[]) => Object.fromEntries(segments.map(s => [s.key, s]))
 const node = (last: boolean, extra: Partial<TreeShape> = {}): TreeShape => ({ branch: { x: 44, joint: 'node', last, tickEnd: 55 }, anchor: 16, ...extra })
@@ -47,6 +47,20 @@ describe('treeSegments', () => {
     expect(byKey(treeSegments({ anchor: 16, below: { x: 8, from: 22, to: 24 } })).below).toMatchObject({ top: 22, height: 2 })
   })
 
+})
+
+// Seen 2026-12-29: at 1x the stem under a sandbox's logo was one pixel left of the rows' stem. Both stood on a half pixel.
+test('at 1x every piece of a stem stands on the same whole pixel', () => {
+  const line = lineAt(1)
+  const label = byKey(treeSegments({ anchor: 14, below: { x: 14, from: 25 } }, line))
+  // The same stem in the coordinates of rows that sit 22 further in.
+  for (const last of [false, true]) {
+    const row = byKey(treeSegments({ branch: { x: -8, joint: 'node', last, tickEnd: 3 }, anchor: 14 }, line))
+    for (const piece of Object.values(row)) for (const at of [piece.left, piece.top, piece.width]) expect(Number.isInteger(at)).toBe(true)
+    expect(row.stem!.left + 22).toBe(label.below!.left)
+  }
+  expect(lineAt(2)).toBe(HAIRLINE)
+  expect(lineAt(null)).toBe(HAIRLINE)
 })
 
 describe('flatTree', () => {

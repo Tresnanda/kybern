@@ -838,6 +838,12 @@ target) whose tap clears it. No
   row as a card and opens the thread menu; the phone keeps Pin and Archive
   swipes. The spoken label adds the pull requests and the reply's first
   100 characters.
+- A thread in a sandbox shows the service's tile (`ServiceTile`, 14 pt) in the
+  machine's place: its step while it starts ("Copying your project"), else the
+  service and its state ("Boat · Asleep"), the service alone while it is up.
+  No branch glyph and no dimming: asleep is a quiet thread. The computer is
+  named only while that is offline. A sandbox that starts counts as Running;
+  one that couldn't start is Failed under Needs you.
 - Row data (`src/state/rowPreview.ts`, `rowFacts.ts`): the reply is the
   daemon's `Thread.latest_reply_preview`, else the last finished answer of a
   transcript the phone holds (memory, the disk cache, or the small

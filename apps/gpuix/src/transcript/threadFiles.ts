@@ -1,3 +1,4 @@
+import { threadFolder } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { getNav } from '../nav/store.ts'
 import { imageSource } from '../../../../packages/kybern-client/src/responseImages.ts'
 import { homedir } from 'node:os'
@@ -15,12 +16,12 @@ import { canShowFileInExplorer, showFileInExplorer } from '../dock/explorerSelec
 const referencePath = (file: string) => file.startsWith('file://') ? (imageSource(file)?.value ?? file).replace(/^\/([a-z]:[\\/])/i, '$1') : file
 const fileThread = (id: string) => getState().threads.find(th => th.id === id) ?? (getState().open.thread?.id === id ? getState().open.thread : undefined) ?? getNav().children[id]
 
-export const threadFilesAreLocal = (id: string) => activeEnvironment().local && !machineOfThreadId(id)
+export const threadFilesAreLocal = (id: string) => activeEnvironment().local && !machineOfThreadId(id) && !fileThread(id)?.sandbox
 export function absoluteThreadFile(id: string, file: string, root: 'thread' | 'project' = 'thread'): string | null {
   file = referencePath(file)
   if (threadFilesAreLocal(id) && file.startsWith('~/')) file = path.join(homedir(), file.slice(2))
   const thread = fileThread(id)
-  let cwd = thread?.cwd
+  let cwd = thread ? threadFolder(thread) : undefined
   if (root === 'project' && thread) {
     const hub = machineHub(), machine = machineOfThreadId(id) ?? hub.localMachineId
     cwd = hub.view().projects.flatMap(p => p.instances).find(p => p.machineId === machine && p.project.id === ownProjectId(thread))?.project.path

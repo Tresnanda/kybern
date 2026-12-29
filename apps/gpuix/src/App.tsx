@@ -33,6 +33,9 @@ import { TasksPage } from './tasks/TasksPage.tsx'
 import { TasksSidebar } from './tasks/TasksSidebar.tsx'
 import { SchedulesSidebar } from './schedules/SchedulesSidebar.tsx'
 import { SchedulesPage } from './schedules/SchedulesPage.tsx'
+import { SandboxesPage } from './sandboxes/SandboxesPage.tsx'
+import { SandboxDialogs } from './sandboxes/Sheets.tsx'
+import { startSandboxes } from './sandboxes/store.ts'
 import { startPreview } from './shell/preview.ts'
 import { useTasksFeed } from './tasks/store.ts'
 import { NativeSubagentComposer } from './subagents/Composer.tsx'
@@ -176,6 +179,7 @@ function Workspace() {
   const connectionStatus = useApp(s => s.status)
   useEffect(() => {
     startLive()
+    startSandboxes()
     startAgentToasts()
     startRequestProgress()
     installWindowSurface()
@@ -276,6 +280,7 @@ function Workspace() {
       <EnvironmentOverlay />
       <EnvironmentDialogs />
       <WorkspaceDialogs />
+      <SandboxDialogs />
       <CloseGuard />
       <CloseDirtyDialog />
       <OutsideFileDialog />
@@ -366,6 +371,7 @@ function PageView({ page }: { page: Page }) {
     case 'notes': return <NotesPage />
     case 'tasks': return <TasksPage />
     case 'schedules': return <SchedulesPage />
+    case 'sandboxes': return <SandboxesPage />
     case 'usage':
       return <UsagePage />
     case 'pulls':
@@ -433,6 +439,7 @@ const ELSEWHERE: Record<Exclude<Page, 'home'> | 'settings', { icon: string; titl
   notes: { icon: N.note, title: 'Notes' },
   tasks: { icon: N.tasks, title: 'Tasks' },
   schedules: { icon: N.schedules, title: 'Schedules' },
+  sandboxes: { icon: N.sandboxes, title: 'Sandboxes' },
   pulls: { icon: N.pullRequest, title: 'Pull requests' },
   usage: { icon: N.usage, title: 'Usage' },
   settings: { icon: N.settings, title: 'Settings' },

@@ -6,6 +6,7 @@ pub(crate) mod antigravity;
 mod antigravity_tests;
 mod claude;
 mod codex;
+pub mod conversation;
 mod cursor;
 mod cursor_acp;
 mod opencode;

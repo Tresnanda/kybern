@@ -268,6 +268,28 @@ in `src/state/schedulesModel.ts`, `scheduleTime.ts` and, shared with the desktop
 `packages/kybern-client/src/schedule*.ts`. Schedules need a daemon with the
 `schedules.*` methods.
 
+## Threads in a sandbox
+
+A thread can run in a sandbox at a service (`Thread.sandbox`,
+[docs/design/sandboxes.md](../../docs/design/sandboxes.md)). Setting services up
+and starting a sandbox stay on the desktop. The phone shows where such a thread
+runs, takes replies (a reply wakes it), answers its two cards, and has "Sleep
+now" and "Delete sandbox" in the thread menu. `src/state/sandbox.ts` holds the
+rules and words (pure, tested), `src/features/Sandbox.tsx` the calls,
+`SandboxCards.tsx` the cards. Agents that work in sandboxes are one line at the
+end of the conversation that started them, and stand by sandbox in the Agents
+sheet with the price and "Stop all" (`SandboxAgents.tsx`); whether a project's
+agents may use them and an agent's pull request are cards too
+(`SandboxAgentCards.tsx`), and so is a new sandbox at the monthly limit
+(`SandboxLimitCard.tsx`). A sandbox that failed or vanished offers "Try again"
+and "Run on" its computer; connecting a service again is said, never a button.
+Settings → Usage has what sandboxes cost this month, apart from the agents'
+cost. A message that waits for the sandbox is a bubble
+with one live line, not a queued follow-up. Files, changes and terminals are the
+sandbox's own (`thread_id`), and nothing offers the project's folder on the
+computer. The logos are copies of the desktop's files in
+`src/generated/service-marks.json`; a test keeps them equal.
+
 ## Follow-ups
 
 During a turn, **Queue follow-up** sends the prompt after the current work

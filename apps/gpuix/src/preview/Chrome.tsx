@@ -1,4 +1,5 @@
 // PreviewChromeRow.tsx: segmented rest address, edit focus, adaptive actions.
+import { threadFolder } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { useEffect, useRef, useState } from 'react'
 import { useGpuix, motion, type PublicInstance } from '@gpuix/react'
@@ -36,7 +37,7 @@ export function PreviewChrome({ threadId }: { threadId: string }) {
   const [editing, setEditing] = useState(!entry), [draft, setDraft] = useState(''), [focus, setFocus] = useState(0), [hover, setHover] = useState(false)
   const bounds = useElementBounds('preview-chrome')?.rect, narrow = (bounds?.width ?? 480) < 360
   const thread = getState().threads.find(th => th.id === threadId), project = getState().projects.find(p => p.id === thread?.project_id)
-  const address = entry ? currentAddress(entry, s.pagePath, { projectRoot: thread?.cwd ?? project?.path, projectName: project?.name }) : null
+  const address = entry ? currentAddress(entry, s.pagePath, { projectRoot: (thread && threadFolder(thread)) ?? project?.path, projectName: project?.name }) : null
   const back = !!(entry?.kind === 'file' && s.bridge?.back) || s.index > 0
   const forward = !!(entry?.kind === 'file' && s.bridge?.forward) || s.index < s.entries.length - 1
   const fileRemote = entry?.kind === 'file' && !environment.local
@@ -101,7 +102,7 @@ export function PreviewChrome({ threadId }: { threadId: string }) {
         <MenuItem id="browser" label="Open in browser" icon={externalIcon} disabled={fileRemote} onSelect={() => void launchPreview(threadId)} />
         {entry.target?.kind === 'file' && entry.target.in_project && <MenuItem id="explorer" testId="preview-explorer" label="Show file in Explorer" icon={N.folder} disabled={!thread?.project_id || !canShowFileInExplorer(threadId, thread.project_id, explorerPath)} onSelect={showExplorer} />}
         <MenuSeparator />
-        {entry.kind === 'server' && environment.local && !entry.fast && <MenuItem id="proxy" testId="preview-proxy" checked={!!entry.proxy} label="Preview through Kybern" onSelect={() => setPreviewProxy(threadId, !entry.proxy)} />}
+        {entry.kind === 'server' && environment.local && !entry.fast && !entry.sandbox && <MenuItem id="proxy" testId="preview-proxy" checked={!!entry.proxy} label="Preview through Kybern" onSelect={() => setPreviewProxy(threadId, !entry.proxy)} />}
         {entry.fast && <MenuItem id="fast" testId="preview-fast-toggle" checked={entry.fast.on} label="Fast loading (HTTP/2)" icon={fastIcon} onSelect={() => setPreviewFast(threadId, !entry.fast!.on)} />}
         {environment.local && forwardFrom.length > 0 && <MenuItem id="forward" testId="preview-forward-open" label="Forward a port from…" icon={N.globe} onSelect={() => setPreview(threadId, { forwardOpen: true, forwardMachine: entry.machine?.id })} />}
         {ports.forwards.length > 0 && <>

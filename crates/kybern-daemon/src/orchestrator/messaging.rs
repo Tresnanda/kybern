@@ -160,6 +160,12 @@ impl Orchestrator {
             recipient.status != ThreadStatus::Archived,
             "That thread is archived. Ask the user to unarchive it, or start a new agent with kybern_agent_delegate."
         );
+        // The user's message gets a thread a new sandbox. An agent's must not, past the limits on those.
+        ensure!(
+            recipient.sandbox.is_none() || self.inner.sandboxes.place(recipient.id).is_some(),
+            "The sandbox of that thread no longer exists. Start a new agent with kybern_agent_delegate, or ask the user to write in that thread."
+        );
+        self.ensure_agent_may_wake(&recipient, recipient.parent_thread_id == Some(sender.id))?;
         Self::ensure_turn_active(live, turn_id).await?;
 
         if purpose == ThreadMessagePurpose::Reply {

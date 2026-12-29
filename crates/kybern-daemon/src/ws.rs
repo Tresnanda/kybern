@@ -494,6 +494,41 @@ impl ConnectionCtx {
         }
     }
 
+    /// Forward the output of a terminal in a box, which comes on `link`, until it ends or is unsubscribed.
+    pub async fn follow_box_terminal(
+        &self,
+        id: TerminalId,
+        link: Arc<crate::sandbox::link::Link>,
+        mut output: mpsc::Receiver<crate::sandbox::link::FromBox>,
+    ) {
+        use crate::sandbox::link::{FromBox, TerminalNote};
+        self.unsubscribe_terminal(id).await;
+        let out = self.out.clone();
+        let handle = tokio::spawn(async move {
+            // The connection lives as long as this task.
+            let _link = link;
+            while let Some(note) = output.recv().await {
+                let FromBox::Terminal(note) = note else { continue };
+                let sent = match note {
+                    TerminalNote::Output(note) if note.terminal_id == id => out.notify(methods::TERMINAL_OUTPUT_NOTIFICATION, note).await,
+                    TerminalNote::Exited(note) if note.terminal_id == id => {
+                        let _ = out.notify(methods::TERMINAL_EXITED_NOTIFICATION, note).await;
+                        return;
+                    }
+                    TerminalNote::Lagged => break,
+                    _ => Ok(()),
+                };
+                if sent.is_err() {
+                    return;
+                }
+            }
+            // Output is missing, or the connection to the box ended: the client subscribes again.
+            let lagged = RpcNotification::new("terminal.lagged", serde_json::json!({ "terminal_id": id }));
+            let _ = out.send(ServerFrame::Notification(lagged)).await;
+        });
+        self.terminal_subs.lock().await.insert(id, handle);
+    }
+
     pub async fn replay(
         &self,
         state: &AppState,
@@ -638,6 +673,9 @@ async fn run(state: AppState, socket: ClientSocket, principal: Principal) {
     let mut usage = ctx.principal.has(Scope::OrchestrationRead).then(|| state.orchestrator.usage().subscribe());
     let mut harness_updates = ctx.principal.has(Scope::OrchestrationRead).then(|| state.harness_updates.subscribe());
     let mut settings = ctx.principal.has(Scope::OrchestrationRead).then(|| state.settings.subscribe());
+    let mut sandbox_sign_ins = ctx.principal.has(Scope::AccountsWrite).then(|| state.sandbox_sign_ins.flows.subscribe());
+    let mut sandbox_connects = ctx.principal.has(Scope::AccessWrite).then(|| state.sandbox_connects.subscribe());
+    let mut sandbox_agents = ctx.principal.has(Scope::OrchestrationRead).then(|| state.sandboxes.subscribe_agents());
     let mut account_logins = ctx.principal.has(Scope::OrchestrationRead).then(|| state.account_logins.subscribe());
     let mut session_imports = ctx.principal.has(Scope::OrchestrationRead).then(|| state.session_imports.subscribe());
     let mut storage_progress = ctx.principal.has(Scope::OrchestrationRead).then(|| state.storage.subscribe());
@@ -651,6 +689,8 @@ async fn run(state: AppState, socket: ClientSocket, principal: Principal) {
     let mut remote_children = ctx.principal.has(Scope::OrchestrationRead).then(|| state.orchestrator.subscribe_remote_children());
     // Only the local desktop app attaches as the updater of this machine's app (ADE-125); the notice names one connection.
     let mut app_update_notices = crate::auth::is_bootstrap(&state, &ctx.principal).then(|| state.app_updates.subscribe());
+    // In a box: what the box asks its home machine for goes to it, the only client there is.
+    let mut box_requests = state.box_home.as_ref().map(|home| home.subscribe());
     if !principal_is_active(&state, &ctx.principal) {
         return;
     }
@@ -893,6 +933,45 @@ async fn run(state: AppState, socket: ClientSocket, principal: Principal) {
                     Err(_) => request_progress = None,
                 }
             }
+            sign_in = async {
+                match sandbox_sign_ins.as_mut() {
+                    Some(sign_ins) => sign_ins.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                match sign_in {
+                    Ok(sign_in) => { let _ = ctx.out.notify(kybern_protocol::SANDBOX_SIGN_IN_CHANGED_NOTIFICATION, sign_in).await; }
+                    // Clients also read `sandbox.sign_ins.get`, so a missed step is recovered.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(_) => sandbox_sign_ins = None,
+                }
+            }
+            connect = async {
+                match sandbox_connects.as_mut() {
+                    Some(connects) => connects.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                match connect {
+                    Ok(connect) => { let _ = ctx.out.notify(kybern_protocol::SANDBOX_CONNECT_CHANGED_NOTIFICATION, connect).await; }
+                    // Clients also read `sandboxes.connect.get`, so a missed step is recovered.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(_) => sandbox_connects = None,
+                }
+            }
+            summary = async {
+                match sandbox_agents.as_mut() {
+                    Some(agents) => agents.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                match summary {
+                    Ok(summary) => { let _ = ctx.out.notify(kybern_protocol::SANDBOX_AGENTS_CHANGED_NOTIFICATION, summary).await; }
+                    // `sandboxes.agents.get` answers the same, so a missed one is recovered.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(_) => sandbox_agents = None,
+                }
+            }
             login = async {
                 match account_logins.as_mut() {
                     Some(logins) => logins.recv().await,
@@ -997,6 +1076,19 @@ async fn run(state: AppState, socket: ClientSocket, principal: Principal) {
                     }
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                     Err(_) => app_update_notices = None,
+                }
+            }
+            request = async {
+                match box_requests.as_mut() {
+                    Some(requests) => requests.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                match request {
+                    Ok(request) => { let _ = ctx.out.notify(kybern_protocol::BOX_REQUEST_NOTIFICATION, request).await; }
+                    // Whoever asked stops waiting after a while.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(_) => box_requests = None,
                 }
             }
             ev = live.recv() => {

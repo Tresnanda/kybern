@@ -67,6 +67,8 @@ pub(super) struct Incoming {
     pub(super) method: Method,
     pub(super) headers: HeaderMap,
     pub(super) body: Option<Bytes>,
+    /// Refuse a server that isn't on the internet, by the address it is reached at.
+    pub(super) internet_only: bool,
 }
 
 async fn handle(
@@ -90,10 +92,17 @@ async fn handle(
     }
     // Only a provider session's own token: clients and other machines never reach a user's servers here.
     let Some(token) = bearer(&headers).map(str::to_string) else { return invalid_credential() };
-    let Some((_, session)) = state.native_tools.session_of(&token) else {
+    let Some((thread_id, session)) = state.native_tools.session_of(&token) else {
         tracing::debug!(target: "kybern::mcp", server = %name, reason = "credential", "refused a gateway request");
         return invalid_credential();
     };
+    if let Some(home) = &state.box_home {
+        let body = match http_body_util::Limited::new(body, MAX_REQUEST_BYTES).collect().await {
+            Ok(collected) => Some(collected.to_bytes()).filter(|body| !body.is_empty()),
+            Err(_) => return empty(StatusCode::PAYLOAD_TOO_LARGE),
+        };
+        return super::boxed::relay(home, thread_id, name, Incoming { method, headers, body, internet_only: false }).await;
+    }
     let runtime = state.native_tools.mcp();
     let Some(binding) = runtime.binding(session) else { return empty(StatusCode::NOT_FOUND) };
     let Some(route) = binding.routes.get(&name).cloned() else { return empty(StatusCode::NOT_FOUND) };
@@ -114,7 +123,7 @@ async fn handle(
     } else {
         None
     };
-    let incoming = Incoming { method, headers, body };
+    let incoming = Incoming { method, headers, body, internet_only: false };
     let authorized = {
         let (state, token, binding, route) = (state.clone(), token.clone(), binding.clone(), route.clone());
         move || {
@@ -213,6 +222,52 @@ pub fn still_allowed(state: &AppState, binding: &Binding, route: &ResolvedServer
     super::resolve::still_allows(&settings.mcp_gateway, &binding.scope(), route, &super::env_lookup, &super::secret_lookup)
 }
 
+/// The addresses of a name that are on the internet, for [`internet_client`].
+struct OnTheInternet<L>(L);
+
+impl<L, F> reqwest::dns::Resolve for OnTheInternet<L>
+where
+    L: Fn(String) -> F + Send + Sync,
+    F: std::future::Future<Output = std::io::Result<Vec<std::net::SocketAddr>>> + Send + 'static,
+{
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let found = (self.0)(name.as_str().to_string());
+        Box::pin(async move {
+            let public: Vec<_> = found.await?.into_iter().filter(|addr| super::boxed::is_public(addr.ip())).collect();
+            match public.is_empty() {
+                true => Err("the name has no address on the internet".into()),
+                false => Ok(Box::new(public.into_iter()) as reqwest::dns::Addrs),
+            }
+        })
+    }
+}
+
+async fn lookup(name: String) -> std::io::Result<Vec<std::net::SocketAddr>> {
+    Ok(tokio::net::lookup_host((name, 0)).await?.collect())
+}
+
+/// [`upstream_client`] for a server that an agent in a sandbox may use only because it is on the internet. The name is
+/// looked up for each new connection, which goes to an address that was checked: a name in public can lead into the
+/// user's own network. No proxy, which would look it up itself.
+fn internet_client() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| internet_client_with(lookup))
+}
+
+fn internet_client_with<L, F>(lookup: L) -> reqwest::Client
+where
+    L: Fn(String) -> F + Send + Sync + 'static,
+    F: std::future::Future<Output = std::io::Result<Vec<std::net::SocketAddr>>> + Send + 'static,
+{
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .no_proxy()
+        .dns_resolver(Arc::new(OnTheInternet(lookup)))
+        .build()
+        .expect("the client has nothing that can fail")
+}
+
 /// The upstream client: never follows a redirect (it would carry the credential to an address nobody
 /// configured), no overall timeout (event streams stay open).
 fn upstream_client() -> &'static reqwest::Client {
@@ -261,8 +316,9 @@ async fn http_relay(
         }
     }
     let oauth = super::oauth_server(route);
+    let client = if incoming.internet_only { internet_client() } else { upstream_client() };
     let send = |token: Option<String>| {
-        let mut request = upstream_client().request(incoming.method.clone(), url.as_str()).headers(forwarded.clone());
+        let mut request = client.request(incoming.method.clone(), url.as_str()).headers(forwarded.clone());
         if let Some(token) = token {
             request = request.bearer_auth(token);
         }
@@ -562,6 +618,24 @@ mod tests {
         ended.cancel();
         assert!(body.next().await.is_none());
         drop(sender);
+    }
+
+    #[tokio::test]
+    async fn a_name_on_the_internet_never_leads_into_this_network() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://mcp.example.com:{}/", listener.local_addr().unwrap().port());
+        for found in [vec!["127.0.0.1"], vec!["::ffff:127.0.0.1", "10.0.0.1", "fd00::1"], vec![]] {
+            let client = internet_client_with(move |name| {
+                assert_eq!(name, "mcp.example.com");
+                let found = found.iter().map(|ip| std::net::SocketAddr::new(ip.parse().unwrap(), 0)).collect();
+                async move { Ok(found) }
+            });
+            tokio::select! {
+                biased;
+                _ = listener.accept() => panic!("it was reached"),
+                answer = client.post(&url).body("{}").send() => assert!(answer.unwrap_err().is_connect()),
+            }
+        }
     }
 
     /// A server's stderr can hold anything, a token included: the agent's answer never carries it.

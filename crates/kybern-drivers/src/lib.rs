@@ -50,6 +50,7 @@ mod claude_config;
 pub mod claude_context;
 pub mod claude_integrations;
 mod claude_plugin;
+pub mod claude_setup_token;
 mod claude_tokens;
 mod claude_usage;
 pub mod codex;

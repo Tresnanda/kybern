@@ -5,9 +5,9 @@ import { Linking, View } from "react-native";
 import { createCoordinatorStarter } from "../../../packages/kybern-client/src/coordinator";
 import { isGroupProject } from "../../../packages/kybern-client/src/groups";
 import { GroupRepositories } from "../src/features/GroupRepositories";
-import { projectMenuItems } from "../src/features/projectActions";
+import { askRemoveProject, projectMenuItems } from "../src/features/projectActions";
 import { setDraft, useDraft } from "../src/state/draft";
-import { homeOf, REMOVE_PROJECT_BODY, removeProjectTitle, shortPath } from "../src/state/projectList";
+import { homeOf, REMOVE_PROJECT_BODY, shortPath } from "../src/state/projectList";
 import type { PullRequest, Thread } from "../src/state/protocol";
 import {
   activeConnectionEpoch,
@@ -23,7 +23,6 @@ import { moveProjectToSpace, SPACE_COPY, useSpaces } from "../src/state/spaces";
 import { useLists } from "../src/state/useLists";
 import { MenuButton } from "../src/ui/ActionMenu";
 import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
-import { confirm } from "../src/ui/Alert";
 import type { MenuItem } from "../src/ui/menuModel";
 import { Button, Empty, ErrorBanner, Group, Icon, Row, T } from "../src/ui/primitives";
 import { SpaceTile } from "../src/ui/SpaceTile";
@@ -135,20 +134,7 @@ export default function ProjectPage() {
         .catch(() => setError(SPACE_COPY.moveFailure(project.name)));
     },
   }));
-  const remove = () =>
-    confirm({
-      title: removeProjectTitle(project.name),
-      message: REMOVE_PROJECT_BODY,
-      confirm: "Remove project",
-      onConfirm: () => {
-        void rpc("projects.remove", { project_id: project.id })
-          .then(async () => {
-            await refresh();
-            router.back();
-          })
-          .catch((e) => setError(errorText(e, "remove the project")));
-      },
-    });
+  const remove = () => askRemoveProject(project, () => router.back());
   // Rename and Move to space; Remove is its own row at the bottom.
   const options = projectMenuItems(project, { spaces, onError: setError, onRemoved: () => router.back() }).filter((item) => !item.destructive);
 

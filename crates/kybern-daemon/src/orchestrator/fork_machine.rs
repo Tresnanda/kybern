@@ -291,10 +291,14 @@ impl Orchestrator {
         if matches!(thread.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval) {
             let events = self.inner.store.events_for_thread(thread.id)?;
             let finished = events.iter().rev().find_map(|event| match &event.payload {
-                EventPayload::CheckpointUpdated { checkpoint } if !checkpoint.incomplete => checkpoint.after.clone(),
+                EventPayload::CheckpointUpdated { checkpoint } if !checkpoint.incomplete => Some(checkpoint.clone()),
                 _ => None,
             });
-            if let Some(commit) = finished.filter(|commit| !commit.is_empty()) {
+            // What a sandbox called the state after its turn is not what goes to another machine.
+            if let Some(checkpoint) = finished
+                && self.ensure_snapshot_of_this_machine(thread, &checkpoint).await.is_ok()
+                && let Some(commit) = checkpoint.after.filter(|commit| !commit.is_empty())
+            {
                 return Ok((commit, true));
             }
         }
@@ -742,6 +746,7 @@ impl Orchestrator {
             older_at: None,
             keep_out_of_older: false,
             latest_reply_preview: None,
+            sandbox: None,
             subagent: None,
             delegation: None,
             members,

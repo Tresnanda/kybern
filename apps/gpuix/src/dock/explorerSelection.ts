@@ -1,3 +1,4 @@
+import { threadFolder } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import path from 'node:path'
 import { useSyncExternalStore } from 'react'
 import { machineHub } from '../machines/index.ts'
@@ -51,7 +52,7 @@ function contextFor(threadId: string, projectId: string): ExplorerContext | null
   const projectRoot = instance?.project.path ?? project.path
   // Read during render (`ExplorerPane`): an away machine must not throw here.
   const threadRoots = !!threadClientOrNull(threadId)?.info?.features?.includes(FILES_THREAD_ROOT_FEATURE)
-  return { environmentId: environment.id, revision: environment.revision, threadId, projectId, cwd: thread.cwd, projectRoot, ...explorerRootOf(thread.cwd, projectRoot, threadRoots) }
+  return { environmentId: environment.id, revision: environment.revision, threadId, projectId, cwd: threadFolder(thread), projectRoot, ...explorerRootOf(threadFolder(thread), projectRoot, threadRoots) }
 }
 /** What the Explorer of this thread lists. */
 export function explorerRoot(threadId: string, projectId: string): { explorer: ExplorerRootKind; root: string } {

@@ -125,7 +125,7 @@ fn login_token(login: &BorrowedLogin) -> &str {
     }
 }
 
-fn expiry_of(login: &BorrowedLogin) -> Option<DateTime<Utc>> {
+pub(crate) fn expiry_of(login: &BorrowedLogin) -> Option<DateTime<Utc>> {
     match login {
         BorrowedLogin::Claude { expires_at_ms: Some(ms), .. } => Utc.timestamp_millis_opt(*ms).single(),
         BorrowedLogin::Codex { access_token, .. } => {
@@ -1185,6 +1185,40 @@ impl LoginBroker {
             ProviderKind::Omp => Ok((self.omp_login(state).await.map_err(unavailable)?, None)),
             other => Err(unavailable(format!("{} sign-ins are not lent. Push its key instead.", other.display_name()))),
         }
+    }
+
+    /// A login of this machine for the agent of a sandbox thread it owns. A box is no member of the network: it holds
+    /// no loan, can't borrow by itself, and gets only an access token, never the part that renews it.
+    ///
+    /// Codex only. A Claude login is never lent to a box, because each renewal ends every copy of it, so a box would
+    /// be cut off by the user's normal use of Claude; it has a token of its own (`sandbox/sign_in.rs`).
+    ///
+    /// With `renewing` the box's token was refused or is about to end: an account that is itself borrowed from another
+    /// machine is borrowed again. The error is for Show details.
+    pub async fn login_for_box(
+        self: &Arc<Self>,
+        state: &AppState,
+        kind: ProviderKind,
+        account: &str,
+        renewing: bool,
+    ) -> Result<BorrowedLogin, String> {
+        if kind != ProviderKind::Codex {
+            return Err(format!("{}'s normal sign-in is never lent to a sandbox", kind.display_name()));
+        }
+        let login = match self.binding(kind, account) {
+            Some(lent) => {
+                let source = self.acquire(kind, account, &lent).await?;
+                if renewing { source.renew(RenewReason::Unauthorized).await? } else { source.current().await? }
+            }
+            None => self.lend(state, kind, account).await.map_err(|error| error.message)?.0,
+        };
+        Ok(match login {
+            // The id token says who the user is, and Codex doesn't need it to run.
+            BorrowedLogin::Codex { access_token, account_id, plan_type, .. } => {
+                BorrowedLogin::Codex { access_token, account_id, plan_type, id_token: None }
+            }
+            other => other,
+        })
     }
 
     /// `peer.login.borrow` on the broker.

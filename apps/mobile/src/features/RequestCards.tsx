@@ -6,7 +6,7 @@
 // own login, point at a page) say so and keep Decline; the phone never pretends.
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Linking, StyleSheet, View } from "react-native";
+import { Linking, StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import {
   loginCallbackPlaceholder,
@@ -48,7 +48,7 @@ import { problemLook, type ProblemModel } from "../state/problems";
 import { ProblemRow } from "../ui/Problem";
 import { Button, ErrorBanner, Icon, T, Tap, styles, type IconName } from "../ui/primitives";
 import { haptics } from "../ui/haptics";
-import { MONO, radius, space, useType, useTheme } from "../ui/theme";
+import { maxScale, MONO, radius, space, useType, useTheme } from "../ui/theme";
 import { taskColors } from "../ui/TaskGlyphs";
 import { Text, TextInput } from "../ui/Text";
 
@@ -97,6 +97,7 @@ export function RequestCardShell({ children, label, live = true }: { children: R
 export function RequestHeader({
   icon,
   dot,
+  mark,
   title,
   chip,
   meta,
@@ -104,30 +105,38 @@ export function RequestHeader({
 }: {
   icon?: IconName;
   dot?: boolean;
+  /** A logo in the glyph's place: a sandbox service's tile. */
+  mark?: ReactNode;
   title: string;
   chip?: { label: string; mono?: boolean };
   meta?: string;
   tone?: "ink" | "positive";
 }) {
   const { colors, dark } = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const firstLine = useType().heading.lineHeight * Math.min(fontScale, maxScale("heading"));
+  const glyph = mark ?? (dot ? (
+    <View style={{ width: 8, height: 8, borderRadius: radius.full, backgroundColor: taskColors(dark).review, marginHorizontal: 2 }} />
+  ) : icon ? (
+    <Icon name={icon} size={19} color={tone === "positive" ? colors.positive : colors.accent} />
+  ) : null);
   return (
     <View style={{ gap: 6 }}>
-      <View style={[styles.line, { flexWrap: "wrap" }]}>
-        {dot ? (
-          <View style={{ width: 8, height: 8, borderRadius: radius.full, backgroundColor: taskColors(dark).review, marginHorizontal: 2 }} />
-        ) : icon ? (
-          <Icon name={icon} size={19} color={tone === "positive" ? colors.positive : colors.accent} />
-        ) : null}
-        <T variant="heading" style={{ flexShrink: 1 }}>
-          {title}
-        </T>
-        {chip && (
-          <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: colors.raised }}>
-            <T variant="caption" tone="secondary" style={chip.mono ? { fontFamily: MONO } : undefined}>
-              {chip.label}
-            </T>
-          </View>
-        )}
+      {/* The glyph stays beside the title's first line, however many lines it takes. */}
+      <View style={[styles.line, { alignItems: "flex-start" }]}>
+        {glyph && <View style={{ height: firstLine, justifyContent: "center" }}>{glyph}</View>}
+        <View style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 10, rowGap: 6 }}>
+          <T variant="heading" style={{ flexShrink: 1 }}>
+            {title}
+          </T>
+          {chip && (
+            <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: colors.raised }}>
+              <T variant="caption" tone="secondary" style={chip.mono ? { fontFamily: MONO } : undefined}>
+                {chip.label}
+              </T>
+            </View>
+          )}
+        </View>
       </View>
       {!!meta && (
         <T variant="caption" tone="secondary">

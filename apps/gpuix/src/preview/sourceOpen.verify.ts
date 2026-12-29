@@ -16,18 +16,19 @@ const client = { info: { machine_id: 'primary', environment_id: 'primary', hostn
   if (method === 'previews.close') { revoked.push(p.ticket); return {} }
   if (method === 'previews.server.open' && unsupported) throw Object.assign(Error('Method not found'), { code: -32601 })
   if (method === 'previews.server.open' && p.proxy && new URL(p.url).protocol === 'https:') throw Object.assign(Error("HTTPS servers cannot be proxied yet. Use the server's HTTP port, or open its HTTPS address directly on that machine."), { code: -32602, data: { code: 'unsupported_proxy' } })
-  if (method === 'previews.open') { assert.equal(p.thread_id, 'thread'); p = { url: p.target, proxy: p.proxy } }
+  if (method === 'previews.open') { assert.ok(['thread', 'boxed'].includes(p.thread_id)); p = { url: p.target, proxy: p.proxy } }
   else assert.equal(method, 'previews.server.open')
   assert.equal(p.thread_id, undefined, 'a foreign thread id must never reach the serving daemon')
   opens.push(p)
   return { target: { kind: 'server', url: p.url, port: Number(new URL(p.url).port) }, ...(p.proxy ? { ticket: `t${++serial}`, path: `/preview-proxy/t${serial}/` } : {}) }
 } }
 const noop = () => {}
-mock.module('../state.ts', () => ({ getClient: () => client, localClient: () => client, threadClient: () => client, projectClient: () => client, requireThreadClient: () => client, requireProjectClient: () => client, machineOfThreadId: () => undefined, callThread: (_id: unknown, method: string, params: unknown) => client.call(method, params), ownProjectId: (t: any) => t.ownProjectId ?? t.project_id, getState: () => ({ threads: [{ id: 'thread', cwd: '/scratch' }], projects: [] }), DEFAULT_PANE: 'main', createPane: noop, closePaneState: noop, focusPane: noop, getFocusedPaneId: () => 'main', getPane: () => undefined, getPaneState: () => undefined, getThreadOpen: () => undefined, selectPaneThread: noop, selectThread: async () => {}, setPane: noop, setPaneAlias: noop, subscribe: () => noop }))
+mock.module('../state.ts', () => ({ getClient: () => client, localClient: () => client, threadClient: () => client, projectClient: () => client, requireThreadClient: () => client, requireProjectClient: () => client, machineOfThreadId: () => undefined, callThread: (_id: unknown, method: string, params: unknown) => client.call(method, params), ownProjectId: (t: any) => t.ownProjectId ?? t.project_id, getState: () => ({ threads: [{ id: 'thread', cwd: '/scratch' }, { id: 'boxed', cwd: '/nowhere', project_id: 'p', sandbox: { service: 'boat', box_id: 'B-1', checkout: '/work/web', state: 'awake' } }], projects: [] }), DEFAULT_PANE: 'main', createPane: noop, closePaneState: noop, focusPane: noop, getFocusedPaneId: () => 'main', getPane: () => undefined, getPaneState: () => undefined, getThreadOpen: () => undefined, selectPaneThread: noop, selectThread: async () => {}, setPane: noop, setPaneAlias: noop, subscribe: () => noop }))
 
-mock.module('./browser.ts', () => ({ launchBrowser: async () => {} }))
-mock.module('./relay.ts', () => ({ openRelay: async (url: string) => { relays.push(url); return { url: 'http://127.0.0.1:49999/', close: () => {} } } }))
-const { openRemoteServer, openPreview, previewState, closePreview, retryPreview } = await import('./store.ts')
+const launched: string[] = [], pages: any[] = []
+mock.module('./browser.ts', () => ({ launchBrowser: async (url: string) => { launched.push(url) } }))
+mock.module('./relay.ts', () => ({ openRelay: async (url: string, _daemon: string, page: any = {}) => { relays.push(url); pages.push(page); return { url: `http://${page.host ?? '127.0.0.1'}:49999/`, close: () => {} } } }))
+const { openRemoteServer, openPreview, previewState, closePreview, launchPreview, retryPreview } = await import('./store.ts')
 const { recentsKeyForThread } = await import('./recents.ts')
 const { load } = await import('../shell/persist.ts')
 const { parseSourceRecents } = await import('./recentSources.ts')
@@ -94,4 +95,21 @@ assert.equal(manual.machine?.id, 'primary')
 assert.equal(manual.machine?.port, 3030)
 assert.equal(manual.machine?.path, '/docs?x=1')
 closePreview('thread')
+// The same address in a sandbox is another server: never this computer's, and a browser gets it under the sandbox's own name.
+const probed = probes
+await openPreview('boxed', 'http://localhost:3000/shop?a=1')
+assert.equal(probes, probed, 'a sandbox address is never tried on this computer')
+assert.equal(opens.at(-1).proxy, true)
+assert.deepEqual(pages.slice(-2).map(({ framedOnly, host }) => ({ framedOnly, host })), [{ framedOnly: true, host: undefined }, { framedOnly: undefined, host: 'sandbox-b1.localhost' }])
+await launchPreview('boxed')
+assert.equal(launched.at(-1), 'http://sandbox-b1.localhost:49999/shop?a=1')
+assert.equal(parseSourceRecents(load<string | null>(recentsKeyForThread('boxed'), null)).length, 0)
+closePreview('boxed')
+// Links in its conversation go the same way; any other link stays the browser's, and so do links of a thread on a computer.
+const { openInSandbox } = await import('../sandboxes/links.ts')
+assert.deepEqual([openInSandbox('boxed', 'https://boat.example/docs'), openInSandbox('thread', 'http://localhost:3000/'), openInSandbox(null, 'http://localhost:3000/')], [false, false, false])
+assert.equal(openInSandbox('boxed', 'http://127.0.0.1:3000/cart'), true)
+while (previewState('boxed').busy || !previewState('boxed').entries.length) await new Promise(resolve => setImmediate(resolve))
+assert.equal(previewState('boxed').entries.at(-1)?.sandbox, true)
+closePreview('boxed')
 console.log('PASS source-specific forwarding, persisted original source, reopen/retry, stale response, foreign thread, remote environment and proxy cleanup')

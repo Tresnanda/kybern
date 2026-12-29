@@ -66,6 +66,7 @@ mod test_support;
 mod accounts_offers;
 mod accounts_shared;
 mod plugins;
+mod sandbox;
 mod schedules;
 #[allow(dead_code)]
 mod secret_store;
@@ -132,6 +133,17 @@ struct Args {
     /// when another daemon already serves the data folder. Not part of the public daemon CLI.
     #[arg(long, hide = true, conflicts_with_all = ["pair", "print_token", "desktop_startup_id"])]
     login_service: bool,
+    /// Run in a sandbox, for the home machine that started it there. Not part of the public daemon CLI.
+    #[arg(long, hide = true, requires = "box_root", conflicts_with_all = ["pair", "print_token", "desktop_startup_id", "login_service"])]
+    box_id: Option<uuid::Uuid>,
+    #[arg(long, hide = true, requires = "box_id")]
+    box_root: Option<std::path::PathBuf>,
+    /// Start that daemon in the background unless it runs, and print how to reach it.
+    #[arg(long, hide = true, requires = "box_id")]
+    box_start: bool,
+    /// Where the service asks whether the box is busy: put a program there that answers.
+    #[arg(long, hide = true, requires = "box_start")]
+    box_probe: Option<std::path::PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -238,8 +250,44 @@ pub fn run() -> Result<()> {
     runtime()?.block_on(serve())
 }
 
+/// Dispatch follow-ups when their thread goes idle. The orchestrator wakes this worker on every event that can make
+/// that happen; the timer is only a safety net, short while work is pending and long otherwise so an idle daemon does
+/// not poll the store.
+pub(crate) async fn drain_queues(state: state::AppState) {
+    loop {
+        let waiting = match state.orchestrator.drain_queues().await {
+            Ok(waiting) => waiting,
+            Err(error) => {
+                tracing::error!(%error, "could not dispatch queued follow-up");
+                true
+            }
+        };
+        let fallback = if waiting { std::time::Duration::from_secs(2) } else { std::time::Duration::from_secs(60) };
+        tokio::select! {
+            _ = state.shutdown.cancelled() => break,
+            _ = state.orchestrator.queue_changed() => {}
+            _ = tokio::time::sleep(fallback) => {}
+        }
+    }
+}
+
+/// `kybernd --box-id …`: a daemon in a sandbox (`sandbox::box_mode`).
+async fn serve_box(args: &Args, id: uuid::Uuid) -> Result<()> {
+    let work_dir = args.box_root.as_deref().ok_or_else(|| anyhow::anyhow!("--box-root is required with --box-id"))?;
+    if args.box_start {
+        return sandbox::box_mode::start(work_dir, id, args.port, &args.bind, args.box_probe.as_deref()).await;
+    }
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    tracing_subscriber::fmt().with_env_filter(filter).with_target(true).with_ansi(false).init();
+    widen_path();
+    sandbox::box_mode::run(work_dir, id, args.port, &args.bind).await
+}
+
 async fn serve() -> Result<()> {
     let args = Args::parse();
+    if let Some(id) = args.box_id {
+        return serve_box(&args, id).await;
+    }
     let paths = config::Paths::resolve(args.data_dir.clone())?;
     let filter = || EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,kybern=debug"));
     // Windows' login item runs the daemon under a headless console, where its output goes nowhere:
@@ -328,28 +376,7 @@ async fn serve() -> Result<()> {
     let maintenance_worker = tokio::spawn(maintenance::run(state.clone(), !args.pair));
     let notes_worker = tokio::spawn(purge_expired_notes(state.clone()));
     let storage_worker = tokio::spawn(storage::run(state.clone()));
-    let queue_state = state.clone();
-    let queue_worker = tokio::spawn(async move {
-        // Follow-ups dispatch when their thread goes idle. The orchestrator
-        // wakes this worker on every event that can make that happen; the
-        // timer is only a safety net, short while work is pending and long
-        // otherwise so an idle daemon does not poll the store.
-        loop {
-            let waiting = match queue_state.orchestrator.drain_queues().await {
-                Ok(waiting) => waiting,
-                Err(error) => {
-                    tracing::error!(%error, "could not dispatch queued follow-up");
-                    true
-                }
-            };
-            let fallback = if waiting { std::time::Duration::from_secs(2) } else { std::time::Duration::from_secs(60) };
-            tokio::select! {
-                _ = queue_state.shutdown.cancelled() => break,
-                _ = queue_state.orchestrator.queue_changed() => {}
-                _ = tokio::time::sleep(fallback) => {}
-            }
-        }
-    });
+    let queue_worker = tokio::spawn(drain_queues(state.clone()));
 
     let app = Router::new()
         .merge(http::routes())
@@ -380,6 +407,10 @@ async fn serve() -> Result<()> {
         tracing::warn!(%error, "could not note this machine's accounts before sharing them");
     }
     let network_worker = tokio::spawn(network::peers::run(state.clone()));
+    // The boxes of threads that run in a sandbox.
+    let sandbox_worker = tokio::spawn(sandbox::run(state.clone()));
+    let sandbox_keeper = tokio::spawn(sandbox::keep::run(state.clone()));
+    let sandbox_preparer = tokio::spawn(sandbox::prepare::run(state.clone()));
     // Delivery of work queued for machines that were offline, and the followers of agents that run
     // on other machines (they pick up where a restart left them).
     let outbox_worker = tokio::spawn(network::outbox::run(state.clone()));
@@ -443,6 +474,9 @@ async fn serve() -> Result<()> {
     notes_worker.abort();
     storage_worker.abort();
     let _ = network_worker.await;
+    let _ = sandbox_worker.await;
+    let _ = sandbox_keeper.await;
+    let _ = sandbox_preparer.await;
     outbox_worker.abort();
     schedules_worker.abort();
     accounts_worker.abort();

@@ -106,6 +106,7 @@ impl SettingsStore {
         crate::secret_store::externalize(&mut settings)?;
         validate_orchestration(&settings.orchestration)?;
         settings.compaction.validate().map_err(anyhow::Error::msg)?;
+        settings.sandboxes.monthly_limit.as_ref().map(crate::sandbox::cost::check_limit).transpose()?;
         for (kind, servers) in &settings.coordinator_mcp_servers {
             anyhow::ensure!(
                 matches!(

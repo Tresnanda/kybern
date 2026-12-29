@@ -41,11 +41,14 @@ import { Icon, styles, T, Tap } from "../ui/primitives";
 import { AttentionDot } from "../ui/TaskGlyphs";
 import type { IconName } from "../ui/icons";
 import { ProviderMark } from "../ui/ProviderMark";
+import { ServiceTile } from "../ui/ServiceTile";
 import { radius, useTheme } from "../ui/theme";
+import { sandboxRowText, sandboxSpoken, sandboxStarting } from "../state/sandbox";
 import { useSettings } from "../state/settings";
 import { originLabel } from "../../../../packages/kybern-client/src/forkMachine";
+import { sandboxMenuItems } from "./Sandbox";
 import { archiveThread, threadMenuItems } from "./threadActions";
-import { rowStatus, STATUS_LABEL, STATUS_SPOKEN, type RowStatus } from "./inboxModel";
+import { rowStatus, sandboxFailedNow, STATUS_LABEL, STATUS_SPOKEN, type RowStatus } from "./inboxModel";
 import { SectionHeader } from "../ui/List";
 
 const untitled = (thread: Thread) => thread.title.trim() || "Untitled thread";
@@ -165,6 +168,18 @@ function Meta({ icon, text }: { icon: "folder" | "laptopcomputer"; text: string 
   );
 }
 
+/** Where a sandbox thread runs, in the machine's place: the service's tile and what the sandbox is doing. */
+function SandboxMeta({ service, text }: { service: string; text: string }) {
+  return (
+    <View style={[styles.line, { gap: 5, flexShrink: 1, minWidth: 0 }]}>
+      <ServiceTile service={service} size={14} />
+      <T variant="footnote" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
+        {text}
+      </T>
+    </View>
+  );
+}
+
 type LongPress = Parameters<Parameters<typeof ContextMenu>[0]["children"]>[0]["onLongPress"];
 
 /**
@@ -209,6 +224,8 @@ type RowViewProps = {
   title: string;
   project?: string;
   machine?: string;
+  /** The words beside the service's tile, for a thread that runs in a sandbox. */
+  sandbox?: string;
   /** A helper's "Subagent · Claude Code" in place of project and machine. */
   detail?: string;
   /** Two lines of the latest reply; none keeps the row to its title and meta line. */
@@ -229,7 +246,7 @@ type RowViewProps = {
 };
 
 /** The row itself. `compact` is the iPad sidebar's narrower column: label-sized title, 10 pt sides. */
-function InboxRow({ thread, title, project, machine, detail, preview, prs, branch, state, child, compact, selected, dimmed, label, menu, swipe, onPress, onPressIn }: RowViewProps) {
+function InboxRow({ thread, title, project, machine, sandbox, detail, preview, prs, branch, state, child, compact, selected, dimmed, label, menu, swipe, onPress, onPressIn }: RowViewProps) {
   const { colors } = useTheme();
   const ink = rowInk({ offline: !!dimmed });
   const body = (onLongPress?: LongPress, active = false) => (
@@ -270,15 +287,17 @@ function InboxRow({ thread, title, project, machine, detail, preview, prs, branc
               {preview}
             </T>
           ) : null}
-          {project || machine || detail || prs || (compact && state) ? (
+          {project || machine || sandbox || detail || prs || (compact && state) ? (
             <View style={[styles.line, { gap: 12 }]}>
-              {compact && state ? <StatusLabel state={state} dot={false} /> : null}
+              {/* A sandbox that starts says so itself, beside its tile. */}
+              {compact && state && !(state === "working" && sandboxStarting(thread)) ? <StatusLabel state={state} dot={false} /> : null}
               {detail ? (
                 <T variant="footnote" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
                   {detail}
                 </T>
               ) : null}
               {project ? <Meta icon="folder" text={project} /> : null}
+              {sandbox ? <SandboxMeta service={thread.sandbox!.service} text={sandbox} /> : null}
               {machine ? <Meta icon="laptopcomputer" text={machine} /> : null}
               {prs ? <PrMark text={prs} /> : null}
             </View>
@@ -412,13 +431,14 @@ function ThreadListRowView({ row, ctx }: RowProps) {
   // The spoken label carries a shorter cut of the reply.
   const spoken = useMemo(() => {
     const reply = preview ? `Latest reply: ${cutText(preview, SPOKEN_PREVIEW_MAX)}` : "";
-    return [prMarkSpoken(facts?.prs) ?? "", thread.worktree ? "In a worktree" : "", reply].filter(Boolean).join(", ");
-  }, [preview, facts?.prs, thread.worktree]);
+    return [prMarkSpoken(facts?.prs) ?? "", thread.worktree && !thread.sandbox ? "In a worktree" : "", reply].filter(Boolean).join(", ");
+  }, [preview, facts?.prs, thread.worktree, thread.sandbox]);
 
   let state: RowState = null;
   let stateWord = "";
   let project: string | undefined;
   let machine: string | undefined;
+  let sandbox: string | undefined;
   let detail: string | undefined;
   let label: string;
   const menu: MenuItem[] = [];
@@ -441,11 +461,17 @@ function ThreadListRowView({ row, ctx }: RowProps) {
     // With two or more machines every row names its machine; a fork or delegation from another one says so too.
     const from = originLabel(thread);
     machine = home ? [home.name, from, home.offline ? "Offline" : ""].filter(Boolean).join(" · ") : from || undefined;
+    if (thread.sandbox) {
+      sandbox = sandboxRowText(thread);
+      // It runs at the service; its computer matters only while that is away.
+      if (!home?.offline) machine = from || undefined;
+    }
     label = [
       untitled(thread),
       agent,
       project,
-      home ? `On ${home.name}` : "",
+      thread.sandbox ? sandboxSpoken(thread.sandbox) : "",
+      home && (!thread.sandbox || home.offline) ? `On ${home.name}` : "",
       from,
       home?.offline ? "Offline" : "",
       stateWord,
@@ -461,8 +487,10 @@ function ThreadListRowView({ row, ctx }: RowProps) {
       menu.splice(1, 0, attention.unread
         ? { title: "Mark as read", icon: "checkmark.circle", onPress: () => markRead(thread.id) }
         : { title: "Mark as unread", icon: "circle", onPress: () => markUnread(thread.id) });
-    if (attention.kind === "blocked" || attention.kind === "failed")
+    if (attention.kind === "blocked" || attention.kind === "failed" || sandboxFailedNow(thread, attentionSignals(list)))
       menu.splice(2, 0, { title: "Dismiss", icon: "xmark.circle", onPress: () => dismissAttention([thread]) });
+
+    menu.push(...sandboxMenuItems(thread));
 
     if (ctx.variant === "list" && thread.status !== "archived")
       swipe = {
@@ -498,6 +526,7 @@ function ThreadListRowView({ row, ctx }: RowProps) {
         title={untitled(thread)}
         project={project}
         machine={machine}
+        sandbox={sandbox}
         detail={detail}
         preview={preview}
         prs={prs}

@@ -126,7 +126,7 @@ export function prMarkSpoken(prs: readonly number[] | undefined): string | null 
   return prs.length === 1 ? `Pull request ${prs[0]}` : `${prs.length} pull requests`;
 }
 
-/** A thread with a worktree, or a fork from another machine: the row's branch glyph. */
-export function hasBranchMark(thread: Pick<Thread, "worktree" | "origin">): boolean {
-  return !!thread.worktree || thread.origin?.kind.kind === "fork";
+/** A thread with a worktree, or a fork from another machine: the row's branch glyph. In a sandbox the service's tile says where it works. */
+export function hasBranchMark(thread: Pick<Thread, "worktree" | "origin" | "sandbox">): boolean {
+  return (!!thread.worktree && !thread.sandbox) || thread.origin?.kind.kind === "fork";
 }

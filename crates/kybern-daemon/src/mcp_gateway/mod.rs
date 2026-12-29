@@ -16,6 +16,7 @@
 //! - across machines: [`peers`] (other machines' shared lists, forwarding a route to its host, and serving
 //!   other machines' sessions here).
 pub mod accounts;
+pub mod boxed;
 pub mod catalog;
 pub mod client;
 pub mod found;
@@ -156,6 +157,11 @@ impl McpRuntime {
 
     pub fn binding(&self, session: Uuid) -> Option<Arc<Binding>> {
         self.bindings.lock().unwrap().get(&session).cloned()
+    }
+
+    /// The binding of a thread's session. A thread has one.
+    pub fn binding_of(&self, thread: ThreadId) -> Option<Arc<Binding>> {
+        self.bindings.lock().unwrap().values().find(|binding| binding.thread_id == thread).cloned()
     }
 
     /// The session ended: its relays end and its own processes stop.

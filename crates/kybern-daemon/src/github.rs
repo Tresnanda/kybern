@@ -538,6 +538,37 @@ pub async fn pr_create_with(gh: &str, cwd: &Path, title: &str, body: &str, base:
     parse_pr(&serde_json::from_str::<Value>(&json)?).ok_or_else(|| anyhow!("could not read the created pull request"))
 }
 
+/// Open a pull request for a branch that is on the remote already and isn't the one checked out, or find the open one it
+/// has. Also says whether that one was there before.
+pub async fn pr_create_from(
+    gh: &str,
+    cwd: &Path,
+    head: &str,
+    title: &str,
+    body: &str,
+    base: &str,
+    draft: bool,
+) -> Result<(PullRequest, bool)> {
+    let open = async || -> Result<Option<PullRequest>> {
+        let fields = "number,title,url,state,headRefName,baseRefName,isDraft,author,updatedAt,isCrossRepository";
+        let json = run(cwd, gh, &["pr", "list", "--head", head, "--state", "open", "--json", fields]).await?;
+        let found: Vec<Value> = serde_json::from_str(&json)?;
+        // A fork can have a branch of the same name.
+        Ok(found.iter().find(|pr| pr["isCrossRepository"] != true).and_then(parse_pr))
+    };
+    if let Some(pr) = open().await? {
+        return Ok((pr, true));
+    }
+    // With `=` a value that starts with a dash stays a value. The body goes through stdin: it can be long.
+    let (title, base, head) = (format!("--title={title}"), format!("--base={base}"), format!("--head={head}"));
+    let mut args = vec!["pr", "create", &title, "--body-file=-", &base, &head];
+    if draft {
+        args.push("--draft");
+    }
+    run_stdin(cwd, gh, &args, body).await?;
+    open().await?.map(|pr| (pr, false)).ok_or_else(|| anyhow!("could not read the created pull request"))
+}
+
 /// Replace a pull request's description (`gh pr edit <n> --body-file -`).
 pub async fn pr_edit_body(gh: &str, cwd: &Path, number: u64, body: &str) -> Result<()> {
     run_stdin(cwd, gh, &["pr", "edit", &number.to_string(), "--body-file", "-"], body).await.map(|_| ())

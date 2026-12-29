@@ -56,11 +56,13 @@ export interface ButtonProps {
   trailing?: ReactNode
   /** Full width; a full-width button never squashes. */
   block?: boolean
+  /** The default button of a dialog without a field: it has the focus when it appears, so Return runs it. */
+  autoFocus?: boolean
   testId?: string
   style?: StyleDesc
 }
 
-export function Button({ children, variant = 'secondary', danger = false, accent = false, size = 'md', icon, iconAfter, chevron = false, kbd, busy = false, disabled = false, onClick, onKeyboard, label, swap = false, swapIcon = false, trailing, block = false, testId, style }: ButtonProps) {
+export function Button({ children, variant = 'secondary', danger = false, accent = false, size = 'md', icon, iconAfter, chevron = false, kbd, busy = false, disabled = false, onClick, onKeyboard, label, swap = false, swapIcon = false, trailing, block = false, autoFocus, testId, style }: ButtonProps) {
   const t = useTheme()
   const c = useControls()
   const g = CONTROL[size]
@@ -91,6 +93,7 @@ export function Button({ children, variant = 'secondary', danger = false, accent
       testId={testId}
       role="button"
       tabIndex={off || !onClick ? -1 : 0}
+      autoFocus={autoFocus || undefined}
       aria-label={label ?? (typeof children === 'string' ? children : undefined)}
       aria-disabled={off || undefined}
       onClick={onClick ? run : undefined}

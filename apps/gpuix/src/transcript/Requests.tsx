@@ -19,6 +19,8 @@ import type { ApprovalRequest, ThreadId } from '../../../../packages/kybern-clie
 import { PanelEnter, PanelPresence } from '../requests/Panel.tsx'
 import { SecretRequestPanel } from '../requests/Secret.tsx'
 import { ProvisionRequestPanel } from '../requests/Provision.tsx'
+import { SandboxEnvPanel, SandboxSetupPanel } from '../requests/Sandbox.tsx'
+import { sandboxEnvCardInput, sandboxSetupCardInput } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { provisionCardInput } from '../../../../packages/kybern-client/src/provision.ts'
 import { isVisualAnswerCard, useAnswerOnScreen, useVisualAnswerStub, VisualAnswerStub, WaitingStub } from '../requests/VisualAnswer.tsx'
 import { answersInBlock, useQuestionDrawing, useQuestionProbe } from '../requests/uiQuestion.ts'
@@ -30,6 +32,8 @@ import { PickRequestPanel } from '../requests/Pick.tsx'
 import { ActivityPanels, useRequestActivity } from '../requests/Activity.tsx'
 import { ComposerTray, trayVisible } from '../requests/ComposerTray.tsx'
 import { loadQueue, useComposer } from '../composer/store.ts'
+import { useSandboxAgents } from '../sandboxes/agents.ts'
+import { useSandboxQueue } from '../sandboxes/waiting.ts'
 import { CoordinatorCard, TidyNotesCard } from '../coordinator/Cards.tsx'
 import { useTidyOffer } from '../coordinator/tidy.ts'
 import { ApprovalCard } from '../requests/ApprovalCard.tsx'
@@ -70,7 +74,7 @@ const takesComposer = (a: ApprovalRequest, phase?: string, drawing: QuestionDraw
  *  a choice card and keeps the composer), the Coordinator's proposals, and the sign-in card while it takes a pasted code. */
 const closedPick = (a: ApprovalRequest) => { const pick = pickRequestInput(a); return !!pick && !isElementPick(pick.kind) }
 const ownForm = (a: ApprovalRequest, phase?: string) =>
-  !!secretRequestInput(a) || !!scheduleProposalInput(a) || !!mcpProposalInput(a) || !!provisionCardInput(a) || !!promptRequestInput(a) || closedPick(a) || !!briefProposalInput(a) || !!settingsProposalInput(a) || !!noteChangesProposalInput(a) || (phase === 'paste_code' && !!loginRequestInput(a))
+  !!secretRequestInput(a) || !!scheduleProposalInput(a) || !!mcpProposalInput(a) || !!provisionCardInput(a) || !!sandboxEnvCardInput(a) || !!sandboxSetupCardInput(a) || !!promptRequestInput(a) || closedPick(a) || !!briefProposalInput(a) || !!settingsProposalInput(a) || !!noteChangesProposalInput(a) || (phase === 'paste_code' && !!loginRequestInput(a))
 
 const STUB_AFTER_MS = 250
 
@@ -84,11 +88,17 @@ function RequestStack({ threadId }: { threadId: string }) {
   const pane = usePaneAccess()
   const pending = useApp((s) => s.open.pendingApprovals ?? EMPTY)
   const questions = useApp((s) => s.open.pendingQuestions ?? EMPTY)
+  const sandboxStage = useApp((s) => s.open.thread?.sandbox?.stage)
   const running = useApp((s) => s.open.thread?.status === 'running' || s.open.thread?.status === 'awaiting-approval')
-  const queued = useComposer((d) => d.queued[threadId] ?? EMPTY)
+  const everyQueued = useComposer((d) => d.queued[threadId] ?? EMPTY)
+  // A message that waits for its sandbox stands in the conversation, not here (`sandboxes/waiting.ts`).
+  const queued = useSandboxQueue(threadId, everyQueued)
+  // The next message's turn can start in the same update that ends the one before it (a sandbox sends both at once): `running` never drops then.
+  const next = everyQueued[0]?.id
+  const started = useApp((s) => !!next && s.open.blocks.some((block) => block.kind === 'user' && block.id === next))
   useEffect(() => {
     if (!pane.frozen) void loadQueue(threadId)
-  }, [threadId, running, pane.frozen])
+  }, [threadId, running, started, sandboxStage, pane.frozen])
   const first = pending[0] ?? null
   // A waiting visual is answered under its figure; it takes this slot only while the figure is out of view.
   const stub = useVisualAnswerStub(first)
@@ -107,8 +117,9 @@ function RequestStack({ threadId }: { threadId: string }) {
   const approval = held ? null : arrived
   useCardHoldEffects(arrived, held)
   const activity = useRequestActivity(threadId)
-  // Subagents, background tasks, helpers and queued follow-ups share one tray (`ComposerTray`) in this surface.
-  const tray = { threadId, subagents: activity.strip?.rows ?? EMPTY, tasks: activity.active, helpers: activity.helpers, queued }
+  const sandboxes = useSandboxAgents(threadId)
+  // Subagents, agents in sandboxes, background tasks, helpers and queued follow-ups share one tray (`ComposerTray`) in this surface.
+  const tray = { threadId, subagents: activity.strip?.rows ?? EMPTY, tasks: activity.active, helpers: activity.helpers, queued, sandboxes }
   const showTray = trayVisible(tray)
   const request = !!(approval || questions[0])
   // The Coordinator's offer to tidy outdated notes: a card above the composer while nothing else waits on the reader.
@@ -220,6 +231,10 @@ function ApprovalRequestCard({ threadId, approval, count }: { threadId: ThreadId
   if (mcp) return <McpProposalPanel approval={approval} input={mcp} count={count} />
   const provision = provisionCardInput(approval)
   if (provision) return <ProvisionRequestPanel approval={approval} input={provision} count={count} threadId={threadId} />
+  const envFiles = sandboxEnvCardInput(approval)
+  if (envFiles) return <SandboxEnvPanel approval={approval} input={envFiles} count={count} />
+  const setup = sandboxSetupCardInput(approval)
+  if (setup) return <SandboxSetupPanel approval={approval} input={setup} count={count} />
   if (briefProposalInput(approval) || settingsProposalInput(approval) || noteChangesProposalInput(approval) || leadGitCardInput(approval)) return <CoordinatorCard approval={approval} count={count} />
   const login = loginRequestInput(approval)
   if (login) return <LoginRequestPanel approval={approval} input={login} count={count} threadId={threadId} />

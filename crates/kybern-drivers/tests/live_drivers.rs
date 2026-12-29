@@ -1060,3 +1060,64 @@ async fn live_acp_agent_answers_initialize_without_a_session() {
     assert!(status.available, "{:?}", status.unavailable_reason);
     assert!(status.version.is_some(), "the agent names its version in initialize");
 }
+
+/// A conversation continues in an empty data folder from the files `sessions::conversation` moves. No model and no
+/// login is needed: the conversations are written here.
+#[tokio::test]
+async fn opencode_and_codex_continue_a_conversation_from_its_files() {
+    use kybern_drivers::ProbeContext;
+    use kybern_drivers::sessions::{self, conversation};
+
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join("app");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let context = |name: &str| {
+        let folder = |part: &str| {
+            let path = dir.path().join(name).join(part);
+            std::fs::create_dir_all(&path).unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let env = ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "CODEX_HOME"];
+        ProbeContext { binary: None, cwd: Some(cwd.clone()), env: env.map(|key| (key.to_string(), folder(key))).into() }
+    };
+    let plum = "remember the word plum";
+    let opencode = "ses_d3f24ecfeffeK6En6BMM1D7yAG";
+    let message = "msg_2c0db15e1001DXcY0wDw1ePxTw";
+    let export = json!({
+        "info": {"id": opencode, "slug": "s", "projectID": "global", "directory": cwd, "title": "kybern", "version": "1.19.0", "time": {"created": 1, "updated": 1}},
+        "messages": [{
+            "info": {"id": message, "role": "user", "sessionID": opencode, "time": {"created": 1}, "agent": "build", "model": {"providerID": "p", "modelID": "m"}},
+            "parts": [{"type": "text", "text": plum, "id": "prt_2c0db15e2001DXcY0wDw1ePxTw", "messageID": message, "sessionID": opencode}]
+        }]
+    });
+    let codex = "01a2c0da-bb0a-7613-95de-8246b9433a80";
+    let at = "2026-12-29T08:11:30.000Z";
+    let rollout = [
+        json!({"timestamp": at, "type": "session_meta", "payload": {"id": codex, "timestamp": at, "cwd": cwd, "originator": "kybern", "cli_version": "0.174.0", "source": "vscode", "model_provider": "openai"}}),
+        json!({"timestamp": at, "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": plum}]}}),
+        json!({"timestamp": at, "type": "event_msg", "payload": {"type": "user_message", "message": plum, "images": [], "local_images": [], "text_elements": []}}),
+    ];
+    let rollout: String = rollout.iter().map(|line| format!("{line}\n")).collect();
+    for (kind, id, rel, contents) in [
+        (ProviderKind::Opencode, opencode, format!("{opencode}.json"), export.to_string()),
+        (ProviderKind::Codex, codex, format!("2026/12/29/rollout-2026-12-29T08-11-30-{codex}.jsonl"), rollout),
+    ] {
+        if skip_or_fail(kind) {
+            continue;
+        }
+        let mut saved = dir.path().join(format!("saved-{id}"));
+        std::fs::create_dir_all(saved.join(&rel).parent().unwrap()).unwrap();
+        std::fs::write(saved.join(&rel), contents).unwrap();
+        for name in ["one", "two"] {
+            conversation::restore(kind, &context(name), id, &saved, std::slice::from_ref(&rel)).await.unwrap();
+            let history = sessions::read(kind, &context(name), id).await.unwrap();
+            assert!(serde_json::to_string(&history.events).unwrap().contains(plum), "{kind} in {name}");
+            let scratch = dir.path().join(format!("scratch-{id}-{name}"));
+            std::fs::create_dir_all(&scratch).unwrap();
+            let files = conversation::collect(kind, &context(name), id, &scratch).await.unwrap();
+            assert_eq!(files.iter().map(|file| file.rel.as_str()).collect::<Vec<_>>(), [rel.as_str()]);
+            // What was found there goes on to the next machine.
+            saved = files[0].path.ancestors().nth(rel.split('/').count()).unwrap().to_path_buf();
+        }
+    }
+}

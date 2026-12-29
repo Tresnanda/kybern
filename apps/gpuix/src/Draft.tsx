@@ -53,7 +53,9 @@ export function Draft() {
   const compact = usePaneCompact()
   const coordinator = useApp((s) => s.draft.purpose === 'coordinator')
   const projects = useSpaceProjects()
-  const { projectId, project, useWorktree, machine } = useDraftTarget()
+  const attachedId = useAttachedTaskId(pane.id)
+  // A Coordinator and a task's run stay on this computer, never in a sandbox.
+  const { projectId, project, useWorktree, machine, sandbox } = useDraftTarget(coordinator || !!attachedId)
   const list = useMemo(() => [...projects].sort((a, b) => a.name.localeCompare(b.name)), [projects])
   const [enter] = useState(shouldEnter)
 
@@ -63,7 +65,6 @@ export function Draft() {
   const tasksReady = useTasks((s) => s.loaded)
   const recent = useMemo(() => continueThreads(threads, projectId), [threads, projectId])
   const upNext = useMemo(() => upNextTasks(Object.values(tasksById), projectId), [tasksById, projectId])
-  const attachedId = useAttachedTaskId(pane.id)
   const attached = attachedForProject(attachedId ? tasksById[attachedId] : null, projectId)
   // A task that left this project (or the list) is detached.
   useEffect(() => { if (attachedId && !attached) clearAttachedTask(pane.id) }, [attachedId, attached, pane.id])
@@ -106,7 +107,7 @@ export function Draft() {
       handleRef={frozen ? undefined : (handle) => { pickup.current = handle }}
     />
   )
-  const tray = (still: boolean) => <LandingTray projectId={projectId} useWorktree={useWorktree} task={attached} onRemoveTask={() => clearAttachedTask(pane.id)} still={still} remote={machine.remote && machine.chosen?.project ? { machineId: machine.chosen.machineId, project: machine.chosen.project } : undefined} />
+  const tray = (still: boolean) => <LandingTray projectId={projectId} useWorktree={useWorktree} task={attached} onRemoveTask={() => clearAttachedTask(pane.id)} still={still} sandbox={sandbox.wanted} remote={machine.remote && machine.chosen?.project ? { machineId: machine.chosen.machineId, project: machine.chosen.project } : undefined} />
 
   /** The send has its thread: record where everything was, in this page's coordinates, for the thread page to carry on. */
   const onLaunch = (threadId: string, snapshot: ComposerSnapshot | undefined) => {
