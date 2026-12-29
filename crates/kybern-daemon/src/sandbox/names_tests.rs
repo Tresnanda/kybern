@@ -67,7 +67,7 @@ async fn a_box_renamed_at_the_service_has_that_name_here_without_being_woken() {
         // The box may still be busy falling asleep, and doesn't look then.
         let looks = |name: Option<&str>| {
             world.home.state.sandboxes.look_again();
-            name == Some("build-server")
+            name == Some("kybern-tools")
         };
         world.until("the new name", id, |got| looks(got.thread.sandbox.as_ref().unwrap().name.as_deref())).await;
     }

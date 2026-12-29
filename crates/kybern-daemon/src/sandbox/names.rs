@@ -186,7 +186,7 @@ mod tests {
         let id = "01a2c1c121ac74a3a79fbcca194063d0";
         assert_eq!(shown(&format!("kybern-{id}")).as_deref(), Some("kybern-194063d0"));
         assert_eq!(shown(&format!("kybern-{id}-194063d0")).as_deref(), Some("kybern-194063d0"));
-        assert_eq!(shown("build-server").as_deref(), Some("build-server"));
+        assert_eq!(shown("kybern-tools").as_deref(), Some("kybern-tools"));
         assert_eq!(shown("kybern-1").as_deref(), Some("kybern-1"));
         assert_eq!(id_in(&format!("kybern-prepared-{id}"), PREPARED), Some(id));
     }

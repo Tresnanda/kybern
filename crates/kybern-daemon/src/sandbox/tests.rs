@@ -87,6 +87,11 @@ fn repository(dir: &Path) {
 }
 
 impl World {
+    /// How many messages wait here.
+    fn waiting(&self, id: ThreadId) -> usize {
+        self.home.state.store.queue_list(Some(id)).unwrap().len()
+    }
+
     async fn new() -> Self {
         Self::with(None).await
     }

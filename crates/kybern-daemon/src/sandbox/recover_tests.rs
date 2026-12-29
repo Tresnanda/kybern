@@ -9,11 +9,6 @@ impl World {
         self.service.script.sessions().into_iter().map(|session| session.cwd).filter(|cwd| !cwd.starts_with(&boxes)).collect()
     }
 
-    /// How many messages wait here.
-    pub(super) fn waiting(&self, id: ThreadId) -> usize {
-        self.home.state.store.queue_list(Some(id)).unwrap().len()
-    }
-
     async fn fails(&self, id: ThreadId) -> Problem {
         let got = self.until("it fails", id, |got| got.thread.sandbox.as_ref().unwrap().stage == SandboxStage::Failed).await;
         got.thread.sandbox.unwrap().problem.expect("a problem")

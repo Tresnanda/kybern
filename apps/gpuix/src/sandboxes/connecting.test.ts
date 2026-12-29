@@ -1,4 +1,4 @@
-import { beforeEach, expect, mock, test } from 'bun:test'
+import { afterAll, beforeEach, expect, mock, test } from 'bun:test'
 import { SANDBOXES_FEATURE, type SandboxConnectFlow } from '../../../../packages/kybern-client/src/types.ts'
 
 // A service that is being connected in the browser, as the open sheet follows it.
@@ -15,11 +15,13 @@ const client = {
   },
   onNotification: (name: string, handler: (params: unknown) => void) => { heard.set(name, handler); return () => {} },
 }
-const real = await import('../state.ts')
+const real = { ...(await import('../state.ts')) }
 mock.module('../state.ts', () => ({ ...real, getClient: () => client, requireClient: () => client }))
 const { getSandboxes, leaveConnecting, startConnecting, startSandboxes } = await import('./store.ts')
 const tell = (next: SandboxConnectFlow) => heard.get('sandboxes.connect.changed')!(next)
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+// The other test files share this process.
+afterAll(() => { mock.module('../state.ts', () => real) })
 
 startSandboxes()
 beforeEach(() => {
