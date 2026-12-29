@@ -77,6 +77,7 @@ pub struct SandboxSignIns {
 #[cfg(test)]
 impl SandboxSignIns {
     /// Read the GitHub login from this stand-in for `gh`.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub fn use_gh(&self, program: &std::path::Path) {
         *lock(&self.github.program) = Some(program.to_string_lossy().into_owned());
     }

@@ -19,6 +19,8 @@ pub mod box_work;
 pub mod calls;
 pub mod cost;
 #[cfg(test)]
+// Some of its helpers are for tests that need Unix.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub mod fake;
 pub mod fill;
 pub mod forward;
