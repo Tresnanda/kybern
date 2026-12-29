@@ -88,13 +88,15 @@ export interface TrayCounts {
   tasks: number;
   helpers: { total: number; working: number; approval: number };
   queued: number;
+  /** Agents at work in sandboxes, already worded (`sandboxAgents.ts`). */
+  sandboxes?: { line: string; price: string | null } | null;
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /**
  * The tray's one-line summary, as segments in reading order: subagents first (`1 of 4 subagents working`, or `4 subagents
- * finished`), then a failure count, background tasks, helpers and queued follow-ups. Zero counts are skipped. `tone` marks
+ * finished`), then a failure count, agents in sandboxes with what they cost, background tasks, helpers and queued follow-ups. Zero counts are skipped. `tone` marks
  * the lead segment and failures.
  */
 export function traySummary(counts: TrayCounts): { key: string; text: string; tone: "lead" | "failed" | "plain" }[] {
@@ -103,6 +105,11 @@ export function traySummary(counts: TrayCounts): { key: string; text: string; to
   const total = s.working + s.done + s.failed + s.stopped;
   if (total > 0) segments.push({ key: "subagents", text: stripLabel(total, s.working), tone: "lead" });
   if (s.failed > 0) segments.push({ key: "failed", text: `${s.failed} failed`, tone: "failed" });
+  if (counts.sandboxes) {
+    const tone = segments.length ? "plain" : "lead";
+    for (const [i, text] of counts.sandboxes.line.split(" · ").entries()) segments.push({ key: `sandboxes-${i}`, text, tone });
+    if (counts.sandboxes.price) segments.push({ key: "price", text: counts.sandboxes.price, tone: "plain" });
+  }
   if (counts.tasks > 0) segments.push({ key: "tasks", text: plural(counts.tasks, "background task"), tone: "plain" });
   if (counts.helpers.total > 0) {
     const state = counts.helpers.approval > 0 ? ` · ${counts.helpers.approval} need approval` : "";
@@ -116,11 +123,12 @@ export function traySummary(counts: TrayCounts): { key: string; text: string; to
 /**
  * Whether the tray starts open. Queued follow-ups and running tasks are things to keep an eye on, so it opens for them while
  * the list is short; subagents follow `subagentGroupDefaultOpen` (open while three or fewer work, closed once settled
- * unless one failed). Past `max` rows it starts closed: the summary line says everything. The reader's own choice wins.
+ * unless one failed). Agents in sandboxes alone keep it closed: their one line says it. Past `max` rows it starts closed:
+ * the summary line says everything. The reader's own choice wins.
  */
 export function trayDefaultOpen(counts: TrayCounts, rows: number, max = 7): boolean {
   if (rows > max) return false;
   const total = counts.subagents.working + counts.subagents.done + counts.subagents.failed + counts.subagents.stopped;
   if (total > 0 && !subagentGroupDefaultOpen(counts.subagents)) return counts.queued > 0 || counts.tasks > 0;
-  return true;
+  return !counts.sandboxes || counts.queued > 0 || counts.tasks > 0 || counts.helpers.total > 0 || total > 0;
 }

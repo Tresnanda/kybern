@@ -174,7 +174,7 @@ const CLUTTER: &[&str] = &[".ds_store", "thumbs.db", "desktop.ini"];
 
 /// A file name that may hold a secret: env files and credential folders (`files::refusal`), keys and
 /// certificates, and the usual token files.
-fn looks_secret(rel_parts: &[&str]) -> bool {
+pub(crate) fn looks_secret(rel_parts: &[&str]) -> bool {
     if crate::files::refusal(rel_parts).is_some() {
         return true;
     }
@@ -208,9 +208,14 @@ fn is_executable(_meta: &std::fs::Metadata) -> bool {
 /// List what a copy of `dir` carries. `dir` itself may be a link (it is read through); links inside it are
 /// left out, so a copy never reaches outside the skill.
 pub fn scan_skill(dir: &Path) -> SkillScan {
+    scan_skill_within(dir, MAX_SKILL_COPY_BYTES, MAX_SKILL_COPY_FILES)
+}
+
+/// [`scan_skill`] with other limits than a copy between machines has.
+pub(crate) fn scan_skill_within(dir: &Path, max_bytes: u64, max_files: usize) -> SkillScan {
     let mut scan = SkillScan::default();
     match std::fs::canonicalize(dir) {
-        Ok(canonical) if canonical.is_dir() => walk(&canonical, "", 0, &mut scan),
+        Ok(canonical) if canonical.is_dir() => walk(&canonical, "", 0, (max_bytes, max_files), &mut scan),
         _ => scan.problem = Some("The skill's folder cannot be read.".into()),
     }
     scan.files.sort_by(|a, b| a.rel.cmp(&b.rel));
@@ -220,7 +225,7 @@ pub fn scan_skill(dir: &Path) -> SkillScan {
     scan
 }
 
-fn walk(dir: &Path, prefix: &str, depth: usize, scan: &mut SkillScan) {
+fn walk(dir: &Path, prefix: &str, depth: usize, max: (u64, usize), scan: &mut SkillScan) {
     if scan.problem.is_some() {
         return;
     }
@@ -248,7 +253,7 @@ fn walk(dir: &Path, prefix: &str, depth: usize, scan: &mut SkillScan) {
                 scan.skipped.push(format!("{rel}/"));
                 continue;
             }
-            walk(&entry.path(), &rel, depth + 1, scan);
+            walk(&entry.path(), &rel, depth + 1, max, scan);
             if scan.problem.is_some() {
                 return;
             }
@@ -258,12 +263,12 @@ fn walk(dir: &Path, prefix: &str, depth: usize, scan: &mut SkillScan) {
                 continue;
             }
             scan.bytes += meta.len();
-            if scan.bytes > MAX_SKILL_COPY_BYTES {
-                scan.problem = Some(format!("It is larger than {} MiB, so it can't be copied.", MAX_SKILL_COPY_BYTES / (1024 * 1024)));
+            if scan.bytes > max.0 {
+                scan.problem = Some(format!("It is larger than {} MiB, so it can't be copied.", max.0 / (1024 * 1024)));
                 return;
             }
-            if scan.files.len() >= MAX_SKILL_COPY_FILES {
-                scan.problem = Some(format!("It holds more than {MAX_SKILL_COPY_FILES} files, so it can't be copied."));
+            if scan.files.len() >= max.1 {
+                scan.problem = Some(format!("It holds more than {} files, so it can't be copied.", max.1));
                 return;
             }
             scan.files.push(SkillFile { path: entry.path(), rel, size: meta.len(), executable: is_executable(&meta) });
@@ -313,7 +318,7 @@ pub fn digest(scan: &SkillScan) -> std::io::Result<(String, Vec<String>)> {
 
 /// Folder hashes by canonical folder, kept while the files' names, sizes and times stay the same, so a view
 /// of many machines does not read every skill again.
-fn cached_hash(canonical: &Path, scan: &SkillScan) -> std::io::Result<String> {
+pub(crate) fn cached_hash(canonical: &Path, scan: &SkillScan) -> std::io::Result<String> {
     static CACHE: OnceLock<Mutex<HashMap<PathBuf, (u64, String)>>> = OnceLock::new();
     let mut fingerprint = std::collections::hash_map::DefaultHasher::new();
     for file in &scan.files {
@@ -341,7 +346,7 @@ fn cached_hash(canonical: &Path, scan: &SkillScan) -> std::io::Result<String> {
 
 /// The skill folders under one home: every folder with a `SKILL.md`, not searched inside. Hidden folders
 /// (Codex's `.system`, a `.trash`) and `node_modules` are not searched.
-fn find_skills(root: &Path) -> Vec<(String, PathBuf)> {
+pub(crate) fn find_skills(root: &Path) -> Vec<(String, PathBuf)> {
     let mut found = Vec::new();
     fn visit(dir: &Path, prefix: &str, depth: usize, found: &mut Vec<(String, PathBuf)>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };

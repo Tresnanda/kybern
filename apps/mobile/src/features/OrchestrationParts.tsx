@@ -1,5 +1,5 @@
 import { router } from "expo-router";
-import { useState, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import {
   delegationState,
@@ -9,13 +9,16 @@ import {
   resultNeedsClamp,
   resultPreview,
   shortBranch,
+  workspaceLabel,
 } from "../../../../packages/kybern-client/src/delegations";
 import type { AgentResultItem, ThreadMessagePart } from "../state/protocol";
 import { count } from "../state/format";
 import { Icon, T, Tap, styles } from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
+import { ServiceTile } from "../ui/ServiceTile";
 import { StatusGlyph } from "../ui/TaskGlyphs";
 import { useTheme } from "../ui/theme";
+import { LaunchChildren } from "./WorkRow";
 
 /** The September conversation card: a rounded surface, no border. */
 function Card({ children, padded = true }: { children: ReactNode; padded?: boolean }) {
@@ -82,12 +85,20 @@ export function ThreadMessageCard({ part }: { part: ThreadMessagePart }) {
 function ResultRow({ item, first }: { item: AgentResultItem; first: boolean }) {
   const { colors } = useTheme();
   const state = delegationState(item.status);
+  const sandbox = useContext(LaunchChildren).find((child) => child.id === item.thread_id)?.sandbox;
   const files = item.files_touched?.length ?? item.diffstat?.files ?? 0;
-  const where = item.workspace === "worktree" && item.branch ? shortBranch(item.branch) : files > 0 ? `${filesLabel(files)} touched` : "";
+  const where =
+    item.workspace === "sandbox"
+      ? workspaceLabel(item, sandbox)
+      : item.workspace === "worktree" && item.branch
+        ? shortBranch(item.branch)
+        : files > 0
+          ? `${filesLabel(files)} touched`
+          : "";
   const preview = resultPreview(item) || (item.status === "running" ? "Still working" : "No result text");
   return (
     <Tap
-      label={`Open ${item.title}, ${state.word}`}
+      label={["Open " + item.title, state.word, sandbox ? where : ""].filter(Boolean).join(", ")}
       onPress={() => router.push({ pathname: "/thread/[id]", params: { id: item.thread_id } })}
       style={[styles.line, { alignItems: "flex-start", minHeight: 48, gap: 10, paddingVertical: 8 }]}
     >
@@ -101,8 +112,16 @@ function ResultRow({ item, first }: { item: AgentResultItem; first: boolean }) {
         <View style={[styles.line, { gap: 6 }]}>
           <StatusGlyph phase={state.phase} size={12} />
           <T variant="caption" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
-            {[state.word, where].filter(Boolean).join(" · ")}
+            {[state.word, where && !sandbox ? where : ""].filter(Boolean).join(" · ")}
           </T>
+          {sandbox && (
+            <>
+              <ServiceTile service={sandbox.service} size={13} />
+              <T variant="caption" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
+                {where}
+              </T>
+            </>
+          )}
         </View>
         <T variant="caption" tone="secondary" numberOfLines={2}>
           {preview}

@@ -16,6 +16,8 @@ import { Kbd } from '../kit/Kbd.tsx'
 import { Spinner } from '../kit/Spinner.tsx'
 import { SuccessCheck } from '../motion/SuccessCheck.tsx'
 import { RG } from './glyphs.ts'
+import { N } from '../nav/glyphs.ts'
+import { PullRequestWell } from './PullRequestWell.tsx'
 import { CodeText } from './summoned.tsx'
 import { TextField } from '../kit/Field.tsx'
 import { useControls } from '../kit/controls.ts'
@@ -64,7 +66,7 @@ type Tokens = ReturnType<typeof useCardTokens>
 const rimShadow = (color: string, spread = 1) => [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: spread, color, inset: true }]
 
 export const GLYPHS: Record<CardModel['glyph'], string> = {
-  terminal: T.terminal, file: T.file, pencil: T.pencil, plan: T.file, plug: T.mcp, laptop: T.laptop, task: T.listChecks, note: T.note, shield: ICONS.shield,
+  terminal: T.terminal, file: T.file, pencil: T.pencil, plan: T.file, plug: T.mcp, laptop: T.laptop, task: T.listChecks, note: T.note, shield: ICONS.shield, pull: N.pullRequest,
 }
 
 // ---- keyboard focus ----
@@ -411,6 +413,7 @@ export function WellFor({ well, expanded, onToggle }: { well: WellSpec | null; e
     case 'plan': return <PlanWell plan={well.plan} expanded={expanded} onToggle={onToggle} />
     case 'notes': return <NotesWell preview={well.consent.preview} />
     case 'grants': return <GrantWell lines={well.lines} />
+    case 'pull': return <PullRequestWell pull={well.pull} expanded={expanded} onToggle={onToggle} />
     case 'text': return <TextWell text={well.text} expanded={expanded} onToggle={onToggle} />
   }
 }

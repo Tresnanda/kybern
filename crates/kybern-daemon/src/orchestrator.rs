@@ -41,6 +41,7 @@ mod groups;
 mod harness_wait;
 pub(crate) use harness_wait::HarnessUpdateWait;
 pub use harness_wait::{HarnessGate, HarnessUpdateGuard};
+pub(crate) mod box_tools;
 mod idle_compaction;
 pub(crate) mod inbound;
 mod lead;
@@ -67,6 +68,11 @@ pub(crate) mod remote_delegation;
 mod request_tools;
 mod resend;
 mod rotation;
+pub(crate) mod sandbox;
+mod sandbox_agents;
+pub(crate) mod sandbox_cards;
+mod sandbox_moves;
+pub(crate) mod sandbox_tools;
 mod schedule_tools;
 mod schedules;
 pub use schedules::ScheduleError;
@@ -125,6 +131,28 @@ impl std::fmt::Display for ThreadBusy {
 }
 
 impl std::error::Error for ThreadBusy {}
+
+/// The folder of a one-shot helper call.
+enum OneShotDir {
+    Checkout(PathBuf),
+    /// Made for the call.
+    Empty(PathBuf),
+}
+
+impl OneShotDir {
+    fn path(&self) -> &std::path::Path {
+        let (Self::Checkout(path) | Self::Empty(path)) = self;
+        path
+    }
+}
+
+impl Drop for OneShotDir {
+    fn drop(&mut self) {
+        if let Self::Empty(path) = self {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
 
 impl Orchestrator {
     pub(crate) fn provider_catalog_cache(&self) -> Arc<crate::state::ProviderCatalogCache> {
@@ -296,6 +324,9 @@ impl Orchestrator {
                 .owns_app_tool_turn(thread_id, &live, None)
                 .await
                 .ok_or_else(|| anyhow!("native tool request has no active owning turn"))?;
+            if let Some(home) = self.inner.home_line.clone() {
+                return self.tool_from_box(&home, thread_id, &live, turn_id, call_id, name, arguments).await;
+            }
             let operation_id =
                 crate::app_tools::prepare_native_operation(thread_id, session_instance_id, turn_id, call_id, name, &mut arguments)?;
             // `machine: "all"` reads every machine's notes and tasks (design §9.2).
@@ -700,6 +731,12 @@ struct Inner {
     schedules: schedules::ScheduleState,
     /// Copies of the pictures replies show, so they outlive their files.
     kept_images: crate::kept_images::KeptImages,
+    /// The boxes of threads that run in a sandbox.
+    sandboxes: Arc<crate::sandbox::Sandboxes>,
+    /// Who asks the user, for the turns of agents in sandboxes.
+    sandbox_desks: sandbox_tools::Desks,
+    /// In a box: the home machine, which runs Kybern's tools.
+    home_line: Option<Arc<crate::sandbox::box_mode::HomeLine>>,
 }
 
 struct LiveSession {
@@ -1130,7 +1167,7 @@ fn add_costs(left: Option<f64>, right: Option<f64>) -> Option<f64> {
 }
 
 /// A turn's `turn_usage` row. The model is the one the harness reported using, else the thread's.
-fn turn_usage_row(thread: &Thread, turn_id: TurnId, usage: &TurnUsage, cost_usd: Option<f64>, duration_ms: u64) -> TurnUsageRow {
+pub(crate) fn turn_usage_row(thread: &Thread, turn_id: TurnId, usage: &TurnUsage, cost_usd: Option<f64>, duration_ms: u64) -> TurnUsageRow {
     TurnUsageRow {
         turn_id,
         thread_id: thread.id,
@@ -1282,6 +1319,9 @@ impl Orchestrator {
                 account_switch: Default::default(),
                 schedules: schedules::ScheduleState::new(),
                 kept_images,
+                sandboxes: Arc::default(),
+                sandbox_desks: Default::default(),
+                home_line: None,
             }),
         }
     }
@@ -1313,6 +1353,12 @@ impl Orchestrator {
     pub fn with_native_tools(mut self, native_tools: crate::native_tools_mcp::NativeToolsGateway) -> Self {
         Arc::get_mut(&mut self.inner).expect("native tools must be installed before cloning the orchestrator").native_tools =
             Some(native_tools);
+        self
+    }
+
+    /// This daemon is in a box: its agents' tools are `home`'s.
+    pub fn with_home_line(mut self, home: Arc<crate::sandbox::box_mode::HomeLine>) -> Self {
+        Arc::get_mut(&mut self.inner).expect("the home line must be installed before cloning the orchestrator").home_line = Some(home);
         self
     }
 
@@ -1565,7 +1611,8 @@ impl Orchestrator {
         self.forget_retired_resend_markers();
         self.fail_all_subagent_messages("Not delivered — native session ended before delivery could be confirmed.")?;
         let threads = self.inner.store.threads_list(None, true)?;
-        for t in &threads {
+        // What runs in a box did not stop with this daemon.
+        for t in threads.iter().filter(|thread| thread.sandbox.is_none()) {
             let tasks = self.inner.store.runtime_tasks_for_thread(t.id)?;
             let mut checkpoint_turns = HashSet::new();
             for mut task in tasks.into_iter().filter(|task| task.status.is_active()) {
@@ -1592,7 +1639,7 @@ impl Orchestrator {
         if let Err(error) = self.inbound_recover_after_restart().await {
             tracing::warn!(%error, "could not close the inbound turns left open");
         }
-        for mut t in self.inner.store.threads_running()? {
+        for mut t in self.inner.store.threads_running()?.into_iter().filter(|thread| thread.sandbox.is_none()) {
             let last_turn = self.inner.store.events_for_thread(t.id)?.iter().rev().find_map(|e| match e.payload {
                 EventPayload::TurnStarted { .. } => e.turn_id,
                 _ => None,
@@ -1629,6 +1676,7 @@ impl Orchestrator {
             t.status = ThreadStatus::Idle;
             self.update_thread(t)?;
         }
+        self.sandbox_desks_after_restart()?;
         self.delegation_recover_after_restart()?;
         self.account_waits_recover_after_restart()?;
         self.messaging_recover_after_restart().await?;
@@ -1661,12 +1709,23 @@ impl Orchestrator {
     // ---- persistence helpers ----
 
     pub(crate) fn emit(&self, thread_id: ThreadId, turn_id: Option<TurnId>, payload: EventPayload) -> Result<ThreadEvent> {
+        let payload = match self.box_logins() {
+            Some(logins) => logins.without_secrets(payload),
+            None => payload,
+        };
         // For a task run's thread the task lock spans the append and the task update,
         // so its events reach the task in the order they were stored.
         let task_order = self.task_event_guard(thread_id, &payload);
         let ev = self.inner.store.event_append_then(thread_id, turn_id, payload, |ev| {
             let _ = self.inner.events.send(ev.clone());
         })?;
+        self.after_emit(&ev, task_order);
+        Ok(ev)
+    }
+
+    /// What an event that was just stored and published leads to.
+    fn after_emit(&self, ev: &ThreadEvent, task_order: Option<std::sync::MutexGuard<'_, ()>>) {
+        let thread_id = ev.thread_id;
         if matches!(
             ev.payload,
             EventPayload::MessageQueued { .. } | EventPayload::ThreadUpdated { .. } | EventPayload::RuntimeTaskCompleted { .. }
@@ -1681,14 +1740,14 @@ impl Orchestrator {
             ev.payload,
             EventPayload::ApprovalRequested { .. } | EventPayload::UserInputRequested { .. } | EventPayload::ApprovalResolved { .. }
         ) {
-            self.track_child_question(&ev);
+            self.track_child_question(ev);
         }
         if task_order.is_some() {
-            self.track_task_run(&ev);
+            self.track_task_run(ev);
         }
         drop(task_order);
         if matches!(ev.payload, EventPayload::TurnStarted { .. } | EventPayload::TurnCompleted { .. } | EventPayload::TurnFailed { .. }) {
-            self.schedule_track_turn(&ev);
+            self.schedule_track_turn(ev);
         }
         match &ev.payload {
             EventPayload::AssistantMessageCompleted { text, .. } => self.inner.kept_images.message(thread_id, text),
@@ -1697,7 +1756,6 @@ impl Orchestrator {
             }
             _ => {}
         }
-        Ok(ev)
     }
 
     /// A client was just served the live picture `reference` names in this thread: keep a copy too.
@@ -1711,18 +1769,23 @@ impl Orchestrator {
         self.inner.kept_images.settled().await;
     }
 
-    fn update_thread(&self, thread: Thread) -> Result<Thread> {
+    fn update_thread(&self, mut thread: Thread) -> Result<Thread> {
         if thread.coordinator_project_id.is_some() {
             antigravity_rules::refuse_lead(thread.provider.kind)?;
         }
         let _updates = self.inner.thread_updates.lock().map_err(|_| anyhow!("thread update lock poisoned"))?;
+        let current = self.inner.store.thread_get(thread.id)?;
+        if let Some(current) = current.as_ref().filter(|current| current.sandbox.is_some())
+            && thread.status != ThreadStatus::Archived
+        {
+            // Only its box says what a sandbox thread does; a stale copy must not undo it.
+            thread.status = current.status;
+        }
         // Only a chosen or changed mode or harness is checked: a thread already in its mode keeps saving
         // its turns, status and title whatever this machine's `agy` was last found to take.
-        if antigravity_rules::changes_mode_or_provider(
-            self.inner.store.thread_get(thread.id)?.as_ref(),
-            thread.provider.kind,
-            thread.permission_mode,
-        ) {
+        if thread.sandbox.is_none()
+            && antigravity_rules::changes_mode_or_provider(current.as_ref(), thread.provider.kind, thread.permission_mode)
+        {
             antigravity_rules::require_full_access(&self.inner.drivers, thread.provider.kind, thread.permission_mode)?;
         }
         self.write_thread_update(thread, true)
@@ -1745,6 +1808,8 @@ impl Orchestrator {
             }
             // Only the move code changes the lease; a stale copy must not undo it.
             thread.moved = current.moved;
+            // Only `update_sandbox` changes it, in the store first.
+            thread.sandbox = current.sandbox;
             // Only the Older code (`older.rs`) moves a thread to or from Older; a stale copy must not undo it.
             thread.older_at = current.older_at;
             thread.keep_out_of_older = current.keep_out_of_older;
@@ -2047,6 +2112,7 @@ impl Orchestrator {
             older_at: None,
             keep_out_of_older: false,
             latest_reply_preview: None,
+            sandbox: None,
             subagent: None,
             delegation: None,
             members,
@@ -2159,19 +2225,29 @@ impl Orchestrator {
             Some(project_id) => self.inner.store.project_get(project_id)?.ok_or_else(|| anyhow!("project not found"))?,
             None => self.ensure_free_chat_project()?,
         };
+        self.sandbox_admit(&params, &project)?;
+        self.sandbox_size(params.sandbox.as_ref()).await?;
+        let in_sandbox = params.sandbox.is_some();
         let settings = self.inner.settings.get();
         let permission_mode =
             params.permission_mode.unwrap_or_else(|| default_provider_permission(params.provider.kind, settings.default_permission_mode));
-        // Before anything is created: Antigravity only runs in Full access.
-        antigravity_rules::require_full_access(&self.inner.drivers, params.provider.kind, permission_mode)?;
+        // Before anything is created: Antigravity only runs in Full access. A sandbox has its own harnesses, and checks them itself.
+        if !in_sandbox {
+            antigravity_rules::require_full_access(&self.inner.drivers, params.provider.kind, permission_mode)?;
+        }
         let configured_model = settings.providers.get(&params.provider.kind).and_then(|provider| provider.model.clone());
         let selected_model = params.model.as_deref().or(configured_model.as_deref());
-        self.validate_provider_selection(project.id, &params.provider, selected_model, params.effort.as_deref()).await?;
+        if !in_sandbox {
+            self.validate_provider_selection(project.id, &params.provider, selected_model, params.effort.as_deref()).await?;
+        }
         if free_chat && (params.use_worktree == Some(true) || params.base_branch.is_some()) {
             return Err(anyhow!("free chats cannot use a worktree or branch"));
         }
-        let use_worktree =
-            if free_chat { false } else { params.use_worktree.or(project.worktrees_default).unwrap_or(settings.worktrees_default) };
+        let use_worktree = if free_chat || in_sandbox {
+            false
+        } else {
+            params.use_worktree.or(project.worktrees_default).unwrap_or(settings.worktrees_default)
+        };
         let group = project.kind == ProjectKind::Group;
         if use_worktree && !project.is_git && !group {
             // Re-probe a stale cached flag before refusing (see `project_path_is_git`);
@@ -2215,7 +2291,7 @@ impl Orchestrator {
         } else if use_worktree {
             Some(self.create_worktree(&project, id, base_branch.as_deref()).await?)
         } else {
-            if let Some(branch) = base_branch.as_deref() {
+            if let Some(branch) = base_branch.as_deref().filter(|_| !in_sandbox) {
                 let repo = Repo::new(&project.path);
                 if repo.current_branch().await.as_deref() != Some(branch) {
                     repo.switch(branch)
@@ -2225,8 +2301,12 @@ impl Orchestrator {
             }
             None
         };
-        let cwd = worktree.as_ref().map(|w| w.path.clone()).unwrap_or_else(|| project.path.clone());
-        let thread = Thread {
+        let cwd = match &worktree {
+            Some(worktree) => worktree.path.clone(),
+            None if in_sandbox => crate::sandbox::home_cwd(&self.inner.paths.root, id),
+            None => project.path.clone(),
+        };
+        let mut thread = Thread {
             id,
             project_id: project.id,
             title: params.title.clone().unwrap_or_else(|| DEFAULT_TITLE.to_string()),
@@ -2250,18 +2330,24 @@ impl Orchestrator {
             older_at: None,
             keep_out_of_older: false,
             latest_reply_preview: None,
+            sandbox: None,
             subagent: None,
             delegation: None,
             members,
         };
+        if let Some(request) = &params.sandbox {
+            self.sandbox_attach(&mut thread, &project, request, base_branch)?;
+        }
         self.inner.store.thread_upsert(&thread)?;
         if params.pin_account || thread.provider.instance != "default" {
             self.inner.store.meta_set(&format!("account_override:{}", thread.id), &thread.provider.instance)?;
         }
 
+        self.inner.store.thread_set_sandbox(thread.id, thread.sandbox.as_deref())?;
         let ev = self.emit(thread.id, None, EventPayload::ThreadCreated { thread: thread.clone() })?;
         let mut thread = Thread { last_seq: ev.seq, ..thread };
         self.inner.store.thread_upsert(&thread)?;
+        self.sandbox_start(&thread);
         if let Some(message) = params.message {
             let retryable = params.message_id.is_some();
             self.send_with_id(thread.id, params.message_id.unwrap_or_else(Uuid::now_v7), message, false, retryable).await?;
@@ -2405,9 +2491,10 @@ impl Orchestrator {
             // Archiving a project's Coordinator frees its slot: a new one can be created.
             t.coordinator_project_id = None;
             t.status = ThreadStatus::Archived;
-            self.update_thread(t)?;
+            let t = self.update_thread(t)?;
             self.inner.previews.revoke_thread(thread_id);
             self.emit(thread_id, None, EventPayload::ThreadArchived)?;
+            self.sandbox_archived(&t);
             self.subagents_archive_below(thread_id)?;
             self.inner.idle_compactions.cancel(thread_id);
             self.settled_archive(thread_id);
@@ -2433,8 +2520,10 @@ impl Orchestrator {
         let message_id = params.message_id.unwrap_or_else(Uuid::now_v7);
         // An account that is not usable on this machine fails before anything starts, naming one to use instead. A
         // borrowed account whose last borrow failed borrows once more first, so a stale failure never refuses it.
-        self.retry_borrow_before_send(params.thread_id).await;
-        self.ensure_account_available(params.thread_id)?;
+        if !self.runs_in_sandbox(params.thread_id)? {
+            self.retry_borrow_before_send(params.thread_id).await;
+            self.ensure_account_available(params.thread_id)?;
+        }
         self.ensure_attachments_here(&params.message)?;
         let (turn_id, message_id, admission) = self.send_with_id(params.thread_id, message_id, params.message, false, retryable).await?;
         Ok(methods::ThreadsSendResult { turn_id, message_id, queued: admission == Admission::Queued })
@@ -2449,6 +2538,9 @@ impl Orchestrator {
         queued: bool,
         retryable: bool,
     ) -> Result<(TurnId, MessageId, Admission)> {
+        if let Some(thread) = self.inner.store.thread_get(thread_id)?.filter(|thread| thread.sandbox.is_some()) {
+            return self.sandbox_send(&thread, message_id, message, retryable);
+        }
         // The daemon-wide workspace lock serializes worktree and checkout operations across threads. A send needs it only
         // when it may restore or work inside a managed worktree, or apply a permission change; otherwise another thread's
         // worktree removal or PR checkout would hold this message back for its whole git run. The thread's own admission
@@ -2688,6 +2780,14 @@ impl Orchestrator {
             if serde_json::to_value(receipt)? != serde_json::to_value(&shaped)? {
                 return Err(anyhow!("message id already belongs to another request"));
             }
+            self.inner.sandboxes.message_waits(message.thread_id);
+            return Ok(());
+        }
+        if thread.sandbox.is_some() {
+            // Its box takes it from the queue, with what the thread runs on by then.
+            self.sandbox_revive(thread.id)?;
+            self.emit(message.thread_id, None, EventPayload::MessageQueued { message })?;
+            self.inner.sandboxes.message_waits(thread.id);
             return Ok(());
         }
         let target = self.thread_target(message.thread_id)?.target;
@@ -2702,6 +2802,10 @@ impl Orchestrator {
             (&format!("queue_permission:{}", message.id), &serde_json::to_string(&mode)?),
         ])?;
         self.emit(message.thread_id, None, EventPayload::MessageQueued { message })?;
+        // In a sandbox every message comes this way, so a new one is what goes on after a failed turn.
+        if self.box_logins().is_some() && stored.status == ThreadStatus::Failed {
+            self.update_thread(Thread { status: ThreadStatus::Idle, ..stored })?;
+        }
         Ok(())
     }
 
@@ -2749,6 +2853,10 @@ impl Orchestrator {
 
     pub(super) async fn steer_from(&self, mut params: methods::QueuedMessage, source: SteerSource) -> Result<methods::ThreadsSendResult> {
         self.ensure_not_subagent(params.thread_id)?;
+        // Clients steer in the box (`crate::sandbox::forward`); this machine's own messages take their turn.
+        if self.runs_in_sandbox(params.thread_id)? {
+            return self.fallback_steer_to_followup(params).await;
+        }
         anyhow::ensure!(!self.is_rotating(params.thread_id), rotation::ROTATING_STEER_ERROR);
         self.resolve_attachments(&mut params.message);
         let receipt = || -> Result<Option<methods::ThreadsSendResult>> {
@@ -3278,7 +3386,12 @@ impl Orchestrator {
         let mut waiting = false;
         for queued in self.inner.store.queue_list(None)? {
             let Some(thread) = self.inner.store.thread_get(queued.thread_id)? else { continue };
-            if thread.status == ThreadStatus::Archived {
+            // A sandbox thread's messages wait for its box (`crate::sandbox`).
+            if thread.status == ThreadStatus::Archived || thread.sandbox.is_some() {
+                continue;
+            }
+            // A sandbox put it in the queue, and the thread has left that sandbox: no agent here gets it.
+            if crate::sandbox::place::given(&self.inner.store, queued.id)? == crate::sandbox::place::Given::Theirs {
                 continue;
             }
             if let Some(reason) = undeliverable_reason(&thread) {
@@ -3469,6 +3582,8 @@ impl Orchestrator {
                         None
                     });
                     let provider_message = self.provider_message_for(&thread, kickoff.as_ref().unwrap_or(&workspace_message), &live);
+                    // In a new sandbox whose agent could not take its conversation along.
+                    let sandbox_note = self.sandbox_note(thread.id);
                     let updates: Vec<&str> = [
                         brief_update.as_ref().map(|(_, text)| text.as_str()),
                         settings_update.as_ref().map(|(_, text)| text.as_str()),
@@ -3476,6 +3591,7 @@ impl Orchestrator {
                         // what changed after the refresh: it rides along with the seed.
                         change_report.as_ref().map(|report| report.text.as_str()),
                         handoff_correction.as_ref().map(|(_, text)| text.as_str()),
+                        sandbox_note.as_deref(),
                     ]
                     .into_iter()
                     .flatten()
@@ -3499,6 +3615,9 @@ impl Orchestrator {
                     }
                     let sent = live.session.send_message(&message_id.to_string(), &provider_message).await;
                     if sent.is_ok() {
+                        if sandbox_note.is_some() {
+                            self.sandbox_note_sent(thread.id);
+                        }
                         if let Some((revision, _)) = brief_update {
                             self.lead_brief_seen(&live, revision).await;
                         }
@@ -3639,6 +3758,11 @@ impl Orchestrator {
     async fn interrupt_with_grace(&self, thread_id: ThreadId, grace: Duration) -> Result<()> {
         // A turn moving to a new session (`resend.rs`) ends here, whether or not the new session is up yet.
         if self.stop_resend(thread_id) {
+            return Ok(());
+        }
+        // The user's own Stop goes to the box (`crate::sandbox::forward`). This one is for a child that is cancelled.
+        if self.runs_in_sandbox(thread_id)? {
+            self.sandbox_halt(thread_id).await;
             return Ok(());
         }
         let live = self.inner.sessions.lock().await.get(&thread_id).cloned().ok_or_else(|| anyhow!("thread has no live session"))?;
@@ -4027,10 +4151,17 @@ impl Orchestrator {
         if resolved {
             return Err(anyhow!("This request was already answered."));
         }
+        if sandbox_cards::is_ours(&approval.tool_name) {
+            return self.sandbox_card_answered(&approval, decision, answered_by);
+        }
+        let session = self.inner.sessions.lock().await.get(&approval.thread_id).cloned();
+        let live = match session.or_else(|| self.sandbox_desk_of_card(&approval)) {
+            Some(live) => live,
+            None if self.runs_in_sandbox(approval.thread_id)? => return self.answer_in_sandbox(&approval, &decision).await,
+            None => return Err(anyhow!("thread has no live session")),
+        };
         let decision = self.native_answer(&approval, decision)?;
         approval.validate_decision(&decision).map_err(|message| anyhow!(message))?;
-        let live =
-            self.inner.sessions.lock().await.get(&approval.thread_id).cloned().ok_or_else(|| anyhow!("thread has no live session"))?;
         // Release the map before touching other state; restoring the thread
         // status reads it again.
         let daemon_owned = {
@@ -4132,6 +4263,9 @@ impl Orchestrator {
             && let Some(mut t) = self.inner.store.thread_get(thread_id)?
             && t.status == ThreadStatus::AwaitingApproval
         {
+            if t.sandbox.is_some() {
+                return self.sandbox_waits(thread_id, false);
+            }
             t.status = ThreadStatus::Running;
             self.update_thread(t)?;
         }
@@ -4272,10 +4406,20 @@ impl Orchestrator {
         if let Some(turn) = live.turn.lock().await.as_mut() {
             turn.active_messages.remove(&EventOrigin::Root);
         }
+        let mut t = self.inner.store.thread_get(thread_id)?.ok_or_else(|| anyhow!("thread vanished"))?;
+        if t.sandbox.is_some() {
+            self.note_home_card(thread_id, card)?;
+        }
         self.inner.store.approval_insert(&approval)?;
         self.emit(thread_id, Some(turn_id), EventPayload::ApprovalRequested { approval })?;
-        let mut t = self.inner.store.thread_get(thread_id)?.ok_or_else(|| anyhow!("thread vanished"))?;
-        if t.status != ThreadStatus::AwaitingApproval {
+        if t.sandbox.is_some() {
+            self.sandbox_waits(thread_id, true)?;
+            if live.is_released() {
+                // The turn ended while the question was opened, so nobody closes it.
+                self.finish_daemon_card(thread_id, turn_id, live, card, ApprovalDecision::Deny { reason: Some("turn ended".into()) })
+                    .await?;
+            }
+        } else if t.status != ThreadStatus::AwaitingApproval {
             t.status = ThreadStatus::AwaitingApproval;
             self.update_thread(t)?;
         }
@@ -4437,6 +4581,7 @@ impl Orchestrator {
             return;
         }
         let Ok((first, turns)) = self.inner.store.first_turn_message_and_count(thread.id) else { return };
+        let first = self.message_to_name(thread, first);
         let Some(first) = first else { return };
         if turns != 1 || thread.title != title_from_message(&first) {
             return;
@@ -4457,6 +4602,23 @@ impl Orchestrator {
         });
     }
 
+    /// The message that names `thread`, whose events say that it began with `first`. In a sandbox the box says so, and
+    /// the prompt runs here: it gets what was written here.
+    pub(crate) fn message_to_name(&self, thread: &Thread, first: Option<UserMessage>) -> Option<UserMessage> {
+        use crate::sandbox::place::{Given, given};
+        let store = &self.inner.store;
+        if thread.sandbox.is_none() && store.sandbox_places_of(thread.id).ok()?.is_empty() {
+            return first;
+        }
+        let events = store.events_for_thread(thread.id).ok()?;
+        let queued = events.iter().filter_map(|event| match &event.payload {
+            EventPayload::MessageQueued { message } => Some(message.id),
+            _ => None,
+        });
+        let ours = queued.into_iter().find(|id| given(store, *id).is_ok_and(|given| given != Given::Theirs))?;
+        store.queue_receipt(ours).ok().flatten().map(|receipt| receipt.message)
+    }
+
     pub async fn generate_title(&self, thread: &Thread, first: &UserMessage) -> Result<Option<String>> {
         let settings = self.inner.settings.get();
         let mut kinds = vec![thread.provider.kind];
@@ -4469,7 +4631,7 @@ impl Orchestrator {
             "Write a title for a coding session that starts with the request below. Reply with the title only, with no label or preface such as \"Title:\": at most 6 words, sentence case, no quotes, no trailing period.\n\nRequest:\n{}",
             first.plain_text().chars().take(1500).collect::<String>()
         );
-        let cwd = PathBuf::from(&thread.cwd);
+        let cwd = self.one_shot_dir(thread)?;
         let mut seen = std::collections::HashSet::new();
         for kind in kinds {
             if !seen.insert(kind) {
@@ -4479,7 +4641,7 @@ impl Orchestrator {
             let Some(env) = self.one_shot_env(thread, kind) else { continue };
             let _harness = self.inner.harness_gates[&kind].read().await;
             let binary = self.binary_for(kind);
-            match driver.one_shot(&cwd, &prompt, binary.as_ref(), &env).await {
+            match driver.one_shot(cwd.path(), &prompt, binary.as_ref(), &env).await {
                 Ok(text) => {
                     let title = clean_title(&text);
                     if !title.is_empty() {
@@ -4511,17 +4673,28 @@ impl Orchestrator {
         crate::provider_accounts::environment(&provider, kind, "default").ok()
     }
 
+    /// Where a helper call for `thread` runs. A sandbox thread has no folder on this machine, and its words come from the
+    /// sandbox: the call gets a new empty one, which is removed with what it leaves there.
+    fn one_shot_dir(&self, thread: &Thread) -> Result<OneShotDir> {
+        if thread.sandbox.is_none() {
+            return Ok(OneShotDir::Checkout(PathBuf::from(&thread.cwd)));
+        }
+        let dir = self.inner.paths.root.join("cache/one-shot").join(Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&dir)?;
+        Ok(OneShotDir::Empty(dir))
+    }
+
     /// Ask a model for a short prompt answer using the thread's provider, falling back to others.
     async fn one_shot_any(&self, thread: &Thread, prompt: &str) -> Result<String> {
         let mut kinds = vec![thread.provider.kind, ProviderKind::ClaudeCode, ProviderKind::Codex];
         kinds.dedup();
-        let cwd = PathBuf::from(&thread.cwd);
+        let cwd = self.one_shot_dir(thread)?;
         let mut last: Option<anyhow::Error> = None;
         for kind in kinds {
             let Some(driver) = self.inner.drivers.get(kind) else { continue };
             let Some(env) = self.one_shot_env(thread, kind) else { continue };
             let _harness = self.inner.harness_gates[&kind].read().await;
-            match driver.one_shot(&cwd, prompt, self.binary_for(kind).as_ref(), &env).await {
+            match driver.one_shot(cwd.path(), prompt, self.binary_for(kind).as_ref(), &env).await {
                 Ok(t) if !t.trim().is_empty() => return Ok(t),
                 Ok(_) => {}
                 Err(kybern_drivers::DriverError::Unsupported(_)) => {}
@@ -4726,6 +4899,7 @@ impl Orchestrator {
         if group_git::is_group(&thread) {
             self.group_restore(&thread, &c).await?;
         } else {
+            self.ensure_snapshot_of_this_machine(&thread, &c).await?;
             Repo::new(&thread.cwd).restore(&c.before).await?;
         }
         drop(checkpoint);
@@ -4801,6 +4975,18 @@ impl Orchestrator {
         Ok((c.before, conversation_rewound))
     }
 
+    /// A thread that was in a sandbox also has the sandbox's snapshots. They are only text it sent, and their files were
+    /// never looked through for what starts programs: a rewind here goes to a snapshot made here, which has a ref.
+    pub(super) async fn ensure_snapshot_of_this_machine(&self, thread: &Thread, checkpoint: &Checkpoint) -> Result<()> {
+        if self.inner.store.sandbox_places_of(thread.id)?.is_empty() {
+            return Ok(());
+        }
+        let made = checkpoint_ref(&thread.id.to_string(), &checkpoint.turn_id.to_string(), "before");
+        let made = Repo::new(&thread.cwd).rev_parse(&made).await.ok();
+        anyhow::ensure!(made.as_deref() == Some(&*checkpoint.before), "This turn ran in a sandbox, so its files can't be put back here.");
+        Ok(())
+    }
+
     /// The thread, if nothing is running in it that a rewind would pull the files from under.
     fn ensure_revertible(&self, thread_id: ThreadId) -> Result<Thread> {
         let thread = self.inner.store.thread_get(thread_id)?.ok_or_else(|| anyhow!("thread not found"))?;
@@ -4847,6 +5033,7 @@ impl Orchestrator {
     }
 
     async fn ensure_session(&self, thread: &Thread) -> Result<(Arc<LiveSession>, bool)> {
+        anyhow::ensure!(thread.sandbox.is_none(), "the agent of this thread runs in its sandbox");
         let migrated = self.migrate_cursor_model(thread.clone())?;
         let thread = &migrated;
         let expected = self.session_identity(thread)?;
@@ -4931,6 +5118,11 @@ impl Orchestrator {
         // gateway session; its guide is then rendered from an empty tool list so it never
         // describes a tool `agy` cannot call. The driver puts the guide at the top of the
         // conversation's first prompt either way.
+        // In a box: what the home machine gives the session.
+        let from_home = match &self.inner.home_line {
+            Some(home) => Some(crate::mcp_gateway::boxed::session(home, thread.id).await),
+            None => None,
+        };
         let antigravity_tools = if thread.provider.kind == ProviderKind::Antigravity && self.inner.native_tools.is_some() {
             self.antigravity_tools_ready(thread).await
         } else {
@@ -4947,6 +5139,10 @@ impl Orchestrator {
                 tools: Vec::new(),
                 restrictions: restrictions.clone(),
             })
+        } else if let (Some(gateway), Some(from_home)) = (&self.inner.native_tools, &from_home) {
+            let tools = box_tools::definitions(from_home.guide);
+            let guide = from_home.guide.then(|| self.guide_text(&tools, &restrictions, crate::agent_guide::Place::Sandbox));
+            Some(gateway.register_coordinator(thread.id, session_instance_id, tools, restrictions, coordinator_instructions, guide)?)
         } else {
             self.inner
                 .native_tools
@@ -4958,6 +5154,10 @@ impl Orchestrator {
                     // The guide teaches the block language: without it the field only invites mistakes.
                     if self.inner.settings.get().tell_agents_about_kybern {
                         request_tools::offer_question_ui(&mut tools);
+                    }
+                    let sandboxes = self.offers_sandboxes(thread);
+                    if sandboxes {
+                        sandbox_agents::offer_sandboxes(&mut tools);
                     }
                     // Provider subagents' and inbound threads have no schedules.
                     tools.retain(|tool| schedule_tools::offered_to(thread) || !schedule_tools::is_tool(&tool.name));
@@ -4975,7 +5175,9 @@ impl Orchestrator {
                         tools.extend(lead_proposals::tool_definitions());
                     }
                     self.offer_machine_tools(thread, &mut tools);
-                    let guide = self.agent_guide(&tools, &restrictions);
+                    let place = if sandboxes { crate::agent_guide::Place::HomeWithSandboxes } else { crate::agent_guide::Place::Home };
+                    let told = self.inner.settings.get().tell_agents_about_kybern;
+                    let guide = told.then(|| self.guide_text(&tools, &restrictions, place));
                     gateway.register_coordinator(thread.id, session_instance_id, tools, restrictions, coordinator_instructions, guide)
                 })
                 .transpose()?
@@ -5009,7 +5211,9 @@ impl Orchestrator {
         // Every process the session starts carries its thread, so Kybern can find what a thread left running even
         // after it daemonized (`settle`).
         provider_settings.env.insert(crate::settle::THREAD_MARKER.into(), thread.id.to_string());
-        let askpass_allowed = thread.provider.kind != ProviderKind::Codex || thread.permission_mode == PermissionMode::FullAccess;
+        // In a box nobody could answer: the home machine asks only for the tools in its list.
+        let askpass_allowed =
+            from_home.is_none() && (thread.provider.kind != ProviderKind::Codex || thread.permission_mode == PermissionMode::FullAccess);
         if askpass_allowed && let Some(env) = self.askpass_env(thread.id, session_instance_id) {
             provider_settings.env.extend(env);
         }
@@ -5043,14 +5247,12 @@ impl Orchestrator {
             }
         }
         // The MCP gateway's servers, on the relay with this session's own token (Settings → Tools).
-        let mcp_gateway = match self
-            .mcp_gateway_session(
-                thread,
-                session_instance_id,
-                native_tool_bridge.as_ref().and_then(|bridge| bridge.authorization.as_deref()),
-            )
-            .await
-        {
+        let gateway_token = native_tool_bridge.as_ref().and_then(|bridge| bridge.authorization.as_deref());
+        let gateway_session = match from_home {
+            Some(session) => Ok(self.mcp_gateway_session_in_box(thread, session_instance_id, gateway_token, session.servers).await),
+            None => self.mcp_gateway_session(thread, session_instance_id, gateway_token).await,
+        };
+        let mcp_gateway = match gateway_session {
             Ok(session) => session,
             Err(error) => {
                 tracing::warn!(target: "kybern::mcp", %error, "the session starts without the MCP gateway's servers");
@@ -5234,13 +5436,19 @@ impl Orchestrator {
         restrictions: &kybern_drivers::NativeToolRestrictions,
     ) -> Option<String> {
         let settings = self.inner.settings.get();
-        if !settings.tell_agents_about_kybern {
-            return None;
-        }
+        settings.tell_agents_about_kybern.then(|| self.guide_text(tools, restrictions, crate::agent_guide::Place::Home))
+    }
+
+    fn guide_text(
+        &self,
+        tools: &[kybern_drivers::NativeToolDefinition],
+        restrictions: &kybern_drivers::NativeToolRestrictions,
+        place: crate::agent_guide::Place,
+    ) -> String {
         let names = tools.iter().map(|tool| tool.name.as_str()).filter(|name| restrictions.permits(name));
-        let guide = crate::agent_guide::render(&crate::agent_guide::GuideTools::from_names(names));
+        let guide = crate::agent_guide::render(&crate::agent_guide::GuideTools::from_names(names).at(place));
         tracing::debug!(version = crate::agent_guide::GUIDE_VERSION, bytes = guide.len(), "attaching the Kybern guide to a new session");
-        Some(guide)
+        guide
     }
 
     async fn persist_runtime_task_start(
@@ -5815,6 +6023,7 @@ impl Orchestrator {
                 } else {
                     crate::app_tools::REQUEST_TIMEOUT
                 };
+                let timeout = if this.inner.home_line.is_some() { box_tools::call_budget(&name, timeout) } else { timeout };
                 match tokio::time::timeout(
                     timeout,
                     this.execute_native_app_tool_call(thread_id, live.session_instance_id, &request_id, &name, arguments),
@@ -7417,6 +7626,7 @@ mod tests {
                 message_id: None,
                 members: None,
                 base_branches: None,
+                sandbox: None,
             })
             .await
             .unwrap();
@@ -7444,6 +7654,7 @@ mod tests {
                 message_id: None,
                 members: None,
                 base_branches: None,
+                sandbox: None,
             })
             .await;
         assert!(rejected.is_err());
@@ -7471,6 +7682,7 @@ mod tests {
             message_id,
             members: None,
             base_branches: None,
+            sandbox: None,
         }
     }
 
@@ -7642,6 +7854,7 @@ mod tests {
             older_at: None,
             keep_out_of_older: false,
             latest_reply_preview: None,
+            sandbox: None,
             subagent: None,
             delegation: None,
             members: Vec::new(),
@@ -8067,6 +8280,7 @@ mod tests {
                 older_at: None,
                 keep_out_of_older: false,
                 latest_reply_preview: None,
+                sandbox: None,
                 subagent: None,
                 delegation: None,
                 members: Vec::new(),

@@ -48,7 +48,10 @@ import { Kbd } from '../kit/Kbd.tsx'
 import { PickerChip } from '../kit/PickerChip.tsx'
 import { SearchField } from '../kit/SearchField.tsx'
 import { useFooterFit } from './footerWidth.tsx'
-import { ModelRail, RAIL_WIDTH } from './ModelRail.tsx'
+import { ModelRail } from './ModelRail.tsx'
+import { revealItem } from './listReveal.ts'
+import { listRowStyle, PickerPanel, SectionHeader } from './PickerPanel.tsx'
+import { DESCRIBED_ROW_HEIGHT, HEADER_HEIGHT, LIST_PAD, PANE_WIDTH, PANEL_HEIGHT, PANEL_WIDTH, RAIL_WIDTH, ROW_HEIGHT, ROW_RADIUS } from './pickerSizes.ts'
 import { observeElementBounds } from '../native/layout.ts'
 import { G } from './glyphs.ts'
 import { CheckMark, muted, PickerItem, PickerMenu, PopupLayer, popoverStyle } from './Menu.tsx'
@@ -61,22 +64,9 @@ import { showDialog } from '../dialogs/store.ts'
 
 const SEARCH_RESULT_LIMIT = 150
 const SECTION_STEP = 100
-/** The pane right of the rail: search, models, effort. */
-const PANE_WIDTH = 300
-/** The rail, the pane and the popover's 2 px border. */
-const PANEL_WIDTH = RAIL_WIDTH + PANE_WIDTH + 2
-/** One fixed height, so switching agent never resizes the popover. */
-const PANEL_HEIGHT = 404
 /** Effort thumb diameter; the track runs the pane's width less 24 padding. */
 const THUMB = 28
 const TRACK = PANE_WIDTH - 24
-const ROW_RADIUS = 6.4
-/** Row heights in the list: a plain row, a row with its description line (4 + 18 + 17 + 4), a section header. */
-const ROW_HEIGHT = 28
-const DESCRIBED_ROW_HEIGHT = 43
-const HEADER_HEIGHT = 35
-/** The list's top and bottom padding. */
-const LIST_PAD = 4
 /** The list's height until its layout is read: the pane less the search field, two dividers and a one-slider footer. */
 const LIST_FALLBACK = 250
 
@@ -129,11 +119,7 @@ export interface ModelPickerProps {
 
 export function ModelPicker(props: ModelPickerProps) {
   const t = useTheme()
-  const { renderer } = useGpuix()
   const [open, setOpen] = useState(false)
-  const pressedWhileOpen = useRef(false)
-  const dismissedByOutside = useRef(false)
-  const triggerRef = useRef<PublicInstance | null>(null)
   const enabled = props.canPickModel || props.canPickProvider || props.canReload
   const fit = useFooterFit()
   const onOpenChangeRef = useRef(props.onOpenChange)
@@ -145,64 +131,24 @@ export function ModelPicker(props: ModelPickerProps) {
       onOpenChangeRef.current?.(true)
     })
   }, [props.onRegisterOpen, enabled])
-  const close = () => {
-    setOpen(false)
-    props.onOpenChange?.(false)
-    if (triggerRef.current) renderer?.focusElement?.(triggerRef.current.id)
-  }
   return (
-    <div style={{ display: 'flex', position: 'relative', minWidth: 0, flexShrink: 1 }}>
-      <div
-        ref={(el) => {
-          triggerRef.current = el
-        }}
-        testId="model-picker"
-        tabIndex={0}
-        onMouseDown={() => {
-          pressedWhileOpen.current = open
-        }}
-        onClick={() => {
-          if (!enabled) return
-          if (dismissedByOutside.current) {
-            dismissedByOutside.current = false
-            return
-          }
-          if (pressedWhileOpen.current) {
-            pressedWhileOpen.current = false
-            close()
-            return
-          }
-          setOpen(true)
-          props.onOpenChange?.(true)
-        }}
-        style={{ display: 'flex', minWidth: 0, flexShrink: 1 }}
-      >
+    <PickerPanel
+      open={open}
+      onOpenChange={(next) => { setOpen(next); props.onOpenChange?.(next) }}
+      enabled={enabled}
+      testId="model-picker"
+      panelTestId="model-picker-panel"
+      width={props.canPickModel ? PANEL_WIDTH : RAIL_WIDTH + 2}
+      {...(props.side ? { side: props.side } : {})}
+      {...(props.priority !== undefined ? { priority: props.priority } : {})}
+      trigger={(
         <PickerChip bare truncate open={open} disabled={!enabled} chevron={enabled && fit.model} {...(props.lead ? { lead: props.lead } : { mark: props.provider.kind })}>
           {props.label(t.text)}
         </PickerChip>
-      </div>
-      {open && (
-        // The desktop popover's open (`ModelPicker.tsx:129`): 250 ms smooth-out fade from the trigger.
-        <PopupLayer
-          side={props.side ?? 'top'}
-          align="end"
-          sideOffset={6}
-          collisionPadding={8}
-          testId="model-picker-panel"
-          {...(props.priority !== undefined ? { priority: props.priority } : {})}
-          onMouseDownOutside={() => {
-            dismissedByOutside.current = true
-            queueMicrotask(() => {
-              dismissedByOutside.current = false
-            })
-            close()
-          }}
-          style={{ ...popoverStyle(t), display: 'flex', flexDirection: 'column', width: props.canPickModel ? PANEL_WIDTH : RAIL_WIDTH + 2 }}
-        >
-          <ModelPickerPanel {...props} close={close} />
-        </PopupLayer>
       )}
-    </div>
+    >
+      {(close) => <ModelPickerPanel {...props} close={close} />}
+    </PickerPanel>
   )
 }
 
@@ -348,29 +294,20 @@ function ModelPickerPanel({
     if (!virtual || !list) return
     const at = entries.findIndex((entry) => entry.key === key)
     if (at < 0) return
-    const item = at + 1
-    const { first, last } = visibleRange.current
-    if (item > first && item < last - 1) return
-    const height = (index: number) => {
-      if (index === 0) return LIST_PAD
-      const entry = entries[index - 1]
-      if (!entry) return 0
-      if (entry.kind === 'header') return HEADER_HEIGHT
-      return entry.row.kind === 'model' && entry.row.model.description ? DESCRIBED_ROW_HEIGHT : ROW_HEIGHT
-    }
-    if (item <= first) {
-      // Upward: the row at the top, with its section header when it is the section's first row.
-      const above = item - 1
-      renderer?.scrollToItem?.(list.id, above === 0 || entries[above - 1]?.kind === 'header' ? above : item)
-      return
-    }
-    // Downward: the row's bottom edge on the list's bottom edge.
-    let top = 0
-    for (let index = 0; index < item; index++) top += height(index)
-    let target = top + height(item) - listHeight
-    let index = 0
-    while (index < item && target >= height(index)) target -= height(index++)
-    renderer?.scrollToItem?.(list.id, index, Math.max(0, target))
+    const to = revealItem({
+      item: at + 1,
+      visible: visibleRange.current,
+      listHeight,
+      isHeader: (item) => entries[item - 1]?.kind === 'header',
+      height: (item) => {
+        if (item === 0) return LIST_PAD
+        const entry = entries[item - 1]
+        if (!entry) return 0
+        if (entry.kind === 'header') return HEADER_HEIGHT
+        return entry.row.kind === 'model' && entry.row.model.description ? DESCRIBED_ROW_HEIGHT : ROW_HEIGHT
+      },
+    })
+    if (to) renderer?.scrollToItem?.(list.id, to.index, to.offset)
   }
 
   const star = (row: Row) => {
@@ -679,19 +616,6 @@ function ReloadButton({ loading, onReload }: { loading: boolean; onReload: () =>
   )
 }
 
-/** A section's label over its rows ("Favorites", "Recent", a backend). */
-const SectionHeader = memo(function SectionHeader({ label, icon }: { label: string; icon?: ProviderKind }) {
-  const t = useTheme()
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingLeft: 8, paddingRight: 8, paddingTop: 10, paddingBottom: 4 }}>
-      {icon && <ProviderMark kind={icon} size={11} />}
-      <Label color={muted(t, 0.5)} size={13} truncate>
-        {label}
-      </Label>
-    </div>
-  )
-})
-
 /** Same row content: a rebuilt `Row` for the same model (every keystroke rebuilds the list) keeps the rendered row. */
 function sameRowData(a: Row, b: Row): boolean {
   if (a === b) return true
@@ -740,17 +664,7 @@ const ModelRow = memo(function ModelRow({
 }: ModelRowProps) {
   const t = useTheme()
   const starClicked = useRef(false)
-  const base = {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 8,
-    minWidth: 0,
-    paddingLeft: 8,
-    paddingRight: 8,
-    borderRadius: ROW_RADIUS,
-    cursor: 'default' as const,
-    ...(selected ? { backgroundColor: t.buttonSecondary } : active ? { backgroundColor: t.buttonSecondaryHover } : {}),
-  }
+  const base = listRowStyle(t, { selected, active })
   if (row.kind === 'more') {
     return (
       <div onMouseMove={() => onHover(row.key)} onClick={() => onPick(row)} style={{ ...base, height: ROW_HEIGHT }}>

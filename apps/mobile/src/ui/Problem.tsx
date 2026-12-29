@@ -12,6 +12,7 @@ import { useEffect, useState } from "react";
 import { View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { problemText, visibleActions, type ProblemModel, type ProblemTone } from "../state/problems";
+import { Busy } from "./Busy";
 import { haptics } from "./haptics";
 import { Button, Icon, IconButton, T, Tap } from "./primitives";
 import { space, useTheme, type Colors } from "./theme";
@@ -30,9 +31,12 @@ function toneColors(colors: Colors, tone: ProblemTone) {
   }
 }
 
-interface Fix {
+export interface Fix {
   label: string;
   onPress: () => void;
+  /** Under way: a small spinner beside its label. */
+  busy?: boolean;
+  disabled?: boolean;
 }
 
 /** The buttons the model names that this screen can run: retry needs an `onRetry`, Machines is always there. */
@@ -90,11 +94,13 @@ export function Details({ text, center = false }: { text: string; center?: boole
 
 /** The fixes as September's plain text actions ("Try again"): the first in ink, a second in secondary. */
 function Fixes({ fixes, center }: { fixes: Fix[]; size?: "medium" | "small"; center?: boolean }) {
+  const { colors } = useTheme();
   if (!fixes.length) return null;
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: center ? "center" : "flex-start", columnGap: 20 }}>
       {fixes.map((fix, index) => (
-        <Tap key={fix.label} label={fix.label} onPress={fix.onPress} style={{ alignItems: "flex-start" }}>
+        <Tap key={fix.label} label={fix.label} onPress={fix.onPress} disabled={fix.disabled} dimWhenDisabled={!fix.busy} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          {fix.busy && <Busy size="small" color={colors.secondary} />}
           <T variant="label" tone={index === 0 ? "ink" : "secondary"}>
             {fix.label}
           </T>
@@ -160,11 +166,12 @@ export function ProblemRow({ problem, onRetry }: { problem: ProblemModel; onRetr
 
 /**
  * A failure that blocks the screen's purpose. Says what to do next and offers the fix. A string is text that is already
- * plain; with `onRetry` it gets Try again. A `ProblemModel` also gets its second button and Show details.
+ * plain; with `onRetry` it gets Try again. A `ProblemModel` also gets its second button and Show details, and `fixes` in place
+ * of its own buttons where the screen has more to offer (a sandbox that failed).
  */
-export function ErrorBanner({ error, onRetry }: { error?: ErrorValue; onRetry?: () => void }) {
+export function ErrorBanner({ error, onRetry, fixes }: { error?: ErrorValue; onRetry?: () => void; fixes?: Fix[] }) {
   if (!error) return null;
-  return typeof error === "string" ? <PlainBanner text={error} onRetry={onRetry} /> : <ModelBanner problem={error} onRetry={onRetry} />;
+  return typeof error === "string" ? <PlainBanner text={error} onRetry={onRetry} /> : <ModelBanner problem={error} onRetry={onRetry} fixes={fixes} />;
 }
 
 /** September's banner: a 16 pt rounded warning fill, label-size text. */
@@ -188,10 +195,11 @@ function PlainBanner({ text, onRetry }: { text: string; onRetry?: () => void }) 
   );
 }
 
-function ModelBanner({ problem, onRetry }: { problem: ProblemModel; onRetry?: () => void }) {
+function ModelBanner({ problem, onRetry, fixes: own }: { problem: ProblemModel; onRetry?: () => void; fixes?: Fix[] }) {
   const { colors } = useTheme();
   const tone = toneColors(colors, problem.tone);
-  const fixes = useFixes(problem, onRetry);
+  const known = useFixes(problem, onRetry);
+  const fixes = own ?? known;
   const soft = problem.tone === "info" || problem.tone === "danger" ? tone.soft : colors.warningSoft;
   const ink = problem.tone === "info" || problem.tone === "danger" ? "ink" : "warning";
   return (

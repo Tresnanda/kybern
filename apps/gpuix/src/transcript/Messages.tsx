@@ -9,6 +9,7 @@ import { clockTime } from './clock.ts'
 import { useApp } from '../state.ts'
 import { openThread } from '../nav/history.ts'
 import { useNav } from '../nav/store.ts'
+import { PlaceLine } from '../sandboxes/AgentPlace.tsx'
 import { useMessages } from '../requests/messages.ts'
 import { Label, LOGO_SVG, ProviderMark, useTheme } from '../ui.tsx'
 import { GlassEdge } from '../kit/GlassEdge.tsx'
@@ -90,14 +91,14 @@ export const InboundMessage = memo(function InboundMessage({ part, at }: { part:
 })
 
 /** Shared delegation facts; paths and conflicts stay bounded and available. */
-export function WorkspaceFacts({ item }: { item: Pick<AgentResultItem, 'workspace' | 'branch' | 'base_commit' | 'head_commit' | 'diffstat' | 'files_touched' | 'conflicts'> }) {
+export function WorkspaceFacts({ item }: { item: Pick<AgentResultItem, 'thread_id' | 'workspace' | 'branch' | 'base_commit' | 'head_commit' | 'diffstat' | 'files_touched' | 'conflicts'> }) {
   const t = useTheme()
   const [all, setAll] = useState(false)
   const files = item.files_touched ?? [], conflicts = item.conflicts ?? []
   return <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-    <Para color={muted(t)} size={12}>{item.workspace === 'worktree' ? `Worktree${item.branch ? ` · ${item.branch}` : ''}` : 'Shared workspace'}</Para>
+    <PlaceLine threadId={item.thread_id} workspace={item.workspace} worktree="Worktree" after={item.workspace !== 'shared' && item.branch ? [item.branch] : []} color={muted(t)} size={12} />
     {item.head_commit && <Para color={muted(t)} size={11} selectable>{`${item.base_commit ? `${item.base_commit.slice(0, 8)} → ` : ''}${item.head_commit.slice(0, 8)}`}</Para>}
-    {item.diffstat && <Para color={muted(t)} size={12}>{`${item.diffstat.files} files · +${item.diffstat.additions} −${item.diffstat.deletions}`}</Para>}
+    {item.diffstat && <Para color={muted(t)} size={12}>{`${item.diffstat.files} ${item.diffstat.files === 1 ? 'file' : 'files'} · +${item.diffstat.additions} −${item.diffstat.deletions}`}</Para>}
     {files.slice(0, 5).map(file => <Para key={file} color={muted(t)} size={11} selectable>{file}</Para>)}
     {files.length > 5 && <div style={{ display: 'flex' }}><Button variant="ghost" size="sm" onClick={() => setAll(true)}>{`Show all ${files.length} files`}</Button></div>}
     {all && <TextDetail text={files.join('\n')} title="Changed files" code onClose={() => setAll(false)} />}
@@ -111,7 +112,7 @@ function ResultRow({ item }: { item: AgentResultItem }) {
     <div testId={`result-toggle-${item.task_id}`} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'enter' || e.key === 'space') { keyboardAnswer(); setExpanded(!expanded) } }} onClick={() => setExpanded(!expanded)} style={{ display: 'flex', gap: 8, alignItems: 'center', minHeight: 28, cursor: 'pointer' }}>
       <ProviderMark kind={item.provider} size={14} /><Label color={t.text} size={13} truncate style={{ flexGrow: 1 }}>{item.title}</Label><SwapOnChange active={phase.word} style={{ flexShrink: 0 }}><Label color={item.status === 'failed' ? t.red : muted(t)} size={12}>{phase.word}</Label></SwapOnChange><Chevron open={expanded} color={muted(t)} />
     </div>
-    <Para color={muted(t)} size={11}>{[item.role, item.model, item.workspace === 'worktree' ? 'Worktree' : 'Shared workspace', item.conflicts?.length ? `${item.conflicts.length} ${item.conflicts.length === 1 ? 'conflict' : 'conflicts'}` : ''].filter(Boolean).join(' · ')}</Para>
+    <PlaceLine threadId={item.thread_id} workspace={item.workspace} worktree="Worktree" before={[item.role, item.model ?? ''].filter(Boolean)} after={item.conflicts?.length ? [`${item.conflicts.length} ${item.conflicts.length === 1 ? 'conflict' : 'conflicts'}`] : []} color={muted(t)} size={11} tile={12} />
     {!expanded && <Para color={muted(t)} size={12} style={{ lineClamp: 2 }}>{resultPreview(item)}</Para>}
     <PanelPresence show={expanded}><PanelEnter><div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 8 }}>
       {(item.result || item.error) && <ClampedMarkdown id={`result:${item.task_id}`} text={item.result || item.error || ''} fade={over(card(t), t.v('--app-opaque-content-surface'))} />}

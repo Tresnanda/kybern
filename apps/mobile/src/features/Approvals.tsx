@@ -23,6 +23,12 @@ import { SecretRequestCard } from "./SecretRequest";
 import { scheduleProposalInput } from "../../../../packages/kybern-client/src/scheduleTools.ts";
 import { mcpProposalInput } from "../../../../packages/kybern-client/src/mcpProposals.ts";
 import { McpProposalCard } from "./McpProposal";
+import { SandboxEnvCard, SandboxSetupCard } from "./SandboxCards";
+import { PullRequestCard, SandboxAgentsCard } from "./SandboxAgentCards";
+import { SandboxLimitCard } from "./SandboxLimitCard";
+import { sandboxLimitCardInput } from "../../../../packages/kybern-client/src/sandboxCost";
+import { pullRequestCardInput, sandboxAgentsCardInput } from "../../../../packages/kybern-client/src/sandboxAgents";
+import { sandboxEnvCardInput, sandboxSetupCardInput } from "../../../../packages/kybern-client/src/sandboxes";
 import { ScheduleProposalCard } from "./ScheduleProposal";
 import { briefProposalInput, leadGitCardInput, settingsProposalInput } from "../../../../packages/kybern-client/src/coordinatorCards";
 import { BriefProposalCard, GitApprovalCard, SettingsProposalCard } from "./CoordinatorCards";
@@ -133,6 +139,19 @@ export function ApprovalPanel({ approval }: { approval: ApprovalRequest }) {
   // An agent's MCP server proposal: approve or dismiss what it would add.
   const mcp = mcpProposalInput(approval);
   if (mcp) return <McpProposalCard approval={approval} input={mcp} />;
+  // A project's first sandbox: which env files to copy, and the setup steps.
+  const env = sandboxEnvCardInput(approval);
+  if (env) return <SandboxEnvCard approval={approval} input={env} />;
+  const setup = sandboxSetupCardInput(approval);
+  if (setup) return <SandboxSetupCard approval={approval} input={setup} />;
+  // A new sandbox at the monthly limit.
+  const limit = sandboxLimitCardInput(approval);
+  if (limit) return <SandboxLimitCard approval={approval} input={limit} />;
+  // Whether a project's agents may start sandboxes, and a pull request one of them wants to open.
+  const agents = sandboxAgentsCardInput(approval);
+  if (agents) return <SandboxAgentsCard approval={approval} input={agents} />;
+  const pull = pullRequestCardInput(approval);
+  if (pull) return <PullRequestCard approval={approval} input={pull} />;
   // The Coordinator's own cards: the brief and settings proposals, and git approvals.
   const brief = briefProposalInput(approval);
   if (brief) return <BriefProposalCard approval={approval} input={brief} />;

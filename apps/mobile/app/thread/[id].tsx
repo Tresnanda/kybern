@@ -6,6 +6,10 @@ import { ChatFileContext } from "../../src/state/chatFileContext";
 import { QueuedPrompts } from "../../src/features/QueuedPrompts";
 import { FloatingHeader, GlassCircleButton, GlassPill, GlassSurface, HEADER_ROW, ProgressiveEdge } from "../../src/ui/glass";
 import { ProviderMark } from "../../src/ui/ProviderMark";
+import { ServiceTile } from "../../src/ui/ServiceTile";
+import { SandboxEnded, useSandboxWaiting } from "../../src/features/Sandbox";
+import { sandboxSpoken } from "../../src/state/sandbox";
+import { sandboxPlaceholder } from "../../../../packages/kybern-client/src/sandboxes";
 import { randomUUID } from "expo-crypto";
 import {
   LegendList,
@@ -35,7 +39,8 @@ import { SubagentDivider, SubagentEndRow } from "../../src/features/SubagentDivi
 import { onEditPending, sendWithPending, settlePending, usePendingSends, withPending } from "../../src/state/pendingSends";
 import { WorkspaceMenu, WorkspacePill } from "../../src/features/WorkspaceMenu";
 import { BackToMain } from "../../src/features/BackToMain";
-import { useAgents } from "../../src/features/AgentsSheet";
+import { openAgents, useAgents } from "../../src/features/AgentsSheet";
+import { SandboxAgentsRow } from "../../src/features/SandboxAgents";
 import { HeldBubbles, useHeldMessages, useSenderName } from "../../src/features/HeldMessages";
 import { ChildThreadBar } from "../../src/features/ChildThreadBar";
 import { MachineGlyph } from "../../src/features/MachineGlyph";
@@ -72,7 +77,7 @@ import { moveBanner } from "../../../../packages/kybern-client/src/continueOn";
 import { newThreadId } from "../../src/state/ids";
 import { createTurnRows, type TurnRow } from "../../src/state/turnRows";
 import { createWorkTree, type ThreadRow } from "../../src/features/workTreeModel";
-import type { ContentPart, Thread, UserMessage } from "../../src/state/protocol";
+import type { ContentPart, QueuedMessage, Thread, UserMessage } from "../../src/state/protocol";
 import { isInlinePart } from "../../src/state/inlineMessage";
 import {
   Empty,
@@ -129,6 +134,11 @@ function useSettledOutgoing(rows: readonly TurnRow[], outgoing: OutgoingSend | n
   );
 }
 
+/** The thread's queued messages, the same array until they change. */
+function useQueued(queue: readonly QueuedMessage[], threadId: string) {
+  return useMemo(() => queue.filter((item) => item.thread_id === threadId), [queue, threadId]);
+}
+
 /** A new chat whose create failed: the message stays above, with Try again (same thread id) and Edit. */
 function NewChatFailed({ chat, onEdit }: { chat: NewChat; onEdit: () => void }) {
   return (
@@ -149,7 +159,8 @@ function NewChatFailed({ chat, onEdit }: { chat: NewChat; onEdit: () => void }) 
  * on a tablet), a glass title pill with the agent's mark and the title (tap: the
  * thread's details), and the trailing glass circles. Project, branch and machine
  * are in the pill's spoken label; with two or more machines the pill also shows
- * the machine's glyph. Banners passed as children float under the row.
+ * the machine's glyph. A thread in a sandbox shows the service's tile there
+ * instead. Banners passed as children float under the row.
  */
 function ThreadHeader({
   thread,
@@ -172,7 +183,8 @@ function ThreadHeader({
   const host = hostId && machineParity(hostId) ? view.machines.find((m) => m.machineId === hostId) : undefined;
   const hostLine = threadMachineLine(view.machines.length, host);
   const title = thread?.title || "New thread";
-  const where = [project?.name ?? "Workspace", thread?.worktree?.branch, hostLine && host ? `runs ${hostLine}` : ""]
+  const sandbox = thread?.sandbox;
+  const where = [project?.name ?? "Workspace", thread?.worktree?.branch, sandbox ? sandboxSpoken(sandbox) : hostLine && host ? `runs ${hostLine}` : ""]
     .filter(Boolean)
     .join(", ");
   return (
@@ -211,7 +223,7 @@ function ThreadHeader({
           <T variant="label" numberOfLines={1} style={{ flexShrink: 1 }}>
             {title}
           </T>
-          {hostLine && host ? <MachineGlyph glyph={host.glyph} size={13} /> : null}
+          {sandbox ? <ServiceTile service={sandbox.service} size={16} /> : hostLine && host ? <MachineGlyph glyph={host.glyph} size={13} /> : null}
         </GlassPill>
       }
       right={
@@ -301,7 +313,12 @@ export default function ThreadScreen() {
   const projectRows = useMemo(() => createTurnRows(id), [id]);
   // Failed follow-ups stay as bubbles with Retry and Edit until the real message arrives.
   const pendingSent = usePendingSends(id);
-  const transcriptBlocks = useMemo(() => withPending(snapshot.blocks, pendingSent), [snapshot.blocks, pendingSent]);
+  const lists = useLists(null);
+  const thread = app.threads.find((t) => t.id === id) ?? snapshot.thread ?? lists.ownerOf(id)?.thread;
+  // What waits for the thread's sandbox stands in the conversation too, not among the queued follow-ups.
+  const sandboxed = useSandboxWaiting(thread, useQueued(app.queue, id), pendingSent);
+  const shownSends = sandboxed.pending;
+  const transcriptBlocks = useMemo(() => withPending(snapshot.blocks, shownSends), [snapshot.blocks, shownSends]);
   useEffect(() => settlePending(id, snapshot.blocks), [id, snapshot.blocks]);
   const baseRows = useMemo(
     () => projectRows(transcriptBlocks, expandedTurns),
@@ -366,10 +383,8 @@ export default function ThreadScreen() {
       return next;
     });
   }, []);
-  const lists = useLists(null);
   const settled = usePageSettled();
   const { regular: layoutRegular } = useLayout();
-  const thread = app.threads.find((t) => t.id === id) ?? snapshot.thread ?? lists.ownerOf(id)?.thread;
   // The thread's own machine: its connection drives loading, paging, the banner and the composer (#245).
   const connection = useThreadConnection(id);
   // Only a thread with no copy on the phone waits on screen, and only a load slower than 400 ms shows it (#248).
@@ -388,7 +403,8 @@ export default function ThreadScreen() {
       router.replace({ pathname: "/thread/[id]", params: { id: chat.adoptedId, swap: "1" } });
   }, [chat?.adoptedId]);
   const fileContext = useMemo(() => ({ threadId: id, projectId: thread?.project_id }), [id, thread?.project_id]);
-  const queued = app.queue.filter((q) => q.thread_id === id);
+  // A sandbox takes every message through its queue: the one just sent is on screen already.
+  const queued = sandboxed.queued.filter((q) => !thread?.sandbox || q.id !== outgoing?.receipt?.messageId);
   // Messages another thread could not deliver by itself wait at the transcript's end.
   const agents = useAgents(thread, snapshot.tasks, { active: focused });
   const { held, resolved: heldResolved } = useHeldMessages(thread?.id, thread?.last_seq ?? 0);
@@ -680,7 +696,8 @@ export default function ThreadScreen() {
     // the closing keyboard settle the list onto the new bubble by themselves.
     if (following && !holding) requestAnimationFrame(() => list.current?.scrollToEnd({ animated: false }));
   }, [footerHeight]);
-  const running = thread?.status === "running" || thread?.status === "awaiting-approval";
+  const starting = sandboxed.line;
+  const running = !!starting || thread?.status === "running" || thread?.status === "awaiting-approval";
   // "Working on it" keeps its place at the end from the send on (`keepsWorkingSlot`): derived in render, so the
   // render that adds the outgoing bubble already holds the slot and the bubble lands where it stays.
   const workingSlot = keepsWorkingSlot(workingSlotKept, { running, sending: !!outgoing });
@@ -822,11 +839,13 @@ export default function ThreadScreen() {
                     .map((a) => (
                       <ApprovalPanel key={a.id} approval={a} />
                     ))}
+                  {thread?.sandbox && <SandboxEnded thread={thread} waiting={sandboxed.hasWaiting} />}
                   <ThreadPanels thread={thread} />
                   {snapshot.pendingQuestions?.map((q) => (
                     <AsyncQuestions key={q.id} request={q} threadId={id} />
                   ))}
                   <HeldBubbles held={held} senderName={senderName} onResolved={heldResolved} />
+                  <SandboxAgentsRow threadId={id} childThreads={agents.children} active={focused} onPress={() => openAgents(id, "agents")} />
                   {workingSlot && !subagent && (
                     // A waiting block says so itself.
                     <WorkingSlot shown={running && !inBlock}>
@@ -840,7 +859,7 @@ export default function ThreadScreen() {
                                 ? "Waiting for your approval"
                                 : snapshot.pendingQuestions?.length
                                   ? "Waiting for your answer"
-                                  : "Working on it"
+                                  : starting ?? "Working on it"
                         }
                         active={focused && running}
                       />
@@ -959,7 +978,9 @@ export default function ThreadScreen() {
                       ? subagentWorking
                         ? "Message this subagent…"
                         : "This subagent has finished"
-                      : undefined
+                      : thread?.sandbox
+                        ? sandboxPlaceholder(thread.sandbox)
+                        : undefined
                 }
                 onStop={subagent ? undefined : stop}
                 onSend={send}

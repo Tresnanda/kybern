@@ -38,6 +38,12 @@ test("a settled turn folds into one Worked for row, closed", () => {
   assert.equal(rows.filter((row) => row.kind === "member" || row.kind === "run").length, 0);
 });
 
+test("what became of the thread's sandbox stands after the turn, not in its fold", () => {
+  const notice = { ...base, kind: "notice", id: "notice", seq: 11, level: "warning", text: "This sandbox no longer exists at Boat.", data: { kind: "sandbox" } };
+  const rows = createTurnRows("thread")([...blocks, notice], new Set());
+  assert.equal(rows.at(-1).block, notice);
+});
+
 test("opened, it lists runs between narration with the shared summary words", () => {
   const rows = rowsFor(new Set(["turn-1"]));
   const tree = rows.filter((row) => row.kind === "run" || row.kind === "member");

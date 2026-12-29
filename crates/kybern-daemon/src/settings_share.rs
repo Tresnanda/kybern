@@ -96,6 +96,8 @@ classify!(SETTINGS_FIELDS, every_settings_field_is_classified, Settings, {
     thread_cleanup => PerMachine,
     // Each machine keeps its own MCP servers and sign-ins (MCP gateway D5), keyed by its own project and thread ids.
     mcp_gateway => PerMachine,
+    // Service keys live in this machine's secret store.
+    sandboxes => PerMachine,
 });
 
 classify!(PROVIDER_FIELDS, every_provider_field_is_classified, ProviderSettings, {
@@ -557,6 +559,7 @@ mod tests {
             },
             thread_cleanup: [("p".to_string(), kybern_protocol::ThreadCleanupSettings::default())].into(),
             mcp_gateway: kybern_protocol::McpGatewaySettings { enabled: true, ..Default::default() },
+            sandboxes: kybern_protocol::SandboxSettings { enabled: true, ..Default::default() },
             ..Settings::default()
         };
         let mut provider = ProviderSettings::default();

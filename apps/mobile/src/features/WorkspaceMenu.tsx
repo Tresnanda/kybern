@@ -22,6 +22,7 @@ import { useTheme } from "../ui/theme";
 import { showToast } from "../ui/Toast";
 import { openAgents } from "./AgentsSheet";
 import { agentsPill, PILL_MARK, stackWidth, type PillPhase } from "./agentsPillModel";
+import { sandboxMenuItems } from "./Sandbox";
 import { WaitingBadge } from "./HeldMessages";
 import { archiveThread, useThreadMachineItems } from "./threadActions";
 
@@ -40,7 +41,10 @@ import { archiveThread, useThreadMachineItems } from "./threadActions";
  *   Fork to another machine…                    Machine (two or more machines)
  *   Continue on another machine…
  *   ────────────────
+ *   Sleep now                                   Sandbox (a thread that runs in one)
+ *   ────────────────
  *   Archive thread                              red, Undo in the toast
+ *   Delete acme-web-2…                          red, asks first
  *
  * Git state comes from the thread's own machine (#245), read when the thread
  * opens and after each turn, so the menu opens complete without waiting.
@@ -101,7 +105,7 @@ export function WorkspaceMenu({ thread }: { thread?: Thread | null }) {
           icon: "arrow.up.right" as const,
           onPress: () => void Linking.openURL(row.pullRequest.url),
         })),
-        ...(plan.create.length
+        ...(plan.create.length && !thread.sandbox
           ? [
               {
                 title: prButtonLabel(plan.create.length),
@@ -121,7 +125,7 @@ export function WorkspaceMenu({ thread }: { thread?: Thread | null }) {
       ]
     : pull
       ? [{ title: `Open pull request #${pull.number}`, icon: "arrow.triangle.pull" as const, onPress: () => openPull(pull) }]
-      : git?.is_git && remote
+      : git?.is_git && remote && !thread.sandbox
         ? [
             {
               title: "Create pull request",
@@ -148,6 +152,7 @@ export function WorkspaceMenu({ thread }: { thread?: Thread | null }) {
     });
 
   const archivable = thread.status !== "archived" && !isChildThread(thread);
+  const sandbox = sandboxMenuItems(thread);
   const items: MenuItem[] = [
     {
       title: "Thread",
@@ -168,6 +173,7 @@ export function WorkspaceMenu({ thread }: { thread?: Thread | null }) {
     },
     ...(pullItems.length ? [{ title: "Pull requests", inline: true, children: pullItems }] : []),
     ...(machineMoves.length ? [{ title: "Machine", inline: true, children: machineMoves }] : []),
+    ...(sandbox.some((item) => !item.destructive) ? [{ title: "Sandbox", inline: true, children: sandbox.filter((item) => !item.destructive) }] : []),
     ...(archivable
       ? [
           {
@@ -178,6 +184,7 @@ export function WorkspaceMenu({ thread }: { thread?: Thread | null }) {
           },
         ]
       : []),
+    ...sandbox.filter((item) => item.destructive),
   ];
   // The one menu presenter (`useMenuSurface` through `GlassMenuButton`): every menu opens and closes like this one.
   return <GlassMenuButton items={items} label="Thread options" />;

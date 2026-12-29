@@ -191,14 +191,19 @@ impl Orchestrator {
     }
 
     /// Remove a project. Its notes, including its threads' notes, and its tasks move
-    /// to Recently deleted first instead of being destroyed with it.
+    /// to Recently deleted first instead of being destroyed with it. Refused while a thread of it has a sandbox: its work
+    /// could no longer be saved, and it would cost money with nobody to notice.
     pub fn remove_project(&self, project_id: ProjectId) -> Result<()> {
         if is_free_chat_project(project_id) {
             return Err(anyhow!("the free-chat workspace cannot be removed"));
         }
+        // A thread that gets a new box meanwhile would leave it behind.
+        let _boxes = self.inner.sandboxes.reviving();
         let _command = self.inner.commands.lock().map_err(|_| anyhow!("command lock poisoned"))?;
         let _tasks = self.inner.task_writes.lock().map_err(|_| anyhow!("task lock poisoned"))?;
+        self.no_sandboxes_left(project_id)?;
         let removal = self.inner.store.project_remove(project_id)?;
+        self.inner.sandboxes.preparing.changed(project_id);
         for note in removal.notes {
             self.publish_note(note);
         }

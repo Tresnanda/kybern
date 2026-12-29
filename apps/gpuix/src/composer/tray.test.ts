@@ -52,3 +52,11 @@ test('the tray starts open for short lists and closed once many work or all sett
   expect(trayDefaultOpen({ ...none, subagents: { working: 0, done: 2, failed: 0, stopped: 0 }, queued: 1 }, 3)).toBe(true)
   expect(trayDefaultOpen({ ...none, queued: 9 }, 9)).toBe(false)
 })
+
+test('agents in sandboxes are one line with their price, and alone keep the tray closed', () => {
+  const sandboxes = { line: '2 sandboxes · 5 agents', price: 'about $0.25 an hour' }
+  expect(traySummary({ ...none, sandboxes }).map(s => [s.text, s.tone])).toEqual([['2 sandboxes', 'lead'], ['5 agents', 'lead'], ['about $0.25 an hour', 'plain']])
+  expect(traySummary({ ...none, sandboxes: { ...sandboxes, price: null }, tasks: 1 }).map(s => s.text)).toEqual(['2 sandboxes', '5 agents', '1 background task'])
+  expect(trayDefaultOpen({ ...none, sandboxes }, 5)).toBe(false)
+  expect(trayDefaultOpen({ ...none, sandboxes, queued: 1 }, 6)).toBe(true)
+})

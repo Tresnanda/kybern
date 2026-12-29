@@ -4,6 +4,7 @@
 // Element picks are a choice card (rows, a status line while the page waits, a confirm with a crop); a file, image or window is a
 // closed form like `Secret.tsx`. All of them are built from the family's parts (`Card.tsx`). The overlay itself is drawn in the
 // page (`pick/pickerScript.ts`); this card only starts it and follows it (`pick/controller.ts`).
+import { threadFolder } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useGpuixRequired } from '@gpuix/react'
 import type { ChildProcess } from 'node:child_process'
@@ -240,7 +241,7 @@ function PathPick({ approval, input, badge }: { approval: ApprovalRequest; input
     const paths = await renderer.promptForPaths?.({ files: !folder, directories: folder, multiple: false, prompt: 'Choose' })
     const picked = paths?.[0]
     if (!picked) return
-    const root = (thread?.cwd ?? '').replace(/[\\/]$/, '')
+    const root = (thread ? threadFolder(thread) : '').replace(/[\\/]$/, '')
     const inside = root ? relative(root, picked) : null
     if (inside !== null && inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside)) { void send(inside === '' ? '.' : inside.split(sep).join('/')); return }
     setError(`Choose something inside ${root ? basename(root) : 'this workspace'}, or decline and say where it is.`)
@@ -249,7 +250,7 @@ function PathPick({ approval, input, badge }: { approval: ApprovalRequest; input
   const header = pickTitle(input.kind, agentFor(approval))
   return (
     <CardShell testId="pick-panel" stealFocus={false}>
-      <RequestHeader glyph={folder ? ICONS.folder : G.file} title={header} chip={thread?.cwd ? { label: thread.cwd.split('/').slice(-2).join('/'), mono: true } : undefined} badge={badge} meta={input.prompt ? quote(input.prompt) : undefined} />
+      <RequestHeader glyph={folder ? ICONS.folder : G.file} title={header} chip={thread && threadFolder(thread) ? { label: threadFolder(thread).split('/').slice(-2).join('/'), mono: true } : undefined} badge={badge} meta={input.prompt ? quote(input.prompt) : undefined} />
       <Well style={{ gap: 6, paddingLeft: 6, paddingRight: 6 }}>
         <SearchField label={folder ? 'Filter folders' : 'Filter files'} testId="pick-filter" value={query} onChange={setQuery} placeholder={folder ? 'Filter folders' : 'Find a file'} autoFocus size="md" shell={{ height: 28 }}
           interceptKeys={['enter', 'escape']} onKeyDown={e => { if (e.key === 'enter') { e.preventDefault(); void send(selected) } }} />

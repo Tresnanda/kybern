@@ -40,6 +40,9 @@ import { chunkRuns, isAgentLaunchBlock, isDelegationLaunchBlock, isOrchestration
 import { buildWorkHierarchy, shouldRevealLiveText, type Block, type TurnGroup } from '../../../../packages/kybern-client/src/transcript.ts'
 import type { ContentPart, Diff, Problem, RuntimeTask, ThreadId } from '../../../../packages/kybern-client/src/types.ts'
 import { removePending, usePendingSend } from '../composer/pending.ts'
+import { SandboxEnded, SandboxFailed } from '../sandboxes/Failed.tsx'
+import { SandboxLine } from '../sandboxes/ThreadSandbox.tsx'
+import { useSandboxWait } from '../sandboxes/waiting.ts'
 import { machineName } from '../composer/outbox.ts'
 import { harnessWaitLabel, heldWaitingLabel, isHeldCreate, waitingLabel } from '../../../../packages/kybern-client/src/pendingSends.ts'
 import { useNewChat } from '../composer/newChats.ts'
@@ -68,6 +71,7 @@ import { agentName } from '../requests/model.ts'
 import { TurnProblem, TurnTextProblem } from './TurnProblem.tsx'
 import { silenceNotice } from '../../../../packages/kybern-client/src/silence.ts'
 import { accountNotice } from '../../../../packages/kybern-client/src/accountNotices.ts'
+import { sandboxNotice } from '../../../../packages/kybern-client/src/sandboxRecovery.ts'
 import { GROUP_TREE, HEADER_STEM, WorkRows, type RowContext } from './rows.tsx'
 import { markTreeOpen, TreeGroup, TreeLines } from '../tree/Tree.tsx'
 import { filePatch, hydrateToolOutput, loadFilePatch, reportError, revertTo, interrupt, useChildThreads, useRowState, useTurnDiff, type ToolBlock } from './store.ts'
@@ -153,15 +157,17 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
   // One whose attachments are too large for the outbox waits in the app, which has to stay open (#446). One the
   // daemon holds while its agent updates: "Waiting for Claude Code to finish updating…" until its turn starts.
   const harnessWait = useApp(s => send?.state === 'sending' ? harnessWaitLabel(s.open.harnessWaits, send.id) : null)
-  const waiting = send?.state === 'waiting' ? (isHeldCreate(chat?.outboxId) ? heldWaitingLabel : waitingLabel)(chat?.machineName ?? machineName(send.machineId)) : harnessWait
+  // One that waits for its sandbox: the sandbox's own line, or what stopped it (`sandboxes/waiting.ts`).
+  const sandbox = useSandboxWait(threadId, send, isLast)
+  const waiting = sandbox ? sandbox.line : send?.state === 'waiting' ? (isHeldCreate(chat?.outboxId) ? heldWaitingLabel : waitingLabel)(chat?.machineName ?? machineName(send.machineId)) : harnessWait
   // A long live turn can start before the loaded page, so its user message (and
   // with it `running`) is missing; the thread's status still says it is live.
-  const running = !failed && (group.running || (threadRunning && isLast && !group.end))
+  const running = !failed && !sandbox?.failed && (group.running || (threadRunning && isLast && !group.end))
   const tasksByToolCall = useMemo(() => tasksOf(group.work), [group.work])
   const hierarchy = useMemo(() => buildWorkHierarchy(group.work), [group.work])
   // A context refresh lands in the turn it followed but is its own row below the turn (`Transcript.tsx`), not part of its work;
-  // once the turn settles, so are its account switches and waits, with their Undo and Cancel.
-  const roots = useMemo(() => hierarchy.roots.filter((block) => block.kind !== 'rotation' && (running || block.kind !== 'notice' || !accountNotice(block.data))), [hierarchy, running])
+  // once the turn settles, so are its account switches and waits, with their Undo and Cancel, and what became of its sandbox.
+  const roots = useMemo(() => hierarchy.roots.filter((block) => block.kind !== 'rotation' && (running || block.kind !== 'notice' || !(accountNotice(block.data) || sandboxNotice(block.data)))), [hierarchy, running])
   // A question asked with a block stands where the agent asked it: the live work before it above, what follows below. It is never
   // folded away, and it keeps its place in this row when the turn settles, so an answer moves nothing.
   const asks = useMemo(() => roots.filter((block): block is AskedBlock => isAsked(block)), [roots])
@@ -260,14 +266,15 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
         <div ref={promptRef} highlight={promptMark.highlight} testId={`turn-user:${group.user.id}`} style={{ paddingBottom: running ? 20 : 16 }}>
           <UserBubble parts={group.user.message.parts} at={group.user.at} id={group.user.id} clampLines={subagent ? 6 : undefined} />
           {failed && <SendFailed threadId={threadId} id={send.id} error={send.error} parts={group.user.message.parts} />}
+          {sandbox?.failed && <SandboxFailed thread={sandbox.failed} waiting />}
           {waiting && !running && <div testId={`send-waiting:${send!.id}`} style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 6 }}><Label color={muted(t)} size={12} lineHeight={16}>{waiting}</Label></div>}
         </div>
       )}
 
       {running && (
         <div testId="live-work" style={{ display: 'flex', flexDirection: 'column', paddingBottom: 8 }}>
-          <WorkingHeader since={group.user?.at ?? group.work[0]?.at ?? ''} lastAt={lastActivityAt(group)} quiet={!hasLiveWork} threadId={threadId} />
-          {liveWork(0)}
+          {sandbox ? <SandboxLine text={sandbox.line!} /> : <><WorkingHeader since={group.user?.at ?? group.work[0]?.at ?? ''} lastAt={lastActivityAt(group)} quiet={!hasLiveWork} threadId={threadId} />
+          {liveWork(0)}</>}
         </div>
       )}
 
@@ -380,6 +387,7 @@ export const TurnFooter = memo(function TurnFooter({ group, threadId, isLast }: 
               )}
             </div>
           )}
+          {isLast && <SandboxEnded threadId={threadId} messageId={group.user?.id} />}
           {isLast && subagentThread && <SubagentDivider thread={subagentThread} end />}
         </div>
 })

@@ -23,6 +23,8 @@ pub enum TicketKind {
     Proxy { port: u16 },
     /// Play this one video file (canonical path) in a reply's video viewer (`thread_video.rs`).
     Video { path: PathBuf, mime: &'static str },
+    /// The same ticket in the box of a sandbox thread, for a folder (`files`) or a server there (`crate::sandbox::http`).
+    Box { files: bool },
 }
 
 #[derive(Debug, Clone)]
@@ -84,15 +86,31 @@ impl PreviewTickets {
     }
 
     fn mint_scoped(&self, kind: TicketKind, thread_id: Option<ThreadId>, principal: Option<Uuid>, now: Instant) -> String {
+        let ticket = Uuid::new_v4().to_string();
+        self.insert(&mut self.lock(), &ticket, TicketInfo { kind, thread_id, principal }, now);
+        ticket
+    }
+
+    /// Take a ticket another daemon made. `false`: it isn't a ticket, or this machine has it already.
+    pub fn adopt(&self, ticket: &str, kind: TicketKind, thread_id: ThreadId, principal: Option<Uuid>) -> bool {
+        if !ticket.parse::<Uuid>().is_ok_and(|id| id.to_string() == ticket) {
+            return false;
+        }
         let mut entries = self.lock();
+        if entries.contains_key(ticket) {
+            return false;
+        }
+        self.insert(&mut entries, ticket, TicketInfo { kind, thread_id: Some(thread_id), principal }, Instant::now());
+        true
+    }
+
+    fn insert(&self, entries: &mut HashMap<String, Entry>, ticket: &str, info: TicketInfo, now: Instant) {
         entries.retain(|_, entry| self.live(entry, now));
         while entries.len() >= self.max {
             let Some(oldest) = entries.iter().min_by_key(|(_, entry)| entry.created).map(|(id, _)| id.clone()) else { break };
             entries.remove(&oldest);
         }
-        let ticket = Uuid::new_v4().to_string();
-        entries.insert(ticket.clone(), Entry { info: TicketInfo { kind, thread_id, principal }, created: now, last_used: now });
-        ticket
+        entries.insert(ticket.to_string(), Entry { info, created: now, last_used: now });
     }
 
     /// Look a ticket up and slide its expiry. Expired tickets are removed.
@@ -112,6 +130,11 @@ impl PreviewTickets {
         Some(entry.info.clone())
     }
 
+    /// Whether a ticket is one of a box, without sliding its expiry.
+    pub fn is_box(&self, ticket: &str) -> bool {
+        self.lock().get(ticket).is_some_and(|entry| matches!(entry.info.kind, TicketKind::Box { .. }))
+    }
+
     /// The ports of the live `Proxy` tickets, without sliding their expiry: a preview forward on one of them is in use
     /// (a phone showing it, #350).
     pub fn live_proxy_ports(&self) -> Vec<u16> {
@@ -121,9 +144,15 @@ impl PreviewTickets {
             .filter(|entry| self.live(entry, now))
             .filter_map(|entry| match entry.info.kind {
                 TicketKind::Proxy { port } => Some(port),
-                TicketKind::Files { .. } | TicketKind::Video { .. } => None,
+                TicketKind::Files { .. } | TicketKind::Video { .. } | TicketKind::Box { .. } => None,
             })
             .collect()
+    }
+
+    /// How many live previews of a thread's folder or servers there are, without sliding their expiry.
+    pub fn live_of_thread(&self, thread_id: ThreadId) -> usize {
+        let now = Instant::now();
+        self.lock().values().filter(|entry| entry.info.thread_id == Some(thread_id) && self.live(entry, now)).count()
     }
 
     /// Revoke one ticket. Idempotent; returns whether it existed.

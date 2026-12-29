@@ -58,6 +58,36 @@ expression: scopes
   - "access:write"
 - - providers.accounts.login.handoff.cancel
   - "access:write"
+- - sandbox.sign_ins.list
+  - "orchestration:read"
+- - sandbox.sign_ins.start
+  - "accounts:write"
+- - sandbox.sign_ins.get
+  - "accounts:write"
+- - sandbox.sign_ins.submit_code
+  - "accounts:write"
+- - sandbox.sign_ins.cancel
+  - "accounts:write"
+- - sandbox.sign_ins.set_key
+  - "accounts:write"
+- - sandbox.sign_ins.use_account
+  - "accounts:write"
+- - sandbox.sign_ins.prefer
+  - "accounts:write"
+- - sandbox.sign_ins.remove
+  - "accounts:write"
+- - box.sign_in
+  - "orchestration:operate"
+- - sandbox.github.get
+  - "orchestration:read"
+- - sandbox.github.set
+  - "accounts:write"
+- - sandbox.github.set_token
+  - "accounts:write"
+- - sandbox.github.remove_token
+  - "accounts:write"
+- - box.git
+  - "orchestration:operate"
 - - peer.accounts.login.peek
   - "machine:logins"
 - - peer.accounts.login.callback
@@ -446,6 +476,28 @@ expression: scopes
   - "orchestration:read"
 - - mcp.icon
   - "orchestration:read"
+- - sandboxes.services.list
+  - "orchestration:read"
+- - sandboxes.services.connect
+  - "access:write"
+- - sandboxes.services.disconnect
+  - "access:write"
+- - sandboxes.connect.start
+  - "access:write"
+- - sandboxes.connect.get
+  - "access:write"
+- - sandboxes.connect.cancel
+  - "access:write"
+- - sandboxes.project.get
+  - "orchestration:read"
+- - sandboxes.project.update
+  - "orchestration:operate"
+- - sandboxes.sizes
+  - "orchestration:read"
+- - sandboxes.agents.get
+  - "orchestration:read"
+- - sandboxes.agents.stop
+  - "orchestration:operate"
 - - peer.mcp.signin.peek
   - "machine:logins"
 - - peer.mcp.signin.callback
@@ -614,6 +666,38 @@ expression: scopes
   - "machine:delegate"
 - - peer.asset.put
   - "machine:delegate"
+- - box.open
+  - "orchestration:operate"
+- - box.asset.put
+  - "orchestration:operate"
+- - box.answer
+  - "orchestration:operate"
+- - box.prepare
+  - "orchestration:operate"
+- - box.commits
+  - "orchestration:operate"
+- - box.save
+  - "orchestration:operate"
+- - box.restore
+  - "orchestration:operate"
+- - box.leave
+  - "orchestration:operate"
+- - box.activity
+  - "orchestration:operate"
+- - sandbox.get
+  - "orchestration:read"
+- - sandbox.sleep
+  - "orchestration:operate"
+- - sandbox.delete
+  - "orchestration:operate"
+- - sandbox.check_out
+  - "orchestration:operate"
+- - sandboxes.cost
+  - "orchestration:read"
+- - sandbox.retry
+  - "orchestration:operate"
+- - sandbox.run_here
+  - "orchestration:operate"
 - - schedules.list
   - "orchestration:read"
 - - schedules.get

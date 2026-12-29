@@ -11,6 +11,8 @@ import { useNotes } from '../notes/store.ts'
 import { showDialog } from '../dialogs/store.ts'
 import { forkTargetsOf } from '../fork/targets.ts'
 import type { StateThread } from '../machines/merged.ts'
+import { SandboxPill } from '../sandboxes/ThreadSandbox.tsx'
+import { SandboxMenuItems } from '../sandboxes/ThreadItems.tsx'
 import { MachinePill } from '../machines/ThreadMachine.tsx'
 import { ThreadContextChips } from '../coordinator/Header.tsx'
 import { latestRotation, refreshContext } from '../coordinator/rotation.ts'
@@ -55,13 +57,13 @@ export const RAIL = 52
 export const SIDEBAR = 256
 
 
-/** Notes and Usage have no thread panel. Pull requests allow a temporary peek;
+/** Notes, Usage and Sandboxes have no thread panel. Pull requests allow a temporary peek;
  *  Tasks use their own sidebar. The saved Home preference is unchanged. */
 export function usePanelOpen(): boolean {
   const sidebarOpen = useApp((s) => s.sidebarOpen)
   const page = useNav((s) => s.page)
   const peek = useNav((s) => s.pullsPeek)
-  if (page === 'notes' || page === 'usage') return false
+  if (page === 'notes' || page === 'usage' || page === 'sandboxes') return false
   if (page === 'pulls') return peek
   return sidebarOpen
 }
@@ -118,7 +120,7 @@ export function TitleBar({ panelOpen }: { panelOpen: boolean }) {
   const resizing = useSidebarDragging()
   const { leading, trailing } = useWindowControlsLayout()
   const titleStart = panelOpen ? RAIL + sidebarWidth : leading + 84
-  const panelless = page === 'notes' || page === 'usage'
+  const panelless = page === 'notes' || page === 'usage' || page === 'sandboxes'
   const toggle = () => {
     setNav({ panelInstant: false })
     if (getNav().page === 'pulls') setNav({ pullsPeek: !getNav().pullsPeek })
@@ -363,6 +365,7 @@ export const ThreadHeader = memo(function ThreadHeader({ leafId: given, size = '
                 </div>
               </>
             )}
+            {!inSplit && !strip && <SandboxPill thread={thread} testId="header-sandbox" />}
             {!inSplit && !strip && <MachinePill machineId={(thread as StateThread).machineId} testId="header-machine" />}
             {size === 'md' && !inSplit && <ThreadContextChips thread={thread} />}
             {thread.coordinator_project_id && size === 'md' && !inSplit && (
@@ -375,7 +378,7 @@ export const ThreadHeader = memo(function ThreadHeader({ leafId: given, size = '
       </div>
       <div windowDrag style={{ flexGrow: 1, minWidth: 8, height: '100%' }} />
       <div style={{ display: 'flex', alignItems: 'center', gap: size === 'md' ? 8 : 4, flexShrink: 0 }}>
-        {!thread.subagent && others.length > 0 && (
+        {!thread.subagent && !thread.sandbox && others.length > 0 && (
           <Menu
             align="end"
             minWidth={192}
@@ -419,10 +422,11 @@ export const ThreadHeader = memo(function ThreadHeader({ leafId: given, size = '
               )}
             </>
           )}
-          {thread.worktree && !thread.subagent && <MenuItem id="cleanup" testId="header-worktree-cleanup" icon={N.worktree} label="Remove worktree…" onSelect={() => showDialog({ kind: 'worktree', threadId: thread.id, ...((thread as StateThread).machineId ? { machineId: (thread as StateThread).machineId! } : {}) })} />}
+          {!thread.subagent && <SandboxMenuItems thread={thread} lead />}
+          {thread.worktree && !thread.sandbox && !thread.subagent && <MenuItem id="cleanup" testId="header-worktree-cleanup" icon={N.worktree} label="Remove worktree…" onSelect={() => showDialog({ kind: 'worktree', threadId: thread.id, ...((thread as StateThread).machineId ? { machineId: (thread as StateThread).machineId! } : {}) })} />}
           {thread.coordinator_project_id && !thread.subagent && <><MenuSeparator /><RefreshContextItem thread={thread} /></>}
-          {!thread.subagent && forkTargetsOf(thread as StateThread).length > 0 && <MenuItem id="fork-machine" testId="header-fork-machine" icon={N.laptop} label="Fork to another machine…" onSelect={() => showDialog({ kind: 'fork', threadId: thread.id, ...((thread as StateThread).machineId ? { machineId: (thread as StateThread).machineId! } : {}) })} />}
-          {!thread.subagent && !thread.moved && forkTargetsOf(thread as StateThread).length > 0 && <MenuItem id="move-machine" testId="header-move-machine" icon={N.laptop} label="Continue on another machine…" onSelect={() => showDialog({ kind: 'move', threadId: thread.id, ...((thread as StateThread).machineId ? { machineId: (thread as StateThread).machineId! } : {}) })} />}
+          {!thread.subagent && !thread.sandbox && forkTargetsOf(thread as StateThread).length > 0 && <MenuItem id="fork-machine" testId="header-fork-machine" icon={N.laptop} label="Fork to another machine…" onSelect={() => showDialog({ kind: 'fork', threadId: thread.id, ...((thread as StateThread).machineId ? { machineId: (thread as StateThread).machineId! } : {}) })} />}
+          {!thread.subagent && !thread.sandbox && !thread.moved && forkTargetsOf(thread as StateThread).length > 0 && <MenuItem id="move-machine" testId="header-move-machine" icon={N.laptop} label="Continue on another machine…" onSelect={() => showDialog({ kind: 'move', threadId: thread.id, ...((thread as StateThread).machineId ? { machineId: (thread as StateThread).machineId! } : {}) })} />}
           {!thread.subagent && <ThreadToolsMenu threadId={thread.id} machineId={(thread as StateThread).machineId} />}
           {/* A subagent thread is read-only: it cannot be renamed, pinned or archived. */}
           {!thread.subagent && (

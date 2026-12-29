@@ -1,0 +1,757 @@
+//! Threads whose agent runs in a sandbox: a cloud computer ("box") on the user's own account.
+//!
+//! This machine, the home machine, owns the threads and keeps the full copy. A restricted Kybern daemon in the box runs
+//! the agents. The design, the rule for what is forwarded, and what a box may send are in `docs/design/sandboxes.md`.
+//!
+//! ```text
+//! orchestrator ── message_waits / want ──> Sandboxes ── one BoxHandle per box ──> worker (gets the box, holds the link)
+//! rpc, http ───── link ──────────────────>             one Place per thread ──> place::run (events in, messages out)
+//! ```
+
+// A `Problem` is large, and only travels when something failed.
+#![allow(clippy::result_large_err, clippy::large_enum_variant)]
+
+pub mod agent_apps;
+pub mod allow;
+pub mod box_mode;
+mod box_push;
+pub mod box_work;
+pub mod calls;
+pub mod cost;
+#[cfg(test)]
+pub mod fake;
+pub mod fill;
+pub mod forward;
+pub mod home_copy;
+pub mod http;
+pub mod install;
+pub mod keep;
+mod leave_out;
+pub mod left;
+pub mod life;
+pub mod link;
+pub mod names;
+pub mod place;
+mod power_loss;
+pub mod prepare;
+mod probe;
+pub mod project;
+pub mod project_files;
+pub mod push;
+pub mod recover;
+mod runs_programs;
+pub mod save;
+#[allow(dead_code)]
+pub mod service;
+pub mod services;
+pub mod setup;
+pub mod sign_in;
+pub mod sizes;
+pub mod skills;
+mod stages;
+#[cfg(test)]
+mod tests;
+pub mod worker;
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::Duration;
+
+use kybern_protocol::*;
+use kybern_store::{BoxThreadRow, SandboxBoxRow, Store};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+use link::Link;
+use service::{SandboxService, ServiceError, ServiceErrorKind};
+
+use crate::state::AppState;
+
+/// Every wait of the connection, so tests can run on short ones.
+#[derive(Debug, Clone)]
+pub struct SandboxTiming {
+    /// One attempt to connect to a box daemon.
+    pub connect: Duration,
+    /// One call to a box daemon.
+    pub call: Duration,
+    pub ping_every: Duration,
+    /// Nothing arrived for this long: the connection is dead.
+    pub dead_after: Duration,
+    /// The wait before the second attempt; it doubles up to `longest_retry`.
+    pub first_retry: Duration,
+    pub longest_retry: Duration,
+    /// Failed attempts in a row before the thread says so.
+    pub tries: u32,
+    /// How long a request waits for a box that has to wake.
+    pub wake: Duration,
+    /// How long a request that must not wake a box waits for a connection that is just coming back.
+    pub look: Duration,
+}
+
+impl Default for SandboxTiming {
+    fn default() -> Self {
+        Self {
+            connect: Duration::from_secs(15),
+            call: Duration::from_secs(60),
+            ping_every: Duration::from_secs(20),
+            dead_after: Duration::from_secs(60),
+            first_retry: Duration::from_secs(1),
+            longest_retry: Duration::from_secs(60),
+            tries: 8,
+            wake: Duration::from_secs(45),
+            look: Duration::from_secs(5),
+        }
+    }
+}
+
+/// How far a thread's connection to its box is.
+#[derive(Clone, Default)]
+pub enum Ready {
+    #[default]
+    Down,
+    /// Its events are up to date and the box takes requests for it.
+    Up(Arc<Link>),
+    Failed(Box<Problem>),
+}
+
+/// One thread in a box.
+pub struct Place {
+    pub thread_id: ThreadId,
+    pub box_id: Uuid,
+    ready: watch::Sender<Ready>,
+    /// Something may be waiting for the box: a message, or a changed model.
+    changed: Notify,
+    /// Held while a message goes to the box, so it is not changed or removed here at the same time.
+    pub delivery: tokio::sync::Mutex<()>,
+    /// The thread left the box, which goes on without it.
+    left: CancellationToken,
+}
+
+type Slept = Result<(), Box<Problem>>;
+
+/// One box, for its worker.
+pub struct BoxHandle {
+    pub id: Uuid,
+    places: Mutex<Vec<Arc<Place>>>,
+    /// Something needs the box: wake it.
+    wanted: AtomicBool,
+    /// How many requests wait for the connection.
+    waiting: AtomicUsize,
+    /// Connect to it if it is awake.
+    look: AtomicBool,
+    nudge: Notify,
+    /// The box is gone, and nothing is left to do for it.
+    ended: AtomicBool,
+    /// Who asked for the box to sleep, and waits for it.
+    sleep: Mutex<Option<oneshot::Sender<Slept>>>,
+}
+
+impl BoxHandle {
+    pub fn places(&self) -> Vec<Arc<Place>> {
+        lock(&self.places).clone()
+    }
+
+    /// Something needs the box. What failed before is tried again.
+    fn want(&self) {
+        for place in lock(&self.places).iter() {
+            place.ready.send_if_modified(|ready| {
+                let failed = matches!(ready, Ready::Failed(_));
+                if failed {
+                    *ready = Ready::Down;
+                }
+                failed
+            });
+            place.changed.notify_one();
+        }
+        self.wanted.store(true, Ordering::SeqCst);
+        self.nudge.notify_one();
+    }
+}
+
+/// One request that waits for the connection.
+struct Waiter<'a>(&'a AtomicUsize);
+
+impl<'a> Waiter<'a> {
+    fn new(waiting: &'a AtomicUsize) -> Self {
+        waiting.fetch_add(1, Ordering::SeqCst);
+        Self(waiting)
+    }
+}
+
+impl Drop for Waiter<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Whether an agent has a sign-in for a box.
+type HasSignIn = Box<dyn Fn(ProviderKind, SandboxBoxRow) -> futures::future::BoxFuture<'static, Result<(), Box<Problem>>> + Send + Sync>;
+
+type OpenService = Box<dyn Fn(&str) -> Result<Arc<dyn SandboxService>, ServiceError> + Send + Sync>;
+
+/// The boxes this machine works with, and the services they are at.
+pub struct Sandboxes {
+    /// What gets boxes ready for their projects.
+    pub preparing: prepare::Preparing,
+    pub costs: cost::Costs,
+    /// What agents in boxes have this machine do.
+    pub calls: calls::Calls,
+    timing: RwLock<SandboxTiming>,
+    /// Opens the account connected at a service, with the key this machine has now.
+    open: OnceLock<OpenService>,
+    has_sign_in: OnceLock<HasSignIn>,
+    /// Held while an agent's sandbox is chosen and its thread gets its place there, so that limits hold and several
+    /// agents that start at once get the same one.
+    pub choosing: tokio::sync::Mutex<()>,
+    /// Held while the outcome of an agent in a sandbox is taken in, so that it is taken once.
+    pub settling: tokio::sync::Mutex<()>,
+    /// What clients show about the sandboxes of a thread's agents.
+    agents: tokio::sync::broadcast::Sender<SandboxAgentsSummary>,
+    /// Accounts used in place of those, in tests.
+    services: RwLock<BTreeMap<String, Arc<dyn SandboxService>>>,
+    boxes: Mutex<HashMap<Uuid, Arc<BoxHandle>>>,
+    /// Whose terminal is whose, for the ones in boxes that a client asked about.
+    terminals: Mutex<HashMap<TerminalId, ThreadId>>,
+    /// New handles, for [`run`] to start their workers.
+    born: mpsc::UnboundedSender<Arc<BoxHandle>>,
+    unborn: Mutex<Option<mpsc::UnboundedReceiver<Arc<BoxHandle>>>>,
+    /// What happened to the boxes, for the [`keep`]er.
+    notes: mpsc::UnboundedSender<keep::Note>,
+    unread: Mutex<Option<mpsc::UnboundedReceiver<keep::Note>>>,
+    /// Held while a thread gets a new box, so that it gets one.
+    reviving: Mutex<()>,
+    /// Held from the choice of a box's name until it is stored, so that no two get the same.
+    naming: Mutex<()>,
+    /// Held while a failed thread is tried again or moves to this machine: it does one of them.
+    pub moving: tokio::sync::Mutex<()>,
+    /// Time that tests let pass.
+    #[cfg(test)]
+    passed: Mutex<chrono::Duration>,
+    /// Free space on the disk, as tests want it.
+    #[cfg(test)]
+    pub free: Mutex<Option<u64>>,
+}
+
+impl Default for Sandboxes {
+    fn default() -> Self {
+        let (born, unborn) = mpsc::unbounded_channel();
+        let (notes, unread) = mpsc::unbounded_channel();
+        Self {
+            preparing: Default::default(),
+            costs: Default::default(),
+            calls: Default::default(),
+            timing: RwLock::default(),
+            open: OnceLock::new(),
+            has_sign_in: OnceLock::new(),
+            choosing: Default::default(),
+            settling: Default::default(),
+            agents: tokio::sync::broadcast::channel(64).0,
+            services: RwLock::default(),
+            boxes: Mutex::default(),
+            terminals: Mutex::default(),
+            born,
+            unborn: Mutex::new(Some(unborn)),
+            notes,
+            unread: Mutex::new(Some(unread)),
+            reviving: Mutex::default(),
+            naming: Mutex::default(),
+            moving: Default::default(),
+            #[cfg(test)]
+            passed: Mutex::default(),
+            #[cfg(test)]
+            free: Mutex::default(),
+        }
+    }
+}
+
+// The idle timer (2b) will call `sleep`; until then only tests do more than archive a thread.
+#[cfg_attr(not(test), allow(dead_code))]
+impl Sandboxes {
+    /// Use this account at its service, whatever is connected.
+    pub fn connect_service(&self, service: Arc<dyn SandboxService>) {
+        write(&self.services).insert(service.id().to_string(), service);
+        self.look_again();
+    }
+
+    pub fn set_timing(&self, timing: SandboxTiming) {
+        *write(&self.timing) = timing;
+    }
+
+    /// Put a box to sleep now. Every thread in it shows as asleep; the next message or request that needs it wakes it.
+    pub async fn sleep(&self, box_id: Uuid) -> Result<(), Box<Problem>> {
+        let Some(handle) = lock(&self.boxes).get(&box_id).cloned() else { return Err(box_gone().into()) };
+        let (done, outcome) = oneshot::channel();
+        *lock(&handle.sleep) = Some(done);
+        handle.nudge.notify_one();
+        outcome.await.unwrap_or_else(|_| Err(unreachable("the box is busy").into()))
+    }
+}
+
+impl Sandboxes {
+    pub fn timing(&self) -> SandboxTiming {
+        self.timing.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+    }
+
+    /// How connected accounts are opened ([`services::connect::open`]).
+    pub fn open_services_with(&self, open: OpenService) {
+        let _ = self.open.set(open);
+    }
+
+    /// The connected account at a service, opened again each time: the key can change on another machine.
+    pub fn service(&self, id: &str) -> Result<Arc<dyn SandboxService>, ServiceError> {
+        if let Some(service) = self.services.read().unwrap_or_else(|poisoned| poisoned.into_inner()).get(id) {
+            return Ok(service.clone());
+        }
+        match self.open.get() {
+            Some(open) => open(id),
+            None => Err(ServiceError::new(ServiceErrorKind::NotConnected, "no sandbox service is connected")),
+        }
+    }
+
+    /// The services with a connected account.
+    pub fn connected(&self, store: &Store) -> anyhow::Result<Vec<String>> {
+        let mut ids: std::collections::BTreeSet<String> =
+            self.services.read().unwrap_or_else(|poisoned| poisoned.into_inner()).keys().cloned().collect();
+        ids.extend(store.sandbox_services()?.into_iter().map(|row| row.service));
+        Ok(ids.into_iter().collect())
+    }
+
+    /// Whether `agent` could sign in in this box, or in one that would be made for it. The problem says what is missing.
+    pub async fn has_sign_in(&self, agent: ProviderKind, row: SandboxBoxRow) -> Result<(), Box<Problem>> {
+        match self.has_sign_in.get() {
+            Some(ask) => ask(agent, row).await,
+            None => Err(unreachable("sandboxes aren't running yet").into()),
+        }
+    }
+
+    pub fn subscribe_agents(&self) -> tokio::sync::broadcast::Receiver<SandboxAgentsSummary> {
+        self.agents.subscribe()
+    }
+
+    pub fn agents_watched(&self) -> bool {
+        self.agents.receiver_count() > 0
+    }
+
+    pub fn agents_changed(&self, summary: SandboxAgentsSummary) {
+        let _ = self.agents.send(summary);
+    }
+
+    /// The sizes the account at `service` can have now, with their prices.
+    pub async fn sizes(&self, service: &str) -> Result<Vec<SandboxSizeInfo>, Problem> {
+        let told = |error: ServiceError| error.problem(services::name(service));
+        let facts = self.service(service).map_err(told)?.sizes().await.map_err(told)?;
+        Ok(sizes::offered(&facts))
+    }
+
+    /// An account was connected: boxes that waited for it carry on.
+    pub fn look_again(&self) {
+        for handle in lock(&self.boxes).values() {
+            handle.look.store(true, Ordering::SeqCst);
+            handle.nudge.notify_one();
+        }
+    }
+
+    /// Follow a thread that was placed in a box. The first one of a box starts its worker.
+    pub fn add(&self, box_id: Uuid, thread_id: ThreadId, wanted: bool) {
+        let place = Arc::new(Place {
+            thread_id,
+            box_id,
+            ready: watch::Sender::default(),
+            changed: Notify::new(),
+            delivery: tokio::sync::Mutex::default(),
+            left: CancellationToken::new(),
+        });
+        let mut boxes = lock(&self.boxes);
+        let handle = boxes.entry(box_id).or_insert_with(|| {
+            let handle = Arc::new(BoxHandle {
+                id: box_id,
+                places: Mutex::default(),
+                wanted: AtomicBool::new(false),
+                waiting: AtomicUsize::new(0),
+                look: AtomicBool::new(true),
+                nudge: Notify::new(),
+                ended: AtomicBool::new(false),
+                sleep: Mutex::default(),
+            });
+            let _ = self.born.send(handle.clone());
+            handle
+        });
+        let mut places = lock(&handle.places);
+        if places.iter().all(|place| place.thread_id != thread_id) {
+            places.push(place);
+        }
+        drop(places);
+        if wanted { handle.want() } else { handle.nudge.notify_one() }
+    }
+
+    /// The box is gone: nothing follows it any more.
+    fn forget(&self, box_id: Uuid) {
+        if let Some(handle) = lock(&self.boxes).remove(&box_id) {
+            handle.ended.store(true, Ordering::SeqCst);
+            handle.nudge.notify_one();
+        }
+    }
+
+    /// One thread left a box that others still use.
+    fn leave(&self, box_id: Uuid, thread_id: ThreadId) {
+        let Some(handle) = lock(&self.boxes).get(&box_id).cloned() else { return };
+        lock(&handle.places).retain(|place| {
+            if place.thread_id == thread_id {
+                place.left.cancel();
+                place.ready.send_replace(Ready::Failed(box_gone().into()));
+            }
+            place.thread_id != thread_id
+        });
+        // The box forgets the sign-in of an agent that no thread left there uses.
+        self.sign_ins_changed();
+    }
+
+    fn take_notes(&self) -> Option<mpsc::UnboundedReceiver<keep::Note>> {
+        lock(&self.unread).take()
+    }
+
+    pub fn reviving(&self) -> std::sync::MutexGuard<'_, ()> {
+        lock(&self.reviving)
+    }
+
+    pub fn naming(&self) -> std::sync::MutexGuard<'_, ()> {
+        lock(&self.naming)
+    }
+
+    /// The time by which boxes are kept, put to sleep and deleted.
+    pub fn now(&self) -> chrono::DateTime<chrono::Utc> {
+        #[cfg(test)]
+        return chrono::Utc::now() + *lock(&self.passed);
+        #[cfg(not(test))]
+        chrono::Utc::now()
+    }
+
+    /// Let `time` pass, as far as [`Self::now`] goes, and look at every box.
+    #[cfg(test)]
+    pub fn pass(&self, time: chrono::Duration) {
+        *lock(&self.passed) += time;
+        let _ = self.notes.send(keep::Note::Look);
+    }
+
+    /// The thread's place, while its box exists.
+    pub fn place(&self, thread_id: ThreadId) -> Option<Arc<Place>> {
+        self.find(thread_id).map(|(_, place)| place)
+    }
+
+    fn find(&self, thread_id: ThreadId) -> Option<(Arc<BoxHandle>, Arc<Place>)> {
+        lock(&self.boxes).values().find_map(|handle| {
+            let place = lock(&handle.places).iter().find(|place| place.thread_id == thread_id).cloned()?;
+            Some((handle.clone(), place))
+        })
+    }
+
+    /// A message waits for the box of `thread_id`.
+    pub fn message_waits(&self, thread_id: ThreadId) {
+        if let Some((handle, _)) = self.find(thread_id) {
+            self.tell(handle.id, life::Event::Needed(thread_id));
+            handle.want();
+        }
+    }
+
+    /// The thread's model, effort or permission mode changed. The box learns it when it is awake.
+    pub fn choice_changed(&self, thread_id: ThreadId) {
+        if let Some((_, place)) = self.find(thread_id) {
+            place.changed.notify_one();
+        }
+    }
+
+    /// A sign-in for sandboxes or the GitHub login changed here, or a thread stopped using its box: tell the boxes that
+    /// are connected, and try the threads again that wait for a sign-in. The others learn it when they connect.
+    pub fn sign_ins_changed(&self) {
+        for handle in lock(&self.boxes).values() {
+            let mut waits = false;
+            for place in handle.places() {
+                // Nothing was even made for it.
+                waits |= matches!(&*place.ready.borrow(), Ready::Failed(problem) if problem.subject.as_deref() == Some(sandbox_subjects::AGENT_SIGNED_OUT));
+                place.changed.notify_one();
+            }
+            if waits {
+                handle.want();
+            }
+        }
+    }
+
+    /// Every connected account that can be opened now.
+    pub fn accounts(&self) -> Vec<Arc<dyn SandboxService>> {
+        let mut ids: Vec<String> = services::kinds().iter().map(|kind| kind.id().to_string()).collect();
+        for id in self.services.read().unwrap_or_else(|poisoned| poisoned.into_inner()).keys() {
+            if !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+        ids.iter().filter_map(|id| self.service(id).ok()).collect()
+    }
+
+    /// The connection for a request about `thread_id`. With `wake` a sleeping box is woken for it; without, a box that
+    /// isn't awake is an answer, given at once.
+    pub async fn link(&self, store: &Store, thread_id: ThreadId, wake: bool) -> Result<Arc<Link>, Box<Problem>> {
+        let Some((handle, place)) = self.find(thread_id) else { return Err(box_gone().into()) };
+        let mut ready = place.ready.subscribe();
+        if let Ready::Up(link) = &*ready.borrow()
+            && link.is_open()
+        {
+            return Ok(link.clone());
+        }
+        let timing = self.timing();
+        let _waits = wake.then(|| Waiter::new(&handle.waiting));
+        let wait = if wake {
+            handle.want();
+            timing.wake
+        } else {
+            match store.sandbox_box(place.box_id) {
+                Ok(Some(row)) if row.state == SandboxBoxState::Awake => timing.look,
+                Ok(Some(row)) if row.state == SandboxBoxState::Starting => return Err(starting().into()),
+                _ => return Err(asleep().into()),
+            }
+        };
+        let up = ready.wait_for(|ready| match ready {
+            Ready::Down => false,
+            Ready::Up(link) => link.is_open(),
+            Ready::Failed(_) => true,
+        });
+        match tokio::time::timeout(wait, up).await {
+            Ok(Ok(ready)) => match &*ready {
+                Ready::Up(link) => Ok(link.clone()),
+                Ready::Failed(problem) => Err(problem.clone()),
+                Ready::Down => Err(unreachable("the sandbox isn't connected").into()),
+            },
+            _ => Err(unreachable("the sandbox didn't connect in time").into()),
+        }
+    }
+}
+
+/// Keep a worker for every box, from the daemon's start until it stops. A box that sleeps is left asleep.
+pub async fn run(state: AppState) {
+    let Some(mut unborn) = lock(&state.sandboxes.unborn).take() else { return };
+    let weak = Arc::downgrade(&state.inner);
+    let _ = state.sandboxes.has_sign_in.set(Box::new(move |agent, row| {
+        let weak = weak.clone();
+        Box::pin(async move {
+            let Some(inner) = weak.upgrade() else { return Err(unreachable("the daemon stops").into()) };
+            sign_in::give::could_sign_in(&AppState { inner }, agent, &row).await
+        })
+    }));
+    match state.store.sandbox_boxes() {
+        Ok(boxes) => {
+            for row in boxes {
+                names::fill_in(&state, &row);
+                for place in state.store.sandbox_box_threads(row.id).unwrap_or_default() {
+                    // The daemon stopped while the thread was made.
+                    if !matches!(state.store.thread_get(place.thread_id), Ok(Some(_))) {
+                        continue;
+                    }
+                    state.sandboxes.add(row.id, place.thread_id, place::has_waiting(&state.store, place.thread_id));
+                }
+            }
+        }
+        Err(error) => tracing::error!(target: "kybern::sandbox", %error, "could not read the sandboxes"),
+    }
+    let mut workers = tokio::task::JoinSet::new();
+    let mut settings = state.settings.subscribe();
+    let mut limit = state.settings.get().sandboxes.monthly_limit;
+    loop {
+        tokio::select! {
+            changed = settings.recv() => {
+                if matches!(changed, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
+                    break;
+                }
+                let now = state.settings.get().sandboxes.monthly_limit;
+                if now != limit {
+                    limit = now;
+                    cost::look_again(&state.orchestrator);
+                }
+            }
+            _ = state.shutdown.cancelled() => break,
+            handle = unborn.recv() => match handle {
+                Some(handle) => drop(workers.spawn(worker::work(state.clone(), handle))),
+                None => break,
+            },
+            Some(_) = workers.join_next() => {}
+        }
+    }
+    // Every worker watches the same token.
+    while workers.join_next().await.is_some() {}
+}
+
+// ---- where things are in a box ----
+
+/// The folder of a project in its boxes, under the box's `work_dir`.
+pub fn project_dir(project: &Project) -> String {
+    format!("projects/{}", crate::orchestrator::worktree_label(&project.name))
+}
+
+/// The folder of a thread that joins a box: a worktree of its own.
+pub fn joined_checkout(thread_id: ThreadId, project_dir: &str) -> String {
+    format!("threads/{thread_id}/{}", project_dir.rsplit('/').next().unwrap_or("project"))
+}
+
+/// What a thread's place says about its repository, in `BoxThreadRow::data`.
+pub fn base_branch(place: &BoxThreadRow) -> Option<String> {
+    place.data.get("base_branch")?.as_str().map(str::to_string)
+}
+
+/// The box's own facts beside its columns, in `SandboxBoxRow::data`.
+pub fn work_dir(row: &SandboxBoxRow) -> Option<String> {
+    row.data.get("work_dir")?.as_str().map(str::to_string)
+}
+
+pub fn box_project_dir(row: &SandboxBoxRow) -> Option<String> {
+    row.data.get("project_dir")?.as_str().map(str::to_string)
+}
+
+/// What a sandbox thread has as `Thread.cwd`: a folder that never exists here, so nothing on this machine can take a
+/// folder of its own for one in the box. The box's folder is `ThreadSandbox::checkout`.
+pub fn home_cwd(root: &Path, thread_id: ThreadId) -> String {
+    root.join("sandboxes").join(thread_id.to_string()).to_string_lossy().into_owned()
+}
+
+// ---- what people see ----
+
+/// Show what a thread itself does, now that its box can do something.
+pub fn working_or_idle(thread: &mut Thread) {
+    let working = matches!(thread.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval);
+    if let Some(sandbox) = thread.sandbox.as_mut().filter(|sandbox| matches!(sandbox.stage, SandboxStage::Working | SandboxStage::Idle)) {
+        set_stage(sandbox, if working { SandboxStage::Working } else { SandboxStage::Idle });
+    }
+}
+
+pub fn set_stage(sandbox: &mut ThreadSandbox, stage: SandboxStage) {
+    if sandbox.stage != stage {
+        sandbox.stage = stage;
+        sandbox.since = chrono::Utc::now();
+    }
+    if stage != SandboxStage::Starting {
+        sandbox.step = None;
+    }
+    if stage != SandboxStage::Failed {
+        sandbox.problem = None;
+    }
+}
+
+pub fn asleep() -> Problem {
+    Problem::new(ProblemKind::Offline, "the sandbox is asleep")
+        .with_subject(sandbox_subjects::ASLEEP)
+        .with_copy("This sandbox is asleep", "Send a message to wake it.")
+}
+
+fn starting() -> Problem {
+    Problem::new(ProblemKind::Offline, "the sandbox is still starting")
+        .with_subject(sandbox_subjects::ASLEEP)
+        .with_copy("This sandbox is still starting", "Try again in a moment.")
+}
+
+pub fn off() -> Problem {
+    Problem::new(ProblemKind::Permission, "sandboxes are turned off on this machine")
+        .with_subject(sandbox_subjects::OFF)
+        .with_copy("Sandboxes are turned off", "Turn them on in Settings → Sandboxes, then try again.")
+        .with_action(settings_action("Open Settings"))
+}
+
+/// Kybern couldn't get a box ready, whatever its service did.
+pub fn not_ready(detail: impl Into<String>) -> Problem {
+    Problem::new(ProblemKind::Internal, detail)
+        .with_subject(sandbox_subjects::NOT_READY)
+        .with_copy("Kybern couldn't get this sandbox ready", "Try again; your messages are kept.")
+        .with_action(retry_action())
+        .with_secondary(run_here_action())
+}
+
+/// Free space that nothing from a sandbox may use up: this machine needs some to work at all.
+const KEPT_FREE: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Whether `bytes` more from a sandbox fit on this machine's disk.
+pub fn has_room(state: &AppState, bytes: u64) -> Result<(), Box<Problem>> {
+    let free = crate::storage::free_disk_bytes(&state.paths.root.join("state"));
+    #[cfg(test)]
+    let free = lock(&state.sandboxes.free).or(free);
+    if free.is_none_or(|free| free.saturating_sub(bytes) >= KEPT_FREE) {
+        return Ok(());
+    }
+    let problem = not_ready("less than 2 GiB would stay free on the disk of this computer")
+        .with_copy("This computer is almost out of disk space", "Free up some space, then try again. The work is still in the sandbox.");
+    Err(Box::new(problem))
+}
+
+pub fn unreachable(detail: impl Into<String>) -> Problem {
+    Problem::new(ProblemKind::Offline, detail)
+        .with_subject(sandbox_subjects::UNREACHABLE)
+        .with_copy("This sandbox can't be reached", "Kybern keeps trying, and your messages are kept.")
+        .with_action(retry_action())
+        .with_secondary(run_here_action())
+}
+
+pub fn box_gone() -> Problem {
+    Problem::new(ProblemKind::NotFound, "the sandbox no longer exists")
+        .with_subject(sandbox_subjects::BOX_GONE)
+        .with_copy("This sandbox no longer exists", "Send a message to continue this thread in a new one.")
+}
+
+pub fn unsupported(detail: impl Into<String>) -> Problem {
+    Problem::new(ProblemKind::InvalidInput, detail)
+        .with_subject(sandbox_subjects::UNSUPPORTED)
+        .with_copy("This isn't possible in a sandbox yet", "Use a thread that runs on this computer for it.")
+}
+
+pub fn retry_action() -> ProblemAction {
+    ProblemAction::new(SANDBOX_RETRY_ACTION, "Try again")
+}
+
+pub fn run_here_action() -> ProblemAction {
+    ProblemAction::new(SANDBOX_RUN_HERE_ACTION, "Run on this computer")
+}
+
+/// Settings → Sandboxes.
+pub fn settings_action(label: &str) -> ProblemAction {
+    ProblemAction::new(SANDBOX_SETTINGS_ACTION, label)
+}
+
+/// `problem` as a thread shows it: with the fix first if there is one, then "Try again", then "Run on this computer".
+/// Every problem of a thread has words, also one that only this machine's own store can have.
+pub fn for_thread(problem: &Problem) -> Problem {
+    let mut problem = match problem.title {
+        Some(_) => problem.clone(),
+        None => not_ready(problem.detail.clone().unwrap_or_default()),
+    };
+    let next = match &problem.action {
+        None => {
+            problem.action = Some(retry_action());
+            run_here_action()
+        }
+        Some(action) if action.id == SANDBOX_RETRY_ACTION => run_here_action(),
+        Some(_) => retry_action(),
+    };
+    problem.secondary.get_or_insert(next);
+    problem
+}
+
+/// A message from outside, for Show details: without what looks like a key or a link.
+pub fn told_by_a_service(text: &str) -> String {
+    text.lines().map(|line| kybern_drivers::account_auth::redact(&services::http::redact(line))).collect::<Vec<_>>().join("\n")
+}
+
+/// `problem` as the answer to a call.
+pub fn refusal(problem: &Problem) -> RpcError {
+    let code = match problem.kind {
+        ProblemKind::Offline => codes::NOT_AVAILABLE,
+        ProblemKind::NotFound => codes::NOT_FOUND,
+        ProblemKind::InvalidInput => codes::INVALID_PARAMS,
+        _ => codes::FORBIDDEN,
+    };
+    RpcError::new(code, problem.detail.clone().unwrap_or_default()).with_problem(problem)
+}
+
+fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn write<T>(shared: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
+    shared.write().unwrap_or_else(|poisoned| poisoned.into_inner())
+}

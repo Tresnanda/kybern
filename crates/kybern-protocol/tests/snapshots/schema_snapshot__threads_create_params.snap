@@ -111,6 +111,17 @@ expression: schema_for!(ThreadsCreateParams)
       "additionalProperties": {
         "type": "string"
       }
+    },
+    "sandbox": {
+      "description": "Run the agent in a sandbox instead of on this machine. Needs `sandboxes.v1` and the `sandboxes` setting, a git\nproject, and no worktree. The call answers at once; `Thread.sandbox` says how far the sandbox is.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SandboxRequest"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -652,6 +663,11 @@ expression: schema_for!(ThreadsCreateParams)
           "description": "Its own git worktree on `kybern/<child-id>`, seeded from the parent's\ncurrent uncommitted state.",
           "type": "string",
           "const": "worktree"
+        },
+        {
+          "description": "A checkout of its own in a cloud sandbox (`Thread.sandbox`), on `kybern/<child-id>`, seeded the same way.\nIts commits are on that branch in the project's repository here after every turn.",
+          "type": "string",
+          "const": "sandbox"
         }
       ]
     },
@@ -723,6 +739,34 @@ expression: schema_for!(ThreadsCreateParams)
           "type": "string",
           "const": "schedule"
         }
+      ]
+    },
+    "SandboxRequest": {
+      "description": "Run a new thread in a sandbox (`ThreadsCreateParams.sandbox`). It never falls back to this machine.",
+      "type": "object",
+      "properties": {
+        "service": {
+          "description": "The sandbox service's id.",
+          "type": "string"
+        },
+        "box_id": {
+          "description": "Join this box, which has to be of the same project and service; it is woken when it sleeps. Absent: a new box.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "size": {
+          "description": "How large the new box is: an id from `sandboxes.sizes`. Absent: the usual size. Not together with `box_id`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "service"
       ]
     }
   }

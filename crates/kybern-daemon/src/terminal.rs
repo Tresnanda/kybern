@@ -93,9 +93,15 @@ pub struct TerminalManager {
     terminals: Arc<Mutex<HashMap<TerminalId, Arc<Terminal>>>>,
     issued_ids: Arc<Mutex<HashSet<TerminalId>>>,
     create_lock: Arc<Mutex<()>>,
+    /// In a box: its terminals get the git identity and GitHub login the home machine sent.
+    box_logins: Arc<std::sync::OnceLock<Arc<crate::sandbox::sign_in::in_box::BoxLogins>>>,
 }
 
 impl TerminalManager {
+    pub fn attach_box_logins(&self, logins: Arc<crate::sandbox::sign_in::in_box::BoxLogins>) {
+        let _ = self.box_logins.set(logins);
+    }
+
     pub fn create(
         &self,
         requested_id: Option<TerminalId>,
@@ -147,6 +153,10 @@ impl TerminalManager {
         // What runs in a thread's terminal counts as started by that thread (`settle`).
         if let Some(thread_id) = thread_id {
             cmd.env(crate::settle::THREAD_MARKER, thread_id.to_string());
+        }
+        let mut env = env.clone();
+        if let Some(logins) = self.box_logins.get() {
+            logins.add_git(&mut env);
         }
         for (key, value) in env {
             cmd.env(key, value);

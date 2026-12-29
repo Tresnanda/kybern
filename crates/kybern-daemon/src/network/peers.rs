@@ -1032,7 +1032,12 @@ pub async fn dispatch(state: &AppState, link: &Arc<PeerLink>, method: &str, para
         | PeerLoginReleaseAll::NAME
         | PeerLoginUsage::NAME => serve_login(state, link, method, params).await,
         PeerSecretsPut::NAME => {
-            super::broker::serve_secrets_put(state, &link.machine_id, parse(params)?)?;
+            let params: PeerSecretsPutParams = parse(params)?;
+            if crate::sandbox::sign_in::share::is_record(&params.name) {
+                crate::sandbox::sign_in::share::accept(state, link, params)?;
+            } else {
+                super::broker::serve_secrets_put(state, &link.machine_id, params)?;
+            }
             ok(Empty {})
         }
         PeerUpdateStart::NAME => {
@@ -1594,6 +1599,7 @@ pub async fn run(state: AppState) {
                 super::spaces::sync(&state, &link, false).await;
                 super::preferences::sync(&state, &link).await;
                 super::accounts_sync::sync(&state, &link).await;
+                crate::sandbox::sign_in::share::sync(&state, &link).await;
                 super::group_sync::sync(&state, &link).await;
                 crate::mcp_gateway::peers::sync(&state, &link).await;
             }

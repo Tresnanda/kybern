@@ -20,6 +20,17 @@ impl Orchestrator {
         self
     }
 
+    /// This daemon runs in a box: its agents use what the home machine gives them.
+    pub fn with_box_logins(mut self, logins: Arc<crate::sandbox::sign_in::in_box::BoxLogins>) -> Self {
+        Arc::get_mut(&mut self.inner).expect("a box's sign-ins must be installed before cloning the orchestrator").remote.box_logins =
+            Some(logins);
+        self
+    }
+
+    pub fn box_logins(&self) -> Option<&Arc<crate::sandbox::sign_in::in_box::BoxLogins>> {
+        self.inner.remote.box_logins.as_ref()
+    }
+
     pub fn login_broker(&self) -> Option<&Arc<crate::network::broker::LoginBroker>> {
         self.inner.remote.login.as_ref()
     }
@@ -38,6 +49,11 @@ impl Orchestrator {
         thread: &Thread,
         env: &mut std::collections::BTreeMap<String, String>,
     ) -> Result<Option<String>> {
+        if let Some(logins) = self.box_logins() {
+            let handle = logins.into_session(thread.id, thread.provider.kind, env).await?;
+            logins.add_git(env);
+            return Ok(handle);
+        }
         let Some(broker) = self.login_broker() else { return Ok(None) };
         let (kind, instance) = (thread.provider.kind, thread.provider.instance.as_str());
         let Some(account) = broker.binding(kind, instance) else { return Ok(None) };

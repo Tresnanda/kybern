@@ -501,6 +501,17 @@ expression: schema_for!(EventsSubscribeResult)
             "string",
             "null"
           ]
+        },
+        "sandbox": {
+          "description": "Set when this thread's agent runs in a sandbox on the user's account at a sandbox service. Only the daemon\nwrites it, and a stale copy of the thread never changes it. `cwd` then names no folder anywhere: the thread's\nfolder is `sandbox.checkout`, in the sandbox.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThreadSandbox"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -994,6 +1005,11 @@ expression: schema_for!(EventsSubscribeResult)
           "description": "Its own git worktree on `kybern/<child-id>`, seeded from the parent's\ncurrent uncommitted state.",
           "type": "string",
           "const": "worktree"
+        },
+        {
+          "description": "A checkout of its own in a cloud sandbox (`Thread.sandbox`), on `kybern/<child-id>`, seeded the same way.\nIts commits are on that branch in the project's repository here after every turn.",
+          "type": "string",
+          "const": "sandbox"
         }
       ]
     },
@@ -1368,6 +1384,300 @@ expression: schema_for!(EventsSubscribeResult)
         "departing",
         "departed",
         "arrived"
+      ]
+    },
+    "ThreadSandbox": {
+      "description": "The sandbox record of a thread (`Thread.sandbox`). Only the home machine's daemon writes it.",
+      "type": "object",
+      "properties": {
+        "service": {
+          "description": "The sandbox service's id, such as `instabox` or `boat`. Clients show an unknown one by its id.",
+          "type": "string"
+        },
+        "box_id": {
+          "description": "Kybern's own id of the box the thread is in. Threads of one project can share it. Absent before the first one and\nafter it was deleted.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "name": {
+          "description": "What the box is called, here and at the service, such as `acme-web-2`. The same in every thread of the box. Absent\nwithout a box, and from an older daemon.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checkout": {
+          "description": "The thread's folder in the box, once it has one. `Thread.cwd` is no folder at all for these threads.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size": {
+          "description": "How large the box is: an id from `sandboxes.sizes`. Absent: none was asked for, so it is the service's usual one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "description": "What the service last said about the box.",
+          "$ref": "#/$defs/SandboxBoxState"
+        },
+        "stage": {
+          "$ref": "#/$defs/SandboxStage"
+        },
+        "step": {
+          "description": "While `stage` is `starting`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SandboxStep"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problem": {
+          "description": "While `stage` is `failed`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Problem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "since": {
+          "description": "When `stage` began.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "slow_start": {
+          "description": "Its box was made from nothing because of the service's own agent sign-ins, which no copy has. So starting it takes\nlonger: the project's setup steps run in it.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "service",
+        "state",
+        "stage",
+        "since"
+      ]
+    },
+    "SandboxBoxState": {
+      "description": "What a sandbox service says about a box.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "awake",
+            "asleep"
+          ]
+        },
+        {
+          "description": "Asked for, or being created, copied or woken.",
+          "type": "string",
+          "const": "starting"
+        },
+        {
+          "description": "Deleted, or it vanished at the service.",
+          "type": "string",
+          "const": "gone"
+        }
+      ]
+    },
+    "SandboxStage": {
+      "description": "Where a sandbox thread is in its life: what the thread itself does, unless its box can't do anything. Threads that\nshare a box are asleep, starting or failed together, and working or idle each on its own.\n\n```text\nstarting → working ⇄ idle → asleep → (wake) → working\nany stage → saving → deleted → (reply) → starting\nany stage → failed\n```",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "working",
+            "idle",
+            "asleep"
+          ]
+        },
+        {
+          "description": "Getting a box ready, or waking it; [`ThreadSandbox::step`] says which part.",
+          "type": "string",
+          "const": "starting"
+        },
+        {
+          "description": "The work is being saved before the box is deleted.",
+          "type": "string",
+          "const": "saving"
+        },
+        {
+          "description": "The box is gone and its work is saved here. A reply starts another one.",
+          "type": "string",
+          "const": "deleted"
+        },
+        {
+          "description": "It could not start or come back; [`ThreadSandbox::problem`] says why. The messages are kept.",
+          "type": "string",
+          "const": "failed"
+        }
+      ]
+    },
+    "SandboxStep": {
+      "description": "The part of starting that is under way, for the thread's one live status line.",
+      "type": "string",
+      "enum": [
+        "creating_box",
+        "waking",
+        "preparing_box",
+        "connecting",
+        "copying_project",
+        "installing_agent",
+        "setting_up",
+        "signing_in",
+        "restoring",
+        "starting_agent"
+      ]
+    },
+    "Problem": {
+      "description": "What went wrong in terms a person can act on, sent as an RPC error's `data.problem` (and in\nresults that report per-item failures). Additive: `message` stays the readable fallback, and\nclients that don't know a `kind` show `message`. Clients prefer their own copy keyed by\n`kind` and `subject`; `title` and `hint` are the daemon's fallback copy.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ProblemKind"
+        },
+        "subject": {
+          "description": "What the problem is about, e.g. `gh` for the GitHub CLI.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "action": {
+          "description": "The one action that fixes it, when there is one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProblemAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "secondary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProblemAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "description": "The full technical error, for a Details disclosure; never the headline.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retryable": {
+          "description": "Trying the same call again can succeed once the cause is fixed.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "ProblemKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "conflict",
+            "invalid_input",
+            "not_found",
+            "update_needed",
+            "internal"
+          ]
+        },
+        {
+          "description": "A program Kybern needs isn't installed or can't be found.",
+          "type": "string",
+          "const": "tool_missing"
+        },
+        {
+          "description": "Nobody is signed in where the call needs an account.",
+          "type": "string",
+          "const": "signed_out"
+        },
+        {
+          "description": "The account is signed in but not allowed to do this.",
+          "type": "string",
+          "const": "permission"
+        },
+        {
+          "description": "A machine or service can't be reached.",
+          "type": "string",
+          "const": "offline"
+        },
+        {
+          "description": "An MCP gateway server needs Kybern to sign in to it (subject: the server).",
+          "type": "string",
+          "const": "mcp_sign_in_required"
+        },
+        {
+          "description": "An MCP gateway server failed to start or answer (subject: the server).",
+          "type": "string",
+          "const": "mcp_server_failed"
+        },
+        {
+          "description": "An MCP gateway server names an environment variable that isn't set (subject: the server).",
+          "type": "string",
+          "const": "mcp_missing_variable"
+        },
+        {
+          "description": "An MCP gateway server answered with a redirect, which Kybern never follows (subject: the server).",
+          "type": "string",
+          "const": "mcp_upstream_redirect"
+        },
+        {
+          "description": "The machine that runs an MCP gateway server is offline (subject: the machine).",
+          "type": "string",
+          "const": "machine_offline"
+        }
+      ]
+    },
+    "ProblemAction": {
+      "description": "A button a client can offer. `id` is what the client does (`install_tool`, `sign_in`,\n`retry`, ...); `params` carry what it needs, e.g. `{ \"tool\": \"gh\" }`.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "params": true
+      },
+      "required": [
+        "id",
+        "label"
       ]
     },
     "TranscriptEntry": {
@@ -3404,146 +3714,6 @@ expression: schema_for!(EventsSubscribeResult)
         "interrupted",
         "max_turns",
         "error"
-      ]
-    },
-    "Problem": {
-      "description": "What went wrong in terms a person can act on, sent as an RPC error's `data.problem` (and in\nresults that report per-item failures). Additive: `message` stays the readable fallback, and\nclients that don't know a `kind` show `message`. Clients prefer their own copy keyed by\n`kind` and `subject`; `title` and `hint` are the daemon's fallback copy.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "$ref": "#/$defs/ProblemKind"
-        },
-        "subject": {
-          "description": "What the problem is about, e.g. `gh` for the GitHub CLI.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "title": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "hint": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "action": {
-          "description": "The one action that fixes it, when there is one.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ProblemAction"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "secondary": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ProblemAction"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "detail": {
-          "description": "The full technical error, for a Details disclosure; never the headline.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "retryable": {
-          "description": "Trying the same call again can succeed once the cause is fixed.",
-          "type": "boolean",
-          "default": false
-        }
-      },
-      "required": [
-        "kind"
-      ]
-    },
-    "ProblemKind": {
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "conflict",
-            "invalid_input",
-            "not_found",
-            "update_needed",
-            "internal"
-          ]
-        },
-        {
-          "description": "A program Kybern needs isn't installed or can't be found.",
-          "type": "string",
-          "const": "tool_missing"
-        },
-        {
-          "description": "Nobody is signed in where the call needs an account.",
-          "type": "string",
-          "const": "signed_out"
-        },
-        {
-          "description": "The account is signed in but not allowed to do this.",
-          "type": "string",
-          "const": "permission"
-        },
-        {
-          "description": "A machine or service can't be reached.",
-          "type": "string",
-          "const": "offline"
-        },
-        {
-          "description": "An MCP gateway server needs Kybern to sign in to it (subject: the server).",
-          "type": "string",
-          "const": "mcp_sign_in_required"
-        },
-        {
-          "description": "An MCP gateway server failed to start or answer (subject: the server).",
-          "type": "string",
-          "const": "mcp_server_failed"
-        },
-        {
-          "description": "An MCP gateway server names an environment variable that isn't set (subject: the server).",
-          "type": "string",
-          "const": "mcp_missing_variable"
-        },
-        {
-          "description": "An MCP gateway server answered with a redirect, which Kybern never follows (subject: the server).",
-          "type": "string",
-          "const": "mcp_upstream_redirect"
-        },
-        {
-          "description": "The machine that runs an MCP gateway server is offline (subject: the machine).",
-          "type": "string",
-          "const": "machine_offline"
-        }
-      ]
-    },
-    "ProblemAction": {
-      "description": "A button a client can offer. `id` is what the client does (`install_tool`, `sign_in`,\n`retry`, ...); `params` carry what it needs, e.g. `{ \"tool\": \"gh\" }`.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "label": {
-          "type": "string"
-        },
-        "params": true
-      },
-      "required": [
-        "id",
-        "label"
       ]
     },
     "TurnUsage": {

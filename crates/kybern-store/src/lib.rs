@@ -14,6 +14,7 @@ mod notes;
 mod outbox;
 mod projection;
 mod reply_preview;
+mod sandboxes;
 mod schedules;
 mod schema;
 mod secrets;
@@ -30,11 +31,15 @@ pub use find::{FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT, FIND_MAX_QUERY_CHARS, FindOut
 pub use groups::{GROUP_FOLDER_MEMBER, folder_name, member_display_names};
 pub use kept_images::{KEPT_IMAGES_MAX_BYTES, KeptImage};
 pub use mcp_app_context::McpAppNote;
-pub use media::{MediaDir, hex_sha256, inline_message, inline_value, is_hash as is_media_hash, payload_refs};
+pub use media::{MediaDir, amend_refs, hex_sha256, inline_message, inline_value, is_hash as is_media_hash, payload_refs};
 pub use network::{NetworkOpRecord, TokenOrigin};
 pub use notes::{
     NOTE_BODY_MAX_BYTES, NOTE_RETENTION_DAYS, NOTE_TITLE_MAX_CHARS, NoteError, NoteTarget, checklist as note_checklist,
     preview as note_preview,
+};
+pub use sandboxes::{
+    BoxEventOutcome, BoxEventWrite, BoxThreadRow, JoinRefusal, PreparedBoxRow, PreparedState, RunningRow, SandboxBoxRow, SandboxProjectRow,
+    SandboxServiceRow, UnpricedRow,
 };
 pub use schedules::ScheduleClaim;
 pub use secrets::{SecretMeta, SecretRow};
@@ -132,6 +137,17 @@ fn append_event_in_transaction(
     tx: &Transaction<'_>,
     thread_id: ThreadId,
     turn_id: Option<TurnId>,
+    payload: EventPayload,
+) -> Result<ThreadEvent> {
+    append_event_at(tx, thread_id, turn_id, Utc::now(), payload)
+}
+
+/// [`append_event_in_transaction`] for an event that happened at `at`: a box's event, stored after a lost connection.
+fn append_event_at(
+    tx: &Transaction<'_>,
+    thread_id: ThreadId,
+    turn_id: Option<TurnId>,
+    at: DateTime<Utc>,
     mut payload: EventPayload,
 ) -> Result<ThreadEvent> {
     let c = tx;
@@ -140,7 +156,6 @@ fn append_event_in_transaction(
     if let EventPayload::ThreadCreated { thread } | EventPayload::ThreadUpdated { thread } = &mut payload {
         thread.latest_reply_preview = None;
     }
-    let at = Utc::now();
     let kind = payload.kind();
     let serialized = serde_json::to_string(&payload)?;
     c.execute(
@@ -1074,12 +1089,14 @@ impl Store {
         })
     }
 
-    /// How many delegated children of a thread are still `running`.
+    /// How many delegated children of a thread are still `running` on this machine. The ones in sandboxes have a limit
+    /// of their own.
     pub fn delegation_active_count(&self, parent_thread_id: ThreadId) -> Result<u32> {
         self.with(|c| {
             Ok(c.query_row(
                 "SELECT COUNT(*) FROM threads WHERE delegation IS NOT NULL AND parent_thread_id = ?1
-                 AND json_extract(delegation, '$.status') = 'running'",
+                 AND json_extract(delegation, '$.status') = 'running'
+                 AND COALESCE(json_extract(delegation, '$.workspace'), 'shared') <> 'sandbox'",
                 [parent_thread_id.to_string()],
                 |r| r.get(0),
             )?)
@@ -2084,29 +2101,13 @@ impl Store {
     // ---- approvals ----
 
     pub fn approval_insert(&self, a: &ApprovalRequest) -> Result<()> {
-        self.with(|c| {
-            c.execute(
-                "INSERT INTO approvals(id, thread_id, turn_id, payload, resolved, decision, created_at) VALUES (?1, ?2, ?3, ?4, 0, NULL, ?5)",
-                params![a.id.to_string(), a.thread_id.to_string(), a.turn_id.to_string(), serde_json::to_string(a)?, a.created_at.to_rfc3339()],
-            )?;
-            Ok(())
-        })
+        self.with(|c| write_approval(c, a))
     }
 
     /// Record the answer. A secret answer is stored redacted (see
     /// [`ApprovalRequest::redacted_decision`]); the caller delivers the original.
     pub fn approval_resolve(&self, id: ApprovalId, decision: &ApprovalDecision) -> Result<()> {
-        self.with(|c| {
-            let stored = match approval_row(c, id)? {
-                Some((approval, _)) => approval.redacted_decision(decision),
-                None => decision.clone(),
-            };
-            c.execute(
-                "UPDATE approvals SET resolved = 1, decision = ?2 WHERE id = ?1",
-                params![id.to_string(), serde_json::to_string(&stored)?],
-            )?;
-            Ok(())
-        })
+        self.with(|c| resolve_approval(c, id, decision))
     }
 
     pub fn approval_get(&self, id: ApprovalId) -> Result<Option<(ApprovalRequest, bool)>> {
@@ -2143,44 +2144,7 @@ impl Store {
     pub fn checkpoint_upsert(&self, c: &Checkpoint) -> Result<()> {
         self.with(|conn| {
             let tx = conn.unchecked_transaction()?;
-            // Group checkpoints: a later write (the turn's end) fills `after` per member
-            // and keeps the `before` each member was snapshotted with.
-            let repos = if c.repos.is_empty() {
-                None
-            } else {
-                let existing: Option<String> = tx
-                    .query_row("SELECT repos FROM checkpoints WHERE turn_id = ?1", [c.turn_id.to_string()], |r| r.get(0))
-                    .optional()?
-                    .flatten();
-                let mut merged: Vec<RepoCheckpoint> = existing.map(|json| serde_json::from_str(&json)).transpose()?.unwrap_or_default();
-                for repo in &c.repos {
-                    match merged.iter_mut().find(|known| known.repo == repo.repo) {
-                        Some(known) => known.after = repo.after.clone().or(known.after.take()),
-                        None => merged.push(repo.clone()),
-                    }
-                }
-                Some(serde_json::to_string(&merged)?)
-            };
-            tx.execute(
-                "INSERT INTO checkpoints(turn_id, thread_id, before_commit, after_commit, created_at, provider_turn_id, provider_turn_end, repos, incomplete)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-                 ON CONFLICT(turn_id) DO UPDATE SET after_commit = excluded.after_commit,
-                    provider_turn_id = COALESCE(excluded.provider_turn_id, checkpoints.provider_turn_id),
-                    provider_turn_end = COALESCE(excluded.provider_turn_end, checkpoints.provider_turn_end),
-                    repos = COALESCE(excluded.repos, checkpoints.repos),
-                    incomplete = MAX(excluded.incomplete, checkpoints.incomplete)",
-                params![
-                    c.turn_id.to_string(),
-                    c.thread_id.to_string(),
-                    c.before,
-                    c.after,
-                    c.created_at.to_rfc3339(),
-                    c.provider_turn_id,
-                    c.provider_turn_end,
-                    repos,
-                    c.incomplete
-                ],
-            )?;
+            write_checkpoint(&tx, c)?;
             tx.commit()?;
             Ok(())
         })
@@ -2211,54 +2175,7 @@ impl Store {
 
     /// Record a turn's usage. A turn recorded again (a reopened turn settling with its whole total) replaces its row.
     pub fn usage_insert(&self, u: &TurnUsageRow) -> Result<()> {
-        let usage = &u.turn_usage;
-        let legacy = usage.legacy();
-        let models = (!usage.models.is_empty()).then(|| serde_json::to_string(&usage.models)).transpose()?;
-        let model_usage = (!usage.model_usage.is_empty()).then(|| serde_json::to_string(&usage.model_usage)).transpose()?;
-        let count = |tokens: Option<u64>| tokens.map(|tokens| tokens as i64);
-        self.with(|c| {
-            c.execute(
-                "INSERT OR REPLACE INTO turn_usage(turn_id, thread_id, provider_kind, model, input_tokens, output_tokens,
-                    cache_read_tokens, cache_write_tokens, cost_usd, duration_ms, at, usage_status, total_input_tokens,
-                    cached_input_tokens, cache_creation_tokens, total_output_tokens, reasoning_tokens, models, model_usage,
-                    other_input_tokens, other_output_tokens, has_subagents, counted_in_parent, cost_source,
-                    reported_cost_usd, reported_cost_source, cache_creation_1h_tokens, model_calls, speed)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
-                    ?23, ?24, ?25, ?26, ?27, ?28, ?29)",
-                params![
-                    u.turn_id.to_string(),
-                    u.thread_id.to_string(),
-                    u.provider.as_str(),
-                    u.model,
-                    legacy.input_tokens as i64,
-                    legacy.output_tokens as i64,
-                    legacy.cache_read_tokens as i64,
-                    legacy.cache_write_tokens as i64,
-                    u.cost_usd,
-                    u.duration_ms as i64,
-                    u.at.to_rfc3339(),
-                    usage.status.as_str(),
-                    count(usage.input_tokens),
-                    count(usage.cached_input_tokens),
-                    count(usage.cache_creation_tokens),
-                    count(usage.output_tokens),
-                    count(usage.reasoning_tokens),
-                    models,
-                    model_usage,
-                    count(usage.other_usage.map(|other| other.input_tokens)),
-                    count(usage.other_usage.map(|other| other.output_tokens)),
-                    usage.has_subagents,
-                    usage.counted_in_parent,
-                    u.cost_source.map(|source| source.as_str()),
-                    usage.reported_cost.map(|cost| cost.usd),
-                    usage.reported_cost.map(|cost| cost.source.as_str()),
-                    count(usage.cache_creation_1h_tokens),
-                    count(usage.model_calls),
-                    usage.speed.as_deref(),
-                ],
-            )?;
-            Ok(())
-        })
+        self.with(|c| write_usage(c, u))
     }
 
     /// The usage row recorded for a turn.
@@ -2464,7 +2381,8 @@ fn stamp_runtime_task_sequence(payload: &mut EventPayload, seq: EventSeq) -> boo
 
 const THREAD_SELECT: &str = "SELECT id, project_id, title, provider_kind, provider_instance, model, effort, permission_mode, status,
     worktree_path, worktree_branch, cwd, provider_session_id, pinned, created_at, updated_at, last_seq,
-    parent_thread_id, coordinator_project_id, subagent, delegation, members, origin, inbound, moved, older_at, keep_out_of_older FROM threads";
+    parent_thread_id, coordinator_project_id, subagent, delegation, members, origin, inbound, moved, older_at, keep_out_of_older,
+    sandbox FROM threads";
 
 const THREAD_MESSAGE_SELECT: &str = "SELECT id, operation_id, from_thread_id, to_thread_id, purpose, reply_to, body, delivery, state,
     held_reason, created_at, updated_at FROM thread_messages";
@@ -2611,6 +2529,7 @@ fn row_to_thread(r: &rusqlite::Row<'_>) -> rusqlite::Result<Thread> {
         older_at: r.get::<_, Option<String>>(25)?.map(parse_time).transpose()?,
         keep_out_of_older: r.get(26)?,
         latest_reply_preview: None,
+        sandbox: r.get::<_, Option<String>>(27)?.map(|json| serde_json::from_str(&json).map_err(other)).transpose()?,
     })
 }
 
@@ -2909,6 +2828,113 @@ fn parse_time(s: String) -> rusqlite::Result<DateTime<Utc>> {
 
 fn other<E: std::error::Error + Send + Sync + 'static>(e: E) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+}
+
+fn write_approval(c: &Connection, a: &ApprovalRequest) -> Result<()> {
+    c.execute(
+        "INSERT INTO approvals(id, thread_id, turn_id, payload, resolved, decision, created_at) VALUES (?1, ?2, ?3, ?4, 0, NULL, ?5)",
+        params![a.id.to_string(), a.thread_id.to_string(), a.turn_id.to_string(), serde_json::to_string(a)?, a.created_at.to_rfc3339()],
+    )?;
+    Ok(())
+}
+
+fn resolve_approval(c: &Connection, id: ApprovalId, decision: &ApprovalDecision) -> Result<()> {
+    let stored = match approval_row(c, id)? {
+        Some((approval, _)) => approval.redacted_decision(decision),
+        None => decision.clone(),
+    };
+    c.execute("UPDATE approvals SET resolved = 1, decision = ?2 WHERE id = ?1", params![id.to_string(), serde_json::to_string(&stored)?])?;
+    Ok(())
+}
+
+fn write_usage(c: &Connection, u: &TurnUsageRow) -> Result<()> {
+    let usage = &u.turn_usage;
+    let legacy = usage.legacy();
+    let models = (!usage.models.is_empty()).then(|| serde_json::to_string(&usage.models)).transpose()?;
+    let model_usage = (!usage.model_usage.is_empty()).then(|| serde_json::to_string(&usage.model_usage)).transpose()?;
+    let count = |tokens: Option<u64>| tokens.map(|tokens| tokens as i64);
+    c.execute(
+        "INSERT OR REPLACE INTO turn_usage(turn_id, thread_id, provider_kind, model, input_tokens, output_tokens,
+                    cache_read_tokens, cache_write_tokens, cost_usd, duration_ms, at, usage_status, total_input_tokens,
+                    cached_input_tokens, cache_creation_tokens, total_output_tokens, reasoning_tokens, models, model_usage,
+                    other_input_tokens, other_output_tokens, has_subagents, counted_in_parent, cost_source,
+                    reported_cost_usd, reported_cost_source, cache_creation_1h_tokens, model_calls, speed)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
+                    ?23, ?24, ?25, ?26, ?27, ?28, ?29)",
+        params![
+            u.turn_id.to_string(),
+            u.thread_id.to_string(),
+            u.provider.as_str(),
+            u.model,
+            legacy.input_tokens as i64,
+            legacy.output_tokens as i64,
+            legacy.cache_read_tokens as i64,
+            legacy.cache_write_tokens as i64,
+            u.cost_usd,
+            u.duration_ms as i64,
+            u.at.to_rfc3339(),
+            usage.status.as_str(),
+            count(usage.input_tokens),
+            count(usage.cached_input_tokens),
+            count(usage.cache_creation_tokens),
+            count(usage.output_tokens),
+            count(usage.reasoning_tokens),
+            models,
+            model_usage,
+            count(usage.other_usage.map(|other| other.input_tokens)),
+            count(usage.other_usage.map(|other| other.output_tokens)),
+            usage.has_subagents,
+            usage.counted_in_parent,
+            u.cost_source.map(|source| source.as_str()),
+            usage.reported_cost.map(|cost| cost.usd),
+            usage.reported_cost.map(|cost| cost.source.as_str()),
+            count(usage.cache_creation_1h_tokens),
+            count(usage.model_calls),
+            usage.speed.as_deref(),
+        ],
+    )?;
+    Ok(())
+}
+
+/// The caller holds a transaction.
+fn write_checkpoint(tx: &Connection, c: &Checkpoint) -> Result<()> {
+    // Group checkpoints: a later write (the turn's end) fills `after` per member
+    // and keeps the `before` each member was snapshotted with.
+    let repos = if c.repos.is_empty() {
+        None
+    } else {
+        let existing: Option<String> =
+            tx.query_row("SELECT repos FROM checkpoints WHERE turn_id = ?1", [c.turn_id.to_string()], |r| r.get(0)).optional()?.flatten();
+        let mut merged: Vec<RepoCheckpoint> = existing.map(|json| serde_json::from_str(&json)).transpose()?.unwrap_or_default();
+        for repo in &c.repos {
+            match merged.iter_mut().find(|known| known.repo == repo.repo) {
+                Some(known) => known.after = repo.after.clone().or(known.after.take()),
+                None => merged.push(repo.clone()),
+            }
+        }
+        Some(serde_json::to_string(&merged)?)
+    };
+    tx.execute(
+                "INSERT INTO checkpoints(turn_id, thread_id, before_commit, after_commit, created_at, provider_turn_id, provider_turn_end, repos, incomplete)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT(turn_id) DO UPDATE SET after_commit = excluded.after_commit,
+                    provider_turn_id = COALESCE(excluded.provider_turn_id, checkpoints.provider_turn_id),
+                    provider_turn_end = COALESCE(excluded.provider_turn_end, checkpoints.provider_turn_end),
+                    repos = COALESCE(excluded.repos, checkpoints.repos),
+                    incomplete = MAX(excluded.incomplete, checkpoints.incomplete)",
+                params![
+                    c.turn_id.to_string(),
+                    c.thread_id.to_string(),
+                    c.before,
+                    c.after,
+                    c.created_at.to_rfc3339(),
+                    c.provider_turn_id,
+                    c.provider_turn_end,
+                    repos,
+                    c.incomplete
+                ],
+            )?;
+    Ok(())
 }
 
 fn write_thread(c: &Connection, t: &Thread) -> Result<()> {
@@ -3263,6 +3289,7 @@ mod tests {
             older_at: None,
             keep_out_of_older: false,
             latest_reply_preview: None,
+            sandbox: None,
             subagent: None,
             delegation: None,
             members: Vec::new(),
@@ -3335,6 +3362,7 @@ mod tests {
             older_at: None,
             keep_out_of_older: false,
             latest_reply_preview: None,
+            sandbox: None,
             subagent: None,
             delegation: None,
             members: Vec::new(),
@@ -3464,6 +3492,7 @@ mod tests {
             older_at: None,
             keep_out_of_older: false,
             latest_reply_preview: None,
+            sandbox: None,
             subagent: None,
             delegation: None,
             members: Vec::new(),
@@ -3574,6 +3603,7 @@ mod tests {
             older_at: None,
             keep_out_of_older: false,
             latest_reply_preview: None,
+            sandbox: None,
             subagent: None,
             delegation: None,
             members: Vec::new(),
@@ -4325,6 +4355,7 @@ mod orchestration_tests {
             older_at: None,
             keep_out_of_older: false,
             latest_reply_preview: None,
+            sandbox: None,
             subagent: None,
             delegation,
             members: Vec::new(),
@@ -4906,6 +4937,7 @@ mod coordinator_upgrade_tests {
             older_at: None,
             keep_out_of_older: false,
             latest_reply_preview: None,
+            sandbox: None,
             subagent: None,
             delegation: None,
             members: Vec::new(),

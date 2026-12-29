@@ -21,6 +21,11 @@ use crate::network::*;
 use crate::outbox::*;
 use crate::plugin_sync::*;
 use crate::provision::*;
+use crate::sandbox::{
+    BoxActivityResult, BoxAnswerParams, BoxCommitsParams, BoxCommitsResult, BoxJobResult, BoxLeaveParams, BoxOpenParams, BoxOpenResult,
+    BoxRestoreParams, BoxSaveParams, SandboxCheckOutParams, SandboxCheckOutResult, SandboxDeleteParams, SandboxGetParams, SandboxGetResult,
+    SandboxRequest, SandboxSleepParams,
+};
 use crate::schedule::*;
 use crate::shared_state::*;
 use crate::skill_sync::*;
@@ -1738,6 +1743,10 @@ pub struct ThreadsCreateParams {
     /// `base_branch` still applies to the primary when this map does not name it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_branches: Option<BTreeMap<String, String>>,
+    /// Run the agent in a sandbox instead of on this machine. Needs `sandboxes.v1` and the `sandboxes` setting, a git
+    /// project, and no worktree. The call answers at once; `Thread.sandbox` says how far the sandbox is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<SandboxRequest>,
 }
 method!(ThreadsCreate, "threads.create", Some(Scope::OrchestrationOperate), ThreadsCreateParams, Thread);
 
@@ -4955,6 +4964,65 @@ method!(
 method!(McpSignOut, "mcp.signout", Some(Scope::OrchestrationOperate), crate::mcp::McpServerNameParams, crate::mcp::McpServersListResult);
 method!(McpCheck, "mcp.check", Some(Scope::OrchestrationRead), crate::mcp::McpServerNameParams, crate::mcp::McpServerEntry);
 method!(McpIcon, "mcp.icon", Some(Scope::OrchestrationRead), crate::mcp::McpIconParams, crate::mcp::McpIconResult);
+
+// Sandbox services connected with an API key (payloads in sandbox_services.rs).
+method!(
+    SandboxServicesList,
+    "sandboxes.services.list",
+    Some(Scope::OrchestrationRead),
+    crate::sandbox_services::SandboxServicesListParams,
+    crate::sandbox_services::SandboxServicesListResult
+);
+method!(
+    SandboxServiceConnect,
+    "sandboxes.services.connect",
+    Some(Scope::AccessWrite),
+    crate::sandbox_services::SandboxServiceConnectParams,
+    crate::sandbox_services::SandboxServiceConnectResult
+);
+method!(
+    SandboxServiceDisconnect,
+    "sandboxes.services.disconnect",
+    Some(Scope::AccessWrite),
+    crate::sandbox_services::SandboxServiceDisconnectParams,
+    crate::sandbox_services::SandboxServiceDisconnectResult
+);
+// What a project needs in its sandboxes (payloads in sandbox_setup.rs).
+method!(
+    SandboxProjectGet,
+    "sandboxes.project.get",
+    Some(Scope::OrchestrationRead),
+    crate::sandbox_setup::SandboxProjectGetParams,
+    crate::sandbox_setup::SandboxProjectInfo
+);
+method!(
+    SandboxProjectUpdate,
+    "sandboxes.project.update",
+    Some(Scope::OrchestrationOperate),
+    crate::sandbox_setup::SandboxProjectUpdateParams,
+    crate::sandbox_setup::SandboxProjectInfo
+);
+method!(
+    SandboxSizes,
+    "sandboxes.sizes",
+    Some(Scope::OrchestrationRead),
+    crate::sandbox_setup::SandboxSizesParams,
+    crate::sandbox_setup::SandboxSizesResult
+);
+method!(
+    SandboxAgentsGet,
+    "sandboxes.agents.get",
+    Some(Scope::OrchestrationRead),
+    crate::sandbox_agents::SandboxAgentsGetParams,
+    crate::sandbox_agents::SandboxAgentsSummary
+);
+method!(
+    SandboxAgentsStop,
+    "sandboxes.agents.stop",
+    Some(Scope::OrchestrationOperate),
+    crate::sandbox_agents::SandboxAgentsStopParams,
+    crate::sandbox_agents::SandboxAgentsStopResult
+);
 method!(PeerMcpSignInPeek, "peer.mcp.signin.peek", Some(Scope::MachineLogins), crate::mcp::PeerMcpSignInPeekParams, PeerLoginPeek);
 method!(
     PeerMcpSignInCallback,
@@ -6400,6 +6468,36 @@ method!(PeerThreadCreate, "peer.thread.create", Some(Scope::MachineDelegate), Th
 method!(PeerThreadSend, "peer.thread.send", Some(Scope::MachineDelegate), ThreadsSendParams, ThreadsSendResult);
 // The attachments a queued composer send names travel ahead of it (#446).
 method!(PeerAssetPut, "peer.asset.put", Some(Scope::MachineDelegate), PeerAssetPutParams, PeerAssetPutResult);
+// The home machine and a daemon in box mode (sandbox.rs). Every other daemon answers `NOT_AVAILABLE`.
+method!(BoxOpen, "box.open", Some(Scope::OrchestrationOperate), BoxOpenParams, BoxOpenResult);
+method!(BoxAssetPut, "box.asset.put", Some(Scope::OrchestrationOperate), PeerAssetPutParams, PeerAssetPutResult);
+method!(BoxAnswer, "box.answer", Some(Scope::OrchestrationOperate), BoxAnswerParams, Empty);
+method!(BoxPrepare, "box.prepare", Some(Scope::OrchestrationOperate), crate::sandbox_setup::BoxPrepareParams, crate::sandbox::BoxJobResult);
+method!(BoxCommits, "box.commits", Some(Scope::OrchestrationOperate), BoxCommitsParams, BoxCommitsResult);
+method!(BoxSave, "box.save", Some(Scope::OrchestrationOperate), BoxSaveParams, BoxJobResult);
+method!(BoxRestore, "box.restore", Some(Scope::OrchestrationOperate), BoxRestoreParams, BoxJobResult);
+method!(BoxLeave, "box.leave", Some(Scope::OrchestrationOperate), BoxLeaveParams, Empty);
+method!(BoxActivity, "box.activity", Some(Scope::OrchestrationOperate), Empty, BoxActivityResult);
+method!(SandboxGet, "sandbox.get", Some(Scope::OrchestrationRead), SandboxGetParams, SandboxGetResult);
+method!(SandboxSleep, "sandbox.sleep", Some(Scope::OrchestrationOperate), SandboxSleepParams, Empty);
+method!(SandboxDelete, "sandbox.delete", Some(Scope::OrchestrationOperate), SandboxDeleteParams, Empty);
+method!(SandboxCheckOut, "sandbox.check_out", Some(Scope::OrchestrationOperate), SandboxCheckOutParams, SandboxCheckOutResult);
+// What sandboxes cost, and a sandbox that failed (sandbox_cost.rs).
+method!(
+    SandboxesCost,
+    "sandboxes.cost",
+    Some(Scope::OrchestrationRead),
+    crate::sandbox_cost::SandboxesCostParams,
+    crate::sandbox_cost::SandboxesCostResult
+);
+method!(SandboxRetry, "sandbox.retry", Some(Scope::OrchestrationOperate), crate::sandbox_cost::SandboxRetryParams, Thread);
+method!(
+    SandboxRunHere,
+    "sandbox.run_here",
+    Some(Scope::OrchestrationOperate),
+    crate::sandbox_cost::SandboxRunHereParams,
+    crate::sandbox_cost::SandboxRunHereResult
+);
 // Shared state (M5; payloads in shared_state.rs). `peer.settings.*` need `machine:settings` on the target.
 method!(SettingsNetworkViewMethod, "settings.network_view", Some(Scope::OrchestrationRead), Empty, SettingsNetworkView);
 method!(SettingsShare, "settings.share", Some(Scope::OrchestrationOperate), SettingsShareParams, SettingsShareResult);
@@ -6556,6 +6654,21 @@ registry!(
     AccountsLoginFinish,
     AccountsLoginHandoff,
     AccountsLoginHandoffCancel,
+    crate::SandboxSignInsList,
+    crate::SandboxSignInStart,
+    crate::SandboxSignInGet,
+    crate::SandboxSignInSubmitCode,
+    crate::SandboxSignInCancel,
+    crate::SandboxSignInSetKey,
+    crate::SandboxSignInUseAccount,
+    crate::SandboxSignInPrefer,
+    crate::SandboxSignInRemove,
+    crate::BoxSignIn,
+    crate::SandboxGithubGet,
+    crate::SandboxGithubSet,
+    crate::SandboxGithubSetToken,
+    crate::SandboxGithubRemoveToken,
+    crate::BoxGit,
     PeerAccountsLoginPeek,
     PeerAccountsLoginCallback,
     RequestsLoginHandoff,
@@ -6750,6 +6863,17 @@ registry!(
     McpSignOut,
     McpCheck,
     McpIcon,
+    SandboxServicesList,
+    SandboxServiceConnect,
+    SandboxServiceDisconnect,
+    crate::SandboxConnectStart,
+    crate::SandboxConnectGet,
+    crate::SandboxConnectCancel,
+    SandboxProjectGet,
+    SandboxProjectUpdate,
+    SandboxSizes,
+    SandboxAgentsGet,
+    SandboxAgentsStop,
     PeerMcpSignInPeek,
     PeerMcpSignInCallback,
     PeerMcpServers,
@@ -6834,6 +6958,22 @@ registry!(
     PeerThreadCreate,
     PeerThreadSend,
     PeerAssetPut,
+    BoxOpen,
+    BoxAssetPut,
+    BoxAnswer,
+    BoxPrepare,
+    BoxCommits,
+    BoxSave,
+    BoxRestore,
+    BoxLeave,
+    BoxActivity,
+    SandboxGet,
+    SandboxSleep,
+    SandboxDelete,
+    SandboxCheckOut,
+    SandboxesCost,
+    SandboxRetry,
+    SandboxRunHere,
     SchedulesList,
     SchedulesGet,
     SchedulesCreate,

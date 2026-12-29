@@ -1,7 +1,7 @@
 // ADE-101 real native interaction checks. No real remote machine or daemon is touched.
 // NAPI_RS_NATIVE_LIBRARY_PATH=<compatible addon> bun src/provision/machineSetup.check.ts
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { launchFixture } from '../requests/harness.ts'
@@ -10,8 +10,9 @@ mkdirSync(out, { recursive: true })
 for (const [appearance, width, reduced] of [['dark', '860', '0'], ['light', '460', '0'], ['dark', '460', '1']]) {
   const scratch = mkdtempSync(path.join(tmpdir(), 'kybern-machine-setup-'))
   const statePath = path.join(scratch, 'evidence.json')
+  writeFileSync(path.join(scratch, 'ssh_config'), '')
   const fixture = await launchFixture(path.join(import.meta.dir, 'machineSetup.fixture.tsx'), {
-    KYBERN_DATA_DIR: scratch, KYBERN_CLIENT_CONFIG_DIR: scratch, KYBERN_GPUIX_CREDENTIALS_DIR: scratch,
+    KYBERN_DATA_DIR: scratch, KYBERN_CLIENT_CONFIG_DIR: scratch, KYBERN_GPUIX_CREDENTIALS_DIR: scratch, KYBERN_SSH_CONFIG: path.join(scratch, 'ssh_config'),
     KYBERN_URL: '', KYBERN_TOKEN: '', KYBERN_APPEARANCE: appearance!, KYBERN_OPAQUE: '1',
     KYBERN_REDUCED_MOTION: reduced!, GPUIX_BACKGROUND: '1', SETUP_WIDTH: width!, SETUP_STATE_PATH: statePath,
   })
@@ -27,9 +28,10 @@ for (const [appearance, width, reduced] of [['dark', '860', '0'], ['light', '460
   const ready = async () => { await app.getByTestId('machine-setup-add').waitFor(); await new Promise((resolve) => setTimeout(resolve, 700)) }
   try {
     await app.getByTestId('setup-fixture').waitFor({ timeoutMs: 45000 })
-    // The missing-project menu row opens setup; Escape leaves the draft and current target unchanged.
+    // The row under a machine without the project opens setup; Escape leaves the draft and current target unchanged.
     await click('machine-picker')
     await click('machine-pc')
+    await click('run-add')
     await app.getByTestId('machine-setup-sheet').waitFor({ timeoutMs: 12000 })
     await app.getByTestId('machine-setup-sheet').press('escape')
     await until(async () => await app.getByTestId('machine-setup-sheet').count() === 0, 'Escape dismisses setup')
@@ -38,7 +40,7 @@ for (const [appearance, width, reduced] of [['dark', '860', '0'], ['light', '460
     // Escape restores the picker trigger: Enter reopens it, arrow keys reach the missing machine.
     await app.call('keystrokes', { keys: 'enter' })
     await app.getByTestId('machine-pc').waitFor({ timeoutMs: 5000 })
-    for (const keys of ['down', 'down', 'enter']) { await app.call('keystrokes', { keys }); await tick() }
+    for (const keys of ['down', 'enter', 'enter']) { await app.call('keystrokes', { keys }); await tick() }
     await app.getByTestId('machine-setup-sheet').waitFor({ timeoutMs: 5000 })
     await app.getByTestId('machine-setup-sheet').press('escape')
     await until(async () => await app.getByTestId('machine-setup-sheet').count() === 0, 'keyboard setup cancelled')

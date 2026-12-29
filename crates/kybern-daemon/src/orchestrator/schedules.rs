@@ -985,6 +985,7 @@ impl Orchestrator {
                 message_id: Some(launch.message_id),
                 members: None,
                 base_branches: None,
+                sandbox: None,
             })
             .await?;
         Ok(ScheduleLaunchResult::Started { thread_id: thread.id })

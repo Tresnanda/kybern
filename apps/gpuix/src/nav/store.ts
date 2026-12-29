@@ -14,7 +14,7 @@ import type {
 } from '../../../../packages/kybern-client/src/types.ts'
 
 /** Rail destinations (`views/NavRail.tsx`). Settings is an overlay, not a page. */
-export type Page = 'home' | 'notes' | 'tasks' | 'schedules' | 'pulls' | 'usage'
+export type Page = 'home' | 'notes' | 'tasks' | 'schedules' | 'sandboxes' | 'pulls' | 'usage'
 
 /** A view the reader can go back to (`state/navHistory.ts` `NavEntry`). */
 export type NavEntry =
@@ -25,6 +25,7 @@ export type NavEntry =
   | { kind: 'notes' }
   | { kind: 'tasks' }
   | { kind: 'schedules' }
+  | { kind: 'sandboxes' }
 
 export interface NavHistory {
   /** Oldest first. */

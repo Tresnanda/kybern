@@ -2230,6 +2230,7 @@ dependencies = [
  "futures",
  "keyring",
  "kybern-protocol",
+ "portable-pty",
  "reqwest",
  "rusqlite",
  "serde",
@@ -2244,6 +2245,7 @@ dependencies = [
  "uuid",
  "which",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]
@@ -2252,7 +2254,11 @@ version = "0.35.1"
 dependencies = [
  "anyhow",
  "kybern-protocol",
+ "libc",
+ "serde",
+ "sha2 0.11.0",
  "tempfile",
+ "thiserror 2.0.20",
  "tokio",
  "tracing",
  "uuid",

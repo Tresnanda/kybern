@@ -141,6 +141,8 @@ pub(super) struct RemoteState {
     pub(super) hub: Option<Arc<dyn RemoteHub>>,
     /// The login broker (S4): borrowed logins for sessions of accounts bound to it.
     pub(super) login: Option<Arc<crate::network::broker::LoginBroker>>,
+    /// In a box: the sign-ins its home machine gave it.
+    pub(super) box_logins: Option<Arc<crate::sandbox::sign_in::in_box::BoxLogins>>,
     /// Tasks that have a follower running.
     followers: Mutex<HashSet<Uuid>>,
     /// Serializes read-modify-write of `remote_children`.
@@ -156,6 +158,7 @@ impl Default for RemoteState {
         Self {
             hub: None,
             login: None,
+            box_logins: None,
             followers: Mutex::default(),
             writes: Mutex::default(),
             moving: Mutex::default(),
@@ -247,6 +250,7 @@ impl Orchestrator {
             "owns only applies to a shared workspace. A worktree agent has its own copy of the files."
         );
         validate_owns(&request.owns)?;
+        ensure!(request.workspace != DelegationWorkspace::Sandbox, "A sandbox belongs to this machine. Leave machine out.");
         let target = hub.resolve(&request.machine).map_err(|reason| anyhow!(reason))?;
         if let Some(features) = &target.features {
             ensure!(
@@ -365,7 +369,7 @@ impl Orchestrator {
         } else {
             let identity = git_transfer::identity_of(Path::new(&parent.cwd)).await;
             let base = match request.workspace {
-                DelegationWorkspace::Shared => None,
+                DelegationWorkspace::Shared | DelegationWorkspace::Sandbox => None,
                 DelegationWorkspace::Worktree => Some(git_transfer::base_commit(&Repo::new(&parent.cwd)).await?),
             };
             (identity, base, None)
@@ -1342,6 +1346,9 @@ impl Orchestrator {
             ));
         }
         validate_owns(&params.owns).map_err(RpcError::invalid_params)?;
+        if params.workspace == DelegationWorkspace::Sandbox {
+            return Err(RpcError::invalid_params("another machine can't start agents in this machine's sandboxes"));
+        }
 
         if let Some(group) = &params.group {
             validate_group(group, params.workspace == DelegationWorkspace::Worktree)?;
@@ -1390,7 +1397,8 @@ impl Orchestrator {
         let child_id = Uuid::now_v7();
         let mut members = Vec::new();
         let (cwd, worktree, base_commit, branch) = match params.workspace {
-            DelegationWorkspace::Shared => {
+            // A sandbox was refused above.
+            DelegationWorkspace::Shared | DelegationWorkspace::Sandbox => {
                 if let Some(matched) = &matched {
                     members = Self::group_thread_members(&project, matched);
                 }
@@ -1481,6 +1489,7 @@ impl Orchestrator {
             older_at: None,
             keep_out_of_older: false,
             latest_reply_preview: None,
+            sandbox: None,
             subagent: None,
             delegation: Some(info),
             members,
@@ -1792,7 +1801,7 @@ fn remote_brief(params: &PeerDelegateParams, from_name: &str, branch: Option<&st
     let parent_title = format!("{} (on {from_name})", params.parent_title);
     let mut brief = delegation_brief(params.role, &parent_title, params.workspace, &params.owns, branch, task);
     let note = match params.workspace {
-        DelegationWorkspace::Shared => format!(
+        DelegationWorkspace::Shared | DelegationWorkspace::Sandbox => format!(
             "\n\nYou run on a different machine than your parent. This checkout is this machine's own: {from_name}'s uncommitted changes are not here, and paths in the task are this machine's paths."
         ),
         DelegationWorkspace::Worktree => format!(

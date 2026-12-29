@@ -94,6 +94,9 @@ impl Orchestrator {
 
     pub fn thread_target(&self, thread_id: ThreadId) -> Result<methods::ThreadTargetState> {
         let thread = self.inner.store.thread_get(thread_id)?.ok_or_else(|| anyhow!("Thread not found."))?;
+        if thread.sandbox.is_some() {
+            return Ok(Self::sandbox_target(&thread));
+        }
         let stored = self.stored_target(&thread)?;
         let override_id = self.inner.store.meta_get(&format!("account_override:{}", thread.id))?.filter(|s| !s.is_empty());
         let mut target = stored.unwrap_or(SessionTarget {
@@ -166,6 +169,10 @@ impl Orchestrator {
         let _admission = admission.lock().await;
         self.ensure_not_subagent(params.thread_id)?;
         let thread = self.inner.store.thread_get(params.thread_id)?.ok_or_else(|| anyhow!("Thread not found."))?;
+        if thread.sandbox.is_some() {
+            self.set_sandbox_target(&thread, params.target)?;
+            return self.thread_target(thread.id);
+        }
         self.validate_provider_selection(
             thread.project_id,
             &params.target.provider,
@@ -618,6 +625,10 @@ impl Orchestrator {
     pub async fn update_session_fields(&self, mut params: methods::ThreadsUpdateParams) -> Result<Thread> {
         self.ensure_not_subagent(params.thread_id)?;
         let thread = self.inner.store.thread_get(params.thread_id)?.ok_or_else(|| anyhow!("Thread not found."))?;
+        if thread.sandbox.is_some() {
+            self.choose_in_sandbox(&mut params)?;
+            return self.update_thread_fields(params);
+        }
         if params.model.is_some() || params.effort.is_some() {
             let mut target = self.thread_target(thread.id)?.target;
             if let Some(model) = params.model.take() {

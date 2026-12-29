@@ -10,6 +10,7 @@ import { getClient, useApp } from '../state.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { Row, Section, Select } from './controls.tsx'
 import { formatBytes } from './Storage.tsx'
+import { ProjectSandboxes } from './ProjectSandboxes.tsx'
 import { useResource } from './resource.ts'
 import { ProjectTools } from '../mcp/Scope.tsx'
 import { latestSettings, updateSettings, useSettings } from './store.ts'
@@ -60,6 +61,7 @@ export function Projects() {
       <FolderRow key={project.id} cleanup={cleanup} onSave={(names) => change({ build_output_folders: names.join(',') === DEFAULT_BUILD_OUTPUT_FOLDERS.join(',') ? [] : names })} />
     </Section>
     <ProjectTools key={`tools:${project.id}`} projectId={project.id} />
+    <ProjectSandboxes key={`sandboxes:${project.id}`} projectId={project.id} />
     <Worktrees key={project.id} projectId={project.id} />
   </>
 }

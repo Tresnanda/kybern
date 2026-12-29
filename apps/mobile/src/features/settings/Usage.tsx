@@ -13,6 +13,7 @@ import { ProviderMark } from "../../ui/ProviderMark";
 import { View } from "react-native";
 import { useTheme } from "../../ui/theme";
 import { Section } from "./common";
+import { SandboxCost } from "./SandboxCost";
 import { limitLabel, resetsLabel, staleLabel, usedPercent } from "./labels";
 import { UsageRing } from "./UsageRing";
 import { limitPace } from "../../../../../packages/kybern-client/src/limitPace";
@@ -78,6 +79,7 @@ export function UsageSettings() {
         ))
       )}
       <Cost />
+      <SandboxCost />
     </>
   );
 }

@@ -532,6 +532,24 @@ impl Tailscale for Fake {
     }
 }
 
+/// No Tailscale, whatever this computer has: for a daemon that works with no other machine.
+pub struct Absent;
+
+#[async_trait]
+impl Tailscale for Absent {
+    async fn status(&self) -> Result<TsStatus> {
+        anyhow::bail!("this daemon doesn't use Tailscale")
+    }
+
+    async fn whois(&self, _: IpAddr) -> Result<Whois> {
+        anyhow::bail!("this daemon doesn't use Tailscale")
+    }
+
+    async fn listen_ip(&self) -> Option<IpAddr> {
+        None
+    }
+}
+
 /// The fake when `KYBERN_TAILSCALE_FAKE` names a fixture, else the real CLI.
 pub fn from_env() -> std::sync::Arc<dyn Tailscale> {
     match std::env::var_os("KYBERN_TAILSCALE_FAKE").filter(|path| !path.is_empty()) {

@@ -1046,3 +1046,12 @@ test("an already split stored transcript renders as one document without remount
   const apart = stored.blocks.map((block) => (block.kind === "tool" && block.call.id === "sub-bash" ? { ...block, origin: ROOT } : block))
   assert.equal(groupTurns(apart)[0].work.filter((block) => block.kind === "assistant").length, 2)
 })
+
+test("a card asked outside a turn waits for its answer without a row in the transcript", () => {
+  const card = { id: "card", thread_id: "t1", turn_id: "00000000-0000-0000-0000-000000000000", tool_name: "kybern_sandbox_env_files", input: {} }
+  const asked = applyEvent(emptyThreadState(), { seq: 1, thread_id: "t1", at: "2026-12-29T00:00:00Z", kind: "approval_requested", approval: card })
+  assert.deepEqual(asked.pendingApprovals.map((a) => a.id), ["card"])
+  assert.equal(asked.blocks.length, 0)
+  const answered = applyEvent(asked, { seq: 2, thread_id: "t1", at: "2026-12-29T00:00:01Z", kind: "approval_resolved", approval_id: "card", decision: { decision: "allow_once" } })
+  assert.equal(answered.pendingApprovals.length, 0)
+})

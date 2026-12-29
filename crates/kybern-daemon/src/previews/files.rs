@@ -5,7 +5,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use axum::body::Body;
-use axum::extract::{Path as UrlPath, State};
+use axum::extract::{Path as UrlPath, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Response, StatusCode, header};
 use futures::stream;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -25,16 +25,44 @@ pub async fn serve(
     State(state): State<AppState>,
     headers: HeaderMap,
     UrlPath((ticket, path)): UrlPath<(String, String)>,
+    request: Request,
 ) -> Response<Body> {
+    if state.previews.is_box(&ticket) {
+        return from_box(&state, &ticket, request).await;
+    }
     let prefix = relayed_prefix(&headers, state.network.pages.local_mark());
     let port = state.port.load(std::sync::atomic::Ordering::Relaxed);
     respond_at(&state.previews, port, &headers, prefix.as_deref(), &ticket, &path, MAX_FILE_BYTES).await
 }
 
-pub async fn serve_index(State(state): State<AppState>, headers: HeaderMap, UrlPath(ticket): UrlPath<String>) -> Response<Body> {
+pub async fn serve_index(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    UrlPath(ticket): UrlPath<String>,
+    request: Request,
+) -> Response<Body> {
+    if state.previews.is_box(&ticket) {
+        return from_box(&state, &ticket, request).await;
+    }
     let prefix = relayed_prefix(&headers, state.network.pages.local_mark());
     let port = state.port.load(std::sync::atomic::Ordering::Relaxed);
     respond_at(&state.previews, port, &headers, prefix.as_deref(), &ticket, "", MAX_FILE_BYTES).await
+}
+
+async fn from_box(state: &AppState, ticket: &str, request: Request) -> Response<Body> {
+    let answer = crate::sandbox::http::preview(state, ticket, true, request).await;
+    answer.unwrap_or_else(|| text(StatusCode::NOT_FOUND, EXPIRED, None))
+}
+
+/// The Content-Security-Policy of a ticket's pages, for the address this request came to.
+pub fn policy(state: &AppState, headers: &HeaderMap, ticket: &str) -> String {
+    let prefix = relayed_prefix(headers, state.network.pages.local_mark());
+    let port = state.port.load(std::sync::atomic::Ordering::Relaxed);
+    csp(&ticket_base(headers, port, prefix.as_deref(), ticket))
+}
+
+fn ticket_base(headers: &HeaderMap, daemon_port: u16, prefix: Option<&str>, ticket: &str) -> String {
+    format!("http://{}{}/preview-files/{ticket}/", host_for_csp(headers, daemon_port), prefix.unwrap_or_default())
 }
 
 /// The outside prefix (`/relay/<machine>/page/<ticket>`) of a page another machine relays to a web view, when this
@@ -78,8 +106,7 @@ pub async fn respond_at(
 ) -> Response<Body> {
     let Some(info) = tickets.lookup(ticket) else { return text(StatusCode::NOT_FOUND, EXPIRED, None) };
     let TicketKind::Files { root } = info.kind else { return text(StatusCode::NOT_FOUND, EXPIRED, None) };
-    let base = format!("http://{}{}/preview-files/{ticket}/", host_for_csp(headers, daemon_port), prefix.unwrap_or_default());
-    let policy = Some(csp(&base));
+    let policy = Some(csp(&ticket_base(headers, daemon_port, prefix, ticket)));
     let Some(target) = locate(&root, path).await else { return text(StatusCode::NOT_FOUND, "Not found", policy) };
     let len = match tokio::fs::metadata(&target).await {
         Ok(meta) => meta.len(),
@@ -144,19 +171,35 @@ pub async fn respond_at(
     builder.body(body).unwrap_or_default()
 }
 
+/// What every answer under a ticket carries.
+const GUARDS: [(HeaderName, &str); 5] = [
+    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    (header::CACHE_CONTROL, "no-store"),
+    (header::REFERRER_POLICY, "no-referrer"),
+    (HeaderName::from_static("cross-origin-resource-policy"), "cross-origin"),
+    (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+];
+
+/// The same for an answer that came from a box.
+pub fn guard(headers: &mut HeaderMap, policy: &str) {
+    for (name, value) in GUARDS {
+        headers.insert(name, HeaderValue::from_static(value));
+    }
+    // Every character comes from `host_for_csp` or from here; a page without its policy must not be shown.
+    let policy = HeaderValue::from_str(policy).unwrap_or(HeaderValue::from_static("sandbox"));
+    headers.insert(header::CONTENT_SECURITY_POLICY, policy);
+}
+
 fn with_headers(
     builder: axum::http::response::Builder,
     content_type: &str,
     policy: Option<&str>,
     length: Option<u64>,
 ) -> axum::http::response::Builder {
-    let mut builder = builder
-        .header(header::CONTENT_TYPE, content_type)
-        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .header(header::CACHE_CONTROL, "no-store")
-        .header(header::REFERRER_POLICY, "no-referrer")
-        .header(HeaderName::from_static("cross-origin-resource-policy"), "cross-origin")
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+    let mut builder = builder.header(header::CONTENT_TYPE, content_type);
+    for (name, value) in GUARDS {
+        builder = builder.header(name, value);
+    }
     if let Some(policy) = policy {
         builder = builder.header(header::CONTENT_SECURITY_POLICY, policy);
     }

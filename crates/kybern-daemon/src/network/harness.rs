@@ -154,6 +154,32 @@ impl Cluster {
         Some(cluster)
     }
 
+    /// One machine without peers, on plain loopback, so it works without aliases. Start it without the peer worker.
+    pub fn alone(name: &str) -> Self {
+        let node = FakeNode {
+            name: name.into(),
+            node_id: format!("n{name}"),
+            ip: "100.64.0.1".parse().unwrap(),
+            listen: "127.0.0.1".parse().unwrap(),
+            login: OWNER.into(),
+            user_id: 1,
+            tags: vec![],
+            shared_in: false,
+            online: true,
+        };
+        let cluster = Self {
+            dir: TempDir::new("alone"),
+            block: 0,
+            fixture: FakeFixture { self_name: String::new(), tailnet: TAILNET.into(), nodes: vec![node] },
+            auto_join: false,
+            timing: Timing::fast(),
+            seen_offline: Vec::new(),
+            _lease: None,
+        };
+        cluster.save();
+        cluster
+    }
+
     /// Let the daemons join each other on discovery (N4's joining flows).
     pub fn auto_join(mut self, on: bool) -> Self {
         self.auto_join = on;

@@ -1,0 +1,42 @@
+// Codex in a sandbox borrows a ChatGPT account this computer is already signed in to: choose which one.
+import { useState } from 'react'
+import type { AccountSummary, ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
+import { RadioRow } from '../kit/RadioRow.tsx'
+import { showDialog } from '../dialogs/store.ts'
+import { failure, type Failure } from '../problems/Line.tsx'
+import { PROVIDER_LABEL } from '../shared/lib/format.ts'
+import { isCliInstance } from '../shared/lib/accounts.ts'
+import { useAccounts, useAccountsFeed } from '../usage/accounts.ts'
+import { close, SheetProblem, SheetStep } from './sheetParts.tsx'
+import { chooseAgentAccount, useSandboxes } from './store.ts'
+
+export const accountTitle = (account: Pick<AccountSummary, 'name' | 'identity' | 'provider'>) => (isCliInstance(account.provider.instance) ? account.identity?.email ?? account.name : account.name)
+
+export function AccountStep({ agent, onDone }: { agent: ProviderKind; onDone: () => void }) {
+  useAccountsFeed()
+  const name = PROVIDER_LABEL[agent] ?? agent
+  const accounts = useAccounts(agent).filter((account) => account.status === 'signed_in' || account.status === 'unknown')
+  const source = useSandboxes((s) => s.signIns.find((item) => item.agent === agent)?.source)
+  const [picked, setPicked] = useState<string | null>(source?.kind === 'account' ? source.account : null)
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<Failure | null>(null)
+  const chosen = accounts.find((account) => account.provider.instance === picked) ?? accounts.find((account) => account.is_default) ?? accounts[0]
+  const save = async () => {
+    if (!chosen || busy) return
+    setBusy(true); setProblem(null)
+    try { await chooseAgentAccount(agent, chosen.provider.instance); onDone() } catch (error) { setProblem(failure(`use ${name} in sandboxes`, error)); setBusy(false) }
+  }
+  if (!accounts.length) return <SheetStep
+    testId="sandbox-account" title={`Sign in to ${name} on this computer`} description="Sandboxes then use the same ChatGPT account."
+    primary={{ label: 'Sign in…', testId: 'sandbox-account-sign-in', focus: true, onClick: () => { close(); showDialog({ kind: 'account', provider: agent }) } }}
+  />
+  return <SheetStep
+    testId="sandbox-account" title={`Choose an account for ${name}`} description="What sandboxes use counts toward its limits."
+    primary={{ label: 'Use account', testId: 'sandbox-account-save', focus: true, busy, onClick: () => void save() }}
+  >
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+      {accounts.map((account) => <RadioRow key={account.provider.instance} testId={`sandbox-account-${account.provider.instance}`} checked={account === chosen} title={accountTitle(account)} description={account.identity?.email && account.identity.email !== accountTitle(account) ? account.identity.email : undefined} onSelect={() => setPicked(account.provider.instance)} />)}
+    </div>
+    {problem && <SheetProblem problem={problem} testId="sandbox-account-problem" />}
+  </SheetStep>
+}

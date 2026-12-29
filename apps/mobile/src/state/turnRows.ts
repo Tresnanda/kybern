@@ -4,6 +4,7 @@ import {
   type TurnGroup,
 } from "../../../../packages/kybern-client/src/transcript.ts";
 import { runSummary } from "../../../../packages/kybern-client/src/workRun.ts";
+import { sandboxNotice } from "../../../../packages/kybern-client/src/sandboxRecovery.ts";
 import { signInRows } from "../../../../packages/kybern-client/src/signIn.ts";
 import { toolLine } from "../../../../packages/kybern-client/src/toolActivity.ts";
 import { orchestrationTool } from "../../../../packages/kybern-client/src/orchestrationTools.ts";
@@ -258,10 +259,12 @@ export function createTurnRows(threadId: string) {
         flush();
         addProcesses();
       } else {
-        const folded = (block: Block) => folds(block) && !(block.kind === "notice" && !group.answer);
+        // What became of the thread's sandbox is not the turn's work: it stands after the turn.
+        const about = (block: Block) => block.kind === "notice" && !!sandboxNotice(block.data);
+        const folded = (block: Block) => folds(block) && !(block.kind === "notice" && !group.answer) && !about(block);
         const work = group.work.filter((block) => folded(block) && !runningProcess(block));
         group.work
-          .filter((block) => !folded(block) && !isAsked(block) && !runningProcess(block) && !shadowed(block))
+          .filter((block) => !folded(block) && !about(block) && !isAsked(block) && !runningProcess(block) && !shadowed(block))
           .forEach((block) => (agentLaunch(block) ? addLaunch(block) : add(block)));
         if (work.length) {
           const summary = runSummary(work);
@@ -288,6 +291,7 @@ export function createTurnRows(threadId: string) {
         if (group.work.some(edits))
           rows.push({ kind: "files", key: `${group.turnId}:files`, threadId, turnId: group.turnId });
         add(group.end);
+        group.work.filter(about).forEach((block) => add(block));
       }
       if (group.reverted) add(group.reverted);
       // Group worktree threads: repositories changed outside the worktree, after the turn's answer.

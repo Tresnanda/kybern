@@ -13,6 +13,7 @@ import { openThreadFile } from '../transcript/openFile.ts'
 import { reportError } from '../transcript/store.ts'
 import { getPaneState, getState, requireThreadClient, threadClientOrNull } from '../state.ts'
 import { openTabFromPane } from '../tabs/open.ts'
+import { openInSandbox } from '../sandboxes/links.ts'
 import { openTask } from '../tasks/store.ts'
 
 /** The thread a block is in, from the pane that shows it or the list. */
@@ -69,7 +70,7 @@ export function openUiTarget(paneId: string, threadId: string | null, requested:
       if (projectId) openPullTab({ projectId, number: target.number })
       return
     }
-    case 'url': openExternal(target.url).catch(e => reportError('Unable to open link', e)); return
+    case 'url': if (!openInSandbox(threadId, target.url)) openExternal(target.url).catch(e => reportError('Unable to open link', e)); return
   }
 }
 

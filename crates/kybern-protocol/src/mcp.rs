@@ -77,6 +77,10 @@ pub struct McpServer {
     /// "Available to my other machines" (D6). On by default.
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub share_with_machines: bool,
+    /// Whether agents in sandboxes may use it, through this machine. Left out: a server on the internet yes, a program
+    /// or an address of the user's own network no, because a sandbox could reach what that server can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_sandboxes: Option<bool>,
     /// Stdio servers only: one process for the project, or one per session (D4).
     #[serde(default, skip_serializing_if = "McpProcessMode::is_shared")]
     pub process: McpProcessMode,
@@ -652,6 +656,7 @@ mod tests {
             transport: McpTransport::Http { url: "https://example.test/mcp".into(), headers: vec![] },
             enabled: true,
             share_with_machines: true,
+            in_sandboxes: None,
             process: McpProcessMode::Shared,
             oauth: None,
             default_account: None,

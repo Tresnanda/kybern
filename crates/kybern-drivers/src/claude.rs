@@ -2538,13 +2538,15 @@ impl ClaudeSession {
             anchors: anchors.clone(),
             turn_usage: Some(turn_usage.clone()),
         };
+        // Stopped while it wrote, or while a tool ran or waited for an approval: no failure, and its error text is a diagnostic.
+        let aborted = matches!(terminal, "aborted_streaming" | "aborted_tools" | "aborted");
         let mut ev = match subtype {
-            _ if (named_failure || rejected_login) && !matches!(terminal, "aborted_streaming" | "aborted") => {
+            _ if (named_failure || rejected_login) && !aborted => {
                 DriverEvent::turn_failed(ProviderKind::ClaudeCode, v.get("result").and_then(Value::as_str).unwrap_or_default())
             }
             "success" => completion(StopReason::Completed),
             "error_max_turns" => completion(StopReason::MaxTurns),
-            _ if terminal == "aborted_streaming" || terminal == "aborted" => completion(StopReason::Interrupted),
+            _ if aborted => completion(StopReason::Interrupted),
             _ => DriverEvent::turn_failed(ProviderKind::ClaudeCode, if errors.is_empty() { format!("claude: {subtype}") } else { errors }),
         };
         if let DriverEvent::TurnFailed { turn_usage: failed, .. } = &mut ev {
@@ -3198,6 +3200,14 @@ mod tests {
         session
             .handle_frame(json!({"type":"result", "subtype":"error_during_execution", "terminal_reason":"aborted",
             "origin":{"kind":"task-notification"}, "total_cost_usd":0.3}))
+            .await;
+        assert!(matches!(rx.recv().await, Some(DriverEvent::TurnCompleted { stop_reason: StopReason::Interrupted, .. })));
+
+        // Stopped while a tool waited for its approval.
+        handle.send_message("stopped-in-a-tool", &UserMessage::text("run it")).await.unwrap();
+        session
+            .handle_frame(json!({"type":"result", "subtype":"error_during_execution", "is_error":true, "terminal_reason":"aborted_tools",
+            "errors":["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"], "total_cost_usd":0.3}))
             .await;
         assert!(matches!(rx.recv().await, Some(DriverEvent::TurnCompleted { stop_reason: StopReason::Interrupted, .. })));
 

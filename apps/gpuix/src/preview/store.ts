@@ -1,7 +1,9 @@
+import { sandboxHost, threadFolder } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { useSyncExternalStore } from 'react'
 import { errorMessage } from '../../../../packages/kybern-client/src/problem.ts'
 import { problemSentence } from '../problems/sentence.ts'
 import { classifyPreviewInput, PREVIEW_REJECTED_MESSAGE } from '../../../../packages/kybern-client/src/previewTarget.ts'
+import type { PageOptions } from '../../../../packages/kybern-client/src/client.ts'
 import { httpBase } from '../../../../packages/kybern-client/src/address.ts'
 import type { PortForwardOrigin, PreviewOpenResult, PreviewTargetInfo, PreviewProbeResult } from '../../../../packages/kybern-client/src/types.ts'
 import { getState, localClient, machineOfThreadId, threadClient } from '../state.ts'
@@ -10,7 +12,7 @@ import { openTab } from '../tabs/open.ts'
 import { openRelay } from './relay.ts'
 import { activeEnvironment } from '../shell/environment.ts'
 import { recordRecent, recentsKeyForThread } from './recents.ts'
-import { browserAddress, currentAddress } from './address.ts'
+import { browserAddress, currentAddress, reloadAddress } from './address.ts'
 import { webHost } from '../native/webview.ts'
 import { addressPath, forwardedAddress, forwardPort, localServerOn, sourceAddress, type RemoteServer } from './remote.ts'
 import { fastAddress, fastKey, wantsFast, type FastMode } from './fast.ts'
@@ -18,7 +20,7 @@ import { machineHub, machineRows } from '../machines/index.ts'
 import { previewUse, type PreviewUse } from './lifetime.ts'
 import { shortMachineName } from '../../../../packages/kybern-client/src/forkMachine.ts'
 export type PreviewLoad = { phase: 'idle' | 'resolving' | 'ready' | 'external' } | { phase: 'waiting'; error: 'connection_refused' | 'timed_out'; startedAt: number } | { phase: 'blocked'; header: string; value: string } | { phase: 'error'; error?: string; status?: number; message?: string } | { phase: 'not-found'; name: string } | { phase: 'relay-failed' }
-export interface Entry { target?: PreviewTargetInfo; proxy?: boolean; query?: string; address: string; url: string; frameUrl?: string; closeRelay?: () => void; title: string; ticket?: string; kind: 'file' | 'server' | 'external'; /** A dev server on another machine, shown through a forward of its port. */ machine?: RemoteServer; releaseTicket?: () => void; released?: boolean
+export interface Entry { target?: PreviewTargetInfo; proxy?: boolean; query?: string; address: string; url: string; frameUrl?: string; closeRelay?: () => void; title: string; ticket?: string; kind: 'file' | 'server' | 'external'; /** A dev server on another machine, shown through a forward of its port. */ machine?: RemoteServer; releaseTicket?: () => void; released?: boolean; /** The page of a sandbox. Untrusted, so a browser gets it under a name of its own (`openForBrowser`). */ sandbox?: boolean; /** The address for a browser, opened when it is asked for. */ openForBrowser?: () => Promise<string>
   /** Fast mode (ADE-116): whether the page loads over the forward's HTTP/2 listener, and the round trip that decided it. */ fast?: FastMode
   /** The certificate the web view accepts for a Fast page (`https://localhost`): only this one, only for its origin. */ trust?: { sha256: string; pem: string } }
 export interface PreviewState { entries: Entry[]; load: PreviewLoad; loading: boolean; wsFailed?: boolean; wsNoticeDismissed?: boolean; attemptedAddress?: string; attemptedMachine?: RemoteServer; navigatedAway?: boolean; index: number; floating: boolean; busy: boolean; error: string | null; permission?: { address: string; folder: string; grantable: boolean }; opened?: boolean; /** The machine whose servers the empty Browser lists (all machines when unset). */ serversOn?: string; /** The "Forward a port" strip is open. */ forwardOpen?: boolean; forwardMachine?: string; device: boolean; width: number; height: number; preset: string | null; bridge?: { back: number; forward: number }; pageTitle?: string; pagePath?: string; focusAddress?: number
@@ -70,7 +72,8 @@ export interface OpenOptions { proxy?: boolean; retry?: boolean; suffix?: string
 /** A server of a thread that runs on another machine: forwarded to this machine over the direct route when the machine is in
  * this machine's network (keep-alive TCP, no relay hop), else `undefined` and the page goes through that machine's ticket. */
 function threadServer(id: string, raw: string, options: OpenOptions): RemoteServer | undefined {
-  if (options.machine || options.forwarded || options.ticketRoute || !activeEnvironment().local) return undefined
+  // A sandbox isn't the machine that keeps its thread: that machine's ticket reaches it, a forward would reach the machine.
+  if (options.machine || options.forwarded || options.ticketRoute || !activeEnvironment().local || getState().threads.some(t => t.id === id && t.sandbox)) return undefined
   const machineId = machineOfThreadId(id)
   const row = machineId ? machineRows(machineHub()).find(m => m.machineId === machineId) : undefined
   return row ? localServerOn(raw, { id: row.machineId, name: shortMachineName(row.name) || row.name, offline: row.offline }) : undefined
@@ -83,7 +86,7 @@ export async function openPreview(id: string, raw: string, allowFolder = false, 
   const via = options.forwarded ? options.machine : undefined
   const thread = getState().threads.find(t => t.id === id)
   const project = getState().projects.find(p => p.id === thread?.project_id)
-  const target = classifyPreviewInput(raw, { projectRoot: thread?.cwd ?? project?.path, projectName: project?.name })
+  const target = classifyPreviewInput(raw, { projectRoot: (thread && threadFolder(thread)) ?? project?.path, projectName: project?.name })
   if (target.kind === 'empty') return
   if (target.kind === 'rejected') { setPreview(id, { error: PREVIEW_REJECTED_MESSAGE }); return false }
   const address = target.kind === 'search' ? `https://www.google.com/search?q=${encodeURIComponent(target.query)}` : target.kind === 'file' ? target.path : target.url
@@ -91,7 +94,9 @@ export async function openPreview(id: string, raw: string, allowFolder = false, 
   const before = previewState(id), old = before.entries[before.index]
   // A thread on another machine of the network: its servers are proxied by that machine and reached through its connection.
   const remote = !via && !!machineOfThreadId(id), near = activeEnvironment().local && !remote
-  const proxy = !near || (options.proxy ?? (replace && old?.kind === 'server' ? old.proxy : false))
+  // What a sandbox serves is always reached through the daemon's ticket: the same address here would be this computer's own server.
+  const sandbox = !via && !!thread?.sandbox
+  const proxy = sandbox || !near || (options.proxy ?? (replace && old?.kind === 'server' ? old.proxy : false))
   setPreview(id, { busy: !options.retry, attemptedAddress: address, attemptedMachine: machine, loading: !options.retry, error: null, permission: undefined, load: options.retry && before.load.phase === 'waiting' ? before.load : { phase: 'resolving' } })
   let pendingEntry: Entry | undefined
   try {
@@ -102,7 +107,7 @@ export async function openPreview(id: string, raw: string, allowFolder = false, 
     }
     let load: PreviewLoad = { phase: target.kind === 'external' || target.kind === 'search' ? 'external' : 'ready' }
     let title: string | undefined
-    if (target.kind === 'server' && !via && !(proxy && near)) {
+    if (target.kind === 'server' && !via && !sandbox && !(proxy && near)) {
       const probe: PreviewProbeResult = await client.call('previews.probe', { url: address })
       if (generations.get(id) !== generation) return false
       title = probe.title
@@ -126,14 +131,24 @@ export async function openPreview(id: string, raw: string, allowFolder = false, 
     // A Fast page loads its `https://localhost` listener; the address shown, copied and opened in a browser is the plain one.
     const shown = options.fast?.on ? options.fast.plain : address
     const entry: Entry = { target: result.target, proxy: !!proxy, ...(target.kind === 'search' ? { query: target.query } : {}), address: result.target.kind === 'file' ? result.target.path : shown, url, title: title ?? (result.target.kind === 'file' ? result.target.path.split('/').pop() ?? 'Preview' : new URL(shown).host), ticket: result.ticket, kind: result.target.kind, ...(via ? { machine: via } : {}), ...(via && options.fast ? { fast: options.fast } : {}), ...(via && options.trust ? { trust: options.trust } : {}) }
+    if (sandbox && entry.kind !== 'external') entry.sandbox = true
     pendingEntry = entry
     entry.releaseTicket = () => { if (result.ticket) void client.call('previews.close', { ticket: result.ticket }).catch(() => {}) }
     if (result.target.kind === 'server' && proxy && !result.path) throw Error('Kybern cannot forward this server through the current connection.')
     if (result.target.kind === 'server' && result.path) {
       const onWebSocketFailure = () => { if (generations.get(id) === generation) setPreview(id, { wsFailed: true }) }
-      const relay = remote ? await client.openPage(result.path, { onWebSocketFailure }) : await openRelay(url, httpBase(client.endpoint.url), { onWebSocketFailure })
+      const path = result.path, original = new URL(address)
+      const serve = (page: PageOptions) => remote ? client.openPage(path, { onWebSocketFailure, ...page }) : openRelay(url, httpBase(client.endpoint.url), { onWebSocketFailure, ...page })
+      const relay = await serve(sandbox ? { framedOnly: true } : {})
+      if (sandbox) entry.openForBrowser = async () => {
+        const own = await serve({ host: sandboxHost(thread!) }), close = entry.closeRelay
+        if (entry.released) { own.close(); throw Error('The page was closed') }
+        entry.closeRelay = () => { own.close(); close?.() }
+        const address = `${own.url.replace(/\/$/, '')}${original.pathname}${original.search}${original.hash}`
+        entry.openForBrowser = async () => address
+        return address
+      }
       if (remote) entry.url = relay.url
-      const original = new URL(address)
       entry.frameUrl = `${relay.url.replace(/\/$/, '')}${original.pathname}${original.search}${original.hash}`; entry.closeRelay = relay.close
       if (generations.get(id) !== generation) { release(entry); return }
     }
@@ -145,7 +160,8 @@ export async function openPreview(id: string, raw: string, allowFolder = false, 
       const url = new URL(entry.address)
       if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) recentSource = { id: client.info.machine_id ?? client.info.environment_id, name: client.info.hostname, port: Number(url.port) || (url.protocol === 'https:' ? 443 : 80), path: addressPath(entry.address), scheme: url.protocol === 'https:' ? 'https' : 'http' }
     }
-    if (entry.kind !== 'external') recordRecent(recentsKeyForThread(id), { kind: entry.kind, value: recentSource ? sourceAddress(recentSource) : entry.address, title: entry.title, at: Date.now(), ...(recentSource ? { machine: recentSource } : {}) })
+    // Not a sandbox's: opened again from another thread, the same address would be a server of this computer.
+    if (entry.kind !== 'external' && !sandbox) recordRecent(recentsKeyForThread(id), { kind: entry.kind, value: recentSource ? sourceAddress(recentSource) : entry.address, title: entry.title, at: Date.now(), ...(recentSource ? { machine: recentSource } : {}) })
     // No embedded web view: the page opens in the default browser as soon as it is ready (the entry keeps its ticket and relay until replaced or closed).
     if (launch || (!webHost.available && entry.kind !== 'external' && load.phase === 'ready')) await launchPreview(id)
     return true
@@ -215,7 +231,7 @@ export async function launchPreview(id: string) {
     // A forwarded server is reached from this machine; another machine's own server only through its relay.
     const local = activeEnvironment().local && (!!entry.machine || !machineOfThreadId(id))
     if (entry.kind === 'file' && !local) return
-    await launchBrowser(browserAddress(entry, previewState(id).pagePath, local, webHost.available)); if (current()) setPreview(id, { opened: true, error: null }) }
+    await launchBrowser(entry.openForBrowser ? await entry.openForBrowser() : entry.sandbox ? reloadAddress(entry, previewState(id).pagePath) : browserAddress(entry, previewState(id).pagePath, local, webHost.available)); if (current()) setPreview(id, { opened: true, error: null }) }
   catch (error) { if (current()) setPreview(id, { error: problemSentence(error, { action: 'open the page in your browser' }) }) }
 }
 /** What the browser-only state copies: the page's address (never a ticket URL, which works once). */

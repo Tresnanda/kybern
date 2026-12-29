@@ -26,6 +26,7 @@ import { FONT_MONO } from '../theme.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { draftErrors, firstToEnter, hasErrors, offersSignIn, serverFromDraft, statusLabel, statusTone, variableDraft, type ServerDraft, type VariableDraft } from './model.ts'
 import { AccountsField, showsAccounts } from './Accounts.tsx'
+import { InSandboxes } from './InSandboxes.tsx'
 import { ServerTile } from './ServerTile.tsx'
 import { SignInPanel } from './SignInPanel.tsx'
 import { toolsClient, useToolsMachine } from './machine.ts'
@@ -136,6 +137,7 @@ export function ServerDialog({ initial, entry, taken, dropped = [], onClose, onS
         <Label color={t.text} size={13} lineHeight={19.5}>Available to your other machines</Label>
         <Switch testId="mcp-server-share" aria-label="Available to your other machines" checked={draft.base?.share_with_machines !== false} onCheckedChange={(share_with_machines) => change({ base: { ...draft.base, share_with_machines } })} />
       </div>
+      <InSandboxes server={{ ...draft.base, transport: serverFromDraft(draft).transport }} onChange={(in_sandboxes) => change({ base: { ...draft.base, in_sandboxes } })} />
       {dropped.length > 0 && <Hint>{`Kybern doesn’t carry over ${dropped.join(', ')}.`}</Hint>}
       {error && <ProblemLine error={error.error} action={error.action} testId="mcp-server-save-problem" />}
     </DialogBody>

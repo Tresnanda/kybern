@@ -63,7 +63,7 @@ function line(word: string, active: boolean, started: number, ended: number, now
 
 const isActive = (phase: ChildPhase) => phase === "working" || phase === "waiting";
 
-function threadRow(child: Thread, now: number): AgentRow {
+export function threadRow(child: Thread, now: number): AgentRow {
   const state = childState(child);
   const active = isActive(state.phase);
   const started = time(child.delegation?.started_at ?? child.subagent?.started_at ?? child.created_at);

@@ -1,3 +1,4 @@
+import { threadFolder } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { activeEnvironment } from '../shell/environment.ts'
 import { useNav } from '../nav/store.ts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -124,13 +125,15 @@ function EnvironmentPanel({ threadId }: { threadId: string }) {
     return () => { live = false }
   }, [threadId, machineId, reload])
   useEffect(() => onOpenEvent((e) => { if (e.thread_id === threadId && (e.kind === 'turn_completed' || e.kind === 'turn_failed')) refresh() }), [threadId])
-  const cwd = thread?.cwd ?? project?.path ?? ''
+  const cwd = (thread && threadFolder(thread)) ?? project?.path ?? ''
   const group = !!thread && isGroupThread(thread)
   const included = includedMembers(thread?.members)
   const dirty = group && thread ? groupDirty(thread, diff, git) : { files: 0, repos: 0 }
   const chevron = <Icon source={N.chevronDown} size={12} color={t.textSecondary} />
   const external = <Icon source={G.external} size={14} color={t.text} />
   const local = activeEnvironment().local
+  // A sandbox's folder is not on this computer: nothing here can open it.
+  const here = local && !thread?.sandbox
   const dock = (tab: DockTab) => { chooseTab(threadId, tab); setDock(threadId, { open: true }) }
   const run = async (kind: 'commit' | 'pr') => {
     if (busy) return
@@ -157,7 +160,7 @@ function EnvironmentPanel({ threadId }: { threadId: string }) {
     </div>
     {error != null && <ProblemRow flush {...problemProps(branchProblem(error), { retry: refresh, projectId: thread?.project_id }, 'environment-problem')} />}
     {!hidden.changes && <Row testId="environment-changes" icon={G.changes} label="Changes" disabled={!diff?.files.length} onClick={() => dock('changes')} trailing={(diff?.files.length ?? 0) > 0 && <><Label color={t.green} size={12}>{`+${diff?.files.reduce((n, f) => n + f.additions, 0) ?? 0}`}</Label><Label color={t.red} size={12}>{`−${diff?.files.reduce((n, f) => n + f.deletions, 0) ?? 0}`}</Label></>} />}
-    <Menu testId="environment-running" width={260} trigger={() => <Row decorative icon={thread?.worktree ? N.worktree : N.laptop} label={thread?.worktree ? 'Worktree' : local ? 'Local' : 'Remote'} trailing={group ? <><Label color={t.textSecondary} size={12}>{repoBadge(included.length)}</Label>{chevron}</> : chevron} />}><MenuLabel>Running in</MenuLabel><MenuItem id="cwd" label={cwd || 'Local'} checked disabled={!local || !cwd} onSelect={() => revealQuietly(cwd)} /></Menu>
+    <Menu testId="environment-running" width={260} trigger={() => <Row decorative icon={thread?.sandbox ? N.sandboxes : thread?.worktree ? N.worktree : N.laptop} label={thread?.sandbox ? 'Sandbox' : thread?.worktree ? 'Worktree' : local ? 'Local' : 'Remote'} trailing={group ? <><Label color={t.textSecondary} size={12}>{repoBadge(included.length)}</Label>{chevron}</> : chevron} />}><MenuLabel>Running in</MenuLabel><MenuItem id="cwd" label={cwd || (thread?.sandbox ? 'Sandbox' : 'Local')} checked disabled={!here || !cwd} onSelect={() => revealQuietly(cwd)} /></Menu>
     {git?.is_git && <><Menu testId="environment-branch" width={260} trigger={() => <Row decorative icon={N.branch} label={(group ? thread?.worktree?.branch : null) ?? git.branch ?? 'detached'} trailing={group ? <><Label color={t.textSecondary} size={12}>{`in ${repoBadge(included.length)}`}</Label>{chevron}</> : chevron} />}><MenuLabel>Branch</MenuLabel><MenuItem id="branch" label={git.branch ?? 'detached'} detail={`${git.ahead ? `↑${git.ahead}` : ''}${git.behind ? ` ↓${git.behind}` : ''}`} disabled onSelect={() => {}} />{git.upstream && <MenuItem id="upstream" label={`Tracks ${git.upstream}`} disabled onSelect={() => {}} />}<MenuSeparator /><MenuItem id="copy" icon={G.copy} label="Copy branch name" onSelect={() => copyText(git.branch ?? '')} /></Menu>
       <Row testId="environment-commit" icon={G.commit} spinning={busy} label="Commit and push" disabled={busy || (group ? dirty.files : git.dirty_files) === 0} onClick={() => void run('commit')} trailing={group ? (dirty.files > 0 ? <Label color={t.textSecondary} size={12}>{commitDetail(dirty.files, dirty.repos)}</Label> : undefined) : git.dirty_files > 0 ? <Label color={t.textSecondary} size={12}>{String(git.dirty_files)}</Label> : undefined} />
     </>}
@@ -170,7 +173,7 @@ function EnvironmentPanel({ threadId }: { threadId: string }) {
         : <Row key={key} {...props} spinning={busy} />} />}
     {!group && !hidden.repository && git?.remote_url && <><SectionTitle>Repository</SectionTitle><Row icon={G.github} glyph={14} label={/[:/]([^/:]+\/[^/]+?)(?:\.git)?$/.exec(git.remote_url)?.[1] ?? git.remote_url} trailing={external} onClick={() => openWeb(git.remote_url!.replace(/^git@([^:]+):/, 'https://$1/').replace(/\.git$/, ''))} /></>}
     {!group && !hidden.pullRequest && git?.is_git && <><SectionTitle>Pull request</SectionTitle>{git.pull_request ? <Row testId="environment-pr" icon={N.pullRequest} label={`#${git.pull_request.number} ${git.pull_request.title}`} trailing={<>{git.pull_request.is_draft && <div style={{ paddingLeft: 6, paddingRight: 6, paddingTop: 1, paddingBottom: 1, borderRadius: 9999, backgroundColor: t.buttonSecondary }}><Label color={muted(t, 0.6)} size={10}>Draft</Label></div>}{external}</>} onClick={() => openTab(threadId, { kind: 'review' })} /> : <Row icon={N.pullRequest} spinning={busy} label="Create pull request" disabled={busy || !git.remote_url} onClick={() => void run('pr')} />}</>}
-    {!hidden.editor && <><SectionTitle>Editor</SectionTitle><Row testId="environment-editor" icon={N.layoutSidebar} label="Editor view" onClick={() => dock('explorer')} /><Menu testId="environment-folder" width={192} trigger={() => <Row decorative icon={N.folder} label={osLabels().openFolder} trailing={chevron} />}><MenuItem id="reveal" icon={N.folder} label={osLabels().reveal} disabled={!local || !cwd} onSelect={() => revealQuietly(cwd)} /><MenuItem id="open" icon={G.external} label="Open folder" disabled={!local || !cwd} onSelect={() => openQuietly(cwd)} /><MenuItem id="copy" icon={G.copy} label="Copy path" onSelect={() => copyText(cwd)} /></Menu></>}
+    {!hidden.editor && <><SectionTitle>Editor</SectionTitle><Row testId="environment-editor" icon={N.layoutSidebar} label="Editor view" onClick={() => dock('explorer')} />{!thread?.sandbox && <Menu testId="environment-folder" width={192} trigger={() => <Row decorative icon={N.folder} label={osLabels().openFolder} trailing={chevron} />}><MenuItem id="reveal" icon={N.folder} label={osLabels().reveal} disabled={!local || !cwd} onSelect={() => revealQuietly(cwd)} /><MenuItem id="open" icon={G.external} label="Open folder" disabled={!local || !cwd} onSelect={() => openQuietly(cwd)} /><MenuItem id="copy" icon={G.copy} label="Copy path" onSelect={() => copyText(cwd)} /></Menu>}</>}
     {!hidden.notes && <><div style={{ height: 1, backgroundColor: t.borderLight, marginTop: 4, marginBottom: 4 }} /><div testId="environment-notes-toggle" tabIndex={0} aria-expanded={notesOpen} onClick={() => { setNotesOpen(!notesOpen); save('kybern.env.notes', !notesOpen) }} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') { setNotesOpen(!notesOpen); save('kybern.env.notes', !notesOpen) } }} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 25, paddingLeft: 8, paddingRight: 8, paddingTop: 4, paddingBottom: 4, borderRadius: 8, hover: { backgroundColor: t.buttonSecondaryHover } }}><Label color={muted(t, 0.4)} size={13} lineHeight={16}>Notes</Label><Icon source={notesOpen ? N.chevronDown : N.chevronRight} size={12} color={muted(t, 0.6)} /></div>{notesOpen && <div style={{ display: 'flex', flexDirection: 'column', paddingTop: 2 }}><ThreadNote key={threadId} threadId={threadId} /></div>}</>}
   </>
 }

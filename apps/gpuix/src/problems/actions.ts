@@ -2,18 +2,24 @@
 // onto a flow GPUIX already has, so a button never invents a new one. An id that isn't here, or that cannot run with the context it was
 // given (no `retry` to call, no detail to copy), renders no button. The heavy flows load on the click, so importing the table is free.
 import type { ProblemViewAction } from '../../../../packages/kybern-client/src/problems.ts'
+import type { Thread } from '../../../../packages/kybern-client/src/types.ts'
 import type { ProblemButton } from '../kit/Problem.tsx'
 import { writeClipboardText } from '../platform/os.ts'
+import type { SandboxSheet } from '../sandboxes/store.ts'
 import { installPlan, providerOf } from './install.ts'
 
 /** What the surface that shows a problem knows about it. */
 export interface ActionContext {
   /** The project whose machine the fix runs on; absent means this computer. */
   projectId?: string
+  /** The thread it is about, for a fix on the machine that thread belongs to. */
+  threadId?: string
   /** Does the thing again (a refresh, a resend). Without it `retry` renders no button. */
   retry?: () => void
   /** Opens the composer's model picker. Without it `choose_model` renders no button. */
   chooseModel?: () => void
+  /** The thread whose sandbox the problem is about, for the ways on after a failure. */
+  thread?: Thread
   /** The technical text `copy_details` copies. Without it that action renders no button. */
   detail?: string
   /** Runs when a fix that opened a terminal closes, to check again. Defaults to `retry`. */
@@ -135,6 +141,45 @@ const openTools: ProblemActionHandler = {
   run: (action) => { void import('../mcp/focus.ts').then(({ openToolsSettings }) => openToolsSettings(text(action, 'server'))).catch(() => {}) },
 }
 
+/** A sandbox can't start for want of a sign-in or a key: the sheet that fixes it, over whatever is open. */
+const sandboxSheet = (sheet: (action: ProblemViewAction) => SandboxSheet | null): ProblemActionHandler => ({
+  available: (action) => sheet(action) !== null,
+  run: (action) => {
+    const open = sheet(action)
+    if (open) void import('../sandboxes/store.ts').then(({ showSandboxSheet }) => showSandboxSheet(open)).catch(() => {})
+  },
+})
+
+/** The service to connect again (`params.service`), else Settings → Sandboxes. */
+const sandboxSettings: ProblemActionHandler = {
+  available: () => true,
+  run: (action) => {
+    const service = text(action, 'service')
+    if (service) void import('../sandboxes/store.ts').then(({ showSandboxSheet }) => showSandboxSheet({ kind: 'connect', service })).catch(() => {})
+    else void import('../settings/SettingsScreen.tsx').then(({ openSettingsTab }) => openSettingsTab('sandboxes')).catch(() => {})
+  },
+}
+/** The sandbox of `context.thread` again. Where no thread is known yet (one that couldn't be started), doing it again is the same. */
+const sandboxRetry: ProblemActionHandler = {
+  available: (_, context) => !!context.thread || !!context.retry,
+  run: (_, context) => {
+    const { thread } = context
+    if (thread) void import('../sandboxes/recover.ts').then(({ retrySandbox }) => retrySandbox(thread)).catch(() => {})
+    else context.retry?.()
+  },
+}
+const sandboxRunHere: ProblemActionHandler = {
+  available: (_, context) => !!context.thread,
+  run: (action, { thread }) => { if (thread) void import('../sandboxes/recover.ts').then(({ runHere }) => runHere(thread, action.params?.leave_unsaved === true)).catch(() => {}) },
+}
+
+/** What keeps a project from being removed: one thread of each sandbox (`params.threads`). */
+const sandboxDelete: ProblemActionHandler = {
+  available: (action) => threadsOf(action).length > 0,
+  run: (action) => { void import('../sandboxes/actions.ts').then(({ leadToDelete }) => leadToDelete(threadsOf(action))).catch(() => {}) },
+}
+const threadsOf = ({ params }: ProblemViewAction): string[] => (Array.isArray(params?.threads) ? params.threads.filter((id) => typeof id === 'string') : [])
+
 const retry: ProblemActionHandler = { available: (_, context) => !!context.retry, run: (_, context) => context.retry?.() }
 
 const chooseModel: ProblemActionHandler = { available: (_, context) => !!context.chooseModel, run: (_, context) => context.chooseModel?.() }
@@ -157,6 +202,17 @@ const update: ProblemActionHandler = {
   },
 }
 
+const signInSheet = sandboxSheet((action) => { const agent = providerOf(text(action, 'agent') ?? ''); return agent ? { kind: 'sign_in', agent } : null })
+/** `params.prefer` says that Kybern has a sign-in which only has to be chosen: that, and then the message again. */
+const sandboxSignIn: ProblemActionHandler = {
+  available: signInSheet.available,
+  run: (action, context) => {
+    const agent = providerOf(text(action, 'agent') ?? '')
+    if (!agent || text(action, 'prefer') !== 'kybern') return signInSheet.run(action, context)
+    void import('../sandboxes/useKyberns.ts').then(({ useKybernsSignIn }) => useKybernsSignIn(agent, context.threadId, context.retry)).catch(() => {})
+  },
+}
+
 /** Every action id a Problem can name. */
 export const PROBLEM_ACTIONS: Readonly<Record<string, ProblemActionHandler>> = {
   install_tool: installTool,
@@ -166,6 +222,12 @@ export const PROBLEM_ACTIONS: Readonly<Record<string, ProblemActionHandler>> = {
   open_settings: openSettings,
   mcp_sign_in: mcpSignIn,
   open_tools_settings: openTools,
+  sandbox_sign_in: sandboxSignIn,
+  sandbox_github: sandboxSheet(() => ({ kind: 'github_token' })),
+  sandbox_settings: sandboxSettings,
+  sandbox_retry: sandboxRetry,
+  sandbox_run_here: sandboxRunHere,
+  sandbox_delete: sandboxDelete,
   open_machines: { available: () => true, run: () => openSettings.run({ id: 'open_settings', label: '', params: { section: 'machines' } }, {}) },
   retry,
   choose_model: chooseModel,

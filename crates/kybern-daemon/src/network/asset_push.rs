@@ -19,8 +19,9 @@ use std::path::{Path, PathBuf};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use chrono::Utc;
+use futures::future::BoxFuture;
 use kybern_protocol::methods::{
-    ASSET_PUT_CHUNK_BYTES, AssetInfo, MAX_ASSET_BYTES, Method, PeerAssetPut, PeerAssetPutParams, PeerAssetPutResult,
+    ASSET_PUT_CHUNK_BYTES, AssetInfo, BoxAssetPut, MAX_ASSET_BYTES, Method, PeerAssetPut, PeerAssetPutParams, PeerAssetPutResult,
 };
 use kybern_protocol::network::features;
 use kybern_protocol::*;
@@ -28,6 +29,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::orchestrator::remote_delegation::{CallFailure, Delivery, RemoteHub};
+use crate::sandbox::link::{Link, LinkError};
 use crate::state::AppState;
 
 /// The attachments `message` names that this machine holds: their records and files.
@@ -102,9 +104,36 @@ pub async fn carry(state: &AppState, hub: &dyn RemoteHub, item: &OutboxItem) -> 
     Ok(())
 }
 
-/// Stream one asset, from wherever the target says it is.
+/// Send the attachments of a message to the box of a sandbox thread, ahead of the message.
+pub async fn carry_to_box(state: &AppState, link: &Link, message: &UserMessage) -> Result<(), LinkError> {
+    for (info, path) in held(state, message) {
+        let call = |params| Box::pin(async move { link.call_typed::<BoxAssetPut>(&params).await }) as _;
+        stream(&info, &path, LinkError::Refused, call).await?;
+    }
+    Ok(())
+}
+
 async fn put(hub: &dyn RemoteHub, target: &str, info: &AssetInfo, path: &Path) -> Result<(), CallFailure> {
-    let local = |error: std::io::Error| CallFailure::Remote(RpcError::internal(format!("read {}: {error}", info.name)));
+    let call = |params: PeerAssetPutParams| {
+        Box::pin(async move {
+            let answer = hub.call(target, PeerAssetPut::NAME, serde_json::to_value(params).unwrap_or(Value::Null)).await?;
+            serde_json::from_value::<PeerAssetPutResult>(answer)
+                .map_err(|error| CallFailure::Remote(RpcError::internal(format!("unreadable answer: {error}"))))
+        }) as _
+    };
+    stream(info, path, CallFailure::Remote, call).await
+}
+
+/// Stream one asset, from wherever the target says it is.
+async fn stream<'a, E>(
+    info: &AssetInfo,
+    path: &Path,
+    failed: impl Fn(RpcError) -> E,
+    call: impl Fn(PeerAssetPutParams) -> BoxFuture<'a, Result<PeerAssetPutResult, E>>,
+) -> Result<(), E> {
+    let local = |error: std::io::Error| failed(RpcError::internal(format!("read {}: {error}", info.name)));
+    // A target may lose some of what it held, but not over and over.
+    let mut calls = 2 * info.size / ASSET_PUT_CHUNK_BYTES as u64 + 8;
     let sha256 = {
         let path = path.to_path_buf();
         tokio::task::spawn_blocking(move || file_sha256(&path))
@@ -130,16 +159,17 @@ async fn put(hub: &dyn RemoteHub, target: &str, info: &AssetInfo, path: &Path) -
             offset,
             data: B64.encode(&chunk),
         };
-        let answer = hub.call(target, PeerAssetPut::NAME, serde_json::to_value(params).unwrap_or(Value::Null)).await?;
-        let have = serde_json::from_value::<PeerAssetPutResult>(answer)
-            .map_err(|error| CallFailure::Remote(RpcError::internal(format!("unreadable answer: {error}"))))?
-            .have;
+        let have = call(params).await?.have;
         if have >= info.size {
             return Ok(());
         }
         // The target holds this much: carry on from there (fewer bytes than sent means it lost some).
         if have == offset && chunk.is_empty() {
-            return Err(CallFailure::Remote(RpcError::internal("the file is shorter than its record")));
+            return Err(failed(RpcError::internal("the file is shorter than its record")));
+        }
+        calls -= 1;
+        if calls == 0 {
+            return Err(failed(RpcError::internal("the file didn't arrive")));
         }
         offset = have;
     }

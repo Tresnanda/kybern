@@ -72,12 +72,13 @@ const ANCHOR_ORIGIN: Record<NonNullable<AnchoredProps['anchor']>, [number, numbe
 /**
  * The other two popup arrivals, for the dialog (`dialog.tsx:27,55`): `dialog` is the card (opacity 0, scale `--scale-large` 0.96 and a
  * 2 px blur, 250 ms smooth-out, about its centre; the exit is `EXIT.dialog`), `scrim` the black backdrop (opacity only, 250 ms in,
- * `EXIT.backdrop` out). Reduce Motion fades 150 ms. `undefined` with the stock addon.
+ * `EXIT.backdrop` out). `sheet` is a larger card that grows less and slower: from 98% in 350 ms, the same exit. Reduce Motion fades 150 ms. `undefined` with the stock addon.
  */
-function appearTransform(appear: 'dialog' | 'scrim', origin: [number, number]): PaintTransformProps | undefined {
+function appearTransform(appear: 'dialog' | 'sheet' | 'scrim', origin: [number, number]): PaintTransformProps | undefined {
   if (!PATCHED_NATIVE) return undefined
   const ease: [number, number, number, number] = [...EASE.smoothOut]
   if (REDUCED_MOTION) return { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: DURATION.quick, ease }, origin }
+  if (appear === 'sheet') return { initial: { opacity: 0, scale: SCALE.small }, animate: { opacity: 1, scale: 1 }, transition: { duration: DURATION.medium, ease }, origin }
   const initial = appear === 'dialog' ? { opacity: 0, scale: SCALE.large, blur: BLUR.small } : { opacity: 0 }
   return { initial, animate: appear === 'dialog' ? { opacity: 1, scale: 1, blur: 0 } : { opacity: 1 }, transition: { duration: DURATION.fast, ease }, origin }
 }
@@ -137,7 +138,7 @@ export const PopupLayer = forwardRef<PublicInstance, Omit<Props, 'ref'> & {
    * `'dialog'` / `'scrim'`: the arrival and exit of a modal's card and its backdrop (`appearTransform`) instead of the menu's
    * 0.97 scale. Paint-only like every materializing popup; the scrim's fill goes in `style` (a `backing` would not fade).
    */
-  appear?: 'dialog' | 'scrim'
+  appear?: 'dialog' | 'sheet' | 'scrim'
 }>(function PopupLayer(
   {
     side = 'bottom',
@@ -172,7 +173,7 @@ export const PopupLayer = forwardRef<PublicInstance, Omit<Props, 'ref'> & {
   // without the blur when the gate dropped the class); Sidebar only → dense fill, no blur (the layer is transparent over opaque
   // content); Solid and the accessibility overrides → today's opaque popover.
   // A dialog's card frosts like a menu on whole-window glass only; Sidebar only and Solid keep its opaque popover (and its scrim never frosts).
-  const glass = t.scope !== 'none' && material !== 'none' && (!appear || (appear === 'dialog' && g.on))
+  const glass = t.scope !== 'none' && material !== 'none' && (!appear || (appear !== 'scrim' && g.on))
   const radiusPx = typeof (style as StyleDesc | undefined)?.borderRadius === 'number' ? (style as StyleDesc).borderRadius as number : 16
   const menuBackdrop = kind === 'tooltip' ? undefined : frostBackdrop(g, 'menus', radiusPx)
   const blurred = glass && !!menuBackdrop
@@ -203,7 +204,7 @@ export const PopupLayer = forwardRef<PublicInstance, Omit<Props, 'ref'> & {
     : { side, align, gap: sideOffset, offset: side === 'left' || side === 'right' ? { x: 0, y: alignOffset } : { x: alignOffset, y: 0 } }
   // The enter/exit of a materializing popup. `leaving` retargets the same transform to the exit (a new generation without
   // `initial` retargets from the value on screen; completion events carry the generation).
-  const exit = appear === 'dialog' ? EXIT.dialog : appear === 'scrim' ? EXIT.backdrop : kind === 'tooltip' ? EXIT.tooltip : EXIT.menu
+  const exit = appear === 'dialog' || appear === 'sheet' ? EXIT.dialog : appear === 'scrim' ? EXIT.backdrop : kind === 'tooltip' ? EXIT.tooltip : EXIT.menu
   const origin = materialize?.origin ?? (position ? ANCHOR_ORIGIN[anchor ?? 'topLeft'] : popupOrigin(side, align))
   const phase = useRef({ leaving: false, generation, mounted: generation })
   if (phase.current.leaving !== leaving) phase.current = { ...phase.current, leaving, generation: nextPresenceGeneration() }
@@ -296,6 +297,14 @@ const MenuContext = createContext<MenuContextValue | null>(null)
 let openPickers = 0
 let pickerClosedAt = -Infinity
 export const pickerOwnsEscape = () => openPickers > 0 || performance.now() - pickerClosedAt < 100
+/** Claims Esc for a picker while it is open. */
+export function usePickerEscape(open: boolean) {
+  useEffect(() => {
+    if (!open) return
+    openPickers++
+    return () => { openPickers--; pickerClosedAt = performance.now() }
+  }, [open])
+}
 
 export interface PickerMenuProps {
   /** The trigger; receives whether the menu is open. */
@@ -348,11 +357,7 @@ export function PickerMenu({
   const pressedWhileOpen = useRef(false)
   const dismissedByOutside = useRef(false)
 
-  useEffect(() => {
-    if (!open) return
-    openPickers++
-    return () => { openPickers--; pickerClosedAt = performance.now() }
-  }, [open])
+  usePickerEscape(open)
 
   const setOpen = useCallback(
     (next: boolean) => {

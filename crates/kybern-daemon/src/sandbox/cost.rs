@@ -1,0 +1,579 @@
+//! What boxes cost, and the monthly limit.
+//!
+//! One row per stretch a box is awake ([`RunningRow`]) with the hourly price when it began. An amount is the row's time
+//! times that price: an estimate, because services also bill for disks, traffic and minimum times. A row says when its
+//! box was last seen awake, so a stretch that ended while this machine was off or offline ends there and counts as "at
+//! least" that much. Nothing is ever added for time that nobody saw.
+//!
+//! The limit is about new boxes only. [`admit`] is the one place that decides, one box at a time, right before the box is
+//! asked for; [`may_create`] turns a no into a question in the thread. Waking a box and joining one never come here.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
+
+use anyhow::{Context, Result, anyhow, ensure};
+use chrono::{DateTime, Duration, Utc};
+use jiff::tz::TimeZone;
+use kybern_protocol::*;
+use kybern_store::{PreparedBoxRow, RunningRow, SandboxBoxRow};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::service::{SandboxService, SizeFacts};
+use super::{lock, services, worker};
+use crate::orchestrator::Orchestrator;
+use crate::orchestrator::sandbox::SandboxRefusal;
+use crate::state::AppState;
+
+/// An awake box is looked at every 30 seconds. One that wasn't seen for this long may have stopped since.
+const UNSEEN: Duration = Duration::minutes(2);
+/// A new box counts for its whole first hour from the moment it may be created.
+const HELD: Duration = Duration::hours(1);
+/// How long a service's prices are remembered.
+const PRICES_KEPT: Duration = Duration::hours(1);
+
+type Prices = (DateTime<Utc>, Vec<SizeFacts>);
+
+#[derive(Default)]
+pub struct Costs {
+    prices: Mutex<HashMap<String, Prices>>,
+    /// Held while it is decided whether a box may be created, so two never take the same room.
+    deciding: Mutex<()>,
+}
+
+/// What a box costs while it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Price {
+    pub micros_per_hour: i64,
+    pub currency: String,
+}
+
+/// The price of `size` now; `None` when the service doesn't say or doesn't answer.
+pub async fn price(state: &AppState, service: &dyn SandboxService, size: Option<&str>) -> Option<Price> {
+    let now = state.sandboxes.now();
+    let known = lock(&state.sandboxes.costs.prices).get(service.id()).filter(|(at, _)| now - *at < PRICES_KEPT).cloned();
+    let sizes = match known {
+        Some((_, sizes)) => sizes,
+        None => match service.sizes().await {
+            Ok(sizes) => {
+                lock(&state.sandboxes.costs.prices).insert(service.id().into(), (now, sizes.clone()));
+                sizes
+            }
+            Err(error) => {
+                tracing::info!(target: "kybern::sandbox", service = service.id(), %error, "could not read the prices of a service");
+                return None;
+            }
+        },
+    };
+    let facts = sizes.iter().find(|one| size.map_or(one.default, |size| one.id == size))?;
+    Some(Price { micros_per_hour: facts.price_micros_per_hour?, currency: facts.currency.clone()? })
+}
+
+// ---- running time ----
+
+/// A box whose running time is counted.
+pub struct Counted<'a> {
+    pub id: Uuid,
+    pub service: &'a str,
+    pub project: ProjectId,
+    pub size: Option<String>,
+}
+
+/// The box runs. `began`: when it was asked to; `None` when it was found running. Without an open stretch nobody knows
+/// for how long it did then.
+pub fn runs(state: &AppState, one: Counted<'_>, began: Option<DateTime<Utc>>) -> Result<()> {
+    let now = state.sandboxes.now();
+    state.store.sandbox_running_start(&RunningRow {
+        box_id: one.id,
+        service: one.service.into(),
+        project_id: one.project,
+        size: one.size,
+        // Learned next to the start, which doesn't wait for it.
+        price_micros_per_hour: None,
+        currency: None,
+        started_at: began.unwrap_or(now),
+        seen_at: now,
+        ended_at: None,
+        at_least: began.is_none(),
+    })?;
+    let (state, box_id) = (state.clone(), one.id);
+    tokio::spawn(async move {
+        fill_prices(&state).await;
+        noted(box_id, note_price(&state, box_id));
+    });
+    Ok(())
+}
+
+/// The box's row says what it costs an hour, for whoever shows the box.
+fn note_price(state: &AppState, box_id: Uuid) -> Result<()> {
+    let Some(price) = state.store.sandbox_running_last_price(box_id)? else { return Ok(()) };
+    // A prepared box has no such row yet.
+    let Some(row) = state.store.sandbox_box(box_id)? else { return Ok(()) };
+    let price = json!({ "micros": price.0, "currency": price.1 });
+    if row.data["price"] != price {
+        state.store.sandbox_box_update(box_id, |row| row.data["price"] = price)?;
+    }
+    Ok(())
+}
+
+/// The box answered just now.
+pub fn seen(state: &AppState, box_id: Uuid) {
+    noted(box_id, state.store.sandbox_running_seen(box_id, state.sandboxes.now()));
+}
+
+/// Kybern stopped the box just now.
+pub fn stopped(state: &AppState, box_id: Uuid) {
+    noted(box_id, state.store.sandbox_running_end(box_id, state.sandboxes.now()).map(drop));
+}
+
+/// The box was found asleep or gone.
+pub fn found_stopped(state: &AppState, box_id: Uuid) {
+    noted(box_id, state.store.sandbox_running_settle(box_id, state.sandboxes.now(), UNSEEN));
+}
+
+fn noted(box_id: Uuid, done: Result<()>) {
+    if let Err(error) = done {
+        tracing::warn!(target: "kybern::sandbox", %box_id, %error, "could not note what a box costs");
+    }
+}
+
+/// Look up the prices that are missing. One that a service gave no answer for is asked for again while its box runs.
+pub async fn fill_prices(state: &AppState) {
+    let since = state.sandboxes.now() - Duration::hours(1);
+    for row in state.store.sandbox_running_unpriced(since).unwrap_or_default() {
+        let Ok(service) = state.sandboxes.service(&row.service) else { continue };
+        if let Some(price) = price(state, service.as_ref(), row.size.as_deref()).await {
+            let priced = state.store.sandbox_running_price(row.id, price.micros_per_hour, &price.currency);
+            noted(row.box_id, priced.and_then(|()| note_price(state, row.box_id)));
+        }
+    }
+}
+
+// ---- adding up ----
+
+#[derive(Default)]
+struct Sum {
+    amounts: BTreeMap<String, i64>,
+    millis: i64,
+    at_least: bool,
+}
+
+impl Sum {
+    fn add(&mut self, part: &Part) {
+        if let Some((currency, micros)) = &part.amount {
+            *self.amounts.entry(currency.clone()).or_default() += micros;
+        }
+        self.millis += part.millis;
+        self.at_least |= part.at_least;
+    }
+
+    fn done(self) -> SandboxSpend {
+        SandboxSpend {
+            amounts: self.amounts.into_iter().map(|(currency, micros)| SandboxMoney { currency, micros }).collect(),
+            at_least: self.at_least,
+            running_seconds: self.millis / 1000,
+        }
+    }
+}
+
+/// What one stretch cost between two moments.
+struct Part {
+    box_id: Uuid,
+    service: String,
+    project: ProjectId,
+    amount: Option<(String, i64)>,
+    millis: i64,
+    at_least: bool,
+    awake: bool,
+}
+
+fn part(row: RunningRow, since: DateTime<Utc>, until: DateTime<Utc>, now: DateTime<Utc>) -> Option<Part> {
+    let awake = row.ended_at.is_none() && now - row.seen_at <= UNSEEN;
+    let end = row.ended_at.unwrap_or(if awake { now } else { row.seen_at });
+    if row.started_at >= until || end < since {
+        return None;
+    }
+    let millis = (end.min(until) - row.started_at.max(since)).num_milliseconds().max(0);
+    let amount = row.price_micros_per_hour.zip(row.currency).map(|(price, currency)| {
+        const HOUR: i128 = 3_600_000;
+        let micros = (i128::from(price) * i128::from(millis) + HOUR / 2) / HOUR;
+        (currency, i64::try_from(micros).unwrap_or(i64::MAX))
+    });
+    let at_least = row.at_least || amount.is_none() || (row.ended_at.is_none() && !awake);
+    Some(Part { box_id: row.box_id, service: row.service, project: row.project_id, amount, millis, at_least, awake })
+}
+
+fn parts(orchestrator: &Orchestrator, since: DateTime<Utc>, until: DateTime<Utc>) -> Result<Vec<Part>> {
+    let now = orchestrator.sandboxes().now();
+    let rows = orchestrator.store().sandbox_running_since(since)?;
+    Ok(rows.into_iter().filter_map(|row| part(row, since, until, now)).collect())
+}
+
+fn zone(name: Option<&str>) -> Result<TimeZone> {
+    match name {
+        Some(name) => TimeZone::get(name).map_err(|_| anyhow!("{name} is not a time zone")),
+        None => Ok(TimeZone::system()),
+    }
+}
+
+/// The month that `now` is in.
+fn month(zone: &TimeZone, now: DateTime<Utc>) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
+    let first = jiff::Timestamp::from_millisecond(now.timestamp_millis())?.to_zoned(zone.clone()).date().first_of_month();
+    let next = first.last_of_month().tomorrow()?;
+    let start_of = |day: jiff::civil::Date| {
+        let at = day.to_zoned(zone.clone())?.timestamp().as_millisecond();
+        DateTime::from_timestamp_millis(at).context("a month out of range")
+    };
+    Ok((start_of(first)?, start_of(next)?))
+}
+
+/// `sandboxes.cost`.
+pub fn cost(state: &AppState, params: SandboxesCostParams) -> Result<SandboxesCostResult, RpcError> {
+    let orchestrator = &state.orchestrator;
+    let limit = state.settings.get().sandboxes.monthly_limit;
+    let of_limit = limit.as_ref().and_then(|limit| limit.time_zone.as_deref());
+    let zone = zone(params.time_zone.as_deref().or(of_limit)).map_err(|error| RpcError::invalid_params(error.to_string()))?;
+    let now = state.sandboxes.now();
+    let result = || -> Result<SandboxesCostResult> {
+        let since = params.since.map_or_else(|| month(&zone, now).map(|(start, _)| start), Ok)?;
+        let until = params.until.unwrap_or(now).max(since);
+        let (mut total, mut services, mut projects, mut boxes) =
+            (Sum::default(), BTreeMap::<String, Sum>::new(), BTreeMap::<ProjectId, Sum>::new(), BTreeMap::<Uuid, (Sum, Part)>::new());
+        for part in parts(orchestrator, since, until)? {
+            total.add(&part);
+            services.entry(part.service.clone()).or_default().add(&part);
+            projects.entry(part.project).or_default().add(&part);
+            match boxes.entry(part.box_id) {
+                std::collections::btree_map::Entry::Occupied(mut one) => {
+                    let (sum, last) = one.get_mut();
+                    sum.add(&part);
+                    last.awake |= part.awake;
+                }
+                std::collections::btree_map::Entry::Vacant(one) => {
+                    let mut sum = Sum::default();
+                    sum.add(&part);
+                    one.insert((sum, part));
+                }
+            }
+        }
+        let mut members = HashMap::<Uuid, Vec<ThreadId>>::new();
+        for (box_id, thread) in state.store.sandbox_box_members_ever()? {
+            members.entry(box_id).or_default().push(thread);
+        }
+        let highest = |spend: &SandboxSpend| {
+            std::cmp::Reverse((spend.amounts.iter().map(|money| money.micros).max().unwrap_or(0), spend.running_seconds))
+        };
+        let mut services: Vec<_> = services
+            .into_iter()
+            .map(|(service, sum)| SandboxServiceCost { service_name: services::name(&service).into(), service, cost: sum.done() })
+            .collect();
+        services.sort_by_key(|row| highest(&row.cost));
+        let mut projects = projects
+            .into_iter()
+            .map(|(project_id, sum)| {
+                let project_name = state.store.project_get(project_id)?.map(|project| project.name);
+                Ok(SandboxProjectCost { project_id, project_name, cost: sum.done() })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        projects.sort_by_key(|row| highest(&row.cost));
+        let mut sandboxes: Vec<_> = boxes
+            .into_iter()
+            .map(|(box_id, (sum, part))| {
+                let threads = members.remove(&box_id);
+                SandboxBoxCost {
+                    box_id,
+                    service: part.service,
+                    project_id: part.project,
+                    prepared: threads.is_none(),
+                    threads: threads.unwrap_or_default(),
+                    awake: part.awake,
+                    cost: sum.done(),
+                }
+            })
+            .collect();
+        sandboxes.sort_by_key(|row| highest(&row.cost));
+        Ok(SandboxesCostResult {
+            estimate: true,
+            since,
+            until,
+            total: total.done(),
+            services,
+            projects,
+            sandboxes,
+            limit: limit.clone().map(|limit| status(orchestrator, limit)).transpose()?,
+        })
+    };
+    result().map_err(RpcError::internal)
+}
+
+// ---- the limit ----
+
+/// Whether `limit` can be saved.
+pub fn check_limit(limit: &SandboxMonthlyLimit) -> Result<()> {
+    ensure!(limit.micros >= 0, "The monthly limit can't be below zero. Change it and save again.");
+    ensure!(
+        limit.currency.len() == 3 && limit.currency.bytes().all(|letter| letter.is_ascii_uppercase()),
+        "Name the currency of the monthly limit with its three letters, such as USD."
+    );
+    zone(limit.time_zone.as_deref()).map(drop)
+}
+
+/// What [`admit`] wrote down when a box was let through.
+fn held(data: &Value) -> Option<(DateTime<Utc>, i64, &str)> {
+    let held = &data["held"];
+    Some((held["at"].as_str()?.parse().ok()?, held["micros"].as_i64().unwrap_or(0), held["currency"].as_str().unwrap_or_default()))
+}
+
+fn hold(now: DateTime<Utc>, price: Option<&Price>) -> Value {
+    json!({ "at": now, "micros": price.map(|price| price.micros_per_hour), "currency": price.map(|price| &price.currency) })
+}
+
+/// Where this month stands against `limit`.
+fn status(orchestrator: &Orchestrator, limit: SandboxMonthlyLimit) -> Result<SandboxLimitStatus> {
+    let now = orchestrator.sandboxes().now();
+    // Checked when it was saved. A system that lost its time zones still gets a month.
+    let zone = zone(limit.time_zone.as_deref()).unwrap_or(TimeZone::UTC);
+    let (month_start, month_end) = month(&zone, now)?;
+    let (mut spent, mut at_least) = (HashMap::<Uuid, i64>::new(), false);
+    for part in parts(orchestrator, month_start, now.max(month_start))? {
+        at_least |= part.at_least;
+        if let Some((currency, micros)) = part.amount
+            && currency == limit.currency
+        {
+            *spent.entry(part.box_id).or_default() += micros;
+        }
+    }
+    let store = orchestrator.store();
+    let boxes = store.sandbox_boxes()?.into_iter().map(|row| (row.id, row.data));
+    let prepared = store.sandbox_prepared(None)?.into_iter().map(|row| (row.id, row.data));
+    let held_micros = boxes
+        .chain(prepared)
+        .filter_map(|(id, data)| {
+            let (at, micros, currency) = held(&data)?;
+            let counts = at >= month_start && now - at < HELD && currency == limit.currency;
+            counts.then(|| (micros - spent.get(&id).copied().unwrap_or(0)).max(0))
+        })
+        .sum::<i64>();
+    let spent_micros = spent.values().sum::<i64>();
+    let left_micros = (limit.micros - spent_micros - held_micros).max(0);
+    Ok(SandboxLimitStatus { limit, spent_micros, held_micros, left_micros, at_least, reached: left_micros == 0, month_start, month_end })
+}
+
+/// The same against the limit the user set, if any. It is only certain that a box may be created once [`admit`] says so.
+pub fn status_now(orchestrator: &Orchestrator) -> Result<Option<SandboxLimitStatus>> {
+    orchestrator.settings().get().sandboxes.monthly_limit.map(|limit| status(orchestrator, limit)).transpose()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Admission {
+    Yes,
+    /// The user has to allow it.
+    AtLimit(Box<SandboxLimitStatus>),
+}
+
+/// Whether the box of this row may be created now. A yes counts against the limit from here on, before the box exists,
+/// and holds while its creation is tried again.
+pub fn admit(orchestrator: &Orchestrator, box_id: Uuid, price: Option<&Price>) -> Result<Admission> {
+    let (store, now) = (orchestrator.store(), orchestrator.sandboxes().now());
+    let _one = lock(&orchestrator.sandboxes().costs.deciding);
+    let row = store.sandbox_box(box_id)?.context("no such box")?;
+    if held(&row.data).is_some_and(|(at, ..)| now - at < HELD) {
+        return Ok(Admission::Yes);
+    }
+    if row.data["limit_allowed"] != true
+        && let Some(status) = status_now(orchestrator)?.filter(|status| status.reached)
+    {
+        return Ok(Admission::AtLimit(status.into()));
+    }
+    store.sandbox_box_update(box_id, |row| row.data["held"] = hold(now, price))?;
+    Ok(Admission::Yes)
+}
+
+/// The same for a prepared box, whose row is written with the yes. Nobody is asked about one: at the limit there is none.
+pub fn admit_prepared(orchestrator: &Orchestrator, mut row: PreparedBoxRow, price: Option<&Price>) -> Result<Option<PreparedBoxRow>> {
+    let _one = lock(&orchestrator.sandboxes().costs.deciding);
+    if status_now(orchestrator)?.is_some_and(|status| status.reached) {
+        return Ok(None);
+    }
+    row.data["held"] = hold(orchestrator.sandboxes().now(), price);
+    orchestrator.store().sandbox_prepared_insert(&row)?;
+    Ok(Some(row))
+}
+
+/// Nothing is tried any more for a box that was never made, so it takes no room.
+pub fn release(orchestrator: &Orchestrator, box_id: Uuid) {
+    let released = orchestrator.store().sandbox_box_update(box_id, |row| {
+        if row.service_box_id.is_none() {
+            row.data["held"] = Value::Null;
+        }
+    });
+    noted(box_id, released.map(drop));
+}
+
+// ---- asking ----
+
+/// Whether the worker may create the box of `row` now. `false`: its threads show a question, and the answer brings the
+/// worker back.
+pub async fn may_create(state: &AppState, row: &SandboxBoxRow, service: &Arc<dyn SandboxService>) -> Result<bool> {
+    let orchestrator = &state.orchestrator;
+    let price = match state.settings.get().sandboxes.monthly_limit {
+        Some(_) => price(state, service.as_ref(), row.size.as_deref()).await,
+        None => None,
+    };
+    let status = match admit(orchestrator, row.id, price.as_ref())? {
+        Admission::Yes => {
+            // The limit was raised, or another month began, before anyone answered.
+            let limit = state.settings.get().sandboxes.monthly_limit;
+            let response = limit.map_or(json!({ "allow_once": true }), |limit| json!({ "limit_micros": limit.micros }));
+            close_cards(orchestrator, row.id, &ApprovalDecision::Submit { response })?;
+            return Ok(true);
+        }
+        Admission::AtLimit(status) => status,
+    };
+    let input = SandboxLimitCardInput {
+        project_id: row.project_id,
+        box_id: row.id,
+        service: row.service.clone(),
+        service_name: service.name().into(),
+        price_micros_per_hour: price.as_ref().map(|price| price.micros_per_hour),
+        currency: price.map(|price| price.currency),
+        status: *status,
+    };
+    let summary =
+        format!("Create another {} sandbox? This month's limit of {} is reached.", input.service_name, shown(&input.status.limit));
+    let open = cards(orchestrator, row.id)?;
+    for place in state.store.sandbox_box_threads(row.id)? {
+        if open.iter().all(|card| card.thread_id != place.thread_id) {
+            orchestrator.sandbox_card_open(place.thread_id, SANDBOX_LIMIT_TOOL, serde_json::to_value(&input)?, &summary)?;
+        }
+        if super::place::has_waiting(&state.store, place.thread_id) {
+            orchestrator.sandbox_waits_for_answer(place.thread_id, true)?;
+        }
+    }
+    Ok(false)
+}
+
+/// The open questions about one box.
+fn cards(orchestrator: &Orchestrator, box_id: Uuid) -> Result<Vec<ApprovalRequest>> {
+    let mut open = open_cards(orchestrator)?;
+    open.retain(|card| card.input["box_id"].as_str().and_then(|id| id.parse().ok()) == Some(box_id));
+    Ok(open)
+}
+
+fn open_cards(orchestrator: &Orchestrator) -> Result<Vec<ApprovalRequest>> {
+    let mut open = orchestrator.store().approvals_pending(None)?;
+    open.retain(|card| card.tool_name == SANDBOX_LIMIT_TOOL);
+    Ok(open)
+}
+
+fn close_cards(orchestrator: &Orchestrator, box_id: Uuid, decision: &ApprovalDecision) -> Result<()> {
+    cards(orchestrator, box_id)?.iter().try_for_each(|card| orchestrator.sandbox_card_close(card, decision.clone()))
+}
+
+/// The user answered a question about the limit.
+pub fn answered(orchestrator: &Orchestrator, card: &ApprovalRequest, decision: ApprovalDecision) -> Result<()> {
+    let asked: SandboxLimitCardInput = serde_json::from_value(card.input.clone())?;
+    let ApprovalDecision::Submit { response } = &decision else {
+        close_cards(orchestrator, asked.box_id, &decision)?;
+        worker::give_up(orchestrator, asked.box_id, &reached(&asked));
+        return Ok(());
+    };
+    if response["allow_once"] == true {
+        orchestrator.store().sandbox_box_update(asked.box_id, |row| row.data["limit_allowed"] = true.into())?;
+    } else {
+        raise(orchestrator, response["limit_micros"].as_i64().context("the answer neither allows it once nor names a limit")?)?;
+    }
+    close_cards(orchestrator, asked.box_id, &decision)?;
+    orchestrator.sandboxes().message_waits(card.thread_id);
+    Ok(())
+}
+
+fn raise(orchestrator: &Orchestrator, micros: i64) -> Result<()> {
+    let Some(limit) = orchestrator.settings().get().sandboxes.monthly_limit else { return Ok(()) };
+    let next = status(orchestrator, SandboxMonthlyLimit { micros, ..limit })?;
+    if next.reached {
+        let used = SandboxMonthlyLimit { micros: next.spent_micros + next.held_micros, ..next.limit };
+        let problem = Problem::new(ProblemKind::InvalidInput, "the new limit is not above what this month's sandboxes cost")
+            .with_subject(sandbox_subjects::MONTHLY_LIMIT)
+            .with_copy(
+                "This limit is too low now",
+                format!("Sandboxes cost about {} this month. Allow this one, or set a higher limit in Kybern's settings.", shown(&used)),
+            );
+        return Err(SandboxRefusal(problem).into());
+    }
+    orchestrator.settings().update(|settings| {
+        let mut settings = settings.clone();
+        settings.sandboxes.monthly_limit.as_mut()?.micros = micros;
+        Some((settings, ()))
+    })?;
+    Ok(())
+}
+
+/// The limit changed, or time passed: look again at every sandbox that waits for an answer about it.
+pub fn look_again(orchestrator: &Orchestrator) {
+    for card in open_cards(orchestrator).unwrap_or_default() {
+        orchestrator.sandboxes().message_waits(card.thread_id);
+    }
+}
+
+fn reached(asked: &SandboxLimitCardInput) -> Problem {
+    let status = &asked.status;
+    let detail = format!("limit {} micros {}, spent {}", status.limit.micros, status.limit.currency, status.spent_micros);
+    Problem::new(ProblemKind::Permission, detail)
+        .with_subject(sandbox_subjects::MONTHLY_LIMIT)
+        .with_copy(
+            "Sandboxes reached your monthly limit",
+            format!("Try again to allow this one, or raise the limit of {} in Settings → Sandboxes.", shown(&status.limit)),
+        )
+        .with_action(super::retry_action())
+        .with_secondary(super::run_here_action())
+}
+
+/// An amount for people, to the cent.
+pub fn shown(limit: &SandboxMonthlyLimit) -> String {
+    let cents = (i128::from(limit.micros) + 5_000) / 10_000;
+    let amount = format!("{}.{:02}", cents / 100, cents % 100);
+    if limit.currency == "USD" { format!("${amount}") } else { format!("{amount} {}", limit.currency) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(text: &str) -> DateTime<Utc> {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn a_month_begins_at_midnight_where_the_user_is() {
+        let month_in = |name: &str, now: &str| month(&TimeZone::get(name).unwrap(), at(now)).unwrap();
+        // New Year's Eve in Los Angeles is still December, and in Auckland it is January already.
+        let now = "2026-12-31T12:00:00Z";
+        assert_eq!(month_in("America/Los_Angeles", now), (at("2026-12-01T08:00:00Z"), at("2027-01-01T08:00:00Z")));
+        assert_eq!(month_in("Pacific/Auckland", now), (at("2026-12-31T11:00:00Z"), at("2027-01-31T11:00:00Z")));
+        // The clocks change during this one.
+        assert_eq!(month_in("Europe/Berlin", "2026-03-31T12:00:00Z"), (at("2026-02-28T23:00:00Z"), at("2026-03-31T22:00:00Z")));
+    }
+
+    #[test]
+    fn a_stretch_counts_only_what_lies_in_the_month_and_was_seen() {
+        let row = |seen: &str, ended: Option<&str>| RunningRow {
+            box_id: Uuid::nil(),
+            service: "fake".into(),
+            project_id: Uuid::nil(),
+            size: None,
+            price_micros_per_hour: Some(100_000),
+            currency: Some("USD".into()),
+            started_at: at("2026-11-30T20:00:00Z"),
+            seen_at: at(seen),
+            ended_at: ended.map(at),
+            at_least: false,
+        };
+        let (since, now) = (at("2026-12-01T00:00:00Z"), at("2026-12-02T00:00:00Z"));
+        let cost = |row| part(row, since, now, now).map(|part| (part.amount.unwrap().1, part.at_least));
+        assert_eq!(cost(row("2026-12-01T06:00:00Z", Some("2026-12-01T06:00:00Z"))), Some((600_000, false)));
+        assert_eq!(cost(row("2026-12-01T23:59:00Z", None)), Some((2_400_000, false)), "it runs");
+        assert_eq!(cost(row("2026-12-01T12:00:00Z", None)), Some((1_200_000, true)), "nobody knows since noon");
+        assert_eq!(cost(row("2026-11-30T21:00:00Z", Some("2026-11-30T21:00:00Z"))), None);
+    }
+}

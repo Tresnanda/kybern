@@ -2,7 +2,8 @@
 //
 //   AgentsList          Agents (live open, finished folded) | Processes (running only;
 //                       the segment hides when none run), inbox-style rows. Rendered by the `/agents` sheet, the
-//                       full-screen `/tasks` route and the iPad inspector.
+//                       full-screen `/tasks` route and the iPad inspector. Agents at work in sandboxes stand
+//                       under theirs, below the price and "Stop all" (`SandboxAgents.tsx`).
 //   RunningProcessesRow a compact transcript row ("3 processes running ›") that opens
 //                       the sheet on Processes, so a running thread never lists every
 //                       process at once. The transcript lane places it.
@@ -20,8 +21,10 @@ import { HeldSection, useThreadHeld } from "./HeldMessages";
 import { SectionHeader } from "../ui/List";
 import { Segmented } from "../ui/Segmented";
 import { agentSections, agentsSegments, liveProcessesOnly, rowParts, shownSegment, type AgentsSegment } from "./agentsListModel";
+import { SandboxAgentsHead, sandboxRows, useSandboxAgents } from "./SandboxAgents";
 import { Empty, Icon, T, Tap } from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
+import { ServiceTile } from "../ui/ServiceTile";
 import { AttentionDot, StatusGlyph } from "../ui/TaskGlyphs";
 import { MONO, radius, space, useTheme } from "../ui/theme";
 
@@ -188,7 +191,12 @@ export function AgentsList({
   const segments = agentsSegments(model);
   const segment = shownSegment(model, requested);
   const processes = model.processes.filter((row) => row.active);
-  const { live, finished } = agentSections(model.agents);
+  // Agents at work in a sandbox stand under it; everyone else keeps the usual groups.
+  const boxed = useSandboxAgents(threadId, model.children);
+  const now = useNow(!!boxed);
+  const boxes = useMemo(() => (boxed ? sandboxRows(boxed.groups, now) : []), [boxed, now]);
+  const placed = new Set(boxes.flatMap((box) => box.rows.map((row) => row.key)));
+  const { live, finished } = agentSections(model.agents.filter((row) => !placed.has(row.key)));
   const needsYou = live.filter((row) => row.phase === "waiting");
   const working = live.filter((row) => row.phase !== "waiting");
   const groups =
@@ -204,7 +212,7 @@ export function AgentsList({
     ) : (
       <StatusGlyph phase="working" size={12} animated />
     );
-  let first = !segments.length && !(segment === "agents" && waiting.held.length);
+  let first = !segments.length && !(segment === "agents" && (waiting.held.length || boxed));
   const isFirst = () => {
     const value = first;
     first = false;
@@ -229,12 +237,24 @@ export function AgentsList({
       ) : null}
       {/* Held messages wait at the top of Agents: the capsule's badge opens the sheet here. */}
       {segment === "agents" && <HeldSection {...waiting} senders={model.children} beforeOpen={beforeOpen} />}
+      {segment === "agents" && boxed && <SandboxAgentsHead threadId={threadId} agents={boxed} />}
       {groups
         .filter((group) => group.rows.length)
         .map((group) => (
           <Fragment key={group.key}>
             <SectionHeader title={group.title} count={group.rows.length} leading={headerIcon(group.key)} first={isFirst()} />
             <Rows rows={group.rows} onOpen={open} reduced={reduced} />
+          </Fragment>
+        ))}
+      {segment === "agents" &&
+        boxes.map((box) => (
+          <Fragment key={box.key}>
+            <SectionHeader
+              title={box.title}
+              leading={box.service ? <ServiceTile service={box.service} size={16} /> : <StatusGlyph phase="queued" size={12} />}
+              first={isFirst()}
+            />
+            <Rows rows={box.rows} onOpen={open} reduced={reduced} />
           </Fragment>
         ))}
       {segment === "agents" && finished.length ? (
@@ -250,7 +270,7 @@ export function AgentsList({
           {showFinished ? <Rows rows={finished} onOpen={open} reduced={reduced} /> : null}
         </>
       ) : null}
-      {segment === "agents" && !model.agents.length && !waiting.held.length && (
+      {segment === "agents" && !model.agents.length && !boxed && !waiting.held.length && (
         <Empty icon="person.2" title="No agents yet" detail="Agents this thread delegates to or starts appear here." />
       )}
     </View>

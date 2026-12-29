@@ -43,6 +43,8 @@ import { parentMachineOf } from '../nav/remoteChildren.ts'
 import { callThread, getState, prefetchThread, toggleProject as toggleProjectState, type StateThread } from '../state.ts'
 import { PREFETCH_HOVER_MS } from '../../../../packages/kybern-client/src/threadWarmth.ts'
 import { glyphOfMachine, machineHub } from '../machines/index.ts'
+import { SandboxBadge } from '../sandboxes/ThreadSandbox.tsx'
+import { SandboxMenuItems } from '../sandboxes/ThreadItems.tsx'
 import { MachineBadge } from './MachineBadge.tsx'
 import { forkTargetsOf } from '../fork/targets.ts'
 import { canProvision } from '../provision/targets.ts'
@@ -503,6 +505,7 @@ export const ProjectHeader = memo(function ProjectHeader({
           <MenuSeparator />
           <MenuItem
             id="remove"
+            testId="project-menu-remove"
             icon={N.archive}
             label="Remove project"
             destructive
@@ -639,7 +642,8 @@ export const ThreadRow = memo(function ThreadRow({
               </Label>
             )}
           </div>
-          {thread.worktree && <Icon source={N.worktree} size={12} color={muted(t, 0.55)} />}
+          {thread.sandbox && <SandboxBadge thread={thread} testId={`sandbox-${thread.id}`} />}
+          {thread.worktree && !thread.sandbox && <Icon source={N.worktree} size={12} color={muted(t, 0.55)} />}
           {machineGlyph && <MachineBadge glyph={machineGlyph} name={machineName} testId={`machine-${thread.id}`} />}
           {/* The trailing padding, less the row's 8px gap. */}
           <PadTween width={(reveal ? ACTIONS_PAD : hasGlyph || thread.pinned ? 28 : 8) - 8} />
@@ -712,15 +716,16 @@ export const ThreadRow = memo(function ThreadRow({
           {!thread.coordinator_project_id && (
             <MenuItem id="keep-out-of-older" testId="thread-menu-keep-out-of-older" label="Never move to Older" checked={!!thread.keep_out_of_older} onSelect={() => void updateThread(thread.id, { keep_out_of_older: !thread.keep_out_of_older }).catch((e) => toastProblem(e, { action: 'update the thread', projectId: thread.project_id }))} />
           )}
-          <MenuItem id="handoff" icon={N.handoff} label="Hand off to another agent" onSelect={() => setNav({ handoff: { threadId: thread.id, target: null } })} />
-          {forkTargetsOf(remote).length > 0 && <MenuItem id="fork-machine" icon={N.laptop} label="Fork to another machine…" onSelect={() => showDialog({ kind: 'fork', threadId: thread.id, ...(remote.machineId ? { machineId: remote.machineId } : {}) })} />}
-          {!thread.moved && forkTargetsOf(remote).length > 0 && <MenuItem id="move-machine" icon={N.laptop} label="Continue on another machine…" onSelect={() => showDialog({ kind: 'move', threadId: thread.id, ...(remote.machineId ? { machineId: remote.machineId } : {}) })} />}
+          {!thread.sandbox && <MenuItem id="handoff" icon={N.handoff} label="Hand off to another agent" onSelect={() => setNav({ handoff: { threadId: thread.id, target: null } })} />}
+          {!thread.sandbox && forkTargetsOf(remote).length > 0 && <MenuItem id="fork-machine" icon={N.laptop} label="Fork to another machine…" onSelect={() => showDialog({ kind: 'fork', threadId: thread.id, ...(remote.machineId ? { machineId: remote.machineId } : {}) })} />}
+          {!thread.sandbox && !thread.moved && forkTargetsOf(remote).length > 0 && <MenuItem id="move-machine" icon={N.laptop} label="Continue on another machine…" onSelect={() => showDialog({ kind: 'move', threadId: thread.id, ...(remote.machineId ? { machineId: remote.machineId } : {}) })} />}
           <MenuSeparator />
           <MenuItem id="right" icon={N.splitRight} label="Open to the right" disabled={!canOpenInSplit(thread.id, 'horizontal')} onSelect={() => { openThreadInSplit(thread.id, 'horizontal') }} />
           <MenuItem id="below" icon={N.splitDown} label="Open below" disabled={!canOpenInSplit(thread.id, 'vertical')} onSelect={() => { openThreadInSplit(thread.id, 'vertical') }} />
+          <SandboxMenuItems thread={thread} lead />
           <MenuSeparator />
-          {thread.worktree && <MenuItem id="cleanup" icon={N.worktree} label="Remove worktree…" onSelect={() => showDialog({ kind: 'worktree', threadId: thread.id, ...(remote.machineId ? { machineId: remote.machineId } : {}) })} />}
-          {thread.worktree && <MenuItem id="branch" icon={N.branch} label={thread.worktree.branch} disabled onSelect={() => {}} />}
+          {thread.worktree && !thread.sandbox && <MenuItem id="cleanup" icon={N.worktree} label="Remove worktree…" onSelect={() => showDialog({ kind: 'worktree', threadId: thread.id, ...(remote.machineId ? { machineId: remote.machineId } : {}) })} />}
+          {thread.worktree && !thread.sandbox && <MenuItem id="branch" icon={N.branch} label={thread.worktree.branch} disabled onSelect={() => {}} />}
           <MenuItem id="archive" icon={N.archive} label="Archive" destructive onSelect={() => void archiveThread(thread.id)} />
         </ContextMenu>
       )}

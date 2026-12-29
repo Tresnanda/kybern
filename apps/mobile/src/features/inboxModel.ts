@@ -13,6 +13,7 @@
 import type { AttentionSignals } from "../../../../packages/kybern-client/src/threadAttention.ts";
 import { attentionKind, pendingBadge } from "../../../../packages/kybern-client/src/threadAttention.ts";
 import type { Thread } from "../../../../packages/kybern-client/src/types.ts";
+import { sandboxFailed } from "../state/sandbox.ts";
 import { threadRows, type ThreadRow } from "../state/threadList.ts";
 
 export type Shelf = "pinned" | "running" | "attention" | "recent";
@@ -67,6 +68,12 @@ const window = (total: number, pages: number, first: number) => {
   return { shown, remaining: total - shown };
 };
 
+/** A sandbox that couldn't start asks like a failed turn does, and is waved off the same way. */
+export function sandboxFailedNow(thread: Thread, signals: AttentionSignals): boolean {
+  const dismissed = signals.attentionDismissals?.[thread.id];
+  return sandboxFailed(thread) && !(dismissed !== undefined && thread.last_seq <= dismissed);
+}
+
 /**
  * A top-level thread's status, most urgent first: a waiting request (a question is input, anything else approval),
  * the agent at work, a failed turn the reader has not waved off, a finished turn not yet seen. Null shows the time.
@@ -77,7 +84,7 @@ export function rowStatus(thread: Thread, signals: AttentionSignals, working: bo
   const kind = attentionKind(thread, signals);
   if (kind === "blocked" || thread.status === "awaiting-approval" || badge) return badge === "Needs input" ? "input" : "approval";
   if (working) return "working";
-  if (kind === "failed") return "failed";
+  if (kind === "failed" || sandboxFailedNow(thread, signals)) return "failed";
   if (signals.unread?.[thread.id]) return "done";
   return null;
 }

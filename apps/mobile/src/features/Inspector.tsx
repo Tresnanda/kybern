@@ -16,6 +16,7 @@ import { useLists } from "../state/useLists";
 import { AgentsList, useAgents, type AgentsSegment } from "./AgentsSheet";
 import { Changes } from "./Changes";
 import { Files } from "./Files";
+import { InSandbox } from "./Sandbox";
 import { PreviewPane } from "./Preview";
 import { Terminal } from "./Terminal";
 import { ThreadNotes } from "./ThreadNotes";
@@ -184,7 +185,9 @@ function Inspector({ threadId }: { threadId: string }) {
                   }}
                   keyboardShouldPersistTaps="handled"
                 >
-                  <Changes threadId={threadId} />
+                  <InSandbox thread={thread}>
+                    <Changes threadId={threadId} />
+                  </InSandbox>
                 </ScrollView>
               )}
               {tab.key === "preview" && (
@@ -203,7 +206,9 @@ function Inspector({ threadId }: { threadId: string }) {
               )}
               {tab.key === "files" &&
                 (project ? (
-                  <Files project={project} threadId={threadId} />
+                  <InSandbox thread={thread}>
+                    <Files project={project} threadId={threadId} sandbox={!!thread?.sandbox} />
+                  </InSandbox>
                 ) : (
                   <View style={{ padding: 16 }}>
                     <Empty
@@ -214,7 +219,9 @@ function Inspector({ threadId }: { threadId: string }) {
                   </View>
                 ))}
               {tab.key === "terminal" && (
-                <Terminal threadId={threadId} embedded />
+                <InSandbox thread={thread}>
+                  <Terminal threadId={threadId} embedded />
+                </InSandbox>
               )}
               {tab.key === "tasks" && (
                 <ScrollView

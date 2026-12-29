@@ -24,7 +24,9 @@ import { PATCHED_NATIVE } from './native/local-build.ts'
 import { chunkGap, CodeChunk, CodeHeader, lineChunks, markdownParts, partGap, Prose, textChunks } from './transcript/markdown.tsx'
 import { ThreadImage } from './transcript/ThreadImage.tsx'
 import { AccountNoticeRow } from './transcript/AccountNotice.tsx'
+import { SandboxNoticeRow } from './transcript/SandboxNotice.tsx'
 import { accountNotice } from '../../../packages/kybern-client/src/accountNotices.ts'
+import { sandboxNotice } from '../../../packages/kybern-client/src/sandboxRecovery.ts'
 import { MermaidBlock } from './transcript/MermaidBlock.tsx'
 import { UiBlock } from './ui/UiBlock.tsx'
 import { warmUiEngine } from './ui/engine/index.ts'
@@ -259,10 +261,11 @@ export function Transcript() {
       result.push({ key: `${key}:footer`, turn, estimate: 35, node: <Row><TurnFooter group={turn} threadId={threadId!} isLast={i === turns.length - 1} /></Row> })
       // Context refreshes (Coordinator): each is its own row after the turn it followed, settling in place.
       for (const block of turn.work) if (block.kind === 'rotation') result.push({ key: `${key}:${block.id}`, turn, estimate: 34, node: <Row><RotationRow block={block} threadId={threadId!} /></Row> })
-      // Account switches and waits, likewise one row each after the turn.
+      // Account switches and waits, and what became of the thread's sandbox, likewise one row each after the turn.
       for (const block of turn.work) {
         const account = block.kind === 'notice' ? accountNotice(block.data) : null
         if (block.kind === 'notice' && account) result.push({ key: `${key}:${block.id}`, turn, estimate: 30, node: <Row><AccountNoticeRow threadId={threadId!} text={block.text} notice={account} /></Row> })
+        else if (block.kind === 'notice' && sandboxNotice(block.data)) result.push({ key: `${key}:${block.id}`, turn, estimate: 50, node: <Row><SandboxNoticeRow threadId={threadId!} block={block} /></Row> })
       }
       // `/clear` and model/effort changes: one thin line each, between this turn and the next.
       for (const block of turn.markers ?? []) {

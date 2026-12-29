@@ -222,7 +222,7 @@ export function Changes({ threadId }: { threadId: string }) {
                 { text: "Commit changes", onPress: () => void commit() },
               ])
             }
-            onCreatePrs={(count) =>
+            onCreatePrs={thread?.sandbox ? undefined : (count) =>
               Alert.alert(
                 `${prButtonLabel(count)}?`,
                 "Kybern commits current changes, pushes each repository's branch and opens a draft pull request in each, linked to the others.",
@@ -298,7 +298,8 @@ export function Changes({ threadId }: { threadId: string }) {
                 icon="checkmark.circle"
                 onPress={status.dirty_files ? () => setAction(action === "commit" ? "" : "commit") : undefined}
               />
-              {!status.pull_request && (
+              {/* A sandbox's agent opens the pull request itself; the computer has no branch to push. */}
+              {!status.pull_request && !thread?.sandbox && (
                 <Row
                   title="Create a draft pull request"
                   detail={
@@ -411,7 +412,7 @@ function GroupedChanges({
   busy: boolean;
   onOpen: (path: string) => void;
   onCommit: () => void;
-  onCreatePrs: (count: number) => void;
+  onCreatePrs?: (count: number) => void;
 }) {
   const { colors } = useTheme();
   const files = groups.reduce((n, group) => n + group.files.length, 0);
@@ -479,7 +480,7 @@ function GroupedChanges({
           icon="checkmark.circle"
           onPress={dirty.length ? onCommit : undefined}
         />
-        {!!plan.create.length && (
+        {!!plan.create.length && onCreatePrs && (
           <Row
             title={prButtonLabel(plan.create.length)}
             detail={prCaption(plan.create, plan.unchanged, plan.noRemote)}

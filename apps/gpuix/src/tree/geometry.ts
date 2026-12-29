@@ -6,8 +6,13 @@
 // one continuous hairline through rows of any height (wrapped titles, expanded results) and through virtual lists
 // that recycle rows: nothing is measured, and a row's slices depend only on its own props.
 
-/** One device pixel at 2x. Every macOS display GPUIX targets is Retina; the app's other hairlines use it too. */
+/** One device pixel at 2x; the app's other hairlines use it too. */
 export const HAIRLINE = 0.5
+/**
+ * How thick a line is at a display scale. At 1x half a point lies between two pixels, and pieces of one stem that are
+ * painted in different ways (at rest, or after drawing in) can round to different ones: there a line is a whole pixel.
+ */
+export const lineAt = (scale: number | null) => (scale === 1 ? 1 : HAIRLINE)
 /** Radius of the last child's elbow, and the stem's gap around a chevron sitting on its junction. */
 export const ELBOW = 6
 /** Space between a tick's end and the icon it points at. */

@@ -19,6 +19,7 @@ export function TurnProblem({ threadId, error, problem, parts, projectId }: { th
   const thread = useApp((s) => (s.open.thread?.id === threadId ? s.open.thread : undefined))
   const provider = thread?.provider
   const readOnly = !!thread?.subagent
+  const boxed = thread?.sandbox ? thread : undefined
   const props = useMemo(() => {
     if (!provider) return null
     const view = describeTurnFailure({ error, problem }, { provider: provider.kind, instance: provider.instance })
@@ -26,13 +27,15 @@ export function TurnProblem({ threadId, error, problem, parts, projectId }: { th
       ? problemProps(
           view,
           {
+            threadId,
             retry: parts?.length ? () => resend(threadId, parts) : undefined,
+            ...(boxed ? { thread: boxed } : {}),
             chooseModel: readOnly ? undefined : () => { openThreadModelPicker(threadId) },
           },
           'turn-problem',
         )
       : null
-  }, [provider?.kind, provider?.instance, readOnly, error, problem, threadId, parts])
+  }, [provider?.kind, provider?.instance, readOnly, error, problem, threadId, parts, boxed])
   return props ? <div style={{ marginTop: 8 }}><ProblemRow {...props} /></div> : <TurnTextProblem error={error} projectId={projectId} />
 }
 

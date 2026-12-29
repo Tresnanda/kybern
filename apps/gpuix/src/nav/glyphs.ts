@@ -20,6 +20,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   Clock01Icon,
+  CloudIcon,
   CommandIcon,
   Edit03Icon,
   FilterIcon,
@@ -69,6 +70,7 @@ export const N = {
   note: glyph(Note01Icon),
   /** `ListChecksIcon` = CheckList. */
   tasks: glyph(CheckListIcon),
+  sandboxes: glyph(CloudIcon),
   schedules: glyph(TimeScheduleIcon),
   pullRequest: glyph(GitPullRequestIcon),
   /** `AnalyticsIcon`. */

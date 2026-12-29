@@ -14,6 +14,10 @@ use crate::ws::ConnectionCtx;
 /// Every RPC method's handler. The match below is one large future (each arm's await state is
 /// laid out inline), so it lives on the heap: callers and tests keep a small stack frame.
 pub async fn dispatch(state: &AppState, ctx: &ConnectionCtx, method: &str, params: Value) -> Result<Value, RpcError> {
+    // A thread in a sandbox: what needs its box goes there, and nothing else does.
+    if let Some(answer) = Box::pin(crate::sandbox::forward::answer(state, ctx, method, &params)).await {
+        return answer;
+    }
     // Repo identity refresh publishes projects.changed. Resolve a newly identified clone before clients read its next projection.
     if matches!(method, ProjectsList::NAME | MachinesInfo::NAME) {
         crate::network::spaces::reconcile(state).await;
@@ -88,6 +92,7 @@ async fn dispatch_part_1(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
                     features.push(kybern_protocol::features::ACP_AGENTS_V1.to_string());
                     features.push(kybern_protocol::features::FILES_THREAD_ROOT_V1.to_string());
                     features.push(kybern_protocol::features::KYBERN_UI_V1.to_string());
+                    features.push(kybern_protocol::features::SANDBOXES_V1.to_string());
                     features
                 },
             };
@@ -446,7 +451,10 @@ async fn dispatch_part_4(state: &AppState, _ctx: &ConnectionCtx, method: &str, s
         }
         ProjectsRemove::NAME => {
             let p: ProjectsRemoveParams = parse(params)?;
-            state.orchestrator.remove_project(p.project_id).map_err(note_err)?;
+            state.orchestrator.remove_project(p.project_id).map_err(|error| match crate::problem::typed(&error) {
+                Some(_) => bad(error),
+                None => note_err(error),
+            })?;
             ok(Empty {})
         }
         _ => {
@@ -512,6 +520,7 @@ async fn dispatch_part_6(state: &AppState, _ctx: &ConnectionCtx, method: &str, s
     match method {
         ThreadsCreate::NAME => {
             let p: ThreadsCreateParams = parse(params)?;
+            crate::sandbox::sign_in::give::may_join(state, &p).await.map_err(|problem| crate::sandbox::refusal(&problem))?;
             ok(state.orchestrator.create_thread(p).await.map_err(bad)?)
         }
         ThreadsGet::NAME => ok(thread_snapshot(state, parse(params)?).await?),
@@ -807,6 +816,7 @@ async fn dispatch_part_9(state: &AppState, _ctx: &ConnectionCtx, method: &str, s
                 EventPayload::TurnStarted { message, .. } => Some(message.clone()),
                 _ => None,
             });
+            let first = state.orchestrator.message_to_name(&thread, first);
             let generated = match &first {
                 Some(m) => state.orchestrator.generate_title(&thread, m).await.map_err(provider_err)?,
                 None => None,
@@ -1256,6 +1266,12 @@ async fn dispatch_part_13(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
             ok(crate::mcp_gateway::rpc::check(state, &p.name).await?)
         }
         McpIcon::NAME => ok(crate::mcp_gateway::icons::icon(state, parse(params)?).await),
+        SandboxServicesList::NAME => ok(crate::sandbox::services::connect::list(state, parse(params)?).await?),
+        SandboxServiceConnect::NAME => ok(crate::sandbox::services::connect::connect(state, parse(params)?).await?),
+        SandboxServiceDisconnect::NAME => ok(crate::sandbox::services::connect::disconnect(state, parse(params)?)?),
+        SandboxConnectStart::NAME => ok(crate::sandbox::services::browser::start(state, parse(params)?)?),
+        SandboxConnectGet::NAME => ok(state.sandbox_connects.get(&parse::<SandboxConnectFlowParams>(params)?.id)?),
+        SandboxConnectCancel::NAME => ok(state.sandbox_connects.cancel(&parse::<SandboxConnectFlowParams>(params)?.id).await?),
         SkillsList::NAME => {
             let p: SkillsListParams = parse(params)?;
             // A machine that has never had a free chat has no free-chat project yet; a new free chat's `/` list still needs one.
@@ -1707,6 +1723,9 @@ async fn dispatch_part_17(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
             .ok_or_else(|| RpcError::new(codes::NOT_AVAILABLE, "The machine network is unavailable on this machine."))
     };
     match method {
+        _ if method.starts_with("sandbox.sign_ins.") || method.starts_with("sandbox.github.") => {
+            crate::sandbox::sign_in::dispatch(state, method, params).await
+        }
         LoginBrokerStatusMethod::NAME => ok(broker()?.status(state).await),
         LoginBrokerBind::NAME => ok(broker()?.bind(state, parse(params)?).await?),
         LoginBrokerSet::NAME => ok(crate::network::broker::set_broker(state, parse(params)?).await?),
@@ -1719,6 +1738,37 @@ async fn dispatch_part_17(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
         | PeerLoginReleaseAll::NAME
         | PeerLoginUsage::NAME
         | PeerSecretsPut::NAME => Err(RpcError::new(codes::NOT_AVAILABLE, format!("{method} is only available between machines."))),
+        // Only a daemon in a box gets here with these (`sandbox::forward::answer`).
+        BoxOpen::NAME => ok(crate::sandbox::box_mode::open(state, parse(params)?).await?),
+        BoxAssetPut::NAME => ok(crate::network::asset_push::serve(state, parse(params)?)?),
+        BoxSignIn::NAME => ok(crate::sandbox::sign_in::give::take_sign_in(state, params).await?),
+        BoxGit::NAME => ok(crate::sandbox::sign_in::give::take_git(state, params).await?),
+        BoxAnswer::NAME => {
+            if let Some(home) = &state.box_home {
+                home.answered(parse(params)?);
+            }
+            ok(Empty {})
+        }
+        SandboxProjectGet::NAME => ok(crate::sandbox::project::get(state, parse(params)?).await?),
+        SandboxProjectUpdate::NAME => ok(crate::sandbox::project::update(state, parse(params)?).await?),
+        SandboxAgentsGet::NAME => ok(state.orchestrator.sandbox_agents(parse::<SandboxAgentsGetParams>(params)?.thread_id).map_err(bad)?),
+        SandboxAgentsStop::NAME => {
+            ok(state.orchestrator.sandbox_agents_stop(parse::<SandboxAgentsStopParams>(params)?.thread_id).await.map_err(bad)?)
+        }
+        SandboxSizes::NAME => ok(crate::sandbox::project::sizes(state, parse(params)?).await?),
+        BoxPrepare::NAME => ok(crate::sandbox::fill::prepare(state, parse(params)?).await?),
+        BoxCommits::NAME => ok(crate::sandbox::box_work::commits(state, parse(params)?).await?),
+        BoxSave::NAME => ok(crate::sandbox::box_work::save(state, parse(params)?).await?),
+        BoxRestore::NAME => ok(crate::sandbox::box_work::restore(state, parse(params)?).await?),
+        BoxLeave::NAME => ok(crate::sandbox::box_work::leave(state, parse(params)?).await?),
+        BoxActivity::NAME => ok(crate::sandbox::box_work::activity(state)?),
+        SandboxGet::NAME => ok(crate::sandbox::keep::get(state, parse(params)?)?),
+        SandboxSleep::NAME => ok(crate::sandbox::keep::sleep(state, parse(params)?)?),
+        SandboxDelete::NAME => ok(crate::sandbox::keep::delete(state, parse(params)?)?),
+        SandboxCheckOut::NAME => ok(crate::sandbox::keep::check_out(state, parse(params)?).await?),
+        SandboxesCost::NAME => ok(crate::sandbox::cost::cost(state, parse(params)?)?),
+        SandboxRetry::NAME => ok(crate::sandbox::recover::retry(state, parse(params)?).await?),
+        SandboxRunHere::NAME => ok(crate::sandbox::recover::run_here(state, parse(params)?).await?),
         _ => Err(RpcError::method_not_found(method)),
     }
 }
@@ -1807,7 +1857,7 @@ pub(crate) async fn actions_call(state: &AppState, gh: &str, method: &str, param
     }
 }
 
-fn ok<T: Serialize>(v: T) -> Result<Value, RpcError> {
+pub(crate) fn ok<T: Serialize>(v: T) -> Result<Value, RpcError> {
     serde_json::to_value(v).map_err(internal)
 }
 
@@ -1819,7 +1869,7 @@ async fn network_status(state: &AppState) -> Result<NetworkStatus, RpcError> {
         .ok_or_else(|| RpcError::new(codes::NOT_AVAILABLE, "The machine network is unavailable on this machine."))
 }
 
-fn parse<T: DeserializeOwned>(v: Value) -> Result<T, RpcError> {
+pub(crate) fn parse<T: DeserializeOwned>(v: Value) -> Result<T, RpcError> {
     serde_json::from_value(v).map_err(RpcError::invalid_params)
 }
 
@@ -1895,7 +1945,7 @@ fn gh_missing() -> RpcError {
 /// User-facing failures from the orchestrator: not found, busy, bad input. A typed cause picks the
 /// code and `data.problem` (a missing program is `PROVIDER_UNAVAILABLE`, not "not found"); text
 /// decides only what nothing typed says. The message is the whole error chain.
-fn bad(e: anyhow::Error) -> RpcError {
+pub(crate) fn bad(e: anyhow::Error) -> RpcError {
     use kybern_protocol::rpc::{Problem, ProblemKind};
     if let Some(problem) = crate::problem::typed(&e) {
         let code = crate::problem::code_for(problem.kind).unwrap_or(codes::INVALID_PARAMS);

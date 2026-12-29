@@ -1,0 +1,740 @@
+# Sandboxes: threads that run in a cloud box
+
+Agents can run in a cloud computer on the user's own account at a sandbox service (instabox, Boat and others).
+This is the contract between the parts of that feature: the shape, who owns what, and which seams to build on.
+
+Status: behind `Settings.sandboxes.enabled`, off by default. A thread runs in a box, survives lost connections and
+sleeps; what is still missing is listed per task at the end.
+
+## Words
+
+| Word | Meaning |
+| --- | --- |
+| Sandbox service | A company that rents out boxes. Never "provider", which is an agent harness in Kybern. |
+| Box | One virtual machine at a service, for one or more threads of one project. The UI says "sandbox". |
+| Home machine | The daemon that owns the thread, keeps the full copy and dials the box. |
+| Box daemon | `kybernd` in the box, in box mode. Clients never see it. |
+| Prepared box | A sleeping box set up for one project, copied for each new box. |
+| Place | A thread in a box: its own checkout, branch, saved work and event position. |
+
+## Shape
+
+```text
+client ──ws──> home daemon ──────────────── private link ───────────────> box daemon ──> agents
+               owns the threads              home always dials             does the work
+               home copy of every event      one socket per box, for       its own event log
+                                             all of its threads
+               `sandbox/` + sandbox tables    link token + daemon token     box mode, one project
+```
+
+- The home machine owns the thread. It is an ordinary `Thread` with a `sandbox` record. Project, title, pin and archive
+  state are the home machine's, and a box can't change them. A client that has never heard of sandboxes still works.
+- The box daemon runs the agent, its checkpoints, files, terminals and previews. No part of the orchestrator learns to
+  work on a remote folder.
+- A box belongs to one project on one service and holds one or more threads of that project. A thread is in at most one
+  box at a time. Each thread has a checkout and a branch of its own there.
+- The box is hostile: an agent has full control of it. Everything it sends is checked against a short allow-list.
+- **The box is the trust boundary, not the thread.** Threads in one box can read each other's files, change them, and
+  speak for each other. The home machine accepts only what names a thread *it* placed in that box, and nothing a box
+  says can reach another box, another project or a thread that runs elsewhere.
+- The thread and the project have the same ids on both sides, and a message keeps the id its client gave it. Nothing has
+  to be translated, and a request that is sent twice runs once.
+
+## Who owns what
+
+| Fact | Owner | Where |
+| --- | --- | --- |
+| Project, title, pin, archive, Older, settings | home | `threads`, `projects` |
+| Sandbox record of a thread | home | `threads.sandbox` (`Store::thread_set_sandbox`), sent as `Thread.sandbox` |
+| Box, its service id, state and identity | home | `sandbox_boxes` |
+| Which threads are in it, where, and each one's event position | home | `sandbox_box_threads` |
+| Turn state, messages, tool calls, approvals, checkpoints | box | copied home as events |
+| Files, git, terminals, previews | box | asked for through the link while it is awake |
+| Service API keys | home | secret store, never SQLite, logs or errors |
+| The box daemon's token | box | asked for at each connection (`box_mode::start_command`), kept in memory only |
+
+## Wire types
+
+`crates/kybern-protocol/src/sandbox.rs`, mirrored in `packages/kybern-client/src/types.ts`. Additive only: no
+`PROTOCOL_VERSION` change.
+
+- `ThreadSandbox` (`Thread.sandbox`): `service`, `box_id`, `name` (see Names; absent before there is one), `checkout` (the thread's folder in the box), `state` (what
+  the service says), `stage` (where the thread is in its life), `step` (while starting), `problem` (while failed),
+  `since`. A change is sent as a normal `thread_updated` event. `stage` is the thread's own (`working`, `idle`) unless
+  its box can't do anything: threads that share a box are asleep, starting or failed together. Threads with the same
+  `box_id` share a box, so a client needs no other list to show who is in it.
+- `SandboxRequest` (`ThreadsCreateParams.sandbox`): run a new thread in a sandbox. `box_id` joins an existing box of the
+  same project and service, waking it; without it a new box is made. A box of another project, or one that is being
+  deleted, is refused with `sandbox_box_unavailable`. `size` is an id from `sandboxes.sizes` for a new box; without it
+  the service's usual one is made. An unknown size, or one together with `box_id`, is refused.
+- `SandboxSettings` (`Settings.sandboxes`): `enabled`, and `agents` for what agents may do by themselves. Later tasks add
+  fields with serde defaults.
+- `features::SANDBOXES_V1` (`sandboxes.v1`) in `daemon.info.features`, listed whether or not the setting is on.
+- `sandbox_subjects`: the `Problem.subject` values clients word.
+- `sandbox.get`, `sandbox.sleep`, `sandbox.delete` and `sandbox.check_out`: for clients. A deletion names the threads the
+  user was told about and is refused with `sandbox_box_unavailable` when others joined since.
+- `sandbox.get` also says what a deletion now would lose (`unsaved_work`: each thread with the time of its last save), and
+  what a sandbox that vanished took along (`lost`). `sandbox.delete` takes the former as `without_saving` when the user
+  accepts that. `deleting` says that a deletion was asked for and still waits for that work. See "A way out".
+- `sandboxes.cost`, `sandbox.retry` and `sandbox.run_here` (`sandbox_cost.rs`): what sandboxes cost, and what a thread
+  whose sandbox failed can do ("Cost, limit and recovery").
+- `SandboxSettings.monthly_limit`, and the card `kybern_sandbox_limit` that asks when it is reached.
+- `SandboxStep`: `preparing_box` while the box daemon is downloaded and installed, `installing_agent` while the thread's
+  agent is.
+- `box.open`, `box.asset.put`, `box.answer`, `box.commits`, `box.save`, `box.restore`, `box.leave`, `box.activity` and the
+  notification `box.request`: only between the home machine and a daemon in box mode. Every
+  other daemon answers `METHOD_NOT_FOUND`. A `BoxRequest` names its thread.
+- `BoxOpenResult.starts`: the last starts of the box daemon, each with the newest event it found. `BoxGitParams` and
+  `BoxOpenParams` have `push_through_home`: whether pushes go through this machine.
+- `Thread.cwd` of a sandbox thread is a folder of the home machine that never exists, so no code here can take one of
+  its own folders for the box's.
+
+```text
+starting → working ⇄ idle → asleep → (wake) → working
+any stage → saving → deleted → (reply) → starting
+any stage → failed (messages kept)
+```
+
+### Changed since the first version
+
+- Threads share boxes: `SandboxRequest.box_id`, `BoxRequest.thread_id`, `sandbox_box_unavailable`.
+- `SandboxBoxRow` lost `thread_id`, `last_box_event`, `saved_at` and `saved` to the new `BoxThreadRow`, and got
+  `closing_at`. `RunningRow` lost `thread_id`. `sandbox_box_insert` takes the first thread's place, `sandbox_box_of`
+  returns the box and the place, and `sandbox_places_of` replaces `sandbox_box_history`.
+- New: the `box.*` methods with their types, `Store::box_event_store` and `Store::sandbox_box_rewind`, and
+  `ThreadSandbox.checkout`.
+- `ThreadSandbox.name`, and boxes named after their project instead of their id.
+- `BoxSpec.service_sign_ins` names agents, with `needed_sign_ins` beside it, `BoxInfo.service_sign_ins` says what a box
+  has, and `ServiceErrorKind::NoSignIns` that the account has none. `sandbox.sign_ins.prefer` replaced `use_service`:
+  the service's own sign-ins come first and need no permission. New for clients: `SandboxSignIn.prefer` and `.services`,
+  `SandboxServiceInfo.start` and `.sign_ins_bring_others`, `ThreadSandbox.slow_start`, and the sign-in method
+  `setup_token`.
+- A new message goes on after a failed turn: the box daemon makes the thread idle again when it takes the message.
+- `CommandOutput.cut`, and the error kinds `KeyExpired`, `KeyLimited` and `RateLimited` with a subject each.
+
+## Store
+
+Migrations v39 and v40 (`seen_at` and `at_least` of `sandbox_running`); accessors in
+`crates/kybern-store/src/sandboxes.rs`. Later tasks should not need another one: each table has a `data` JSON object for
+facts without a column, except `sandbox_running`.
+
+| Table | What | Written by |
+| --- | --- | --- |
+| `threads.sandbox` | JSON `ThreadSandbox`. A thread upsert never touches it. | foundation, 2b (stages) |
+| `sandbox_services` | Connected services and their last check. No key. | 2a |
+| `sandbox_projects` | Per project and service: setup steps, allowed env files, whether agents may create boxes | 2c, 3f |
+| `sandbox_prepared` | Prepared boxes | 2c |
+| `sandbox_boxes` | Every box, for one project | foundation; `awake_until`, `closing_at`, `deleted_at` 2b |
+| `sandbox_box_threads` | The threads of each box, those that left included: checkout, branch, event position, what was saved | foundation; `saved*` and leaving 2b |
+| `sandbox_running` | One row per stretch a box was awake, prepared ones too, with the price then and when it was last seen | `cost.rs` only |
+
+`Store::sandbox_box_join` keeps the rules on sharing in one transaction, and answers with a `JoinRefusal`. Set
+`closing_at` before the last save of a box that is to be deleted: from then on nobody can join it. Setting `deleted_at`
+takes every thread out. The place of a thread that left stays, with its saved work and its event position.
+
+`Store::box_event_store` stores one box event in its thread and moves that thread's position in the same transaction. It
+is the only writer that moves `last_box_event` forward. `Store::sandbox_box_rewind` moves it back when a box that lost
+power comes back without its last events: they are here already, and what follows them in the box is new. It compares the
+starts of the box daemon with the ones it knows (`data.starts` of the place), so it also notices when the box has
+written as many new events as it lost.
+
+A thread's `checkout_path` is relative to the box's `work_dir` (`sandbox::work_dir(&row)`). It never changes, also not
+in its next box, because agents look up conversations by folder. The thread a box is made for works in the project's
+folder itself, where a prepared box has everything installed. A thread that joins gets a worktree in a folder named
+after its id.
+
+Box and prepared rows have no foreign keys to threads and projects: a box must stay known until it is gone at the
+service, even when its thread or project went first. Change rows with the `*_update` closures, which run in one
+transaction.
+
+Secrets go in the secret store under `sandbox.service.<service>` (API key), `sandbox.sign_in.<provider>` (agent
+sign-ins) and `sandbox.github.token` (a pasted GitHub token).
+
+`data` keys of 2b: `sandbox_boxes.data.life` (the stored `BoxLife`, written by the keeper only) and, per place,
+`restore` (the saved work still has to go into this box), `saved_seq` (the thread's last event in the save) and `pushed`
+(branch to commit, for every branch this machine pushed for it).
+
+More `data` keys:
+
+| Where | Key | What |
+| --- | --- | --- |
+| `sandbox_boxes`, `sandbox_prepared` | `account` | The service account the box was made in. With another one connected it is left alone. |
+| `sandbox_boxes` | `asked` | The service was asked to make it, so one without a service id is looked for when it goes. |
+| `sandbox_boxes` | `deleting` | Kybern asked the service to delete it. It is taken back when that fails or the box runs again. |
+| `sandbox_boxes` | `lost` | The threads that lost work when the box went. |
+| `sandbox_box_threads` | `lost` | What `sandbox.get` says about it (`SandboxLost`). |
+| `sandbox_boxes` | `found_again` | It seemed gone and still exists with unsaved work, so the sweep doesn't delete it. |
+| `sandbox_boxes` | `left_waiting` | Messages that waited when the user asked to delete. They stay queued and go with the next one. |
+| `sandbox_projects` (per service) | `agents` | The agents its boxes come without. |
+| `sandbox_prepared` | `agents` | The agents it was given. |
+
+## Saving, sleeping, deleting
+
+One task, `keep.rs`, looks after every box. Workers, threads and clients tell it what happened (`Sandboxes::tell`), and
+once every 30 seconds it asks each awake box what still runs there. `life.rs` decides as a value, without a clock or a
+service: facts go in with their time, one action at a time comes out.
+
+```text
+turn ends ──> Save(thread) ── confirmed at home ──> quiet for 5 minutes ──> Sleep
+archived ───> Save(thread) ──> Remove(thread), or Delete with the last one
+14 days unused, or "Delete sandbox" ──> Wake if needed ──> Save(every unsaved thread) ──> Delete
+```
+
+- Work and conversation are per thread. Sleep, wake and deletion are the box's, so one busy thread keeps it awake, and one
+  failed save keeps it from being deleted. A failed save is tried again after 1 minute, doubling up to 12 hours.
+- Terminals in use, open previews and background jobs keep a box awake. Only an answer from the box just now can make it
+  count as idle, never what was seen before this machine slept or restarted.
+- A save is a job in the box with an id. It has up to three parts: a git bundle, the ignored files worth keeping and the
+  agent's conversation. The home machine checks each part, keeps the commits under `refs/kybern/sandbox/<thread>/` in the
+  project's checkout and the rest in `<data>/sandbox-saves/<thread>/`, and only then calls the thread saved. What never
+  comes along is in `leave_out.rs`.
+- Restoring is per thread: the next message of a thread without a box makes one, puts the work back and resumes the
+  agent. An agent that can't resume starts with the hand-off note, and the thread says so.
+- "Check out branch" makes a new worktree on a new branch. Nothing from a box touches a branch or folder of the user, and no
+  hook, filter or submodule from it runs.
+- **Files that start programs** are never taken from a box: settings, hooks, plugins, tools and MCP lists that a harness
+  or git runs by itself, in every folder. `runs_programs.rs` is the one list, and it also covers what the project's own
+  settings name or link to. Where such a file differs, the new worktree has the version of the project's checkout (its
+  `HEAD`), or none, and the notice names it. The box's version stays in the saved branch. This holds for "Check out
+  branch" and Run on this computer. A new harness, or a new file that one reads, goes into that list.
+- A save, an event or a picture is refused when less than 2 GiB would stay free on this machine's disk (`has_room`). The
+  work stays in the box and is saved later. There is no limit per box.
+- A message that was offered to the box counts as unsaved work (`Event::Given`) until a save that includes its turn.
+
+### A way out
+
+Every box costs money while it exists, so there is always a way to get rid of it, and nothing automatic loses work.
+
+- **Deleting without saving:** a deletion saves first. When that keeps failing, the user can delete all the same. The
+  client asks once `deleting` is set, shows `unsaved_work` and sends exactly that back as `without_saving`. The call is refused as a conflict when a thread
+  with unsaved work is not named, or was saved longer ago than the user was told. Only a person does this: no agent
+  tool, timer or sweep has it, and the CLI wants a terminal and the word typed out.
+- **Removing a project** is refused with `sandbox_project_has_boxes` while a thread of it has a box. The refusal's action
+  (`sandbox_delete`, `params.threads`: one thread of each box) leads to their deletion. Its prepared boxes are deleted by
+  themselves.
+- **The sweep** (`left::sweep`, at start and every hour) lists the boxes at each connected service and deletes those that
+  this machine's store asked for and no longer needs: a creation or deletion whose answer was lost, a cut-short prepared
+  box. The label is not enough: the box's id has to be in this store, with that service and account. Another machine's
+  box, or a stranger's with a copied label, is left alone. A box that still belongs to a thread is adopted instead.
+- **Notices about the box** (lost, found again, not deleted yet) are `provider_notice` events without a turn whose `data`
+  has `kind: "sandbox"`, and `lost` when it vanished with work. They stand after the thread's last turn, outside its folded
+  work. A client hides a loss that the thread's card says already.
+- **Disconnecting a service** names the threads that have a box there and keeps the rows, so connecting the same account
+  again finds the boxes.
+
+### A box that stops without warning
+
+A service may cut a box's power at any moment. The fake service always does.
+
+- Commits, the index and the saves are written out: git in the box runs with `core.fsync=committed`, and a save is on
+  disk (`power_loss::write_out`) before it is offered. Git's locks from before the box's start are removed.
+- Events the box lost stay here. A turn it doesn't know any more ends as interrupted, with a notice that the last moments
+  may be missing.
+- A message whose turn was lost can be answered again, so its answer may be there twice. What the box does again counts as
+  unsaved.
+- A woken box goes on with its queue at once. When it needs its home machine for that, it waits up to a minute for it.
+
+## Cost, limit and recovery
+
+`cost.rs` counts. Every amount is an estimate, running time times the hourly price, in whole millionths of a currency.
+
+- **A stretch** begins when a box is asked to run and ends when Kybern stopped it. Each look at an awake box moves
+  `seen_at`. A box found asleep or gone more than two minutes after that ends there and is `at_least`, because nobody
+  knows when it stopped. One that still runs after this machine was off counts as running all the time. A missing price is
+  asked for again at each look, and the amount is "at least" until there is one.
+- **The month** begins in the time zone of the caller, else of the limit, else of this machine.
+- **The limit** is only looked at right before a box is created (`cost::admit`), under one lock. A new box takes its price
+  for a whole hour at once (`data.held`), so two starts can't take the same room. At the limit every thread that waits
+  for the box gets the card; "allow once" stays with the box (`data.limit_allowed`), a no makes the threads fail with
+  `sandbox_monthly_limit`. Waking and joining never ask, and a prepared box is quietly not made. The limit counts the
+  boxes of this machine only.
+- **Agents** are refused at the limit, before a sandbox is created and before a sleeping one wakes for them
+  (`sandbox_may_spend`), and `kybern_agent_capabilities` says what is left. When the limit is reached only after that, the
+  card asks the user in the new agent's thread.
+- **The price of a box** an hour is in its row (`data.price`), as of its last start, for whoever shows the box.
+
+`recover.rs` is what a person can do. **Nothing goes from a sandbox to this machine by itself**: only `sandbox.run_here`
+does that, and a test holds every service failure against it.
+
+```text
+failed ──> sandbox.retry ─────> the same box again, or a new one with the saved work
+       └─> sandbox.run_here ──> saved work: a new worktree with it. Otherwise the project's usual folder or worktree.
+box vanished ──> nothing lost: the waiting messages go on in a new box
+             └─> work lost: the thread says since when, and fails if a message waits
+```
+
+- A message stays in its place in the queue and has one owner. A message that was offered to a box nobody reaches may
+  have started there, so running here is refused with `sandbox_unsaved`, like other work that isn't saved, until the
+  user agrees to leave it (`leave_unsaved`).
+- Only messages that this machine queued go on elsewhere. One that the box queued (`Given::Theirs`) is shown in the
+  conversation as not sent when the thread leaves the box (`recover::put_aside`), and `drain_queues` never sends one.
+- A turn that ran in a box can't be rewound here: its snapshot is only text the box sent. Snapshots made here have a ref.
+- The box that a thread left stops its work when it next connects (`data.left`), and is deleted with its last thread.
+- A failed thread always offers Try again and Run on this computer. `sandboxFixes` in `problems.ts` lists them after the
+  fix of the problem, `mainSandboxProblem` picks one of several problems, and `describeSandboxProblem` words it. The
+  daemon words problems with the service's name; the client's own words are for a daemon that sent none.
+
+What clients draw has its words and rules in `packages/kybern-client/src/sandboxCost.ts` and `sandboxRecovery.ts`:
+
+- **The month** is in Settings → Sandboxes on the desktop (`settings/SandboxCost.tsx`), by service, then by project and
+  sandbox, with the limit below it. The phone has the sum in Settings → Usage. Agent cost and sandbox cost are different
+  money and are never added up; the desktop's Usage page only links here.
+- **The limit card** offers this one sandbox first, then a named higher limit, then no. Any other amount is set in
+  Settings. A limit that is too low by then is refused in the card, with the daemon's own sentence. The phone stacks the three
+  as equal buttons.
+- **A failed or vanished sandbox** (`sandboxes/Failed.tsx`, the phone's `features/Sandbox.tsx`) has its card after the last
+  message with one thing to do next and Run on this computer beside it. The next thing is the fix, and once that is done
+  (`mended` in `sandboxes/store.ts`) Try again. When `sandbox_unsaved` refuses that, the person is asked, with the time of
+  the last save and Cancel first. A vanished one has a card only when work was lost.
+- From another machine or a phone the computer is named, and what must be fixed there is said, never a button.
+
+## While the home machine is gone
+
+The agent goes on, and its events come home later. Whether the box stays awake is then between the box and its service.
+
+| Service | What keeps it awake | How long, alone |
+| --- | --- | --- |
+| Asks its boxes (`Capabilities::activity_probe`, instabox) | A probe in the box that asks the box daemon (`probe.rs`) | While an agent works, up to `probe::ALONE`: 12 hours after the home machine was last heard of |
+| Doesn't ask (Boat) | The stop timer the home machine set ahead (`keep_awake`: 2 hours, renewed with 1 left) | 1 to 2 hours, then it stops, also in the middle of a turn |
+
+- **Busy** means: a turn runs, a background job runs, or something is being prepared in the box, such as a save. A thread
+  that waits for an approval or an answer isn't busy, and neither are the agents its agent started. Terminals and previews
+  are for the service to see.
+- **The box daemon decides**, at `/box/busy`: `{"busy": bool, "seq": <newest event>, "reason": "..."}`. The probe is a small
+  shell script that passes this on (needs `curl` in the box). No answer in 3 seconds, or no daemon, is "idle".
+- **The start command puts it there** (`--box-probe <folder>`), each time and only when it differs. So every copy and every
+  older box gets it, and a prepared box has none. It holds no identity and no secret. The folder needs root: without `sudo`
+  the box works as before, `sandbox_boxes.data.no_probe` is set, and the home machine logs it once.
+- **The home machine counts as there** while it asks the box for anything; when connected that is at least every 30 seconds.
+  Its own rules put the box to sleep then, whatever the probe says.
+- **The 12 hours are no wall.** They end a turn or job that never ends. Whoever controls the box can change the probe and
+  the daemon, or just use the CPU, which keeps it awake at instabox by itself. Only the service could stop that.
+- An instabox free plan ends each run after 2 to 8 hours, busy or not. The probe doesn't change that.
+- On Boat only an account key moves the timer. The token inside a box is refused, and no account key goes into one.
+
+## Pushing
+
+`push::path` is the one place that chooses. With a GitHub login in the box and an origin at GitHub, the agent pushes by
+itself, and this machine sees nothing of it. Otherwise `origin` in the box pushes into an empty local repository whose
+hook asks the home machine (`box_push.rs`, needs `curl` in the box), which pushes with the user's login. It may push only
+to the project's origin, never the default branch, and only branches that the threads it placed in this box created, by
+its own records. A force push is allowed only over a commit it pushed for them.
+
+A box can name any commit id. `keep::sent` is what this machine sent to that box or got from it, and the bundle that
+comes with a push must hold every other object its commits need. Without that a box could have a private commit of the
+user pushed by its id alone. The same check guards saves.
+
+The path follows the GitHub login. `box.git` says which one it is each time it is sent: when a box is connected, when the
+switch is changed, and when `gh` signs in or out on this machine, which the keeper sees at gh's `hosts.yml`.
+
+## Names
+
+`crates/kybern-daemon/src/sandbox/names.rs`. A box is called after its project, `acme-web-1`, and the service shows the
+same name.
+
+- The number is the lowest one no other box of this home machine uses for that name. A deleted box frees it. A thread
+  that comes back in a new box gets its old name when that is free.
+- The name is recorded before the box is asked for. When the service says it is taken (`ServiceErrorKind::NameTaken`)
+  the next number is recorded and tried, and at last the end of the box's id. The name is never how a box is found: that
+  is its label with the box's id, so a box of somebody else with the same name is left alone.
+- A person may rename the box at the service. Kybern takes the name over when it next reads the box's state, for every
+  thread in it. It never asks for that alone and never wakes a box for it.
+- What a service sends is text from outside: `names::clean` makes it one short line without control or direction
+  characters.
+- A box from before has `kybern-<id>`, which clients get in a short form. It isn't renamed.
+- An agent may call a sandbox by its name or id. Its own label (`row.data["label"]`) comes first, and the sandbox it
+  gets without asking for one is never found by name.
+
+## The service interface
+
+`crates/kybern-daemon/src/sandbox/service.rs`.
+
+- `SandboxServiceKind`: a service before anyone connected: `id`, `name`, `connect(api_key)`.
+  `browser_connect` is there when a person can approve Kybern on the service's own page instead of copying a key.
+- `SandboxService`: one account. `check_account`, `sizes`, `agent_sign_ins`, `create`, `copy`, `state`,
+  `list`, `wake`, `sleep`, `delete`, `run`, `open_link`, `keep_awake`.
+- `Capabilities`: what a service can't do or does differently. Callers branch on these, never on a service's id.
+  `activity_probe` names the folder of a service that asks its boxes whether they are busy.
+- `ServiceErrorKind`: what a caller may do about a failure (`passes()`: try again soon). `ServiceError::problem` words
+  it.
+
+Rules every implementation keeps:
+
+- One call is one attempt with its own time limit. The caller retries.
+- `create` and `copy` with the same `BoxSpec::id` return the box the first call made.
+- Every box carries `BOX_LABEL`. A box without it is never touched.
+- `BoxSpec::service_sign_ins` names the agents whose sign-in at the service itself a new box should have; empty means
+  none, whatever the account has. A box gets them when it is created or never, and a copy has none, so such a box is
+  created and `copy` refuses to make one. `Capabilities::names_sign_ins` is false where a box gets all of the account's
+  or nothing (Boat), and `sign_ins_bring_others` is true where they come with its other logins. `create` answers
+  `NoSignIns`, and makes nothing, when the service can tell that a needed one or all of them are missing.
+- Output that the service shortened is marked `CommandOutput::cut`. Don't read it as whole.
+- `state` never wakes a box, and a box that is gone is an answer.
+- `open_link` is asked again after every wake. Programs may be gone after a sleep.
+- Keys, tokens and links never reach an error message, a log or `Debug`.
+
+### Connected services
+
+`state.sandboxes.service(id)` is the way to a connected account (`services::connect::open` behind it). It reads the key
+from the secret store and wraps the service so that a box is only changed when this machine's store has it: record a box
+before asking for it, and its `service_box_id` as soon as the service answers. A box that only carries the label is
+listed and left alone.
+
+- `sandboxes.services.list`, `.connect` and `.disconnect` are the client methods. A key is checked before it is kept,
+  shared sealed with the person's other machines, and never sent back. Another machine that got the key shows the
+  service as connected and learns the account at its first check.
+- Disconnecting forgets the key on this machine only. It first names the threads that still have a box there.
+- The program behind `open_link` listens on `0.0.0.0` in the box: Boat doesn't reach a localhost one.
+- After `create` or `copy`, call `wake` to wait until commands run. On Boat it also closes a box that an organization
+  would share with its members, so nothing secret goes in before it.
+- A command runs for 10 minutes at most on both services. Start longer ones in the background and look again.
+
+### Connecting in the browser
+
+`services/browser.rs`, and `services/instabox_claim.rs` for instabox, the only service with it. Boat has pasted keys only.
+
+```
+sandboxes.connect.start ── ask instabox for a page and a code ── waiting: the client opens the page
+                                      │ the person approves
+         connected <── kept like a pasted key <── checking: rights, then the account <── the key, sealed as "approved"
+```
+
+- The daemon runs the flow, one per service. A second start joins it. Clients get `sandboxes.connect.changed` or ask
+  `sandboxes.connect.get`; closing the sheet or Ctrl+C in the CLI is `sandboxes.connect.cancel`. A finished flow stays
+  readable for a while. A daemon that stops ends it, and the person starts again.
+- A client sees the page, the code and the state. The claim token and the key never leave the daemon. The page must be
+  https on `instabox.sh` or a subdomain, and the code is cut to letters, digits and dashes.
+- instabox hands the key out only once, so it is sealed under `sandbox.approved_key.<service>` before anything that can
+  fail. It moves to `sandbox.service.<service>` when the account answered; until then the key that was there stays. If
+  instabox can't be reached for the check, the next start tries the waiting key first and asks for a new approval only
+  when it is refused.
+- Kybern asks for `machines:read`, `machines:write` and `machines:delete`, and refuses a key with less, saying what is
+  missing. A new call to instabox that needs another scope has to be added to `RIGHTS`; connected keys don't get it by
+  themselves.
+- The key is called "Kybern on <machine>". Nothing about the person is sent.
+- `kybern sandboxes connect instabox` prints the page and the code and waits. With a key on its input it works as before.
+
+## The connection
+
+`sandbox/mod.rs` (`Sandboxes`, on `AppState`), `worker.rs`, `place.rs`, `link.rs`.
+
+```text
+Sandboxes::run ── one worker::work per box ── bring_up: create or wake, start the daemon, check its identity, open the link
+                                           └─ serve ── one place::run per thread ── events in, messages out
+```
+
+- The home machine always dials. One WebSocket per box carries calls, every thread's events and the box's requests;
+  bytes go over HTTP next to it, and each terminal a client follows has a socket of its own.
+- After every wake and every drop the worker starts over: `state`, `wake` if something needs the box, the start command,
+  `open_link`. So a new address, a new link token and programs that are gone need no special case.
+- A box is created or woken only when something needs it (`Sandboxes::message_waits`, or `link(.., wake: true)`). The
+  worker follows a box that was awake through drops, and leaves one that sleeps alone.
+- The box daemon listens on `0.0.0.0`, because a service's private address may not reach a program on localhost. All of
+  its routes need its token, except `/health`, `/box/busy`, which says only whether anything runs, and the push hook's,
+  which has a secret of its own.
+- The first identity a box daemon shows is pinned. Another one later, or one that another box has, is refused before
+  anything is sent.
+- Threads don't wait for each other. A thread that falls behind or fails loses its own stream and subscribes again from
+  its last stored event; the reader goes on for the others.
+- Falling asleep and being needed can happen together. The worker takes a sleep order before it clears `wanted`, and after
+  the sleep it looks again whether a message or a request waits. So whoever asks in between wakes the box again.
+- `stages::logged` writes when each part of bringing a box up began, how long it took and why it failed, without
+  addresses: they can hold tokens. Use it for every new part.
+- Waits are in `SandboxTiming`, so tests run on short ones.
+
+A message goes through the home machine's queue, always: `threads.send` answers `queued: true`. It is offered to the box
+under its own id on every new connection until the box's `turn_started` takes it out of the queue, so it runs once
+wherever the connection ends. `place::Given` says who has a waiting message, and with that who may change or remove it.
+
+### Why not what was there
+
+- `network/peers.rs` and its sessions take their authority from membership in the owner's network, and serve every
+  `peer.*` method to the other side. A box must not be a member of anything.
+- `network/relay.rs` passes a client's own device token to the target machine.
+- `HistoryImported` (moving a thread) carries a summary in text, once. `remote_delegation.rs` follows only results.
+
+What did fit is used: a box daemon is an ordinary daemon with ordinary methods and `events.subscribe`, attachments go
+with `asset_push`, previews keep their ticket routes, and events go through the store's one append path.
+
+## The forwarding rule
+
+`sandbox/forward.rs`. `rpc::dispatch` asks `forward::answer` first, for every request. Each method has exactly one
+route:
+
+| Route | Meaning |
+| --- | --- |
+| `Home` | Answered here as for any thread: from the conversation, or not about a box. Never wakes one. |
+| `Box` | The box answers, and is woken for it: somebody wants something done there. |
+| `AwakeBox` | The box answers if it is awake. Otherwise the answer is the problem `sandbox_asleep`. |
+| `Queue` | A waiting message: whoever has it changes it. |
+| `Refuse` | Not possible in a sandbox: it would use this machine's files or accounts. |
+
+A new method fails the test `every_method_has_one_route` until someone puts it in a list; until then it is refused for
+sandbox threads. A forwarded method goes in the `forwarded!` list, which also reads the box's answer as the method's own
+result type. What a client could use on this machine (terminal ids, preview tickets, task positions) is checked in
+`accept`. HTTP routes for files, pictures and previews do the same in `sandbox/http.rs`; a client never learns the box's
+address, and the home machine sets the security headers of what it passes on.
+
+## What a box may send
+
+Three things reach the home machine, each through one gate:
+
+1. **Events** of a thread, on that thread's subscription: `home_copy::judge` names every kind of event and says whether
+   it is kept, skipped or refused. The project, title, pin, archive state, account and choices are the home machine's,
+   so the box's own thread row is only read for its status. `Store::box_event_store` refuses an event that uses another
+   thread's turn, message, approval or task id, and `touches_ours` one that would answer this machine's own card or
+   change a message that this machine queued. Checkpoints hold object ids or are refused, and the agent's own
+   conversation and turn ids are dropped, because git and agents here would get them later. Media is fetched by hash and kept only when its bytes match. Counts and
+   sizes are bounded.
+   What an event says stays the box's word after the thread went home. Code that gives a stored id, path or text to a
+   program checks it there too: the functions of `kybern-git` refuse ids that aren't object ids.
+2. **Answers** to requests the home machine made, read as the expected type.
+3. **Requests** (`box.request`): `allow::answer` is the whole list. The thread has to be one the home machine placed in
+   that box. `renew_sign_in` is described under Sign-ins, `push` under Pushing, `tool` and `mcp` under Tools and MCP
+   servers in a box. Check there that everything `params` names belongs to that thread. From the box's side a request is
+   `state.box_home.ask(thread_id, kind, params)`.
+
+A refused event is logged and skipped, and the position moves on. A thread in a box can speak for the others in it; that
+is the trust boundary, not a gap.
+
+A title is made at home, from the message as it was written here, in an empty folder that is removed again.
+
+## Box mode
+
+`sandbox/box_mode.rs`: `kybernd --box-id <id> --box-root <work_dir>`, started by `kybernd --box-start …`, which prints
+the port, token and identity.
+
+- One project, the threads the home machine opens (`box.open`), and one client. No machine network, login item, update,
+  title helper or session import. `box_mode::allows` lets through what the home machine forwards and
+  nothing else, and the router has only the routes a thread needs. The addresses for the agents' tools answer only to
+  programs in the box.
+- The program is `<work_dir>/.kybern/bin/kybernd`; putting it there is part of preparing a box (2c). Its data is in
+  `<work_dir>/.kybern/<box id>`. A copied box starts with a new id, so it makes a new identity and token and removes the
+  data it was copied with.
+- `box.open` expects the project at `projects/<name>` under `work_dir`. The first thread works there, on its branch
+  `kybern/<thread id>`; a thread that joins gets a worktree.
+
+## Getting a box ready
+
+`sandbox/prepare.rs` decides what happens, at home; `fill.rs` does it in the box, one `BoxTask` at a time over
+`box.prepare`; `project_files.rs` is what goes over the connection.
+
+```text
+worker: before_box ──> asks about env files (a card), and until the answer makes and copies nothing
+        get_box ─────> copies the prepared box, or creates an empty one; then `wake`
+        install ─────> the daemon of this version, downloaded by the box, checked against the published SHA-256
+place:  before_open ─> project, skills, the thread's agent if it is missing, plugins, the thread's checkout with the user's work, env files
+        after_open ──> the setup steps, or the agent is told to work them out
+```
+
+- **The project** goes up once as a git bundle, in pieces that go on after a broken connection, without a size limit. A
+  public one is cloned from its origin, and only what is missing there comes from this machine. A new checkout brings only
+  the commits and files the box lacks. The remote in the box has no login in its address.
+- **The start** of a thread (`data.start` of its place) is captured when it asks for a box: the user's checkout with
+  staged, changed and new files, or a commit of another branch.
+- **Setup steps** belong to the project, for every service: `sandbox_projects` with an empty service. The first agent
+  writes them to `<work_dir>/.kybern/setup.json`; they are shown as a card (`kybern_sandbox_setup`) and run nowhere
+  before the user answers. A failed step is a notice in the thread, which opens all the same.
+- **Agents** (`agent_apps.rs`): the driver says whether the thread's agent can run in the box. If not, the agent's own
+  installer runs there, for that agent only and before any sign-in is sent: the official scripts for Claude Code, Codex
+  and OpenCode, npm for Pi and Cursor's SDK, which need Node.js in the box. A failure stops the thread with
+  `sandbox_agent_not_installed` and the installer's output; the next message tries again. An agent that had to be
+  installed is noted for the project, and its prepared box is made again with it, so copies have it.
+- **Files that setup steps create** are in the thread's checkout like any other. When git doesn't ignore them, they show
+  up as the thread's changes: git, which agents use themselves, can't tell them apart. The instruction to the agent that
+  writes the steps asks for steps that leave none.
+- **Cards** of this machine (`orchestrator/sandbox_cards.rs`) have a nil `turn_id` and outlive a restart. Only the user
+  answers them, never an agent or a box; a box's card with a `kybern_` name is refused.
+- **A prepared box** is made from the committed repository, the approved steps, skills, agents and plugins, never from a box an
+  agent used. `install::CLEAN` removes its daemon's data and env files the steps made, then `install::CHECK` looks for
+  identities, logins and env files. One finding, or an answer that was cut short, and it is deleted. It is made again
+  for other steps or after 7 days, after a thread started, and the old one serves until then. A failure is tried again
+  after an hour.
+- A copy runs the steps again only when its dependency files differ from the prepared box's, or in a worktree.
+- **Sizes:** `sandboxes.sizes` lists every size the account can have, smallest first, with `default` on the usual one;
+  `Thread.sandbox.size` is the id the box was asked for with. `get_box` passes the wanted size to a copy too.
+- `KYBERN_BOX_DAEMON_URL` names another folder (`https://` or `file://`) with `kybern-<target>.tar.xz` and its
+  `.sha256`, for a build that isn't released.
+
+## Agents that use sandboxes
+
+`kybern_agent_delegate` has a third workspace, `sandbox` (`DelegationWorkspace::Sandbox`). The rules are in
+`orchestrator/sandbox_agents.rs`; the daemon applies them, and the tool's text only describes them.
+
+- **Which sandbox.** Without a name, all agents of one caller share one. `sandbox: "heavy"` is a name of the caller's
+  own: the first use makes the sandbox (`service`, `size`) and later calls with that name join it. An existing one is
+  given by its id. The choice and the place are made under one lock (`Sandboxes.choosing`), so calls at the same time
+  get the same new sandbox and can't pass a limit together.
+- **Permission.** Per project `agents` is `ask`, `allowed` or `off`. With `ask`, the first use in a turn shows a card
+  (`SANDBOX_AGENTS_TOOL`), which only the user can answer: for this turn and service, or for the project from then on. Nothing the
+  agent says or reads counts, also not the user's message, because the daemon can't tell a request from a quote in it.
+- **Limits** (`SandboxSettings.agents`): sandboxes made by agents that exist at once (5, over all projects, sleeping ones
+  too), the most CPUs of a size they may pick (`max_cpus`, 16; a size without that fact is refused unless it is the usual
+  one), and agents in sandboxes per thread (12, those they start themselves included).
+  `max_active_children` counts only agents on this machine. `sandbox_may_spend` holds the monthly limit ("Cost, limit
+  and recovery"). An agent's message to a thread whose sandbox sleeps wakes it, so it
+  takes the project's permission too, unless the thread is its own child and `agents` isn't `off`.
+- **Results.** The branch `kybern/<thread id>` is in the caller's repository from the start and moves with every save, so
+  it is there when the box sleeps or is gone. Base commit and diffstat are as for a worktree.
+- **What clients draw.** `sandboxes.agents.get` and the notification `sandboxes.agents.changed` have the sandboxes, the
+  number of running agents and the price per hour below a thread; `sandboxes.agents.stop` stops them all. The words, the
+  grouping by sandbox and the two cards are in `packages/kybern-client/src/sandboxAgents.ts`. The desktop has the line in the
+  composer's tray (`sandboxes/agents.ts`, `requests/ComposerTray.tsx`), the phone at the end of the conversation and on top of
+  the Agents sheet (`src/features/SandboxAgents.tsx`). "Stop all" doesn't ask first, because the daemon saves the work.
+
+## Tools and MCP servers in a box
+
+An agent in a box sees the tools of `allow::TOOLS` (`orchestrator/box_tools.rs` has their text). The box's daemon does
+what is about its own files and asks the home machine for the rest; the home machine runs the tool for its own record of
+the thread, under that thread's permission mode (`orchestrator/sandbox_tools.rs`).
+
+- **Calls** (`calls.rs`). A question can wait longer than a connection lasts. The box gives a call an id and asks again
+  until there is an answer; the home machine runs each id once. Calls are counted per box and kind: 300 a minute, and per
+  hour 120 changes, 40 questions and 60 pages.
+- **Desk.** While a turn runs in a box, a session without an agent stands in for it at home. It holds the questions that
+  tools ask. It closes with the turn, and when the box sleeps, is gone, or the thread is archived. The cards are marked in
+  `meta` (`home_card:…`), so an answer to them isn't sent to the box, which doesn't know them.
+- **Arguments** are read as if an attacker wrote them. No path is opened at home: the box puts a page's pictures into
+  the page, writes a secret into its own file, and finds the page to preview. Only loopback addresses and paths of the
+  box can be previewed. Notes and tasks are those of the thread's project, and the thread's own note.
+- **Agents in a box** can start agents in the same box only. The home machine makes the thread, with at most the
+  caller's permissions and under the same limits. A child starts from a commit of the caller's files.
+  A harness brings its sign-in into the box, so an agent may only start those that somebody outside started a thread with
+  in this box, or any when the project's `agents` is `allowed` (`agents_for_boxed`).
+- **Pull requests:** `kybern_pull_request_create` pushes the thread's own branch by the rule under Pushing and runs `gh`
+  at home. It asks first unless the thread is in Auto or Full access.
+- **MCP servers** (`mcp_gateway/boxed.rs`). The box gets the names. Each request goes home, where the thread's servers
+  are looked up again and the credentials are added. Servers can't ask the agent for anything back, and there is no open
+  stream. A box can call them without the user, so a program on the home machine, or an address in its network, is only
+  offered when `McpServer.in_sandboxes` is `true`; servers on the internet are, unless it is `false`. A name is looked
+  up again for each connection of such a server, which only goes to a public address (`internet_client`). Servers of other
+  machines aren't offered. New servers appear in the agent's next session.
+
+## Testing with the fake service
+
+`sandbox/fake.rs`, used by `sandbox/tests.rs`. Tests are clients of the home machine, and each box is a real daemon in
+box mode.
+
+- `World::new()` has a home machine with the fake service connected, and a project that is in every box
+  (`FakeService::image()` is what a new box has on its disk). `Cluster::alone` needs no loopback aliases, so these tests
+  run on macOS too.
+- A message is a script for the agent, one step in each line: `say`, `write`, `picture`, `ask`, `wait <gate>`, `fail`.
+- `fail(op, kind)` for one call to the service, `breaks(op, kind)` for all of them, and `calls(op)`; `falls_asleep`,
+  `loses` and `set_capabilities` for what a service does by itself. `hold(op)` keeps a call from ending,
+  `lose_answer(op)` does it and says nothing, `miss_deletion` says a box is deleted that isn't, and `stranger(label)`
+  adds a box of somebody else.
+- Every stop of a fake box is a kill: no code of its daemon runs afterwards. `daemon_dies` kills it in a box that stays
+  awake, and `has_written` makes the next kill put the box's disk back to that moment.
+- `has_no_agents(installer)`: boxes come without agents, and every download gives this script (`None`: it fails). `run`
+  starts the box daemon in this process and really runs any other command.
+- `wire(box_id)`: `cut()`, `cut_after(bytes)`, `refuse(true)`, and `tamper(|frame| …)` for a box that lies.
+- `probe(box_id)` and `is_busy(box_id, at)`: what the service hears from the box's probe, which really runs, and whether it
+  leaves the box awake. Off until a test sets `activity_probe`.
+- `same_as_box(thread)` compares the whole conversation on both sides. Use it at the end of a test that loses something.
+- Each box has a `work_dir` of its own here, unlike at a real service. Don't put it in anything that is copied.
+
+## Sign-ins
+
+`crates/kybern-daemon/src/sandbox/sign_in.rs`. An agent uses the sign-in that the user has at the sandbox service itself.
+Where there is none, it uses Kybern's own: the user signs in to an agent once, and every box on every service can use
+that. Kybern's are apart from the user's accounts: making, using or removing one changes no normal login.
+
+Which one is used is decided for each agent (`sandbox.sign_ins.prefer`): `automatic` is the rule above, and `kybern` never
+uses the service's.
+
+### Kybern's own
+
+| What | Comes from | A box gets |
+| --- | --- | --- |
+| Claude Code | `claude setup-token`, made here or pasted, or an API key. Never the normal login: each renewal of that one ends every copy of it. | The token, for Claude Code only |
+| Codex | The ChatGPT account of the home machine | An access token that ends by itself. What renews it stays at home. |
+| Cursor, OpenCode, Pi | An API key | The key |
+| GitHub | The home machine's `gh` login, or a pasted token | The token, for the host of the project's origin |
+
+- **At home** they are sealed in the secret store. The agents' are shared between the user's own machines; the newest
+  change wins. A `gh` login is read when it is needed and stored nowhere else.
+- **On the way** they go over the private link with `box.sign_in` (one agent) and `box.git` (git identity and GitHub),
+  each time the home machine connects and when one changes. Never as an argument or in a file. A thread whose agent has
+  none keeps its messages at home and says so; they go when the user signs in.
+- **In the box** they stay in the box daemon's memory. An agent process gets the sign-in of its own agent and no other;
+  terminals get the GitHub login. Events are searched for them, so one that an agent prints isn't stored.
+- **Again:** a box asks with `renew_sign_in`. It is answered only for the agent of a thread that the home machine's own
+  records place in that box and that isn't archived, at most six times in ten minutes for each agent. It can't choose
+  the account. When the last thread of an agent is archived, the box is told to forget its sign-in.
+- **A pasted setup token** is known by its form, however it was copied: wrapped, with spaces, or as the whole `export`
+  line. No call says whether it works without using the plan, so only the form is checked, and its end date is unknown
+  until a box is refused with it.
+- **Preparing and saving** never ask for a sign-in, so none is in a prepared box or in what is saved home.
+- **Missing or refused** ones are a problem with a button (`sandbox_agent_signed_out`, `sandbox_github`). Without a
+  GitHub login a box starts all the same, and pushes go through the home machine.
+
+### The service's own
+
+`sign_in/at_service.rs`. Kybern never sees one of these, only which agents there are.
+
+- **A new box asks for every agent** that the service has connected, Kybern can run and is on `automatic`, not only for
+  the first thread's: they can't be added later, and other threads can join. **So every agent in that box can use all of
+  those accounts.**
+- **Which there are** is what the service says. instabox tells a key nothing, except that a workspace's key can use none.
+  Boat tells a key with `account.admin`. When nobody can say, the service's are tried. instabox refuses a box with one
+  that is missing and doesn't say which, so fewer are asked for until it agrees, seven calls at most. A Boat box is
+  looked into before its daemon starts: the look prints the names of agents and nothing else. What was seen counts for a
+  day (`sandbox_services.data.sign_ins`), so somebody without any there keeps the fast start.
+- **In a box** what it has stays with it (`sandbox_boxes.data.service_sign_ins`). An agent that isn't among them uses
+  Kybern's. When there is neither, `threads.create` refuses to join before the thread exists, and a new box isn't made for
+  an agent that nobody signed in to.
+- **The agent process** keeps the variables and files the service put there, untouched. They are blanked for an agent that
+  uses Kybern's.
+- **Refused in a turn:** the thread says that the sign-in at that service ended. Kybern's never takes over by itself in a
+  conversation; the button's `params.prefer` says that it means `sandbox.sign_ins.prefer`, and signing in to Kybern after
+  the refusal counts as the choice too. When a thread's next box signs in another way than its last, the thread says so.
+- **It starts slower:** such a box is no copy of the prepared one, so the project goes up and the approved steps run at
+  once in the new box. `SandboxServiceInfo.start` says it before, `ThreadSandbox.slow_start` while it starts.
+- **At Boat it is all or nothing** (`Capabilities::sign_ins_bring_others`): a box with the account's agent sign-ins also
+  has its other variables and its GitHub login. So where the user turned the GitHub login off, for all sandboxes or for the
+  project, such a service is asked for none and agents use Kybern's. When Kybern has none either, no box is made, and the
+  problem names that switch.
+- **"Always Kybern's" is about what an agent uses**, not about what is in the box. At Boat, a box made with the service's
+  sign-ins for another agent has this agent's too. Its process gets Kybern's, with the service's variables blanked, but a
+  login file that the service wrote stays, and other processes in the box can read it. Only when every agent is on
+  `kybern`, or GitHub is off, does a box there have none.
+- **Turning GitHub off counts for new boxes.** One that was made with the service's sign-ins keeps what it was given,
+  also for a thread that joins it later, until it is deleted.
+
+### What this doesn't do
+
+- **The box is the boundary.** Every process in a box can read the others, so whoever controls one thread there can get
+  what the others in that box were given.
+- **What was handed out can't be taken back by Kybern.** Turning a sign-in off, removing it or deleting the box stops new
+  use. A running program keeps its environment, and one in the box may have copied a token. The Claude token, an API key
+  and a GitHub token work until they are revoked where they were made.
+- **An agent that wants to hide a token in its output can.** The search in events is against accidents. The agents'
+  programs also keep their own logs in the box, which Kybern doesn't change, and a terminal shows what is typed in it.
+
+## What each later task owns
+
+Files are under `crates/kybern-daemon/src/sandbox/` unless a path is given. `mod.rs`, `service.rs` and everything for
+the connection, forwarding, home copy, box mode and the fake service belong to the foundation: change them in small,
+separate commits.
+
+- **2a, service adapters:** `services/` (`mod.rs`, `instabox.rs`, `boat.rs`, `browser.rs`). Implement `SandboxServiceKind`; own the
+  connect and disconnect methods, `sandbox_services` and the `sandbox.service.*` secrets.
+- **2b, save, restore, sleep, delete, push:** `keep.rs`, `life.rs`, `save.rs`, `leave_out.rs`, `runs_programs.rs`, `box_work.rs`,
+  `push.rs`, `box_push.rs`, `probe.rs`, `orchestrator/sandbox_moves.rs`, `crates/kybern-git/src/work_snapshot.rs` and `file_set.rs`.
+  Owns the stages `saving` and `deleted`, the idle and deletion timers and `keep_awake`.
+- **2c, prepared boxes, setup, env files, skills:** `prepare.rs`, `fill.rs`, `install.rs`, `setup.rs`, `skills.rs`,
+  `project.rs`, `project_files.rs`, `sizes.rs`. Owns `sandbox_prepared` and `sandbox_projects`, and the steps
+  `copying_project` and `setting_up`.
+- **2d, agent sign-in:** `sign_in.rs`, `crates/kybern-drivers/src/claude_setup_token.rs`. Owns the `sandbox.sign_in.*`
+  secrets and the step `signing_in`. Secrets go in through a command's `stdin` or a new `box.*` method, never
+  through `box.open`.
+- **3e, desktop:** `apps/gpuix/src/sandboxes/`, plus wording in `packages/kybern-client/src/sandboxes.ts`. Show files
+  under `ThreadSandbox.checkout`, not `Thread.cwd`, and open previews by the returned `path` and `ticket` even on this
+  machine. Give the pages of a sandbox a cookie store or a host name of their own: a browser shares cookies between every
+  port of `127.0.0.1`, so a page in a box would otherwise get, and could set, the cookies of other previews.
+- **3f, delegation, tools and MCP:** `calls.rs`, the arms for tools and MCP in `allow.rs`, `mcp_gateway/boxed.rs`,
+  `orchestrator/sandbox_agents.rs`, `sandbox_tools.rs` and `box_tools.rs`. Still open: note and task mentions in a
+  message, and threads of their own for the harness's own subagents in a box.
+- **3g, cost, limit, problems:** `cost.rs`, `recover.rs`, and the sandbox subjects in
+  `packages/kybern-client/src/problems.ts`.
+- **3h, phone:** `apps/mobile/src/features/`, using the wording from `packages/kybern-client/src/sandboxes.ts`.

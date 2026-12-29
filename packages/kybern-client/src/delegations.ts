@@ -4,6 +4,7 @@
 
 import { subagentPhase } from "./subagents.ts";
 import { findModel } from "./models.ts";
+import { sandboxServiceName } from "./sandboxes.ts";
 import type {
   PendingRequestKind,
   ProviderModel,
@@ -21,6 +22,7 @@ import type {
   ThreadMessagePurpose,
   ThreadMessageRecord,
   ThreadMessageState,
+  ThreadSandbox,
   UserMessage,
 } from "./types.ts";
 
@@ -136,9 +138,11 @@ export function shortBranch(branch: string): string {
   return branch.replace(/^(kybern\/[0-9a-f]{8})[0-9a-f-]{4,}$/i, "$1");
 }
 
-/** Where the child edits: `Shared checkout`, `Own worktree`, `Worktree kept` or `Worktree removed`. */
-export function workspaceLabel(info: Pick<DelegationInfo, "workspace" | "worktree_state">): string {
+/** Where the child edits: `Shared checkout`, `Sandbox at Boat` (`Sandbox` until its service is known), `Own worktree`,
+ *  `Worktree kept` or `Worktree removed`. */
+export function workspaceLabel(info: Pick<DelegationInfo, "workspace" | "worktree_state">, sandbox?: Pick<ThreadSandbox, "service"> | null): string {
   if (info.workspace === "shared") return "Shared checkout";
+  if (info.workspace === "sandbox") return sandbox ? `Sandbox at ${sandboxServiceName(sandbox.service)}` : "Sandbox";
   if (info.worktree_state === "kept") return "Worktree kept";
   if (info.worktree_state === "removed") return "Worktree removed";
   return "Own worktree";

@@ -215,7 +215,7 @@ impl Orchestrator {
             .filter(|info| info.parent_thread_id == coordinator.id)
             .ok_or_else(|| anyhow!("That thread is not an agent you delegated to. Use kybern_agent_status to list your agents."))?;
         ensure!(
-            info.workspace == DelegationWorkspace::Worktree,
+            matches!(info.workspace, DelegationWorkspace::Worktree | DelegationWorkspace::Sandbox),
             "That agent worked in this checkout, so its edits are already here. Review them with the diff op and commit."
         );
         ensure!(info.status != DelegationStatus::Running, "That agent is still running. Wait for it with kybern_agent_wait, then merge.");

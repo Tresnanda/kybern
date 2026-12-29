@@ -17,26 +17,31 @@ use crate::auth::authenticate;
 use crate::state::AppState;
 use crate::thread_image::ImageError;
 
-pub fn routes() -> Router<AppState> {
+/// The routes that show what is in a thread's folder. A daemon in a box has these and no others.
+pub fn thread_routes() -> Router<AppState> {
     Router::new()
-        .route("/links/icon", get(get_link_icon).options(asset_preflight))
-        .route("/health", get(|| async { "ok" }))
-        .route("/artifact-preview/{ticket}", get(crate::artifacts::serve))
-        .route("/visual-frame/{ticket}", get(crate::visuals::serve))
         .route("/preview-files/{ticket}", get(crate::previews::files::serve_index))
         .route("/preview-files/{ticket}/", get(crate::previews::files::serve_index))
         .route("/preview-files/{ticket}/{*path}", get(crate::previews::files::serve))
         .route("/preview-proxy/{ticket}", any(crate::previews::proxy::serve))
         .route("/preview-proxy/{ticket}/", any(crate::previews::proxy::serve))
         .route("/preview-proxy/{ticket}/{*path}", any(crate::previews::proxy::serve))
+        .route("/assets/{id}", get(get_asset).options(asset_preflight))
+        .route("/threads/{id}/file", get(get_thread_file).options(asset_preflight))
+        .route("/threads/{id}/image", get(get_thread_image).options(asset_preflight))
+}
+
+pub fn routes() -> Router<AppState> {
+    thread_routes()
+        .route("/links/icon", get(get_link_icon).options(asset_preflight))
+        .route("/health", get(|| async { "ok" }))
+        .route("/artifact-preview/{ticket}", get(crate::artifacts::serve))
+        .route("/visual-frame/{ticket}", get(crate::visuals::serve))
         .route("/video/{ticket}", get(crate::thread_video::serve_player))
         .route("/video/{ticket}/media", get(crate::thread_video::serve_media))
         .route("/pair", post(pair).options(asset_preflight))
         .route("/session", post(session).options(asset_preflight))
         .route("/assets", post(upload_asset).options(asset_preflight))
-        .route("/assets/{id}", get(get_asset).options(asset_preflight))
-        .route("/threads/{id}/file", get(get_thread_file).options(asset_preflight))
-        .route("/threads/{id}/image", get(get_thread_image).options(asset_preflight))
         .route("/github/image", get(get_github_image).options(asset_preflight))
         .route("/threads/{id}/snapshot", post(post_thread_snapshot).options(asset_preflight))
         .route("/threads/{id}/visuals/{visual}/snapshot/{file}", get(get_visual_snapshot).options(asset_preflight))
@@ -366,6 +371,9 @@ async fn get_thread_file(
         return StatusCode::FORBIDDEN.into_response();
     }
     let Ok(Some(thread)) = state.store.thread_get(id) else { return StatusCode::NOT_FOUND.into_response() };
+    if thread.sandbox.is_some() {
+        return crate::sandbox::http::file(&state, id, &query.path, &headers).await;
+    }
     let root = match tokio::fs::canonicalize(&thread.cwd).await {
         Ok(root) => root,
         Err(_) => return StatusCode::NOT_FOUND.into_response(),
@@ -422,20 +430,27 @@ async fn get_thread_image(
             return (StatusCode::FORBIDDEN, "token cannot read images").into_response();
         }
         let Ok(Some(thread)) = state.store.thread_get(id) else { return (StatusCode::NOT_FOUND, "thread not found").into_response() };
+        let in_sandbox = thread.sandbox.is_some();
         let reference = query.path.clone();
         let store = state.store.clone();
-        // Finding and reading the file blocks, and a hung network mount can block it for good: it runs on the blocking
-        // pool, and the request gets an answer after IMAGE_READ_TIMEOUT whatever the thread is stuck on.
-        let read = tokio::task::spawn_blocking(move || {
-            let (root, home) = crate::kept_images::folders(&thread);
-            match crate::thread_image::load(&root, home.as_deref(), &reference, MAX_ASSET_BYTES) {
-                // The file is gone, or its folder is: the copy kept when the reply showed it.
-                Err(ImageError::NotFound) => {
-                    crate::kept_images::load(&store, id, &reference).map(|image| (image, false)).ok_or(ImageError::NotFound)
-                }
-                live => live.map(|image| (image, true)),
+        let read = async {
+            if in_sandbox {
+                return Ok(crate::sandbox::http::image(&state, id, &query.path).await.map(|image| (image, false)));
             }
-        });
+            // Finding and reading the file blocks, and a hung network mount can block it for good: it runs on the blocking
+            // pool, and the request gets an answer after IMAGE_READ_TIMEOUT whatever the thread is stuck on.
+            tokio::task::spawn_blocking(move || {
+                let (root, home) = crate::kept_images::folders(&thread);
+                match crate::thread_image::load(&root, home.as_deref(), &reference, MAX_ASSET_BYTES) {
+                    // The file is gone, or its folder is: the copy kept when the reply showed it.
+                    Err(ImageError::NotFound) => {
+                        crate::kept_images::load(&store, id, &reference).map(|image| (image, false)).ok_or(ImageError::NotFound)
+                    }
+                    live => live.map(|image| (image, true)),
+                }
+            })
+            .await
+        };
         let (image, live) = match tokio::time::timeout(IMAGE_READ_TIMEOUT, read).await {
             Ok(Ok(Ok(image))) => image,
             Ok(Ok(Err(ImageError::NotFound))) => return IMAGE_NOT_FOUND.into_response(),

@@ -13,6 +13,10 @@ mod outbox;
 mod plugin_sync;
 mod render;
 mod requests;
+mod sandbox;
+mod sandbox_connect;
+mod sandbox_sign_ins;
+mod sandboxes;
 mod schedules;
 mod skill_sync;
 mod spaces;
@@ -528,6 +532,15 @@ enum Cmd {
         /// Branch to start from: the worktree forks from it, or the checkout switches to it.
         #[arg(long)]
         branch: Option<String>,
+        /// Run in a sandbox at this service (`kybern sandboxes services`).
+        #[arg(long, value_name = "SERVICE", conflicts_with = "worktree")]
+        sandbox: Option<String>,
+        /// With --sandbox: join this one of the same project, by its name or id, instead of making a new one.
+        #[arg(long = "box", value_name = "NAME", requires = "sandbox")]
+        joined: Option<String>,
+        /// With --sandbox: how large the new one is, an id from `kybern sandboxes sizes`.
+        #[arg(long, value_name = "ID", requires = "sandbox", conflicts_with = "joined")]
+        size: Option<String>,
         /// Do not stream; return the thread id immediately.
         #[arg(long)]
         detach: bool,
@@ -771,6 +784,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: cleanup::CleanupCmd,
     },
+    /// The cloud sandbox a thread runs in.
+    Sandbox {
+        #[command(subcommand)]
+        cmd: sandbox::SandboxCmd,
+    },
     /// Forward ports of your other machines to this one.
     Ports {
         #[command(subcommand)]
@@ -780,6 +798,11 @@ enum Cmd {
     Mcp {
         #[command(subcommand)]
         cmd: McpCmd,
+    },
+    /// The services Kybern can run threads at in a sandbox, and their API keys.
+    Sandboxes {
+        #[command(subcommand)]
+        cmd: sandboxes::SandboxesCmd,
     },
     /// Manage provider-owned plugins and connectors.
     Integrations {
@@ -2407,9 +2430,16 @@ pub async fn run() -> Result<()> {
                 .await?;
             if json { println!("{}", serde_json::to_string_pretty(&r)?) } else { render::threads(&r.threads) }
         }
-        Cmd::New { project, provider, account, model, effort, mode, worktree, branch, detach, prompt } => {
+        Cmd::New { project, provider, account, model, effort, mode, worktree, branch, sandbox, joined, size, detach, prompt } => {
             let project_id = resolve_project(&client, &project, true).await?;
             let prompt = join_prompt(prompt)?;
+            let sandbox = match (sandbox, joined) {
+                (Some(service), Some(joined)) => {
+                    let box_id = Some(sandbox::find(&client, project_id, &service, &joined).await?);
+                    Some(SandboxRequest { service, box_id, size })
+                }
+                (sandbox, _) => sandbox.map(|service| SandboxRequest { service, box_id: None, size }),
+            };
             let sub = if detach {
                 None
             } else {
@@ -2443,9 +2473,11 @@ pub async fn run() -> Result<()> {
                     message_id: None,
                     members: None,
                     base_branches: None,
+                    sandbox,
                 })
                 .await?;
-            eprintln!("thread {}", thread.id);
+            let name = thread.sandbox.as_ref().and_then(|sandbox| sandbox.name.as_deref());
+            eprintln!("thread {}{}", thread.id, name.map(|name| format!(" in {name}")).unwrap_or_default());
             if let Some(sub) = sub {
                 render::follow_turn(&client, sub.subscription_id, thread.id, json).await?;
             }
@@ -3029,6 +3061,8 @@ pub async fn run() -> Result<()> {
         },
         Cmd::Ports { cmd } => utilities::run_ports(&client, cmd, json).await?,
         Cmd::Cleanup { cmd } => cleanup::run(&client, cmd, json).await?,
+        Cmd::Sandbox { cmd } => sandbox::run(&client, cmd, json).await?,
+        Cmd::Sandboxes { cmd } => sandboxes::run(&client, cmd, json).await?,
         Cmd::Files { cmd: Some(cmd), .. } => utilities::run_files(&client, cmd, json).await?,
         Cmd::Files { cmd: None, project, query } => {
             let project = project.ok_or_else(|| anyhow!("Name a project: kybern files <project> [query], or kybern files send --help"))?;

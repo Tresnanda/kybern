@@ -202,6 +202,7 @@ async fn each_thread_sends_the_token_of_the_account_it_picked() {
                     transport: McpTransport::Http { url: format!("{}/mcp", issuer.base), headers: vec![] },
                     enabled: true,
                     share_with_machines: true,
+                    in_sandboxes: None,
                     process: McpProcessMode::Shared,
                     oauth: None,
                     default_account: None,

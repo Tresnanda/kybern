@@ -130,6 +130,7 @@ impl Orchestrator {
         }
         let _command = self.inner.commands.lock().map_err(|_| anyhow!("command lock poisoned"))?;
         self.inner.store.thread_unarchive(thread_id, Utc::now())?;
+        self.inner.sandboxes.tell_box_of(thread_id, crate::sandbox::life::Event::Unarchived(thread_id));
         self.update_thread(self.inner.store.thread_get(thread_id)?.ok_or_else(|| anyhow!("Thread not found."))?)
     }
 }

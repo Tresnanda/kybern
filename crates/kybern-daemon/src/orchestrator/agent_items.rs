@@ -165,10 +165,10 @@ impl Orchestrator {
         let operation_id: Option<OperationId> =
             object.remove("operation_id").filter(|value| !value.is_null()).map(serde_json::from_value).transpose()?;
         match name {
-            "kybern_notes_search" => return self.agent_notes_search(parse(arguments)?),
-            "kybern_note_read" => return self.agent_note_read(parse(arguments)?).await,
+            "kybern_notes_search" => return self.agent_notes_search(thread, parse(arguments)?),
+            "kybern_note_read" => return self.agent_note_read(thread, parse(arguments)?).await,
             "kybern_tasks_list" => return self.agent_tasks_list(thread, parse(arguments)?),
-            "kybern_task_read" => return self.agent_task_read(parse(arguments)?),
+            "kybern_task_read" => return self.agent_task_read(thread, parse(arguments)?),
             _ => {}
         }
         ensure!(WRITE_TOOLS.contains(&name), "unknown Kybern notes and tasks tool: {name}");
@@ -232,7 +232,7 @@ impl Orchestrator {
 
     // ---- reads ----
 
-    fn agent_notes_search(&self, args: NotesSearchArgs) -> Result<Value> {
+    fn agent_notes_search(&self, thread: &Thread, args: NotesSearchArgs) -> Result<Value> {
         let limit = args.limit.unwrap_or(20).clamp(1, 50) as usize;
         // No git here: rows carry the flags last computed, and kybern_note_read checks one note.
         let summaries: HashMap<NoteId, NoteSummary> = self
@@ -240,7 +240,7 @@ impl Orchestrator {
             .store
             .notes_list()?
             .into_iter()
-            .filter(|note| note.deleted_at.is_none())
+            .filter(|note| note.deleted_at.is_none() && reaches_note(thread, note))
             .map(|mut note| {
                 note.stale = super::note_staleness::known_stale(&note, None);
                 (note.id, note)
@@ -271,8 +271,8 @@ impl Orchestrator {
         Ok(json!({ "notes": results }))
     }
 
-    async fn agent_note_read(&self, args: NoteIdArgs) -> Result<Value> {
-        let note = self.live_note(args.note_id)?;
+    async fn agent_note_read(&self, thread: &Thread, args: NoteIdArgs) -> Result<Value> {
+        let note = self.note_for(thread, args.note_id)?;
         let this = self.clone();
         let note = tokio::task::spawn_blocking(move || {
             let mut note = note;
@@ -316,7 +316,7 @@ impl Orchestrator {
                 || task.key.to_lowercase().contains(&query)
                 || task.title.to_lowercase().contains(&query)
                 || task.body.to_lowercase().contains(&query);
-            status_ok && project_ok && query_ok
+            status_ok && project_ok && query_ok && reaches_project(thread, task.project_id)
         };
         let all = self.inner.store.task_items_list()?;
         let found: Vec<&TaskItem> = all.iter().filter(|task| matches(task)).collect();
@@ -325,8 +325,8 @@ impl Orchestrator {
         Ok(json!({ "tasks": tasks, "truncated": truncated }))
     }
 
-    fn agent_task_read(&self, args: TaskRefArgs) -> Result<Value> {
-        let task = self.find_task(&args.task)?;
+    fn agent_task_read(&self, thread: &Thread, args: TaskRefArgs) -> Result<Value> {
+        let task = self.find_task(thread, &args.task)?;
         let store = &self.inner.store;
         let mut body = task.body.clone();
         let truncated = cut(&mut body, READ_BODY_MAX_BYTES);
@@ -334,12 +334,19 @@ impl Orchestrator {
         let notes: Vec<Value> = task
             .note_ids
             .iter()
-            .map(|id| match store.note_get(*id).ok().flatten().filter(|note| note.summary.deleted_at.is_none()) {
-                Some(note) => json!({
-                    "id": id, "title": note.summary.title, "link": format!("{NOTE_MENTION_PREFIX}{id}"),
-                    "markdown": markdown_link(&note.summary.title, &format!("{NOTE_MENTION_PREFIX}{id}")),
-                }),
-                None => json!({ "id": id, "title": null, "unavailable": true }),
+            .map(|id| {
+                match store
+                    .note_get(*id)
+                    .ok()
+                    .flatten()
+                    .filter(|note| note.summary.deleted_at.is_none() && reaches_note(thread, &note.summary))
+                {
+                    Some(note) => json!({
+                        "id": id, "title": note.summary.title, "link": format!("{NOTE_MENTION_PREFIX}{id}"),
+                        "markdown": markdown_link(&note.summary.title, &format!("{NOTE_MENTION_PREFIX}{id}")),
+                    }),
+                    None => json!({ "id": id, "title": null, "unavailable": true }),
+                }
             })
             .collect();
         let runs: Vec<Value> = task
@@ -413,7 +420,7 @@ impl Orchestrator {
         ensure!(!args.text.trim().is_empty(), "Pass the text to append.");
         let (summary, target, current) = match args.note_id {
             Some(id) => {
-                let note = self.live_note(id)?;
+                let note = self.note_for(thread, id)?;
                 Self::check_role_write(thread, &note)?;
                 (
                     format!("Append to note '{}'", display_title(&note.summary.title)),
@@ -449,7 +456,7 @@ impl Orchestrator {
     }
 
     fn plan_note_update(&self, thread: &Thread, args: NoteUpdateArgs) -> Result<Write> {
-        let note = self.live_note(args.note_id)?;
+        let note = self.note_for(thread, args.note_id)?;
         Self::check_role_write(thread, &note)?;
         // The Coordinator keeps the setup note up to date even when another thread saved it first.
         if note.summary.created_by_thread.is_none() && note.summary.project_role != Some(ProjectNoteRole::Setup) {
@@ -506,6 +513,11 @@ impl Orchestrator {
     fn plan_task_create(&self, thread: &Thread, args: TaskCreateArgs) -> Result<Write> {
         ensure!(!args.title.trim().is_empty(), "Give the task a title.");
         let project_id = resolve_scope(thread, args.scope, args.project_id)?;
+        if thread.sandbox.is_some() {
+            for id in &args.note_ids {
+                self.note_for(thread, *id)?;
+            }
+        }
         let mut body = args.description.as_deref().map(str::trim).unwrap_or_default().to_owned();
         let items: Vec<String> =
             args.criteria.iter().map(|text| text.trim()).filter(|text| !text.is_empty()).map(|text| format!("- [ ] {text}")).collect();
@@ -547,7 +559,7 @@ impl Orchestrator {
     }
 
     fn plan_task_update(&self, thread: &Thread, args: TaskUpdateArgs) -> Result<Write> {
-        let task = self.find_task(&args.task)?;
+        let task = self.find_task(thread, &args.task)?;
         let agent_authored = task.created_by_thread.is_some();
         if (args.title.is_some() || args.description.is_some()) && !agent_authored {
             bail!(
@@ -674,7 +686,7 @@ impl Orchestrator {
         let held = self.inner.store.task_runs_for_thread(thread.id)?;
         let mut tasks: Vec<TaskItem> = Vec::new();
         for reference in &references {
-            let task = self.find_task(reference)?;
+            let task = self.find_task(thread, reference)?;
             if tasks.iter().any(|seen| seen.id == task.id) {
                 continue;
             }
@@ -1010,14 +1022,22 @@ impl Orchestrator {
         }
     }
 
+    /// The same, when `thread` may use it.
+    fn note_for(&self, thread: &Thread, id: NoteId) -> Result<Note> {
+        let note = self.inner.store.note_get(id)?.filter(|note| reaches_note(thread, &note.summary));
+        ensure!(note.is_some(), "Note {id} not found. Search with kybern_notes_search.");
+        self.live_note(id)
+    }
+
     /// A live task by id or key (such as `ADE-14`), or a `kybern://task/<id>` link.
-    fn find_task(&self, reference: &str) -> Result<TaskItem> {
+    fn find_task(&self, thread: &Thread, reference: &str) -> Result<TaskItem> {
         let reference = reference.trim();
         let reference = reference.strip_prefix(TASK_MENTION_PREFIX).unwrap_or(reference);
         let found = match reference.parse::<uuid::Uuid>() {
             Ok(id) => self.inner.store.task_item_get(id)?,
             Err(_) => self.inner.store.task_item_by_key(reference)?,
         };
+        let found = found.filter(|task| reaches_project(thread, task.project_id));
         found.ok_or_else(|| anyhow!("Task {reference} not found. List tasks with kybern_tasks_list."))
     }
 
@@ -1173,6 +1193,29 @@ struct TaskUpdateArgs {
 /// The project a new item goes to: an explicit project, the caller's project, or
 /// `None` for a global item. A chat without a project files global items.
 fn resolve_scope(thread: &Thread, scope: Option<ItemScope>, project_id: Option<ProjectId>) -> Result<Option<ProjectId>> {
+    let resolved = scope_of(thread, scope, project_id)?;
+    ensure!(
+        reaches_project(thread, resolved),
+        "An agent in a sandbox only uses the notes and tasks of its own project. Leave scope and project_id out."
+    );
+    Ok(resolved)
+}
+
+/// Whether the agent of `thread` may use the notes and tasks of `project`. One in a sandbox only gets those of the project
+/// that its sandbox is for: whoever controls the sandbox can ask for any other by id.
+fn reaches_project(thread: &Thread, project: Option<ProjectId>) -> bool {
+    thread.sandbox.is_none() || project == Some(thread.project_id)
+}
+
+/// The same for a note. The notes of other chats are the user's own beside those chats.
+fn reaches_note(thread: &Thread, note: &NoteSummary) -> bool {
+    match note.scope {
+        NoteScope::Thread => thread.sandbox.is_none() || note.thread_id == Some(thread.id),
+        _ => reaches_project(thread, note.project_id),
+    }
+}
+
+fn scope_of(thread: &Thread, scope: Option<ItemScope>, project_id: Option<ProjectId>) -> Result<Option<ProjectId>> {
     match (scope, project_id) {
         (Some(ItemScope::Global), Some(_)) => bail!("A global item belongs to no project. Drop project_id or use scope project."),
         (Some(ItemScope::Global), None) => Ok(None),

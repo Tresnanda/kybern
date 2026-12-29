@@ -268,7 +268,7 @@ async fn below_full_access_a_call_may_change_only_threads_the_calling_machine_st
             moved: None,
             older_at: None,
             keep_out_of_older: false,
-            latest_reply_preview: None,
+            latest_reply_preview: None, sandbox: None,
             subagent: None,
             delegation: None,
             members: Vec::new(),
@@ -612,8 +612,7 @@ async fn idle_inbound_session_is_not_counted_as_busy_and_undeliverable_queued_me
             thread_id: None,
             message_id: None,
             members: None,
-            base_branches: None,
-        })
+            base_branches: None, sandbox: None, })
         .await
         .unwrap();
     let stuck_id = Uuid::now_v7();

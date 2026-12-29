@@ -1,4 +1,4 @@
-import { actOnThreadFile, absoluteThreadFile } from '../transcript/threadFiles.ts'
+import { actOnThreadFile, absoluteThreadFile, threadFilesAreLocal } from '../transcript/threadFiles.ts'
 import { MarkdownPreview } from './MarkdownPreview.tsx'
 import { VirtualCode, type SyntaxDocument } from '../native/syntax.tsx'
 import { acquireSyntax, cachedRead, peekSyntax, rememberRead } from './fileCache.ts'
@@ -25,7 +25,7 @@ import { sendPath } from '../machines/utilities.ts'
 import { IconButton } from '../kit/IconButton.tsx'
 import { SearchField } from '../kit/SearchField.tsx'
 import { Button } from '../kit/Button.tsx'
-import { callThread, machineOfThreadId, ownProjectId, threadClientOrNull, useApp } from '../state.ts'
+import { callThread, ownProjectId, threadClientOrNull, useApp } from '../state.ts'
 import { cachedMarkdownTheme } from '../transcript/kit.tsx'
 import { copyText } from '../transcript/store.ts'
 import { FONT_MONO } from '../theme.ts'
@@ -301,7 +301,7 @@ export const FileViewer = memo(function FileViewer({ projectId, threadId, path, 
   const editors = installedEditors()
   const preferred = defaultEditor()
   const openIn = useCallback((target: Editor | null) => {
-    if (!target || !absolutePath || (!activeEnvironment().local || !!(threadId && machineOfThreadId(threadId)))) return
+    if (!target || !absolutePath || !(threadId ? threadFilesAreLocal(threadId) : activeEnvironment().local)) return
     openInEditor(target, absolutePath, editor.current?.caretLine() ?? line ?? 1).catch((e: unknown) => toastProblem(e, { action: `open the file in ${target.name}` }))
   }, [absolutePath, line])
   useEffect(() => {
@@ -336,7 +336,7 @@ export const FileViewer = memo(function FileViewer({ projectId, threadId, path, 
         <MenuItem id="save" label="Save" shortcut="⌘S" disabled={!buffer?.dirty || buffer.saving} onSelect={save} testId="file-action-save" />
         <MenuCheckboxItem id="wrap" label="Wrap lines" checked={wrap} onCheckedChange={setWrapLines} testId="file-action-wrap" />
         <MenuSeparator />
-        {editors.length > 0 && absolutePath && activeEnvironment().local && !(threadId && machineOfThreadId(threadId)) && <>
+        {editors.length > 0 && absolutePath && (threadId ? threadFilesAreLocal(threadId) : activeEnvironment().local) && <>
           <MenuLabel>Open in</MenuLabel>
           {editors.map((candidate) => <MenuItem key={candidate.id} id={`open-${candidate.id}`} label={candidate.name} shortcut={candidate.id === preferred?.id ? '⌘⇧O' : undefined} testId={`file-open-${candidate.id}`} onSelect={() => openIn(candidate)} />)}
           <MenuSeparator />

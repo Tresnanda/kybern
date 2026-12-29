@@ -212,6 +212,7 @@ impl Orchestrator {
                     message_id: None,
                     members: None,
                     base_branches: None,
+                    sandbox: None,
                 },
                 params.thread_id.unwrap_or_else(Uuid::now_v7),
             )
@@ -492,6 +493,7 @@ pub(super) fn lead_settings_lines(settings: &EffectiveCoordinatorSettings) -> St
     let workspace = match settings.lead_workspace {
         DelegationWorkspace::Shared => "Children work in the shared checkout unless you pass workspace.",
         DelegationWorkspace::Worktree => "Children get their own worktree unless you pass workspace.",
+        DelegationWorkspace::Sandbox => "Children work in cloud sandboxes unless you pass workspace.",
     };
     format!("{autonomy}\n{workspace}\n{LEAD_GIT_LINE}")
 }
@@ -507,6 +509,7 @@ pub(super) fn settings_change_text(seen: &EffectiveCoordinatorSettings, now: &Ef
         changes.push(match now.lead_workspace {
             DelegationWorkspace::Shared => "children now work in the shared checkout by default".to_owned(),
             DelegationWorkspace::Worktree => "children now get their own worktree by default".to_owned(),
+            DelegationWorkspace::Sandbox => "children now work in cloud sandboxes by default".to_owned(),
         });
     }
     if seen.lead_push_without_asking != now.lead_push_without_asking {

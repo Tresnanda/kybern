@@ -44,7 +44,7 @@ pub async fn activity(state: &AppState) -> Result<DaemonActivity> {
         running_threads: count(state.store.threads_running()?.len()),
         terminals: count(state.terminals.alive()),
         queued_messages: count(queued_messages),
-        sign_ins: count(state.account_logins.waiting()),
+        sign_ins: count(state.account_logins.waiting() + state.sandbox_sign_ins.flows.running() + state.sandbox_connects.running()),
         idle_since,
         idle_exit_at: idle_since
             .zip(idle_exit)

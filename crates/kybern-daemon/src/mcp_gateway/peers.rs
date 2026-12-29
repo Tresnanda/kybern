@@ -434,7 +434,7 @@ pub async fn serve_open(state: &AppState, link: &Arc<PeerLink>, params: PeerMcpO
     let served = state.clone();
     crate::network::relay::serve_mcp(state, link, params.stream_id, super::relay::MAX_REQUEST_BYTES, move |body, stop| async move {
         let body = (method == Method::POST).then(|| axum::body::Bytes::from(body));
-        super::relay::serve_peer(&served, &binding, &route, Incoming { method, headers, body }, stop).await
+        super::relay::serve_peer(&served, &binding, &route, Incoming { method, headers, body, internet_only: false }, stop).await
     })
     .await
 }
@@ -525,6 +525,7 @@ mod tests {
             transport,
             enabled: true,
             share_with_machines: true,
+            in_sandboxes: None,
             process: McpProcessMode::Shared,
             oauth: None,
             default_account: None,

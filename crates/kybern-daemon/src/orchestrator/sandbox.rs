@@ -1,0 +1,503 @@
+//! What the orchestrator does differently for a thread that runs in a sandbox (`crate::sandbox`): nothing runs here,
+//! its messages wait in the ordinary queue until its box has them, and its events come from the box.
+
+use anyhow::Result;
+use kybern_store::{BoxEventOutcome, BoxEventWrite, BoxThreadRow, JoinRefusal, SandboxBoxRow};
+
+use super::delegation::TurnOutcome;
+use super::*;
+use crate::sandbox::life::Event;
+use crate::sandbox::names;
+
+/// A checked event of a box, on its way into the home thread.
+pub struct BoxEvent {
+    pub box_id: Uuid,
+    pub thread_id: ThreadId,
+    pub box_seq: EventSeq,
+    pub turn_id: Option<TurnId>,
+    pub at: chrono::DateTime<Utc>,
+    pub payload: Option<EventPayload>,
+    /// The thread's status changed in the box.
+    pub status: Option<ThreadStatus>,
+    pub usage: Option<TurnUsageRow>,
+}
+
+/// A refusal in words a person can act on, for threads in a sandbox.
+#[derive(Debug)]
+pub struct SandboxRefusal(pub Problem);
+
+impl std::fmt::Display for SandboxRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0.detail.as_deref().or(self.0.title.as_deref()).unwrap_or("not possible in a sandbox"))
+    }
+}
+
+impl std::error::Error for SandboxRefusal {}
+
+fn box_unavailable(refusal: JoinRefusal) -> Problem {
+    let (detail, title, hint) = match refusal {
+        JoinRefusal::Going => {
+            ("the box is being deleted or is gone", "This sandbox is being deleted", "Choose another one, or start a new sandbox.")
+        }
+        JoinRefusal::OtherProject => (
+            "the box belongs to another project or service",
+            "This sandbox belongs to another project",
+            "Start a new sandbox, because threads share one only within a project.",
+        ),
+        JoinRefusal::ElsewhereAlready | JoinRefusal::FolderTaken => {
+            ("the thread has a box already", "This thread can't move to that sandbox", "Start a new sandbox instead.")
+        }
+    };
+    Problem::new(ProblemKind::Conflict, detail).with_subject(sandbox_subjects::BOX_UNAVAILABLE).with_copy(title, hint)
+}
+
+impl Orchestrator {
+    pub(crate) fn runs_in_sandbox(&self, thread_id: ThreadId) -> Result<bool> {
+        Ok(self.inner.store.thread_get(thread_id)?.is_some_and(|thread| thread.sandbox.is_some()))
+    }
+
+    pub fn sandboxes(&self) -> &Arc<crate::sandbox::Sandboxes> {
+        &self.inner.sandboxes
+    }
+
+    pub(crate) fn settings(&self) -> &SettingsStore {
+        &self.inner.settings
+    }
+
+    /// Whether a thread may be created in a sandbox, before anything is made.
+    pub(super) fn sandbox_admit(&self, params: &methods::ThreadsCreateParams, project: &Project) -> Result<()> {
+        let Some(request) = &params.sandbox else { return Ok(()) };
+        let refuse = |problem: Problem| Err(SandboxRefusal(problem).into());
+        let unsupported =
+            |detail: &str, title: &str, hint: &str| Err(SandboxRefusal(crate::sandbox::unsupported(detail).with_copy(title, hint)).into());
+        if !self.inner.settings.get().sandboxes.enabled {
+            return refuse(crate::sandbox::off());
+        }
+        if let Err(error) = self.inner.sandboxes.service(&request.service) {
+            return refuse(error.problem(crate::sandbox::services::name(&request.service)));
+        }
+        if params.project_id.is_none() || project.kind == ProjectKind::Group {
+            return unsupported(
+                "a sandbox works on one git repository",
+                "A sandbox needs a project with one repository",
+                "Start this thread on a computer, or choose a project that is a single git repository.",
+            );
+        }
+        if !project.is_git && !project_path_is_git(&project.path) {
+            return unsupported(
+                "the project is not a git repository",
+                "A sandbox needs a git repository",
+                "Run git init in the project's folder, or start this thread on a computer.",
+            );
+        }
+        if params.use_worktree == Some(true) {
+            return unsupported(
+                "a sandbox has a checkout of its own, so it takes no worktree",
+                "A sandbox already has its own copy",
+                "Start the thread again without a worktree.",
+            );
+        }
+        if let Some(id) = request.box_id {
+            let row = self.inner.store.sandbox_box(id)?;
+            let Some(row) = row.filter(|row| row.closing_at.is_none() && row.deleted_at.is_none()) else {
+                return refuse(box_unavailable(JoinRefusal::Going));
+            };
+            if row.project_id != project.id || row.service != request.service {
+                return refuse(box_unavailable(JoinRefusal::OtherProject));
+            }
+        }
+        Ok(())
+    }
+
+    /// The size a new box is asked for with, when the service has it. Without one it is the service's usual one.
+    pub(super) async fn sandbox_size(&self, request: Option<&SandboxRequest>) -> Result<Option<SandboxSizeInfo>> {
+        let Some((request, id)) = request.and_then(|request| Some((request, request.size.as_deref()?))) else { return Ok(None) };
+        let refuse = |detail: String, title: &str, hint: String| {
+            let problem = crate::sandbox::unsupported(detail).with_copy(title, hint);
+            Err(SandboxRefusal(problem).into())
+        };
+        if request.box_id.is_some() {
+            return refuse(
+                "a size is for a new sandbox, not for one that exists".into(),
+                "This sandbox already has a size",
+                "Leave the size out, or start a new sandbox.".into(),
+            );
+        }
+        let sizes = self.inner.sandboxes.sizes(&request.service).await.map_err(SandboxRefusal)?;
+        match sizes.iter().find(|size| size.id == id) {
+            Some(size) => Ok(Some(size.clone())),
+            None => {
+                let known = sizes.iter().map(|size| size.id.as_str()).collect::<Vec<_>>().join(", ");
+                refuse(
+                    format!("the service has no size {id:?}; it has {known}"),
+                    "This sandbox size doesn't exist",
+                    "Choose one of the sizes that are offered.".into(),
+                )
+            }
+        }
+    }
+
+    /// Place a new thread in the box it asked for, or in one that is still to be created. The box works on it from here.
+    pub(super) fn sandbox_attach(
+        &self,
+        thread: &mut Thread,
+        project: &Project,
+        request: &SandboxRequest,
+        base_branch: Option<String>,
+    ) -> Result<()> {
+        self.sandbox_attach_with(thread, project, request, |_| {}, |place| place.data["base_branch"] = base_branch.clone().into())
+    }
+
+    /// The same, with what else is known about a new box and about the thread's place.
+    pub(super) fn sandbox_attach_with(
+        &self,
+        thread: &mut Thread,
+        project: &Project,
+        request: &SandboxRequest,
+        new_box: impl FnOnce(&mut SandboxBoxRow),
+        note: impl Fn(&mut BoxThreadRow),
+    ) -> Result<()> {
+        let now = thread.created_at;
+        let store = &self.inner.store;
+        let place = |box_id: Uuid, checkout: String| {
+            let mut place = BoxThreadRow::new(box_id, thread.id, checkout, Some(format!("kybern/{}", thread.id)), now);
+            note(&mut place);
+            place
+        };
+        let (box_id, state, size, name) = match request.box_id {
+            Some(id) => {
+                let row = store.sandbox_box(id)?.ok_or_else(|| SandboxRefusal(box_unavailable(JoinRefusal::Going)))?;
+                let project_dir = crate::sandbox::box_project_dir(&row).unwrap_or_else(|| crate::sandbox::project_dir(project));
+                let place = place(id, crate::sandbox::joined_checkout(thread.id, &project_dir));
+                store.sandbox_box_join(&place)?.map_err(|refusal| SandboxRefusal(box_unavailable(refusal)))?;
+                (id, row.state, row.size, row.name)
+            }
+            None => {
+                let _naming = self.inner.sandboxes.naming();
+                let mut row = SandboxBoxRow::new(&request.service, project.id, names::for_new(store, &project.name)?, now);
+                row.size = request.size.clone();
+                let project_dir = crate::sandbox::project_dir(project);
+                row.data["project_dir"] = project_dir.clone().into();
+                new_box(&mut row);
+                // The thread a box is made for works in the project's folder itself, where everything is set up.
+                store.sandbox_box_insert(&row, &place(row.id, project_dir))?;
+                (row.id, row.state, row.size, row.name)
+            }
+        };
+        let step = match state {
+            SandboxBoxState::Asleep => SandboxStep::Waking,
+            SandboxBoxState::Awake => SandboxStep::Connecting,
+            SandboxBoxState::Starting | SandboxBoxState::Gone => SandboxStep::CreatingBox,
+        };
+        let sandbox = ThreadSandbox {
+            box_id: Some(box_id),
+            name: names::shown(&name),
+            size,
+            state,
+            step: Some(step),
+            ..ThreadSandbox::starting(&request.service, now)
+        };
+        thread.sandbox = Some(Box::new(sandbox));
+        Ok(())
+    }
+
+    /// The thread is known to clients: get its box.
+    pub(super) fn sandbox_start(&self, thread: &Thread) {
+        if let Some(box_id) = thread.sandbox.as_ref().and_then(|sandbox| sandbox.box_id) {
+            self.inner.sandboxes.add(box_id, thread.id, true);
+        }
+    }
+
+    /// Change a sandbox thread's row and publish it. `change` returns false to leave it as it is.
+    pub(crate) fn update_sandbox(&self, thread_id: ThreadId, change: impl FnOnce(&mut Thread) -> bool) -> Result<Option<Thread>> {
+        let _updates = self.inner.thread_updates.lock().map_err(|_| anyhow!("thread update lock poisoned"))?;
+        let Some(mut thread) = self.inner.store.thread_get(thread_id)? else { return Ok(None) };
+        if thread.sandbox.is_none() || !change(&mut thread) {
+            return Ok(Some(thread));
+        }
+        self.inner.store.thread_set_sandbox(thread_id, thread.sandbox.as_deref())?;
+        let thread = self.write_thread_update(thread, true)?;
+        self.sandbox_agents_changed(&thread);
+        Ok(Some(thread))
+    }
+
+    /// Take a message for a sandbox thread: it waits in the queue, and the box is told or woken.
+    pub(super) fn sandbox_send(
+        &self,
+        thread: &Thread,
+        message_id: MessageId,
+        mut message: UserMessage,
+        retryable: bool,
+    ) -> Result<(TurnId, MessageId, Admission)> {
+        self.sandbox_revive(thread.id)?;
+        let _command = self.inner.commands.lock().map_err(|_| anyhow!("command lock poisoned"))?;
+        self.resolve_attachments(&mut message);
+        if retryable && let Some((owner, turn_id, stored)) = self.inner.store.turn_started_receipt(message_id)? {
+            anyhow::ensure!(
+                owner == thread.id && stored == self.stored_shape(&message)?,
+                "message_id already belongs to a different thread or message"
+            );
+            return Ok((turn_id, message_id, Admission::Replayed));
+        }
+        let waiting = self.inner.store.queue_receipt(message_id)?.is_some();
+        if !waiting && matches!(thread.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval) {
+            return Err(ThreadBusy.into());
+        }
+        if thread.title == DEFAULT_TITLE {
+            let title = title_from_message(&message);
+            self.update_sandbox(thread.id, |thread| {
+                thread.title = title;
+                true
+            })?;
+        }
+        if thread.older_at.is_some() {
+            self.inner.store.thread_set_older(thread.id, None)?;
+        }
+        self.enqueue_admitted(methods::QueuedMessage { id: message_id, thread_id: thread.id, message })?;
+        Ok((Uuid::nil(), message_id, Admission::Queued))
+    }
+
+    /// Store one event of a box and publish it, in the order of the box.
+    pub(crate) fn store_box_event(&self, event: BoxEvent) -> Result<BoxEventOutcome> {
+        let _updates = self.inner.thread_updates.lock().map_err(|_| anyhow!("thread update lock poisoned"))?;
+        let current = self.inner.store.thread_get(event.thread_id)?.ok_or_else(|| anyhow!("thread not found"))?;
+        let mut payload = event.payload;
+        let mut thread = None;
+        // The box doesn't know the questions that this machine asks for its agent.
+        let status = match event.status {
+            Some(ThreadStatus::Running) if self.waits_for_home_card(event.thread_id)? => Some(ThreadStatus::AwaitingApproval),
+            status => status,
+        };
+        if let Some(status) = status.filter(|status| *status != current.status && current.status != ThreadStatus::Archived) {
+            let mut next = current.clone();
+            next.status = status;
+            next.updated_at = event.at;
+            crate::sandbox::working_or_idle(&mut next);
+            payload = Some(EventPayload::ThreadUpdated { thread: next.clone() });
+            thread = Some(next);
+        }
+        let task_order = payload.as_ref().and_then(|payload| self.task_event_guard(event.thread_id, payload));
+        let starts = matches!(payload, Some(EventPayload::TurnStarted { .. }));
+        let write = BoxEventWrite {
+            box_id: event.box_id,
+            box_seq: event.box_seq,
+            thread_id: event.thread_id,
+            turn_id: event.turn_id,
+            at: event.at,
+            payload,
+            thread,
+            usage: event.usage,
+        };
+        let outcome = self.inner.store.box_event_store(write, |stored| {
+            let _ = self.inner.events.send(stored.clone());
+        })?;
+        // A box that lost its last moments answers a message again, whose turn began here before. That is new work too.
+        if starts && matches!(outcome, BoxEventOutcome::Refused(_)) {
+            self.inner.sandboxes.tell(event.box_id, Event::TurnStarted(event.thread_id));
+        }
+        // What follows from an event may change threads itself.
+        drop(_updates);
+        if status.is_some_and(|status| !matches!(status, ThreadStatus::Running | ThreadStatus::AwaitingApproval)) {
+            self.inner.sandboxes.tell(event.box_id, Event::Rests(event.thread_id));
+            self.sandbox_desk_close(event.thread_id);
+        }
+        if let BoxEventOutcome::Stored(stored) = &outcome {
+            self.after_emit(stored, task_order);
+            let turn_id = stored.turn_id.unwrap_or_default();
+            let ended = match &stored.payload {
+                EventPayload::TurnStarted { message_id, .. } => {
+                    self.inner.sandboxes.tell(event.box_id, Event::TurnStarted(event.thread_id));
+                    self.messaging_turn_started(event.thread_id, turn_id, *message_id);
+                    None
+                }
+                EventPayload::TurnCompleted { stop_reason, terminal_message_id, .. } => {
+                    Some(TurnOutcome::Completed { stop_reason: *stop_reason, terminal_message_id: *terminal_message_id })
+                }
+                EventPayload::TurnFailed { error, .. } => Some(TurnOutcome::Failed(error.clone())),
+                _ => None,
+            };
+            if let Some(outcome) = ended {
+                self.sandbox_desk_close(event.thread_id);
+                self.inner.sandboxes.tell(event.box_id, Event::TurnEnded(event.thread_id));
+                self.delegation_turn_finished(event.thread_id, turn_id, outcome);
+            }
+            if matches!(stored.payload, EventPayload::TurnCompleted { .. }) {
+                self.maybe_generate_title(&current);
+            }
+        }
+        Ok(outcome)
+    }
+
+    /// The home machine's words for the thread that the box could not say itself.
+    pub(crate) fn sandbox_notice(&self, thread_id: ThreadId, text: String, problem: Option<Problem>) {
+        self.sandbox_notice_level(thread_id, NoticeLevel::Warning, text, problem);
+    }
+
+    /// What went with a sandbox that vanished. `lost` tells a client which one says it while the thread shows the same.
+    pub(crate) fn sandbox_lost_notice(&self, thread_id: ThreadId, text: String, problem: Problem, lost: &SandboxLost) {
+        let data = serde_json::json!({ "kind": SANDBOX_NOTICE_KIND, "lost": lost });
+        self.sandbox_notice_with(thread_id, NoticeLevel::Warning, text, data, Some(problem));
+    }
+
+    pub(crate) fn sandbox_notice_level(&self, thread_id: ThreadId, level: NoticeLevel, text: String, problem: Option<Problem>) {
+        self.sandbox_notice_with(thread_id, level, text, serde_json::json!({ "kind": SANDBOX_NOTICE_KIND }), problem);
+    }
+
+    fn sandbox_notice_with(
+        &self,
+        thread_id: ThreadId,
+        level: NoticeLevel,
+        text: String,
+        data: serde_json::Value,
+        problem: Option<Problem>,
+    ) {
+        let notice = EventPayload::ProviderNotice { level, text, data: Some(data), problem };
+        if let Err(error) = self.emit(thread_id, None, notice) {
+            tracing::warn!(%thread_id, %error, "could not add a notice to a sandbox thread");
+        }
+    }
+
+    /// The box came back without its last events, and with them perhaps the turn that ran: nobody would end that one.
+    pub(crate) fn sandbox_lost_events(&self, thread_id: ThreadId) -> Result<()> {
+        let thread = self.inner.store.thread_get(thread_id)?.ok_or_else(|| anyhow!("thread not found"))?;
+        if thread.status == ThreadStatus::Idle {
+            let events = self.inner.store.events_for_thread(thread_id)?;
+            let started = events.iter().rev().find(|event| matches!(event.payload, EventPayload::TurnStarted { .. }));
+            let ended = |turn| {
+                events.iter().rev().any(|event| {
+                    event.turn_id == Some(turn)
+                        && matches!(event.payload, EventPayload::TurnCompleted { .. } | EventPayload::TurnFailed { .. })
+                })
+            };
+            if let Some(turn) = started.and_then(|event| event.turn_id).filter(|turn| !ended(*turn)) {
+                let interrupted = EventPayload::TurnCompleted {
+                    stop_reason: StopReason::Interrupted,
+                    usage: Usage::default(),
+                    cost_usd: None,
+                    duration_ms: 0,
+                    terminal_message_id: None,
+                    turn_usage: None,
+                };
+                self.emit(thread_id, Some(turn), interrupted)?;
+                self.inner.sandboxes.tell_box_of(thread_id, Event::TurnEnded(thread_id));
+            }
+        }
+        let text = "The sandbox stopped without warning. What the agent did in its last moments may be missing there.";
+        self.sandbox_notice(thread_id, text.into(), None);
+        Ok(())
+    }
+
+    /// What a sandbox thread's next message runs on. The harness and its account are fixed.
+    pub(super) fn sandbox_target(thread: &Thread) -> methods::ThreadTargetState {
+        methods::ThreadTargetState {
+            target: SessionTarget { provider: thread.provider.clone(), model: thread.model.clone(), effort: thread.effort.clone() },
+            native_session_id: None,
+            account_override: false,
+            effective_permission_mode: thread.permission_mode,
+            pending_permission_mode: None,
+            quota_limited: false,
+            account_unavailable: false,
+            suggested_account: None,
+            waiting_until: None,
+            waiting_account: None,
+        }
+    }
+
+    /// `threads.target.set` for a sandbox thread: the choice is stored here, and the box gets it with the next message.
+    pub(super) fn set_sandbox_target(&self, thread: &Thread, target: SessionTarget) -> Result<()> {
+        if target.provider.kind != thread.provider.kind || target.provider.instance != thread.provider.instance {
+            return Err(SandboxRefusal(
+                crate::sandbox::unsupported("a sandbox keeps the harness and account it started with")
+                    .with_copy("This sandbox keeps its agent", "Start a new thread to use another agent or account."),
+            )
+            .into());
+        }
+        self.update_sandbox(thread.id, |thread| {
+            thread.model = target.model.filter(|model| !model.is_empty());
+            thread.effort = target.effort.filter(|effort| !effort.is_empty());
+            true
+        })?;
+        self.inner.sandboxes.choice_changed(thread.id);
+        Ok(())
+    }
+
+    /// The part of `threads.update` that a box follows. The rest is the home machine's own.
+    pub(super) fn choose_in_sandbox(&self, params: &mut methods::ThreadsUpdateParams) -> Result<()> {
+        let (model, effort, mode) = (params.model.take(), params.effort.take(), params.permission_mode.take());
+        if model.is_none() && effort.is_none() && mode.is_none() {
+            return Ok(());
+        }
+        self.update_sandbox(params.thread_id, |thread| {
+            if let Some(model) = model {
+                thread.model = (!model.is_empty()).then_some(model);
+            }
+            if let Some(effort) = effort {
+                thread.effort = (!effort.is_empty()).then_some(effort);
+            }
+            thread.permission_mode = mode.unwrap_or(thread.permission_mode);
+            true
+        })?;
+        self.inner.sandboxes.choice_changed(params.thread_id);
+        Ok(())
+    }
+
+    /// In a box: the folder a thread works in, which its home machine chose.
+    pub(crate) fn set_box_folder(&self, thread_id: ThreadId, folder: &str) -> Result<()> {
+        let mut thread = self.inner.store.thread_get(thread_id)?.ok_or_else(|| anyhow!("thread not found"))?;
+        thread.cwd = folder.to_string();
+        self.update_thread(thread).map(drop)
+    }
+
+    /// Whether a project can go: only its threads' work can say what a box of it holds.
+    pub(super) fn no_sandboxes_left(&self, project_id: ProjectId) -> Result<()> {
+        let mut titles = Vec::new();
+        // One thread of each, to delete it from.
+        let mut threads = Vec::new();
+        let mut boxes = 0;
+        for row in self.inner.store.sandbox_boxes()?.iter().filter(|row| row.project_id == project_id) {
+            let places = self.inner.store.sandbox_box_threads(row.id)?;
+            let before = titles.len();
+            for place in &places {
+                titles.extend(self.inner.store.thread_get(place.thread_id)?.map(|thread| {
+                    let title = thread.title.trim();
+                    format!("“{}”", if title.is_empty() { "Untitled" } else { title })
+                }));
+            }
+            threads.extend(places.first().map(|place| place.thread_id));
+            // One that no thread has and that was never asked for costs nothing (`crate::sandbox::left`).
+            boxes += usize::from(titles.len() > before || row.service_box_id.is_some());
+        }
+        if boxes == 0 {
+            return Ok(());
+        }
+        let detail = format!("the project has {boxes} sandboxes");
+        let mut problem = Problem::new(ProblemKind::Conflict, detail).with_subject(sandbox_subjects::PROJECT_HAS_BOXES);
+        if !threads.is_empty() {
+            let button = if boxes == 1 { "Delete sandbox…" } else { "Show sandboxes" };
+            let params = serde_json::json!({ "threads": threads });
+            problem = problem.with_action(ProblemAction::new(SANDBOX_DELETE_ACTION, button).with_params(params));
+        }
+        let title =
+            if boxes == 1 { "This project still has a sandbox".to_string() } else { format!("This project still has {boxes} sandboxes") };
+        let hint = match titles.first() {
+            // Without a thread, only its deletion is still on the way.
+            None => "Kybern is deleting it. Try again in a few minutes.".to_string(),
+            Some(thread) if boxes == 1 => format!("Delete the sandbox of {thread} first."),
+            Some(_) => "Delete them first.".to_string(),
+        };
+        Err(SandboxRefusal(problem.with_copy(title, hint)).into())
+    }
+
+    /// Its work is saved, then its place in the box goes, and with the last thread the box (`crate::sandbox::keep`).
+    pub(super) fn sandbox_archived(&self, thread: &Thread) {
+        if thread.sandbox.is_some() {
+            self.sandbox_rests(thread.id);
+            if let Err(error) = self.sandbox_cards_drop(thread.id, "The thread was archived.") {
+                tracing::warn!(thread_id = %thread.id, %error, "could not close the questions of an archived thread");
+            }
+            // The box forgets the sign-in of an agent that no other thread there uses.
+            self.inner.sandboxes.sign_ins_changed();
+            self.inner.sandboxes.tell_box_of(thread.id, Event::Archived(thread.id));
+        }
+    }
+}

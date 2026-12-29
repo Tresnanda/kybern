@@ -56,6 +56,12 @@ pub(crate) fn read_kept(path: &Path, limit: usize) -> Option<Image> {
     read_image(file, len, limit).ok()
 }
 
+/// Bytes from elsewhere, when they are an image.
+pub(crate) fn from_bytes(bytes: Vec<u8>) -> Result<Image, ImageError> {
+    let mime = image_mime(&bytes[..bytes.len().min(HEADER_BYTES)]).ok_or(ImageError::NotImage)?;
+    Ok(Image { mime, bytes })
+}
+
 /// A file's bytes when it is an image: the size first (a file over the limit is not read at all), then the header (a
 /// file that is not an image is refused before the rest is read), then the rest, never more than the limit.
 fn read_image(mut file: impl Read, len: u64, limit: usize) -> Result<Image, ImageError> {

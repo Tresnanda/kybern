@@ -4,11 +4,11 @@ import { writeFileSync } from 'node:fs'
 import { render } from '@gpuix/react'
 import { useState } from 'react'
 import type { KybernClient } from '../../../../packages/kybern-client/src/client.ts'
-import type { ProvisionPlan, ProvisionStatus } from '../../../../packages/kybern-client/src/types.ts'
+import type { Project, ProvisionPlan, ProvisionStatus } from '../../../../packages/kybern-client/src/types.ts'
 import { ThemeProvider, useTheme, Label } from '../ui.tsx'
 import { Button } from '../kit/Button.tsx'
 import { TextField } from '../kit/Field.tsx'
-import { MachinePicker } from '../composer/MachinePicker.tsx'
+import { RunOnPicker } from '../composer/RunOnPicker.tsx'
 import { onWindowKeyDown } from '../nav/keys.ts'
 import { MachineSetupSheet } from './MachineSetupSheet.tsx'
 import { setProvisionFixture } from './targets.ts'
@@ -65,9 +65,9 @@ function Fixture() {
     <div style={{ display: 'flex', gap: 8 }}>
       <Button testId="open-setup" onClick={() => { setInline(false); setOpen(true) }}>Set up machine</Button>
       <Button testId="open-inline" onClick={() => { setInline(true); setOpen(true) }}>Show setup inline</Button>
-      <MachinePicker target={{ show: true, key: 'group:web+api', projectId: 'source', remote: false, reachable: true,
+      <RunOnPicker projectId="source" project={{ id: 'source', name: 'Launch workspace', path: '/Users/dev/launch', is_git: false, kind: 'group' } as unknown as Project} target={{ show: true, key: 'group:web+api', projectId: 'source', remote: false, reachable: true,
         chosen: { machineId: 'mac', name: 'Mac', isLocal: true, state: 'online', selectable: true, projectId: 'source', detail: 'Online' },
-        choices: [{ machineId: 'mac', name: 'Mac', isLocal: true, state: 'online', selectable: true, projectId: 'source', detail: 'Online' }, { machineId: 'pc', name: 'Windows PC', isLocal: false, state: 'no-checkout', selectable: false, detail: 'Missing repositories · add to this machine…' }] }} />
+        choices: [{ machineId: 'mac', name: 'Mac', isLocal: true, state: 'online', selectable: true, projectId: 'source', detail: 'Online' }, { machineId: 'pc', name: 'Windows PC', isLocal: false, state: 'no-checkout', selectable: false, partial: true, detail: 'Missing repositories · add to this machine…' }] }} />
     </div>
     {!open && <TextField testId="fixture-draft" label="Draft" value={draft} onChange={(next) => { setDraft(next); evidence.draft = next; save() }} />}
     <div testId="fixture-selected"><Label color={t.text}>{`Selected: ${selected}`}</Label></div>

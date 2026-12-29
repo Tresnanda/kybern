@@ -667,6 +667,7 @@ mod tests {
             transport: McpTransport::Http { url: url.into(), headers },
             enabled: true,
             share_with_machines: true,
+            in_sandboxes: None,
             process: McpProcessMode::Shared,
             oauth: None,
             default_account: None,

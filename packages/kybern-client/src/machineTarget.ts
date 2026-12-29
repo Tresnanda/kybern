@@ -29,6 +29,8 @@ export interface MachineChoice {
   selectable: boolean;
   /** The row's second line. */
   detail: string;
+  /** A group project is there without all its repositories. */
+  partial?: boolean;
 }
 
 /** Whether a machine can take a send right now. `relaying` and `needs-update` still answer calls. */
@@ -50,7 +52,7 @@ export function machineChoices({ machines, project, sourceProject = project?.ins
     const reachable = machineReachable(machine.status);
     const instance = byMachine.get(machine.machineId);
     if (project && (!instance || !completeProvisionProject(sourceProject, instance.project))) {
-      return { machineId: machine.machineId, name: machine.name, isLocal: machine.isLocal, state: "no-checkout", selectable: false, detail: instance ? "Missing repositories · add to this machine…" : "No checkout · add to this machine…" };
+      return { machineId: machine.machineId, name: machine.name, isLocal: machine.isLocal, state: "no-checkout", selectable: false, ...(instance ? { partial: true } : {}), detail: instance ? "Missing repositories · add to this machine…" : "No checkout · add to this machine…" };
     }
     return {
       machineId: machine.machineId,

@@ -294,6 +294,7 @@ impl Orchestrator {
                         message_id: None,
                         members: None,
                         base_branches: None,
+                        sandbox: None,
                     },
                     client_thread.unwrap_or_else(Uuid::now_v7),
                 )
@@ -557,6 +558,7 @@ impl Orchestrator {
                     message_id: None,
                     members: None,
                     base_branches: None,
+                    sandbox: None,
                 },
                 Uuid::now_v7(),
             )
@@ -1410,6 +1412,7 @@ mod tests {
                 older_at: None,
                 keep_out_of_older: false,
                 latest_reply_preview: None,
+                sandbox: None,
                 subagent: None,
                 delegation: None,
                 members: Vec::new(),

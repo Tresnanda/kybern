@@ -926,6 +926,118 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX kept_images_hash ON kept_images(hash);
     COMMIT;
     ",
+    // v39: sandboxes (`sandboxes.rs`, docs/design/sandboxes.md). `threads.sandbox` is JSON `ThreadSandbox`; only the
+    // sandbox code writes it (`thread_set_sandbox`), a thread upsert never touches it. Box and prepared-box rows have
+    // no foreign keys on purpose: they outlive a thread or project until the box at the service is gone. No key or
+    // token is ever stored here, only in the secret store. The `data` columns are JSON objects that belong to the code
+    // that owns the table, for facts that need no column of their own.
+    "
+    BEGIN;
+    ALTER TABLE threads ADD COLUMN sandbox TEXT;
+    CREATE INDEX threads_sandbox ON threads(id) WHERE sandbox IS NOT NULL;
+    -- One row per connected service: `account` and `problem` are what its last check answered.
+    CREATE TABLE sandbox_services (
+        service TEXT PRIMARY KEY,
+        account TEXT,
+        problem TEXT,
+        connected_at TEXT NOT NULL,
+        checked_at TEXT,
+        data TEXT NOT NULL DEFAULT '{}'
+    );
+    -- Per project and service: the approved setup steps, the env files allowed to go there, and whether agents may
+    -- create boxes. `service` is '' for a choice that covers every service.
+    CREATE TABLE sandbox_projects (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        service TEXT NOT NULL,
+        setup TEXT,
+        env_files TEXT,
+        agents_allowed INTEGER,
+        updated_at TEXT NOT NULL,
+        data TEXT NOT NULL DEFAULT '{}',
+        PRIMARY KEY (project_id, service)
+    );
+    -- Prepared boxes. While one is rebuilt, the old and the new one both have a row.
+    CREATE TABLE sandbox_prepared (
+        id TEXT PRIMARY KEY,
+        service TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        service_box_id TEXT,
+        name TEXT NOT NULL,
+        state TEXT NOT NULL,
+        setup_hash TEXT,
+        daemon_version TEXT,
+        problem TEXT,
+        created_at TEXT NOT NULL,
+        built_at TEXT,
+        deleted_at TEXT,
+        data TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX sandbox_prepared_project ON sandbox_prepared(project_id, service) WHERE deleted_at IS NULL;
+    -- Boxes, each for one project. `closing_at`: being saved and deleted, so no thread may join any more.
+    CREATE TABLE sandbox_boxes (
+        id TEXT PRIMARY KEY,
+        service TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        prepared_id TEXT,
+        service_box_id TEXT,
+        name TEXT NOT NULL,
+        state TEXT NOT NULL,
+        identity TEXT,
+        size TEXT,
+        agent_created INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        used_at TEXT NOT NULL,
+        awake_until TEXT,
+        closing_at TEXT,
+        deleted_at TEXT,
+        data TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX sandbox_boxes_project ON sandbox_boxes(project_id, service) WHERE deleted_at IS NULL;
+    CREATE UNIQUE INDEX sandbox_boxes_service_box ON sandbox_boxes(service, service_box_id) WHERE service_box_id IS NOT NULL;
+    -- The threads of a box, those that left included. A thread is in at most one box, and a folder of a box is one
+    -- thread's. `last_box_event` is the box daemon's own sequence of the last event stored in the home thread, moved in
+    -- the same transaction as that event.
+    CREATE TABLE sandbox_box_threads (
+        box_id TEXT NOT NULL REFERENCES sandbox_boxes(id),
+        thread_id TEXT NOT NULL,
+        checkout_path TEXT NOT NULL,
+        branch TEXT,
+        last_box_event INTEGER NOT NULL DEFAULT 0,
+        joined_at TEXT NOT NULL,
+        left_at TEXT,
+        saved_at TEXT,
+        saved TEXT,
+        data TEXT NOT NULL DEFAULT '{}',
+        PRIMARY KEY (box_id, thread_id)
+    );
+    CREATE UNIQUE INDEX sandbox_box_threads_thread ON sandbox_box_threads(thread_id) WHERE left_at IS NULL;
+    CREATE UNIQUE INDEX sandbox_box_threads_checkout ON sandbox_box_threads(box_id, checkout_path) WHERE left_at IS NULL;
+    CREATE INDEX sandbox_box_threads_history ON sandbox_box_threads(thread_id, joined_at);
+    -- Running time, for the estimated cost: one row from waking to sleeping, open while the box is awake. The price is
+    -- the service's at that moment, in millionths of `currency` per hour.
+    CREATE TABLE sandbox_running (
+        id INTEGER PRIMARY KEY,
+        box_id TEXT NOT NULL,
+        service TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        size TEXT,
+        price_micros_per_hour INTEGER,
+        currency TEXT,
+        started_at TEXT NOT NULL,
+        ended_at TEXT
+    );
+    CREATE UNIQUE INDEX sandbox_running_open ON sandbox_running(box_id) WHERE ended_at IS NULL;
+    CREATE INDEX sandbox_running_started ON sandbox_running(started_at);
+    COMMIT;
+    ",
+    // v40: what is certain about a stretch of running time. `seen_at` is when the box was last known to be awake, so one
+    // that ended while nobody looked ends there; `at_least` says that it ran longer than the row can tell.
+    "
+    BEGIN;
+    ALTER TABLE sandbox_running ADD COLUMN seen_at TEXT;
+    ALTER TABLE sandbox_running ADD COLUMN at_least INTEGER NOT NULL DEFAULT 0;
+    COMMIT;
+    ",
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

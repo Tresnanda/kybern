@@ -45,6 +45,7 @@ import { localImageLink } from '../../../../packages/kybern-client/src/responseI
 import { observeElementBounds, type ElementBoundsEvent } from '../native/layout.ts'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { openTarget } from '../platform/os.ts'
+import { openInSandbox } from '../sandboxes/links.ts'
 import { splitUiFences } from '../ui/fence.ts'
 import { UiBlock } from '../ui/UiBlock.tsx'
 
@@ -302,6 +303,7 @@ export const Prose = memo(function Prose({ text }: { text: string }) {
         // An issue of a known repository opens in the Issues view too.
         const issue = await knownIssueTarget(link.url)
         if (issue) { openIssueTarget(issue); return }
+        if (openInSandbox(threadId, link.url)) return
         openTarget(link.url).catch(e => reportError('Unable to open link', e)); return
       }
       const client = threadClient(threadId, pane.get().selectedMachineId)

@@ -22,7 +22,7 @@ import type {
   ProviderKind,
   SkillInfo,
 } from "../state/protocol";
-import { errorText, rpc, useApp } from "../state/runtime";
+import { errorText, knownThread, rpc, useApp } from "../state/runtime";
 import { useNotes } from "../state/notes";
 import { useTasks } from "../state/tasks";
 import type { IconName } from "../ui/icons";
@@ -165,6 +165,8 @@ export function ComposerSuggestions({
       }
       void rpc("files.search", {
         project_id: projectId,
+        // A sandbox thread's files are in its sandbox, not in the project's folder on the computer.
+        ...(threadId && knownThread(threadId)?.sandbox ? { thread_id: threadId } : {}),
         query: parsed.term,
         limit: 30,
       })
@@ -182,7 +184,7 @@ export function ComposerSuggestions({
       alive = false;
       clearTimeout(timer);
     };
-  }, [projectId, wantsFiles, parsed.term]);
+  }, [projectId, threadId, wantsFiles, parsed.term]);
   const term = parsed.term.toLowerCase();
   const matches = (s: string) => s.toLowerCase().includes(term);
   const rows = useMemo(() => {

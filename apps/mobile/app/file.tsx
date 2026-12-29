@@ -10,7 +10,8 @@ import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChatFileContext } from "../src/state/chatFileContext";
 import type { FilesReadResult } from "../src/state/protocol";
-import { errorText, rawErrorMessage, rpc } from "../src/state/runtime";
+import { InSandbox } from "../src/features/Sandbox";
+import { errorText, knownThread, rawErrorMessage, rpc } from "../src/state/runtime";
 import { addContext } from "../src/state/draft";
 import { Alert, confirm } from "../src/ui/Alert";
 import { Markdown } from "../src/ui/Markdown";
@@ -104,7 +105,7 @@ export default function FileScreen() {
     }
   }
   function conflict() {
-    Alert.alert(`“${name}” changed on your computer`, "Reload it to see the new version and lose your edits, or keep your text and replace the file.", [
+    Alert.alert(`“${name}” changed ${thread && knownThread(threadId!)?.sandbox ? "in the sandbox" : "on your computer"}`, "Reload it to see the new version and lose your edits, or keep your text and replace the file.", [
       { text: "Cancel", style: "cancel" },
       {
         text: "Reload",
@@ -258,7 +259,11 @@ export default function FileScreen() {
           style={{ flex: 1 }}
           contentContainerStyle={{ paddingBottom: 24 }}
         >
-          <ErrorBanner error={error} onRetry={() => setRetry((n) => n + 1)} />
+          {!!error && (
+            <InSandbox thread={thread ? knownThread(threadId!) : null}>
+              <ErrorBanner error={error} onRetry={() => setRetry((n) => n + 1)} />
+            </InSandbox>
+          )}
           {!file && !error ? (
             <Working label="Opening file" />
           ) : file?.binary ? (

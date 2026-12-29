@@ -25,6 +25,8 @@ pub(crate) enum SecretDestination {
     File(SecretTarget),
     /// A server in this machine's MCP gateway list.
     McpServer(String),
+    /// An env file in the sandbox that asked, which gets the value with the answer and writes it.
+    Sandbox,
 }
 
 /// Why a card was denied because its turn ended (see `resolve_finished_requests`).
@@ -40,6 +42,7 @@ fn outcome(status: &str, request: &SecretRequest, destination: &SecretDestinatio
         SecretDestination::McpServer(server) => {
             json!({ "status": status, "env_key": request.env_key, "mcp_server": server, "replaced": replaced })
         }
+        SecretDestination::Sandbox => json!({ "status": status, "env_key": request.env_key, "file": request.file, "replaced": replaced }),
     }
 }
 
@@ -87,6 +90,12 @@ impl Orchestrator {
                 Some(server.clone()),
                 format!("Provide {} (kept for the {server} MCP server)", request.label),
             ),
+            SecretDestination::Sandbox => (
+                format!("{} in the sandbox", request.file),
+                false,
+                None,
+                format!("Provide {} (saved to {} in the sandbox, where the agent can read it)", request.label, request.file),
+            ),
         };
         let input = serde_json::to_value(SecretRequestInput {
             label: request.label.clone(),
@@ -118,6 +127,7 @@ impl Orchestrator {
                 let secret = secret.ok_or_else(|| anyhow!("The answer held no value. Call kybern_request_secret again."))?;
                 let target = match target {
                     SecretDestination::File(file) => file,
+                    SecretDestination::Sandbox => return Ok(json!({ "status": "saved", "secret": secret })),
                     SecretDestination::McpServer(server) => {
                         return match self.save_mcp_secret(&server, &request.env_key, &secret).await {
                             Ok(()) => Ok(outcome("saved", &request, &SecretDestination::McpServer(server), false)),

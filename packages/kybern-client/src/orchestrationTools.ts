@@ -6,6 +6,8 @@
 import { plainLine } from "./delegations.ts";
 import type { DelegationRole, DelegationStatus, DelegationWorkspace, JsonValue, ThreadMessagePurpose } from "./types.ts";
 
+const workspaceOf = (value: unknown): DelegationWorkspace => (value === "worktree" || value === "sandbox" ? value : "shared");
+
 export type OrchestrationToolName =
   | "agent_delegate"
   | "agent_status"
@@ -93,7 +95,7 @@ export function parseDelegateInput(input: JsonValue): DelegateInput {
     role: ["implementation", "research", "review", "design", "test", "general"].includes(role) ? (role as DelegationRole) : null,
     provider: optional(value.provider),
     model: optional(value.model),
-    workspace: value.workspace === "worktree" ? "worktree" : "shared",
+    workspace: workspaceOf(value.workspace),
     operationId: optional(value.operation_id) ?? optional(value.request_key),
   };
 }
@@ -130,7 +132,7 @@ export function parseDelegateResult(output: JsonValue | null | undefined): Deleg
       title: str(value.title),
       provider: optional(value.provider),
       model: optional(value.model),
-      workspace: value.workspace === "worktree" ? "worktree" : "shared",
+      workspace: workspaceOf(value.workspace),
       branch: optional(value.branch),
       status: STATUSES.includes(status) ? (status as DelegationStatus) : null,
       result: optional(value.result),

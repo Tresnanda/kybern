@@ -39,7 +39,9 @@ export function parentPath(p: string): string {
 /** Whether `LandingTray` draws anything: a free chat with no task attached has no chips, so the card sits alone. */
 export const landingTrayShown = (projectId: ProjectId | null, task: TaskItem | null | undefined) => !!projectId || !!task
 
-export function LandingTray({ projectId, useWorktree, task, onRemoveTask, still = false, remote }: {
+export function LandingTray({ projectId, useWorktree, task, onRemoveTask, still = false, remote, sandbox = false }: {
+  /** The chat runs in a sandbox, which always has its own checkout: there is no worktree to choose, only the branch to start from. */
+  sandbox?: boolean
   projectId: ProjectId | null
   /** The chat is made on another machine: its checkout of the project, whose branches the branch chip lists. */
   remote?: { machineId: MachineId; project: Project }
@@ -75,10 +77,10 @@ export function LandingTray({ projectId, useWorktree, task, onRemoveTask, still 
           {project && <div style={{ width: 1, height: 16, flexShrink: 0, backgroundColor: ink(t, 0.06) }} />}
         </Presence>
       )}
-      {project && <WorkspaceChip useWorktree={useWorktree} isGit={isGit || group} checkoutHint={parentPath(project.path)} />}
+      {project && !sandbox && <WorkspaceChip useWorktree={useWorktree} isGit={isGit || group} checkoutHint={parentPath(project.path)} />}
       {project && group && <GroupBranchChip project={project} choiceProjectId={projectId ?? project.id} machineId={branchMachine} useWorktree={useWorktree} still={still} />}
       {project && group && useWorktree && <ReposChip project={project} choiceProjectId={projectId ?? project.id} machineId={branchMachine} still={still} />}
-      {project && isGit && !group && branchProjectId && <BranchChip projectId={branchProjectId} machineId={branchMachine} useWorktree={useWorktree} />}
+      {project && isGit && !group && branchProjectId && <BranchChip projectId={branchProjectId} machineId={branchMachine} useWorktree={useWorktree} sandbox={sandbox} />}
     </TrayFrame>
   )
 }
@@ -186,7 +188,7 @@ export function WorkspaceTrayChip({ useWorktree, isGit, checkoutHint, onChange }
   )
 }
 
-function BranchChip({ projectId, machineId, useWorktree }: { projectId: ProjectId; machineId?: MachineId | undefined; useWorktree: boolean }) {
+function BranchChip({ projectId, machineId, useWorktree, sandbox }: { projectId: ProjectId; machineId?: MachineId | undefined; useWorktree: boolean; sandbox: boolean }) {
   const branches = useComposer((d) => (d.branches?.projectId === projectId && d.branches.machineId === machineId ? d.branches.result : null))
   const fetching = useComposer((d) => d.branches?.projectId === projectId && d.branches.machineId === machineId && !!d.branches.fetching)
   const baseBranch = useComposer((d) => d.draft.baseBranch)
@@ -198,7 +200,7 @@ function BranchChip({ projectId, machineId, useWorktree }: { projectId: ProjectI
       useWorktree={useWorktree}
       onOpen={() => void loadBranches(projectId, machineId)}
       onBranch={(name) => patchDraft({ baseBranch: name })}
-      onWorktree={(worktree) => patchDraft({ worktree })}
+      onWorktree={sandbox ? undefined : (worktree) => patchDraft({ worktree })}
     />
   )
 }
@@ -224,7 +226,8 @@ export function BranchTrayChip({
   onOpen: () => void
   /** The chosen branch, or null for the current one. */
   onBranch: (name: string | null) => void
-  onWorktree: (useWorktree: boolean) => void
+  /** Without it there is no worktree to choose (a sandbox). */
+  onWorktree?: (useWorktree: boolean) => void
 }) {
   const t = useTheme()
   const [query, setQuery] = useState('')
@@ -245,7 +248,7 @@ export function BranchTrayChip({
       trigger={(open) => <PickerChip testId="tray-branch-chip" bare icon={G.branch} open={open} truncate maxWidth={256}>{shown}</PickerChip>}
     >
       <div style={{ display: 'flex', alignItems: 'center' }}>
-        <PickerLabel>{useWorktree ? 'Fork the worktree from' : 'Branch'}</PickerLabel>
+        <PickerLabel>{!onWorktree ? 'Start from' : useWorktree ? 'Fork the worktree from' : 'Branch'}</PickerLabel>
         <div style={{ flexGrow: 1 }} />
         {fetching && (
           <Label color={muted(t, 0.6)} size={12} style={{ flexShrink: 0, paddingRight: 8 }}>
@@ -290,14 +293,14 @@ export function BranchTrayChip({
           ))}
         </div>
       )}
-      <PickerSeparator />
-      <PickerItem id="__worktree" keepOpen onSelect={() => onWorktree(!useWorktree)} style={{ paddingLeft: 10, paddingRight: 10 }}>
+      {onWorktree && <PickerSeparator />}
+      {onWorktree && <PickerItem id="__worktree" keepOpen onSelect={() => onWorktree(!useWorktree)} style={{ paddingLeft: 10, paddingRight: 10 }}>
         <Icon source={G.worktree} size={14} color={t.text} />
         <Label color={t.text} truncate style={{ flexGrow: 1 }}>
           Create a worktree from this branch
         </Label>
         <CheckMark color={t.text} visible={useWorktree} />
-      </PickerItem>
+      </PickerItem>}
     </PickerMenu>
   )
 }
