@@ -62,7 +62,7 @@ async fn a_box_renamed_at_the_service_has_that_name_here_without_being_woken() {
     world.sleeps(first).await;
     let woken = world.service.calls(Op::Wake);
 
-    world.service.rename(box_id, "kybern\u{202e}-builder\n").await;
+    world.service.rename(box_id, "kybern\u{202e}-tools\n").await;
     for id in [first, second] {
         // The box may still be busy falling asleep, and doesn't look then.
         let looks = |name: Option<&str>| {
