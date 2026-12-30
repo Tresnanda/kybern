@@ -298,8 +298,7 @@ export function Changes({ threadId }: { threadId: string }) {
                 icon="checkmark.circle"
                 onPress={status.dirty_files ? () => setAction(action === "commit" ? "" : "commit") : undefined}
               />
-              {/* A sandbox's agent opens the pull request itself; the computer has no branch to push. */}
-              {!status.pull_request && !thread?.sandbox && (
+              {!status.pull_request && (
                 <Row
                   title="Create a draft pull request"
                   detail={

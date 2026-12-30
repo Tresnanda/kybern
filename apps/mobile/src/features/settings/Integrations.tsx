@@ -42,15 +42,20 @@ function stateLabel(item: Integration) {
   return item.kind === "connector" ? "Connected" : "On";
 }
 
-export function IntegrationsSettings({
-  thread,
-  projectId: initialProject,
-  provider: initialProvider,
-}: {
+interface Props {
   thread?: Thread;
   projectId?: string;
   provider?: ProviderKind;
-}) {
+}
+
+/** The plugins, connectors and sign-ins are of the computer's own agents: a sandbox thread shows only the servers it gets from there. */
+export function IntegrationsSettings(props: Props) {
+  if (!props.thread?.sandbox) return <Catalog {...props} />;
+  const none = <Empty icon="server.rack" title="No tools from your computer" detail="Allow a server for sandboxes in Kybern on your computer, in Settings → Tools." />;
+  return <McpServersSection thread={props.thread} empty={none} />;
+}
+
+function Catalog({ thread, projectId: initialProject, provider: initialProvider }: Props) {
   // The projects and agents of the machine Settings shows (`machineChoice.ts`).
   const choice = useSettingsChoice();
   const online = useSettingsLive();

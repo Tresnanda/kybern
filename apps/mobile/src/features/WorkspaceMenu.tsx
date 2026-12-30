@@ -125,7 +125,7 @@ export function WorkspaceMenu({ thread }: { thread?: Thread | null }) {
       ]
     : pull
       ? [{ title: `Open pull request #${pull.number}`, icon: "arrow.triangle.pull" as const, onPress: () => openPull(pull) }]
-      : git?.is_git && remote && !thread.sandbox
+      : git?.is_git && remote
         ? [
             {
               title: "Create pull request",

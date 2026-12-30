@@ -116,23 +116,7 @@ export const offersDelete = (thread: Pick<Thread, "sandbox">): boolean => !!thre
 
 // ---- its files ----
 
-/** Why the sandbox's own files and changes can't be read now; `null` while it is up. */
-export function sandboxClosed(sandbox: Pick<ThreadSandbox, "stage"> | null | undefined): { title: string; detail: string } | null {
-  switch (sandbox?.stage) {
-    case "asleep":
-      return { title: "The sandbox is asleep", detail: "Reply in the thread to wake it." };
-    case "starting":
-      return { title: "The sandbox is starting", detail: "This shows up when it runs." };
-    case "deleted":
-      return { title: "The sandbox is deleted", detail: "Reply in the thread to continue in a new one." };
-    case "saving":
-      return { title: "The sandbox is saving", detail: "This shows up when it runs again." };
-    case "failed":
-      return { title: "The sandbox isn’t running", detail: "Open the thread to see why." };
-    default:
-      return null;
-  }
-}
+export { sandboxClosed } from "../../../../packages/kybern-client/src/sandboxes.ts";
 
 // ---- the cards ----
 
