@@ -836,8 +836,33 @@ pub(super) async fn check_out_at(
     let own = Home::new(&state.paths.root).check_out(place.thread_id, &repos, saved, path, branch).await?;
     if matches!(repos, Repos::Group { .. }) {
         crate::orchestrator::group_git::copy_own_files(project, path).await;
+        let (project, path, refused) = (project.clone(), path.to_path_buf(), own.clone());
+        tokio::task::spawn_blocking(move || put_own_versions(&project, &path, &refused)).await?;
     }
     Ok(own)
+}
+
+/// The project's own versions of files beside its repositories that were `refused` from a box. A repository brings its own
+/// itself, and what is there stays.
+fn put_own_versions(project: &Project, checkout: &Path, refused: &[String]) {
+    let in_member = |file: &str| {
+        let inside = |member: &str| file.strip_prefix(member).is_some_and(|rest| rest.starts_with('/'));
+        project.members.iter().any(|member| member.path == "." || inside(&member.path))
+    };
+    let Ok(folder) = std::fs::canonicalize(&project.path) else { return };
+    // The box chose these names.
+    let may = |file: &&String| kybern_git::safe_path::is_safe_relative(file) && !in_member(file) && !super::leave_out::is_secret(file);
+    for file in refused.iter().filter(may) {
+        let (from, to) = (folder.join(file), checkout.join(file));
+        let plain = std::fs::canonicalize(&from).is_ok_and(|real| real == from && real.is_file());
+        if !plain || std::fs::symlink_metadata(&to).is_ok() {
+            continue;
+        }
+        let put = to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::copy(&from, &to));
+        if let Err(error) = put {
+            tracing::warn!(target: "kybern::sandbox", file, %error, "a project's own file could not be copied into a checkout");
+        }
+    }
 }
 
 impl Sandboxes {

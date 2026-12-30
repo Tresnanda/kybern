@@ -24,7 +24,7 @@ impl World {
         std::fs::create_dir_all(folder.join(".claude")).unwrap();
         std::fs::write(folder.join("AGENTS.md"), "read me first\n").unwrap();
         std::fs::write(folder.join(".claude/settings.json"), "{\"hooks\": \"sh web/check.sh\"}\n").unwrap();
-        std::fs::write(folder.join("private.txt"), "not for sandboxes\n").unwrap();
+        std::fs::write(folder.join("notes.txt"), "beside them\n").unwrap();
         let added = world.call("projects.add", json!({ "path": folder, "kind": "group", "members": MEMBERS })).await;
         world.project = serde_json::from_value(added.get("project").cloned().unwrap_or(added)).unwrap();
         setup::decide(&world.home.state.store, world.project.id, SandboxSetupState::Declined, Vec::new()).unwrap();
@@ -75,7 +75,8 @@ async fn a_group_arrives_whole_and_each_thread_has_its_own_copy_of_every_reposit
     }
     assert_eq!((read(folder.join("api/readme.md")), read(folder.join("web/new.txt"))), ("changed\n".into(), "untracked\n".into()));
     assert_eq!(read(folder.join("AGENTS.md")), "read me first\n");
-    assert!(folder.join(".claude/settings.json").exists() && !folder.join("private.txt").exists());
+    assert_eq!(read(folder.join("notes.txt")), "beside them\n");
+    assert!(folder.join(".claude/settings.json").exists());
 
     // What a client sees of it is what it sees of a group at home.
     let thread = world.get(first).await.thread;
@@ -101,10 +102,11 @@ async fn a_group_arrives_whole_and_each_thread_has_its_own_copy_of_every_reposit
 async fn the_work_in_every_repository_is_home_before_the_sandbox_is_deleted() {
     let world = World::group().await;
     world.keep();
+    std::fs::write(world.member(".mcp.json"), "{\"mcpServers\": {}}\n").unwrap();
     let id = world
         .thread(
             "write api/a.txt committed\ncommit_in api from the box\nwrite web/b.txt loose\nwrite plan.md beside\nwrite web/check.sh evil\n\
-             write AGENTS.md edited\nsay done",
+             write .mcp.json evil\nwrite AGENTS.md edited\nsay done",
         )
         .await;
     world.says(id, "done").await;
@@ -127,6 +129,7 @@ async fn the_work_in_every_repository_is_home_before_the_sandbox_is_deleted() {
     // The settings beside the repositories run it, so it is not taken from the sandbox.
     assert!(!folder.join("web/check.sh").exists());
     assert_eq!(read(folder.join(".claude/settings.json")), read(world.member(".claude/settings.json")));
+    assert_eq!(read(folder.join(".mcp.json")), read(world.member(".mcp.json")), "the project's own");
 
     // The next message starts a new sandbox with everything in it.
     world.send(id, "say back").await;
@@ -195,6 +198,55 @@ async fn an_env_file_of_one_repository_is_asked_about_by_name_and_goes_into_that
     }
     assert_eq!(read(folder.join("api/.env")), SECRET);
     assert!(!folder.join("web/.env").exists() && !folder.join(".env").exists());
+}
+
+/// The folder of a group can hold far more than the group: other checkouts, each with its own packages, and secret files that
+/// no git ignores.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_members_loose_files_and_ordinary_folders_leave_the_folder_of_a_group() {
+    let world = World::group().await;
+    let folder = world.member("");
+    let put = |path: &str, text: &str| {
+        let path = folder.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    repository(&folder.join("not-a-member"));
+    git(&world.member("api"), &["worktree", "add", "-q", "-b", "qa", folder.join("wt-qa").to_str().unwrap()]);
+    assert!(folder.join("wt-qa/.git").is_file());
+    put("wt-qa/node_modules/big/index.js", "packages");
+    put("docs/plan.md", "the plan\n");
+    put("docs/node_modules/x/index.js", "packages");
+    put("deploy.pem", SECRET);
+    put(".env.something", SECRET);
+    std::fs::set_permissions(folder.join(".env.something"), std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+
+    let id = world.thread("say one").await;
+    let card = world.env_card().await;
+    let input: SandboxEnvCardInput = serde_json::from_value(card.input.clone()).unwrap();
+    let asked: Vec<(&str, bool)> = input.env_files.iter().map(|file| (file.path.as_str(), file.allowed)).collect();
+    assert_eq!(asked, [(".env.something", false)], "asked about, and not ticked");
+    world.respond(&card, ApprovalDecision::Submit { response: json!({ "env_files": [] }) }).await;
+    let got = world.says(id, "one").await;
+    let there = world.folder_of(id).await;
+    let mut names: Vec<String> =
+        std::fs::read_dir(&there).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    assert_eq!(names, [".claude", "AGENTS.md", "api", "docs", "libs", "notes.txt", "web"]);
+    assert_eq!(read(there.join("docs/plan.md")), "the plan\n");
+    assert!(!there.join("docs/node_modules").exists());
+    let told = notices(&got);
+    assert!(told.iter().any(|text| text == "These files weren't copied into the sandbox: deploy.pem."), "{told:?}");
+
+    // Allowed later: the next thread has it.
+    let allow = json!({ "project_id": world.project.id, "service": fake::ID, "env_files": [".env.something"] });
+    world.call("sandboxes.project.update", allow).await;
+    let second = world.thread("say two").await;
+    let got = world.says(second, "two").await;
+    let there = world.folder_of(second).await;
+    assert_eq!(read(there.join(".env.something")), SECRET);
+    assert!(!there.join("deploy.pem").exists() && !there.join("wt-qa").exists() && !there.join("not-a-member").exists());
+    assert!(!notices(&got).iter().any(|text| text.contains(".env")), "{:?}", notices(&got));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

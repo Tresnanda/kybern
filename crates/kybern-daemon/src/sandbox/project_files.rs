@@ -243,8 +243,9 @@ fn file_for(name: &str, member: &str, extension: &str) -> String {
     format!("{name}-{}.{extension}", hash.iter().take(8).map(|byte| format!("{byte:02x}")).collect::<String>())
 }
 
-/// Copy the files beside the repositories of a group that a thread at home gets too ([`group_git::own_files`]). Returns
-/// what stays here.
+/// Copy the files beside the repositories of a group ([`group_git::sandbox_files`]), by the measure a save has for files
+/// outside git. Returns what stays here and nobody would expect to: neither other repositories nor the env files, which are
+/// asked about.
 pub async fn give_loose_files(
     state: &AppState,
     target: &Target,
@@ -257,15 +258,19 @@ pub async fn give_loose_files(
     }
     let set = copies(state).join(format!("{}.loose", thread.unwrap_or(target.box_id)));
     tokio::fs::create_dir_all(copies(state)).await.map_err(failed)?;
-    let (folder, entries, out) = (PathBuf::from(&project.path), group_git::own_files(project), set.clone());
+    let (folder, entries, out) = (PathBuf::from(&project.path), group_git::sandbox_files(project), set.clone());
     let members: Vec<String> = project.members.iter().map(|member| member.path.clone()).collect();
     let packed = tokio::task::spawn_blocking(move || {
         let (files, left) =
-            work_snapshot::loose_files(&folder, &members, Some(&entries), &leave_out::rules(&[]), super::save::MAX_IGNORED_BYTES);
+            work_snapshot::loose_files(&folder, &members, entries.as_deref(), &leave_out::rules(&[]), super::save::MAX_IGNORED_BYTES);
         let packed = kybern_git::file_set::pack(&files, &out)?;
         anyhow::Ok((!packed.is_empty(), left))
     });
-    let (any, left) = packed.await.map_err(failed)?.map_err(failed)?;
+    let (any, mut left) = packed.await.map_err(failed)?.map_err(failed)?;
+    if !left.is_empty() {
+        let asked = crate::orchestrator::provision::project_env_files(project).await;
+        left.retain(|entry| entry.reason != LeftOutReason::NestedRepository && asked.iter().all(|file| file.path != entry.path));
+    }
     let sent = async {
         if any {
             let upload = format!("loose-{}", Uuid::now_v7());

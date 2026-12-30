@@ -614,6 +614,13 @@ pub(crate) fn own_files(project: &Project) -> Vec<String> {
     shared.iter().copied().chain(chosen_copies(project)).map(str::to_string).collect()
 }
 
+/// What a sandbox gets of the group folder beside the repositories: `None` is everything there but repositories. A
+/// thread there has only its own copy, while one at home can look into the folder.
+pub(crate) fn sandbox_files(project: &Project) -> Option<Vec<String>> {
+    // The folder's own repository brings what it tracks and what is new in it.
+    project.members.iter().any(|m| m.path == ".").then(|| own_files(project))
+}
+
 /// Copy [`own_files`] into `container`, keeping what is there.
 pub(crate) async fn copy_own_files(project: &Project, container: &Path) {
     let entries = own_files(project);

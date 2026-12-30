@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 use chrono::Utc;
-use kybern_git::Repo;
+use kybern_git::{Repo, work_snapshot};
 use kybern_protocol::methods::{Method, PeerProvisionProbeMethod};
 use kybern_protocol::*;
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,8 @@ pub(crate) const MAX_ENV_FILE_BYTES: u64 = 1024 * 1024;
 const MAX_ENV_FILES: usize = 50;
 /// How deep below the project folder env files are looked for (`apps/web/.env` is two).
 const ENV_DEPTH: usize = 3;
+/// Files and folders looked at beside the repositories of a group while looking for env files.
+const MAX_ENV_VISITS: usize = 20_000;
 /// The tool an agent asks with.
 pub(crate) const ADD_TOOL: &str = "kybern_project_add_to_machine";
 
@@ -360,7 +362,45 @@ pub(crate) async fn detect_env_files(root: &Path) -> Vec<EnvFileCandidate> {
     found
 }
 
-/// Scan each git root: a group folder is usually not itself a repository.
+/// The env files beside the repositories of a group whose folder is none itself. No git says what is ignored there, so
+/// the name decides alone, and none starts chosen. No repository is entered, whether it is a member or not.
+fn env_files_beside(root: &Path, members: &[String]) -> Vec<EnvFileCandidate> {
+    let mut found = Vec::new();
+    let mut folders = std::collections::VecDeque::from([String::new()]);
+    let mut visits = 0;
+    // The nearest folders first.
+    while let Some(folder) = folders.pop_front() {
+        let Ok(entries) = std::fs::read_dir(root.join(&folder)) else { continue };
+        for entry in entries.flatten() {
+            visits += 1;
+            if visits > MAX_ENV_VISITS || found.len() >= MAX_ENV_FILES {
+                return found;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = if folder.is_empty() { name.clone() } else { format!("{folder}/{name}") };
+            // Links are not followed.
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else { continue };
+            if meta.is_file() {
+                if is_env_name(&name) && meta.len() <= MAX_ENV_FILE_BYTES {
+                    found.push(EnvFileCandidate { path, size: meta.len(), selected: false });
+                }
+                continue;
+            }
+            let enters = meta.is_dir()
+                && path.matches('/').count() < ENV_DEPTH
+                && !members.contains(&path)
+                && !work_snapshot::is_always_generated(&name)
+                && !crate::files::CREDENTIAL_DIRS.contains(&name.to_ascii_lowercase().as_str())
+                && !work_snapshot::is_repository(&entry.path());
+            if enters {
+                folders.push_back(path);
+            }
+        }
+    }
+    found
+}
+
+/// Scan each git root, and what lies beside them: a group folder is usually not itself a repository.
 pub(crate) async fn project_env_files(project: &Project) -> Vec<EnvFileCandidate> {
     let mut files = Vec::new();
     let root = Path::new(&project.path);
@@ -375,6 +415,10 @@ pub(crate) async fn project_env_files(project: &Project) -> Vec<EnvFileCandidate
                 files.push(file);
             }
         }
+    }
+    if !project.kind.is_single() && !project.members.iter().any(|member| member.path == ".") {
+        let (root, members) = (root.to_path_buf(), project.members.iter().map(|member| member.path.clone()).collect::<Vec<_>>());
+        files.extend(tokio::task::spawn_blocking(move || env_files_beside(&root, &members)).await.unwrap_or_default());
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     files.truncate(MAX_ENV_FILES);
@@ -1456,5 +1500,35 @@ mod tests {
         let found: Vec<String> = detect_env_files(&dir).await.into_iter().map(|file| file.path).collect();
         assert_eq!(found, vec![".env".to_string(), "apps/web/.env.local".to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn env_files_beside_the_repositories_of_a_group_are_found_by_name_and_not_chosen() {
+        let dir = crate::network::testutil::TempDir::new("env-files-beside");
+        for path in [
+            ".env.something",
+            ".env.example",
+            "notes.txt",
+            "ops/prod.env",
+            "a/b/c/.env",
+            "a/b/c/d/.env",
+            "api/.env",
+            "wt-qa/.env",
+            "wt-qa/.git",
+            "other/.git/HEAD",
+            "other/deep/.env",
+            "node_modules/pkg/.env",
+            ".aws/prod.env",
+        ] {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "A=1\n").unwrap();
+        }
+        let mut found = env_files_beside(dir.path(), &["api".to_string()]);
+        found.sort_by(|a, b| a.path.cmp(&b.path));
+        assert_eq!(found.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), [".env.something", "a/b/c/.env", "ops/prod.env"]);
+        assert!(found.iter().all(|file| !file.selected));
+        // What is asked about is never sent as a loose file.
+        assert!(found.iter().all(|file| crate::sandbox::project_files::may_hold_a_login(&file.path)));
     }
 }
