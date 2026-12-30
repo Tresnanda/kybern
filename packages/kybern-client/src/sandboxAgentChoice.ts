@@ -3,6 +3,7 @@
 // with one sign-in for every sandbox, so the home computer's accounts and installs don't count. Pure: both apps test it.
 import { findModel } from "./models.ts";
 import { sandboxServiceName } from "./sandboxes.ts";
+import { oneGrokBuild } from "./grokBuild.ts";
 import { PROVIDER_DISPLAY_NAME, type PermissionMode, type ProjectId, type ProviderKind, type ProviderModel, type ProviderStatus, type SandboxServiceInfo, type SandboxSettings, type SandboxSignIn, type SandboxSignInFrom, type Thread } from "./types.ts";
 
 /** The account a sandbox thread is sent with: there is no other there. */
@@ -172,5 +173,5 @@ export function modelStays(entry: SandboxSignIn | undefined, row: SandboxSignInR
 }
 
 /** The agent CLIs a thread's terminal offers to open: this computer's installs, which a sandbox doesn't have. */
-export const terminalAgentClis = <T extends Pick<ProviderStatus, "available" | "binary_path">>(providers: readonly T[], sandbox: boolean): T[] =>
-  sandbox ? [] : providers.filter((status) => status.available && !!status.binary_path);
+export const terminalAgentClis = <T extends Pick<ProviderStatus, "kind" | "available" | "binary_path">>(providers: readonly T[], sandbox: boolean): T[] =>
+  sandbox ? [] : oneGrokBuild(providers.filter((status) => status.available && !!status.binary_path));

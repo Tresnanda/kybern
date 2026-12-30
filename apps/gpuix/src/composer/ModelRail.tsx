@@ -1,6 +1,6 @@
 // The model picker's harness rail (#249): Favorites at the top, then one row per agent account, each a mark and its name. The
 // selected row is the kit's accent-tint pill, like every other selection. It scrolls instead of growing, so the popover keeps
-// one size whichever agent is selected and however many are installed (a new one, such as Grok Build, is just another row).
+// one size whichever agent is selected and however many are installed.
 import { memo, useState } from 'react'
 import { nextTabIndex, type PickerTab } from '@/lib/accountUi'
 import { PROVIDER_LABEL } from '@/lib/format'

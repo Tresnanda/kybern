@@ -18,7 +18,7 @@ const fresh = (patch: Partial<MachineAccounts> = {}) => machine('new', 'laptop',
 const lendable: LendableAccount[] = [
   { provider: 'claude-code', account: 'a1', name: 'Work', email: 'w@x.com' },
   { provider: 'codex', account: 'c1', name: 'Codex', email: 'c@x.com' },
-  { provider: 'cursor', account: 'u1', name: 'Cursor', email: 'u@x.com' },
+  { provider: 'cursor', account: 'u1', name: 'Grok Build', email: 'u@x.com' },
 ]
 /** `login.broker.status`; `verdict` is the `lender` a 0.27.2 daemon adds, absent on older ones. */
 const status = (verdict?: Record<string, unknown>) => ({ broker: { machine_id: 'vps', name: 'kdi-vps', reachable: true }, ...(verdict ? { lender: { machine_id: 'vps', name: 'kdi-vps', ...verdict } } : {}), is_broker: false, providers: [], loans: [] }) as LoginBrokerStatus

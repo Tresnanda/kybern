@@ -50,7 +50,6 @@ pub struct Inner {
     pub daemon_updates: crate::self_update::DaemonUpdates,
     /// Updates of the desktop app that manages this daemon (ADE-125): its attached windows and a pending request.
     pub app_updates: crate::app_update::AppUpdates,
-    pub cursor_setup: crate::cursor_setup::CursorSetup,
     pub account_identities: crate::account_identity::AccountIdentities,
     pub account_logins: crate::account_login::AccountLogins,
     /// Agent sign-ins for sandboxes, apart from the accounts.
@@ -252,7 +251,6 @@ impl AppState {
                 pricing: crate::pricing::PriceBook::new(&paths.root.join("cache")),
                 daemon_updates,
                 app_updates: Default::default(),
-                cursor_setup: Default::default(),
                 account_identities: Default::default(),
                 account_logins: Default::default(),
                 sandbox_sign_ins: Default::default(),

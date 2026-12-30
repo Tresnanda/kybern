@@ -98,7 +98,7 @@ const antigravity = figures({ turns: 12, input: 2.1, cached: 1.2, output: 0.05, 
 export const mixed = report('7', 'provider', [
   row('claude-code', 'Claude Code', claudeMixed, 'claude-code'),
   row('opencode', 'OpenCode', opencode, 'opencode'),
-  row('cursor', 'Cursor', cursor, 'cursor'),
+  row('cursor', 'Grok Build', cursor, 'cursor'),
   row('pi', 'pi', pi, 'pi'),
   row('antigravity', 'Antigravity', antigravity, 'antigravity'),
 ], '2026-12-13', 3)
@@ -135,7 +135,7 @@ export const allTime = report('all', 'provider', [
   row('claude-code', 'Claude Code', figures({ turns: 6210, input: 3180, cached: 2960, written: 140, output: 34.2, reasoning: 7.1, priced: 5644.1, savings: 12840 }), 'claude-code'),
   row('codex', 'Codex', figures({ turns: 1870, input: 702, cached: 611, output: 8.8, reasoning: 3.9, priced: 412.38, savings: 690.2, partial: 212 }), 'codex'),
   row('opencode', 'OpenCode', figures({ turns: 140, input: 31, cached: 24, output: 0.7, reported: 41.2, reportedBy: ['opencode'] }), 'opencode'),
-  row('cursor', 'Cursor', figures({ turns: 88, input: 21, cached: 0, output: 0.4, unpriced: 88 }), 'cursor'),
+  row('cursor', 'Grok Build', figures({ turns: 88, input: 21, cached: 0, output: 0.4, unpriced: 88 }), 'cursor'),
 ], '2026-06-03', 17)
 
 export const empty: UsageReportView = { period: '7', group: 'provider', total: NO_USAGE, start: '2026-12-13', end: END, days: [], rows: [], agents: [], unreadableTurns: 0 }
@@ -148,7 +148,7 @@ export const REPORTS: Record<string, UsageReportView> = { normal, 'large-month':
 export const KNOWN_PLANS: Record<string, Partial<Record<ProviderKind, KnownPlan[]>>> = {
   normal: { 'claude-code': [knownPlan('claude-code', 'Max (20x)')], codex: [knownPlan('codex', 'Plus')] },
   'large-month': { 'claude-code': [knownPlan('claude-code', 'Max (20x)')], codex: [knownPlan('codex', 'Pro')] },
-  // Cursor's turns are all unpriced, so the value reads as a floor; OpenCode and pi have no plan and are left out.
+  // Grok Build's turns are all unpriced, so the value reads as a floor; OpenCode and pi have no plan and are left out.
   mixed: { 'claude-code': [knownPlan('claude-code', 'Max (5x)')], cursor: [knownPlan('cursor', 'Pro')] },
   'all-time': { 'claude-code': [knownPlan('claude-code', 'Max (20x)')], codex: [knownPlan('codex', 'Plus')], cursor: [knownPlan('cursor', 'Pro')] },
 }

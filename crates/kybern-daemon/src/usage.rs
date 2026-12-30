@@ -4,7 +4,7 @@
 //! client. Three sources feed it, newest wins per window:
 //!
 //! - live reads: each provider's turn-free probe (Claude's OAuth usage
-//!   endpoint, Codex `account/rateLimits/read`, Cursor's dashboard usage). A read runs when a
+//!   endpoint, Codex `account/rateLimits/read`, `grok usage`). A read runs when a
 //!   client asks and the cached value is older than the provider's freshness
 //!   window, and shortly after a turn on that provider ends, since that is when
 //!   usage moves;
@@ -39,8 +39,7 @@ use tokio::sync::broadcast;
 
 use crate::settings::SettingsStore;
 
-/// Providers with a turn-free way to read the account's limits. Grok Build has none: `grok` reports
-/// cost per turn only, so it is not listed and its limits read as unavailable.
+/// Providers with a turn-free way to read the account's limits.
 const LIVE: [ProviderKind; 4] = [ProviderKind::ClaudeCode, ProviderKind::Codex, ProviderKind::Cursor, ProviderKind::Antigravity];
 /// Forced reads closer together than this share one result.
 const MIN_SPACING: Duration = Duration::from_secs(10);
@@ -53,14 +52,14 @@ const PERSIST_DELAY: Duration = Duration::from_secs(2);
 /// The longest a failing account waits between background reads (each failure doubles the wait up to this).
 const MAX_BACKOFF: Duration = Duration::from_secs(30 * 60);
 
-/// How long a live read stays fresh. Claude and Cursor are HTTPS requests
-/// (Claude falls back to starting Claude Code for `/usage`); Codex starts its
-/// app-server for about a second.
+/// How long a live read stays fresh. Claude is an HTTPS request (it falls back to
+/// starting Claude Code for `/usage`), as is Grok Build with a key; Codex starts its
+/// app-server and Grok Build `grok usage` for up to a second.
 fn fresh_for(_kind: ProviderKind) -> Duration {
     Duration::from_secs(60)
 }
 
-/// Wait after a turn ends before reading. Cursor's billing lands a few seconds
+/// Wait after a turn ends before reading. Grok Build's billing lands a few seconds
 /// after the run; the harnesses update their own counters immediately.
 fn settle_after_turn(kind: ProviderKind) -> Duration {
     match kind {
@@ -837,12 +836,13 @@ impl UsageMonitor {
                     .map(|limits| (limits, None))
                     .ok_or_else(|| unavailable("Codex reported no rate limits"))
             }
-            ProviderKind::Cursor => tokio::time::timeout(Duration::from_secs(10), kybern_drivers::cursor::usage::read_account_usage(env))
-                .await
-                .ok()
-                .flatten()
-                .map(|usage| (usage.limits, usage.plan))
-                .ok_or_else(|| unavailable("Cursor reported no usage")),
+            ProviderKind::Cursor => {
+                tokio::time::timeout(Duration::from_secs(20), kybern_drivers::grok::read_account_usage(binary.as_ref(), env))
+                    .await
+                    .ok()
+                    .flatten()
+                    .ok_or_else(|| unavailable("Grok Build reported no usage"))
+            }
             // `agy usage --json`, `agy`'s own answer (about 3 s, so 20 s is ample): no plan name, which `agy`
             // does not give.
             ProviderKind::Antigravity => {

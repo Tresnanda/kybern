@@ -1,4 +1,5 @@
 import { readClipboardText } from '../platform/os.ts'
+import { namedAgents } from '../../../../packages/kybern-client/src/grokBuild.ts'
 import { shellExecutableLabel } from './title.ts'
 import { terminalAgentClis } from '../../../../packages/kybern-client/src/sandboxAgentChoice.ts'
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -116,7 +117,7 @@ export function TerminalPane({ threadId, width }: { threadId: string; width: num
       setTabs(result.terminals)
       if (!result.terminals.length) await create()
     }).catch(e => { if (live) setError(asError(e)) })
-    void localClient()!.call('providers.list', {}).then(result => { if (live) setProviders(result.providers) }).catch(() => {})
+    void localClient()!.call('providers.list', {}).then(result => { if (live) setProviders(namedAgents(result.providers)) }).catch(() => {})
     const off = client.onNotification('terminal.exited', () => void refresh())
     return () => { live = false; alive.current = false; off() }
   }, [threadId, connected, reopen])

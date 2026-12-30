@@ -1,5 +1,6 @@
 // The computer's default model for one kind of Coordinator work: an agent, a
 // model and an effort, or the Coordinator's own (Settings › Delegation).
+import { oneGrokBuild } from "../../../packages/kybern-client/src/grokBuild";
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import {
@@ -27,7 +28,7 @@ export default function SettingsRoleScreen() {
   const { settings, error } = useSettings();
   const known = COORDINATOR_ROLES.find((item) => item.role === role);
   const current = known && settings ? cleanRoleDefault(settings.orchestration.role_defaults?.[known.role]) : null;
-  const available = providers.filter((provider) => provider.available);
+  const available = oneGrokBuild(providers.filter((provider) => provider.available), { current: current?.provider?.kind });
   const [kind, setKind] = useState<ProviderKind | undefined>(current?.provider?.kind);
   const [query, setQuery] = useState("");
   const provider = providers.find((item) => item.kind === kind);

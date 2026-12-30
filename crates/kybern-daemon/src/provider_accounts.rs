@@ -17,8 +17,6 @@ pub fn validate_color(color: &str) -> Result<()> {
     Ok(())
 }
 
-pub const GROK_BUILD_ONE_ACCOUNT: &str = "Grok Build has one account per machine. Sign in with `grok login` or set XAI_API_KEY.";
-
 /// The first color no other account of this agent uses, cycling once all are taken.
 pub fn next_color(provider: &ProviderSettings) -> String {
     let used: Vec<&str> = provider.accounts.values().filter_map(|account| account.color.as_deref()).collect();
@@ -53,9 +51,8 @@ pub fn credential_keys(kind: ProviderKind) -> &'static [&'static str] {
     match kind {
         ProviderKind::ClaudeCode => &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"],
         ProviderKind::Codex => &["OPENAI_API_KEY", "CODEX_API_KEY"],
-        ProviderKind::Cursor => &["CURSOR_API_KEY"],
+        ProviderKind::Cursor => &[kybern_drivers::grok::ACCOUNT_KEY, kybern_drivers::grok::XAI_KEY],
         ProviderKind::Antigravity => &["GEMINI_API_KEY"],
-        ProviderKind::GrokBuild => &["XAI_API_KEY"],
         ProviderKind::Acp => crate::acp_agents::INHERITED_CREDENTIALS,
         ProviderKind::Pi | ProviderKind::Omp | ProviderKind::Opencode => &[
             "ANTHROPIC_API_KEY",
@@ -111,6 +108,9 @@ fn build_environment(settings: &ProviderSettings, kind: ProviderKind, instance: 
             }
         }
         ProviderKind::Cursor => {
+            env.insert("GROK_HOME".into(), path("grok"));
+            // What Kybern saved for the account while it ran on Cursor's SDK: its sign-in, which `grok` uses
+            // until the account signs in again, and the conversations that go on there.
             env.insert("KYBERN_CURSOR_AUTH_FILE".into(), path("auth.json"));
             env.insert("KYBERN_CURSOR_STATE_DIR".into(), path("sessions"));
         }
@@ -136,8 +136,6 @@ fn build_environment(settings: &ProviderSettings, kind: ProviderKind, instance: 
             env.insert(account::HOME_ENV.into(), account.directory.clone());
             account::file_storage_env(&mut env);
         }
-        // Grok Build uses XAI_API_KEY or grok login; one account per machine.
-        ProviderKind::GrokBuild => return Err(anyhow!(GROK_BUILD_ONE_ACCOUNT)),
         ProviderKind::Acp => unreachable!("handled above"),
     }
     Ok(env)
@@ -145,7 +143,6 @@ fn build_environment(settings: &ProviderSettings, kind: ProviderKind, instance: 
 
 pub fn validate(settings: &Settings) -> Result<()> {
     for (kind, provider) in &settings.providers {
-        ensure!(*kind != ProviderKind::GrokBuild || provider.accounts.is_empty(), "{GROK_BUILD_ONE_ACCOUNT}");
         for (id, account) in &provider.accounts {
             ensure!(
                 id != "default" && !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'),
@@ -168,7 +165,6 @@ pub fn validate(settings: &Settings) -> Result<()> {
 }
 
 pub fn create(state: &AppState, params: AccountsCreateParams) -> Result<ProviderInstance> {
-    ensure!(params.kind != ProviderKind::GrokBuild, "{GROK_BUILD_ONE_ACCOUNT}");
     ensure!(params.kind != ProviderKind::Acp, "Add ACP agents in Settings → Agents.");
     ensure!(!params.name.trim().is_empty() && params.name.len() <= 120, "Enter an account name up to 120 characters.");
     let id = uuid::Uuid::now_v7().to_string();
@@ -247,16 +243,10 @@ pub fn sign_in(state: &AppState, instance: ProviderInstance) -> Result<TerminalI
     let command = if instance.kind == ProviderKind::Acp {
         // The agent's own `terminal` sign-in; it reconnects (a new session) and reads the new login.
         crate::acp_agents::terminal_sign_in(state, &instance.instance)?
-    } else if instance.kind == ProviderKind::Cursor {
-        let command = kybern_drivers::cursor::login_command(&context)?;
-        let raw = command.as_std();
-        for (key, value) in raw.get_envs() {
-            if let Some(value) = value {
-                terminal_env.insert(key.to_string_lossy().into_owned(), value.to_string_lossy().into_owned());
-            }
-        }
-        std::iter::once(raw.get_program()).chain(raw.get_args()).map(|arg| arg.to_string_lossy().into_owned()).collect()
     } else {
+        if instance.kind == ProviderKind::Cursor {
+            terminal_env = kybern_drivers::grok::login_environment(&terminal_env);
+        }
         let binary = kybern_drivers::binary::resolve(instance.kind, context.binary.as_ref())?;
         let args: &[&str] = match instance.kind {
             ProviderKind::ClaudeCode => &["auth", "login"],
@@ -265,10 +255,9 @@ pub fn sign_in(state: &AppState, instance: ProviderInstance) -> Result<TerminalI
             // Interactive native /login selects the upstream provider.
             ProviderKind::Pi => &[],
             ProviderKind::Omp => &["auth-broker", "login"],
-            ProviderKind::Cursor => unreachable!(),
+            ProviderKind::Cursor => &["login", "--device-auth"],
             // `agy acp --login` prints Google's page and reads the code back.
             ProviderKind::Antigravity => &["acp", "--login"],
-            ProviderKind::GrokBuild => return Err(anyhow!(GROK_BUILD_ONE_ACCOUNT)),
             ProviderKind::Acp => unreachable!(),
         };
         let mut args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
@@ -474,11 +463,11 @@ pub async fn update(state: &AppState, params: AccountsUpdateParams) -> Result<Ac
 }
 
 /// Run the harness's own sign-out against the account's folder.
-async fn harness_sign_out(state: &AppState, instance: &ProviderInstance) -> Result<()> {
+pub async fn harness_sign_out(state: &AppState, instance: &ProviderInstance) -> Result<()> {
     let mut context = context(state, instance)?;
     if instance.kind == ProviderKind::Cursor {
-        context.binary = None;
-        return kybern_drivers::cursor::sign_out(&context).await.map_err(|error| anyhow!(kybern_drivers::cursor::reason(error)));
+        kybern_drivers::cursor::usage::forget_saved_key(&context.env);
+        context.env = kybern_drivers::grok::login_environment(&context.env);
     }
     if instance.kind == ProviderKind::Antigravity {
         // ACP's `logout` on the account's own profile, as `/logout` in agy (and T3 Code) does.
@@ -694,7 +683,9 @@ pub async fn usage(state: &AppState, instance: ProviderInstance) -> Result<Provi
             kybern_drivers::claude::read_account_usage(cwd, context.binary.as_ref(), &context.env).await.ok().map(|(limits, _)| limits)
         }
         ProviderKind::Codex => kybern_drivers::codex::read_account_limits(cwd, context.binary.as_ref(), &context.env).await,
-        ProviderKind::Cursor => kybern_drivers::cursor::usage::read_account_usage(&context.env).await.map(|usage| usage.limits),
+        ProviderKind::Cursor => {
+            kybern_drivers::grok::read_account_usage(context.binary.as_ref(), &context.env).await.map(|(limits, _)| limits)
+        }
         // Read as the usage monitor does, so both share one set of pauses and never start `agy`
         // twice for the same account. A named account's environment names its own home.
         ProviderKind::Antigravity => {
@@ -725,6 +716,7 @@ mod tests {
         assert_eq!(Path::new(&claude["CLAUDE_CONFIG_DIR"]), isolated);
         assert!(!claude.contains_key("HOME"));
         let cursor = environment(&p, ProviderKind::Cursor, "work").unwrap();
+        assert_eq!(Path::new(&cursor["GROK_HOME"]), isolated.join("grok"));
         assert_eq!(Path::new(&cursor["KYBERN_CURSOR_AUTH_FILE"]), isolated.join("auth.json"));
         assert_eq!(Path::new(&cursor["KYBERN_CURSOR_STATE_DIR"]), isolated.join("sessions"));
         assert!(environment(&p, ProviderKind::Codex, "missing").is_err());
@@ -750,7 +742,7 @@ mod native_environment_tests {
         for (kind, expected) in [
             (ProviderKind::ClaudeCode, "CLAUDE_CONFIG_DIR=/scratch-work-account"),
             (ProviderKind::Codex, "CODEX_HOME=/scratch-work-account"),
-            (ProviderKind::Cursor, "KYBERN_CURSOR_STATE_DIR=/scratch-work-account/sessions"),
+            (ProviderKind::Cursor, "GROK_HOME=/scratch-work-account/grok"),
             (ProviderKind::Pi, "PI_CODING_AGENT_DIR=/scratch-work-account"),
             (ProviderKind::Omp, "PI_CODING_AGENT_DIR=/scratch-work-account"),
             (ProviderKind::Opencode, "XDG_DATA_HOME=/scratch-work-account/data"),
@@ -1056,26 +1048,5 @@ exit 2
         assert!(!is_managed(&root, &root.join("accounts/../elsewhere").to_string_lossy()));
         assert!(!is_managed(&root, "/Users/someone/.claude-work"));
         std::fs::remove_dir_all(root).unwrap();
-    }
-}
-
-#[cfg(test)]
-mod grok_build_tests {
-    use super::*;
-
-    #[test]
-    fn grok_build_has_one_account_per_machine() {
-        let mut provider = ProviderSettings::default();
-        let directory = std::env::temp_dir().join("grok-second").to_string_lossy().into_owned();
-        provider.accounts.insert("second".into(), ProviderAccount { name: "Second".into(), directory, ..Default::default() });
-        let error = environment(&provider, ProviderKind::GrokBuild, "second").unwrap_err();
-        assert!(error.to_string().contains("one account per machine"), "{error}");
-        // The default account is the machine's own login, with the key it may carry.
-        provider.env.insert("XAI_API_KEY".into(), "key".into());
-        assert_eq!(environment(&provider, ProviderKind::GrokBuild, "default").unwrap()["XAI_API_KEY"], "key");
-        assert_eq!(credential_keys(ProviderKind::GrokBuild), ["XAI_API_KEY"]);
-        let mut settings = Settings::default();
-        settings.providers.insert(ProviderKind::GrokBuild, provider);
-        assert!(validate(&settings).is_err(), "a named Grok Build account can't be saved");
     }
 }

@@ -20,7 +20,7 @@ export function isCoordinatorThread(thread: Pick<Thread, "coordinator_project_id
 }
 
 /** Whether the daemon can block file edits for a Coordinator on this harness. It mirrors
- * `lead_restrictions_enforced` in the Rust daemon: Codex and Cursor cannot select tools, so
+ * `lead_restrictions_enforced` in the Rust daemon: Codex and Grok Build cannot select tools, so
  * their Coordinator follows its instructions only and clients must say so. */
 export function coordinatorEditsEnforced(kind: ProviderStatus["kind"]): boolean {
   return kind === "claude-code" || kind === "opencode" || kind === "pi" || kind === "omp";
@@ -28,7 +28,7 @@ export function coordinatorEditsEnforced(kind: ProviderStatus["kind"]): boolean 
 
 /** Shown beside a Coordinator on a harness that cannot block edits. */
 export const COORDINATOR_EDITS_NOT_BLOCKED_HINT =
-  "Codex and Cursor can't block file edits, so the Coordinator follows its instructions only.";
+  "Codex and Grok Build can't block file edits, so the Coordinator follows its instructions only.";
 
 /** Every installed harness can host a Coordinator. */
 export function supportsProjectCoordinator(provider: Pick<ProviderStatus, "kind" | "available">): boolean {

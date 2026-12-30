@@ -26,7 +26,7 @@ const provider = (kind: ProviderKind, display_name: string, available = true): P
 const ALL_PROVIDERS: ProviderStatus[] = [
   provider('claude-code', 'Claude Code'),
   provider('codex', 'Codex'),
-  provider('cursor', 'Cursor'),
+  provider('cursor', 'Grok Build'),
   provider('antigravity', 'Antigravity'),
   provider('grok-build', 'Grok Build'),
   provider('opencode', 'OpenCode'),
@@ -40,10 +40,13 @@ afterEach(() => {
 })
 
 describe('accountPickerOptions', () => {
-  test('lists Antigravity alongside Claude Code, Codex and Cursor, and still hides Grok Build and non-account agents', () => {
+  test('lists Antigravity alongside Claude Code, Codex and Grok Build, once, and still hides non-account agents', () => {
     const options = accountPickerOptions(ALL_PROVIDERS)
     expect(options.map((o) => o.kind)).toEqual(['claude-code', 'codex', 'cursor', 'antigravity'])
     expect(options.every((o) => !o.disabled && o.disabledReason === undefined)).toBe(true)
+    // An older daemon runs only its second kind, which knows one login: there is no Grok Build account to add.
+    const older = ALL_PROVIDERS.map((p) => (p.kind === 'cursor' ? { ...p, available: false } : p))
+    expect(accountPickerOptions(older).map((o) => o.kind)).toEqual(['claude-code', 'codex', 'antigravity'])
   })
 
   test('asks to update a daemon from before named accounts, signed in or not', () => {

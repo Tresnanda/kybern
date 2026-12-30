@@ -19,7 +19,7 @@ import { balance, bez, In, Words } from './motion.tsx'
 /** The headline, sized as `clamp(40, 6.4vw, 76)`. */
 export const headlineSize = (width: number) => Math.round(Math.min(76, Math.max(40, width * 0.064)))
 const HEADLINE = 'Run every coding agent in one place.'
-const SUBLINE = 'Claude Code, Codex, OpenCode, Cursor and more, side by side in your repos.'
+const SUBLINE = 'Claude Code, Codex, OpenCode, Grok Build and more, side by side in your repos.'
 const CAL = 'Cal Sans'
 const MARK_W = 72, MARK_H = 45
 

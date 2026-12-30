@@ -8,7 +8,6 @@ import { AGENT_NAMES, agentCommand } from '../onboarding/model.ts'
 
 export type InstallPlan =
   | { kind: 'command'; title: string; command: string }
-  | { kind: 'cursor' }
   | { kind: 'page'; url: string }
 
 interface Installer { title: string; win?: string; brew?: string; url: string }
@@ -24,22 +23,24 @@ const ALIASES: Record<string, string> = { npm: 'node', npx: 'node' }
 
 const PROVIDERS: Record<string, ProviderKind> = {
   claude: 'claude-code', 'claude-code': 'claude-code', codex: 'codex', opencode: 'opencode', pi: 'pi', omp: 'omp',
-  cursor: 'cursor', 'cursor-agent': 'cursor', agy: 'antigravity', antigravity: 'antigravity', grok: 'grok-build', 'grok-build': 'grok-build',
+  cursor: 'cursor', 'cursor-agent': 'cursor', agy: 'antigravity', antigravity: 'antigravity', grok: 'cursor', 'grok-build': 'grok-build',
 }
 
 /** The agent a tool name (a binary or a subject) stands for, or `null`. */
 export const providerOf = (tool: string): ProviderKind | null => PROVIDERS[tool.toLowerCase()] ?? null
+
+/** The command that installs or updates an agent, or `null` when Kybern knows none. */
+export function agentPlan(kind: ProviderKind, mode: 'install' | 'update', local: boolean, platform: NodeJS.Platform = process.platform): Extract<InstallPlan, { kind: 'command' }> | null {
+  const command = agentCommand(kind, mode, local ? platform : 'linux')
+  return command ? { kind: 'command', title: `${mode === 'install' ? 'Install' : 'Update'} ${AGENT_NAMES[kind]}`, command } : null
+}
 
 const BREW = ['/opt/homebrew/bin/brew', '/usr/local/bin/brew']
 
 /** What installs `tool`, or `null` when Kybern knows no way (the button is then not shown). */
 export function installPlan(tool: string, local: boolean, platform: NodeJS.Platform = process.platform, hasFile: (path: string) => boolean = existsSync): InstallPlan | null {
   const kind = providerOf(tool)
-  if (kind === 'cursor') return { kind: 'cursor' }
-  if (kind) {
-    const command = agentCommand(kind, 'install', local ? platform : 'linux')
-    return command ? { kind: 'command', title: `Install ${AGENT_NAMES[kind]}`, command } : null
-  }
+  if (kind) return agentPlan(kind, 'install', local, platform)
   const installer = INSTALLERS[ALIASES[tool] ?? tool]
   if (!installer) return null
   const command = !local ? null : platform === 'win32' ? installer.win : platform === 'darwin' && BREW.some(hasFile) ? installer.brew : null

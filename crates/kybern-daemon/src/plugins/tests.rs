@@ -51,8 +51,8 @@ fn inventory_covers_six_harnesses_without_credentials_or_cli() {
     seed(&ctx);
     let inv = inventory::read(&ctx);
     assert_eq!(inv.warnings.len(), 1, "{:?}", inv.warnings);
-    // Kybern reads nobody's Antigravity plugins (it never touches `agy`'s setup) and Grok Build has no plugin support yet.
-    let unread = [ProviderKind::Antigravity, ProviderKind::GrokBuild];
+    // Kybern reads nobody's Antigravity plugins (it never touches `agy`'s setup)
+    let unread = [ProviderKind::Antigravity];
     for provider in ProviderKind::ALL.into_iter().filter(|provider| !unread.contains(provider)) {
         assert!(inv.plugins.iter().any(|p| p.provider == provider), "{provider:?}");
     }

@@ -1,3 +1,4 @@
+import { sessionPermissionModes } from "../../../../packages/kybern-client/src/grokBuild";
 import { useState, type ReactNode } from "react";
 import { View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
@@ -47,11 +48,10 @@ const modes: { value: PermissionMode; label: string; detail: string }[] = [
     detail: "Allow commands and edits without asking.",
   },
 ];
-export function permissionChoices(kind: string, sessionId?: string | null) {
-  if (kind !== "cursor" || (sessionId && !sessionId.startsWith("cursor-sdk:"))) return modes;
-  return modes.filter((m) => m.value === "auto" || m.value === "full-access").map((m) => m.value === "auto"
-    ? { ...m, label: "Auto-review", detail: "Run in Cursor’s sandbox with automatic review; no approval prompts." }
-    : { ...m, detail: "Disable Cursor’s sandbox and automatic review." });
+/** The modes to choose from: those the agent reports, or the conversation's own where they differ; all while neither is known. */
+export function permissionChoices(kind: string, supported: readonly PermissionMode[] | undefined, sessionId?: string | null) {
+  const offered = sessionPermissionModes(kind, sessionId) ?? supported;
+  return offered ? modes.filter((m) => offered.includes(m.value)) : modes;
 }
 export function ComposerControls({
   thread,
@@ -95,7 +95,7 @@ export function ComposerControls({
   // without the brand word ("Haiku 5.5"), never the agent ("Code").
   const compactModel = pillModelName(provider?.models ?? [], model);
   const permissionLabel =
-    permissionChoices(kind, thread?.provider_session_id).find((item) => item.value === mode)?.label ?? mode;
+    modes.find((item) => item.value === mode)?.label ?? mode;
   // The pill opens the model sheet, the shield the permission choice, the ring usage.
   function openOptions(section: "model" | "permissions" | "usage") {
     router.push({
@@ -398,8 +398,7 @@ export function ComposerPermissions({ thread }: { thread?: Thread | null }) {
   return (
     <>
       <ErrorBanner error={t.error} />
-      {permissionChoices(t.kind, thread?.provider_session_id)
-        .filter((m) => (t.kind === "cursor" && !!thread?.provider_session_id && !thread.provider_session_id.startsWith("cursor-sdk:")) || t.provider?.supported_permission_modes.includes(m.value))
+      {permissionChoices(t.kind, t.provider?.supported_permission_modes ?? [], thread?.provider.kind === t.kind ? thread?.provider_session_id : null)
         .map((m) => (
           <OptionRow
             key={m.value}

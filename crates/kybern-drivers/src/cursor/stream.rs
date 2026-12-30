@@ -833,7 +833,7 @@ mod tests {
         let Some(DriverEvent::TurnFailed { error, problem, turn_usage: _ }) = events.last() else { panic!("{events:?}") };
         assert_eq!(error, "Authentication required");
         let problem = problem.as_ref().expect("a signed-out problem");
-        assert_eq!((problem.kind, problem.subject.as_deref()), (kybern_protocol::rpc::ProblemKind::SignedOut, Some("cursor")));
+        assert_eq!((problem.kind, problem.subject.as_deref()), (kybern_protocol::rpc::ProblemKind::SignedOut, Some("grok")));
         // A crash with no words stays a plain failure.
         let mut crashed = started();
         assert!(matches!(crashed.exited().last(), Some(DriverEvent::TurnFailed { problem: None, .. })));

@@ -9,7 +9,7 @@ mod claude;
 mod codex;
 pub mod conversation;
 mod cursor;
-mod cursor_acp;
+mod grok;
 mod opencode;
 mod pi;
 #[cfg(test)]
@@ -49,7 +49,6 @@ pub async fn list(kind: ProviderKind, context: &ProbeContext, cursor: Option<&st
         ProviderKind::Cursor => cursor::list(context, cursor, query).await,
         ProviderKind::Antigravity => antigravity::list(context, cursor, query).await,
         ProviderKind::Acp => acp_agent::list(context, cursor, query).await,
-        ProviderKind::GrokBuild => Ok(SessionsListResult { sessions: vec![], next_cursor: None }),
     }
 }
 
@@ -64,13 +63,12 @@ pub async fn read(kind: ProviderKind, context: &ProbeContext, id: &str) -> Resul
         ProviderKind::Pi | ProviderKind::Omp => pi::read(kind, context, id).await,
         ProviderKind::Cursor => cursor::read(context, id).await,
         ProviderKind::Antigravity => antigravity::read(context, id).await,
-        ProviderKind::GrokBuild => Err(DriverError::Unsupported("Grok Build session history is not implemented yet".into())),
         ProviderKind::Acp => acp_agent::read(context, id).await,
     }
 }
 
 /// One harness's saved sessions, read through a single helper process (Codex
-/// app-server, `opencode serve`, the Cursor sidecar, `cursor-agent acp` or an ACP agent) kept
+/// app-server, `opencode serve`, `grok agent stdio`, the Cursor SDK sidecar or an ACP agent) kept
 /// for many calls, instead of one process per `list` or `read`. File-based
 /// harnesses start no process; they remember the file list and where each id lives.
 /// Dropping the reader (or `close`) ends the helper.
@@ -91,7 +89,6 @@ pub async fn reader(kind: ProviderKind, context: &ProbeContext) -> Result<Box<dy
         ProviderKind::Opencode => Box::new(opencode::Reader::start(context).await?),
         ProviderKind::Cursor => Box::new(cursor::Reader::new(context)),
         ProviderKind::Antigravity => Box::new(antigravity::Reader::new(context)?),
-        ProviderKind::GrokBuild => return Err(DriverError::Unsupported("Grok Build session reader is not implemented yet".into())),
         ProviderKind::Acp => Box::new(acp_agent::Reader::new(context)),
     })
 }
@@ -381,6 +378,11 @@ fn active_branch<'a>(records: &'a [Value], id_key: &str, parent_key: &str) -> Ve
     }
     out.reverse();
     out
+}
+
+/// What `grok` answers `initialize` with: its models and version.
+pub(crate) async fn grok_initialize(context: &ProbeContext) -> Result<Value> {
+    Ok(grok::connect(context).await?.1)
 }
 
 /// Session APIs share framing, not provider semantics. Requests from the

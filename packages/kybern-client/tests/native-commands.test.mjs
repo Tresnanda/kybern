@@ -8,7 +8,7 @@ test('native menus hide duplicated controls and skills, preserve invocation and 
   assert.deepEqual(nativeCommandSpecs([command('compact'),command('browser'),command('schedule')], 'antigravity'), []);
 });
 test('each harness owns its collision prefix and labels use the original command in sentence case', () => {
-  for (const [provider, prefix] of [['codex', 'codex'], ['claude-code', 'claude'], ['pi', 'pi'], ['opencode', 'opencode'], ['cursor', 'cursor'], ['antigravity', 'agy'], ['grok-build', 'grok']]) {
+  for (const [provider, prefix] of [['codex', 'codex'], ['claude-code', 'claude'], ['pi', 'pi'], ['opencode', 'opencode'], ['cursor', 'grok'], ['antigravity', 'agy'], ['grok-build', 'grok']]) {
     const [usage, review] = nativeCommandSpecs([command('usage'), command('review_changes')], provider);
     assert.equal(usage.name, `${prefix}:usage`);
     assert.equal(usage.label, 'Usage');

@@ -35,7 +35,7 @@ export function idleCompactionDetail(mode: IdleCompaction): string {
 export const AUTO_COMPACT_CHOICES: readonly (number | null)[] = [null, 100_000, 150_000, 200_000, 300_000, 400_000, 500_000, 750_000, 1_000_000]
 
 /** Harnesses whose own auto-compact limit Kybern can set (`autoCompactWindow`, `model_auto_compact_token_limit`,
- * `compaction.buffer`, `compaction.thresholdTokens`). Pi, Cursor, Antigravity and Grok Build have none. */
+ * `compaction.buffer`, `compaction.thresholdTokens`). Pi, Antigravity and Grok Build have none. */
 export const AUTO_COMPACT_HARNESSES: readonly ProviderKind[] = ["claude-code", "codex", "opencode", "omp"]
 
 /** Harnesses Kybern can compact before their cache expires (the daemon's `supports_idle_compaction`). */

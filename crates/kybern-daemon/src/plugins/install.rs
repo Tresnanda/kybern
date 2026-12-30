@@ -55,9 +55,8 @@ async fn run(state: &AppState, ctx: &Context, provider: ProviderKind, args: Vec<
                     ProviderKind::Omp => "omp",
                     ProviderKind::Pi => "pi",
                     ProviderKind::Opencode => "opencode",
-                    ProviderKind::Cursor => "agent",
+                    ProviderKind::Cursor => "grok",
                     ProviderKind::Antigravity => "agy",
-                    ProviderKind::GrokBuild => "grok",
                     ProviderKind::Acp => "acp",
                 })
             },
@@ -283,10 +282,9 @@ async fn apply(
             }
             run(state, ctx, p.provider, a).await?;
         }
-        ProviderKind::Cursor => return Err("Install this plugin in Cursor’s marketplace.".into()),
+        ProviderKind::Cursor => return Err("Install this plugin with `grok plugin install` on the target.".into()),
         // Kybern never edits the user's Antigravity plugins, hooks or settings.
         ProviderKind::Antigravity => return Err("Install this plugin with `agy plugin install` on the target.".into()),
-        ProviderKind::GrokBuild => return Err("Plugin install is not supported for Grok Build yet.".into()),
         ProviderKind::Acp => return Err("ACP agents have no plugins Kybern can install.".into()),
     }
     Ok(())

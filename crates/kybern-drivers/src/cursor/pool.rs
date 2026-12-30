@@ -44,7 +44,6 @@ const SCOPED_ENV: [&str; 12] = [
 
 enum Command {
     Register(String, mpsc::Sender<DriverEvent>, Arc<Mutex<super::DeliveryState>>),
-    Catalog(Value),
     Call { session: String, operation: String, params: Value, reply: Reply },
     Drop(String),
 }
@@ -75,14 +74,13 @@ pub(crate) struct Connection {
     id: String,
     events: mpsc::Sender<DriverEvent>,
     env: BTreeMap<String, String>,
-    catalog: Option<Value>,
     closed: AtomicBool,
 }
 
 fn account_context(context: &ProbeContext) -> ProbeContext {
     let mut account = context.clone();
     // cwd is not part of account_key: every request carries its own workspace.
-    account.env.retain(|key, _| !SCOPED_ENV.contains(&key.as_str()) && key != "KYBERN_CURSOR_CATALOG");
+    account.env.retain(|key, _| !SCOPED_ENV.contains(&key.as_str()));
     account
 }
 
@@ -90,16 +88,6 @@ fn account_key(context: &ProbeContext) -> Result<[u8; 32]> {
     // Hash secrets rather than retaining them as cache keys or logging them.
     let bytes = serde_json::to_vec(&(&context.binary, &context.env)).map_err(|error| DriverError::Protocol(error.to_string()))?;
     Ok(Sha256::digest(bytes).into())
-}
-
-/// Discovery refreshes an already-running account without restarting its agents.
-pub(super) fn update_catalog(context: &ProbeContext, catalog: Value) {
-    let Ok(key) = account_key(&account_context(context)) else { return };
-    let Some(hosts) = HOSTS.get() else { return };
-    let hosts = hosts.lock().unwrap_or_else(|poison| poison.into_inner());
-    if let Some(host) = hosts.get(&key) {
-        let _ = host.tx.send(Command::Catalog(catalog));
-    }
 }
 
 impl Connection {
@@ -145,8 +133,7 @@ impl Connection {
             .filter(|(key, _)| SCOPED_ENV.contains(&key.as_str()))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
-        let catalog = context.env.get("KYBERN_CURSOR_CATALOG").and_then(|value| serde_json::from_str(value).ok());
-        Ok((Self { hub, id, events, env, catalog, closed: AtomicBool::new(false) }, receiver))
+        Ok((Self { hub, id, events, env, closed: AtomicBool::new(false) }, receiver))
     }
 
     pub(crate) async fn call(&self, operation: &str, mut params: Value) -> Result<Value> {
@@ -155,9 +142,6 @@ impl Connection {
         }
         if operation == "open" {
             params["env"] = json!(self.env);
-            if let Some(catalog) = &self.catalog {
-                params["catalog"] = catalog.clone();
-            }
         }
         let waiting = Instant::now();
         loop {
@@ -388,10 +372,6 @@ async fn serve(
                     Some(Command::Register(id, events, delivery)) => {
                         idle_since = None;
                         slots.insert(id, Slot { events, stream: Default::default(), delivery, open: None, restoring: false });
-                    }
-                    Some(Command::Catalog(catalog)) => {
-                        for slot in slots.values_mut() { if let Some(open)=&mut slot.open {open["catalog"]=catalog.clone();} }
-                        if write(&child,"catalog","catalog",json!({"catalog":catalog})).await.is_err() {failed=true;}
                     }
                     Some(Command::Drop(id)) => { slots.remove(&id); if retire(&child,&mut pending,&id).await.is_err() {failed=true;} }
                     Some(Command::Call{session,operation,params,reply}) => {

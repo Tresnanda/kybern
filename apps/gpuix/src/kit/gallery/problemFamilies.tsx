@@ -24,11 +24,11 @@ const STATES = [
   problemProps(describe(missing('tailscale', 'Tailscale is not installed on this machine: run tailscale: program not found'), { action: 'turn on the network', goal: 'turn on the network' }), { retry: noop }, 'fam-state-2'),
 ]
 
-/** Rows (family 1 to 3): a harness that is not installed, Node.js for Cursor, pull requests that only partly listed. */
+/** Rows (family 1 to 3): a harness that is not installed, Node.js for an agent, pull requests that only partly listed. */
 const partial = partialCopy(['kybern / app', 'docs'], true)
 const ROWS = [
   problemProps(describe(new Error('run claude: program not found'), { action: 'finish this reply' }), {}, 'fam-row-0'),
-  problemProps(describe(new Error('Cursor’s SDK installs with npm, which comes with Node.js. Install Node.js, then try again.'), { action: 'set up Cursor' }), { retry: noop }, 'fam-row-1'),
+  problemProps(describe(new Error('The agent installs with npm, which comes with Node.js. Install Node.js, then try again.'), { action: 'set up the agent' }), { retry: noop }, 'fam-row-1'),
   { tone: 'warning' as const, icon: 'alert', title: partial.title, body: partial.body, detail: 'kybern / app: gh: could not resolve to a Repository', primary: { label: 'Try again', onClick: noop }, testId: 'fam-row-2' },
 ]
 

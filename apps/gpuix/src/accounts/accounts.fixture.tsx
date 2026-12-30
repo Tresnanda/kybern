@@ -80,7 +80,7 @@ const usage = (id: Id) => {
 
 const provider = (kind: ProviderKind, display_name: string, available: boolean): ProviderStatus => ({ kind, display_name, available, supported_permission_modes: ['supervised', 'full-access'], supports_fork: true, supports_model_switch: true, models: [{ id: 'default', display_name: 'Default', is_default: true }, { id: 'claude-opus-5-5', display_name: 'Claude Opus 5.5' }], instances: ['default'] })
 const providers = (id: Id) => [
-  provider('claude-code', 'Claude Code', true), provider('codex', 'Codex', true), provider('antigravity', 'Antigravity', id === 'mac'), provider('cursor', 'Cursor', false), provider('omp', 'omp', false),
+  provider('claude-code', 'Claude Code', true), provider('codex', 'Codex', true), provider('antigravity', 'Antigravity', id === 'mac'), provider('cursor', 'Grok Build', false), provider('omp', 'omp', false),
 ]
 
 // ── Settings and offers ──────────────────────────────────────────────────────

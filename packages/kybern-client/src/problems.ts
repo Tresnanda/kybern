@@ -102,12 +102,14 @@ const TOOL_LABELS: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",
-  cursor: "Cursor",
-  "cursor-agent": "Cursor",
+  // Cursor was renamed Grok Build; older daemons still send its former names.
+  cursor: "Grok Build",
+  "cursor-agent": "Grok Build",
   agy: "Antigravity",
   acp: "The ACP agent",
   antigravity: "Antigravity",
   grok: "Grok Build",
+  "grok-build": "Grok Build",
   pi: "Pi",
   omp: "Oh My Pi",
 }
@@ -119,6 +121,13 @@ const TOOL_WHY: Record<string, string> = {
   tailscale: "Kybern links your computers through your own Tailscale network.",
   node: "Install Node.js 20 or newer, then try again.",
 }
+
+/** One name per agent in a problem's `subject`: `grok` for Grok Build, whichever of its names a daemon sent. */
+const agentTool = (subject: string | null | undefined): string | undefined =>
+  subject === "cursor" || subject === "cursor-agent" || subject === "grok-build" ? "grok" : subject ?? undefined
+
+/** Kybern needs Grok Build 2, which replaced both Cursor's CLI and xAI's first one: say which version. */
+const updateTitle = (tool: string): string => (agentTool(tool) === "grok" ? "Update Grok Build to version 2" : `Update ${toolLabel(tool)}`)
 
 export function toolLabel(tool: string): string {
   return TOOL_LABELS[tool] ?? tool
@@ -336,6 +345,14 @@ function copyFor(problem: Problem, message: string, context: ProblemContext): Co
       if (subject === "gh") return { title: "GitHub couldn’t find this", body: "Check that origin points at GitHub and that the signed-in account can see the repository, then try again.", secondary: retry(), retryable: true }
       return { title: `Couldn't ${context.action}`, body: notFoundBody(subject, plain), action: retry("Refresh"), retryable: false }
     case "update_needed":
+      if (subject && AGENT_TOOLS.has(agentTool(subject)!))
+        return {
+          title: updateTitle(subject),
+          body: `The ${toolLabel(subject)} installed on ${where} is older than Kybern needs. Update it, then try again.`,
+          action: { id: "update_agent", label: `Update ${toolLabel(subject)}`, params: { provider: subject } },
+          secondary: retry("Check again"),
+          retryable: true,
+        }
       return { title: `Update Kybern to ${goal}`, body: plain ?? `This needs a newer Kybern on ${where}.`, action: { id: "update", label: "Update" }, retryable: false }
     // The MCP gateway (Settings → Tools). `subject` is the server, or the machine for `machine_offline`.
     case "mcp_sign_in_required": {
@@ -580,11 +597,13 @@ const PROVIDER_TOOLS: Record<ProviderKind, string> = {
   opencode: "opencode",
   pi: "pi",
   omp: "omp",
-  cursor: "cursor",
+  cursor: "grok",
   antigravity: "antigravity",
   "grok-build": "grok",
   acp: "acp",
 }
+
+const AGENT_TOOLS: ReadonlySet<string> = new Set(Object.values(PROVIDER_TOOLS).filter((tool) => tool !== "acp"))
 
 /** The short tool name the daemon uses as a problem's `subject` for this agent (`claude`, `codex`, ...). */
 export const providerTool = (provider: ProviderKind): string => PROVIDER_TOOLS[provider] ?? provider
@@ -597,7 +616,7 @@ export const providerTool = (provider: ProviderKind): string => PROVIDER_TOOLS[p
  */
 /** A failure of the agent itself in a sandbox: what this computer's accounts and installs would fix doesn't apply there. */
 function sandboxTurnFailure(problem: Problem, tool: string, label: string, context: TurnFailureContext, phone: boolean): Omit<ProblemView, "kind" | "subject" | "detail" | "retryable"> | null {
-  if (problem.kind === "signed_out" && problem.subject === tool)
+  if (problem.kind === "signed_out" && agentTool(problem.subject) === tool)
     return {
       title: `${label} is signed out in sandboxes`,
       body: phone ? "Sign in on your computer, then send your message again." : "Sign in, then send your message again.",
@@ -608,7 +627,7 @@ function sandboxTurnFailure(problem: Problem, tool: string, label: string, conte
     const hint = "Wait for the limit to reset, or choose another model, then send your message again."
     return { title: `${label} reached its usage limit`, body: reset ? `${reset} ${hint}` : hint }
   }
-  if (problem.kind === "update_needed" && problem.subject === tool)
+  if (problem.kind === "update_needed" && agentTool(problem.subject) === tool)
     return { title: `${label} in the sandbox is older than Kybern needs`, body: "Send your message again. If it keeps happening, copy the details and report them.", action: retry("Send again"), secondary: copyDetail }
   if (problem.kind === "offline" && problem.subject === "network")
     return { title: `${label} couldn't be reached from the sandbox`, body: "Send your message again in a moment.", action: retry("Send again") }
@@ -642,7 +661,7 @@ function turnFailureView(failure: TurnFailure, given: TurnFailureContext): Probl
   const where = context.machine ? ` on ${context.machine}` : ""
   const there = context.machine ?? "your computer"
   const phone = context.phone === true
-  const account = { provider: tool, ...(context.instance ? { instance: context.instance } : {}) }
+  const account = { provider: context.provider === "grok-build" ? context.provider : tool, ...(context.instance ? { instance: context.instance } : {}) }
   // An ACP agent is one of many behind one harness: the daemon words its problems with the agent's own name.
   if (tool === "acp" && problem.title) {
     const fix = problem.action ? { id: problem.action.id, label: problem.action.label, ...(problem.action.params ? { params: problem.action.params as { [key: string]: JsonValue } } : {}) } : retry()
@@ -655,7 +674,7 @@ function turnFailureView(failure: TurnFailure, given: TurnFailureContext): Probl
     const boxed = sandboxTurnFailure(problem, tool, label, context, phone)
     if (boxed) return view(boxed)
   }
-  if (problem.kind === "signed_out" && problem.subject === tool) {
+  if (problem.kind === "signed_out" && agentTool(problem.subject) === tool) {
     return view({
       title: `${label} is signed out${where}`,
       body: phone ? `Sign in on ${there}, then send your message again.` : "Sign in, then send your message again.",
@@ -681,15 +700,15 @@ function turnFailureView(failure: TurnFailure, given: TurnFailureContext): Probl
       action: retry(),
     })
   }
-  if (problem.kind === "update_needed" && problem.subject === tool) {
+  if (problem.kind === "update_needed" && agentTool(problem.subject) === tool) {
     return view({
-      title: `Update ${label}`,
+      title: updateTitle(tool),
       body: `The installed ${label} is older than Kybern needs. Update it${phone ? ` on ${there}` : ""}, then send your message again.`,
       action: { id: "update_agent", label: `Update ${label}`, params: { provider: tool } },
       secondary: retry("Check again"),
     })
   }
-  if (problem.kind === "not_found" && problem.subject === tool) {
+  if (problem.kind === "not_found" && agentTool(problem.subject) === tool) {
     return view({
       title: `${label} couldn't use this model`,
       body: "Choose another model, then send your message again.",

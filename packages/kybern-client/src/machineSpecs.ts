@@ -1,5 +1,6 @@
 // What a machine's hardware and harnesses look like as short chips (Settings → Machines, ADE-86). Plain functions over
 // the raw strings `machines.info` reports ("Intel(R) Xeon(R) Platinum 8255C CPU @ 2.50GHz"), so every client says them the same way.
+import { oneGrokBuild } from "./grokBuild.ts";
 import type { HarnessSummary, MachineInfo, ProviderKind } from "./types.ts";
 
 export type OsKind = "macos" | "linux" | "windows";
@@ -97,7 +98,7 @@ const HARNESS_NAME: Record<ProviderKind, string> = {
   opencode: "OpenCode",
   pi: "pi",
   omp: "omp",
-  cursor: "Cursor",
+  cursor: "Grok Build",
   antigravity: "Antigravity",
   "grok-build": "Grok Build",
   acp: "ACP agents",
@@ -114,14 +115,13 @@ export interface HarnessChip {
   kind: ProviderKind;
   /** "Claude 2.1.312". */
   label: string;
-  /** Installed, but nobody is signed in (only for harnesses with an account sign-in: Claude, Codex, Cursor, Antigravity). */
+  /** Installed, but nobody is signed in (only for harnesses with an account sign-in: Claude, Codex, Grok Build, Antigravity). */
   signedOut: boolean;
 }
 
 /** Only the harnesses a machine has, each with its short name and number. */
 export function harnessChips(harnesses: readonly HarnessSummary[] | undefined): HarnessChip[] {
-  return (harnesses ?? [])
-    .filter((harness) => harness.available)
+  return oneGrokBuild((harnesses ?? []).filter((harness) => harness.available), { usable: (harness) => harness.signed_in !== false })
     .map((harness) => {
       const name = HARNESS_NAME[harness.kind] ?? harness.kind;
       const version = shortVersion(harness.version);

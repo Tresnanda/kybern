@@ -26,7 +26,7 @@ use kybern_protocol::methods::{self, Note, NoteCategory, ProjectNoteRole};
 use kybern_protocol::*;
 use uuid::Uuid;
 
-use super::{LiveSession, Orchestrator, default_provider_permission};
+use super::{LiveSession, Orchestrator};
 
 /// The lead's role, injected only into the Coordinator. Part of the cached system
 /// prefix, so it stays short and byte-stable.
@@ -124,7 +124,7 @@ const LEAD_TOOLS: &[&str] = &[
 ];
 
 /// Whether a harness can hold the lead to its read-only tool set. Codex and
-/// Cursor cannot, so their Coordinator runs on instructions alone and clients
+/// Grok Build cannot, so their Coordinator runs on instructions alone and clients
 /// say that edits are not blocked there.
 pub fn lead_restrictions_enforced(kind: ProviderKind) -> bool {
     matches!(kind, ProviderKind::ClaudeCode | ProviderKind::Opencode | ProviderKind::Pi | ProviderKind::Omp)
@@ -293,8 +293,7 @@ impl Orchestrator {
         let model =
             params.model.clone().or_else(|| settings.providers.get(&params.provider.kind).and_then(|provider| provider.model.clone()));
         self.validate_provider_selection(params.project_id, &params.provider, model.as_deref(), params.effort.as_deref()).await?;
-        let permission_mode =
-            params.permission_mode.unwrap_or_else(|| default_provider_permission(params.provider.kind, settings.default_permission_mode));
+        let permission_mode = params.permission_mode.unwrap_or(settings.default_permission_mode);
         let rotation = self.begin_rotation(current.id, RotationReason::HarnessSwitch, parked_live).await.map_err(|_| busy())?;
         let switch = super::rotation::HarnessSwitch { provider: params.provider, model, effort: params.effort, permission_mode };
         self.run_rotation(rotation, Some(switch)).await

@@ -32,7 +32,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { keepsAccount } from '@/lib/accountUi'
 import { formatEffort, PROVIDER_LABEL } from '@/lib/format'
 import { createComposerMentionReference, nextAttachmentLabel, type AttachmentReference } from '../../../packages/kybern-client/src/composerTokens.ts'
-import { findModel, modelQualifier, selectedVariant, selectorEffort, triggerTraits, variantSelector } from '../../../packages/kybern-client/src/models.ts'
+import { plainModelId, findModel, modelQualifier, selectedVariant, selectorEffort, triggerTraits, variantSelector } from '../../../packages/kybern-client/src/models.ts'
 import { promptText } from '../../../packages/kybern-client/src/prompts.ts'
 import {
   ApprovalRequest,
@@ -98,6 +98,7 @@ import { tokenIcon } from './composer/token-icons.ts'
 import { accountLead, ModelPicker, ModelTriggerLabel } from './composer/ModelPicker.tsx'
 import { PermissionPicker } from './composer/PermissionPicker.tsx'
 import { onlyFullAccess } from '../../../packages/kybern-client/src/permissionModes.ts'
+import { sessionPermissionModes } from '../../../packages/kybern-client/src/grokBuild.ts'
 import { RunOnPicker } from './composer/RunOnPicker.tsx'
 import { chooseMachine, useMachineLists, useMachineTarget, type MachineTarget } from './composer/machineTarget.ts'
 import { draftProvider, draftSendAccount } from './composer/draftAccount.ts'
@@ -185,7 +186,6 @@ function ThreadComposer({ thread, placeholderEnter }: { thread: StateThread; pla
   const waitingChat = useNewChat(threadId)?.state === 'waiting'
   const catalog = useComposer((d) => d.catalog)
   const catalogLoading = useComposer((d) => d.catalogLoading)
-  const catalogEpoch = useComposer((d) => d.catalogEpoch)
   const approval = useApp((s) => (s.open.thread?.id === threadId ? s.open.pendingApprovals[0] : null))
   const drawing = useQuestionDrawing(approval ?? null)
   const projectName = useApp(s => s.projects.find(p => p.id === thread.coordinator_project_id)?.name)
@@ -199,7 +199,7 @@ function ThreadComposer({ thread, placeholderEnter }: { thread: StateThread; pla
   useEffect(() => {
     if (!pane.frozen) void loadCatalog(threadId, provider, ownProjectId(thread), false, thread.machineId).catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [catalogKey, thread.project_id, pane.frozen, catalogEpoch])
+  }, [catalogKey, thread.project_id, pane.frozen])
   const composerProviders = useMemo(
     () => providers.map((status) => (status.kind === provider.kind && catalog?.key === catalogKey ? catalog.status : status)),
     [providers, provider.kind, catalog, catalogKey],
@@ -661,7 +661,8 @@ interface Attachment {
  * launch): `claude-fable-5-1` reads "Claude Fable 5.1", as the desktop's
  * fallback comment in `views/Composer.tsx` intends; other ids show as they are.
  */
-function uncataloguedName(model: string): string {
+function uncataloguedName(id: string): string {
+  const model = plainModelId(id)
   const claude = model.match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{6,})?$/)
   if (!claude) return model
   return `Claude ${claude[1]![0]!.toUpperCase()}${claude[1]!.slice(1)} ${claude[2]}${claude[3] ? `.${claude[3]}` : ''}`
@@ -895,7 +896,9 @@ export function ComposerView(input: ComposerViewProps) {
   const tileNodes = useRef(new Map<string, PublicInstance>())
   useEffect(() => { props.onEmptyChange?.(empty) }, [empty])
   useEffect(() => { setComposerEmpty(props.draftKey, empty); return () => setComposerEmpty(props.draftKey, true) }, [props.draftKey, empty])
-  const permissionUnsupported = provider?.kind !== 'cursor' && !!providers.find(p => p.kind === provider?.kind && !p.supported_permission_modes.includes(mode))
+  const sessionModes = sessionPermissionModes(provider?.kind, props.thread?.provider.kind === provider?.kind ? props.thread?.provider_session_id : null)
+  const allowedModes = sessionModes ?? providers.find((p) => p.kind === provider?.kind)?.supported_permission_modes
+  const permissionUnsupported = !!allowedModes && !allowedModes.includes(mode)
   const disabledReason = secretCatch ? 'Choose what to do with the key first.' : !connected ? 'Reconnect to send a message.' : props.readOnly ? 'This conversation is read-only.' : props.sendDisabled ? props.sendDisabledReason ?? 'Sending is unavailable.' : permissionUnsupported ? 'Choose a permission mode supported by this agent.' : sending ? 'Sending…' : uploading > 0 ? 'Wait for attachments to finish uploading.' : empty && !props.allowEmptySend ? 'Write a message or attach a file.' : null
   const canSend = !disabledReason
 
@@ -992,8 +995,7 @@ export function ComposerView(input: ComposerViewProps) {
   const submit = async (delivery: 'queue' | 'steer' = promptMode) => {
     if (!canSend || secretCatchRef.current || tokenEditor.current?.selection().composing) return
     if (props.beforeSend && !props.beforeSend()) return
-    const status = provider ? providers.find((p) => p.kind === provider.kind) : undefined
-    if (status && provider?.kind !== 'cursor' && !status.supported_permission_modes.includes(mode)) {
+    if (permissionUnsupported) {
       setError('Choose a supported permission mode for the selected agent before sending.')
       return
     }
@@ -1372,7 +1374,7 @@ export function ComposerView(input: ComposerViewProps) {
                 </PickerItem>)}
               </>}
             </PickerMenu>
-            <PermissionPicker locked={props.lockMode} mode={mode} kind={provider?.kind} status={status} onChange={props.onModeChange} />
+            <PermissionPicker locked={props.lockMode} mode={mode} kind={provider?.kind} status={status} offered={sessionModes} onChange={props.onModeChange} />
           </div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4, flexGrow: 1, minWidth: 0 }}>
             {props.machinePicker}

@@ -925,9 +925,7 @@ impl Orchestrator {
         if schedule.provider.kind == ProviderKind::Antigravity {
             return PermissionMode::FullAccess;
         }
-        schedule.permission_mode.unwrap_or_else(|| {
-            super::default_provider_permission(schedule.provider.kind, self.inner.settings.get().default_permission_mode)
-        })
+        schedule.permission_mode.unwrap_or_else(|| self.inner.settings.get().default_permission_mode)
     }
 
     /// `peer.schedules.change`.

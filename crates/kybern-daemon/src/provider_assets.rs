@@ -95,7 +95,6 @@ fn configured(env: &BTreeMap<String, String>, key: &str, fallback: PathBuf) -> P
 
 fn layout(kind: ProviderKind, env: &BTreeMap<String, String>, home: &Path) -> (PathBuf, Vec<Asset>) {
     let configured = |key: &str, fallback: PathBuf| configured(env, key, fallback);
-    let skills = vec![("skills", "skills", Dir)];
     match kind {
         ProviderKind::ClaudeCode => (
             configured("CLAUDE_CONFIG_DIR", home.join(".claude")),
@@ -124,9 +123,13 @@ fn layout(kind: ProviderKind, env: &BTreeMap<String, String>, home: &Path) -> (P
                 ("session_index.jsonl", "session_index.jsonl", Lines),
             ],
         ),
-        // Cursor already discovers skills from regular HOME; these links also
-        // cover content put inside an imported isolated account directory.
-        ProviderKind::Cursor => (home.join(".cursor"), skills),
+        // Skills in the regular HOME reach every account; this shares the ones in `~/.grok`. `runtime` is
+        // what `grok` unpacks itself into (about 390 MB), the same for every account.
+        ProviderKind::Cursor => {
+            let configured = env.get("GROK_HOME").cloned().or_else(|| std::env::var("GROK_HOME").ok());
+            let root = kybern_drivers::binary::grok_home(Some(home), configured.as_deref()).unwrap_or_else(|| home.join(".grok"));
+            (root, vec![("grok/skills", "skills", Dir), ("grok/runtime", "runtime", Dir)])
+        }
         // A named account's profile is `<account>/.gemini`: it shares the person's skills and
         // global rules with `~/.gemini`, never the login, conversations or MCP servers.
         ProviderKind::Antigravity => (
@@ -141,10 +144,6 @@ fn layout(kind: ProviderKind, env: &BTreeMap<String, String>, home: &Path) -> (P
         ),
         // ACP agents keep their own folders; accounts share nothing through Kybern.
         ProviderKind::Acp => (home.join(".kybern-acp"), vec![]),
-        ProviderKind::GrokBuild => {
-            let configured = env.get("GROK_HOME").cloned().or_else(|| std::env::var("GROK_HOME").ok());
-            (kybern_drivers::binary::grok_home(Some(home), configured.as_deref()).unwrap_or_else(|| home.join(".grok")), vec![])
-        }
         ProviderKind::Pi => {
             (configured("PI_CODING_AGENT_DIR", home.join(".pi/agent")), vec![("skills", "skills", Dir), ("extensions", "extensions", Dir)])
         }
@@ -551,8 +550,8 @@ mod tests {
 
     #[test]
     fn every_provider_links_assets_for_existing_and_new_accounts() {
-        // Antigravity and Grok Build have one account per machine, and Kybern links nothing into their storage.
-        for kind in ProviderKind::ALL.into_iter().filter(|kind| !matches!(kind, ProviderKind::Antigravity | ProviderKind::GrokBuild)) {
+        // Antigravity's assets are its own test's.
+        for kind in ProviderKind::ALL.into_iter().filter(|kind| *kind != ProviderKind::Antigravity) {
             let scratch = Scratch::new();
             let provider = scratch.provider();
             prepare(&provider, kind).unwrap();
@@ -582,7 +581,11 @@ mod tests {
                 },
             );
             prepare(&newer, kind).unwrap();
-            let local = if kind == ProviderKind::Opencode { "config/opencode/skills" } else { "skills" };
+            let local = match kind {
+                ProviderKind::Opencode => "config/opencode/skills",
+                ProviderKind::Cursor => "grok/skills",
+                _ => "skills",
+            };
             assert_eq!(std::fs::read_to_string(scratch.0.join("three").join(local).join("updated")).unwrap(), "shared update");
         }
     }

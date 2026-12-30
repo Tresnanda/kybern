@@ -66,6 +66,9 @@ pub(crate) const OPEN_REPLY_QUIET: Duration = Duration::from_secs(120);
 /// completion that never comes must not hold the turn (and the messages queued behind it) for good. The
 /// agent's later reply to the work is then a turn of its own.
 pub(crate) const OUTLIVING_QUIET: Duration = Duration::from_secs(30 * 60);
+/// How long a completion notice waits for the prompt's own answer, which carries what the turn used. Grok 2
+/// sends the notice first and the answer right after it.
+pub(crate) const ANSWER_GRACE: Duration = Duration::from_millis(500);
 /// How often a held or watched turn looks at what the agent is doing.
 const WATCH_TICK: Duration = Duration::from_millis(250);
 /// A tick this much later than asked means the host slept: that is not the agent's silence.
@@ -88,6 +91,9 @@ pub(crate) struct Activity {
     pub(crate) last_progress: tokio::time::Instant,
     /// The agent's last update or answered card: only the agent moves this.
     pub(crate) last_heard: tokio::time::Instant,
+    /// The agent's own id for the reply it started by itself, when it names its replies
+    /// (`AcpFlavor::NAMES_REPLIES`): its completion notice ends that turn.
+    pub(crate) reply_id: Option<String>,
 }
 
 impl Activity {
@@ -100,6 +106,7 @@ impl Activity {
             cards: 0,
             last_progress: tokio::time::Instant::now(),
             last_heard: tokio::time::Instant::now(),
+            reply_id: None,
         }
     }
 
@@ -190,6 +197,12 @@ pub(crate) enum SessionCommand {
         value: String,
         reply: oneshot::Sender<Result<()>>,
     },
+    /// A request of the agent's own (an extension method), sent whether or not a prompt runs.
+    Request {
+        method: &'static str,
+        params: serde_json::Value,
+        reply: oneshot::Sender<Result<()>>,
+    },
     Close,
 }
 
@@ -222,6 +235,19 @@ pub(crate) trait PromptControl<'a> {
     /// this agent doesn't steer that way.
     fn steer(&mut self, _blocks: Vec<ContentBlock>) -> Option<(String, PromptAnswer<'a>)> {
         None
+    }
+    /// Put `blocks` into the running prompt, which goes on and still answers itself; `reply` hears whether
+    /// the agent took them. Returns them when this agent doesn't steer that way.
+    fn interject(
+        &mut self,
+        blocks: Vec<ContentBlock>,
+        reply: oneshot::Sender<Result<()>>,
+    ) -> Option<(Vec<ContentBlock>, oneshot::Sender<Result<()>>)> {
+        Some((blocks, reply))
+    }
+    /// Send a request of the agent's own; `reply` hears its answer.
+    fn request(&mut self, _method: &'static str, _params: serde_json::Value, reply: oneshot::Sender<Result<()>>) {
+        let _ = reply.send(Err(DriverError::Protocol("busy".into())));
     }
 }
 
@@ -292,8 +318,12 @@ pub(crate) async fn settle_watched<'a, C: Completion>(
     let mut tick = tokio::time::interval(WATCH_TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_tick = tokio::time::Instant::now();
+    // The agent said the prompt is done: this ends the turn unless its answer comes within the grace.
+    let mut noticed: Option<DriverEvent> = None;
+    let mut answer_deadline = std::pin::pin!(tokio::time::sleep(ANSWER_GRACE));
     loop {
         tokio::select! {
+            biased;
             event = &mut answer, if held.is_none() => {
                 let hold = watch.as_ref().filter(|watch| watch.holds).is_some_and(|watch| {
                     let mut activity = watch.lock();
@@ -314,10 +344,22 @@ pub(crate) async fn settle_watched<'a, C: Completion>(
                 }
             }
             Some(complete) = completions.recv() => {
-                if held.is_none() && complete.prompt_id() == Some(prompt_id.as_str()) {
+                let named = complete.prompt_id();
+                if held.is_none() && noticed.is_none() && named == Some(prompt_id.as_str()) {
+                    noticed = Some(complete.event(started.elapsed().as_millis() as u64));
+                    answer_deadline.as_mut().reset(tokio::time::Instant::now() + ANSWER_GRACE);
+                } else if background
+                    && held.is_some()
+                    && named.is_some()
+                    && watch.as_ref().is_some_and(|watch| watch.lock().reply_id.as_deref() == named)
+                {
                     let event = complete.event(started.elapsed().as_millis() as u64);
                     return Settled { event: with_usage(event, &extra), close, next: None };
                 }
+            }
+            () = &mut answer_deadline, if noticed.is_some() => {
+                let event = noticed.take().expect("checked by the branch");
+                return Settled { event: with_usage(event, &extra), close, next: None };
             }
             now = tick.tick(), if watching && !cancelled => {
                 let Some(watch) = watch.as_ref() else { continue };
@@ -389,8 +431,13 @@ pub(crate) async fn settle_watched<'a, C: Completion>(
                     }
                     Some(SessionCommand::Prompt { .. }) => continue,
                     Some(SessionCommand::Steer { blocks, reply }) => {
-                        // A stopping turn takes no more input: the daemon sends it as a follow-up.
-                        let next = if cancelled { None } else { control.steer(blocks) };
+                        // A stopping (or finished) turn takes no more input: the daemon sends it as a follow-up.
+                        if cancelled || noticed.is_some() {
+                            let _ = reply.send(Err(DriverError::SteerFallback));
+                            continue;
+                        }
+                        let Some((blocks, reply)) = control.interject(blocks, reply) else { continue };
+                        let next = control.steer(blocks);
                         let sent = match next {
                             Some((id, next)) => {
                                 prompt_id = id;
@@ -406,6 +453,10 @@ pub(crate) async fn settle_watched<'a, C: Completion>(
                             None => Err(DriverError::SteerFallback),
                         };
                         let _ = reply.send(sent);
+                        continue;
+                    }
+                    Some(SessionCommand::Request { method, params, reply }) => {
+                        control.request(method, params, reply);
                         continue;
                     }
                     Some(SessionCommand::SetMode { reply, .. } | SessionCommand::SetConfig { reply, .. }) => {

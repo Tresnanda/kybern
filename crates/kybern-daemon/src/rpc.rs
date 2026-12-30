@@ -95,6 +95,7 @@ async fn dispatch_part_1(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
                     features.push(kybern_protocol::features::SANDBOXES_V1.to_string());
                     features.push(kybern_protocol::features::SANDBOX_SIGN_IN_CHOICE_V1.to_string());
                     features.push(kybern_protocol::features::SANDBOXES_LIST_V1.to_string());
+                    features.push(kybern_protocol::features::GROK_BUILD_V2.to_string());
                     features
                 },
             };
@@ -934,7 +935,7 @@ async fn dispatch_part_10(state: &AppState, ctx: &ConnectionCtx, method: &str, s
             let p: ComputerSetupParams = parse(params)?;
             ok(crate::computer::setup(state.orchestrator.computer(), p.action).await.map_err(internal)?)
         }
-        CursorStatusGet::NAME => ok(crate::cursor_setup::status(state).await),
+        CursorStatusGet::NAME => ok(crate::cursor_setup::status(state).await.map_err(internal)?),
         CursorSetup::NAME => {
             let p: CursorSetupParams = parse(params)?;
             ok(crate::cursor_setup::setup(state, p.action).await.map_err(bad)?)
@@ -2165,7 +2166,6 @@ pub(crate) async fn thread_snapshot(state: &AppState, p: ThreadsGetParams) -> Re
     }
     let as_of_seq = state.store.events_head_seq().map_err(internal)?;
     let mut thread = state.store.thread_get(p.thread_id).map_err(internal)?.ok_or_else(|| RpcError::not_found("thread"))?;
-    thread = state.orchestrator.migrate_cursor_model(thread).map_err(internal)?;
     // A row written from a stale copy can lag its own log for a moment; every event read below the head counts.
     thread.last_seq = thread.last_seq.max(state.store.thread_head_seq(thread.id).map_err(internal)?);
     let through_seq = p.through_seq.map_or(thread.last_seq, |seq| seq.min(thread.last_seq));

@@ -161,38 +161,6 @@ impl Orchestrator {
         self.inner.provider_catalogs.clone()
     }
 
-    /// On open, upgrade old Cursor picker IDs from the cached account catalog.
-    /// Only thread fields change; saved transcript events retain their original text.
-    pub(crate) fn migrate_cursor_model(&self, thread: Thread) -> Result<Thread> {
-        if thread.provider.kind != ProviderKind::Cursor
-            || !thread.model.as_deref().is_some_and(|model| model.starts_with("cursor-") && !model.starts_with("cursor-model:"))
-        {
-            return Ok(thread);
-        }
-        let settings = self.inner.settings.get();
-        let provider = settings.providers.get(&ProviderKind::Cursor).cloned().unwrap_or_default();
-        let project = self.inner.store.project_get(thread.project_id)?.ok_or_else(|| anyhow!("project not found"))?;
-        // Last-known catalogs describe the project's default account only.
-        if thread.provider.instance != crate::provider_accounts::resolve(&provider, Some(&project.path), None) {
-            return Ok(thread);
-        }
-        let Some((statuses, _)) = self.inner.provider_catalogs.last_known(&thread.project_id.to_string()) else { return Ok(thread) };
-        let Some(status) = statuses.iter().find(|status| status.kind == ProviderKind::Cursor) else { return Ok(thread) };
-        let Some((model, effort)) = kybern_drivers::cursor::legacy_model_selection(thread.model.as_deref().unwrap(), &status.models) else {
-            return Ok(thread);
-        };
-        let _updates = self.inner.thread_updates.lock().map_err(|_| anyhow!("thread update lock poisoned"))?;
-        let mut current = self.inner.store.thread_get(thread.id)?.ok_or_else(|| anyhow!("thread not found"))?;
-        if current.model != thread.model {
-            return Ok(current);
-        }
-        current.model = Some(model);
-        if current.effort.is_none() {
-            current.effort = effort;
-        }
-        self.write_thread_update(current, true)
-    }
-
     async fn cached_provider_statuses(&self, project_id: ProjectId) -> Result<Option<Vec<ProviderStatus>>> {
         let project = self.inner.store.project_get(project_id)?.ok_or_else(|| anyhow!("project not found"))?;
         let cwd = PathBuf::from(project.path);
@@ -1062,16 +1030,23 @@ fn instructions_key(session_id: &str) -> String {
     format!("instructions_delivered:{session_id}")
 }
 
-/// Harnesses that reply by themselves after a turn settled (Claude's background tasks, Antigravity's
-/// backgrounded commands on ACP): that reply reopens the settled turn (`TurnResumed`) instead of
+/// Harnesses that reply by themselves after a turn settled (Claude's background tasks, Antigravity's and
+/// Grok Build's backgrounded commands on ACP): that reply reopens the settled turn (`TurnResumed`) instead of
 /// arriving with no turn.
 fn resumes_settled_turns(kind: ProviderKind) -> bool {
-    matches!(kind, ProviderKind::ClaudeCode | ProviderKind::Antigravity)
+    matches!(kind, ProviderKind::ClaudeCode | ProviderKind::Antigravity | ProviderKind::Cursor)
+}
+
+/// A Grok Build conversation from when it was Cursor, which runs on Cursor's SDK while this machine has it. It
+/// can't ask before it acts, and doesn't wake its agent.
+fn runs_on_cursor_sdk(thread: &Thread) -> bool {
+    thread.provider.kind == ProviderKind::Cursor
+        && thread.provider_session_id.as_deref().is_some_and(|id| id.starts_with(kybern_drivers::cursor::SDK_SESSION_PREFIX))
 }
 
 /// Harnesses with no system channel: Kybern's instructions block is the start of the first prompt.
 fn carries_instructions_in_conversation(kind: ProviderKind) -> bool {
-    matches!(kind, ProviderKind::Cursor | ProviderKind::Antigravity | ProviderKind::GrokBuild)
+    matches!(kind, ProviderKind::Cursor | ProviderKind::Antigravity)
 }
 
 /// How `send_with_id` took a message.
@@ -1144,11 +1119,11 @@ struct PendingTurnCompletion {
 /// The turn record for a driver that sends only the legacy `Usage` (input without the cache): partial, with
 /// the cache parts folded into the input total. Every shipped driver sends a `TurnUsage` of its own; this is
 /// for one that does not: a remote machine on an older Kybern, or a test double. An older Kybern's Grok Build
-/// driver left the cache inside its legacy `input_tokens` (as migration v37 found in old rows), so that one
+/// and Cursor drivers left the cache inside its legacy `input_tokens` (as migration v37 found in old rows), so that one
 /// harness's input is taken as already holding it.
 fn derived_turn_usage(provider: ProviderKind, usage: &Usage) -> TurnUsage {
     let mut usage = usage.clone();
-    if provider == ProviderKind::GrokBuild {
+    if provider == ProviderKind::Cursor {
         usage.input_tokens = usage.input_tokens.saturating_sub(usage.cache_read_tokens + usage.cache_write_tokens);
     }
     TurnUsage::from_legacy(&usage, TurnUsageStatus::Partial)
@@ -2104,8 +2079,10 @@ impl Orchestrator {
             permission_mode: if session.provider == ProviderKind::Antigravity {
                 // Antigravity only runs in Full access; resuming in another mode is refused.
                 PermissionMode::FullAccess
-            } else if session.id.starts_with("cursor-sdk:") {
-                default_provider_permission(session.provider, settings.default_permission_mode)
+            } else if session.id.starts_with(kybern_drivers::cursor::SDK_SESSION_PREFIX)
+                && settings.default_permission_mode != PermissionMode::FullAccess
+            {
+                PermissionMode::Auto
             } else {
                 settings.default_permission_mode
             },
@@ -2242,8 +2219,7 @@ impl Orchestrator {
         self.sandbox_size(params.sandbox.as_ref()).await?;
         let in_sandbox = params.sandbox.is_some();
         let settings = self.inner.settings.get();
-        let permission_mode =
-            params.permission_mode.unwrap_or_else(|| default_provider_permission(params.provider.kind, settings.default_permission_mode));
+        let permission_mode = params.permission_mode.unwrap_or(settings.default_permission_mode);
         // Before anything is created: Antigravity only runs in Full access. A sandbox has its own harnesses, and checks them itself.
         if !in_sandbox {
             antigravity_rules::require_full_access(&self.inner.drivers, params.provider.kind, permission_mode)?;
@@ -2571,7 +2547,6 @@ impl Orchestrator {
         let (_admission, current, selected_target, selected_mode) = loop {
             let admission = self.session_admission(thread_id).await.lock_owned().await;
             let current = self.inner.store.thread_get(thread_id)?.ok_or_else(|| anyhow!("Thread not found."))?;
-            let current = self.migrate_cursor_model(current)?;
             if current.subagent.is_some() {
                 return Err(anyhow!(subagents::READ_ONLY_ERROR));
             }
@@ -5083,8 +5058,6 @@ impl Orchestrator {
 
     async fn ensure_session(&self, thread: &Thread) -> Result<(Arc<LiveSession>, bool)> {
         anyhow::ensure!(thread.sandbox.is_none(), "the agent of this thread runs in its sandbox");
-        let migrated = self.migrate_cursor_model(thread.clone())?;
-        let thread = &migrated;
         let expected = self.session_identity(thread)?;
         let current = self.inner.sessions.lock().await.get(&thread.id).cloned();
         if let Some(live) = current {
@@ -5282,7 +5255,7 @@ impl Orchestrator {
         {
             provider_settings.env.extend(env);
         }
-        // Cursor, Antigravity and Grok Build have no system channel: the block rides in the conversation, once.
+        // Antigravity and Grok Build have no system channel: the block rides in the conversation, once.
         let resume_lacks_instructions = match &thread.provider_session_id {
             Some(id) if carries_instructions_in_conversation(thread.provider.kind) && rewind.is_none() => {
                 self.inner.store.meta_get(&instructions_key(id))?.is_none()
@@ -5292,18 +5265,6 @@ impl Orchestrator {
         let instructions_unconfirmed = carries_instructions_in_conversation(thread.provider.kind)
             && (thread.provider_session_id.is_none() || resume_lacks_instructions)
             && native_tool_bridge.as_ref().is_some_and(|bridge| bridge.provider_instructions().is_some());
-        // Cursor's account host reuses the daemon catalog; old entries lacking
-        // native max-mode metadata deliberately fall back to one SDK discovery.
-        if thread.provider.kind == ProviderKind::Cursor
-            && let Some((statuses, _)) = self.inner.provider_catalogs.last_known(&thread.project_id.to_string())
-            && let Some(status) = statuses.iter().find(|status| status.kind == ProviderKind::Cursor)
-        {
-            let settings = self.inner.settings.get();
-            let provider = settings.providers.get(&ProviderKind::Cursor).cloned().unwrap_or_default();
-            if thread.provider.instance == crate::provider_accounts::resolve(&provider, Some(&project.path), None) {
-                provider_settings.env.insert("KYBERN_CURSOR_CATALOG".into(), serde_json::to_string(&status.models)?);
-            }
-        }
         // The MCP gateway's servers, on the relay with this session's own token (Settings → Tools).
         let gateway_token = native_tool_bridge.as_ref().and_then(|bridge| bridge.authorization.as_deref());
         let gateway_session = match from_home {
@@ -6163,6 +6124,7 @@ impl Orchestrator {
                 if let Some(mut thread) = self.inner.store.thread_get(thread_id)? {
                     waiting_for_start = thread.status == ThreadStatus::Running;
                     if resumes_settled_turns(thread.provider.kind)
+                        && !runs_on_cursor_sdk(&thread)
                         && thread.status == ThreadStatus::Idle
                         && let Some(mut turn) = continuation.take()
                     {
@@ -6411,7 +6373,7 @@ impl Orchestrator {
                 if provider == ProviderKind::Cursor {
                     self.guard_tool_completed(thread_id, &tool_call_id, &output);
                 }
-                if matches!(provider, ProviderKind::Opencode | ProviderKind::Pi | ProviderKind::Cursor) {
+                if matches!(provider, ProviderKind::Opencode | ProviderKind::Pi) {
                     let task_id = live
                         .tasks
                         .lock()
@@ -6970,17 +6932,6 @@ fn merge_task_stats(current: &mut RuntimeTaskStats, update: RuntimeTaskStats) {
     }
 }
 
-// Cursor SDK cannot implement a human approval mode. New threads without an
-// explicit mode use its sandboxed policy; explicit unsupported choices still
-// fail at the driver boundary, never silently gain permissions.
-fn default_provider_permission(provider: ProviderKind, mode: PermissionMode) -> PermissionMode {
-    if provider == ProviderKind::Cursor && !matches!(mode, PermissionMode::Auto | PermissionMode::FullAccess) {
-        PermissionMode::Auto
-    } else {
-        mode
-    }
-}
-
 fn generic_runtime_task(call: &ToolCall) -> Option<DriverRuntimeTask> {
     let normalized = call.name.chars().filter(|char| char.is_ascii_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
     let title_hint = json_text(&call.input, &["title"]).unwrap_or_default();
@@ -7034,27 +6985,21 @@ fn generic_runtime_task(call: &ToolCall) -> Option<DriverRuntimeTask> {
 }
 
 fn generic_runtime_task_for_provider(provider: ProviderKind, call: &ToolCall) -> Option<DriverRuntimeTask> {
-    // SDK events already carry the native task lifecycle and nested ownership.
-    // Legacy Cursor ACP chats still need the conservative tool-only fallback.
-    if provider == ProviderKind::Cursor && call.id.starts_with("cursor-sdk:") {
-        return None;
-    }
     let task = generic_runtime_task(call)?;
     match provider {
         // These harnesses expose first-class lifecycle channels. Mixing a
         // guessed tool row with the native identity duplicates batched/nested
         // children and can finish them at the wrong edge.
-        ProviderKind::ClaudeCode | ProviderKind::Codex | ProviderKind::Omp => None,
+        ProviderKind::ClaudeCode | ProviderKind::Codex | ProviderKind::Omp | ProviderKind::Cursor => None,
         // Antigravity's subagent calls stay tool cards: no guessed task rows or child threads.
         ProviderKind::Antigravity => None,
-        ProviderKind::GrokBuild => None,
         // The generic ACP contract has no subagents (T3 Code), so no guessed ones either.
         ProviderKind::Acp => None,
         ProviderKind::Opencode if task.kind == RuntimeTaskKind::Agent => None,
-        // pi and Cursor currently expose only tool-scoped observation through
-        // the protocols Kybern drives. OpenCode still uses the conservative
+        // pi currently exposes only tool-scoped observation through the protocol
+        // Kybern drives. OpenCode still uses the conservative
         // path for background process/monitor tools.
-        ProviderKind::Opencode | ProviderKind::Pi | ProviderKind::Cursor => Some(task),
+        ProviderKind::Opencode | ProviderKind::Pi => Some(task),
     }
 }
 
@@ -7210,7 +7155,7 @@ mod tests {
     #[test]
     fn legacy_grok_usage_already_holds_its_cache() {
         let usage = Usage { input_tokens: 36_893, output_tokens: 267, cache_read_tokens: 30_000, cache_write_tokens: 0 };
-        assert_eq!(super::derived_turn_usage(ProviderKind::GrokBuild, &usage).input_tokens, Some(36_893));
+        assert_eq!(super::derived_turn_usage(ProviderKind::Cursor, &usage).input_tokens, Some(36_893));
         assert_eq!(super::derived_turn_usage(ProviderKind::Opencode, &usage).input_tokens, Some(66_893));
     }
 
@@ -7387,7 +7332,7 @@ mod tests {
                 return Err(kybern_drivers::DriverError::SteerFallback);
             }
             if self.steer_error {
-                return Err(kybern_drivers::DriverError::ProcessExited("Cursor host stopped".into()));
+                return Err(kybern_drivers::DriverError::ProcessExited("the agent stopped".into()));
             }
             if self.steer_pending {
                 self.pending_steers.lock().unwrap().insert(message_id.to_string());
@@ -7504,60 +7449,6 @@ mod tests {
         assert_eq!(background.kind, RuntimeTaskKind::Process);
         assert!(background.backgrounded);
         assert!(!background.capabilities.stop);
-    }
-
-    #[test]
-    fn cursor_legacy_model_migration_uses_only_the_cached_account_and_preserves_past_events() {
-        use base64::Engine;
-        let fixture = Fixture::new();
-        let mut thread = fixture.thread_with_provider(ThreadStatus::Idle, ProviderKind::Cursor);
-        thread.model = Some("cursor-grok-4.5-high".into());
-        fixture.store.thread_upsert(&thread).unwrap();
-        fixture
-            .orchestrator
-            .emit(
-                thread.id,
-                None,
-                EventPayload::TurnFailed { error: "original old model cursor-grok-4.5-high".into(), problem: None, turn_usage: None },
-            )
-            .unwrap();
-        let before = fixture.store.events_for_thread(thread.id).unwrap();
-        // No discovery or mutation if this daemon has no cached catalog.
-        assert_eq!(fixture.orchestrator.migrate_cursor_model(thread.clone()).unwrap().model, thread.model);
-        let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
-            serde_json::to_vec(&json!({"id":"grok-4.5","params":[],"effortParam":"effort","effortValues":["low","high"]})).unwrap(),
-        );
-        let model: ProviderModel = serde_json::from_value(
-            json!({"id":format!("cursor-model:{encoded}"),"resolved_id":"grok-4.5","display_name":"Grok 4.5","efforts":["low","high"]}),
-        )
-        .unwrap();
-        let status = ProviderStatus {
-            kind: ProviderKind::Cursor,
-            display_name: "Cursor".into(),
-            available: true,
-            binary_path: None,
-            version: None,
-            unavailable_reason: None,
-            supported_permission_modes: vec![PermissionMode::Auto],
-            supports_fork: false,
-            supports_model_switch: true,
-            supports_effort_switch: true,
-            supported_efforts: vec!["high".into()],
-            models: vec![model],
-            instances: vec!["default".into()],
-        };
-        fixture.orchestrator.inner.provider_catalogs.remember(&thread.project_id.to_string(), &[status]);
-        let mut other_account = thread.clone();
-        other_account.provider.instance = "work".into();
-        assert_eq!(fixture.orchestrator.migrate_cursor_model(other_account).unwrap().model, thread.model);
-        let migrated = fixture.orchestrator.migrate_cursor_model(thread).unwrap();
-        assert!(migrated.model.as_deref().unwrap().starts_with("cursor-model:"));
-        assert_eq!(migrated.effort.as_deref(), Some("high"));
-        let after = fixture.store.events_for_thread(migrated.id).unwrap();
-        assert_eq!(serde_json::to_value(&after[..before.len()]).unwrap(), serde_json::to_value(&before).unwrap());
-        assert_eq!(after.len(), before.len() + 1);
-        let repeated = fixture.orchestrator.migrate_cursor_model(migrated).unwrap();
-        assert_eq!(fixture.store.events_for_thread(repeated.id).unwrap().len(), after.len());
     }
 
     #[tokio::test]
@@ -10365,7 +10256,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(notices, vec!["Cursor stopped before it confirmed your messages. They're queued and send after your next message."]);
+        assert_eq!(notices, vec!["Grok Build stopped before it confirmed your messages. They're queued and send after your next message."]);
     }
 
     fn unconfirmed_steer_notices(fixture: &Fixture, thread: &Thread) -> Vec<String> {
@@ -10454,7 +10345,7 @@ mod tests {
                 assert_eq!(queue.iter().map(|m| m.id).collect::<Vec<_>>(), vec![prompt.id]);
                 assert_eq!(
                     unconfirmed_steer_notices(&fixture, &thread),
-                    vec!["Cursor stopped before it confirmed your message. It's queued and sends after your next message."]
+                    vec!["Grok Build stopped before it confirmed your message. It's queued and sends after your next message."]
                 );
             }
         }
@@ -10488,7 +10379,7 @@ mod tests {
         // A stopped turn sends its queue next.
         assert_eq!(
             unconfirmed_steer_notices(&fixture, &thread),
-            vec!["Cursor stopped before it confirmed your message. It's queued to send next."]
+            vec!["Grok Build stopped before it confirmed your message. It's queued to send next."]
         );
 
         // The pump then reads the buffered settlement: nothing changes.
@@ -11458,7 +11349,7 @@ mod tests {
         let mut thread = fixture.thread(ThreadStatus::Running);
         assert!(fixture.orchestrator.send(thread.id, UserMessage::text("/compact")).await.unwrap_err().to_string().contains("busy"));
         thread.status = ThreadStatus::Idle;
-        thread.provider = ProviderInstance::default_for(ProviderKind::GrokBuild);
+        thread.provider = ProviderInstance::default_for(ProviderKind::Antigravity);
         thread.permission_mode = PermissionMode::FullAccess;
         fixture.store.thread_upsert(&thread).unwrap();
         assert!(

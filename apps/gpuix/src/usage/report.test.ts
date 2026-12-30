@@ -85,7 +85,7 @@ describe('a plan price per agent', () => {
     ])
   })
   test('the multiple is the planned agents’ estimate over their plans; agents without one are left out', () => {
-    // mixed (7 days): Claude Code $61.27 on Max (5x), Cursor unpriced on Pro, Antigravity $2.18 at a set $20.
+    // mixed (7 days): Claude Code $61.27 on Max (5x), Grok Build unpriced on Pro, Antigravity $2.18 at a set $20.
     const value = planValue(mixed, agentPlans(mixed.agents.map(a => a.provider), { 'claude-code': [knownPlan('claude-code', 'Max (5x)')], cursor: [knownPlan('cursor', 'Pro')] }, { antigravity: 20 }))!
     expect(value.spent).toBeCloseTo(63.45)
     expect(value.planCost).toBeCloseTo(140 * 7 / 30)

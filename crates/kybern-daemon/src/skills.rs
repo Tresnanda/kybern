@@ -137,11 +137,15 @@ fn roots(cwd: &Path, provider: ProviderKind, env: &BTreeMap<String, String>, hom
             add(cwd.join(".claude/skills"), SkillScope::Project, 1);
         }
         ProviderKind::Cursor => {
-            for relative in [".cursor/skills", ".agents/skills", ".codex/skills", ".claude/skills"] {
+            const OTHERS: [&str; 3] = [".agents/skills", ".claude/skills", ".cursor/skills"];
+            for relative in [".grok/skills"].into_iter().chain(OTHERS) {
                 add(cwd.join(relative), SkillScope::Project, MAX_DEPTH);
             }
             if let Some(home) = home {
-                for relative in [".cursor/skills", ".agents/skills", ".codex/skills", ".claude/skills"] {
+                let grok = kybern_drivers::binary::grok_home(Some(home), env.get("GROK_HOME").map(String::as_str))
+                    .unwrap_or_else(|| home.join(".grok"));
+                add(grok.join("skills"), SkillScope::User, MAX_DEPTH);
+                for relative in OTHERS {
                     add(home.join(relative), SkillScope::User, MAX_DEPTH);
                 }
             }
@@ -172,17 +176,6 @@ fn roots(cwd: &Path, provider: ProviderKind, env: &BTreeMap<String, String>, hom
         }
         // An ACP agent's skills are its own `$` commands, listed by the session.
         ProviderKind::Acp => {}
-        ProviderKind::GrokBuild => {
-            for relative in [".grok/skills", ".agents/skills"] {
-                add(cwd.join(relative), SkillScope::Project, MAX_DEPTH);
-            }
-            if let Some(home) = home {
-                let grok = kybern_drivers::binary::grok_home(Some(home), env.get("GROK_HOME").map(String::as_str))
-                    .unwrap_or_else(|| home.join(".grok"));
-                add(grok.join("skills"), SkillScope::User, MAX_DEPTH);
-                add(home.join(".agents/skills"), SkillScope::User, MAX_DEPTH);
-            }
-        }
         ProviderKind::Opencode => {
             for relative in [".opencode/skills", ".claude/skills", ".agents/skills"] {
                 add(cwd.join(relative), SkillScope::Project, MAX_DEPTH);
@@ -894,7 +887,7 @@ mod tests {
         let cwd = PathBuf::from("/workspace");
         let home = PathBuf::from("/home/test");
         let paths = |env: &BTreeMap<String, String>| -> Vec<PathBuf> {
-            roots(&cwd, ProviderKind::GrokBuild, env, Some(&home)).into_iter().map(|root| root.path).collect()
+            roots(&cwd, ProviderKind::Cursor, env, Some(&home)).into_iter().map(|root| root.path).collect()
         };
         let default = paths(&BTreeMap::new());
         for path in [cwd.join(".grok/skills"), cwd.join(".agents/skills"), home.join(".grok/skills"), home.join(".agents/skills")] {

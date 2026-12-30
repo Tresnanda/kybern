@@ -53,7 +53,7 @@ import { taskColors } from "../ui/TaskGlyphs";
 import { Text, TextInput } from "../ui/Text";
 
 /** The harness's short name in card copy ("Decline and tell Claude …"). */
-const AGENT_NAMES: Record<string, string> = { "claude-code": "Claude", codex: "Codex", opencode: "OpenCode", pi: "Pi", omp: "Pi", cursor: "Cursor" };
+const AGENT_NAMES: Record<string, string> = { "claude-code": "Claude", codex: "Codex", opencode: "OpenCode", pi: "Pi", omp: "Pi", cursor: "Grok" };
 export function agentFor(threadId: string) {
   const provider = knownThread(threadId)?.provider.kind;
   return AGENT_NAMES[provider ?? ""] ?? "The agent";

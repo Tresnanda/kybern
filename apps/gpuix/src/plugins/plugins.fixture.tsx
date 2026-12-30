@@ -18,9 +18,9 @@ const item = (id: string, extra: Partial<MachinePlugin> = {}): MachinePlugin => 
 const review=item('code-review@team-tools')
 const deploy=item('deploy@team-tools',{contents:{hooks:0,mcp_servers:1,commands:1,agents:0,skills:2,extensions:0,npm_packages:[],notes:['Uses the target machine’s existing sign-in.']}})
 const npm=item('pi-tools',{provider:'pi',marketplace:null,source:'npm:pi-tools@1.4.2',version:'1.4.2',contents:{hooks:0,mcp_servers:0,commands:0,agents:0,skills:2,extensions:1,npm_packages:['pi-tools'],notes:['Extensions can execute code, add tools and hooks.']}})
-const cursor=item('design@cursor-public',{provider:'cursor',enabled:null,source:null,problem:'Cursor has no supported noninteractive plugin installer. Install in Cursor’s marketplace.'})
+const cursor=item('design@cursor-public',{provider:'cursor',enabled:null,source:null,problem:'Grok Build has no supported noninteractive plugin installer. Install it in Grok Build.'})
 const VIEW: PluginsNetworkView={machines:[
- {id:'macbook',name:'MacBook',is_self:true,state:'reported',inventory:{plugins:[review,deploy,npm,cursor],warnings:["cursor: Cached plugins only; manage active installations in Cursor."],jobs:[]},detail:null},
+ {id:'macbook',name:'MacBook',is_self:true,state:'reported',inventory:{plugins:[review,deploy,npm,cursor],warnings:["cursor: Cached plugins only; manage active installations in Grok Build."],jobs:[]},detail:null},
  {id:'os-kdi',name:'os-kdi',is_self:false,state:'reported',inventory:{plugins:[{...review,version:'1.8.0',enabled:false,fingerprint:'old'}],warnings:[],jobs:[]},detail:null},
  {id:'satyamas',name:'satyamas',is_self:false,state:'reported',inventory:{plugins:[review],warnings:[],jobs:[]},detail:null},
  {id:'vps',name:'VPS',is_self:false,state:'offline',inventory:null,detail:null},

@@ -33,7 +33,7 @@ pub(crate) fn brew_package(kind: ProviderKind, path: &Path) -> Option<(PathBuf, 
             ProviderKind::Omp => package == "omp",
             // Grok Build's cask (T3 Code, 393a9f8950). A formula keg such as `node` holding an npm
             // global is not Grok's, so only the cask counts.
-            ProviderKind::GrokBuild => cask && package == "grok-build",
+            ProviderKind::Cursor => cask && package == "grok-build",
             _ => false,
         };
         if valid {
@@ -56,17 +56,18 @@ async fn plan_in(
     places: &crate::latest::Places,
 ) -> Result<UpdateCommand> {
     let canonical = std::fs::canonicalize(binary)?;
-    // Kybern runs Cursor through its SDK, pinned per release; only the Cursor CLI from Cursor's own installer
-    // (`agent`, which Grok Build also names a command) is updated here.
-    let cursor_cli = canonical.to_string_lossy().contains("cursor-agent");
-    if kind == ProviderKind::Cursor && !cursor_cli {
-        bail!(
-            "Each Kybern release uses its own Cursor SDK version. Install or update it under Cursor SDK in Settings → Agent providers, or run `kybern cursor install`."
-        );
-    }
     let paths = format!("{} {}", binary.display(), canonical.display());
     if ["/nix/store/", "/.local/share/mise/", "/.asdf/", "/.local/share/rtx/"].iter().any(|part| paths.contains(part)) {
         bail!("Managed or pinned installation. Update it through its version manager.");
+    }
+    // A `grok` 1 (its npm package and cask have no version 2) or Cursor's old command line: Grok Build's own
+    // installer puts version 2 in its folder, which Kybern picks over the older one.
+    if kind == ProviderKind::Cursor
+        && let Some(version) = crate::binary::version_of(binary, &["--version"]).await
+        && !crate::grok::runs(&version)
+        && let Some(script) = crate::latest::install_script(kind, cfg!(windows))
+    {
+        return Ok(script_command(script));
     }
     if let Some((program, package, cask)) = brew_package(kind, &canonical) {
         if !program.is_file() {
@@ -221,21 +222,21 @@ mod tests {
         let binary = root.path().join("grok");
         kybern_protocol::process::write_executable(
             &binary,
-            "#!/bin/sh\n[ \"$GROK_DISABLE_AUTOUPDATER\" = 1 ] || touch updater-started\necho '  update  Check for updates'\n",
+            "#!/bin/sh\n[ \"$GROK_DISABLE_AUTOUPDATER\" = 1 ] || touch updater-started\n[ \"$1\" = --version ] && echo 'grok 2.0.31' && exit\necho '  update  Check for updates'\n",
         )
         .unwrap();
         let env = BTreeMap::new();
-        let command = unbusy(|| plan(ProviderKind::GrokBuild, &binary, &env, root.path())).await.unwrap();
+        let command = unbusy(|| plan(ProviderKind::Cursor, &binary, &env, root.path())).await.unwrap();
         assert_eq!(command.args, ["update"]);
         assert!(!root.path().join("updater-started").exists());
     }
 
     #[test]
     fn a_homebrew_grok_cask_updates_through_brew() {
-        let (_, name, cask) = brew_package(ProviderKind::GrokBuild, Path::new("/opt/homebrew/Caskroom/grok-build/1.2.3,456/grok")).unwrap();
+        let (_, name, cask) = brew_package(ProviderKind::Cursor, Path::new("/opt/homebrew/Caskroom/grok-build/1.2.3,456/grok")).unwrap();
         assert_eq!((name.as_str(), cask), ("grok-build", true));
-        assert!(brew_package(ProviderKind::GrokBuild, Path::new("/opt/homebrew/Cellar/node/22/lib/node_modules/grok/grok")).is_none());
-        assert!(brew_package(ProviderKind::GrokBuild, Path::new("/opt/homebrew/Cellar/grok-build/1/bin/grok")).is_none());
+        assert!(brew_package(ProviderKind::Cursor, Path::new("/opt/homebrew/Cellar/node/22/lib/node_modules/grok/grok")).is_none());
+        assert!(brew_package(ProviderKind::Cursor, Path::new("/opt/homebrew/Cellar/grok-build/1/bin/grok")).is_none());
     }
 
     #[cfg(unix)]
@@ -280,9 +281,14 @@ mod tests {
         kybern_protocol::process::write_executable(&other, "#!/bin/sh\necho '  login  Sign in'\n").unwrap();
         let error = unbusy(|| plan_in(ProviderKind::Antigravity, &other, &env, root.path(), &places)).await.unwrap_err();
         assert!(error.to_string().contains("original installer"), "{error}");
-        // Cursor's SDK is not updated here; only the Cursor CLI from Cursor's installer is.
-        let error = unbusy(|| plan_in(ProviderKind::Cursor, &other, &env, root.path(), &places)).await.unwrap_err();
-        assert!(error.to_string().contains("Cursor SDK"), "{error}");
+        // A `grok` 1 and Cursor's old command line both move to version 2 with Grok Build's installer.
+        for version in ["grok 1.0.122", "2026.11.17-f532c45"] {
+            let old = root.path().join("old/grok");
+            std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+            kybern_protocol::process::write_executable(&old, format!("#!/bin/sh\necho '{version}'\n")).unwrap();
+            let command = unbusy(|| plan_in(ProviderKind::Cursor, &old, &env, root.path(), &places)).await.unwrap();
+            assert_eq!(command.args, ["-c", "curl -fsSL https://x.ai/cli/unified/install.sh | bash"], "{version}");
+        }
     }
 
     #[test]

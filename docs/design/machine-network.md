@@ -1461,7 +1461,7 @@ changing network protocol 1 or the existing WebSocket stream format.
 
   The value is never logged, traced or returned. The redaction rules from
   `secrets.rs` and `secret_request.rs` apply.
-- **What can be pushed:** Cursor SDK key (90 days), OpenCode and Pi API keys,
+- **What can be pushed:** Grok Build's API key, OpenCode and Pi API keys,
   and `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` for API billing. **Never rotating
   OAuth files.**
 - `kybern_request_secret` gains `machine` and writes on B through the store.
@@ -1504,7 +1504,7 @@ changing network protocol 1 or the existing WebSocket stream format.
 | --- | --- | --- | --- | --- |
 | Claude Code | claude.ai OAuth (Keychain on macOS, `.credentials.json` elsewhere) | Refresh token, single use | Borrow the access token. Inject with `CLAUDE_CODE_OAUTH_TOKEN` in an empty `CLAUDE_CONFIG_DIR`. **Spike S1** | Sign in on each machine (paste code). `claude setup-token` (1 year) works but lacks `user:profile`, so the broker serves rings. |
 | Codex | ChatGPT OAuth (`auth.json` under `CODEX_HOME`) | Yes | Borrow the access token and id token. Write `auth.json` with no refresh token and `last_refresh = now` in an isolated `CODEX_HOME`. **Spike S2** | Device code on each machine. An API key is portable but bills the API. |
-| Cursor | SDK-minted API key, 90 days | No | Not needed: push the key (§9.3) | — |
+| Grok Build | `grok login`, or an API key (`CURSOR_API_KEY`, `XAI_API_KEY`) | Login not checked; keys no | Push the key (§9.3) | Sign in on each machine. |
 | OpenCode | API keys; OAuth providers in `auth.json` | API keys no; OAuth yes | Push API keys. OAuth providers are not brokered in v1. | Sign in on each machine. |
 | Pi | API keys; `/login` subscriptions | API keys no; subscriptions yes | Push API keys | Sign in on each machine. |
 | omp | Its own `auth-broker` | Handled by omp | Use omp's broker. Run `omp auth-broker login` on the Kybern broker machine and point other machines' omp at it. **Spike S3** | Sign in on each machine. |

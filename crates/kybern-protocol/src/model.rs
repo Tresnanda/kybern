@@ -39,9 +39,13 @@ pub enum ProviderKind {
     Opencode,
     Pi,
     Omp,
+    // Grok Build. Cursor became Grok Build on 2026-11-30 and the two command lines became one `grok` 2, so
+    // the two agents Kybern had (`cursor` and `grok-build`) are one. Its id stays `cursor`, as in T3 Code:
+    // accounts, defaults, threads and older clients all name it that. What was stored or is sent as
+    // `grok-build` is read as the same agent. Plain comments, for the reason given below.
+    #[serde(alias = "grok-build")]
     Cursor,
     Antigravity,
-    GrokBuild,
     // Any agent that speaks the Agent Client Protocol: one from the ACP registry or a local command.
     // Each account of this kind is one agent (`ProviderAccount::acp`). Not in `ProviderKind::ALL`:
     // daemons before 0.28 can't read it, so nothing that loops over the native harnesses (and much of
@@ -50,10 +54,13 @@ pub enum ProviderKind {
     Acp,
 }
 
+/// What Grok Build was named while it and Cursor were two agents: read as [`ProviderKind::Cursor`], never written.
+pub const GROK_BUILD_ALIAS: &str = "grok-build";
+
 impl ProviderKind {
     /// The native harnesses, each with its own driver and binary. [`ProviderKind::Acp`] is left out on
     /// purpose (see there); [`ProviderKind::EVERY`] has it too.
-    pub const ALL: [ProviderKind; 8] = [
+    pub const ALL: [ProviderKind; 7] = [
         ProviderKind::ClaudeCode,
         ProviderKind::Codex,
         ProviderKind::Opencode,
@@ -61,11 +68,10 @@ impl ProviderKind {
         ProviderKind::Omp,
         ProviderKind::Cursor,
         ProviderKind::Antigravity,
-        ProviderKind::GrokBuild,
     ];
 
     /// Every kind this daemon can run: the native harnesses and ACP agents.
-    pub const EVERY: [ProviderKind; 9] = [
+    pub const EVERY: [ProviderKind; 8] = [
         ProviderKind::ClaudeCode,
         ProviderKind::Codex,
         ProviderKind::Opencode,
@@ -73,7 +79,6 @@ impl ProviderKind {
         ProviderKind::Omp,
         ProviderKind::Cursor,
         ProviderKind::Antigravity,
-        ProviderKind::GrokBuild,
         ProviderKind::Acp,
     ];
 
@@ -81,6 +86,7 @@ impl ProviderKind {
     /// Strict clients (Claude Code) reject any harness missing here, so it is never written by hand.
     pub fn json_enum_or_null() -> serde_json::Value {
         let mut names: Vec<serde_json::Value> = Self::ALL.iter().map(|kind| kind.as_str().into()).collect();
+        names.push(GROK_BUILD_ALIAS.into());
         names.push(serde_json::Value::Null);
         names.into()
     }
@@ -94,7 +100,6 @@ impl ProviderKind {
             ProviderKind::Omp => "omp",
             ProviderKind::Cursor => "cursor",
             ProviderKind::Antigravity => "antigravity",
-            ProviderKind::GrokBuild => "grok-build",
             ProviderKind::Acp => "acp",
         }
     }
@@ -106,9 +111,8 @@ impl ProviderKind {
             ProviderKind::Opencode => "OpenCode",
             ProviderKind::Pi => "pi",
             ProviderKind::Omp => "Oh My Pi",
-            ProviderKind::Cursor => "Cursor",
+            ProviderKind::Cursor => "Grok Build",
             ProviderKind::Antigravity => "Antigravity",
-            ProviderKind::GrokBuild => "Grok Build",
             ProviderKind::Acp => "ACP agents",
         }
     }
@@ -121,9 +125,8 @@ impl ProviderKind {
             ProviderKind::Opencode => "opencode",
             ProviderKind::Pi => "pi",
             ProviderKind::Omp => "omp",
-            ProviderKind::Cursor => "agent",
+            ProviderKind::Cursor => "grok",
             ProviderKind::Antigravity => "agy",
-            ProviderKind::GrokBuild => "grok",
             // Each ACP agent names its own program; there is none to look up.
             ProviderKind::Acp => "",
         }
@@ -139,6 +142,7 @@ impl std::fmt::Display for ProviderKind {
 impl std::str::FromStr for ProviderKind {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let s = if s == GROK_BUILD_ALIAS { ProviderKind::Cursor.as_str() } else { s };
         ProviderKind::EVERY.into_iter().find(|p| p.as_str() == s).ok_or_else(|| format!("unknown provider: {s}"))
     }
 }

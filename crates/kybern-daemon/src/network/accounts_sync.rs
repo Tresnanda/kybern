@@ -97,11 +97,7 @@ fn installed_here(state: &AppState) -> Vec<ProviderKind> {
         .filter(|kind| {
             let provider = crate::settings::provider_settings(&settings, *kind, None);
             let binary = provider.binary.map(std::path::PathBuf::from);
-            if *kind == ProviderKind::Cursor {
-                kybern_drivers::cursor::installed(&kybern_drivers::ProbeContext { binary: None, cwd: None, env: provider.env })
-            } else {
-                kybern_drivers::binary::resolve(*kind, binary.as_ref()).is_ok()
-            }
+            kybern_drivers::binary::resolve(*kind, binary.as_ref()).is_ok()
         })
         .collect()
 }

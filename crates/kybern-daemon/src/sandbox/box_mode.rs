@@ -131,7 +131,7 @@ async fn start_daemon(work_dir: &Path, id: Uuid, port: u16, bind: &str) -> Resul
     command
         .args(["--box-id", &id.to_string(), "--port", &port.to_string(), "--bind", bind, "--box-root"])
         .arg(work_dir)
-        .envs(super::agent_apps::environment(work_dir))
+        .envs(super::agent_apps::environment())
         .stdin(std::process::Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log);

@@ -25,177 +25,22 @@ fn skip_or_fail(kind: ProviderKind) -> bool {
     true
 }
 
-async fn skip_or_fail_cursor() -> bool {
-    let registry = DriverRegistry::with_defaults();
-    let status = registry.get(ProviderKind::Cursor).unwrap().probe(None).await;
-    if status.available {
-        return false;
-    }
-    assert!(std::env::var_os("KYBERN_LIVE_TESTS").is_none(), "Cursor SDK unavailable: {:?}", status.unavailable_reason);
-    eprintln!("skipping Cursor SDK: {:?}", status.unavailable_reason);
-    true
-}
-
-/// `grok` is installed and signed in (`grok login` or XAI_API_KEY). Otherwise skip, or fail under KYBERN_LIVE_TESTS.
+/// `grok` 2 is installed and signed in (`grok login` or a key). Otherwise skip, or fail under KYBERN_LIVE_TESTS.
 async fn grok_ready() -> bool {
-    let status = DriverRegistry::with_defaults().get(ProviderKind::GrokBuild).unwrap().probe(None).await;
+    let status = DriverRegistry::with_defaults().get(ProviderKind::Cursor).unwrap().probe(None).await;
     let strict = std::env::var_os("KYBERN_LIVE_TESTS").is_some();
     if !status.available {
         assert!(!strict, "Grok Build unavailable: {:?}", status.unavailable_reason);
         eprintln!("skipping Grok Build: {:?}", status.unavailable_reason);
         return false;
     }
-    // `grok models` lists nothing when signed out, or (1.0.92) lists them after "You are not authenticated."
-    let signed_out_text = status.binary_path.as_ref().is_some_and(|binary| {
-        std::process::Command::new(binary)
-            .arg("models")
-            .env("GROK_DISABLE_AUTOUPDATER", "1")
-            .output()
-            .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).to_ascii_lowercase().contains("not authenticated"))
-    });
-    if (status.models.is_empty() || signed_out_text) && std::env::var_os("XAI_API_KEY").is_none() {
+    let (login, _) = kybern_drivers::account_auth::identity(ProviderKind::Cursor, &Default::default()).await;
+    if login != kybern_protocol::methods::AccountStatus::SignedIn {
         assert!(!strict, "Grok Build is signed out");
-        eprintln!("skipping Grok Build: signed out (grok models returned no models)");
+        eprintln!("skipping Grok Build: signed out");
         return false;
     }
     true
-}
-
-async fn run_turn(kind: ProviderKind, mode: PermissionMode) -> Vec<DriverEvent> {
-    let dir = tempfile::tempdir().unwrap();
-    std::process::Command::new("git").arg("-C").arg(dir.path()).arg("init").arg("-q").status().unwrap();
-    let registry = DriverRegistry::with_defaults();
-    let driver = registry.get(kind).expect("driver registered");
-    let status = driver.probe(None).await;
-    assert!(status.available, "{kind} should probe as available: {:?}", status.unavailable_reason);
-    let env = if kind == ProviderKind::Cursor {
-        HashMap::from([("KYBERN_CURSOR_STATE_DIR".into(), dir.path().join("sdk-state").display().to_string())])
-    } else {
-        HashMap::new()
-    };
-
-    let spawned = driver
-        .spawn(SessionConfig {
-            cwd: dir.path().to_path_buf(),
-            model: None,
-            effort: None,
-            permission_mode: mode,
-            native_tool_bridge: None,
-            resume_session_id: None,
-            resume_lacks_instructions: false,
-            fork: false,
-            rewind: None,
-            binary: None,
-            env: env.clone(),
-            compaction: Default::default(),
-            mcp_gateway: None,
-        })
-        .await
-        .expect("spawn");
-    let session = spawned.session;
-    let mut events = spawned.events;
-    session.send_message(&uuid::Uuid::new_v4().to_string(), &UserMessage::text("Reply with exactly the word: pong")).await.expect("send");
-
-    let mut seen = Vec::new();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
-    loop {
-        let ev = match tokio::time::timeout_at(deadline, events.recv()).await {
-            Ok(Some(ev)) => ev,
-            Ok(None) => break,
-            Err(_) => panic!("{kind}: no turn completion within 180s; events so far: {seen:?}"),
-        };
-        let done = matches!(ev, DriverEvent::TurnCompleted { .. } | DriverEvent::TurnFailed { .. } | DriverEvent::Exited { .. });
-        if let DriverEvent::PermissionRequest { request_id, .. } = &ev {
-            session.respond_permission(request_id, &ApprovalDecision::AllowOnce).await.unwrap();
-        }
-        seen.push(ev);
-        if done {
-            break;
-        }
-    }
-    session.close().await.ok();
-    if kind == ProviderKind::Cursor {
-        let id = seen
-            .iter()
-            .find_map(|event| match event {
-                DriverEvent::SessionBound { session_id, .. } => Some(session_id.clone()),
-                _ => None,
-            })
-            .expect("SDK agent id");
-        assert!(id.starts_with("cursor-sdk:"));
-        let context =
-            kybern_drivers::ProbeContext { cwd: Some(dir.path().into()), env: env.clone().into_iter().collect(), ..Default::default() };
-        let history = driver.read_session(&context, &id).await.expect("read native SDK history");
-        assert!(history.events.iter().any(|event| matches!(&event.payload, EventPayload::AssistantMessageCompleted { text, .. } if text.to_lowercase().contains("pong"))), "SDK history lost the final answer: {:?}", history.events);
-        let listing = driver.list_sessions(&context, None, "").await.expect("list native SDK agents");
-        assert!(listing.sessions.iter().any(|session| session.id == id));
-        let resumed = driver
-            .spawn(SessionConfig {
-                cwd: dir.path().into(),
-                model: None,
-                effort: None,
-                permission_mode: mode,
-                native_tool_bridge: None,
-                resume_session_id: Some(id.clone()),
-                resume_lacks_instructions: false,
-                fork: false,
-                rewind: None,
-                binary: None,
-                env,
-                compaction: Default::default(),
-                mcp_gateway: None,
-            })
-            .await
-            .expect("resume SDK agent");
-        let mut events = resumed.events;
-        resumed
-            .session
-            .send_message("resume", &UserMessage::text("Repeat the exact word from your previous final answer. Do not use tools."))
-            .await
-            .expect("send after resume");
-        let mut replay = Vec::new();
-        tokio::time::timeout(Duration::from_secs(180), async {
-            while let Some(event) = events.recv().await {
-                let done = matches!(event, DriverEvent::TurnCompleted { .. } | DriverEvent::TurnFailed { .. } | DriverEvent::Exited { .. });
-                replay.push(event);
-                if done {
-                    break;
-                }
-            }
-        })
-        .await
-        .expect("resumed turn completion");
-        resumed.session.close().await.expect("close resumed SDK agent");
-        assert_completed_with_text(kind, &replay);
-        assert!(replay.iter().any(|event| matches!(event, DriverEvent::SessionBound { session_id, .. } if session_id == &id)));
-    }
-    seen
-}
-
-fn assert_completed_with_text(kind: ProviderKind, events: &[DriverEvent]) {
-    assert!(events.iter().any(|e| matches!(e, DriverEvent::SessionBound { .. })), "{kind}: no SessionBound");
-    let text: String = events
-        .iter()
-        .filter_map(|e| match e {
-            DriverEvent::MessageCompleted { text, .. } => Some(text.clone()),
-            _ => None,
-        })
-        .collect();
-    let deltas: String = events
-        .iter()
-        .filter_map(|e| match e {
-            DriverEvent::TextDelta { delta, .. } => Some(delta.clone()),
-            _ => None,
-        })
-        .collect();
-    assert!(
-        text.to_lowercase().contains("pong") || deltas.to_lowercase().contains("pong"),
-        "{kind}: expected pong in output, got text={text:?} deltas={deltas:?}; events={events:?}"
-    );
-    assert!(
-        events.iter().any(|e| matches!(e, DriverEvent::TurnCompleted { stop_reason: StopReason::Completed, .. })),
-        "{kind}: turn did not complete: {events:?}"
-    );
 }
 
 async fn spawn_probe_mcp() -> (String, Arc<Mutex<Vec<(Option<String>, String)>>>, tokio::task::JoinHandle<()>) {
@@ -269,10 +114,7 @@ async fn spawn_probe_mcp() -> (String, Arc<Mutex<Vec<(Option<String>, String)>>>
 }
 
 async fn run_native_bridge_turn(kind: ProviderKind) {
-    if if kind == ProviderKind::Cursor { skip_or_fail_cursor().await } else { skip_or_fail(kind) } {
-        return;
-    }
-    if kind == ProviderKind::GrokBuild && !grok_ready().await {
+    if if kind == ProviderKind::Cursor { !grok_ready().await } else { skip_or_fail(kind) } {
         return;
     }
     let (endpoint, mcp_requests, mcp_task) = spawn_probe_mcp().await;
@@ -313,11 +155,7 @@ async fn run_native_bridge_turn(kind: ProviderKind) {
             fork: false,
             rewind: None,
             binary: None,
-            env: if kind == ProviderKind::Cursor {
-                HashMap::from([("KYBERN_CURSOR_STATE_DIR".into(), dir.path().join("sdk-state").display().to_string())])
-            } else {
-                HashMap::new()
-            },
+            env: HashMap::new(),
             compaction: Default::default(),
             mcp_gateway: None,
         })
@@ -437,11 +275,7 @@ async fn spawn_with_guide(
             fork: false,
             rewind: None,
             binary: None,
-            env: if kind == ProviderKind::Cursor {
-                HashMap::from([("KYBERN_CURSOR_STATE_DIR".into(), dir.join("sdk-state").display().to_string())])
-            } else {
-                HashMap::new()
-            },
+            env: HashMap::new(),
             compaction: Default::default(),
             mcp_gateway: None,
         })
@@ -453,10 +287,7 @@ async fn spawn_with_guide(
 /// Every installed harness must see the guide that Kybern puts in its system,
 /// developer or first-prompt channel, and still see it on a later turn.
 async fn run_guide_turn(kind: ProviderKind) {
-    if if kind == ProviderKind::Cursor { skip_or_fail_cursor().await } else { skip_or_fail(kind) } {
-        return;
-    }
-    if kind == ProviderKind::GrokBuild && !grok_ready().await {
+    if if kind == ProviderKind::Cursor { !grok_ready().await } else { skip_or_fail(kind) } {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -550,13 +381,8 @@ async fn pi_receives_the_guide() {
 }
 
 #[tokio::test]
-async fn cursor_receives_the_guide_on_its_first_prompt() {
+async fn grok_build_receives_the_guide() {
     run_guide_turn(ProviderKind::Cursor).await;
-}
-
-#[tokio::test]
-async fn grok_build_receives_the_guide_on_its_first_prompt() {
-    run_guide_turn(ProviderKind::GrokBuild).await;
 }
 
 #[tokio::test]
@@ -573,15 +399,6 @@ async fn installed_harnesses_round_trip_a_scoped_native_bridge_tool() {
         }
         run_native_bridge_turn(kind).await;
     }
-}
-
-#[tokio::test]
-async fn cursor_completes_a_turn() {
-    if skip_or_fail_cursor().await {
-        return;
-    }
-    let events = run_turn(ProviderKind::Cursor, PermissionMode::Auto).await;
-    assert_completed_with_text(ProviderKind::Cursor, &events);
 }
 
 // ---- Antigravity ----
@@ -869,14 +686,11 @@ async fn grok_build_streams_runs_a_tool_and_lists_models() {
     if !grok_ready().await {
         return;
     }
-    let driver = DriverRegistry::with_defaults().get(ProviderKind::GrokBuild).expect("driver registered");
+    let driver = DriverRegistry::with_defaults().get(ProviderKind::Cursor).expect("driver registered");
     let status = driver.probe(None).await;
     // Kybern answers Grok's permission requests, so every mode works.
     assert_eq!(status.supported_permission_modes, PermissionMode::ALL.to_vec());
-    assert!(!status.supports_model_switch, "the model is chosen at session start");
-    if std::env::var_os("XAI_API_KEY").is_none() {
-        assert!(!status.models.is_empty(), "`grok models` listed no models: {status:?}");
-    }
+    assert!(!status.models.is_empty(), "`initialize` listed no models: {status:?}");
     assert!(status.models.iter().all(|model| !model.id.is_empty() && !model.id.contains(' ')), "{:?}", status.models);
 
     let dir = tempfile::tempdir().unwrap();

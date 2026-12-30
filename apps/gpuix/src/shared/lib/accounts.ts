@@ -122,7 +122,7 @@ export function legacyAccounts(
 
 /**
  * Oh My Pi, OpenCode and pi run on whichever providers the user set up inside them (Google
- * Antigravity, Claude, ChatGPT, Cursor, an API key…). They have no account of their own, so Kybern
+ * Antigravity, Claude, ChatGPT, Grok, an API key…). They have no account of their own, so Kybern
  * never shows a sign-in state, a sign-in button or an "Add account" for them, and lists the
  * models they report. (Kybern's Antigravity harness, `agy`, is a different agent with a sign-in.)
  */
@@ -147,7 +147,7 @@ export function supportsDeviceCode(kind: ProviderKind): boolean {
  * How a new sign-in starts. The client decides, because the daemon cannot tell
  * a tunnelled client from a local one. On a remote daemon the browser cannot
  * return to the machine, so claude pastes a code and codex uses a
- * device code. Cursor's page polls, so it keeps the browser.
+ * device code. Grok Build's page polls, so it keeps the browser.
  */
 export function initialLoginMode(kind: ProviderKind, remote: boolean): AccountLoginMode {
   // Antigravity signs in only through `agy`; omp, OpenCode and pi are never signed in from Kybern,

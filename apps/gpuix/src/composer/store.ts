@@ -1,4 +1,5 @@
 import type { GroupChoice } from '../groups/tray.ts'
+import { namedAgents } from '../../../../packages/kybern-client/src/grokBuild.ts'
 import {readAccounts} from '../requests/accounts.ts'
 import { load, save } from '../shell/persist.ts'
 import { addPending, pendingFor, removePending, updatePending, type PendingSend } from './pending.ts'
@@ -99,8 +100,6 @@ export interface ComposerData {
   /** Per-account model catalog of the open thread's target (`providers.accounts.catalog`). */
   catalog: { key: string; status: ProviderStatus } | null
   catalogLoading: string | null
-  /** Bumped when every catalog must be read again (Cursor finished updating its SDK). */
-  catalogEpoch: number
   queued: Record<ThreadId, QueuedMessage[]>
   /** The branches of a project's checkout; `machineId` is unset for the machine the user is at. `fetching` while the remotes are fetched. */
   branches: { projectId: ProjectId; machineId?: MachineId | undefined; result: GitBranchesResult; fetching?: boolean } | null
@@ -118,7 +117,6 @@ const initialData: ComposerData = {
   target: null,
   catalog: null,
   catalogLoading: null,
-  catalogEpoch: 0,
   queued: {},
   branches: null,
   draft: { mode: null, provider: null, models: {}, projectId: undefined, worktree: null, baseBranch: null, group: null },
@@ -224,14 +222,6 @@ export function refreshComposerAccounts(accounts?: AccountSummary[]) {
   return readAccounts(client).then((r) => { if (localClient() === client) patch({ accounts: r.accounts }) }).catch(() => {})
 }
 
-/** Cursor's SDK update finished: read the provider list again and let the open composers fetch their catalogs anew. */
-export function reloadComposerCatalogs() {
-  if (!localClient()) return
-  for (const [id, entry] of catalogs) if (entry.key.includes(':cursor:')) catalogs.delete(id)
-  patch((d) => ({ catalog: d.catalog?.key.includes(':cursor:') ? null : d.catalog, catalogEpoch: d.catalogEpoch + 1 }))
-  void loadProviders(true).catch(() => {})
-}
-
 let providerLoad: Promise<ProviderStatus[]> | null = null
 export function loadProviders(force: boolean, projectId?: ProjectId): Promise<ProviderStatus[]> {
   if (providerLoad && !force) return providerLoad
@@ -240,10 +230,11 @@ export function loadProviders(force: boolean, projectId?: ProjectId): Promise<Pr
   const request = client
     .call('providers.list', { ...(projectId ? { project_id: projectId } : {}), ...(force ? { force_refresh: true } : {}) })
     .then((r) => {
-      if (owner() !== client) return r.providers
-      patch({ providers: r.providers })
-      if (!projectId) writeProviderCache(providerCacheKey(client), r.providers)
-      return r.providers
+      const providers = namedAgents(r.providers)
+      if (owner() !== client) return providers
+      patch({ providers })
+      if (!projectId) writeProviderCache(providerCacheKey(client), providers)
+      return providers
     })
     .finally(() => {
       if (owner() !== client) return
@@ -266,7 +257,7 @@ export function providerCacheKey(client: Pick<KybernClient, 'info' | 'endpoint'>
 function readProviderCache(key: string | null): ProviderStatus[] | null {
   if (!key) return null
   try {
-    return JSON.parse(readFileSync(cacheFile(key), 'utf8')) as ProviderStatus[]
+    return namedAgents(JSON.parse(readFileSync(cacheFile(key), 'utf8')) as ProviderStatus[])
   } catch {
     return null
   }
@@ -297,7 +288,7 @@ export function loadMachineLists(machineId: MachineId, force = false, projectId?
     owner.call('providers.list', { ...(projectId ? { project_id: projectId } : {}), ...(force ? { force_refresh: true } : {}) }),
     readAccounts(owner),
     owner.call('settings.get', {}),
-  ]).then(([providers, accounts, settings]) => set({ providers: providers.providers, accounts: accounts.accounts, settings, loading: false, loaded: true }))
+  ]).then(([providers, accounts, settings]) => set({ providers: namedAgents(providers.providers), accounts: accounts.accounts, settings, loading: false, loaded: true }))
     .catch(() => set({ loading: false }))
     .finally(() => { if (remoteLoads.get(machineId) === load) remoteLoads.delete(machineId) })
   remoteLoads.set(machineId, load)

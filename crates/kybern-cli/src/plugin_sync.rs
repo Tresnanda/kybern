@@ -118,9 +118,7 @@ pub async fn run(client: &Client, cmd: PluginsCmd, json_output: bool) -> Result<
             }
         }
         PluginsCmd::Copy { id, provider, from, to, missing, replace, yes } => {
-            let provider = provider
-                .map(|q| ProviderKind::ALL.into_iter().find(|p| p.as_str() == q).ok_or_else(|| anyhow!("Unknown provider {q}")))
-                .transpose()?;
+            let provider = provider.map(|q| q.parse::<ProviderKind>().map_err(|_| anyhow!("Unknown provider {q}"))).transpose()?;
             if !missing && (id.is_none() || provider.is_none()) {
                 bail!("Name a plugin and --provider, or use --missing");
             }

@@ -259,7 +259,6 @@ expression: schema_for!(TaskItemsChangedNotification)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build",
         "acp"
       ]
     },

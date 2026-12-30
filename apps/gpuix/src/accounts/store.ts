@@ -2,6 +2,7 @@
 // other machine of the set is read through the hub (`clientFor`, never a new relay) once it is online, again when one of
 // its sign-ins finishes or its settings change, and never on a timer: a list asks that daemon to probe identities.
 // With one machine nothing extra is read.
+import { namedAgents } from '../../../../packages/kybern-client/src/grokBuild.ts'
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import type { KybernClient } from '../../../../packages/kybern-client/src/client.ts'
 import {
@@ -115,7 +116,7 @@ export function readMachine(machineId: MachineId, { probe = false, refresh = fal
       scopes,
       accounts: legacy ? [] : list,
       unfollowed: legacy ? [] : accounts.value.unfollowed_defaults ?? [],
-      ...(providers.status === 'fulfilled' ? { providers: providers.value.providers ?? null } : {}),
+      ...(providers.status === 'fulfilled' ? { providers: providers.value.providers ? namedAgents(providers.value.providers) : null } : {}),
       ...(limits.status === 'fulfilled' ? { limits: mergeAccountLimits(snapshot(machineId).limits, limits.value.accounts), globalLimits: limits.value.providers ?? [] } : {}),
     })
   })().finally(() => { if (reading.get(machineId) === run) reading.delete(machineId) })

@@ -75,7 +75,6 @@ function mockDaemon(initial: Record<string, any>): Mock {
           case 'daemon_update.check': await Bun.sleep(300); result = { status: 'current', current_version: '1.0.0', latest_version: '1.0.0', checked_at: now }; break
           case 'events.subscribe': result = { subscription_id: 'fixture', head_seq: 0, replay_ready: true }; break
           case 'usage.limits': result = { providers: [], accounts: [], refreshing: [] }; break
-          case 'cursor.status': result = { sdk_version: 'fixture', installed: false, installing: false, signing_in: false, account: 'signed_out' }; break
           case 'daemon.activity': result = { live_sessions: 0, idle_sessions: 0, terminals: 0, connections: 1 }; break
           case 'providers.accounts.list': result = { accounts: [] }; break
           case 'threads.get': result = { thread, events: [], head_seq: 0 }; break

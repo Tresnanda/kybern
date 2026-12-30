@@ -23,9 +23,8 @@ pub fn tool_name(kind: ProviderKind) -> &'static str {
         ProviderKind::Opencode => "opencode",
         ProviderKind::Pi => "pi",
         ProviderKind::Omp => "omp",
-        ProviderKind::Cursor => "cursor",
+        ProviderKind::Cursor => "grok",
         ProviderKind::Antigravity => "antigravity",
-        ProviderKind::GrokBuild => "grok",
         ProviderKind::Acp => "acp",
     }
 }
@@ -38,9 +37,8 @@ pub fn label(kind: ProviderKind) -> &'static str {
         ProviderKind::Opencode => "OpenCode",
         ProviderKind::Pi => "Pi",
         ProviderKind::Omp => "Oh My Pi",
-        ProviderKind::Cursor => "Cursor",
+        ProviderKind::Cursor => "Grok Build",
         ProviderKind::Antigravity => "Antigravity",
-        ProviderKind::GrokBuild => "Grok Build",
         ProviderKind::Acp => "ACP agent",
     }
 }
@@ -223,10 +221,16 @@ fn signed_out(kind: ProviderKind, text: &str, lower: &str) -> bool {
             "missing bearer or basic authentication",
             "codex login",
         ],
-        ProviderKind::Cursor => {
-            &["authentication required", "not authenticated", "unauthenticated", "auth_required", "agent login", "please log in"]
-        }
-        ProviderKind::GrokBuild => &["authentication required", "grok login", "login required", "unauthenticated", "not authenticated"],
+        ProviderKind::Cursor => &[
+            "authentication required",
+            "not authenticated",
+            "unauthenticated",
+            "auth_required",
+            "login required",
+            "grok login",
+            "agent login",
+            "please log in",
+        ],
         ProviderKind::Acp => {
             &["authentication required", "auth_required", "login required", "unauthenticated", "not authenticated", "api key"]
         }
@@ -526,9 +530,9 @@ mod tests {
 
     #[test]
     fn cursor_grok_opencode_pi_and_antigravity_signed_out_texts() {
-        assert_eq!(kind_of(ProviderKind::Cursor, "Authentication required"), signed_out("cursor"));
-        assert_eq!(kind_of(ProviderKind::Cursor, "[unauthenticated] Not logged in"), signed_out("cursor"));
-        assert_eq!(kind_of(ProviderKind::GrokBuild, "Authentication required. Run `grok login`."), signed_out("grok"));
+        assert_eq!(kind_of(ProviderKind::Cursor, "Authentication required"), signed_out("grok"));
+        assert_eq!(kind_of(ProviderKind::Cursor, "[unauthenticated] Not logged in"), signed_out("grok"));
+        assert_eq!(kind_of(ProviderKind::Cursor, "Authentication required. Run `grok login`."), signed_out("grok"));
         assert_eq!(kind_of(ProviderKind::Opencode, "ProviderAuthError: Invalid API key"), signed_out("opencode"));
         assert_eq!(kind_of(ProviderKind::Opencode, "APIError: Unauthorized"), signed_out("opencode"));
         assert_eq!(kind_of(ProviderKind::Pi, "No API key found for anthropic"), signed_out("pi"));
@@ -550,7 +554,7 @@ mod tests {
         assert_eq!(kind_of(ProviderKind::Codex, "You've hit your usage limit. Upgrade to Pro or try again in 4 days."), limit);
         assert_eq!(kind_of(ProviderKind::Cursor, "[resource_exhausted] Rate limit exceeded"), limit);
         assert_eq!(kind_of(ProviderKind::Opencode, "APIError: 429 Too Many Requests"), limit);
-        assert_eq!(kind_of(ProviderKind::GrokBuild, "Too many requests"), limit);
+        assert_eq!(kind_of(ProviderKind::Cursor, "Too many requests"), limit);
     }
 
     #[test]
