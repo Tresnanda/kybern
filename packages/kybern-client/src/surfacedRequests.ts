@@ -4,7 +4,8 @@
 // This is for the person only: a request shows in the main thread as the same card, answered with the same RPC on the
 // agent's own thread. Nothing here hands a parent agent any new power (`child_questions.rs`).
 import { isRemoteChildThread } from "./subagents.ts";
-import type { ApprovalRequest, DelegationInfo, Origin, SubagentInfo, ThreadEvent } from "./types.ts";
+import { SANDBOX_AGENTS_TOOL, SANDBOX_LIMIT_TOOL, type ApprovalDecision, type ApprovalRequest, type DelegationInfo, type Origin, type PendingRequestKind, type SubagentInfo, type ThreadEvent, type ThreadId } from "./types.ts";
+import { pendingKind, record } from "./userInput.ts";
 
 /** The slice of a thread these rules read. */
 export interface SurfaceThread {
@@ -157,6 +158,61 @@ export class PendingRequestBook {
   list(): readonly ApprovalRequest[] {
     return (this.cached ??= [...this.byId.values()]);
   }
+}
+
+/** What a thread waits on the person for: its oldest open request. */
+export interface ThreadWait {
+  kind: PendingRequestKind;
+  /** When it began to wait, in milliseconds; its clock stops there. */
+  since: number;
+}
+
+/** The threads that wait on the person, from the requests themselves: no list carries what an agent's thread waits for. */
+export function threadWaits(approvals: Iterable<ApprovalRequest>): Map<ThreadId, ThreadWait> {
+  const waits = new Map<ThreadId, ThreadWait>();
+  for (const approval of approvals) {
+    const since = Date.parse(approval.created_at);
+    const known = waits.get(approval.thread_id);
+    if (!known || since < known.since) waits.set(approval.thread_id, { kind: pendingKind(approval), since });
+  }
+  return waits;
+}
+
+/** What a card asks, when several threads can be asked the very same thing on one machine: the monthly limit for one sandbox, or
+ *  whether a project's agents may use a service's sandboxes. */
+function question(approval: ApprovalRequest): string | null {
+  const input = record(approval.input);
+  if (approval.tool_name === SANDBOX_LIMIT_TOOL && input.box_id) return `limit ${input.box_id}`;
+  if (approval.tool_name === SANDBOX_AGENTS_TOOL && input.project_id) return `agents ${input.project_id} ${input.service}`;
+  return null;
+}
+
+/** One card per question: the oldest of those that ask the same on the same machine. The next one shows if it still waits. */
+export function onePerQuestion<T extends ApprovalRequest>(approvals: readonly T[], machineOf: (approval: T) => string | undefined): T[] {
+  const first = new Map<string, T>();
+  const keyOf = (approval: T) => {
+    const asks = question(approval);
+    return asks && `${machineOf(approval) ?? ""} ${asks}`;
+  };
+  for (const approval of approvals) {
+    const key = keyOf(approval);
+    const known = key ? first.get(key) : undefined;
+    if (key && (!known || approval.created_at < known.created_at)) first.set(key, approval);
+  }
+  return approvals.filter((approval) => {
+    const key = keyOf(approval);
+    return !key || first.get(key) === approval;
+  });
+}
+
+/**
+ * The other cards of the same machine that an answer settles too. "Allow for this project" is about every agent in it, and the
+ * daemon only closes the card it was given on. "Allow once" and a no are about the one agent.
+ */
+export function alsoAnswered(approval: ApprovalRequest, decision: ApprovalDecision, pending: Iterable<ApprovalRequest>): ApprovalRequest[] {
+  if (approval.tool_name !== SANDBOX_AGENTS_TOOL || decision.decision !== "allow_always") return [];
+  const asks = question(approval);
+  return [...pending].filter((other) => other.id !== approval.id && asks !== null && question(other) === asks);
 }
 
 /** "3 need input" for the agents list header while some wait. */

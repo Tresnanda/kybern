@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { needInputLabel, PendingRequestBook, surfacedRequests, topmostThreadId } from "../src/surfacedRequests.ts";
+import { readFileSync } from "node:fs";
+import { alsoAnswered, needInputLabel, onePerQuestion, PendingRequestBook, surfacedRequests, threadWaits, topmostThreadId } from "../src/surfacedRequests.ts";
+import { pendingKind } from "../src/userInput.ts";
 import { defaultEnvFiles, isUsualEnvFile } from "../src/sandboxes.ts";
 
 const delegation = (parent) => ({ task_id: "t", parent_thread_id: parent, depth: 1, role: "general", workspace: "sandbox", status: "running" });
@@ -72,4 +74,44 @@ test("only the env files a project normally runs with start ticked", () => {
 test("the agents list says how many need input", () => {
   assert.equal(needInputLabel(1), "1 needs input");
   assert.equal(needInputLabel(3), "3 need input");
+});
+
+const card = (id, thread, at, tool_name, input = {}) => ({ ...ask(id, thread, at).approval, tool_name, input });
+
+test("what a thread waits for comes from its oldest request: a question, or an approval", () => {
+  const waits = threadWaits([card("r2", "a", 2, "Bash"), card("r1", "a", 1, "AskUserQuestion"), card("r3", "b", 3, "Bash"), card("r4", "grand", 4, "kybern_sandbox_env_files")]);
+  assert.deepEqual(waits.get("a"), { kind: "question", since: Date.parse("2026-12-30T10:00:01Z") });
+  assert.equal(waits.get("b").kind, "approval");
+  assert.equal(waits.get("grand").kind, "question");
+  assert.equal(waits.get("main"), undefined);
+});
+
+test("the daemon and the apps agree on which cards are questions", () => {
+  const read = (file) => readFileSync(new URL(`../../../crates/kybern-protocol/src/${file}`, import.meta.url), "utf8");
+  const sources = ["model.rs", "provision.rs", "sandbox_cost.rs", "sandbox_setup.rs", "user_input.rs"].map(read).join("\n");
+  const named = new Map([...sources.matchAll(/pub const (\w+): &str = "([^"]+)";/g)].map(([, name, value]) => [name, value]));
+  const body = /pub fn is_user_input_tool[^{]*\{([\s\S]*?)\n\}/.exec(sources)[1];
+  const tools = [...body.matchAll(/"([^"]+)"|(?:crate::)?([A-Z_]{4,})/g)].map(([, text, constant]) => text ?? named.get(constant));
+  assert.ok(tools.length > 15 && tools.every(Boolean), "every name in the daemon's list is known here");
+  for (const tool_name of tools) assert.equal(pendingKind({ tool_name, input: {} }), tool_name === "kybern_request_permission" ? "approval" : "question", tool_name);
+  assert.equal(pendingKind({ tool_name: "kybern_sandbox_agents", input: {} }), "approval");
+});
+
+test("one card per question: the same sandbox's limit, the same project's agents, on one machine", () => {
+  const limit = (id, thread, at, box_id) => card(id, thread, at, "kybern_sandbox_limit", { box_id });
+  const agents = (id, thread, at, service = "boat") => card(id, thread, at, "kybern_sandbox_agents", { project_id: "p", service });
+  const pending = [limit("l2", "b", 2, "box"), limit("l1", "a", 1, "box"), limit("l3", "a", 3, "other-box"), agents("s1", "a", 4), agents("s2", "b", 5), agents("s3", "b", 6, "instabox"), card("c1", "a", 7, "Bash"), card("c2", "a", 8, "Bash")];
+  assert.deepEqual(onePerQuestion(pending, () => "m1").map((a) => a.id), ["l1", "l3", "s1", "s3", "c1", "c2"]);
+  // Another machine keeps its own answer, so it asks for itself.
+  assert.deepEqual(onePerQuestion([agents("s1", "a", 4), agents("s2", "b", 5)], (a) => a.thread_id).map((a) => a.id), ["s1", "s2"]);
+});
+
+test("allowing sandboxes for a project settles the same question elsewhere; once or a no does not", () => {
+  const agents = (id, project_id) => card(id, "a", 1, "kybern_sandbox_agents", { project_id, service: "boat" });
+  const pending = [agents("s1", "p"), agents("s2", "p"), agents("s3", "q"), card("c", "a", 1, "Bash")];
+  const also = (decision) => alsoAnswered(pending[0], { decision }, pending).map((a) => a.id);
+  assert.deepEqual(also("allow_always"), ["s2"]);
+  assert.deepEqual(also("allow_once"), []);
+  assert.deepEqual(also("deny"), []);
+  assert.deepEqual(alsoAnswered(pending[3], { decision: "allow_always" }, pending), [], "a command's rule is the harness's own");
 });
