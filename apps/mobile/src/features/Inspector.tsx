@@ -13,6 +13,7 @@ import { DURATION, PANE } from "../components/liquid/motion";
 import { type InspectorTab, useLayout } from "../state/layout";
 import { useApp, useThread } from "../state/runtime";
 import { useLists } from "../state/useLists";
+import { useSandboxAgents } from "./SandboxAgents";
 import { AgentsList, useAgents, type AgentsSegment } from "./AgentsSheet";
 import { Changes } from "./Changes";
 import { Files } from "./Files";
@@ -78,6 +79,7 @@ function Inspector({ threadId }: { threadId: string }) {
 
   // Delegated agents, subagents and processes: the Agents sheet's list.
   const agents = useAgents(thread, snapshot.tasks, { active: inspectorTab === "tasks", live: inspectorTab === "tasks" });
+  const boxed = useSandboxAgents(threadId, agents.children, inspectorTab === "tasks");
   const [segment, setSegment] = useState<AgentsSegment>("agents");
 
   return (
@@ -232,7 +234,7 @@ function Inspector({ threadId }: { threadId: string }) {
                     paddingBottom: insets.bottom + 24,
                   }}
                 >
-                  <AgentsList threadId={threadId} model={agents} segment={segment} onSegment={setSegment} />
+                  <AgentsList threadId={threadId} model={agents} segment={segment} onSegment={setSegment} boxed={boxed} />
                 </ScrollView>
               )}
             </View>
