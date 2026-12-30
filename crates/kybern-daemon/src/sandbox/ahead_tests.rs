@@ -83,8 +83,15 @@ async fn the_first_thread_finds_everything_set_up_and_later_ones_join_too() {
 
     // Work of today, not of when it was made.
     std::fs::write(world.app().join("new.txt"), "untracked\n").unwrap();
+    let mut events = world.home.state.events.subscribe();
     let first = world.thread("say one").await;
     world.says(first, "one").await;
+    while let Ok(event) = events.try_recv() {
+        if let EventPayload::ThreadUpdated { thread } = event.payload {
+            let sandbox = thread.sandbox.unwrap();
+            assert_ne!(sandbox.stage, SandboxStage::Failed, "{:?}", sandbox.problem);
+        }
+    }
     assert_eq!(world.box_of(first).await, made.box_id);
     assert_eq!(world.folder(first).await, folder, "the project's own folder");
     assert_eq!((read(folder.join("node_modules/made")), read(folder.join("new.txt"))), ("installed\n".into(), "untracked\n".into()));

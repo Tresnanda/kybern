@@ -471,6 +471,8 @@ pub async fn before_open(state: &AppState, place: &Place, link: &Arc<Link>) -> R
     if !may_start(state, &row, &here, services::name(&row.service)).await.map_err(failed)? {
         return Ok(false);
     }
+    // What it starts with was only noted now when its box was there before it.
+    let (row, here) = rows().map_err(failed)?;
     fill(state, link, &row, &here).await.map(|()| true)
 }
 
