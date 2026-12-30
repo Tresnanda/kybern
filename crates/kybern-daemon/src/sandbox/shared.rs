@@ -610,7 +610,7 @@ fn use_here(state: &AppState, changes: Vec<(Slot, Value)>, base: &mut BTreeMap<S
 /// `peer.sandboxes.sync`.
 pub async fn serve(state: &AppState, params: PeerSandboxesSyncParams) -> Result<PeerSandboxesSyncResult, RpcError> {
     if let Some((since, until)) = params.between {
-        let boxes = heard::boxes(state, since, until).map_err(RpcError::internal)?.into_values().collect();
+        let boxes = heard::boxes(state, since, until, params.time_zone.as_deref()).map_err(RpcError::internal)?.into_values().collect();
         return Ok(PeerSandboxesSyncResult { between: Some(boxes), ..Default::default() });
     }
     let _one = state.network.spaces_lock.lock().await;

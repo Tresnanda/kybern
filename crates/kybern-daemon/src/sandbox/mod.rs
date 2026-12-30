@@ -34,6 +34,7 @@ mod leave_out;
 pub mod left;
 pub mod life;
 pub mod link;
+pub mod list;
 pub mod models;
 pub mod names;
 pub mod place;
@@ -223,6 +224,8 @@ pub struct Sandboxes {
     pub settling: tokio::sync::Mutex<()>,
     /// What clients show about the sandboxes of a thread's agents.
     agents: tokio::sync::broadcast::Sender<SandboxAgentsSummary>,
+    /// The list of the sandboxes themselves.
+    list: list::Listed,
     /// Accounts used in place of those, in tests.
     services: RwLock<BTreeMap<String, Arc<dyn SandboxService>>>,
     boxes: Mutex<HashMap<Uuid, Arc<BoxHandle>>>,
@@ -271,6 +274,7 @@ impl Default for Sandboxes {
             choosing: Default::default(),
             settling: Default::default(),
             agents: tokio::sync::broadcast::channel(64).0,
+            list: Default::default(),
             services: RwLock::default(),
             boxes: Mutex::default(),
             terminals: Mutex::default(),
@@ -405,6 +409,11 @@ impl Sandboxes {
 
     pub fn subscribe_agents(&self) -> tokio::sync::broadcast::Receiver<SandboxAgentsSummary> {
         self.agents.subscribe()
+    }
+
+    /// Says when `sandboxes.list` answers something else.
+    pub fn subscribe_list(&self) -> tokio::sync::watch::Receiver<()> {
+        self.list.subscribe()
     }
 
     pub fn agents_watched(&self) -> bool {
@@ -635,6 +644,7 @@ pub async fn run(state: AppState) {
     }
     let mut workers = tokio::task::JoinSet::new();
     workers.spawn(shared::run(state.clone()));
+    workers.spawn(list::run(state.clone()));
     let mut settings = state.settings.subscribe();
     let mut limit = state.settings.get().sandboxes.monthly_limit;
     loop {

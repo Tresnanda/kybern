@@ -7,10 +7,10 @@ use clap::{Subcommand, ValueEnum};
 use kybern_client::Client;
 use kybern_protocol::methods::*;
 use kybern_protocol::{
-    SandboxAgentsGetParams, SandboxAgentsPermission, SandboxAgentsStopParams, SandboxMonthlyLimit, SandboxProjectGetParams,
-    SandboxProjectInfo, SandboxProjectUpdateParams, SandboxServiceConnectParams, SandboxServiceDisconnectParams, SandboxServiceInfo,
-    SandboxServicesListParams, SandboxSetupState, SandboxSizesParams, SandboxSpend, SandboxesCostParams, SandboxesCostResult,
-    SecretsPushState, ThreadId,
+    SandboxAgentsGetParams, SandboxAgentsPermission, SandboxAgentsStopParams, SandboxListItem, SandboxListState, SandboxMonthlyLimit,
+    SandboxProjectGetParams, SandboxProjectInfo, SandboxProjectUpdateParams, SandboxServiceConnectParams, SandboxServiceDisconnectParams,
+    SandboxServiceInfo, SandboxServicesListParams, SandboxSetupState, SandboxSizesParams, SandboxSpend, SandboxesCostParams,
+    SandboxesCostResult, SandboxesListParams, SandboxesPreparedDeleteParams, SecretsPushState, ThreadId,
 };
 
 #[derive(Subcommand)]
@@ -70,6 +70,13 @@ pub enum SandboxesCmd {
     Sizes {
         /// `boat` or `instabox`.
         service: String,
+    },
+    /// List the sandboxes this machine has, who uses each and what it cost this month.
+    List,
+    /// Delete a sandbox that new ones are copied from. The next new sandbox of its project makes another one.
+    DeleteTemplate {
+        /// Its id, from `kybern sandboxes list`.
+        id: uuid::Uuid,
     },
     /// Estimate what this month's sandboxes cost, by service and by project.
     Cost,
@@ -134,6 +141,31 @@ fn show_cost(result: &SandboxesCostResult) {
         println!("Services also bill for disks, traffic and minimum times.");
     }
     println!("{}", limit_line(result));
+}
+
+fn show_sandbox(one: &SandboxListItem) {
+    let state = match one.state {
+        SandboxListState::Waiting => "waiting for you",
+        SandboxListState::Working => "working",
+        SandboxListState::On => "on",
+        SandboxListState::Starting => "starting",
+        SandboxListState::Asleep => "asleep",
+        SandboxListState::Failed => "couldn't start",
+        SandboxListState::Deleting => "deleting",
+    };
+    let has = one.cpus.zip(one.memory_mb).map_or(String::new(), |(cpus, memory)| format!(", {cpus} CPUs, {} GB", memory / 1024));
+    let copied = if one.prepared { ", new sandboxes are copies of it" } else { "" };
+    println!("{} ({state}) at {}{has}{copied}", one.name.as_deref().unwrap_or("unnamed"), one.service);
+    println!("  {}", one.box_id);
+    println!("  this month: {}{}", spend(&one.cost), price(one.price_micros_per_hour, one.currency.as_deref()));
+    for used in &one.used_by {
+        let title = if used.title.is_empty() { "Untitled" } else { &used.title };
+        match used.agents.len() {
+            0 => println!("  {title}"),
+            1 => println!("  {title}, 1 agent"),
+            agents => println!("  {title}, {agents} agents"),
+        }
+    }
 }
 
 async fn set_limit(client: &Client, text: &str, currency: Option<String>) -> Result<()> {
@@ -333,6 +365,25 @@ pub async fn run(client: &Client, cmd: SandboxesCmd, json: bool) -> Result<()> {
                 let price = price(size.price_micros_per_hour, size.currency.as_deref());
                 let usual = if size.default { " (used when none is named)" } else { "" };
                 println!("{}: {} CPUs, {} GB{price}{usual}", size.id, size.cpus, size.memory_mb / 1024);
+            }
+        }
+        SandboxesCmd::List => {
+            let result = client.call::<SandboxesList>(SandboxesListParams::default()).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&result)?);
+                return Ok(());
+            }
+            if result.sandboxes.is_empty() {
+                println!("No sandboxes.");
+            }
+            for one in &result.sandboxes {
+                show_sandbox(one);
+            }
+        }
+        SandboxesCmd::DeleteTemplate { id } => {
+            client.call::<SandboxesPreparedDelete>(SandboxesPreparedDeleteParams { box_id: id }).await?;
+            if !json {
+                println!("Deleted.");
             }
         }
         SandboxesCmd::Cost => {
