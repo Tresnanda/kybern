@@ -750,4 +750,14 @@ mod tests {
         assert!(unknown.is_empty(), "no such method: {unknown:?}");
         assert_eq!(listed.len(), ROUTES.len(), "a method is listed twice");
     }
+
+    /// The table names each caller in the apps and what keeps a sandbox thread away from it. The client's tests hold it to
+    /// the apps.
+    #[test]
+    fn the_apps_know_what_is_refused() {
+        let table = include_str!("../../../../packages/kybern-client/tests/sandbox-refused.json");
+        let table: serde_json::Map<String, Value> = serde_json::from_str(table).unwrap();
+        let known: Vec<&str> = table.keys().map(String::as_str).collect();
+        assert_eq!(known, REFUSED, "say in sandbox-refused.json how the apps keep a sandbox thread away from it");
+    }
 }
