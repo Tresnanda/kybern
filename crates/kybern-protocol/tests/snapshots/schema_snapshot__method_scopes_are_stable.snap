@@ -682,6 +682,8 @@ expression: scopes
   - "orchestration:operate"
 - - box.leave
   - "orchestration:operate"
+- - box.redirect
+  - "orchestration:operate"
 - - box.activity
   - "orchestration:operate"
 - - sandbox.get
