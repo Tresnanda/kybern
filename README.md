@@ -8,7 +8,7 @@
 
 <p align="center">
   <b>The multi-threaded desktop studio for autonomous coding agents.</b><br>
-  Orchestrate Claude Code, Codex, OpenCode, Cursor, and Pi in isolated git worktrees with native protocols, unified diffs, and zero context leakage.
+  Orchestrate Claude Code, Codex, OpenCode, Grok Build, and Pi in isolated git worktrees with native protocols, unified diffs, and zero context leakage.
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@ Kybern connects to every major agent harness natively. You need at least one age
 | **Claude Code** | Native CLI protocol | Supported | `--permission-mode bypassPermissions --allow-dangerously-skip-permissions` |
 | **OpenAI Codex** | App-Server protocol | Supported | Approval policy `never`, sandbox `danger-full-access` |
 | **OpenCode** | Server API (v1.10+ / v2.2+) | Supported | `*: allow` rule set |
-| **Cursor** | Official Local SDK | Supported | Sandbox & automatic review disabled |
+| **Grok Build** (was Cursor) | ACP over `grok agent stdio` (grok 2+) | Supported | `--always-approve` |
 | **Pi / Oh My Pi** | RPC / stdio session | Supported | `yolo` approvals |
 
 ---
@@ -160,7 +160,7 @@ curl --proto '=https' --tlsv1.2 -LsSf \
 - **Interactive Approvals & Secret Isolation:** Permissions, questions, and API key prompts appear as interactive cards on your desktop and phone. Submitted secrets are written directly to your project's git-ignored `.env` file, never leaked into chat contexts.
 - **Integrated Workspace:** Built-in terminals, file tree, code editor, pull request reviews, notes, and tasks stay right alongside your conversations.
 - **Live In-App Previews:** Agents can spin up interactive web pages or dev server previews right in the thread with zero port conflicts.
-- **Resume Native Sessions:** Pick up previous conversations started in an agent's native CLI (Claude Code, Codex, OpenCode, Cursor, Pi) with complete message and tool history.
+- **Resume Native Sessions:** Pick up previous conversations started in an agent's native CLI (Claude Code, Codex, OpenCode, Grok Build, Pi) with complete message and tool history.
 
 *Explore advanced workflows, permissions, and settings in the [Kybern Guide](GUIDE.md).*
 

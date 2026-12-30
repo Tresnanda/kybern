@@ -582,8 +582,8 @@ place:  before_open ─> project, skills, the thread's agent if it is missing, p
 - **Agents** (`agent_apps.rs`): the driver says whether the thread's agent can run in the box. If not, the agent's own
   installer runs there, for that agent only and before any sign-in is sent: the official scripts for Claude Code, Codex,
   OpenCode, Antigravity (`agy`, into `~/.local/bin`; it updates itself from then on) and Oh My Pi (its prebuilt program,
-  or from source with Bun, which it installs, where the box has no openssl to check the program's signature), npm for Pi
-  and Cursor's SDK. Those two need Node 22: a box without it gets a pinned one, checked against its SHA-256, in
+  or from source with Bun, which it installs, where the box has no openssl to check the program's signature), Grok Build (version 2, into
+  `~/.grok`), npm for Pi. Pi needs Node 22: a box without it gets a pinned one, checked against its SHA-256, in
   `~/.local/share/kybern/node`. A failure stops the thread with
   `sandbox_agent_not_installed` and the installer's output; the next message tries again. An agent that had to be
   installed is noted for the project, and its prepared box is made again with it, so copies have it.
@@ -746,7 +746,7 @@ Somebody who is signed in to an agent both at the service and in Kybern can choo
 | --- | --- | --- |
 | Claude Code | `claude setup-token`, made here or pasted, or an API key. Never the normal login: each renewal of that one ends every copy of it. | The token, for Claude Code only |
 | Codex | The ChatGPT account of the home machine, or an OpenAI API key | An access token that ends by itself. What renews it stays at home. A key goes to the app-server over its own connection and is kept in memory (`cli_auth_credentials_store="ephemeral"`), so no command Codex runs has it in its environment. |
-| Cursor, OpenCode, Pi, Oh My Pi | An API key. For OpenCode also the one of its own service (`OPENCODE_API_KEY`). | The key |
+| Grok Build, OpenCode, Pi, Oh My Pi | An API key. Grok Build takes a Cursor, a `grok_` and an `xai-` key. For OpenCode also the one of its own service (`OPENCODE_API_KEY`). | The key |
 | Antigravity | A Gemini API key (AI Studio) | The key, and `KYBERN_ANTIGRAVITY_KEY_LOGIN=1` so `agy` uses it: `authenticate` with `gemini-api-key` on ACP, `--settings {"modelProvider":"gemini"}` for `-p`. Its models are the Gemini API's, paid by the key, without the Google account's plan. |
 | GitHub | The home machine's `gh` login, or a pasted token | The token, for the host of the project's origin |
 

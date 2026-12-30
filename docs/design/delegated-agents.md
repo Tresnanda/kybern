@@ -36,7 +36,9 @@ Work that is cut off (the harness exits, the box restarts) ends the delegation a
 - **Antigravity** on ACP: the driver holds the turn while commands run, and a later answer reopens it.
 - **Codex** lists helpers and background terminals but never starts the agent for them. Its turn's end is the end; the
   result names what still runs and says that the agent isn't told when that ends.
-- **OpenCode, Pi, OMP, Cursor, Grok and other ACP agents** don't say whether something will start the agent again. The
+- **Grok Build** starts its agent again when a background command or a subagent ends, so it is treated like Claude Code. A
+  conversation that still runs on Cursor's SDK is not.
+- **OpenCode, Pi, OMP and other ACP agents** don't say whether something will start the agent again. The
   turn's end is the end.
 - Kybern's own delegated agents (2) and queued messages (1) work the same on every harness.
 
