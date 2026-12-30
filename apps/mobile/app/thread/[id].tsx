@@ -21,7 +21,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import { KeyboardAvoidingView, KeyboardController, KeyboardEvents } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ApprovalPanel, AsyncQuestions } from "../../src/features/Approvals";
+import { ApprovalPanel, AsyncQuestions, DelegatedRequest } from "../../src/features/Approvals";
+import { useSurfacedRequests } from "../../src/state/surfaced";
 import { Composer, ComposerBottomSpace, useKeyboardSettle } from "../../src/features/Composer";
 import Animated, { useReducedMotion } from "react-native-reanimated";
 import { ArchivedBar } from "../../src/features/ArchivedBar";
@@ -409,6 +410,8 @@ export default function ThreadScreen() {
   const agents = useAgents(thread, snapshot.tasks, { active: focused });
   const { held, resolved: heldResolved } = useHeldMessages(thread?.id, thread?.last_seq ?? 0);
   const senderName = useSenderName(agents.children);
+  // Requests of the agents this thread started, at any depth: answered here, one at a time after the thread's own.
+  const surfaced = useSurfacedRequests(id, agents.children);
   const subagent = isSubagentThread(thread);
   const subagentWorking = !!thread && subagent && subagentThreadPhase(thread) === "working";
   useFocusEffect(
@@ -839,6 +842,7 @@ export default function ThreadScreen() {
                     .map((a) => (
                       <ApprovalPanel key={a.id} approval={a} />
                     ))}
+                  {!subagent && surfaced[0] && <DelegatedRequest key={surfaced[0].approval.id} request={surfaced[0]} />}
                   {thread?.sandbox && <SandboxEnded thread={thread} waiting={sandboxed.hasWaiting} />}
                   <ThreadPanels thread={thread} />
                   {snapshot.pendingQuestions?.map((q) => (

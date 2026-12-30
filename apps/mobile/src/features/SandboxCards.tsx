@@ -4,7 +4,8 @@
 import { useState } from "react";
 import { View } from "react-native";
 import type { ApprovalDecision, ApprovalRequest, SandboxEnvCardInput, SandboxSetupCardInput } from "../state/protocol";
-import { envCardAnswer, envCopyLabel, setupCardAnswer } from "../state/sandbox";
+import { envCardAnswer, setupCardAnswer } from "../state/sandbox";
+import { defaultEnvFiles } from "../../../../packages/kybern-client/src/sandboxes";
 import { errorText } from "../state/runtime";
 import { CheckRow } from "../ui/CheckRow";
 import { haptics } from "../ui/haptics";
@@ -85,7 +86,8 @@ export function LastingChoice({ once, yes = { decision: "allow_once" }, lasting,
 
 export function SandboxEnvCard({ approval, input }: { approval: ApprovalRequest; input: SandboxEnvCardInput }) {
   const reply = useAnswer(approval);
-  const [files, setFiles] = useState<readonly string[]>(() => input.env_files.map((file) => file.path));
+  // Only the files a project normally runs with start ticked; the ticks alone say what is copied.
+  const [files, setFiles] = useState<readonly string[]>(() => defaultEnvFiles(input));
   const title = `Copy env files to ${input.service_name}?`;
   return (
     <RequestCardShell label={title}>
@@ -105,7 +107,16 @@ export function SandboxEnvCard({ approval, input }: { approval: ApprovalRequest;
           />
         ))}
       </View>
-      <Choice no="Don’t copy" yes={{ label: envCopyLabel(files.length), decision: envCardAnswer(input, files) }} disabled={!files.length} {...reply} />
+      {files.length ? (
+        <Choice no="Don’t copy" yes={{ label: "Copy", decision: envCardAnswer(input, files) }} {...reply} />
+      ) : (
+        <>
+          <ErrorBanner error={reply.error} />
+          <Button role="prominent" busy={reply.busy} onPress={() => void reply.answer({ decision: "deny" })}>
+            Don’t copy
+          </Button>
+        </>
+      )}
     </RequestCardShell>
   );
 }
