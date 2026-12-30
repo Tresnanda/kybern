@@ -9,6 +9,7 @@ import { launchFixture } from '../requests/harness.ts'
 import { agentScenes } from './agents.scenes.ts'
 import { costScenes } from './cost.scenes.ts'
 import { signInScenes } from './signIns.scenes.ts'
+import { modelScenes } from './models.scenes.ts'
 import { acquirePreviewUiLock } from '../../scripts/preview-ui-lock.ts'
 
 const out = path.resolve(process.env.KYBERN_VERIFY_OUTPUT ?? 'native/build/sandboxes')
@@ -477,7 +478,7 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
   }),
 }
 
-Object.assign(SCENES, agentScenes(run), costScenes(run), signInScenes(run))
+Object.assign(SCENES, agentScenes(run), costScenes(run), signInScenes(run), modelScenes(run))
 const wanted = process.argv.slice(2)
 /** `SANDBOX_KEEP_GOING=1` runs every scene and lists those that failed, to compare a whole run. */
 const failed: string[] = []

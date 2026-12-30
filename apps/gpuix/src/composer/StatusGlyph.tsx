@@ -44,8 +44,9 @@ const VALUE_TRACKING = VALUE * 0.035
 const VALUE_CELL: Record<string, number> = { '%': 23.5625 }
 const VALUE_DIGIT = 17.125
 
-/** The ring is context usage; the centre dot is the provider's cache window. */
-export function StatusGlyph({ provider, running }: { provider: ProviderInstance; running?: boolean }) {
+/** The ring is context usage; the centre dot is the provider's cache window. In a sandbox (`sandbox`) the agent runs on the
+ *  sandboxes' one sign-in: none of this computer's accounts or their limits, only what the thread's own turns reported. */
+export function StatusGlyph({ provider, running, sandbox }: { provider: ProviderInstance; running?: boolean; sandbox?: boolean }) {
   const t = useTheme()
   const pane = usePaneAccess()
   const usage = useApp(s => s.open.providerUsage)
@@ -58,7 +59,7 @@ export function StatusGlyph({ provider, running }: { provider: ProviderInstance;
   const kind = provider.kind
   const instance = provider.instance ?? CLI_INSTANCE
   const accounts = useAccounts(kind)
-  const own = accountsOfKind(accounts, kind)
+  const own = sandbox ? [] : accountsOfKind(accounts, kind)
   const multi = own.length > 1
   const account = own.find(entry => entry.provider.instance === instance)
   const accountName = isCliInstance(instance) ? CLI_ACCOUNT_NAME : account?.name ?? 'Account'
@@ -72,7 +73,7 @@ export function StatusGlyph({ provider, running }: { provider: ProviderInstance;
   useEffect(() => {
     if (open && needsOwnRead) loadAccountLimits([{ kind, instance }])
   }, [open, kind, instance, needsOwnRead])
-  const entry = entries.find(item => item.provider === kind && item.instance === instance) ?? (!multi || account?.is_default ? global : undefined)
+  const entry = sandbox ? undefined : entries.find(item => item.provider === kind && item.instance === instance) ?? (!multi || account?.is_default ? global : undefined)
   const limits: Limits | undefined = entry?.limits.length ? entry.limits : multi ? undefined : usage?.limits
 
   // The cache the daemon recorded for the latest turn; threads from an older daemon estimate from the turn's end.

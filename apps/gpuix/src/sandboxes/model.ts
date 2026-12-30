@@ -6,6 +6,7 @@ import {
   type SandboxGroup, type SandboxThreadState,
 } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { listed, mayBeSignedInAt } from '../../../../packages/kybern-client/src/sandboxSignIns.ts'
+import { agentBlocker } from '../../../../packages/kybern-client/src/sandboxAgentChoice.ts'
 import { PROVIDER_LABEL } from '../shared/lib/format.ts'
 import type { ProjectId, ProviderKind, SandboxServiceInfo, SandboxSignIn, SandboxSizeInfo, SandboxStage, Thread } from '../../../../packages/kybern-client/src/types.ts'
 
@@ -96,19 +97,7 @@ export function canStart(services: readonly SandboxServiceInfo[], signIns: reado
 
 const throughService = (signIn: SandboxSignIn, service: string) => signIn.services?.find((entry) => entry.service === service)?.through
 
-/**
- * What stops `agent` from running in a sandbox now: this version can't, or nobody signed in to it, neither in Kybern nor at
- * the service. What only the daemon can decide stops nothing: a service that can't say what it has (`service_has` absent), and
- * one that has a sign-in which the GitHub switch keeps out, since a project can have its own switch.
- */
-export function agentBlocker(agent: ProviderKind | undefined, signIns: readonly SandboxSignIn[], service?: string): 'unsupported' | 'signed_out' | null {
-  if (!agent || !signIns.length) return null
-  const entry = signIns.find((item) => item.agent === agent)
-  if (!entry) return 'unsupported'
-  if (entry.status === 'signed_in') return null
-  const there = entry.services?.find((item) => item.service === service)
-  return there && (there.through !== 'nobody' || (there.service_has !== false && entry.prefer !== 'kybern')) ? null : 'signed_out'
-}
+export { agentBlocker }
 
 // ---- Run on ----
 

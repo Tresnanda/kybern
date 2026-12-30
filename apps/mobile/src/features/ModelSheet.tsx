@@ -313,6 +313,7 @@ export function ModelSheet({
   notice,
   embedded = false,
   machine,
+  sandbox = false,
 }: {
   /** The agents of the machine the thread runs on. */
   providers: readonly ProviderStatus[];
@@ -342,13 +343,16 @@ export function ModelSheet({
   notice?: ReactNode;
   /** Inside a page (Thread setup) instead of filling a sheet. */
   embedded?: boolean;
+  /** The thread runs in a sandbox: `providers` are the agents it runs, each with one sign-in and none of the computer's accounts. */
+  sandbox?: boolean;
 }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   // The colour the sheet is drawn in: Android's sheet is `surface`, iOS's form sheet and Thread setup the page.
   const sheetTone = ANDROID && !embedded ? "surface" : "background";
   const favorites = useFavoriteModels();
-  const accounts = useMachineAccounts(machine);
+  const machineAccounts = useMachineAccounts(machine);
+  const accounts = sandbox ? null : machineAccounts;
   const keyboard = useKeyboardState((state) => state.isVisible);
 
   const currentKind = current?.kind;
@@ -365,7 +369,7 @@ export function ModelSheet({
           key: targetKey({ kind: provider.kind, instance: account.instance }),
           target: { kind: provider.kind, instance: account.instance },
           provider,
-          account: accounts ? account.name : null,
+          account: accounts && !sandbox ? account.name : null,
           ...(several && account.initial ? { badge: { initial: account.initial, color: account.color } } : {}),
         }));
       }),
@@ -464,6 +468,8 @@ export function ModelSheet({
     ? modelPickerRows(tile.provider.models ?? [], viewingCurrent ? current?.model : null, query, { includeDefault })
     : null;
   const favoriteRows = favorites
+    // In a sandbox, a pin of an agent or account that doesn't run there isn't offered.
+    .filter((favorite) => !sandbox || tiles.some((t) => t.target.kind === favorite.kind && t.target.instance === favorite.instance))
     .map((favorite) => {
       const provider = providers.find((p) => p.kind === favorite.kind);
       const model = provider ? favoriteModel(favorite, provider.models ?? []) : undefined;

@@ -221,3 +221,16 @@ test("of several sandbox problems the one the person can fix is shown", () => {
   assert.equal(mainSandboxProblem([undefined, of("something_new"), busy]), busy);
   assert.equal(mainSandboxProblem([null, undefined]), undefined);
 });
+
+test("an agent's own failure in a sandbox offers the sandboxes' sign-in, never this computer's accounts or updates", () => {
+  const signedOut = describeTurnFailure({ error: "401", problem: { kind: "signed_out", subject: "codex" } }, { provider: "codex", sandbox: true });
+  assert.deepEqual(signedOut.action, { id: "sandbox_sign_in", label: "Sign in", params: { agent: "codex" } });
+  assert.equal(signedOut.secondary, undefined);
+  const limited = describeTurnFailure({ error: "429", problem: { kind: "permission", subject: "rate_limit", hint: "Your limit resets at 5 PM. Or not." } }, { provider: "codex", sandbox: true });
+  assert.equal(limited.action, undefined);
+  assert.match(limited.body, /^Your limit resets at 5 PM\. Wait for the limit to reset, or choose another model/);
+  const old = describeTurnFailure({ error: "x", problem: { kind: "update_needed", subject: "codex" } }, { provider: "codex", sandbox: true });
+  assert.notEqual(old.action.id, "update_agent");
+  // On the computer, as before.
+  assert.equal(describeTurnFailure({ error: "401", problem: { kind: "signed_out", subject: "codex" } }, { provider: "codex" }).action.id, "sign_in");
+});

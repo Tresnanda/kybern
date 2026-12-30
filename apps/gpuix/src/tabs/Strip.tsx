@@ -1,6 +1,7 @@
 // One group's tab strip: the chat (provider mark + thread title, pinned first) and the documents opened beside it. In the
 // thread header (46 px, `md`) or, for the lower groups of a split, a 32 px row (`sm`). The + menu opens what has no list of its
 // own in the dock: a terminal (or an agent CLI), the browser preview, Review, and all changes.
+import { terminalAgentClis } from '../../../../packages/kybern-client/src/sandboxAgentChoice.ts'
 import { OpenPullRequest } from '../pulls/OpenPullRequest.tsx'
 import { terminalTabLabel } from '../terminal/title.ts'
 import { toastProblem } from '../problems/toast.ts'
@@ -142,7 +143,7 @@ function AddMenu({ leafId, threadId, size }: { leafId: string; threadId: string;
       openTab(threadId, { kind: 'terminal', id: info.id, title: cli ? providers.find((p) => p.kind === cli)?.display_name : undefined, ...(cli ? { cli } : {}) }, { leaf: leafId })
     } catch (error) { toastProblem(error, { action: 'open a terminal', retry: () => void terminal(command, cli), projectId: thread?.project_id }) }
   }
-  const clis = providers.filter((p) => p.available && p.binary_path)
+  const clis = terminalAgentClis(providers, !!thread?.sandbox)
   if (thread?.subagent) return null
   return (
     <>

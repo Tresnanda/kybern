@@ -100,7 +100,8 @@ export function LaunchMember({ block, thread, task, delegated = false, grouped =
 function DelegatedMeta({ thread, machineId, line }: { thread?: Thread; machineId?: string; line: (account: string | null) => string }) {
   const t = useTheme()
   const { groups, primaryId } = useAccountNames()
-  const text = line(thread ? otherAccountName(groups, machineId ?? primaryId, thread.provider) : null)
+  // A child in a sandbox runs on the sandboxes' one sign-in, not one of this computer's accounts.
+  const text = line(thread && !thread.sandbox ? otherAccountName(groups, machineId ?? primaryId, thread.provider) : null)
   return text ? <Label color={muted(t)} size={11} lineHeight={15} truncate>{text}</Label> : null
 }
 
