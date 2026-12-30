@@ -31,8 +31,8 @@ function useFixed(thread: Thread): boolean {
   const { service, agent } = (problem?.action?.params ?? {}) as { service?: string; agent?: string }
   const what = service ? `service:${service}` : agent ? `agent:${agent}` : problem?.subject === SANDBOX_GITHUB_SUBJECT ? 'github' : null
   const fixed = useSandboxes((s) => (what ? (s.mended[what] ?? 0) > Date.parse(since) : problem?.subject === SANDBOX_SUBJECTS.off && s.on))
-  // The services and sign-ins known here are this computer's.
-  return fixed && !sandboxComputer(thread)
+  // Services and sign-ins are the same on every computer; a GitHub login is one computer's own.
+  return fixed && !(problem?.subject === SANDBOX_GITHUB_SUBJECT && sandboxComputer(thread))
 }
 
 /**
@@ -69,7 +69,7 @@ function SandboxLost({ thread }: { thread: Thread }) {
     callThread(thread.id, 'sandbox.get', { thread_id: thread.id }, (thread as { machineId?: string }).machineId).then((found) => { if (current) setLost(found.lost) }, () => {})
     return () => { current = false }
   }, [thread.id])
-  const copy = sandboxLostCopy(thread.sandbox!, lost, sandboxComputer(thread))
+  const copy = sandboxLostCopy(thread.sandbox!, lost)
   if (!copy) return null
   return <div style={{ paddingTop: 12 }}><ProblemRow testId="sandbox-vanished" tone="warning" icon="alert" title={copy.title} body={copy.body} quiet={ways.here(runHereLabel(sandboxComputer(thread)))} /></div>
 }

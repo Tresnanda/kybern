@@ -54,8 +54,8 @@ let stops: (() => void)[] = []
 /** Follow the daemon's events. Called once by the app shell, after `startLive()`. */
 
 /** What a notification says about a failed turn: its plain headline when the daemon named the cause ("Claude Code is signed out"), else the agent's own text. */
-function failureLine(event: { error: string; problem?: Problem | null }, provider: ProviderKind): string {
-  return describeTurnFailure(event, { provider })?.title ?? `Failed: ${event.error}`
+function failureLine(event: { error: string; problem?: Problem | null }, provider: ProviderKind, sandbox: boolean): string {
+  return describeTurnFailure(event, { provider, ...(sandbox ? { sandbox } : {}) })?.title ?? `Failed: ${event.error}`
 }
 
 export function startAgentToasts() {
@@ -168,7 +168,7 @@ export function startAgentToasts() {
       const id = `agent:${event.thread_id}:${event.seq}`
       targets.set(id, { environment: environmentKey(), thread: event.thread_id })
       if (targets.size > 256) targets.delete(targets.keys().next().value!)
-      const body = event.kind === 'turn_failed' ? failureLine(event, thread.provider.kind)
+      const body = event.kind === 'turn_failed' ? failureLine(event, thread.provider.kind, !!thread.sandbox)
         : event.kind === 'approval_requested' ? waitingLine(event.approval, agent)
         : event.kind === 'user_input_requested' ? questionLine(event.approval, agent) : event.kind === 'account_wait_ended' ? event.text : 'Finished working'
       void notifications.requestPermission().then(status => {
@@ -198,7 +198,7 @@ export function startAgentToasts() {
     } else {
       toast(title, {
         id: `agent:${event.thread_id}:${event.seq}`,
-        description: event.kind === 'turn_failed' ? failureLine(event, thread.provider.kind) : event.kind === 'account_wait_ended' ? event.text : 'Finished working',
+        description: event.kind === 'turn_failed' ? failureLine(event, thread.provider.kind, !!thread.sandbox) : event.kind === 'account_wait_ended' ? event.text : 'Finished working',
         duration: DONE_MS,
         action: open,
       })

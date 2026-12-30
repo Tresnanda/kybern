@@ -24,11 +24,11 @@ export function useSandboxQueue(threadId: ThreadId, queued: QueuedMessage[]): Qu
       else if (shown.state === 'accepted') updatePending(threadId, item.id, { state: 'waiting' })
     }
   }, [waits, queued, pending, threadId])
-  // Back up: what still waits is a follow-up in the tray again, unless its turn already began.
+  // Back up, or without a sandbox: what still waits is a follow-up in the tray again, unless its turn already began.
   useEffect(() => {
-    if (!stage || waits) return
+    if (waits) return
     for (const send of pendingFor(threadId)) if (send.state === 'waiting' && queued.some((item) => item.id === send.id)) removePending(threadId, send.id)
-  }, [stage, waits, queued, threadId])
+  }, [waits, queued, threadId])
   return useMemo(() => (waits ? NONE : queued), [waits, queued])
 }
 

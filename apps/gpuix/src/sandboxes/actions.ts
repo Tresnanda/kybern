@@ -4,13 +4,14 @@ import { deleteSandboxAsk, deleteSandboxAskAgain } from '../../../../packages/ky
 import { canDeleteSandbox } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import type { SandboxDeleteParams, Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { goPage, openThread } from '../nav/history.ts'
+import { loadSandboxAgents } from '../nav/live.ts'
+import { getNav } from '../nav/store.ts'
 import { revealQuietly } from '../platform/os.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { toast } from '../shell/toasts.tsx'
 import { callThread, getState, machineOfThreadId, type StateThread } from '../state.ts'
 import { machineHub } from '../machines/index.ts'
-import { sandboxComputer } from './recover.ts'
-import { showSandboxSheet } from './store.ts'
+import { disconnectService, showSandboxSheet } from './store.ts'
 
 const machineOf = (thread: Thread) => (thread as StateThread).machineId ?? machineOfThreadId(thread.id)
 const isHere = (machine: string | undefined) => !machine || machine === machineHub().localMachineId
@@ -25,7 +26,7 @@ export async function sleepSandbox(thread: Thread) {
 export async function askDeleteSandbox(thread: Thread) {
   try {
     const found = await callThread(thread.id, 'sandbox.get', { thread_id: thread.id }, machineOf(thread))
-    showSandboxSheet({ kind: 'delete', thread, ask: deleteSandboxAsk(thread, found, titleOf, sandboxComputer(thread)) })
+    showSandboxSheet({ kind: 'delete', thread, ask: deleteSandboxAsk(thread, found, titleOf) })
   } catch (error) { toastProblem(error, context(thread, 'read the sandbox')) }
 }
 export async function deleteSandbox(thread: Thread, params: SandboxDeleteParams) {
@@ -33,7 +34,7 @@ export async function deleteSandbox(thread: Thread, params: SandboxDeleteParams)
   catch (error) {
     // Another thread joined, or more work would be lost, since the question was asked: ask again with what is there now.
     const now = await callThread(thread.id, 'sandbox.get', { thread_id: thread.id }, machineOf(thread)).catch(() => null)
-    if (now && deleteSandboxAskAgain(params, now)) return showSandboxSheet({ kind: 'delete', thread, ask: deleteSandboxAsk(thread, now, titleOf, sandboxComputer(thread)) })
+    if (now && deleteSandboxAskAgain(params, now)) return showSandboxSheet({ kind: 'delete', thread, ask: deleteSandboxAsk(thread, now, titleOf) })
     toastProblem(error, context(thread, 'delete the sandbox'))
   }
 }
@@ -56,6 +57,14 @@ export async function checkOutHere(thread: Thread) {
   } catch (error) { toastProblem(error, context(thread, 'check out the work')) }
 }
 
+/** Without the question, where sandboxes are still there; it names their threads, agents too. */
+export async function askDisconnectService(service: string) {
+  const left = await disconnectService(service)
+  if (!left) return
+  if (titlesOf(left.threads).some((title) => !title)) await loadSandboxAgents()
+  showSandboxSheet({ kind: 'disconnect', service, ...left })
+}
+
 /** Titles of `ids`, for a sentence that names them. */
 export const titlesOf = (ids: readonly string[]): string[] => ids.map((id) => titleOf(id) ?? '')
-const titleOf = (id: string): string | undefined => getState().threads.find((thread) => thread.id === id)?.title
+const titleOf = (id: string): string | undefined => (getState().threads.find((thread) => thread.id === id) ?? getNav().children[id])?.title

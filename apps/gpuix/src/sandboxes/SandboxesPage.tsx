@@ -1,7 +1,7 @@
 // The Sandboxes page: the two setup steps until a thread can run, then the threads that have a sandbox, those that need
 // the person first. Services and sign-ins are kept in Settings → Sandboxes; nothing here repeats them.
 import { useWindowSize } from '@gpuix/react'
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { relativeTime } from '@/lib/format'
 import { isFreeChatProject } from '../../../../packages/kybern-client/src/types.ts'
 import { isGroupProject } from '../../../../packages/kybern-client/src/groups.ts'
@@ -10,7 +10,9 @@ import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from '../kit
 import { IconButton } from '../kit/IconButton.tsx'
 import { N } from '../nav/glyphs.ts'
 import { newThread, openThread } from '../nav/history.ts'
+import { loadSandboxAgents } from '../nav/live.ts'
 import { Menu, MenuItem } from '../nav/overlay.tsx'
+import { useNav } from '../nav/store.ts'
 import { settingsCardStyle, useGlass } from '../platform/glass.ts'
 import { getState, useApp, type StateThread } from '../state.ts'
 import { ink, Label, useTheme } from '../ui.tsx'
@@ -28,13 +30,16 @@ const MENU = 28
 function newSandboxThread() {
   const { projects, threads } = getState()
   const can = new Set(projects.filter((project) => project.is_git && !isGroupProject(project) && !isFreeChatProject(project.id)).map((project) => project.id))
-  const here = threads.filter((thread) => can.has(thread.project_id) && !thread.machineId)
-  newThread((here.find((thread) => thread.sandbox) ?? here[0])?.project_id ?? [...can][0])
+  const recent = threads.filter((thread) => can.has(thread.project_id))
+  newThread((recent.find((thread) => thread.sandbox) ?? recent[0])?.project_id ?? [...can][0])
   startInSandbox()
 }
 
 export function SandboxesPage() {
-  const threads = useApp((s) => s.threads)
+  const listed = useApp((s) => s.threads)
+  const children = useNav((s) => s.children)
+  const threads = useMemo(() => [...listed, ...Object.values(children as Record<string, StateThread>).filter((thread) => thread.sandbox)], [listed, children])
+  useEffect(() => { void loadSandboxAgents() }, [])
   const loaded = useSandboxes((s) => s.loaded)
   const failed = useSandboxes((s) => !!s.error)
   const setup = useSetupState()

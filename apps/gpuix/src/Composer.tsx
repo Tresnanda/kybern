@@ -145,7 +145,7 @@ import { isGroupProject } from '../../../packages/kybern-client/src/groups.ts'
 import { canSteer } from '../../../packages/kybern-client/src/steering.ts'
 import { choiceFor, groupCreateParams, mappedGroupChoice } from './groups/tray.ts'
 import { sandboxPlaceholder } from '../../../packages/kybern-client/src/sandboxes.ts'
-import { keepNewSandbox, readyToSend, useSandboxChoice } from './sandboxes/choice.ts'
+import { keepNewSandbox, readyToSend, sandboxRequest, startingSandbox, useSandboxChoice } from './sandboxes/choice.ts'
 import { agentBlocker } from './sandboxes/model.ts'
 import { sandboxHomeOf, useSandboxSource } from './sandboxes/store.ts'
 import { SANDBOX_INSTANCE, sandboxAgent, sandboxAgentAfterComputerPick, sandboxModelChoice, sandboxProviders, sandboxSignInsMissing } from '../../../packages/kybern-client/src/sandboxAgentChoice.ts'
@@ -307,17 +307,19 @@ export function useDraftTarget(stayLocal = false) {
   // Where the chat runs (`composer/machineTarget.ts`): with one machine this is the machine you are at, at no cost. A project that
   // only another machine has runs there. A Coordinator or a task's run stays on the machine you are at.
   const chosenTarget = useMachineTarget(projectId ?? null, !stayLocal)
-  // A sandbox instead of a computer: only for a project the computer the person is at has. It stays on offer while another
-  // computer is chosen, and choosing one brings the chat back to this computer, whose agents and accounts it uses.
+  // A sandbox instead of a computer. The computer the person is at starts it if it has the project, whichever is chosen, else
+  // the one that has it; one that is there already is joined through the machine that keeps it.
   const local = chosenTarget.choices.find((choice) => choice.isLocal)
-  // It starts from that computer, so its services, sign-ins and sizes are that daemon's.
-  const sandboxHome = sandboxHomeOf(local)
-  const sandbox = useSandboxChoice(projectId, listed, !stayLocal && (local ? local.selectable : !chosenTarget.remote), sandboxHome)
+  const keeper = chosenTarget.remote && !local?.selectable ? chosenTarget.chosen : local
+  const sandboxHome = sandboxHomeOf(keeper)
+  const sandbox = useSandboxChoice(projectId, listed, !stayLocal && (keeper ? keeper.selectable && (keeper.isLocal || keeper.state === 'online') : !chosenTarget.remote), sandboxHome, chosenTarget.choices)
+  const sandboxOn = sandbox.wanted ? sandbox.target?.home ?? keeper?.machineId : undefined
   const machine = useMemo<MachineTarget>(() => {
-    if (!sandbox.wanted || !chosenTarget.remote || !local) return chosenTarget
-    const { machineId: _away, groupPathsReady: _ready, groupPathsError: _error, ...rest } = chosenTarget
-    return { ...rest, chosen: local, remote: false, reachable: true }
-  }, [sandbox.wanted, chosenTarget, local])
+    const runs = sandboxOn ? chosenTarget.choices.find((choice) => choice.machineId === sandboxOn) : undefined
+    if (!runs || runs === chosenTarget.chosen) return chosenTarget
+    const { machineId: _chosen, groupPathsReady: _ready, groupPathsError: _error, ...rest } = chosenTarget
+    return { ...rest, chosen: runs, ...(runs.isLocal ? {} : { machineId: runs.machineId }), remote: !runs.isLocal, reachable: runs.state === 'online' }
+  }, [sandboxOn, chosenTarget])
   const { providers, settings, accounts, loading: listsLoading, loaded: listsLoaded } = useMachineLists(machine.machineId)
   // The checkout the lists follow: the chosen machine's own (its path keys that machine's project accounts).
   const project = machine.remote && machine.chosen?.project ? machine.chosen.project : listed
@@ -446,7 +448,8 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
         const target = machine.remote && !coordinator && !extras.task ? machine.chosen : undefined
         const client = localClient()
         if (!client) throw new Error('Reconnect and try again.')
-        if (machine.show && machine.chosen) chooseMachine(machine.key, machine.chosen.machineId, pane.id)
+        // Joining a sandbox says nothing about where the next chat without one runs.
+        if (machine.show && machine.chosen && !(sandbox.wanted && sandbox.target?.home)) chooseMachine(machine.key, machine.chosen.machineId, pane.id)
         // Enter starts the chat on this frame (`composer/newChats.ts`): the thread id is ours, the page switches and the
         // prompt flies into its bubble while the daemon makes the thread behind it.
         const threadId = uuidv7()
@@ -537,6 +540,13 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
           return
         }
         const freeChat = !projectId
+        const box = sandbox.wanted ? sandbox.target : null
+        // Never on a computer instead of a sandbox (`beforeSend` already stopped it).
+        if (sandbox.wanted && (!projectId || !box)) throw new Error('Set up a sandbox, or choose this computer.')
+        if (projectId && box) keepNewSandbox(projectId, box, pane.id)
+        // The thread opens at once and says how far its sandbox is; the message waits at the daemon until the sandbox takes it.
+        const starting = box ? { sandbox: startingSandbox(box, sandbox.existing) } : {}
+        const worktree = useWorktree && !freeChat && !box
         if (target) {
           // The chat is made on another machine; if that machine is away the create waits in the outbox ("Waiting for satyamas").
           const thread: StateThread = {
@@ -544,16 +554,18 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
             machineId: target.machineId,
             ...(target.projectId ? { ownProjectId: target.projectId } : {}),
             ...(target.state === 'online' ? {} : { offline: true }),
+            ...starting,
           }
-          await launch(thread, useWorktree && !freeChat, (first, messageId) => createOnMachine(target, {
+          await launch(thread, worktree, (first, messageId) => createOnMachine(target, {
             ...(target.projectId ? { project_id: target.projectId } : {}),
             provider: account,
             pin_account: pinAccount,
             permission_mode: mode,
             model: choice?.model,
             effort: choice?.effort,
-            use_worktree: useWorktree && !freeChat,
+            use_worktree: worktree,
             ...(draft.baseBranch ? { base_branch: draft.baseBranch } : {}),
+            ...(box ? { sandbox: sandboxRequest(box) } : {}),
             ...(project && isGroupProject(project) ? groupCreateParams(project, mappedGroupChoice(draft.group, projectId!, draft.groupPaths?.[groupPathsKey(machine.key, projectId!, target.machineId)]), useWorktree) : {}),
             message: first,
             thread_id: threadId,
@@ -561,12 +573,8 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
           }))
           return
         }
-        const box = sandbox.wanted ? sandbox.target : null
         if (projectId && box) {
-          // The thread opens at once and says how far its sandbox is; the message waits at the daemon until the sandbox takes it.
-          const starting = { service: box.service, ...(box.boxId ? { box_id: box.boxId, name: sandbox.existing.find((item) => item.boxId === box.boxId)?.name ?? null } : box.size ? { size: box.size } : {}), state: 'starting' as const, stage: 'starting' as const, since: new Date().toISOString() }
-          keepNewSandbox(projectId, box, pane.id)
-          await launch({ ...optimisticThread({ ...base, projectId }), sandbox: starting }, false, (first, messageId) => client.call('threads.create', {
+          await launch({ ...optimisticThread({ ...base, projectId }), ...starting }, false, (first, messageId) => client.call('threads.create', {
             project_id: projectId,
             provider: account,
             pin_account: pinAccount,
@@ -575,14 +583,12 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
             effort: choice?.effort,
             use_worktree: false,
             base_branch: draft.baseBranch ?? undefined,
-            sandbox: { service: box.service, ...(box.boxId ? { box_id: box.boxId } : box.size ? { size: box.size } : {}) },
+            sandbox: sandboxRequest(box),
             message: first,
             ...ids(messageId),
           }))
           return
         }
-        // Never on this computer instead of a sandbox (`beforeSend` already stopped it).
-        if (sandbox.wanted) throw new Error('Set up a sandbox, or choose this computer.')
         await launch(optimisticThread({ ...base, projectId: projectId ?? FREE_CHAT_PROJECT_ID }), useWorktree && !freeChat, async (first, messageId) => {
           return await client.call('threads.create', {
             ...(projectId ? { project_id: projectId } : {}),

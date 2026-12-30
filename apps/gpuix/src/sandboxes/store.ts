@@ -254,14 +254,15 @@ function endConnecting(flow: SandboxConnectFlow) {
   if (flow.phase === 'starting' || flow.phase === 'waiting' || flow.phase === 'checking') void getClient()?.call('sandboxes.connect.cancel', { id: flow.id }).catch(() => {})
 }
 
-/** Without `leave`, sandboxes that are still there stop it, and are named first. */
-export async function disconnectService(service: string, leave = false) {
+/** Without `leave`, sandboxes that are still there stop it: they are the answer. */
+export async function disconnectService(service: string, leave = false): Promise<{ threads: ThreadId[]; prepared: number } | null> {
   const result = await requireClient().call('sandboxes.services.disconnect', { service, ...(leave ? { leave_boxes: true } : {}) })
-  if (!result.disconnected) return showSandboxSheet({ kind: 'disconnect', service, threads: result.threads ?? [], prepared: result.prepared })
+  if (!result.disconnected) return { threads: result.threads ?? [], prepared: result.prepared }
   if (state.sheet?.kind === 'disconnect') showSandboxSheet(null)
   const { [service]: _gone, ...sizes } = state.sizes
   emit({ sizes })
   await refreshSandboxes()
+  return null
 }
 
 // ---- agents ----

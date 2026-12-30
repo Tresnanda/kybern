@@ -7,7 +7,7 @@ import { Switch } from '../kit/Switch.tsx'
 import { toastProblem } from '../problems/toast.ts'
 import { GITHUB_NOTE, githubTitle } from '../sandboxes/Setup.tsx'
 import { useSandboxes, useSandboxesOn } from '../sandboxes/store.ts'
-import { requireClient } from '../state.ts'
+import { machineOfProjectId, requireProjectClient } from '../state.ts'
 import { Row, Section, Select } from './controls.tsx'
 import { useResource } from './resource.ts'
 
@@ -15,8 +15,10 @@ import { useResource } from './resource.ts'
 export function ProjectSandboxes({ projectId }: { projectId: string }) {
   const on = useSandboxesOn()
   const service = useSandboxes((s) => s.services.find((item) => item.connected)?.id)
-  const info = useResource('sandboxes.project.get', { project_id: projectId, service: service ?? '' }, on && !!service)
-  const login = useResource('sandbox.github.get', { project_id: projectId }, on && !!service)
+  // These are the same on every machine; one that has the project knows them.
+  const machine = machineOfProjectId(projectId)
+  const info = useResource('sandboxes.project.get', { project_id: projectId, service: service ?? '' }, on && !!service, machine)
+  const login = useResource('sandbox.github.get', { project_id: projectId }, on && !!service, machine)
   const [permission, setPermission] = useState<SandboxAgentsPermission | null>(null)
   const [github, setGithub] = useState<SandboxGithub | null>(null)
   // The answer a permission card gave meanwhile is in the next read.
@@ -27,7 +29,7 @@ export function ProjectSandboxes({ projectId }: { projectId: string }) {
   const allow = (agents: SandboxAgentsPermission) => {
     const before = permission
     setPermission(agents)
-    void requireClient().call('sandboxes.project.update', { project_id: projectId, service, agents })
+    void requireProjectClient(projectId).call('sandboxes.project.update', { project_id: projectId, service, agents })
       .then((next) => setPermission(next.agents ?? agents), (error) => { setPermission(before); toastProblem(error, { action: 'change what agents may do in this project' }) })
   }
   const share = (enabled: boolean) => {
@@ -35,7 +37,7 @@ export function ProjectSandboxes({ projectId }: { projectId: string }) {
     // The same as every other project: it follows the switch for all of them again.
     const everywhere = before.setting ?? !!before.source
     setGithub({ ...before, enabled, project_setting: enabled === everywhere ? undefined : enabled })
-    void requireClient().call('sandbox.github.set', { project_id: projectId, ...(enabled === everywhere ? {} : { enabled }) })
+    void requireProjectClient(projectId).call('sandbox.github.set', { project_id: projectId, ...(enabled === everywhere ? {} : { enabled }) })
       .then(setGithub, (error) => { setGithub(before); toastProblem(error, { action: 'change GitHub access' }) })
   }
   // Nothing to choose for a project that isn't on GitHub, or without a login.
