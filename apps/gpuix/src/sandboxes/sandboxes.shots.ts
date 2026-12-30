@@ -10,6 +10,7 @@ import { agentScenes } from './agents.scenes.ts'
 import { costScenes } from './cost.scenes.ts'
 import { signInScenes } from './signIns.scenes.ts'
 import { modelScenes } from './models.scenes.ts'
+import { workScenes } from './work.scenes.ts'
 import { acquirePreviewUiLock } from '../../scripts/preview-ui-lock.ts'
 
 const out = path.resolve(process.env.KYBERN_VERIFY_OUTPUT ?? 'native/build/sandboxes')
@@ -459,7 +460,7 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
   }),
 }
 
-Object.assign(SCENES, agentScenes(run), costScenes(run), signInScenes(run), modelScenes(run))
+Object.assign(SCENES, agentScenes(run), costScenes(run), signInScenes(run), modelScenes(run), workScenes(run))
 const wanted = process.argv.slice(2)
 const release = acquirePreviewUiLock()
 try {
