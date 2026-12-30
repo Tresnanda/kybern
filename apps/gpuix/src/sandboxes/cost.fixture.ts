@@ -67,7 +67,7 @@ const every: Problem[] = [...Object.values(SANDBOX_SUBJECTS), SANDBOX_SIGN_IN_SU
 let at = 0
 export const subjectsShown = every.length
 export const failedProblem = (usual: object): object => (PROBLEM === 'key' ? KEY_REFUSED : PROBLEM === 'every' ? every[at]! : PROBLEM === 'gone'
-  ? { kind: 'not_found', subject: SANDBOX_SUBJECTS.boxGone, title: 'This sandbox no longer exists at Boat', hint: 'What the agent did after 28 December at 14:03 is lost. Everything before that is saved on this computer.', detail: 'Boat doesn\'t have the sandbox any more, and Kybern didn\'t delete it', action: retry, secondary: here }
+  ? { kind: 'not_found', subject: SANDBOX_SUBJECTS.boxGone, title: 'This sandbox no longer exists at Boat', hint: 'What the agent did after 28 December at 14:03 is lost. Everything before that is saved.', detail: 'Boat doesn\'t have the sandbox any more, and Kybern didn\'t delete it', action: retry, secondary: here }
   : PROBLEM === 'agent' ? { kind: 'internal', subject: SANDBOX_SUBJECTS.agentNotInstalled, title: 'Pi couldn\'t be installed in this sandbox', hint: 'If it keeps failing, start a thread with another agent.', detail: 'Pi\'s installer failed\n\nnpm error code ETARGET\nnpm error notarget No matching version found for @pi/cli@0.61.2.\nnpm error A complete log of this run can be found in: /home/sandbox/.npm/_logs/install.log' }
   : PROBLEM ? { kind: 'internal', subject: PROBLEM, detail: 'HTTP 418' } : usual)
 
@@ -87,7 +87,7 @@ export const costHandlers = (p: Record<string, any>, settings: () => Partial<Set
     return item
   },
   'sandbox.run_here': () => {
-    if (process.env.SANDBOX_UNSAVED && !p.leave_unsaved) throw refusal({ kind: 'conflict', subject: SANDBOX_SUBJECTS.unsaved, title: 'Some work is only in this sandbox', hint: 'What the agent did after 28 December at 14:03 isn\'t on this computer, and would be deleted with the sandbox.', detail: 'the sandbox has work that isn\'t saved here', action: retry, secondary: { id: 'sandbox_run_here', label: 'Run here without it', params: { leave_unsaved: true } } })
+    if (process.env.SANDBOX_UNSAVED && !p.leave_unsaved) throw refusal({ kind: 'conflict', subject: SANDBOX_SUBJECTS.unsaved, title: 'Some work is only in this sandbox', hint: 'What the agent did after 28 December at 14:03 isn\'t saved, and would be deleted with the sandbox.', detail: 'the sandbox has work that isn\'t saved here', action: retry, secondary: { id: 'sandbox_run_here', label: 'Go on without it', params: { leave_unsaved: true } } })
     const item = thread(p.thread_id)!
     item.sandbox = undefined
     change(item)
@@ -124,10 +124,10 @@ export function projectHasBoxes(threads: readonly Thread[]) {
 /** Sandboxes left where Kybern can't reach them (`sandbox/left.rs`). */
 export const leftAt: Problem = { kind: 'signed_out', subject: SANDBOX_SUBJECTS.notConnected, title: '2 sandboxes are still at Boat', hint: 'They can cost money. Connect Boat with sam@acme.example to use or delete them.', detail: 'sandboxes are left at Boat' }
 
-const GONE = 'This sandbox no longer exists at Boat. What the agent did after 28 December at 14:03 is lost. Everything before that is saved on this computer.'
+const GONE = 'This sandbox no longer exists at Boat. What the agent did after 28 December at 14:03 is lost. Everything before that is saved.'
 const NOTICES: Record<string, string> = {
-  found: 'The sandbox that seemed lost still exists at Boat as “acme-api-0”, with work that isn\'t saved on this computer. Kybern won\'t use or delete it, and it can cost money. Get what you need from it there, then delete it there.',
-  unsaved: 'This sandbox isn\'t deleted yet, because its work can\'t be saved on this computer. Kybern keeps trying. To delete it without saving, delete it again.',
+  found: 'The sandbox that seemed lost still exists at Boat as “acme-api-0”, with work that isn\'t saved. Kybern won\'t use or delete it, and it can cost money. Get what you need from it there, then delete it there.',
+  unsaved: 'This sandbox isn\'t deleted yet, because its work can\'t be saved. Kybern keeps trying. To delete it without saving, delete it again.',
 }
 /** What the daemon wrote into a thread about its sandbox. */
 export const noticesOf = (id: string) => {

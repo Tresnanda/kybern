@@ -109,7 +109,7 @@ export const signInScenes = (run: Run): Record<string, (theme: string) => Promis
     await a.getByTestId('model-picker').waitFor({ timeoutMs: 15_000 })
     await a.getByTestId('composer').fill('Move the image pipeline to workers')
     await click('machine-picker')
-    await click('place-sandboxes')
+    await click('sandbox-setup')
     await click('sandbox-connect-instabox')
     await click('sandbox-connect-key')
     await a.getByTestId('sandbox-connect-field').fill('ibk_made_up')

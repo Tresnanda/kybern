@@ -10,6 +10,7 @@ import { agentScenes } from './agents.scenes.ts'
 import { costScenes } from './cost.scenes.ts'
 import { signInScenes } from './signIns.scenes.ts'
 import { modelScenes } from './models.scenes.ts'
+import { ownerScenes } from './owner.scenes.ts'
 import { acquirePreviewUiLock } from '../../scripts/preview-ui-lock.ts'
 
 const out = path.resolve(process.env.KYBERN_VERIFY_OUTPUT ?? 'native/build/sandboxes')
@@ -431,16 +432,6 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
     assert.equal(await a.getByTestId('sandboxes-new').count(), 0, 'this computer starts none')
     await shot('owner-old-here')
   }),
-  /** Boat is connected here, instabox only on Studio PC, which keeps the threads: what Settings and Run on say. */
-  ...Object.fromEntries((['none', 'split'] as const).map((here) => [`owner-${here}`, (theme: string) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_OWNER: 'studio', SANDBOX_HERE: here }, async ({ a, page, click, shot }) => {
-    await openPicker(a, click, 'machine-studio')
-    await shot(`owner-${here}-picker`)
-    await a.call('keystrokes', { keys: 'escape' })
-    await page('rail-settings')
-    await page('settings-tab-sandboxes')
-    await a.getByTestId('sandbox-service-boat').waitFor({ timeoutMs: 15_000 })
-    await shot(`owner-${here}-settings`)
-  })])),
   starting: (theme) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_THREAD: 'starting' }, async ({ a, shot }) => {
     await a.getByTestId('sandbox-line').waitFor({ timeoutMs: 15_000 })
     await shot('thread-starting')
@@ -478,7 +469,7 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
   }),
 }
 
-Object.assign(SCENES, agentScenes(run), costScenes(run), signInScenes(run), modelScenes(run))
+Object.assign(SCENES, agentScenes(run), costScenes(run), signInScenes(run), modelScenes(run), ownerScenes(run))
 const wanted = process.argv.slice(2)
 /** `SANDBOX_KEEP_GOING=1` runs every scene and lists those that failed, to compare a whole run. */
 const failed: string[] = []
