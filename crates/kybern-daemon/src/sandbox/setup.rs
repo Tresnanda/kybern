@@ -96,7 +96,9 @@ pub fn instruction(work_dir: &str, containers: &[String], members: &[String]) ->
     if !inside.is_empty() {
         start.push_str(&format!(
             "The project's folder holds several repositories: {}. Work out the steps of each one, and of the folder itself if it needs its \
-             own. A step for a repository begins with `cd <its path> && `. ",
+             own. A step for a repository begins with `cd <its path> && `. \
+             Steps run one after another. Keep it so, with one repository's work in each: a sandbox may have too little memory for the \
+             work of two at once. ",
             inside.join(", ")
         ));
     }
@@ -289,6 +291,28 @@ mod tests {
                 .contains("Start from `.devcontainer.json`, `api/.devcontainer/devcontainer.json`: they say")
         );
         assert!(instruction("/work", &files[..1], &[]).contains("Start from `.devcontainer.json`: it says"));
+    }
+
+    /// Each repository's work can need most of a small box's memory.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_steps_of_several_repositories_never_run_at_once() {
+        let folder = crate::network::testutil::TempDir::new("sandbox-setup-members");
+        let members = ["api", "ui", "web"];
+        let steps: Vec<_> = members
+            .iter()
+            .map(|member| {
+                std::fs::create_dir_all(folder.path().join(member)).unwrap();
+                step(
+                    member,
+                    &format!("cd {member} && echo {member} begins >> ../order && ls / > /dev/null && echo {member} ends >> ../order"),
+                )
+            })
+            .collect();
+        assert_eq!(run(&steps, folder.path(), &folder.path().join("logs")).await.unwrap(), None);
+        let order: String = members.iter().map(|member| format!("{member} begins\n{member} ends\n")).collect();
+        assert_eq!(std::fs::read_to_string(folder.path().join("order")).unwrap(), order);
+        assert!(instruction("/work", &[], &members.map(String::from)).contains("Steps run one after another. Keep it so"));
     }
 
     #[cfg(unix)]
