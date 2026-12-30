@@ -600,7 +600,7 @@ async fn github_turned_off_keeps_out_sign_ins_that_would_bring_it() {
     let problem = world.failed(id).await;
     asks_for_sign_in(&problem, "claude-code");
     let hint = problem.hint.unwrap();
-    assert!(hint.contains("Sign in here once") && hint.contains("allow GitHub for this project") && !hint.contains("connect"), "{hint}");
+    assert!(hint.contains("Sign in once") && hint.contains("allow GitHub for this project") && !hint.contains("connect"), "{hint}");
     assert_eq!(world.service.calls(Op::Create), made);
     world.call("sandbox.github.set", json!({ "project_id": project, "enabled": true })).await;
     world.says(id, "three").await;

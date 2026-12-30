@@ -458,6 +458,10 @@ async fn since_seq_returns_only_changed_rows_archived_ones_and_parents_of_change
     // Without since_seq the full list comes back as before, archived rows hidden.
     let full = client.call::<ThreadsList>(ThreadsListParams { project_id: Some(project.id), ..Default::default() }).await.unwrap();
     assert_eq!(full.threads.len(), 4, "edited, pinned, quiet and the parent");
+    // The Sandboxes page asks for agents too, without every other child.
+    host.state.store.thread_set_sandbox(child.id, Some(&ThreadSandbox::starting("instabox", chrono::Utc::now()))).unwrap();
+    let boxed = client.call::<ThreadsList>(ThreadsListParams { in_sandbox: true, ..Default::default() }).await.unwrap();
+    assert_eq!(boxed.threads.iter().map(|thread| thread.id).collect::<Vec<_>>(), [child.id]);
     assert!(full.omitted.is_empty());
 }
 

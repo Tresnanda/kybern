@@ -165,21 +165,21 @@ pub async fn run_here(state: &AppState, params: SandboxRunHereParams) -> Result<
 fn still_works() -> Problem {
     Problem::new(ProblemKind::Conflict, "the sandbox works or is starting")
         .with_subject(sandbox_subjects::UNSUPPORTED)
-        .with_copy("This sandbox is in use", "Delete the sandbox first, which saves its work on this computer.")
+        .with_copy("This sandbox is in use", "Delete the sandbox first, which saves its work.")
 }
 
 fn unsaved(saved_at: Option<DateTime<Utc>>) -> Problem {
     let hint = match saved_at {
         Some(at) => {
-            format!("What the agent did after {} isn't on this computer, and would be deleted with the sandbox.", shown_time(at))
+            format!("What the agent did after {} isn't saved, and would be deleted with the sandbox.", shown_time(at))
         }
-        None => "What the agent did there isn't on this computer, and would be deleted with the sandbox.".into(),
+        None => "What the agent did there isn't saved, and would be deleted with the sandbox.".into(),
     };
     Problem::new(ProblemKind::Conflict, "the sandbox has work that isn't saved here")
         .with_subject(sandbox_subjects::UNSAVED)
         .with_copy("Some work is only in this sandbox", hint)
         .with_action(super::retry_action())
-        .with_secondary(ProblemAction::new(SANDBOX_RUN_HERE_ACTION, "Run here without it").with_params(json!({ "leave_unsaved": true })))
+        .with_secondary(ProblemAction::new(SANDBOX_RUN_HERE_ACTION, "Go on without it").with_params(json!({ "leave_unsaved": true })))
 }
 
 fn no_folder(error: &anyhow::Error) -> Problem {
@@ -238,18 +238,18 @@ fn told(
     own: &[String],
 ) -> String {
     let mut text = match (saved, worktree) {
-        (Some(at), _) => format!("This thread runs on this computer now, in a new worktree with the work saved on {}.", shown_time(at)),
-        (None, true) => "This thread runs on this computer now, in a new worktree.".into(),
-        (None, false) => "This thread runs on this computer now, in the project's folder.".to_string(),
+        (Some(at), _) => format!("This thread left its sandbox and goes on in a new worktree, with the work saved on {}.", shown_time(at)),
+        (None, true) => "This thread left its sandbox and goes on in a new worktree.".into(),
+        (None, false) => "This thread left its sandbox and goes on in the project's folder.".to_string(),
     };
     if left_behind {
         text.push_str(match saved {
-            Some(_) => " What the agent did in the sandbox after that isn't here.",
-            None => " What the agent did in the sandbox isn't here.",
+            Some(_) => " What the agent did in the sandbox after that was left behind.",
+            None => " What the agent did in the sandbox was left behind.",
         });
     }
     if let Some(names) = names(left_out) {
-        text.push_str(&format!(" These files weren't saved and aren't here: {names}."));
+        text.push_str(&format!(" These files weren't saved and were left behind: {names}."));
     }
     if let Some(own) = own_versions(own) {
         text.push_str(&format!(" {own}"));
@@ -410,12 +410,12 @@ pub fn revive(state: &AppState, thread: ThreadId) {
 fn vanished(service: &str, lost: &SandboxLost, left_out: &[SandboxLeftOut]) -> Problem {
     let hint = match (lost.work_lost, lost.since) {
         (true, Some(since)) => {
-            format!("What the agent did after {} is lost. Everything before that is saved on this computer.", shown_time(since))
+            format!("What the agent did after {} is lost. Everything before that is saved.", shown_time(since))
         }
-        (true, None) => "Nothing was saved on this computer yet, so what the agent did there is lost.".into(),
+        (true, None) => "Nothing was saved yet, so what the agent did there is lost.".into(),
         (false, _) => match names(left_out) {
-            Some(names) => format!("The work is saved on this computer, without these files: {names}."),
-            None => "Nothing was lost. The work is saved on this computer.".into(),
+            Some(names) => format!("The work is saved, without these files: {names}."),
+            None => "Nothing was lost. The work is saved.".into(),
         },
     };
     Problem::new(ProblemKind::NotFound, format!("{service} doesn't have the sandbox any more, and Kybern didn't delete it"))

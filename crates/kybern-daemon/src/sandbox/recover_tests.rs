@@ -197,7 +197,7 @@ async fn saved_work_comes_along_and_the_thread_names_what_does_not() {
     let heard = world.service.script.asked();
     assert!(heard.len() == 2 && heard[1].contains("# Hand-off") && heard[1].contains(&worktree.path), "{heard:?}");
     let notices = world.notices(id).await;
-    assert!(notices.iter().any(|text| text.contains("aren't here: .env")), "{notices:?}");
+    assert!(notices.iter().any(|text| text.contains("left behind: .env")), "{notices:?}");
     let app = world.cluster.dir.path().join("app");
     assert_eq!((git(&app, &["status", "--porcelain"]), git(&app, &["branch", "--show-current"])), (String::new(), "main".into()));
 }
@@ -228,7 +228,7 @@ async fn work_that_is_only_in_the_sandbox_is_not_left_there_unasked() {
     let moved = world.run_here(id, json!({ "leave_unsaved": true })).await;
     assert!(moved.work_left_behind && moved.restored_from.is_none());
     world.says(id, "second").await;
-    assert!(world.notices(id).await.iter().any(|text| text.contains("What the agent did in the sandbox isn't here")));
+    assert!(world.notices(id).await.iter().any(|text| text.contains("What the agent did in the sandbox was left behind")));
     // Nobody is in the box any more.
     world.keep();
     world
@@ -488,7 +488,7 @@ async fn work_that_comes_here_names_the_files_that_are_the_projects_own() {
     let here = Path::new(&moved.thread.cwd);
     assert!(here.join("a.txt").exists() && !here.join(".mcp.json").exists());
     let notices = world.notices(id).await;
-    assert!(notices.iter().any(|text| text.contains("runs on this computer now") && text.contains(own)), "{notices:?}");
+    assert!(notices.iter().any(|text| text.contains("left its sandbox") && text.contains(own)), "{notices:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

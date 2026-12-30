@@ -539,6 +539,10 @@ impl Orchestrator {
         if thread.subagent.is_some() || thread.inbound.is_some() || thread.moved.is_some() || thread.status == ThreadStatus::Archived {
             return Ok(());
         }
+        // Its agent uses the sign-in for sandboxes: the limits of the accounts here say nothing about it.
+        if thread.sandbox.is_some() {
+            return Ok(());
+        }
         if !self.thread_quota_limited(&thread)? || self.pending_wait(thread_id)?.is_some() {
             return Ok(());
         }
