@@ -53,7 +53,7 @@ pub fn ask_env_files(
     orchestrator.sandbox_card_open(thread, SANDBOX_ENV_TOOL, serde_json::to_value(input)?, &summary)
 }
 
-fn allow_env_files(
+pub fn allow_env_files(
     orchestrator: &Orchestrator,
     project: ProjectId,
     service: &str,
@@ -66,6 +66,7 @@ fn allow_env_files(
         orchestrator.sandbox_card_close(card, how.clone())?;
         orchestrator.sandboxes().message_waits(card.thread_id);
     }
+    orchestrator.sandboxes().shared.changed.notify_one();
     Ok(())
 }
 
@@ -139,11 +140,29 @@ fn decide_setup(
     steps: Vec<SandboxSetupStep>,
     how: ApprovalDecision,
 ) -> Result<()> {
-    setup::decide(orchestrator.store(), project, state, steps)?;
+    let setup = SandboxSetup { state, steps, decided_at: Some(Utc::now()) };
+    take_setup(orchestrator, project, &setup, how)
+}
+
+/// The user decided this, here or on another machine.
+pub fn take_setup(orchestrator: &Orchestrator, project: ProjectId, setup: &SandboxSetup, how: ApprovalDecision) -> Result<()> {
+    setup::set(orchestrator.store(), project, setup)?;
+    setup_changed(orchestrator, project, how)
+}
+
+/// The next sandbox's agent works the steps out again.
+pub fn forget_setup(orchestrator: &Orchestrator, project: ProjectId) -> Result<()> {
+    setup::set(orchestrator.store(), project, &SandboxSetup::default())?;
+    setup::ask_nobody(orchestrator.store(), project)?;
+    setup_changed(orchestrator, project, ApprovalDecision::Deny { reason: None })
+}
+
+fn setup_changed(orchestrator: &Orchestrator, project: ProjectId, how: ApprovalDecision) -> Result<()> {
     for card in orchestrator.sandbox_cards(SANDBOX_SETUP_TOOL, project)? {
         orchestrator.sandbox_card_close(&card, how.clone())?;
     }
     orchestrator.sandboxes().preparing.changed(project);
+    orchestrator.sandboxes().shared.changed.notify_one();
     Ok(())
 }
 
@@ -190,12 +209,16 @@ pub async fn update(state: &AppState, params: SandboxProjectUpdateParams) -> Res
     }
     if let Some(may) = params.agents {
         set_agents(&state.store, project.id, may).map_err(RpcError::internal)?;
+        state.sandboxes.shared.changed.notify_one();
     }
-    if let Some(allowed) = params.env_files {
+    if let Some(mut allowed) = params.env_files {
         let there = detect_env_files(Path::new(&project.path)).await;
         if let Some(unknown) = allowed.iter().find(|path| there.iter().all(|file| file.path != **path)) {
             return Err(RpcError::invalid_params(format!("{unknown} is not an env file of this project")));
         }
+        // One that was allowed on a machine that has it, and that nobody could choose here.
+        let before = env_files(&state.store, project.id, &params.service).map_err(RpcError::internal)?.unwrap_or_default();
+        allowed.extend(before.into_iter().filter(|path| there.iter().all(|file| file.path != *path)));
         let how = chosen(json!({ "env_files": allowed }));
         allow_env_files(orchestrator, project.id, &params.service, allowed, how).map_err(RpcError::internal)?;
     }
@@ -203,12 +226,7 @@ pub async fn update(state: &AppState, params: SandboxProjectUpdateParams) -> Res
         let how = chosen(json!({ "steps": steps }));
         decide_setup(orchestrator, project.id, SandboxSetupState::Approved, steps, how).map_err(RpcError::internal)?;
     } else if params.forget_setup {
-        for card in orchestrator.sandbox_cards(SANDBOX_SETUP_TOOL, project.id).map_err(RpcError::internal)? {
-            orchestrator.sandbox_card_close(&card, ApprovalDecision::Deny { reason: None }).map_err(RpcError::internal)?;
-        }
-        setup::set(&state.store, project.id, &SandboxSetup::default()).map_err(RpcError::internal)?;
-        setup::ask_nobody(&state.store, project.id).map_err(RpcError::internal)?;
-        orchestrator.sandboxes().preparing.changed(project.id);
+        forget_setup(orchestrator, project.id).map_err(RpcError::internal)?;
     }
     get(state, SandboxProjectGetParams { project_id: project.id, service: params.service }).await
 }

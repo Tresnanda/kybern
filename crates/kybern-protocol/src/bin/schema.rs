@@ -388,6 +388,7 @@ fn main() {
     method::<NetworkCachedLists>(&mut methods);
     method::<PeerPreferencesSync>(&mut methods);
     method::<PeerAccountsSync>(&mut methods);
+    method::<PeerSandboxesSync>(&mut methods);
     method::<PeerGroupsSync>(&mut methods);
     method::<PeerGroupBundle>(&mut methods);
     method::<PeerListSnapshot>(&mut methods);

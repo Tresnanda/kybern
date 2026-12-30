@@ -461,6 +461,7 @@ impl Network {
             features::ACCOUNTS_WRITE_V1.to_string(),
             features::SECRETS_STORE_V1.to_string(),
             features::SANDBOX_SIGN_INS_V1.to_string(),
+            features::SANDBOX_SETTINGS_V1.to_string(),
             features::LOGIN_BROKER_V1.to_string(),
             features::LOGIN_BROKER_CHOICE_V1.to_string(),
             features::LOGIN_BROKER_PER_KIND_V1.to_string(),

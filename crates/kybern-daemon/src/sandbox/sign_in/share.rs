@@ -102,6 +102,8 @@ pub fn accept(state: &AppState, link: &PeerLink, params: PeerSecretsPutParams) -
         let here = read(&store, agent).map(|record| record.version).unwrap_or_default();
         if record.version > here {
             write(&store, agent, &record, &SecretSource::Pushed(link.machine_id.clone())).map_err(RpcError::internal)?;
+            // A thread that waits for this sign-in goes on, and awake boxes get it.
+            state.sandboxes.sign_ins_changed();
         }
     }
     state.sandbox_sign_ins.sent.note(link, agent, record.version);

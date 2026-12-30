@@ -203,9 +203,9 @@ impl Keeper {
                     && let Some(life) = self.lives.get(&box_id).filter(|life| life.failures(thread) == SAY_AFTER)
                 {
                     let text = if life.is_going() {
-                        "This sandbox isn't deleted yet, because its work can't be saved on this computer. Kybern keeps trying. To delete it without saving, delete it again."
+                        "This sandbox isn't deleted yet, because its work can't be saved. Kybern keeps trying. To delete it without saving, delete it again."
                     } else {
-                        "The work in this sandbox can't be saved on this computer right now. The sandbox is kept, and Kybern keeps trying."
+                        "The work in this sandbox can't be saved right now. The sandbox is kept, and Kybern keeps trying."
                     };
                     let problem = error.downcast_ref::<SandboxRefusal>().map(|refused| refused.0.clone());
                     self.state.orchestrator.sandbox_notice(thread, text.into(), problem);
@@ -526,7 +526,7 @@ pub(super) async fn receive(
 pub async fn restore(state: &AppState, place: &Place, link: &Link) -> Result<(), LinkError> {
     let local = |error: anyhow::Error| {
         let problem = super::not_ready(format!("{error:#}"))
-            .with_copy("The saved work couldn't be put into the new sandbox", "Try again; the saved work is still on this computer.");
+            .with_copy("The saved work couldn't be put into the new sandbox", "Try again; the saved work is kept.");
         LinkError::Refused(refusal(&problem))
     };
     let row = state.store.sandbox_box_thread(place.box_id, place.thread_id).map_err(local)?;
@@ -658,15 +658,18 @@ pub fn get(state: &AppState, params: SandboxGetParams) -> Result<SandboxGetResul
     let places = state.store.sandbox_places_of(thread.id).map_err(RpcError::internal)?;
     let last = places.iter().find(|place| place.saved.is_some());
     let work = last.and_then(saved_work).map(|saved| saved.work).unwrap_or_default();
-    let (threads, unsaved_work, deleting) = match state.store.sandbox_box_of(thread.id).map_err(RpcError::internal)? {
-        Some((row, _)) => {
-            let there = state.store.sandbox_box_threads(row.id).map_err(RpcError::internal)?;
-            (there.iter().map(|place| place.thread_id).collect(), unsaved_work(&row, &there), row.closing_at.is_some())
-        }
-        None => Default::default(),
-    };
+    let (threads, unsaved_work, deleting): (Vec<ThreadId>, _, _) =
+        match state.store.sandbox_box_of(thread.id).map_err(RpcError::internal)? {
+            Some((row, _)) => {
+                let there = state.store.sandbox_box_threads(row.id).map_err(RpcError::internal)?;
+                (there.iter().map(|place| place.thread_id).collect(), unsaved_work(&row, &there), row.closing_at.is_some())
+            }
+            None => Default::default(),
+        };
     let lost = places.first().and_then(|place| serde_json::from_value(place.data["lost"].clone()).ok());
+    let title = |id: &ThreadId| Some((*id, state.store.thread_get(*id).ok()??.title));
     Ok(SandboxGetResult {
+        titles: threads.iter().filter_map(title).collect(),
         threads,
         unsaved: unsaved_work.iter().map(|work| work.thread_id).collect(),
         unsaved_work,
@@ -736,7 +739,7 @@ pub async fn check_out(state: &AppState, params: SandboxCheckOutParams) -> Resul
     let Some((place, saved)) = saved else {
         let problem = Problem::new(ProblemKind::NotFound, "the thread has no saved work")
             .with_subject(sandbox_subjects::UNSUPPORTED)
-            .with_copy("Nothing is saved on this computer yet", "Try again when the agent has finished a turn.");
+            .with_copy("Nothing is saved yet", "Try again when the agent has finished a turn.");
         return Err(refusal(&problem));
     };
     let project = state.store.project_get(thread.project_id).map_err(RpcError::internal)?.ok_or_else(|| RpcError::not_found("project"))?;
@@ -750,7 +753,7 @@ pub async fn check_out(state: &AppState, params: SandboxCheckOutParams) -> Resul
     let own = made.await.map_err(|error| {
         let problem = Problem::new(ProblemKind::Internal, format!("{error:#}"))
             .with_subject(sandbox_subjects::UNSUPPORTED)
-            .with_copy("The saved work couldn't be checked out here", "Nothing on this computer was changed, and the save is kept.");
+            .with_copy("The saved work couldn't be checked out", "Nothing was changed, and the save is kept.");
         refusal(&problem)
     })?;
     if let Some(own) = super::recover::own_versions(&own) {

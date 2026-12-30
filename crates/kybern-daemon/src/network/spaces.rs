@@ -24,7 +24,7 @@ const LOGO_MAX: usize = 2 * 1024 * 1024;
 type FieldEntry = (OpEnvelope, SpaceField);
 type Fields = Vec<FieldEntry>;
 type Placement = (SpaceProject, SpaceId, (u64, String, String));
-pub(super) fn input(body: &str) -> Vec<u8> {
+pub(crate) fn input(body: &str) -> Vec<u8> {
     [DOMAIN.as_bytes(), body.as_bytes()].concat()
 }
 fn stamp<'a>(e: &'a OpEnvelope, f: &SpaceField) -> (u64, &'a str, &'a str) {

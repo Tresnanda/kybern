@@ -21,8 +21,8 @@ fn usd() -> String {
     "USD".into()
 }
 
-/// How much sandboxes may cost in a month (`SandboxSettings.monthly_limit`). It counts what this machine's sandboxes cost,
-/// and stops new ones only: a sandbox that exists goes on and wakes as before.
+/// How much sandboxes may cost in a month (`SandboxSettings.monthly_limit`). It counts what the sandboxes of all the user's
+/// machines cost, and stops new ones only: a sandbox that exists goes on and wakes as before.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SandboxMonthlyLimit {
     /// In millionths of `currency`.
@@ -35,7 +35,8 @@ pub struct SandboxMonthlyLimit {
     pub time_zone: Option<String>,
 }
 
-/// `sandboxes.cost`: the estimated cost of this machine's sandboxes, by default in the current month.
+/// `sandboxes.cost`: the estimated cost of the user's sandboxes, by default in the current month. A machine that can't be
+/// reached counts with what it said last this month.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct SandboxesCostParams {
@@ -63,7 +64,8 @@ pub struct SandboxMoney {
 pub struct SandboxSpend {
     /// One for each currency, never converted. Empty: nothing ran, or no price is known.
     pub amounts: Vec<SandboxMoney>,
-    /// Kybern missed a part: this computer was off when a sandbox stopped, or a price is unknown. Show "at least".
+    /// Kybern missed a part: a machine was off when a sandbox stopped or can't be reached now, or a price is unknown. Show
+    /// "at least".
     pub at_least: bool,
     pub running_seconds: i64,
 }
@@ -78,6 +80,7 @@ pub struct SandboxServiceCost {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SandboxProjectCost {
+    /// This machine's project. One that only another machine has keeps the id it has there.
     pub project_id: ProjectId,
     /// Absent when the project was removed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,7 +98,7 @@ pub struct SandboxBoxCost {
     pub prepared: bool,
     /// Every thread that was ever in it.
     pub threads: Vec<ThreadId>,
-    /// It runs now, as far as this machine knows.
+    /// It runs now, as far as is known.
     pub awake: bool,
     pub cost: SandboxSpend,
 }

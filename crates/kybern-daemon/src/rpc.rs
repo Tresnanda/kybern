@@ -1268,7 +1268,7 @@ async fn dispatch_part_13(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
         McpIcon::NAME => ok(crate::mcp_gateway::icons::icon(state, parse(params)?).await),
         SandboxServicesList::NAME => ok(crate::sandbox::services::connect::list(state, parse(params)?).await?),
         SandboxServiceConnect::NAME => ok(crate::sandbox::services::connect::connect(state, parse(params)?).await?),
-        SandboxServiceDisconnect::NAME => ok(crate::sandbox::services::connect::disconnect(state, parse(params)?)?),
+        SandboxServiceDisconnect::NAME => ok(crate::sandbox::services::connect::disconnect(state, parse(params)?).await?),
         SandboxConnectStart::NAME => ok(crate::sandbox::services::browser::start(state, parse(params)?)?),
         SandboxConnectGet::NAME => ok(state.sandbox_connects.get(&parse::<SandboxConnectFlowParams>(params)?.id)?),
         SandboxConnectCancel::NAME => ok(state.sandbox_connects.cancel(&parse::<SandboxConnectFlowParams>(params)?.id).await?),
@@ -1766,7 +1766,7 @@ async fn dispatch_part_17(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
         SandboxSleep::NAME => ok(crate::sandbox::keep::sleep(state, parse(params)?)?),
         SandboxDelete::NAME => ok(crate::sandbox::keep::delete(state, parse(params)?)?),
         SandboxCheckOut::NAME => ok(crate::sandbox::keep::check_out(state, parse(params)?).await?),
-        SandboxesCost::NAME => ok(crate::sandbox::cost::cost(state, parse(params)?)?),
+        SandboxesCost::NAME => ok(crate::sandbox::cost::cost(state, parse(params)?).await?),
         SandboxRetry::NAME => ok(crate::sandbox::recover::retry(state, parse(params)?).await?),
         SandboxRunHere::NAME => ok(crate::sandbox::recover::run_here(state, parse(params)?).await?),
         _ => Err(RpcError::method_not_found(method)),
@@ -2039,6 +2039,8 @@ fn threads_list(state: &AppState, p: ThreadsListParams) -> Result<ThreadsListRes
     // Subagent and delegated threads are opt-in: older clients must never list one as a normal thread.
     if let Some(parent) = p.parent_thread_id {
         threads.retain(|thread| (thread.subagent.is_some() || thread.delegation.is_some()) && thread.parent_thread_id == Some(parent));
+    } else if p.in_sandbox {
+        threads.retain(|thread| thread.sandbox.is_some());
     } else if !p.include_subagents {
         // A child another machine delegated here has no parent on this machine, so it lists as a thread of its own;
         // clients nest it under the thread that started it (`Thread::origin`).

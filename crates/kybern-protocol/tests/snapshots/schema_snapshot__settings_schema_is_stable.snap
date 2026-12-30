@@ -1481,7 +1481,7 @@ expression: schema_for!(Settings)
       }
     },
     "SandboxMonthlyLimit": {
-      "description": "How much sandboxes may cost in a month (`SandboxSettings.monthly_limit`). It counts what this machine's sandboxes cost,\nand stops new ones only: a sandbox that exists goes on and wakes as before.",
+      "description": "How much sandboxes may cost in a month (`SandboxSettings.monthly_limit`). It counts what the sandboxes of all the user's\nmachines cost, and stops new ones only: a sandbox that exists goes on and wakes as before.",
       "type": "object",
       "properties": {
         "micros": {

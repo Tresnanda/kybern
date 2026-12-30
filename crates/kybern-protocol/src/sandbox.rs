@@ -23,6 +23,8 @@ pub mod sandbox_subjects {
     pub const OFF: &str = "sandbox_off";
     /// The service isn't connected on this machine.
     pub const NOT_CONNECTED: &str = "sandbox_not_connected";
+    /// A machine that was removed had sandboxes at the service.
+    pub const LEFT_BY_REMOVED: &str = "sandbox_left_by_removed";
     /// The service refused the API key.
     pub const KEY_REFUSED: &str = "sandbox_key_refused";
     pub const KEY_EXPIRED: &str = "sandbox_key_expired";
@@ -337,6 +339,9 @@ pub struct SandboxGetResult {
     /// Every thread in the same sandbox, this one included. "Delete sandbox" is about all of them. Empty when the
     /// thread has no sandbox now; its next message makes one.
     pub threads: Vec<ThreadId>,
+    /// The titles of `threads`: a client lists no agents, and the question names them. Absent from an older daemon.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub titles: BTreeMap<ThreadId, String>,
     /// The threads with work that isn't saved on this computer yet.
     pub unsaved: Vec<ThreadId>,
     /// The same threads, with the time after which nothing was saved: what deleting the sandbox without saving would

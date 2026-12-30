@@ -48,6 +48,7 @@ pub mod save;
 pub mod service;
 pub mod services;
 pub mod setup;
+pub mod shared;
 pub mod sign_in;
 pub mod sizes;
 pub mod skills;
@@ -203,6 +204,8 @@ pub struct Sandboxes {
     /// What gets boxes ready for their projects.
     pub preparing: prepare::Preparing,
     pub costs: cost::Costs,
+    /// What the user's machines tell each other about them.
+    pub shared: shared::Shared,
     /// What agents in boxes have this machine do.
     pub calls: calls::Calls,
     timing: RwLock<SandboxTiming>,
@@ -253,6 +256,7 @@ impl Default for Sandboxes {
         Self {
             preparing: Default::default(),
             costs: Default::default(),
+            shared: Default::default(),
             calls: Default::default(),
             timing: RwLock::default(),
             open: OnceLock::new(),
@@ -614,6 +618,7 @@ pub async fn run(state: AppState) {
         Err(error) => tracing::error!(target: "kybern::sandbox", %error, "could not read the sandboxes"),
     }
     let mut workers = tokio::task::JoinSet::new();
+    workers.spawn(shared::run(state.clone()));
     let mut settings = state.settings.subscribe();
     let mut limit = state.settings.get().sandboxes.monthly_limit;
     loop {
@@ -708,7 +713,7 @@ fn starting() -> Problem {
 }
 
 pub fn off() -> Problem {
-    Problem::new(ProblemKind::Permission, "sandboxes are turned off on this machine")
+    Problem::new(ProblemKind::Permission, "sandboxes are turned off")
         .with_subject(sandbox_subjects::OFF)
         .with_copy("Sandboxes are turned off", "Turn them on in Settings → Sandboxes, then try again.")
         .with_action(settings_action("Open Settings"))
@@ -756,7 +761,7 @@ pub fn box_gone() -> Problem {
 pub fn unsupported(detail: impl Into<String>) -> Problem {
     Problem::new(ProblemKind::InvalidInput, detail)
         .with_subject(sandbox_subjects::UNSUPPORTED)
-        .with_copy("This isn't possible in a sandbox yet", "Use a thread that runs on this computer for it.")
+        .with_copy("This isn't possible in a sandbox yet", "Use a thread without a sandbox for it.")
 }
 
 pub fn retry_action() -> ProblemAction {

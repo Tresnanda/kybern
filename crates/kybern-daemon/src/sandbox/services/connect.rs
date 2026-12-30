@@ -19,11 +19,14 @@ use serde_json::json;
 
 use super::http::ApiKey;
 use super::known::KnownBoxes;
-use crate::sandbox::left;
 use crate::sandbox::service::{Account, SandboxService, SandboxServiceKind, ServiceError, ServiceErrorKind};
 use crate::sandbox::sign_in::at_service;
+use crate::sandbox::{left, shared};
 use crate::secret_store::{SecretSource, SecretStore, store_of};
 use crate::state::AppState;
+
+/// In a service's data: the user connected it on this machine, for all of theirs.
+pub const SHARED: &str = "for_every_machine";
 
 /// Where the API key of `service` is in the secret store.
 pub fn secret_name(service: &str) -> String {
@@ -63,6 +66,13 @@ fn refused(service: &str, error: &ServiceError) -> RpcError {
     RpcError::new(code, problem.title.clone().unwrap_or_else(|| error.message.clone())).with_problem(&problem)
 }
 
+/// The threads with a sandbox at `service`, and how many stand ready there, on all of the user's machines.
+fn at(state: &AppState, service: &str) -> Result<(Vec<ThreadId>, u32), RpcError> {
+    let (mut threads, prepared) = shared::heard::at_service(&state.store, service);
+    threads.extend(threads_at(state, service)?);
+    Ok((threads, prepared + prepared_at(state, service)?))
+}
+
 fn threads_at(state: &AppState, service: &str) -> Result<Vec<ThreadId>, RpcError> {
     let boxes = state.store.sandbox_boxes().map_err(RpcError::internal)?;
     let mut threads = Vec::new();
@@ -81,6 +91,7 @@ fn describe(state: &AppState, kind: &dyn SandboxServiceKind) -> Result<SandboxSe
     let connected = state.sandboxes.is_connected(kind.id());
     let service = state.sandboxes.service(kind.id()).ok().filter(|_| connected);
     let row = state.store.sandbox_service(kind.id()).map_err(RpcError::internal)?.filter(|_| connected);
+    let (threads, prepared) = at(state, kind.id())?;
     Ok(SandboxServiceInfo {
         id: kind.id().into(),
         name: kind.name().into(),
@@ -93,8 +104,8 @@ fn describe(state: &AppState, kind: &dyn SandboxServiceKind) -> Result<SandboxSe
             None => left::left_behind(state, kind.id(), connected).map_err(RpcError::internal)?,
         },
         checked_at: row.and_then(|row| row.checked_at),
-        threads: threads_at(state, kind.id())?,
-        prepared: prepared_at(state, kind.id())?,
+        threads,
+        prepared,
         sign_ins_bring_others: service.as_ref().is_some_and(|service| service.capabilities().sign_ins_bring_others),
         start: service.and_then(|service| at_service::start(state, service.as_ref())),
     })
@@ -227,6 +238,7 @@ pub(super) async fn connect_of(
     state.sandbox_connects.replaced(state, kind.id()).await;
     let service = keep(state, kind, key.expose(), account)?;
     let service = with_sign_ins(state, kind, service).await;
+    shared::note_connected(state, kind.id()).await;
     Ok(SandboxServiceConnectResult { service, machines: share(state, kind.id()).await })
 }
 
@@ -237,6 +249,7 @@ pub(super) fn keep(state: &AppState, kind: &dyn SandboxServiceKind, key: &str, a
     let mut row = new_row(kind.id());
     row.checked_at = Some(row.connected_at);
     row.account = Some(account_json(account));
+    row.data[SHARED] = true.into();
     state.store.sandbox_service_put(&row).map_err(RpcError::internal)?;
     state.sandboxes.look_again();
     describe(state, kind)
@@ -266,16 +279,24 @@ pub(super) async fn share(state: &AppState, service: &str) -> Vec<SecretsPushMac
     }
 }
 
-pub fn disconnect(state: &AppState, params: SandboxServiceDisconnectParams) -> Result<SandboxServiceDisconnectResult, RpcError> {
+/// Disconnect a service on all of the user's machines. One that is offline does it when it is back.
+pub async fn disconnect(state: &AppState, params: SandboxServiceDisconnectParams) -> Result<SandboxServiceDisconnectResult, RpcError> {
     let kinds = super::kinds();
     let service = kind_of(&kinds, &params.service)?.id();
-    let threads = threads_at(state, service)?;
-    let prepared = prepared_at(state, service)?;
+    // The other machines' sandboxes at the service would be left there too.
+    shared::refresh(state).await;
+    let (threads, prepared) = at(state, service)?;
     let disconnected = params.leave_boxes || (threads.is_empty() && prepared == 0);
     if disconnected {
-        state.sandbox_connects.forget(state, service);
-        secrets(state)?.delete(&secret_name(service)).map_err(RpcError::internal)?;
-        state.store.sandbox_service_remove(service).map_err(RpcError::internal)?;
+        forget(state, service)?;
+        shared::disconnected(state, service).await;
     }
     Ok(SandboxServiceDisconnectResult { disconnected, threads, prepared })
+}
+
+/// The key of `service` goes from this machine.
+pub fn forget(state: &AppState, service: &str) -> Result<(), RpcError> {
+    state.sandbox_connects.forget(state, service);
+    secrets(state)?.delete(&secret_name(service)).map_err(RpcError::internal)?;
+    state.store.sandbox_service_remove(service).map(drop).map_err(RpcError::internal)
 }

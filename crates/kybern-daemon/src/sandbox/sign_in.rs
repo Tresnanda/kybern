@@ -203,9 +203,11 @@ fn methods(agent: ProviderKind) -> Vec<SandboxSignInMethod> {
     match agent {
         ProviderKind::ClaudeCode => vec![SandboxSignInMethod::Browser, SandboxSignInMethod::SetupToken, SandboxSignInMethod::ApiKey],
         ProviderKind::Codex => vec![SandboxSignInMethod::Account],
-        ProviderKind::Cursor | ProviderKind::Opencode | ProviderKind::Pi | ProviderKind::Omp => vec![SandboxSignInMethod::ApiKey],
+        ProviderKind::Cursor | ProviderKind::Opencode | ProviderKind::Pi | ProviderKind::Omp | ProviderKind::Antigravity => {
+            vec![SandboxSignInMethod::ApiKey]
+        }
         // Not in `SANDBOX_AGENTS`: nothing signs them in.
-        ProviderKind::Antigravity | ProviderKind::GrokBuild | ProviderKind::Acp => vec![],
+        ProviderKind::GrokBuild | ProviderKind::Acp => vec![],
     }
 }
 
@@ -408,7 +410,7 @@ fn sign_in_action(agent: ProviderKind) -> ProblemAction {
     ProblemAction::new(SANDBOX_SIGN_IN_ACTION, "Sign in").with_params(json!({ "agent": agent.as_str() }))
 }
 
-/// The hint: signing in here (`here`), and what else would help at the service itself.
+/// The hint: signing in with Kybern (`here`), and what else would help at the service itself.
 fn or_there(agent: ProviderKind, here: &str, other: &OtherWay) -> String {
     let name = agent.display_name();
     let OtherWay { service, too_late, held_back } = other;
@@ -429,7 +431,7 @@ fn or_there(agent: ProviderKind, here: &str, other: &OtherWay) -> String {
 fn signed_out(agent: ProviderKind, detail: impl Into<String>, other: Option<&OtherWay>) -> Problem {
     let name = agent.display_name();
     let hint = match other {
-        Some(other) => or_there(agent, "Sign in here once for every sandbox", other),
+        Some(other) => or_there(agent, "Sign in once for every sandbox", other),
         None => "Sign in once, and every sandbox uses it.".into(),
     };
     Problem::new(ProblemKind::SignedOut, detail)
@@ -441,7 +443,7 @@ fn signed_out(agent: ProviderKind, detail: impl Into<String>, other: Option<&Oth
 fn ended(agent: ProviderKind, detail: impl Into<String>, other: Option<&OtherWay>) -> Problem {
     let name = agent.display_name();
     let hint = match other {
-        Some(other) => format!("{} Your work is safe.", or_there(agent, "Sign in here again", other)),
+        Some(other) => format!("{} Your work is safe.", or_there(agent, "Sign in again", other)),
         None => "Sign in again to continue; the work in the sandbox is safe.".into(),
     };
     Problem::new(ProblemKind::SignedOut, detail)
@@ -458,7 +460,7 @@ fn ended_at_service(agent: ProviderKind, service: &str, ours: bool, detail: impl
         true => {
             (format!("Go on with Kybern's sign-in, or sign in again at {service} and send your message again."), "Use Kybern's sign-in")
         }
-        false => (format!("Sign in to {name} here, or sign in again at {service}. Then send your message again."), "Sign in"),
+        false => (format!("Sign in to {name}, or sign in again at {service}. Then send your message again."), "Sign in"),
     };
     let mut params = json!({ "agent": agent.as_str(), "service_ended": service });
     if ours {
@@ -651,7 +653,7 @@ async fn set_key(state: &AppState, params: SandboxSignInKeyParams) -> Result<San
     let name = agent.display_name();
     let variables = key_variables(agent);
     let Some(usual) = variables.first() else {
-        return Err(refused_key(format!("{name} doesn't take an API key here"), "Sandboxes use the ChatGPT account on this computer."));
+        return Err(refused_key(format!("{name} doesn't take an API key in sandboxes"), "Choose a ChatGPT account instead."));
     };
     // A setup token is known by its own form, whichever kind of key it was pasted as.
     let pasted = (agent == ProviderKind::ClaudeCode).then(|| claude_credential(&params.key.0)).flatten();

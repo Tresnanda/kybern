@@ -289,6 +289,7 @@ expression: names
 - peer.lists.snapshot
 - peer.preferences.sync
 - peer.accounts.sync
+- peer.sandboxes.sync
 - peer.groups.sync
 - peer.groups.bundle
 - network.status
