@@ -4,7 +4,7 @@
 //   surface   one childless GlassSurface behind everything, standing on the bottom edge. Only its height animates, so no text
 //             reflows and Liquid Glass stays one layer that never fades.
 //   layers    the card, the panel, and the panel that is leaving. Each hangs from the surface's top edge and is cut at the
-//             bottom, so its title rides up with the edge and the rest is uncovered under it.
+//             bottom, so its title rides with that edge and the rest is uncovered, or covered, under it.
 //
 // The box in the layout takes its new height at once: a footer measured around it moves the page once and not on every frame.
 // A new panel, an answer or a finger retargets the spring from where the surface is. It is critically damped: a tap carries no
@@ -72,17 +72,20 @@ function Layer({
   }, [shown, opacity]);
   const motion = useAnimatedStyle(() => ({
     opacity: opacity.get(),
-    transform: [{ translateY: Math.max(0, height.get() - surface.get()) }],
+    transform: [{ translateY: height.get() - surface.get() }],
   }));
   return (
     <View
-      pointerEvents={shown ? "auto" : "none"}
+      pointerEvents={shown ? "box-none" : "none"}
       accessibilityElementsHidden={!shown}
       importantForAccessibility={shown ? "auto" : "no-hide-descendants"}
       onLayout={(event) => onHeight(event.nativeEvent.layout.height)}
-      style={[{ borderRadius: radius, overflow: "hidden" }, shown ? null : styles.away]}
+      style={shown ? null : styles.away}
     >
-      <Animated.View style={[style, motion]}>{children}</Animated.View>
+      {/* Cut at the surface's bottom only: a layer that is lower than the surface hangs above its own place until both agree. */}
+      <View pointerEvents="box-none" style={[styles.cut, { borderRadius: radius }]}>
+        <Animated.View style={[style, motion]}>{children}</Animated.View>
+      </View>
     </View>
   );
 }
@@ -264,5 +267,6 @@ export function GrowingSurface({
 const styles = StyleSheet.create({
   backdrop: { position: "absolute", left: 0, right: 0, bottom: 0 },
   still: { minHeight: "100%", maxHeight: "100%" },
+  cut: { overflow: "hidden", marginTop: -2000, paddingTop: 2000 },
   away: { position: "absolute", left: 0, right: 0, bottom: 0 },
 });

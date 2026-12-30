@@ -22,7 +22,8 @@ function reset() {
   const projects = [project("project", "shop"), project("project-docs", "handbook")];
   const threads = new Map();
   const talks = new Map();
-  let seq = 1000;
+  // Always ahead of what a phone saw before a restart, or it would take the events for old ones.
+  let seq = Math.floor(Date.now() / 1000);
   /** `said` is a list of [who, words]; a last "you" is a message nobody answered yet. */
   const add = (id, title, minutes, said, sandbox, over = {}) => {
     const thread = { ...sample(id, title, sandbox ?? {}, { created_at: minutesAgo(minutes + 30), updated_at: minutesAgo(minutes), last_seq: ++seq, latest_reply_preview: said.findLast(([who]) => who === "agent")?.[1] ?? null, ...over }) };
@@ -144,12 +145,13 @@ function transcript(id) {
 }
 const spend = (micros, hours) => ({ amounts: micros ? [{ micros, currency: "USD" }] : [], at_least: false, running_seconds: hours * 3600 });
 
-const subscriptions = new Map();
+/** A phone hears of everything on one subscription and of the thread it shows on another. */
+const subscriptions = new Set();
 function emit(threadId, payload) {
   const event = { seq: ++world.seq, thread_id: threadId, at: new Date().toISOString(), ...payload };
   const thread = world.threads.get(threadId);
   if (thread) thread.last_seq = world.seq;
-  for (const [socket, id] of subscriptions) if (socket.readyState === 1) socket.send(JSON.stringify({ jsonrpc: "2.0", method: "event", params: { subscription_id: id, event } }));
+  for (const { socket, id, only } of subscriptions) if (socket.readyState === 1 && (!only || only === threadId)) socket.send(JSON.stringify({ jsonrpc: "2.0", method: "event", params: { subscription_id: id, event } }));
 }
 function update(threadId, patch, sandbox) {
   const next = { ...world.threads.get(threadId), ...patch, updated_at: new Date().toISOString(), last_seq: world.seq + 1 };
@@ -158,7 +160,7 @@ function update(threadId, patch, sandbox) {
   emit(threadId, { kind: "thread_updated", thread: next });
 }
 function agentsChanged(threadId) {
-  for (const socket of subscriptions.keys()) if (socket.readyState === 1) socket.send(JSON.stringify({ jsonrpc: "2.0", method: "sandboxes.agents.changed", params: agentsSummary(threadId) }));
+  for (const socket of new Set([...subscriptions].map((sub) => sub.socket))) if (socket.readyState === 1) socket.send(JSON.stringify({ jsonrpc: "2.0", method: "sandboxes.agents.changed", params: agentsSummary(threadId) }));
 }
 
 const NETWORK = "network-1";
@@ -166,8 +168,8 @@ const machine = (machine_id, name, status, self) => ({ machine_id, name, os: "li
 const answers = {
   "daemon.info": () => ({ version: "0.36.0", protocol_version: 1, environment_id: environment, machine_id: environment, hostname: "fedora", machine_name: "fedora", os: "linux", arch: "x86_64", data_dir: "/data", scopes: ["orchestration.read", "orchestration.operate"], started_at: minutesAgo(500), features: ["network.v1", ...(old ? [] : ["sandboxes.v1"])] }),
   "network.status": () => ({ enabled: true, configured: true, network_id: NETWORK, self_machine: machine(environment, "fedora", "online", true), members: [machine(environment, "fedora", "online", true), machine("machine-2", "studio", "offline", false)], found: [], outbox: { total: 0, by_machine: [] }, tailscale: { available: false } }),
-  "events.unsubscribe": () => ({}),
-  "spaces.list": () => ({ spaces: ["Shop", "Notes"].map((name, position) => ({ id: `space-${position}`, name, color: ["blue", "green"][position], logo: { kind: "letter" }, position, is_default: !position, created_at: minutesAgo(9000), updated_at: minutesAgo(9000) })) }),
+  "events.unsubscribe": (p) => (subscriptions.forEach((sub) => sub.id === p.subscription_id && subscriptions.delete(sub)), {}),
+  "spaces.list": () => ({ spaces: ["Shop", "Notes"].map((name, position) => ({ id: `space-${position}`, name, color: ["blue", "green"][position], logo: { kind: "initials" }, position, is_default: !position, created_at: minutesAgo(9000), updated_at: minutesAgo(9000) })) }),
   "projects.list": () => ({ projects: world.projects }),
   "threads.list": (p) => p.parent_thread_id
     ? { threads: [...world.threads.values()].filter((t) => t.parent_thread_id === p.parent_thread_id), activity: [] }
@@ -239,13 +241,13 @@ const server = http.createServer((req, res) => {
 });
 const wss = new WebSocketServer({ server });
 wss.on("connection", (socket) => {
-  socket.on("close", () => subscriptions.delete(socket));
+  socket.on("close", () => subscriptions.forEach((sub) => sub.socket === socket && subscriptions.delete(sub)));
   socket.on("message", (raw) => {
     const { id, method, params = {} } = JSON.parse(raw.toString());
     const send = (value) => socket.readyState === 1 && socket.send(JSON.stringify({ jsonrpc: "2.0", ...value }));
     if (method === "events.subscribe") {
       const subscription_id = `sub-${id}`;
-      subscriptions.set(socket, subscription_id);
+      subscriptions.add({ socket, id: subscription_id, only: params.thread_id });
       send({ id, result: { subscription_id, head_seq: world.seq, replay_ready: true } });
       return send({ method: "events.ready", params: { subscription_id, head_seq: world.seq } });
     }
