@@ -722,6 +722,10 @@ the project, the approved setup steps and the agent that new threads use, then s
   whose caller named none. Of several it is the one used last. One that is on its way out, whose disk is nearly full, of another size
   than asked for, or where the agent can't sign in is passed over. A thread that comes while it is made waits for it.
 - **Setup steps** nobody worked out yet are left to the first thread, as in any new box.
+- **On the desktop** "New sandbox" on the Sandboxes page makes one (`sandboxes/NewSandbox.tsx`): on this computer when it has the
+  project, else on a machine in reach that does (`sandboxes/projects.ts`). The Run on picker lists it under "Already in …" and takes it
+  when a chat wants a sandbox and nobody picked one (`sandboxes/ahead.ts`). `sandboxes.list` has it with `ahead` until a thread is in it, and with the
+  `problem` of a failed one.
 - **How long.** With its first thread it lives by the rules of any box. One that nobody used for 14 days is deleted.
 
 ## Agents that use sandboxes

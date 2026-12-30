@@ -92,7 +92,7 @@ function NameField({ name, onDone }: { name: string; onDone: (next: string | nul
   const done = useRef(false)
   const finish = (save: boolean) => { if (done.current) return; done.current = true; onDone(save ? renamedProject(value, name) : null) }
   return <TextField
-    testId="sandbox-name" label="Sandbox name" size="sm" width={260} autoFocus value={value} onChange={setValue} onSubmit={() => finish(true)} onBlur={() => finish(true)}
+    testId="sandbox-name" label="Sandbox name" size="sm" width={260} style={{ fontSize: 14 }} autoFocus value={value} onChange={setValue} onSubmit={() => finish(true)} onBlur={() => finish(true)}
     {...{ onKeyDown: (e: { key?: string }) => { if (e.key === 'escape') finish(false) } }}
   />
 }

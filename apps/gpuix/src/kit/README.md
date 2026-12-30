@@ -48,7 +48,7 @@ the alternative is `secondary danger` on the leading edge, Cancel + primary trai
 | `Radio`, `RadioRow` | `checked`, `title`, `description`, `onSelect` | the question-card and PR-review radios |
 | `Segmented` | `size` sm/md, options with `icon` (label shown as a tooltip) and `count`, `fill`, `tone` accent/neutral | `settings/controls` Segmented, `usage/controls` Segments (non-tab uses), the Tasks view toggle |
 | `TextField`, `SearchField`, `NumberField`, `TextArea`, `FieldShell` | `size` sm (24, toolbars)/md/lg, `invalid`, `disabled`, `bare`, `leading`, `trailing`, `width` | `settings/controls` TextField/NumberField, the palette, settings, PR list and Notes searches, `AnswerField`, the PR review and environment textareas, `EnvInput` |
-| `SelectTrigger` | the display name as children, `mark`, `size`, `open`, `placeholder` | the `settings/controls` Select trigger, `kit/Select`'s trigger, the usage period button |
+| `SelectTrigger` | the display name as children, `mark` or `icon`, `size`, `open`, `placeholder` | the `settings/controls` Select trigger, `kit/Select`'s trigger, the usage period button |
 | `Kbd` | `keys` | `nav/overlay` Kbd (18 high, one chip per key, a 1 px ink edge) |
 
 `Slider` (Settings only; the model-picker effort slider is unchanged) draws the 4 px track, the accent fill and the 16 px thumb (`width` gives a `fill` track its length before it is measured, `bare` leaves out the value beside it); `Switch`
@@ -134,7 +134,7 @@ are exported for other dialogs; the footer buttons are the one `Button` (`AlertD
 - `Segmented` (`options: {value,label,icon?,count?,unavailable?}[]`, `value`, `onChange`, `busy`, `size` md/sm, `segmentPadX`, `fill`): radiogroup with the sliding tinted thumb;
   arrow keys skip unavailable options.
 - `TimePicker` (`value` "HH:MM", `onChange`, `width` 168): two scrolling columns.
-- `Select` (`options: SelectEntry[]` = `{value,label,disabled?} | {group} | {separator:true}`, `value`/`defaultValue`/`onValueChange`,
+- `Select` (`options: SelectEntry[]` = `{value,label,icon?,disabled?} | {group} | {separator:true}`, `value`/`defaultValue`/`onValueChange`,
   `placeholder`, `size` xs/sm/default/lg, `variant`, `surface` settings/composer, `side`, `align`, `sideOffset`, `width`, `label`):
   item-aligned popup like Base UI, type-ahead, check indicator. A popup the pointer opened scales in from 0.98 (150 ms, about the
   selected row when it is laid over the trigger) and leaves in 80 ms; opened or closed from the keyboard it is instant.

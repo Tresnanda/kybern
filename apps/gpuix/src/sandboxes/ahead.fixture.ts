@@ -27,7 +27,7 @@ export function aheadHandlers(p: Record<string, any>, notify: (method: string, p
     'sandboxes.ahead': () => ({ sandboxes: boxes }),
     'sandboxes.create': () => {
       if (process.env.SANDBOX_SENT) writeFileSync(process.env.SANDBOX_SENT, JSON.stringify(p))
-      if (process.env.SANDBOX_CREATE === 'limit') throw refuse(-32010, 'at the limit', { kind: 'permission', subject: 'sandbox_monthly_limit', title: 'Sandboxes reached your monthly limit', hint: 'Raise the limit of $5 in Settings → Sandboxes, then try again.' })
+      if (process.env.SANDBOX_CREATE === 'limit') throw refuse(-32010, 'at the limit', { kind: 'permission', subject: 'sandbox_monthly_limit', title: 'Sandboxes reached your monthly limit', hint: 'Raise the limit of $5 in Settings → Sandboxes, then try again.', action: { id: 'sandbox_settings', label: 'Open Settings' } })
       if (env.asks()) throw refuse(-32010, 'nobody decided', { kind: 'permission', subject: 'sandbox_env_files', title: 'Choose which env files may go to instabox' })
       const box = made(`made-${boxes.length + 1}`, 'making', { project_id: p.project_id, service: p.service, size: p.size, name: `${NAMES[p.project_id]}-4` })
       boxes = [box, ...boxes]

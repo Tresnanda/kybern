@@ -11,17 +11,20 @@ import { SizeLine } from '../composer/RunOnPicker.tsx'
 import { digits, sizeCells, stepRow } from '../composer/runOn.ts'
 import { getData, patchDraft } from '../composer/store.ts'
 import { RADIUS, useControls } from '../kit/controls.ts'
+import { ProblemRow } from '../kit/Problem.tsx'
 import { Select } from '../kit/Select.tsx'
 import { useLiveMachines } from '../machines/away.ts'
 import { N } from '../nav/glyphs.ts'
+import { describe } from '../problems/describe.ts'
 import { failure, type Failure } from '../problems/Line.tsx'
+import { problemProps } from '../problems/props.ts'
 import { EnvFileList } from '../provision/parts.tsx'
 import { getFocusedPaneId, requireThreadClient, useApp } from '../state.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { preferredSize, sandboxOffers, type SandboxOffer } from './model.ts'
 import { likelyProject, sandboxProjects } from './projects.ts'
 import { ServiceTile } from './ServiceTile.tsx'
-import { close, SheetProblem, SheetStep } from './sheetParts.tsx'
+import { close, SheetStep } from './sheetParts.tsx'
 import { loadMissingSizes, useSandboxSource } from './store.ts'
 
 const lastUsed = () => { const { sandboxLast, sandboxSizes } = getData(getFocusedPaneId()).draft; return { service: sandboxLast?.service, sizes: sandboxSizes ?? {} } }
@@ -63,7 +66,9 @@ export function NewSandbox() {
       close()
     } catch (error) { setProblem(failure('make the sandbox', error)); setBusy(false) }
   }
-  const trouble = problem && <SheetProblem problem={problem} testId="sandbox-new-problem" />
+  // A fix opens somewhere else, such as the limit in Settings, so the sheet makes way for it.
+  const shown = problem && problemProps(describe(problem.error, { action: problem.action }), {}, 'sandbox-new-problem')
+  const trouble = shown && <ProblemRow {...shown} primary={shown.primary && { ...shown.primary, onClick: () => { close(); shown.primary!.onClick() } }} secondary={undefined} />
 
   if (asked) {
     const none = !files.length
@@ -78,7 +83,7 @@ export function NewSandbox() {
   }
   return <SheetStep testId="sandbox-new" title="New sandbox" primary={{ label: 'Create', testId: 'sandbox-new-create', busy, disabled: !project || !offer, onClick: () => void create() }}>
     <Select
-      testId="sandbox-new-project" label="Project" placeholder="Add a project first" size="lg" alignItemWithTrigger={false} value={project?.id ?? null} onValueChange={(id) => { setProjectId(id); setProblem(null) }} disabled={busy}
+      testId="sandbox-new-project" label="Project" placeholder="Add a project first" size="lg" surface="composer" align="start" value={project?.id ?? null} onValueChange={(id) => { setProjectId(id); setProblem(null) }} disabled={busy}
       options={projects.map((item) => ({ value: item.id, label: item.name, icon: item.group ? N.folders : N.folder }))}
     />
     <Sizes
