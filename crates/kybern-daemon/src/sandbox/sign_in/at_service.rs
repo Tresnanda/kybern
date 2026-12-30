@@ -169,7 +169,9 @@ pub async fn wanted(state: &AppState, service: &dyn SandboxService, row: &Sandbo
 /// service is made empty, since a copy never has them ([`super::give::ask_service`]); when that the service has them is
 /// not known yet, it may well be a copy.
 pub async fn copied(state: &AppState, service: &dyn SandboxService, project: ProjectId) -> bool {
-    let wanted = wanted(state, service, project).await;
+    // As the settings say it: a choice for one box is only known with that box.
+    let row = SandboxBoxRow::new(service.id(), project, "", state.sandboxes.now());
+    let wanted = wanted(state, service, &row).await;
     !wanted.iter().any(|agent| has(state, service, *agent) == Some(true))
 }
 
