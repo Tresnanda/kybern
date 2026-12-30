@@ -141,12 +141,14 @@ async fn a_prepared_box_is_part_of_the_cost() {
     world.says(id, "one").await;
     world.prepared_after(None).await;
     let cost = world.cost().await;
-    let prepared: Vec<_> = cost.sandboxes.iter().filter(|one| one.prepared).collect();
-    let [one] = prepared.as_slice() else { panic!("{cost:#?}") };
+    // The result leaves out what ran for less than a second, as this one may have.
+    let boxes = cost::boxes(&world.home.state.orchestrator, cost.since, cost.until).unwrap();
+    let prepared: Vec<_> = boxes.iter().filter(|one| one.prepared).collect();
+    let [one] = prepared.as_slice() else { panic!("{boxes:#?}") };
     assert!(one.threads.is_empty() && !one.awake && one.project_id == world.project.id, "{one:?}");
     let sum = |parts: Vec<&SandboxSpend>| parts.iter().flat_map(|spend| &spend.amounts).map(|amount| amount.micros).sum::<i64>();
     assert_eq!(sum(cost.sandboxes.iter().map(|one| &one.cost).collect()), sum(vec![&cost.total]));
-    assert_eq!(cost.sandboxes.len(), 2);
+    assert_eq!(boxes.len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
