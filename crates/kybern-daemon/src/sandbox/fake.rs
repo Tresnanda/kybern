@@ -1191,6 +1191,12 @@ impl Turn {
                         assert!(git.await.unwrap().status.success(), "commit {rest}");
                     }
                 }
+                // A command, and what it prints after ` => `. Nothing runs.
+                "runs" => {
+                    let (command, printed) = rest.split_once(" => ").unwrap_or((rest, ""));
+                    let id = self.tool("Bash", json!({ "command": command })).await;
+                    self.done(id, printed.into(), false).await;
+                }
                 "picture" => {
                     let bytes = Script::picture(rest.trim().parse().unwrap_or(0));
                     let data = base64::engine::general_purpose::STANDARD.encode(bytes);

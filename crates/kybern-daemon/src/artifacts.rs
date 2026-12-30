@@ -11,6 +11,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const POLICY: &str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+const MAX_BYTES: usize = 1024 * 1024;
 type Previews = HashMap<String, (Instant, String)>;
 fn previews() -> &'static Mutex<Previews> {
     static PREVIEWS: OnceLock<Mutex<Previews>> = OnceLock::new();
@@ -34,12 +35,16 @@ pub async fn read(state: &AppState, params: ArtifactReadParams) -> Result<FilesR
     if !matches!(extension.as_str(), "html" | "htm" | "md" | "markdown" | "svg") {
         bail!("Preview an HTML, Markdown, or SVG file.");
     }
-    crate::files::read_file(&root, &relative.to_string_lossy(), 1024 * 1024, None).await
+    crate::files::read_file(&root, &relative.to_string_lossy(), MAX_BYTES as u64, None).await
 }
 
 pub async fn issue(state: &AppState, params: ArtifactReadParams) -> Result<String> {
-    let file = read(state, params).await?;
-    if file.binary || file.truncated {
+    issue_file(read(state, params).await?)
+}
+
+/// Show `file`, which can come from the thread's sandbox: the page gets the same rules wherever it is from.
+pub fn issue_file(file: FilesReadResult) -> Result<String> {
+    if file.binary || file.truncated || file.content.len() > MAX_BYTES {
         bail!("This file is binary or larger than 1 MB. Open the hosted artifact instead.");
     }
     let mut entries = previews().lock().map_err(|_| anyhow::anyhow!("Preview is unavailable."))?;

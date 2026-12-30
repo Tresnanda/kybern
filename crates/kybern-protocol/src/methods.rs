@@ -4609,6 +4609,10 @@ method!(FilesList, "files.list", Some(Scope::OrchestrationRead), FilesListParams
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct FilesReadParams {
     pub project_id: ProjectId,
+    /// The thread whose file tab asks. The files of a thread in a sandbox are only there: its request is refused instead of
+    /// being answered from the project's folder on this machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<ThreadId>,
     /// File relative to the project root.
     pub path: String,
     #[serde(default = "default_files_read_max")]
@@ -4648,6 +4652,9 @@ method!(FilesRead, "files.read", Some(Scope::OrchestrationRead), FilesReadParams
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct FilesWriteParams {
     pub project_id: ProjectId,
+    /// See `FilesReadParams::thread_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<ThreadId>,
     /// File relative to the project root.
     pub path: String,
     /// The new UTF-8 contents, at most 2 MiB.

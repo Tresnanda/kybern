@@ -64,6 +64,21 @@ pub async fn file(state: &AppState, thread_id: ThreadId, path: &str, headers: &H
     response
 }
 
+/// The bytes of a video in a box, by range, under the type this machine checked. `None`: the ticket isn't for one.
+pub async fn video(state: &AppState, ticket: &str, headers: &HeaderMap) -> Option<Response> {
+    let info = state.previews.lookup(ticket)?;
+    let (TicketKind::BoxVideo { mime }, Some(thread_id)) = (info.kind, info.thread_id) else { return None };
+    let Some(link) = link(state, thread_id).await else { return Some((StatusCode::SERVICE_UNAVAILABLE, AWAY).into_response()) };
+    let shown = [header::CONTENT_RANGE, header::ACCEPT_RANGES];
+    let path = format!("/video/{ticket}/media");
+    let mut response = relay(&link, Method::GET, &path, pick(headers, &[header::RANGE]), &shown).await;
+    set(&mut response, header::CONTENT_TYPE, mime);
+    set(&mut response, header::CACHE_CONTROL, "no-store");
+    set(&mut response, header::REFERRER_POLICY, "no-referrer");
+    set(&mut response, HeaderName::from_static("cross-origin-resource-policy"), "cross-origin");
+    Some(response)
+}
+
 /// A preview ticket of a box: the same page, from there. `None`: the ticket isn't one.
 pub async fn preview(state: &AppState, ticket: &str, folder: bool, request: Request) -> Option<Response> {
     let info = state.previews.lookup(ticket)?;

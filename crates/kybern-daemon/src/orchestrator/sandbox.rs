@@ -323,6 +323,8 @@ impl Orchestrator {
             }
             if matches!(stored.payload, EventPayload::TurnCompleted { .. }) {
                 self.maybe_generate_title(&current);
+                let (this, thread) = (self.clone(), current.clone());
+                tokio::spawn(async move { this.link_sandbox_pull_requests(&thread, turn_id, "gh").await });
             }
         }
         Ok(outcome)
